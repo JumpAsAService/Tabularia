@@ -29,6 +29,7 @@ export default {
     theme: 'Theme',
     finish: 'Finish',
     sheen: 'Sheen',
+    drift: 'Moving reflections',
     finishPlain: 'Plain',
     finishCarbon: 'Carbon',
     finishTitanium: 'Titanium',

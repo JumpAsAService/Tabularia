@@ -28,6 +28,7 @@ export default {
     theme: 'Tema',
     finish: 'Finitura',
     sheen: 'Riflessi',
+    drift: 'Riflessi in movimento',
     finishPlain: 'Liscia',
     finishCarbon: 'Carbonio',
     finishTitanium: 'Titanio',

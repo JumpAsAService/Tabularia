@@ -53,7 +53,7 @@ const { user, fetchMe, logout } = useAuth()
 const runtimeConfig = useRuntimeConfig()
 const sourceUrl = runtimeConfig.public.sourceUrl as string
 const { theme, setTheme } = useTheme()
-const { finish, sheen, setFinish, setSheen } = useFinish()
+const { finish, sheen, drift, setFinish, setSheen, setDrift } = useFinish()
 // name and version from the gateway: it is the release really running, not the bundle's
 const { info: appInfo, load: loadAppInfo } = useAppInfo()
 const { preferredEngine, setPreferredEngine, engineCatalog, loadCatalog } = usePreferredEngine()
@@ -348,6 +348,11 @@ onMounted(async () => {
                 @input="setSheen(Number(($event.target as HTMLInputElement).value))"
               />
             </div>
+            <!-- only where the finish lays a reflection on the page, and not offered with reduced motion -->
+            <label v-if="DRIFT_FINISHES.includes(finish)" class="drift-row">
+              <input type="checkbox" role="switch" :checked="drift" @change="setDrift(($event.target as HTMLInputElement).checked)" />
+              {{ t('settings.drift') }}
+            </label>
 
             <div class="menu-sep" />
 
@@ -556,6 +561,10 @@ onMounted(async () => {
 .menu-hint { font-size: 10.5px; color: var(--muted); padding: 0 6px; line-height: 1.35; opacity: 0.85; }
 .engpref { width: 100%; }
 .sheen-row { display: flex; flex-direction: column; gap: 4px; }
+.drift-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; cursor: pointer; }
+@media (prefers-reduced-motion: reduce), (prefers-contrast: more) {
+  .drift-row { display: none; }
+}
 .sheen-label { display: flex; justify-content: space-between; }
 .sheen-value { font-variant-numeric: tabular-nums; color: var(--text); }
 .sheen-range { width: 100%; accent-color: var(--accent); margin: 0; }

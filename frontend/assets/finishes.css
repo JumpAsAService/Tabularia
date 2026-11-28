@@ -356,6 +356,38 @@
   background: linear-gradient(165deg, var(--fin-item-a), var(--fin-item-b)), var(--tint-accent);
 }
 
+/* ── Drifting reflections ───────────────────────────────────────────────────────────
+   Asked for in the settings menu (data-finish-drift on <html>, off by default): the reflection a
+   finish lays on the page wanders, a little and very slowly (a round in two minutes, some tens
+   of pixels at the corners), so that nobody sees it move and the page is not quite the one of a
+   minute ago. Every finish that has one: slate and brutal have none, and nothing runs there.
+   The reflection leaves the page's fixed layer for one of its own (body::before: over the
+   texture and the ground as before, under retro's grid), a little larger than the window so
+   its edges never show, and only that layer's transform changes: nothing is painted again.
+   It moves in steps, ten a second, each a fraction of a pixel: the screen is drawn again ten
+   times a second and not sixty. Not with reduced motion, not with more contrast (the
+   reflections are gone then), and never on the bars or the boxes, where the data is. */
+@keyframes fin-drift {
+  0%, 100% { transform: translate3d(-2%, -1.5%, 0) rotate(-2deg) scale(1); }
+  33% { transform: translate3d(2%, -0.5%, 0) rotate(0.5deg) scale(1.04); }
+  66% { transform: translate3d(0.5%, 2%, 0) rotate(2deg) scale(1.02); }
+}
+@media (prefers-reduced-motion: no-preference) and (prefers-contrast: no-preference) {
+  :root[data-finish][data-finish-drift]:not([data-finish="slate"], [data-finish="brutal"])::before {
+    background: var(--fin-page-tex), var(--fin-page-base);
+  }
+  :root[data-finish][data-finish-drift]:not([data-finish="slate"], [data-finish="brutal"]) body::before {
+    content: "";
+    position: fixed;
+    inset: -8%;
+    z-index: -1;
+    pointer-events: none;
+    background: var(--fin-page-reflect);
+    animation: fin-drift 120s steps(400, end) infinite;
+    will-change: transform;
+  }
+}
+
 /* More contrast asked for: the material goes, the theme stays. */
 @media (prefers-contrast: more), (forced-colors: active) {
   :root[data-finish] {
@@ -390,6 +422,8 @@
     --fin-line: var(--border-soft);
     --fin-edge: color-mix(in srgb, var(--text) 8%, transparent);
   }
+  /* no reflection left on the page: nothing to drift */
+  :root[data-finish="glass"][data-finish-drift] body::before { content: none; }
 }
 
 /* The shape of the two (and the retro grid): off when more contrast is asked for. */

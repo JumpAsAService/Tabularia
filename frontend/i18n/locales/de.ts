@@ -28,6 +28,7 @@ export default {
     theme: 'Design',
     finish: 'Oberfläche',
     sheen: 'Glanz',
+    drift: 'Bewegter Glanz',
     finishPlain: 'Glatt',
     finishCarbon: 'Carbon',
     finishTitanium: 'Titan',

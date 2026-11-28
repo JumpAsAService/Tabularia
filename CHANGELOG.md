@@ -16,6 +16,11 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   in with one short fade. It happens once, when the content is there: a filter or a sort moves
   nothing, and neither does the data grid. With reduced motion asked of the system it is one
   short fade, with no order.
+- **A finish's reflections can drift.** A new switch under the sheen in the settings menu, off by
+  default: the reflection the finish lays on the page wanders very slowly (a round in two
+  minutes), so the page is never quite still and nobody sees it move. For every finish that has
+  a reflection on the page (not slate, not brutal); only the page's ground moves, never a bar or
+  a box. It is not offered with reduced motion or more contrast asked of the system.
 - **A datasource's and a flow's detail open over a moment**, like every other expander of the
   app: these two rows still opened and closed at once.
 
