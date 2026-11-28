@@ -393,6 +393,8 @@ async function saveSchedule(cron: string, productionEngine?: string, notify?: { 
           </div>
         </div>
 
+        <!-- opens and closes over a moment, like every expander of the app -->
+        <ExpandBody>
         <div v-if="expanded === f.id" class="flow-detail">
           <SkeletonRows v-if="detail[f.id]?.loading" :rows="2" />
           <p v-else-if="detail[f.id]?.error" class="err">{{ detail[f.id].error }}</p>
@@ -433,6 +435,7 @@ async function saveSchedule(cron: string, productionEngine?: string, notify?: { 
             </div>
           </template>
         </div>
+        </ExpandBody>
       </div>
     </div>
 

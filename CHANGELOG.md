@@ -16,6 +16,8 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   in with one short fade. It happens once, when the content is there: a filter or a sort moves
   nothing, and neither does the data grid. With reduced motion asked of the system it is one
   short fade, with no order.
+- **A datasource's and a flow's detail open over a moment**, like every other expander of the
+  app: these two rows still opened and closed at once.
 
 ## 1.5.2 «Augustus» — 2026-11-28
 

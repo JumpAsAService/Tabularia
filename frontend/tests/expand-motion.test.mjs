@@ -98,6 +98,8 @@ test('every expander that is not a <details> uses it, one body each', () => {
     'pages/runs.vue': 1, 'pages/data-api.vue': 1, 'pages/chat.vue': 1, 'pages/bayes-models.vue': 1,
     'pages/report.vue': 1, 'pages/dashboard-design.vue': 1, 'pages/report-design.vue': 1,
     'pages/flow-group.vue': 1, 'pages/sql-script.vue': 2,
+    // a row's detail in the lists: these two opened at once until someone noticed
+    'pages/flows.vue': 1, 'pages/datasources.vue': 1,
   }
   for (const [path, n] of Object.entries(sites)) {
     const page = read(path)

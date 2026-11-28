@@ -366,6 +366,8 @@ async function saveSchedule(cron: string) {
           </div>
         </div>
 
+        <!-- opens and closes over a moment, like every expander of the app -->
+        <ExpandBody>
         <div v-if="expanded === d.id" class="ds-detail">
           <div v-if="d.refresh_schedule" class="muted sched">
             <CalendarClock :size="11" /> <code>{{ d.refresh_schedule }}</code>
@@ -450,6 +452,7 @@ async function saveSchedule(cron: string) {
             </button>
           </div>
         </div>
+        </ExpandBody>
       </div>
     </div>
 
