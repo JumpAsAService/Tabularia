@@ -8,6 +8,15 @@ exposes at `/system/info` and in the app's settings menu.
 Development on `main` for the next release. 1.5 is the current line; the long-term support
 line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 
+- **What was loading arrives instead of popping in.** When a page's or a widget's skeleton
+  gives way to its content, a list comes in as a list: its first rows one after another (the
+  Home's widgets and their rows, the flows, the datasources, the runs, the connections, the
+  reports, Explore), whole in under half a second whatever its length, and every row answers
+  the pointer from its first frame. What is not a list (an empty page's line, an editor) comes
+  in with one short fade. It happens once, when the content is there: a filter or a sort moves
+  nothing, and neither does the data grid. With reduced motion asked of the system it is one
+  short fade, with no order.
+
 ## 1.5.2 «Augustus» — 2026-11-28
 
 The engines do less to give the same answers, and the app gets a guided tour. No migration.

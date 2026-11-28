@@ -21,7 +21,7 @@ const slots = computed(() => (q.value?.workers ?? []).reduce((n, w) => n + (w.co
 <template>
   <div class="qu">
     <p v-if="failed && !q" class="msg" role="alert">{{ $t('home.queue.failed') }} <button type="button" class="retry" @click="read">{{ $t('home.retry') }}</button></p>
-    <p v-else-if="!q" class="msg"><span class="sk" style="width: 50%" /></p>
+    <p v-else-if="!q" v-skeleton class="msg"><span class="sk" style="width: 50%" /></p>
     <template v-else>
       <dl class="nums">
         <div><dd>{{ q.running_count }}</dd><dt>{{ $t('home.queue.running') }}</dt></div>

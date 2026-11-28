@@ -47,7 +47,7 @@ const barLabel = (r: FlowRunBar) => `${statusText(r.status)} · ${fmt.dateTime(r
 
 <template>
   <div class="fr" :aria-busy="flows === null">
-    <p v-if="flows === null" class="msg"><span class="sk" style="width: 60%" /></p>
+    <p v-if="flows === null" v-skeleton class="msg"><span class="sk" style="width: 60%" /></p>
     <p v-else-if="failed && !rows.length" class="msg" role="alert">{{ $t('home.flowRuns.failed') }} <button type="button" class="retry" @click="read">{{ $t('home.retry') }}</button></p>
     <p v-else-if="!rows.length" class="msg">{{ $t('home.flowRuns.empty') }}</p>
     <ul v-else class="flows">

@@ -82,7 +82,7 @@ const runName = (r: RunInfo) => r.flow_name || r.group_name || r.sql_script_name
     <ExpandBody :instant="!byHand" @after-leave="settled = true"><div v-if="!folded" class="cols">
       <div class="col">
         <h2>{{ $t('projectBrowser.startRecent') }}</h2>
-        <p v-if="recent === null" class="note"><span class="sk" style="width: 60%" /></p>
+        <p v-if="recent === null" v-skeleton class="note"><span class="sk" style="width: 60%" /></p>
         <p v-else-if="recentError" class="note">{{ $t('projectBrowser.startRecentFailed') }}</p>
         <p v-else-if="!recent.length" class="note">{{ $t('projectBrowser.startNoRecent') }}</p>
         <ul v-else class="items">
@@ -105,7 +105,7 @@ const runName = (r: RunInfo) => r.flow_name || r.group_name || r.sql_script_name
           {{ $t('projectBrowser.startFailed') }}
           <span v-if="failed?.length" class="n">{{ failed.length >= 20 ? '20+' : failed.length }}</span>
         </h2>
-        <p v-if="failed === null" class="note"><span class="sk" style="width: 50%" /></p>
+        <p v-if="failed === null" v-skeleton class="note"><span class="sk" style="width: 50%" /></p>
         <p v-else-if="failedError" class="note">{{ $t('projectBrowser.startFailedFailed') }}</p>
         <p v-else-if="!failed.length" class="note">{{ $t('projectBrowser.startNoFailed') }}</p>
         <ul v-else class="items">

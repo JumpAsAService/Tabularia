@@ -33,7 +33,7 @@ watch(() => props.watchKey, () => read())
 
 <template>
   <div class="hl" :aria-busy="rows === null">
-    <p v-if="rows === null" class="msg"><span class="sk" style="width: 55%" /></p>
+    <p v-if="rows === null" v-skeleton class="msg"><span class="sk" style="width: 55%" /></p>
     <p v-else-if="failed && !rows.length" class="msg" role="alert">
       {{ failedText }} <button type="button" class="retry" @click="read">{{ $t('home.retry') }}</button>
     </p>

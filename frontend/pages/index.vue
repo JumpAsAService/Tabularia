@@ -364,7 +364,7 @@ onBeforeUnmount(() => {
       <p v-if="editing" class="help">{{ $t('home.editHelp') }}</p>
       <p class="sr-only" aria-live="polite">{{ said }}</p>
 
-      <p v-if="state === 'loading'" class="msg" aria-busy="true"><span class="sk" style="width: 240px" /></p>
+      <p v-if="state === 'loading'" v-skeleton class="msg" aria-busy="true"><span class="sk" style="width: 240px" /></p>
       <p v-else-if="state === 'failed'" class="msg" role="alert">
         {{ $t('home.loadFailed') }} <button type="button" @click="load">{{ $t('home.retry') }}</button>
       </p>

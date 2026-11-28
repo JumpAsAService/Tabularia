@@ -21,7 +21,7 @@ onMounted(read)
 <template>
   <div class="bk">
     <p v-if="failed && !b" class="msg" role="alert">{{ $t('home.backups.failed') }} <button type="button" class="retry" @click="read">{{ $t('home.retry') }}</button></p>
-    <p v-else-if="!b" class="msg"><span class="sk" style="width: 50%" /></p>
+    <p v-else-if="!b" v-skeleton class="msg"><span class="sk" style="width: 50%" /></p>
     <p v-else-if="!b.available" class="state off"><CircleSlash :size="16" aria-hidden="true" /> {{ $t('home.backups.unavailable') }}</p>
     <template v-else>
       <p v-if="b.last_error_at && (!b.last_ok_at || b.last_error_at > b.last_ok_at)" class="state ko"><XCircle :size="16" aria-hidden="true" /> {{ $t('home.backups.lastFailed', { when: fmt.ago(b.last_error_at) }) }}</p>

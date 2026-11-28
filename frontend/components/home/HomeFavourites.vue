@@ -26,7 +26,7 @@ const unpin = (kind: string, id: number) => favs.toggle(kind, id).catch(() => to
 <template>
   <div class="fv" :aria-busy="favs.items.value === null && !failed">
     <p v-if="failed && !favs.items.value?.length" class="msg" role="alert">{{ $t('home.recent.failed') }} <button type="button" class="retry" @click="read">{{ $t('home.retry') }}</button></p>
-    <p v-else-if="favs.items.value === null" class="msg"><span class="sk" style="width: 55%" /></p>
+    <p v-else-if="favs.items.value === null" v-skeleton class="msg"><span class="sk" style="width: 55%" /></p>
     <p v-else-if="!favs.items.value.length" class="msg">{{ $t('home.favourites.empty') }}</p>
     <ul v-else class="rows">
       <li v-for="it in favs.items.value" :key="`${it.kind}-${it.id}`">

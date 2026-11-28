@@ -1278,6 +1278,43 @@ table.data td.null { font-style: normal; } /* the ∅ in muted: upright, an ital
 }
 /* ══ end PAGE ENTRANCE ═══ */
 
+/* ══ ARRIVALS ═══════════════════════════════════════════════════════════════════════
+   What takes a skeleton's place arrives instead of popping in (composables/arrive.ts marks it
+   as the skeleton goes: a page writes nothing). A list comes in as a list: its first eight
+   rows one after another, the rest with the eighth, so the whole is there in under half a
+   second whatever its length, and every row answers the pointer from its first frame. A row
+   settles down into its place from 4px above, the way the order runs: from below it would
+   lengthen for a moment the box it scrolls in, and a scrollbar would flash. What is not a
+   list comes in with one fade. Table rows only fade: a collapsed table draws its rules by
+   itself, and they would stay still under a row that moves.
+   Once, when what was loading is there: a filter or a sort that shows no skeleton moves
+   nothing, and neither does the data grid. Under reduced motion one short fade, no order. */
+:root {
+  --dur-arrive: 0.2s;
+  --arrive-step: 28ms; /* from one row to the next */
+}
+@keyframes arrive { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes arrive-fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  [data-arrive] { animation: arrive-fade var(--dur-arrive) var(--ease-out); }
+  [data-arrive-list] > * {
+    animation: arrive var(--dur-arrive) var(--ease-out) backwards;
+    animation-delay: calc(7 * var(--arrive-step));
+  }
+  [data-arrive-list] > :nth-child(1) { animation-delay: 0s; }
+  [data-arrive-list] > :nth-child(2) { animation-delay: var(--arrive-step); }
+  [data-arrive-list] > :nth-child(3) { animation-delay: calc(2 * var(--arrive-step)); }
+  [data-arrive-list] > :nth-child(4) { animation-delay: calc(3 * var(--arrive-step)); }
+  [data-arrive-list] > :nth-child(5) { animation-delay: calc(4 * var(--arrive-step)); }
+  [data-arrive-list] > :nth-child(6) { animation-delay: calc(5 * var(--arrive-step)); }
+  [data-arrive-list] > :nth-child(7) { animation-delay: calc(6 * var(--arrive-step)); }
+  tbody[data-arrive-list] > tr { animation-name: arrive-fade; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-arrive], [data-arrive-list] { animation: arrive-fade var(--dur-2) ease-out; }
+}
+/* ══ end ARRIVALS ═══ */
+
 /* ══ EXPANDERS ══════════════════════════════════════════════════════════════════════
    What opens under a head and pushes the rest down does it over a moment, never at once: a
    `<details>` by itself (plugins/expand-motion.client.ts), a body that comes and goes inside
