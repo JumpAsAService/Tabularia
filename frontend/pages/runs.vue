@@ -9,7 +9,7 @@ import { ref, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { knownError } from '~/composables/knownErrors'
 import { useFormat } from '~/composables/useFormat'
-import { History, Search, RefreshCw, ChevronRight, Workflow, Database, DatabaseSearch, CalendarClock, User, Rows3, TriangleAlert, FileCode2, Container, Mail, ArrowUpRight, ChartScatter, Sparkles } from 'lucide-vue-next'
+import { History, Search, RefreshCw, ChevronRight, Workflow, Database, DatabaseSearch, CalendarClock, User, Rows3, TriangleAlert, FileCode2, Container, Mail, ArrowUpRight, ChartScatter, Sparkles, Combine } from 'lucide-vue-next'
 import { useRuns, type RunInfo } from '~/composables/useRuns'
 import { runNotes, notesText } from '~/composables/usePlaceholders'
 import MissingValues from '~/components/ui/MissingValues.vue'
@@ -115,8 +115,9 @@ const STATUSES = computed<{ value: 'FAILURE' | 'SUCCESS' | ''; label: string }[]
           <ChevronRight :size="14" class="chev" :class="{ rot: !!shown(g) }" />
           <span class="stpill" :class="g.head.status.toLowerCase()">{{ te(`runs.pill_${g.head.status}`) ? t(`runs.pill_${g.head.status}`) : g.head.status }}</span>
           <span class="who">
-            <component :is="g.head.kind === 'ingest' ? Database : g.head.kind === 'sql' ? DatabaseSearch : g.head.kind === 'script' ? FileCode2 : g.head.kind === 'container' ? Container : g.head.kind === 'model' ? ChartScatter : g.head.kind === 'model_predict' ? Sparkles : g.head.kind === 'pushmail' ? Mail : g.head.flow_group_id ? Rows3 : Workflow" :size="13" />
+            <component :is="g.head.kind === 'ingest' ? Database : g.head.kind === 'compact' ? Combine : g.head.kind === 'sql' ? DatabaseSearch : g.head.kind === 'script' ? FileCode2 : g.head.kind === 'container' ? Container : g.head.kind === 'model' ? ChartScatter : g.head.kind === 'model_predict' ? Sparkles : g.head.kind === 'pushmail' ? Mail : g.head.flow_group_id ? Rows3 : Workflow" :size="13" />
             {{ g.head.flow_name || g.head.sql_script_name || g.head.source_name || g.head.group_name || (g.head.kind === 'ingest' ? $t('runs.refreshDatasource') : $t('runs.runNumber', { id: g.head.id })) }}
+            <span v-if="g.head.kind === 'compact'" class="muted">· {{ $t('runs.compaction') }}</span>
             <span v-if="g.head.kind === 'script' || g.head.kind === 'container' || g.head.kind === 'model' || g.head.kind === 'model_predict' || g.head.kind === 'pushmail'" class="muted">· {{ scriptLabel(g.head) }}</span>
           </span>
           <span v-if="g.head.status === 'SUCCESS' && runNotes(g.head.notes)" class="msg run-note">

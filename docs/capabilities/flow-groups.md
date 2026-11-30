@@ -12,7 +12,7 @@ that run whether or not the data before them is ready.
 | | |
 |---|---|
 | Where | Explore → **New** → **New flow group**, in a folder; the group opens on its own page |
-| What a cell runs | a flow, the refresh of a datasource, a saved Python or R script, an image (Container), a SQL script that writes a datasource, a Pushmail email |
+| What a cell runs | a flow, the refresh of a datasource, the compaction of a datasource, a saved Python or R script, an image (Container), a SQL script that writes a datasource, a Pushmail email |
 | Order | steps one after the other; the cells of a step in parallel |
 | Size | at most 50 steps and 20 columns |
 | On failure | the step finishes, then the group stops: the later steps are skipped |
@@ -39,6 +39,7 @@ there are unsaved changes.
 |---|---|---|
 | Flow | **Flows** | runs the flow on its production engine; label «Run flow» |
 | Refresh | **Datasources to refresh** | imports again a datasource read from a connection: a database table or query, S3, SFTP, an API, SharePoint |
+| Compact | **Datasources to compact** | writes a datasource kept in several files into one file again, sorted by its sort keys, without reading its source ([below](#compacting-a-datasource)) |
 | Saved script | **Saved scripts** | runs the current version of a saved Python or R script ([Python and R](../scripting.md#saved-scripts)); Kubernetes only |
 | Container | **Container (an image)** | runs an image of a registry granted to you, with no data in and none out ([the Container node](../container-node.md#in-a-flow-group)); Kubernetes only |
 | SQL script | **SQL scripts** | writes the datasource of a SQL script from its current version, as **Refresh now** on its page ([SQL scripts](../sql-scripts.md#in-a-flow-group)) |
@@ -47,7 +48,10 @@ there are unsaved changes.
 A datasource published by a flow cannot be refreshed: put its flow in the group
 instead. A SQL script goes in a group only once it writes a datasource. The same
 object twice in one step is refused; the same object in two different steps is
-allowed.
+allowed. A datasource cannot be refreshed and compacted in the same step: the cells of
+a step run together, so the compaction goes in a later step. The same holds, though the
+grid does not check it, for a flow or a SQL script that writes the datasource: beside
+its compaction in one step, one of the two finds the datasource changed and fails.
 
 ### A run
 
@@ -79,6 +83,8 @@ A group never starts a second run of something that is already running.
   it the cell fails, even if the import goes on.
 - **SQL script**: as a flow: a write already going counts when it started after the
   previous step ended.
+- **Compact**: the cell waits for a refresh or a compaction of the datasource already
+  going, then compacts what it left, if anything is left to compact.
 - While a group runs a flow, the flow's own schedule cannot start it a second time.
 
 The group itself runs once at a time: **Run now** on a group already queued or running
@@ -94,6 +100,7 @@ person who set the schedule. Every cell checks them again when it runs:
 |---|---|
 | Flow | RUN on the flow's folder, and what the flow itself needs: read access to its sources, EDIT where it publishes, CONNECT on the connections it writes to |
 | Refresh | RUN on the datasource's folder and CONNECT on its connection |
+| Compact | RUN on the datasource's folder; no connection is used |
 | Saved script | to see the script (VIEW on its folder and the use of its environment), RUN on its folder, read access to its inputs, EDIT where it publishes |
 | Container | the use of the registry and of the image's repository |
 | SQL script | RUN on its folder, EDIT on the datasource's folder, read access to the datasources it names, CONNECT on its connection |
@@ -252,6 +259,35 @@ whoever makes it, and does not take the schedule. Administrators see every group
   a group's run is the parent of its Container and Pushmail cells and carries what all
   its cells read and wrote; the flows, refreshes and scripts it runs keep their own
   jobs and name the group's run.
+
+## Compacting a datasource
+
+A datasource can be kept in **parts**: several files read together as one table, one
+file added at each incremental refresh. Every part costs a little at each query, so a
+datasource is not left to gather them: a **Compact** cell writes its parts into one
+file again.
+
+- It does not read the source: no connection is used and no row changes. The rows are
+  the same; they are sorted by the datasource's sort keys when it has them, otherwise
+  they keep the order in which the parts were added.
+- It is written on the worker's disk, never held in memory, whatever the size of the
+  table. It needs temporary disk for the table, and about as much again while it sorts.
+- The datasource moves onto the new file only when the file holds exactly the rows the
+  parts held. If the datasource changed meanwhile (a refresh ended, a flow published
+  over it) nothing is changed and the cell fails with «The datasource changed while it
+  was being compacted»: run it again.
+- The old files are deleted after the same grace period as a replaced snapshot, so a
+  run that was reading them ends undisturbed.
+- **A datasource that is one file has nothing to compact**: the cell succeeds at once
+  and starts nothing. Every datasource is one file until incremental refreshes are
+  available: the cell is here first so that a group can be laid out and scheduled ahead.
+- The **Runs** page lists a compaction under its datasource, marked «compaction». It
+  does not count as a refresh: the datasource's dates do not move.
+- A compaction that fails or is stopped leaves the datasource as it was; the file it
+  may have written is deleted after the grace period.
+
+The most parts a datasource may gather is a setting, **Administration → Settings →
+Import → Parts of an incremental datasource, at most** (64 by default).
 
 ## Related
 

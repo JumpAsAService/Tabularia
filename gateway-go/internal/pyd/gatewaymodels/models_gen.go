@@ -144,6 +144,28 @@ var BannerCreate = pyd.NewModel("BannerCreate",
 	pyd.F("level", pyd.Literal("info", "warning", "danger")).Default("warning"),
 )
 
+// BayesAssistRequest is app.routes.ai.BayesAssistRequest.
+var BayesAssistRequest = pyd.NewModel("BayesAssistRequest",
+	pyd.F("message", pyd.Str().MinLen(1).MaxLen(8000)),
+	pyd.F("model", pyd.Str().MinLen(1).MaxLen(300)),
+	pyd.F("chat_id", pyd.Optional(pyd.Int())).Default(nil),
+	pyd.F("graph", pyd.Dict(pyd.AnyType())),
+	pyd.F("findings", pyd.List(pyd.Dict(pyd.AnyType())).MaxLen(200)).DefaultJSON("[]"),
+	pyd.F("selected", pyd.Optional(pyd.Str()).MaxLen(100)).Default(nil),
+	pyd.F("preview", pyd.Dict(pyd.Dict(pyd.Optional(pyd.Float()))).MaxLen(400)).DefaultJSON("{}"),
+	pyd.F("run", pyd.Optional(BayesRunIn.Type())).Default(nil),
+	pyd.F("version", pyd.Optional(pyd.Int())).Default(nil),
+	pyd.F("saved", pyd.Bool()).Default(true),
+	pyd.F("locale", pyd.Str().MaxLen(10)).Default("en"),
+)
+
+// BayesRunIn is app.routes.ai.BayesRunIn.
+var BayesRunIn = pyd.NewModel("BayesRunIn",
+	pyd.F("version", pyd.Optional(pyd.Int())).Default(nil),
+	pyd.F("sampler", pyd.Dict(pyd.Float()).MaxLen(40)).DefaultJSON("{}"),
+	pyd.F("nodes", pyd.List(pyd.Dict(pyd.AnyType())).MaxLen(400)).DefaultJSON("[]"),
+)
+
 // BootstrapRequest is app.routes.auth.BootstrapRequest.
 var BootstrapRequest = pyd.NewModel("BootstrapRequest",
 	pyd.F("token", pyd.Str()),
@@ -421,7 +443,7 @@ var FlowCreate = pyd.NewModel("FlowCreate",
 
 // FlowGroupCell is app.schemas.models.FlowGroupCell.
 var FlowGroupCell = pyd.NewModel("FlowGroupCell",
-	pyd.F("kind", pyd.Literal("flow", "refresh", "script", "container", "pushmail", "sql")),
+	pyd.F("kind", pyd.Literal("flow", "refresh", "script", "container", "pushmail", "sql", "compact")),
 	pyd.F("id", pyd.Int()),
 	pyd.F("container", pyd.Optional(pyd.Dict(pyd.AnyType()))).Default(nil),
 	pyd.F("pushmail", pyd.Optional(PushmailCell.Type())).Default(nil),
@@ -1139,6 +1161,8 @@ var Registry = map[string]*pyd.Model{
 	"app.routes.agent_plans.ConfirmIn":                 ConfirmIn,
 	"app.routes.ai.AiModelUpdate":                      AiModelUpdate,
 	"app.routes.ai.AiPromptUpdate":                     AiPromptUpdate,
+	"app.routes.ai.BayesAssistRequest":                 BayesAssistRequest,
+	"app.routes.ai.BayesRunIn":                         BayesRunIn,
 	"app.routes.ai.ChatRequest":                        ChatRequest,
 	"app.routes.ai.FlowAssistRequest":                  FlowAssistRequest,
 	"app.routes.ai.ScriptAssistRequest":                ScriptAssistRequest,

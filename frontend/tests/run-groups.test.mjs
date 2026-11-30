@@ -33,9 +33,18 @@ test('a run leads to the object the row names, when it still exists', () => {
   assert.equal(runOpens(run(1, { flow_name: null })), null) // the flow was deleted
   assert.equal(runOpens(run(1, { flow_id: null, flow_name: null })), null)
   assert.deepEqual(runOpens(run(1, { kind: 'ingest', flow_id: null, flow_name: null, datasource_id: 4, source_name: 'crm' })), { what: 'datasource', to: '/datasources?ds=4' })
+  // a compaction is a run of its datasource, as a refresh is
+  assert.deepEqual(runOpens(run(1, { kind: 'compact', flow_id: null, flow_name: null, datasource_id: 4, source_name: 'crm' })), { what: 'datasource', to: '/datasources?ds=4' })
   assert.deepEqual(runOpens(run(1, { kind: 'sql', flow_id: null, sql_script_id: 3, sql_script_name: 'q' })), { what: 'sqlScript', to: '/sql-script?id=3' })
   assert.deepEqual(runOpens(run(1, { flow_id: null, flow_name: null, flow_group_id: 2, group_name: 'nightly' })), { what: 'group', to: '/flow-group?id=2' })
   assert.deepEqual(runOpens(run(1, { kind: 'script', flow_id: null, flow_name: null, saved_script_id: 5, script_name: 's' })), { what: 'script', to: '/script?id=5' })
   // a flow that published a datasource is still its flow
   assert.deepEqual(runOpens(run(1, { datasource_id: 4, source_name: 'crm' })).what, 'flow')
+})
+
+test('a failed compaction and a failed refresh of the same datasource are two sources', () => {
+  const of = (id, kind) => run(id, { kind, flow_id: null, flow_name: null, datasource_id: 4, source_name: 'crm' })
+  assert.equal(groupRuns([of(3, 'compact'), of(2, 'compact'), of(1, 'ingest')]).length, 2)
+  // of two datasources with the same name, two sources
+  assert.equal(groupRuns([of(3, 'compact'), run(2, { kind: 'compact', flow_id: null, flow_name: null, datasource_id: 5, source_name: 'crm' })]).length, 2)
 })

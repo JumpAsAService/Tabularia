@@ -291,6 +291,8 @@ func (q *queue) runCell(ctx context.Context, id, userID int64, trigger string, c
 		why, err = q.sqlCell(ctx, id, userID, trigger, cell.id, cells, step, col, since)
 	case "refresh":
 		why, err = q.refreshCell(ctx, id, userID, trigger, cell.id, cells, step, col)
+	case "compact":
+		why, err = q.compactCell(ctx, id, userID, trigger, cell.id, cells, step, col)
 	case "pushmail":
 		why, err = q.pushmailCell(ctx, id, userID, trigger, cell, cells, step, col)
 	default:
@@ -682,6 +684,78 @@ func (q *queue) refreshCell(ctx context.Context, id, userID int64, trigger strin
 	return "", nil
 }
 
+// compactCell compacts a datasource kept in parts into one file (runlaunch.Compact) and awaits
+// it. A datasource that is one file already has nothing to compact: the cell succeeds at once
+// and launches nothing. One writer of a datasource at a time: a refresh or a compaction in
+// progress is awaited first.
+func (q *queue) compactCell(ctx context.Context, id, userID int64, trigger string, dsID int64, cells *groupCells, step, col int) (string, error) {
+	d := q.d
+	ds, err := loadJobDatasource(ctx, d.DB, dsID)
+	if err != nil {
+		return "", err
+	}
+	user, err := loadUser(ctx, d.DB, userID)
+	if err != nil {
+		return "", err
+	}
+	if ds == nil {
+		return fmt.Sprintf("datasource %d no longer exists", dsID), nil
+	}
+	if user == nil || !user.IsActive {
+		return userGone, nil
+	}
+	name := ds.Name
+	if ok, err := perm.For(d.DB, user).Has(ctx, ds.ProjectID, perm.Run); err != nil {
+		return "", err
+	} else if !ok {
+		return fmt.Sprintf("'%s': RUN missing for the compaction of datasource %d", name, dsID), nil
+	}
+	parent := id
+	var runID int64
+	for attempt := 0; ; attempt++ {
+		if attempt == slotAttempts {
+			return fmt.Sprintf("'%s': its compaction could not be started", name), nil
+		}
+		started, liveID, _, err := d.startCompactionIfFree(ctx, user, dsID, trigger, &parent)
+		var h *httpError
+		switch {
+		case errors.As(err, &h):
+			return fmt.Sprintf("'%s': %s", name, h.Detail), nil
+		case err != nil:
+			return "", err
+		}
+		if liveID != 0 {
+			// a refresh, or another compaction: awaited, then the datasource is looked at again.
+			// A compaction's outcome is not taken as the cell's: one that lost its race with a
+			// refresh failed for a version that is no longer the datasource's, and after one
+			// that succeeded there is nothing left to compact
+			if _, err := q.waitFor(ctx, id, liveID, name, cells, step, col, false, true); err != nil {
+				return "", err
+			}
+			continue
+		}
+		if started == 0 {
+			cells.set(ctx, step, col, "run_id", nil, "waited", false)
+			return "", nil // one file: nothing to compact
+		}
+		runID = started
+		break
+	}
+	cells.set(ctx, step, col, "run_id", runID, "waited", false)
+	run, err := q.waitRun(ctx, runID)
+	if err != nil {
+		return "", err
+	}
+	if run.Status != "SUCCESS" {
+		why := run.Status
+		if run.Error != nil && *run.Error != "" {
+			why = *run.Error
+		}
+		return fmt.Sprintf("'%s': %s", name, why), nil
+	}
+	return "", nil
+}
+
 // waitFor is _wait_for: a run already in progress awaited; with takeOutcome, its outcome is
 // the cell's.
 func (q *queue) waitFor(ctx context.Context, id, liveID int64, name string, cells *groupCells, step, col int, takeOutcome, engineTask bool) (string, error) {
@@ -809,6 +883,17 @@ func (q *queue) gapsOfGroup(ctx context.Context, user *auth.User, name string, p
 							more = append(more, fmt.Sprintf("CONNECT on connection '%s' (to refresh '%s')", conn.Name, ds.Name))
 						}
 					}
+				}
+			case "compact": // it reads and writes the datasource's own files: no connection is used
+				ds, err2 := loadJobDatasource(ctx, d.DB, cell.id)
+				if err2 != nil || ds == nil {
+					err = err2
+					break
+				}
+				if ok, err2 := c.Has(ctx, ds.ProjectID, perm.Run); err2 != nil {
+					err = err2
+				} else if !ok {
+					more = append(more, fmt.Sprintf("RUN on the folder of datasource '%s' (to compact it)", ds.Name))
 				}
 			case "sql":
 				var s *sqlscripts.Script

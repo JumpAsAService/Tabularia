@@ -107,6 +107,46 @@ func (d *Deps) startRefreshIfFree(ctx context.Context, user *auth.User, dsID int
 	return runID, err
 }
 
+// startCompactionIfFree starts the compaction of a datasource kept in parts, in line with
+// every other starter of its refresh (the same advisory lock, held until the new run is
+// committed). It answers the new run's id; or the id and the kind of the import or compaction
+// still in progress, which the caller awaits; or nothing at all when the datasource is one
+// file, which has nothing to compact.
+func (d *Deps) startCompactionIfFree(ctx context.Context, user *auth.User, dsID int64, trigger string, parent *int64) (
+	runID, liveID int64, liveKind string, err error) {
+	err = pgx.BeginFunc(ctx, d.DB, func(tx pgx.Tx) error {
+		if err := runlaunch.InLine(ctx, tx, dsID); err != nil {
+			return err
+		}
+		err := tx.QueryRow(ctx, `SELECT id, kind FROM runs WHERE datasource_id = $1 AND `+runlaunch.LiveWrite+` ORDER BY id DESC LIMIT 1`, dsID).
+			Scan(&liveID, &liveKind)
+		if err == nil {
+			return errRollback // releases the lock
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		ds, err := loadJobDatasource(ctx, tx, dsID)
+		if err != nil {
+			return err
+		}
+		if ds == nil { // deleted since the cell looked: said as that, not as a fault
+			return &httpError{Status: 404, Detail: "the datasource no longer exists"}
+		}
+		if !runlaunch.InParts(ds.Key) {
+			return errRollback
+		}
+		src := &runlaunch.Source{ID: ds.ID, Bucket: ds.Bucket, Key: ds.Key, SortKeys: ds.SortKeys}
+		id, ref, err := runlaunch.Compact(ctx, d.ingestEnv(tx), user.ID, src, trigger, parent)
+		runID = id
+		return launchError(ref, err)
+	})
+	if errors.Is(err, errRollback) {
+		err = nil
+	}
+	return runID, liveID, liveKind, err
+}
+
 // launchError is what a launch of internal/runlaunch raised, as the background loops read
 // it: the refusal as the HTTPException it is, the engine down as its transport error.
 func launchError(ref *auth.Refusal, err error) error {

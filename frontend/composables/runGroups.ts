@@ -40,7 +40,7 @@ function sourceOf(r: GroupableRun): string {
   }
   return JSON.stringify([
     r.kind ?? '', r.flow_id, r.flow_group_id ?? null, r.sql_script_id ?? null, r.saved_script_id ?? null,
-    r.kind === 'ingest' ? r.datasource_id : null,
+    r.kind === 'ingest' || r.kind === 'compact' ? r.datasource_id : null,
     r.flow_name ?? r.sql_script_name ?? r.source_name ?? r.group_name ?? '', label,
   ])
 }
@@ -77,7 +77,7 @@ export interface RunOpens {
  */
 export function runOpens(r: GroupableRun): RunOpens | null {
   if (r.kind === 'sql') return r.sql_script_id && r.sql_script_name ? { what: 'sqlScript', to: `/sql-script?id=${r.sql_script_id}` } : null
-  if (r.kind === 'ingest') return r.datasource_id && r.source_name ? { what: 'datasource', to: `/datasources?ds=${r.datasource_id}` } : null
+  if (r.kind === 'ingest' || r.kind === 'compact') return r.datasource_id && r.source_name ? { what: 'datasource', to: `/datasources?ds=${r.datasource_id}` } : null
   // a script of the Scripting page run by itself (inside a flow it is the flow's run)
   if (!r.flow_id && r.saved_script_id && r.script_name) return { what: 'script', to: `/script?id=${r.saved_script_id}` }
   if (r.flow_id && r.flow_name) return { what: 'flow', to: `/editor?flow=${r.flow_id}` }

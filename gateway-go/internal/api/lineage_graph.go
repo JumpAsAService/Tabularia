@@ -785,6 +785,9 @@ func buildLineage(ctx context.Context, q perm.Querier, c *perm.Checker, userID i
 			case "refresh":
 				target, _ := dsRef(id)
 				g.edge(gid, target, edgeRefresh)
+			case "compact": // the group rewrites the datasource's files; no data moves
+				target, _ := dsRef(id)
+				g.edge(gid, target, edgeOrchestrate)
 			case "script":
 				if scriptIDs[id] {
 					g.edge(gid, fmt.Sprintf("script:%d", id), edgeOrchestrate)

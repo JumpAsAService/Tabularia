@@ -18,7 +18,7 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import {
   Rows3, Workflow, DatabaseZap, GripVertical, Plus, X, Play, CalendarClock, Save, Search, History,
   CircleCheck, CircleX, LoaderCircle, Hourglass, SkipForward, CircleSlash, EyeOff, Ban, Check, FileCode2,
-  Container as ContainerIcon, Settings2, Mail, DatabaseSearch,
+  Container as ContainerIcon, Settings2, Mail, DatabaseSearch, Combine,
 } from 'lucide-vue-next'
 import { errMessage } from '~/composables/useApi'
 import { knownError } from '~/composables/knownErrors'
@@ -36,7 +36,7 @@ import { useReports, type Report } from '~/composables/useReports'
 import { useDashboards, type Dashboard } from '~/composables/useDashboards'
 import Modal from '~/components/ui/Modal.vue'
 import {
-  useFlowGroups, MAX_GROUP_COLUMNS, MAX_GROUP_STEPS,
+  useFlowGroups, MAX_GROUP_COLUMNS, MAX_GROUP_STEPS, compactable, rivalKind,
   type FlowGroupCell, type FlowGroupCellKind, type FlowGroupCellLabel, type FlowGroupDetail, type FlowGroupRun, type PushmailConfig,
 } from '~/composables/useFlowGroups'
 
@@ -122,6 +122,12 @@ function inStepElsewhere(r: number, c: number, key: string): boolean {
   return grid.value[r]!.some((cell, i) => i !== c && !!cell && keyOf(cell) === key)
 }
 
+// a refresh and a compaction of the same datasource in one step: refused by the gateway too
+function rivalInStep(r: number, c: number, item: { kind: FlowGroupCellKind; id: number }): boolean {
+  const rival = rivalKind(item.kind)
+  return !!rival && inStepElsewhere(r, c, `${rival}:${item.id}`)
+}
+
 function place(item: { kind: FlowGroupCellKind; id: number }, r: number, c: number, from?: [number, number]) {
   if (!canEdit.value) return
   const key = keyOf(item)
@@ -130,6 +136,11 @@ function place(item: { kind: FlowGroupCellKind; id: number }, r: number, c: numb
     if (fr === r && fc === c) return
     const target = grid.value[r]![c] ?? null
     if (fr !== r) {
+      const rival = rivalInStep(r, c, item) ? item : target && rivalInStep(fr, fc, target) ? target : null
+      if (rival) {
+        toast.error(t('flowGroups.refreshAndCompact', { name: labelFor(rival).name ?? '#' + rival.id }))
+        return
+      }
       // across steps the two cells swap: neither may land next to a twin
       const twin = inStepElsewhere(r, c, key) ? item : target && inStepElsewhere(fr, fc, keyOf(target)) ? target : null
       if (twin) {
@@ -175,6 +186,10 @@ function place(item: { kind: FlowGroupCellKind; id: number }, r: number, c: numb
     toast.error(t('flowGroups.duplicateInStep', { name: labelFor(item).name ?? '#' + item.id }))
     return
   }
+  if (rivalInStep(r, c, item)) {
+    toast.error(t('flowGroups.refreshAndCompact', { name: labelFor(item).name ?? '#' + item.id }))
+    return
+  }
   grid.value[r]![c] = { kind: item.kind, id: item.id }
 }
 
@@ -184,9 +199,9 @@ const datasources = ref<DatasourceInfo[]>([])
 const scripts = ref<SavedScript[]>([])
 // the SQL scripts that write a datasource: a cell writes it
 const sqlScripts = ref<SqlScript[]>([])
-const KIND_ICON = { flow: Workflow, refresh: DatabaseZap, script: FileCode2, container: ContainerIcon, pushmail: Mail, sql: DatabaseSearch } as const
-const KIND_LABEL = { flow: 'flowGroups.kindFlow', refresh: 'flowGroups.kindRefresh', script: 'flowGroups.kindScript', container: 'flowGroups.kindContainer', pushmail: 'pushmail.kind', sql: 'flowGroups.kindSql' } as const
-const SECTION_LABEL = { flow: 'flowGroups.catalogFlows', refresh: 'flowGroups.catalogRefresh', script: 'flowGroups.catalogScripts', container: 'flowGroups.catalogImages', pushmail: 'pushmail.catalog', sql: 'flowGroups.catalogSql' } as const
+const KIND_ICON = { flow: Workflow, refresh: DatabaseZap, script: FileCode2, container: ContainerIcon, pushmail: Mail, sql: DatabaseSearch, compact: Combine } as const
+const KIND_LABEL = { flow: 'flowGroups.kindFlow', refresh: 'flowGroups.kindRefresh', script: 'flowGroups.kindScript', container: 'flowGroups.kindContainer', pushmail: 'pushmail.kind', sql: 'flowGroups.kindSql', compact: 'flowGroups.kindCompact' } as const
+const SECTION_LABEL = { flow: 'flowGroups.catalogFlows', refresh: 'flowGroups.catalogRefresh', script: 'flowGroups.catalogScripts', container: 'flowGroups.catalogImages', pushmail: 'pushmail.catalog', sql: 'flowGroups.catalogSql', compact: 'flowGroups.catalogCompact' } as const
 // the SMTP connections one may send through: a Pushmail cell is offered when there is one
 const connections = ref<ConnectionInfo[]>([])
 const smtpConnections = computed(() => connections.value.filter((c) => c.db_type === 'smtp'))
@@ -222,6 +237,10 @@ const items = computed<Item[]>(() => [
   ...datasources.value
     .filter((d) => d.kind === 'database')
     .map((d) => ({ key: `refresh:${d.id}`, kind: 'refresh' as const, id: d.id, name: d.name, path: folderPaths.pathOf(d.project_id) ?? '' })),
+  // a datasource kept in parts written into one file again; one that is one file has nothing to compact
+  ...datasources.value
+    .filter((d) => compactable(d.kind))
+    .map((d) => ({ key: `compact:${d.id}`, kind: 'compact' as const, id: d.id, name: d.name, path: folderPaths.pathOf(d.project_id) ?? '' })),
   ...scripts.value.map((x) => ({ key: `script:${x.id}`, kind: 'script' as const, id: x.id, name: x.name, path: folderPaths.pathOf(x.project_id) ?? '' })),
   ...sqlScripts.value.filter((x) => x.output).map((x) => ({
     key: `sql:${x.id}`, kind: 'sql' as const, id: x.id, name: x.name,
@@ -290,6 +309,7 @@ const catalog = computed(() => {
   return {
     flows: items.value.filter((i) => i.kind === 'flow' && hit(i)),
     refresh: items.value.filter((i) => i.kind === 'refresh' && hit(i)),
+    compact: items.value.filter((i) => i.kind === 'compact' && hit(i)),
     script: items.value.filter((i) => i.kind === 'script' && hit(i)),
     sql: items.value.filter((i) => i.kind === 'sql' && hit(i)),
     container: items.value.filter((i) => i.kind === 'container'),
@@ -302,6 +322,7 @@ function optionsFor(r: number) {
   const inStep = new Set(grid.value[r]!.filter((c): c is FlowGroupCell => !!c).map(keyOf))
   return items.value
     .filter((i) => !inStep.has(i.key) || i.kind === 'container' || i.kind === 'pushmail')
+    .filter((i) => { const rival = rivalKind(i.kind); return !rival || !inStep.has(`${rival}:${i.id}`) })
     .map((i) => ({
       value: i.key,
       label: i.name,
@@ -818,7 +839,8 @@ async function saveSchedule(cron: string) {
           <p class="cat-hint muted">{{ $t('flowGroups.catalogHint') }}</p>
 
           <template v-for="section in ([
-            'flows', 'refresh', ...(scripts.length ? ['script'] as const : []),
+            'flows', 'refresh', ...(items.some((i) => i.kind === 'compact') ? ['compact'] as const : []),
+            ...(scripts.length ? ['script'] as const : []),
             ...(sqlScripts.some((x) => x.output) ? ['sql'] as const : []), ...(catalog.container.length ? ['container'] as const : []),
             ...(catalog.pushmail.length ? ['pushmail'] as const : []),
           ] as const)" :key="section">
@@ -994,6 +1016,8 @@ button.mini { padding: 2px 8px; min-height: 24px; }
 .kicon.refresh { color: var(--violet); }
 .kicon.script { color: var(--warning); }
 .kicon.sql { color: var(--accent-2); }
+/* a teal that keeps its contrast on a light page and on a dark one: mixed with the page's own text colour */
+.kicon.compact { color: color-mix(in srgb, #14b8a6 62%, var(--text)); }
 .kicon.container { color: #38bdf8; }
 .kicon.pushmail { color: #f472b6; }
 /* the name is never cut short: two flows may differ only at its end */

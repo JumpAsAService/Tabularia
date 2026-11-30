@@ -388,6 +388,35 @@ def test_a_flow_group_is_created_run_and_scheduled(app, world, session):
     assert len(cells[0]) == 3 and cells[1][0]["pushmail"]["to"] == ["boss@acme.com"]
 
 
+def test_a_compact_cell_is_planned_described_and_kept(app, world, session):
+    """A group with a Compact cell (run by the Go gateway only) is read, said in words and kept
+    by the assistants' tools: it used to stop them, and a plan that rewrites the grid would
+    have dropped the cell without a word."""
+    c = TestClient(app)
+    flow_id = make_flow(session, name="Prepare", project_id=world["sales"], definition=json.dumps(FLOW)).id
+    ds_id = _database_datasource(session, world)
+    steps = [[{"kind": "refresh", "id": ds_id}], [{"kind": "compact", "id": ds_id}]]
+    plan = ok(c, world["write"], "plan_flow_group", folder_id=world["sales"], name="Nightly", steps=steps)
+    assert "Create the flow group «Nightly» in Sales: 2 steps, 2 cells" in plan["actions"][0]["words"]
+    assert ok(c, world["write"], "confirm_plan", plan_id=plan["plan_id"])["status"] == "applied"
+    group = session.exec(select(FlowGroup).where(FlowGroup.name == "Nightly")).one()
+    group_id = group.id
+    assert json.loads(group.definition)["steps"][1][0]["kind"] == "compact"
+
+    seen = ok(c, world["read"], "get_flow_group", flow_group_id=group_id)
+    assert seen["steps"][1][0]["kind"] == "compact" and seen["steps"][1][0]["id"] == ds_id
+    assert seen["steps"][1][0]["name"] == seen["steps"][0][0]["name"]  # the datasource's, as the Refresh cell's
+    # a plan that adds a cell keeps the Compact one and says only what changes
+    plan = ok(c, world["write"], "plan_flow_group", flow_group_id=group_id, steps=[
+        [{"kind": "refresh", "id": ds_id}, {"kind": "flow", "id": flow_id}], [{"kind": "compact", "id": ds_id}]])
+    assert plan["actions"][0]["changes"] == [f"+ step 1: run the flow «Prepare» (flow {flow_id})"]
+
+    # beside the refresh of its own datasource it would read what the refresh is replacing
+    words = refused(c, world["write"], "plan_flow_group", folder_id=world["sales"], name="Together",
+                    steps=[[{"kind": "refresh", "id": ds_id}, {"kind": "compact", "id": ds_id}]])
+    assert "refreshed and compacted in the same step" in words
+
+
 def test_a_pushmail_keeps_within_the_domains_and_a_cell_must_be_runnable(app, world, session):
     c = TestClient(app)
     words = refused(c, world["write"], "plan_flow_group", folder_id=world["sales"], name="Leak",

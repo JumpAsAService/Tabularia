@@ -423,6 +423,17 @@ func (q *request) reconcile(run *runRow, progress progressOf) (*runRow, error) {
 				if err := q.recordContract(tx, run.ID, report, "refresh"); err != nil {
 					return err
 				}
+			} else if newStatus == "SUCCESS" && after.Kind == "compact" {
+				if err := q.finalizeCompact(tx, after, res2); err != nil {
+					return err
+				}
+			} else if after.Kind == "compact" {
+				// failed, stopped or timed out: the task may have uploaded its file already (it
+				// is its last step), and nothing will ever point at it
+				if err := q.scheduleBlobDeletion(tx, after.OutputBucket, after.OutputKey,
+					fmt.Sprintf("compaction %d did not succeed", after.ID)); err != nil {
+					return err
+				}
 			} else if newStatus == "SUCCESS" && after.PublishName != nil && *after.PublishName != "" && after.PublishProjectID != nil &&
 				*after.PublishProjectID != 0 && after.DatasourceID == nil {
 				if err := q.publishDatasource(tx, after, res2); err != nil {
@@ -564,6 +575,81 @@ func (q *request) finalizeIngest(tx pgx.Tx, run *runRow, result pyjson.Object) e
 	return nil
 }
 
+// compactionOvertaken is what a compaction's run says when its datasource moved while it ran.
+const compactionOvertaken = "The datasource changed while it was being compacted: nothing was changed. Run the compaction again."
+
+// compactionOfNothing is what it says when the datasource was deleted while it ran.
+const compactionOfNothing = "The datasource was deleted while it was being compacted."
+
+// maxDroppedObjects bounds what one compaction may queue for deletion: a manifest and the most
+// parts a reader takes (the engine's READ_MAX_PARTS).
+const maxDroppedObjects = 1025
+
+// finalizeCompact moves a datasource kept in parts onto the one file its compaction wrote,
+// the datasource locked, and queues the manifest and the parts for deletion after the grace
+// period. The pointer moves only if the datasource still points at the version the
+// compaction read (the run's input_key): otherwise the file is dropped and the run fails,
+// and nothing is lost. A compaction changes no row, so the datasource's dates and the order
+// of the refreshes (snapshot_run_id) are left as they are.
+func (q *request) finalizeCompact(tx pgx.Tx, run *runRow, result pyjson.Object) error {
+	if done, _ := result.Value("compacted").(bool); !done {
+		return nil // one file already: the engine wrote nothing
+	}
+	var dsID int64
+	var bucket, key string
+	found := false
+	if run.DatasourceID != nil {
+		err := tx.QueryRow(q.ctx, `SELECT id, bucket, key FROM datasources WHERE id = $1 FOR UPDATE`, *run.DatasourceID).
+			Scan(&dsID, &bucket, &key)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		found = err == nil
+	}
+	undone := func(reason, said string) error {
+		if err := q.scheduleBlobDeletion(tx, run.OutputBucket, run.OutputKey, reason); err != nil {
+			return err
+		}
+		_, err := tx.Exec(q.ctx, `UPDATE runs SET status = 'FAILURE', rows_written = NULL, error = $2 WHERE id = $1`, run.ID, said)
+		return err
+	}
+	if !found {
+		return undone("datasource gone during the compaction", compactionOfNothing)
+	}
+	if key != run.InputKey || bucket != run.OutputBucket {
+		return undone(fmt.Sprintf("compaction %d: datasource %d moved while it ran", run.ID, dsID), compactionOvertaken)
+	}
+	rows, err := intColumn(result.Value("rows_written"))
+	if err != nil {
+		return err
+	}
+	// neither date moves: the lists show `updated_at` as the day of the data of a datasource
+	// a flow publishes, and a compaction brings no data
+	if _, err := tx.Exec(q.ctx, `UPDATE datasources SET key = $2, rows = $3, columns = $4 WHERE id = $1`,
+		dsID, run.OutputKey, rows, pyDumps(pyjson.Or(result.Value("columns"), []any{}))); err != nil {
+		return err
+	}
+	// what the engine says is no longer needed: the manifest and its parts. Only objects of the
+	// managed data folders, never the file just written; the manifest in any case.
+	reason := fmt.Sprintf("datasource %d compacted", dsID)
+	queued := map[string]bool{run.OutputKey: true}
+	dropped, _ := result.Value("dropped").([]any)
+	if len(dropped) > maxDroppedObjects {
+		dropped = dropped[:maxDroppedObjects]
+	}
+	for _, v := range append([]any{key}, dropped...) {
+		k, _ := v.(string)
+		if k == "" || queued[k] || !(strings.HasPrefix(k, "datasets/") || strings.HasPrefix(k, "out/")) {
+			continue
+		}
+		queued[k] = true
+		if err := q.scheduleBlobDeletion(tx, bucket, k, reason); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // publishDatasource is _publish_datasource: the datasource the run promised, created or
 // overwritten.
 func (q *request) publishDatasource(tx pgx.Tx, run *runRow, result pyjson.Object) error {
@@ -574,8 +660,10 @@ func (q *request) publishDatasource(tx pgx.Tx, run *runRow, result pyjson.Object
 	}
 	find := func(name string) (*dsSnapshot, error) {
 		var x dsSnapshot
+		// locked: the key read here is the one queued for deletion below, and a compaction
+		// may be moving the datasource onto its file in this very moment
 		err := tx.QueryRow(q.ctx, `SELECT id, bucket, key, kind, owner_id, snapshot_run_id FROM datasources
-			WHERE project_id = $1 AND name = $2 ORDER BY id LIMIT 1`, *run.PublishProjectID, name).
+			WHERE project_id = $1 AND name = $2 ORDER BY id LIMIT 1 FOR UPDATE`, *run.PublishProjectID, name).
 			Scan(&x.ID, &x.Bucket, &x.Key, &x.Kind, &x.OwnerID, &x.SnapshotRunID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
@@ -866,7 +954,7 @@ func (d *Deps) getRun(w http.ResponseWriter, r *http.Request, p *auth.Principal)
 		return &pid, err
 	}
 	switch {
-	case run.Kind == "ingest":
+	case run.Kind == "ingest" || run.Kind == "compact":
 		var pid *int64
 		if run.DatasourceID != nil {
 			if pid, err = projectOf(`SELECT project_id FROM datasources WHERE id = $1`, *run.DatasourceID); err != nil {

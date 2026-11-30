@@ -74,9 +74,11 @@ def _cells(definition: FlowGroupDefinition):
 
 
 _KIND_NAME = {"flow": "flow", "refresh": "datasource", "script": "saved script", "container": "container",
-              "pushmail": "pushmail", "sql": "SQL script"}
-# cells naming an object; container and pushmail cells hold their settings
-_OBJECT_KINDS = ("flow", "refresh", "script", "sql")
+              "pushmail": "pushmail", "sql": "SQL script", "compact": "datasource"}
+# cells naming an object; container and pushmail cells hold their settings. A compact cell
+# (a datasource kept in parts written into one file) is run by the Go gateway only: here it
+# is read, named and checked, so that the assistants' tools describe a group that has one
+_OBJECT_KINDS = ("flow", "refresh", "script", "sql", "compact")
 _SETTINGS_KINDS = ("container", "pushmail")
 
 
@@ -113,7 +115,7 @@ def _objects(session: Session, definition: FlowGroupDefinition) -> dict[str, dic
     """The flows, datasources, saved scripts and SQL scripts a definition names, by kind
     of cell, read with one query per kind."""
     ids = {k: {c.id for c in _cells(definition) if c.kind == k} for k in _OBJECT_KINDS}
-    model = {"flow": Flow, "refresh": Datasource, "script": SavedScript, "sql": SqlScript}
+    model = {"flow": Flow, "refresh": Datasource, "script": SavedScript, "sql": SqlScript, "compact": Datasource}
     return {k: ({o.id: o for o in session.exec(select(model[k]).where(model[k].id.in_(ids[k]))).all()} if ids[k] else {})
             for k in _OBJECT_KINDS}
 
@@ -145,6 +147,13 @@ def _checked(session: Session, user: User, definition: FlowGroupDefinition,
                 errors.append(f"step {n}: the same {_KIND_NAME[cell.kind]} twice")
                 continue
             in_step.add(key)
+            # the cells of a step run together: a compaction beside the refresh of its own
+            # datasource would read what the refresh is replacing (as the Go gateway says it)
+            rival = {"refresh": "compact", "compact": "refresh"}.get(cell.kind)
+            if rival and (rival, cell.id) in in_step:
+                errors.append(f"step {n}: datasource {cell.id} is refreshed and compacted in the same step: "
+                              "compact it in a later step")
+                continue
             if _cell_key(cell) in already:
                 continue
             if cell.kind == "container":

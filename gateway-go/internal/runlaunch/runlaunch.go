@@ -42,6 +42,16 @@ const PlaceholderTask = "pending-"
 // LiveIngest is models/run.py LIVE_INGEST.
 const LiveIngest = "kind = 'ingest' AND status NOT IN ('SUCCESS', 'FAILURE')"
 
+// LiveWrite is what a compaction waits for: an import or another compaction of the datasource
+// still running or queued.
+const LiveWrite = "kind IN ('ingest', 'compact') AND status NOT IN ('SUCCESS', 'FAILURE')"
+
+// InParts says whether a datasource's key is a manifest's, that is whether the datasource is
+// kept in parts (the engine's parts.is_manifest: told by the key alone).
+func InParts(key string) bool {
+	return strings.HasPrefix(key, "datasets/") && strings.HasSuffix(key, ".parts.json")
+}
+
 // Hex8 is uuid.uuid4().hex[:8]; Hex32 the whole hex.
 func Hex8() string { return randomHex(4) }
 
@@ -377,6 +387,34 @@ func Ingest(ctx context.Context, env Env, userID int64, ds *Source, conn *connpa
 		VALUES ('ingest', NULL, $1, $2, 'PENDING', $3, $4, $5, $6, $7, $8, '', false, '[]', $9) RETURNING id`,
 		ds.ID, taskID, userID, trigger, parent, conn.DBType+"://"+conn.Host+"/"+conn.Database, env.Bucket, outputKey,
 		jobs.Now()).Scan(&id)
+	return id, nil, err
+}
+
+// Compact queues on the engine the compaction of a datasource kept in parts (its parts written
+// into one parquet, sorted by its sort keys) and records its run. The run keeps the key the
+// datasource pointed at when it started (input_key): the datasource is moved onto the file
+// only if it still points there when the task has succeeded. Nothing here touches the source.
+func Compact(ctx context.Context, env Env, userID int64, ds *Source, trigger string, parent *int64) (int64, *auth.Refusal, error) {
+	outputKey := SnapshotKey(&ds.ID)
+	sortKeys := ds.SortKeys
+	if sortKeys == "" {
+		sortKeys = "[]"
+	}
+	sk, err := pyjson.Loads(sortKeys)
+	if err != nil {
+		return 0, nil, ErrPython
+	}
+	body := pyjson.Object{{Key: "bucket", Value: ds.Bucket}, {Key: "key", Value: ds.Key}, {Key: "output_key", Value: outputKey},
+		{Key: "sort_keys", Value: sk}}
+	taskID, ref, err := SubmitTask(ctx, env.Engine, "/files/compact", body)
+	if err != nil || ref != nil {
+		return 0, ref, err
+	}
+	var id int64
+	err = env.DB.QueryRow(ctx, `INSERT INTO runs (kind, flow_id, datasource_id, task_id, status, launched_by, trigger_type, parent_run_id,
+		input_key, output_bucket, output_key, publish_description, publish_overwrite, publish_sort_keys, started_at)
+		VALUES ('compact', NULL, $1, $2, 'PENDING', $3, $4, $5, $6, $7, $8, '', false, '[]', $9) RETURNING id`,
+		ds.ID, taskID, userID, trigger, parent, ds.Key, ds.Bucket, outputKey, jobs.Now()).Scan(&id)
 	return id, nil, err
 }
 

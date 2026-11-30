@@ -202,7 +202,7 @@ func cellKey(c *cell) string {
 }
 
 var kindName = map[string]string{"flow": "flow", "refresh": "datasource", "script": "saved script", "container": "container",
-	"pushmail": "pushmail", "sql": "SQL script"}
+	"pushmail": "pushmail", "sql": "SQL script", "compact": "datasource"}
 
 // groupObject is a flow, datasource, saved script or SQL script a cell names.
 type groupObject struct {
@@ -221,6 +221,7 @@ func (q *request) groupObjects(g *groupDef) (map[string]map[int64]*groupObject, 
 	queries := map[string]string{
 		"flow":    `SELECT id, name, project_id, definition, '', 0, '' FROM flows WHERE id = ANY($1)`,
 		"refresh": `SELECT id, name, project_id, '', kind, 0, '' FROM datasources WHERE id = ANY($1)`,
+		"compact": `SELECT id, name, project_id, '', kind, 0, '' FROM datasources WHERE id = ANY($1)`,
 		"script":  `SELECT id, name, project_id, '', '', environment_id, '' FROM saved_scripts WHERE id = ANY($1)`,
 		"sql": `SELECT s.id, s.name, s.project_id, '', '', 0, coalesce(v.content, '') FROM sql_scripts s
 			LEFT JOIN sql_script_versions v ON v.script_id = s.id AND v.version = s.current_version WHERE s.id = ANY($1)`,
@@ -350,6 +351,12 @@ func (q *request) checked(def, before *groupDef) (*auth.Refusal, error) {
 				continue
 			}
 			inStep[k] = true
+			// the cells of a step run together: a compaction beside the refresh of its own
+			// datasource would read what the refresh is replacing
+			if other := map[string]string{"refresh": "compact", "compact": "refresh"}[c.kind]; other != "" && inStep[other+"\x00"+c.idText] {
+				errs = append(errs, fmt.Sprintf("step %d: datasource %s is refreshed and compacted in the same step: compact it in a later step", n+1, c.idText))
+				continue
+			}
 			if already[cellKey(c)] {
 				continue
 			}
@@ -1061,7 +1068,8 @@ func (q *request) groupRunsOut(runs []*runRow) ([]FlowGroupRunOut, error) {
 	}
 	folderOf := map[string]int64{}
 	scripts := map[int64]*flowaccess.SavedScript{}
-	for kind, table := range map[string]string{"flow": "flows", "refresh": "datasources", "sql": "sql_scripts", "script": "saved_scripts"} {
+	for kind, table := range map[string]string{"flow": "flows", "refresh": "datasources", "compact": "datasources", "sql": "sql_scripts",
+		"script": "saved_scripts"} {
 		if len(ids[kind]) == 0 {
 			continue
 		}

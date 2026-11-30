@@ -290,8 +290,9 @@ class PushmailCell(BaseModel):
 
 class FlowGroupCell(BaseModel):
     # run a flow, refresh a database datasource, run a saved script, run an image,
-    # send datasources by email, write a SQL script's datasource
-    kind: Literal["flow", "refresh", "script", "container", "pushmail", "sql"]
+    # send datasources by email, write a SQL script's datasource, compact a datasource
+    # kept in parts into one file (carried by the Go gateway only)
+    kind: Literal["flow", "refresh", "script", "container", "pushmail", "sql", "compact"]
     id: int  # of the flow, datasource, script or SQL script; a container or pushmail cell's own number in the group
     # a container cell's settings, as a Container node's data (registryId, repository,
     # tag, command, args, variables, cpu, memory, timeoutSeconds, retries…)

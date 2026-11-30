@@ -13,9 +13,10 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   Home's widgets and their rows, the flows, the datasources, the runs, the connections, the
   reports, Explore), whole in under half a second whatever its length, and every row answers
   the pointer from its first frame. What is not a list (an empty page's line, an editor) comes
-  in with one short fade. It happens once, when the content is there: a filter or a sort moves
-  nothing, and neither does the data grid. With reduced motion asked of the system it is one
-  short fade, with no order.
+  in with one short fade. It happens when a skeleton gives way to the content, and only then: a
+  sort, a refresh in the background and the data grid move nothing; a search or a filter that
+  loads its list again shows its skeleton, and the rows arrive as the first time. With reduced
+  motion asked of the system it is one short fade, with no order.
 - **A finish's reflections can drift.** A new switch under the sheen in the settings menu, off by
   default: the reflection the finish lays on the page wanders very slowly (a round in two
   minutes), so the page is never quite still and nobody sees it move. For every finish that has
@@ -23,6 +24,18 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   a box. It is not offered with reduced motion or more contrast asked of the system.
 - **A datasource's and a flow's detail open over a moment**, like every other expander of the
   app: these two rows still opened and closed at once.
+- **Groundwork for incremental datasources: parts, and a Compact cell in flow groups.** A
+  datasource can now be kept in parts, several Parquet files and the list that names them, read
+  as one table by all five engines (in place on the object storage where the engine can); its
+  row count and its profile's statistics come from the list and the files' footers. A flow
+  group has a new cell, **Compact**, which writes a datasource's parts into one file again,
+  sorted by the datasource's sort keys, on the worker's disk whatever the table's size, and
+  moves the datasource onto it only if the rows are all there and the datasource did not change
+  meanwhile ([flow groups](docs/capabilities/flow-groups.md#compacting-a-datasource)). The most
+  parts a datasource may gather is a new setting of Administration → Settings (64).
+  **Nothing makes a datasource in parts yet**: the incremental refresh that adds them comes in
+  a later release, so today every datasource is one file, a Compact cell finds nothing to do
+  and succeeds at once, and nothing else changes for a datasource.
 
 ## 1.5.2 «Augustus» — 2026-11-28
 

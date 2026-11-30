@@ -127,7 +127,7 @@ func runsPerformance(d *Deps) deps.Handler {
 		ctx := r.Context()
 		since := time.Now().UTC().Add(-time.Duration(days) * 24 * time.Hour)
 		rs, err := d.DB.Query(ctx, `SELECT kind, status, flow_id, datasource_id, rows_written, error, started_at, finished_at,
-			engine_started_at FROM runs WHERE started_at >= $1 ORDER BY started_at DESC LIMIT $2`, since, maxPerformanceRuns)
+			engine_started_at FROM runs WHERE started_at >= $1 AND kind <> 'compact' ORDER BY started_at DESC LIMIT $2`, since, maxPerformanceRuns)
 		if err != nil {
 			fail500(d, w, "performance", err)
 			return

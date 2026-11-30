@@ -1,13 +1,26 @@
 // Flow groups: a grid of steps kept in a folder like a flow. Each step is a row of
 // cells run at the same time (a flow to run, a database datasource to refresh, a
-// SQL script's datasource to write…); the rows run in order, and the first failed
-// step stops the group.
+// SQL script's datasource to write, a datasource kept in parts to compact…); the
+// rows run in order, and the first failed step stops the group.
 //
 // The gateway checks every cell when the grid is saved and again when it runs;
 // `cells` in the detail is the label of each cell as the reader may see it.
 import type { PreviewRequest } from '~/composables/usePlaceholders'
 
-export type FlowGroupCellKind = 'flow' | 'refresh' | 'script' | 'container' | 'pushmail' | 'sql'
+export type FlowGroupCellKind = 'flow' | 'refresh' | 'script' | 'container' | 'pushmail' | 'sql' | 'compact'
+
+/** A refresh and a compaction of the same datasource cannot share a step: the cells of a step
+ *  run together, and the compaction would read what the refresh is replacing. The kind that
+ *  must not sit beside `kind` for the same datasource, or null. */
+export function rivalKind(kind: FlowGroupCellKind): FlowGroupCellKind | null {
+  return kind === 'refresh' ? 'compact' : kind === 'compact' ? 'refresh' : null
+}
+
+/** Which datasources a Compact cell is offered for: the ones a refresh or a flow writes, the
+ *  only ones that can be kept in parts. An uploaded file never is. */
+export function compactable(kind: string | null | undefined): boolean {
+  return kind === 'database' || kind === 'flow'
+}
 
 /** A Pushmail cell: one email through an SMTP connection, one .xlsx per datasource,
  *  one PDF or Excel file per report (docs/specs/reports.md, «Sending»). */
