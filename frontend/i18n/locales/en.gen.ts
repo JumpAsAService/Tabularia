@@ -2688,6 +2688,7 @@ export default {
     "noRunsSearch": "No runs for this search.",
     "refresh": "Refresh",
     "refreshDatasource": "refresh datasource",
+    "compaction": "compaction",
     "runNumber": "run #{id}",
     "searchPlaceholder": "Search flow, source, author or error…",
     "statusAll": "All",
@@ -4230,6 +4231,10 @@ export default {
         "label": "Longest wait for an answer during an import",
         "help": "How long a database may send nothing before the import is declared failed. ClickHouse sends nothing until it has the first row, and on large tables it can stay silent for a long time. Must stay below the tasks' soft limit, so the error says what happened.",
       },
+      "ingest_max_parts": {
+        "label": "Parts of an incremental datasource, at most",
+        "help": "How many files an incremental datasource may gather before it must be compacted. Every file adds a fixed cost to each query that reads the datasource, whatever the query: with 64, a query takes up to a couple of seconds more than on one file. A refresh that would pass this number fails and asks for a compaction."
+      },
       "export_max_running_per_person": {
         "label": "Exports at once per person",
         "help": "How many exports and documents (CSV, Excel, SQL scripts' results, reports and dashboards) one person or service account may have being prepared together: they use the queue of the flows' runs, and without a cap one person could take all of it. From the interface, past the cap, people are asked to wait; code (the REST API with a token, a notebook's tabularia.report()) waits for its turn instead of failing.",
@@ -5100,6 +5105,9 @@ export default {
     "catalogHint": "Drag an item into a cell, or choose it from an empty cell.",
     "catalogFlows": "Flows",
     "catalogRefresh": "Datasources to refresh",
+    "kindCompact": "Compact",
+    "catalogCompact": "Datasources to compact",
+    "refreshAndCompact": "\"{name}\" cannot be refreshed and compacted in the same step: compact it in a later step",
     "catalogNoMatch": "Nothing matches \"{q}\"",
     "catalogNothing": "None you can see",
     "dragHint": "Drag \"{name}\" into a cell",

@@ -267,8 +267,12 @@ class InputExportRequest(BaseModel):
 def input_export(request: InputExportRequest):
     """404 when the datasource's file is gone (a refresh replaced it meanwhile: the
     run says so, and the next one reads the new one)."""
+    from app.engine import parts
     from app.utils import get_storage_service
 
+    refused = parts.refusal(request.key, "a script's input")
+    if refused:
+        raise HTTPException(status_code=409, detail=refused)
     fd, path = tempfile.mkstemp(suffix=".parquet")
     os.close(fd)
     try:

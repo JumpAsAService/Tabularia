@@ -39,6 +39,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from app.core.config import BigQuerySettings, get_settings
+from app.engine import parts
 from app.engine.base import DataSource, Engine, Operation, PreviewResult, RunResult, preview_rows
 from app.engine.cache import StepCache, plan_hashes, source_fingerprint
 from app.engine.bigquery_ops import _qi, get_bigquery_operation
@@ -360,15 +361,25 @@ class BigQueryContext:
         # HEAD on the bucket (free) gives the right error at once
         if not self.storage.object_exists(source.bucket, source.key):
             raise SourceNotFoundError(source.bucket, source.key)
+        # one file, or the parts of a datasource kept in parts (engine/parts.py): an external
+        # table takes several files as one. Each part is asked for first, as the source is:
+        # what BigQuery does of a listed file that is gone was never seen here, and a table
+        # with fewer rows must not be one of the answers
+        keys = parts.keys_of(self.storage, source)
+        if parts.is_manifest(source.key):
+            for key in keys:
+                if not self.storage.object_exists(source.bucket, key):
+                    raise parts.PartMissingError(source.key, key)
         alias = self.uid("src")
         ext = bigquery.ExternalConfig("PARQUET")
-        ext.source_uris = [f"gs://{source.bucket}/{source.key}"]
+        ext.source_uris = [f"gs://{source.bucket}/{key}" for key in keys]
         self.tables[alias] = ext
         sql = f"SELECT * FROM {_qi(alias)}"
         # BigQuery normalizes the parquet names it does not allow by itself ("Company
-        # Name" → Company_Name): the true names (the file's footer) are paired by
-        # POSITION with those BigQuery exposes (dry run, free)
-        names = parquet_column_names(self.storage, source.bucket, source.key)
+        # Name" → Company_Name): the true names (the file's footer; the first part's, the
+        # parts have the same columns) are paired by POSITION with those BigQuery exposes
+        # (dry run, free)
+        names = parquet_column_names(self.storage, source.bucket, keys[0])
         if names is not None:
             if all(_SAFE_NAME.match(n) for n in names):
                 for n in names:

@@ -37,6 +37,7 @@ from app.engine.base import (
     preview_rows,
 )
 from app.engine.cache import StepCache, plan_hashes, source_fingerprint
+from app.engine import parts
 from app.engine.context import OperationContext
 from app.engine.exceptions import EngineError, OperationError
 from app.engine.operations import get_operation
@@ -195,6 +196,7 @@ class PolarsEngine(DeferredStepCache, Engine):
         return int(lf.head(n + 1).select(pl.len()).collect(engine="streaming").item())
 
     # ── Preview (sincrona) ────────────────────────────────────────────────
+    @parts.said_when_a_part_is_gone
     def preview(
         self,
         source: DataSource,
@@ -270,6 +272,7 @@ class PolarsEngine(DeferredStepCache, Engine):
         lengths = c.str.len_chars()
         return lengths.min() if func == "min_len" else lengths.max()
 
+    @parts.said_when_a_part_is_gone
     def profile_aggregates(self, source, operations, specs, sample, use_cache=False) -> dict[str, Any]:
         def run(lf):
             df = lf.select([self._profile_expr(f, c).alias(a) for a, f, c in specs]).collect(engine="streaming")
@@ -277,6 +280,7 @@ class PolarsEngine(DeferredStepCache, Engine):
 
         return self._profile_frame(source, operations, sample, use_cache, run)
 
+    @parts.said_when_a_part_is_gone
     def profile_top(self, source, operations, column, sample, k, use_cache=False) -> list[tuple[Any, int]]:
         def run(lf):
             df = (lf.select(pl.col(column).alias("v")).drop_nulls().group_by("v").agg(pl.len().alias("n"))
@@ -285,6 +289,7 @@ class PolarsEngine(DeferredStepCache, Engine):
 
         return self._profile_frame(source, operations, sample, use_cache, run)
 
+    @parts.said_when_a_part_is_gone
     def profile_histogram(self, source, operations, column, sample, lo, hi, bins, use_cache=False) -> list[tuple[int, int]]:
         width = (hi - lo) / bins if hi > lo else 1.0
 
@@ -302,6 +307,7 @@ class PolarsEngine(DeferredStepCache, Engine):
     # collect of the Excel export never goes beyond ~1M rows.
     XLSX_MAX_ROWS = 1_048_576 - 1  # -1: one row is the header
 
+    @parts.said_when_a_part_is_gone
     def count(self, source: DataSource) -> int:
         """The rows of a source, counted in streaming (memory: nothing)."""
         with self._session(direct=True) as ctx:
@@ -311,6 +317,7 @@ class PolarsEngine(DeferredStepCache, Engine):
             except _POLARS_ERRORS as e:
                 raise EngineError(f"Error while reading the data: {e}") from e
 
+    @parts.said_when_a_part_is_gone
     def export(
         self,
         source: DataSource,
@@ -377,6 +384,7 @@ class PolarsEngine(DeferredStepCache, Engine):
                 raise EngineError(f"Error while running the flow: {e}") from e
 
     # ── Run (materializes the whole output) ──────────────────────────────
+    @parts.said_when_a_part_is_gone
     def run(
         self,
         source: DataSource,

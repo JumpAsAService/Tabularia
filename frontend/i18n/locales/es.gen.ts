@@ -2660,6 +2660,7 @@ export default {
     "noRunsSearch": "Ninguna ejecución para esta búsqueda.",
     "refresh": "Actualizar",
     "refreshDatasource": "actualización de la fuente de datos",
+    "compaction": "compactación",
     "runNumber": "ejecución n.º{id}",
     "searchPlaceholder": "Buscar flujo, origen, autor o error…",
     "statusAll": "Todos",
@@ -4202,6 +4203,10 @@ export default {
         "label": "Espera máxima de una respuesta durante una importación",
         "help": "Cuánto tiempo puede una base de datos no enviar nada antes de dar la importación por fallida. ClickHouse no envía nada hasta tener la primera fila, y en tablas grandes puede callar mucho tiempo. Debe quedar por debajo del límite suave de las tareas, para que el error diga qué pasó.",
       },
+      "ingest_max_parts": {
+        "label": "Partes de una datasource incremental, como máximo",
+        "help": "Cuántos archivos puede acumular una datasource incremental antes de tener que compactarse. Cada archivo añade un coste fijo a cada consulta que lee la datasource, sea cual sea la consulta: con 64, una consulta tarda hasta un par de segundos más que sobre un solo archivo. Una actualización que superaría este número falla y pide una compactación."
+      },
       "export_max_running_per_person": {
         "label": "Exportaciones simultáneas por persona",
         "help": "Cuántas exportaciones y documentos (CSV, Excel, resultados de scripts SQL, informes y paneles) puede tener en preparación a la vez una persona o una cuenta de servicio: usan la cola de las ejecuciones de los flujos, y sin tope una sola persona podría ocuparla entera. Desde la interfaz, por encima del tope, se pide esperar; el código (la API REST con un token, tabularia.report() de un notebook) espera su turno en lugar de fallar.",
@@ -5072,6 +5077,9 @@ export default {
     "catalogHint": "Arrastra un elemento a una celda, o elígelo desde una celda vacía.",
     "catalogFlows": "Flujos",
     "catalogRefresh": "Datasources que actualizar",
+    "kindCompact": "Compactar",
+    "catalogCompact": "Datasources para compactar",
+    "refreshAndCompact": "«{name}» no se puede actualizar y compactar en el mismo paso: compáctala en un paso posterior",
     "catalogNoMatch": "Nada coincide con \"{q}\"",
     "catalogNothing": "Ninguno visible para ti",
     "dragHint": "Arrastra \"{name}\" a una celda",

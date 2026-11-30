@@ -24,6 +24,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from app.core.config import get_settings
+from app.engine import parts
 
 from app.engine.dbt_export import (
     SEED_MAX_ROWS,
@@ -232,6 +233,9 @@ def _read_seeds(seeds: list[SeedSpec], dialect: str | None = None) -> list[dict]
         fd, path = tempfile.mkstemp(suffix=".parquet", prefix="dbt_seed_")
         os.close(fd)
         try:
+            refused = parts.refusal(s.key, "a dbt seed")
+            if refused:
+                raise DbtExportError(f"seed «{s.name}»: {refused}", "seed_unreadable", seed=s.name, detail=refused)
             storage.download_file(s.bucket, s.key, path)
             lf = pl.scan_parquet(path)
             n = lf.select(pl.len()).collect().item()

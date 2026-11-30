@@ -131,6 +131,7 @@ CONNECTION_KEYS = frozenset(v.key for v in CLICKHOUSE_CONNECTION)
 ITEMS: tuple[Item, ...] = (
     Item("ingest.parquet_row_group_rows", "import", "rows", 10_000, 5_000_000),
     Item("ingest.db_read_timeout_seconds", "import", "seconds", 30, 86_400),
+    Item("ingest.max_parts", "import", "files", 2, 256),
     Item("export.max_rows", "export", "rows", 0, 100_000_000),
     Item("export.max_running_per_person", "export", "exports", 1, 50),
     Item("celery.task_time_limit", "execution", "seconds", 60, SEVEN_DAYS),

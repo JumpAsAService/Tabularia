@@ -180,48 +180,82 @@ def assemble(columns: list[dict[str, str]], row: dict[str, Any], footer: dict | 
 
 
 # ── the footer ──────────────────────────────────────────────────────────────
+def _footer_columns(meta) -> dict[str, tuple[int | None, bool, Any, Any]]:
+    """What one footer says of its flat columns: {name: (nulls, ranged, least, greatest)}, the
+    values as the footer holds them. `nulls` is None when a row group does not say them;
+    `ranged` is False when a row group with a value does not say its min and max."""
+    arrow = meta.schema.to_arrow_schema()
+    flat = {f.name for f in arrow if not (hasattr(f.type, "num_fields") and f.type.num_fields)
+            and not str(f.type).startswith(("list", "large_list", "struct", "map", "fixed_size_list"))}
+    cols: dict[str, tuple[int | None, bool, Any, Any]] = {}
+    for j in range(meta.num_columns):
+        path = meta.schema.column(j).path
+        if path not in flat or path in cols:
+            continue
+        nulls: int | None = 0
+        lo = hi = None
+        ranged = True
+        for i in range(meta.num_row_groups):
+            rg = meta.row_group(i)
+            st = rg.column(j).statistics
+            if st is None or not st.has_null_count:
+                nulls = None
+                ranged = False
+                break
+            nulls += int(st.null_count)
+            if st.null_count >= rg.num_rows:
+                continue  # nothing but nulls here: no min and max to have
+            if not st.has_min_max:
+                ranged = False
+                continue
+            a, b = _stat_value(st.min), _stat_value(st.max)
+            if a is _NO or b is _NO:
+                ranged = False
+                continue
+            lo = a if lo is None or a < lo else lo
+            hi = b if hi is None or b > hi else hi
+        cols[path] = (nulls, ranged, lo, hi)
+    return cols
+
+
 def footer_stats(storage, bucket: str, key: str) -> dict[str, Any] | None:
     """{"rows", "columns": {name: {"nulls", "range", "min", "max"}}} from a parquet's footer:
     the nulls when every row group says them, the min and max when every row group with a
     value says them. Only the flat columns; a statistic that is missing is None, never a
-    guess. None when the footer cannot be read."""
-    meta = rowcount.parquet_metadata(storage, bucket, key)
-    if meta is None:
-        return None
+    guess. None when the footer cannot be read.
+
+    A datasource kept in parts (engine/parts.py) is the footers of its parts put together, one
+    request a part: the nulls added, the least of the least, the greatest of the greatest. What
+    one part does not say is not said of the whole."""
+    from app.engine import parts
+
     try:
-        arrow = meta.schema.to_arrow_schema()
-        flat = {f.name for f in arrow if not (hasattr(f.type, "num_fields") and f.type.num_fields)
-                and not str(f.type).startswith(("list", "large_list", "struct", "map", "fixed_size_list"))}
-        cols: dict[str, dict[str, Any]] = {}
-        for j in range(meta.num_columns):
-            path = meta.schema.column(j).path
-            if path not in flat or path in cols:
+        keys = [key]
+        if parts.is_manifest(key):
+            keys = parts.load(storage, bucket, key).keys
+        rows = 0
+        whole: dict[str, tuple[int | None, bool, Any, Any]] | None = None
+        for part in keys:
+            meta = rowcount.parquet_metadata(storage, bucket, part)
+            if meta is None:
+                return None
+            rows += int(meta.num_rows)
+            cols = _footer_columns(meta)
+            if whole is None:
+                whole = cols
                 continue
-            nulls: int | None = 0
-            lo = hi = None
-            ranged = True
-            for i in range(meta.num_row_groups):
-                rg = meta.row_group(i)
-                st = rg.column(j).statistics
-                if st is None or not st.has_null_count:
-                    nulls = None
-                    ranged = False
-                    break
-                nulls += int(st.null_count)
-                if st.null_count >= rg.num_rows:
-                    continue  # nothing but nulls here: no min and max to have
-                if not st.has_min_max:
-                    ranged = False
-                    continue
-                a, b = _stat_value(st.min), _stat_value(st.max)
-                if a is _NO or b is _NO:
-                    ranged = False
-                    continue
-                lo = a if lo is None or a < lo else lo
-                hi = b if hi is None or b > hi else hi
-            cols[path] = {"nulls": nulls, "range": bool(ranged and lo is not None),
-                          "min": plain(lo) if ranged else None, "max": plain(hi) if ranged else None}
-        return {"rows": int(meta.num_rows), "columns": cols}
+            if cols.keys() != whole.keys():
+                return None  # parts have the same columns by rule: when they do not, a query answers
+            for name, (nulls, ranged, lo, hi) in cols.items():
+                w_nulls, w_ranged, w_lo, w_hi = whole[name]
+                if lo is not None:
+                    w_lo = lo if w_lo is None or lo < w_lo else w_lo
+                    w_hi = hi if w_hi is None or hi > w_hi else w_hi
+                whole[name] = (None if nulls is None or w_nulls is None else w_nulls + nulls, w_ranged and ranged, w_lo, w_hi)
+        return {"rows": rows, "columns": {
+            name: {"nulls": nulls, "range": bool(ranged and lo is not None),
+                   "min": plain(lo) if ranged else None, "max": plain(hi) if ranged else None}
+            for name, (nulls, ranged, lo, hi) in (whole or {}).items()}}
     except Exception as e:  # noqa: BLE001 — a footer we cannot read is a query instead
         logger.info("profile: the statistics of %s/%s were not read (%s)", bucket, key, e)
         return None

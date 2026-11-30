@@ -765,6 +765,37 @@ def ingest_database_task(
     return out
 
 
+@celery_app.task(name="app.tasks.jobs.compact_task")
+def compact_task(bucket: str, key: str, output_key: str, sort_keys: list[str] | None = None) -> dict:
+    """
+    Compaction of a datasource kept in parts (engine/parts_write.py): its parts written into
+    the one parquet at `output_key`, sorted by the datasource's sort keys, by DuckDB on disk.
+
+    Nothing is deleted here: `dropped` names the objects nobody needs once the datasource
+    points at the file, and the gateway queues them. A datasource that is one file already
+    answers `compacted: false` and writes nothing.
+    """
+    from app.engine import parts_write
+    from app.utils import get_storage_service
+
+    logger.info(f"🚀 Starting compact_task: {key} → {output_key}")
+    advances = _Progress()
+    result = parts_write.compact(get_storage_service(), bucket, key, output_key, sort_keys or [], progress=advances)
+    logger.info(f"✅ Completed compact_task: {key} ({result['parts']} parts, compacted: {result['compacted']})")
+    out = {
+        "status": "success",
+        "bucket": bucket,
+        "compacted": result["compacted"],
+        "parts": result["parts"],
+        "dropped": result["dropped"],
+        "processed_at": time.time(),
+    }
+    if result["compacted"]:
+        out.update(output_key=result["key"], rows_written=result["rows"], columns=result["columns"],
+                   sorted_by=result["sorted_by"])
+    return out
+
+
 @celery_app.task(name="app.tasks.jobs.convert_to_parquet_task")
 def convert_to_parquet_task(
     dataset_id: str,

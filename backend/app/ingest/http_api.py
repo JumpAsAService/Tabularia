@@ -1335,6 +1335,11 @@ def try_call(conn: ApiConnectionSpec, source: ApiSourceSpec, last_refresh: str |
 def _read_previous(storage, previous: dict | None, tmp: str) -> pl.DataFrame | None:
     if not previous or not previous.get("key"):
         return None
+    from app.engine import parts
+
+    refused = parts.refusal(previous["key"], "the append by key")
+    if refused:
+        raise ApiError(refused)
     local = os.path.join(tmp, "previous.parquet")
     try:
         storage.download_file(previous.get("bucket") or "", previous["key"], local)

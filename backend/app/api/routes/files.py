@@ -14,7 +14,9 @@ import tempfile
 from typing import Optional
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from pydantic import BaseModel
 
+from app.api.models import TaskResponse
 from app.engine import EngineError
 from app.ingest import (
     CsvOptions,
@@ -91,6 +93,13 @@ def copy_object(bucket: str, source_key: str, target_key: str):
     managed data prefixes, and the copy always goes under datasets/."""
     if not source_key.startswith(("datasets/", "out/")) or not target_key.startswith("datasets/"):
         raise HTTPException(422, "keys outside the managed data prefixes")
+    from app.engine import parts
+
+    # a datasource kept in parts is not one object: copying its manifest alone would make two
+    # datasources share their parts (docs/specs/incremental-parts-format.md)
+    refused = parts.refusal(source_key, "a copy")
+    if refused:
+        raise HTTPException(409, refused)
     from botocore.exceptions import ClientError
 
     from app.utils import get_storage_service
@@ -101,6 +110,42 @@ def copy_object(bucket: str, source_key: str, target_key: str):
         if str(e.response.get("Error", {}).get("Code", "")) in ("404", "NoSuchKey"):
             raise HTTPException(404, f"no data file at {source_key}") from e
         raise
+
+
+class CompactRequest(BaseModel):
+    key: str  # what the datasource points at: a manifest, or one parquet (nothing to do)
+    output_key: str  # the gateway's key for the one file
+    bucket: Optional[str] = None  # default: the engine's configured bucket
+    sort_keys: list[str] = []  # the datasource's own: the engine has no database
+
+
+@router.post("/compact", response_model=TaskResponse)
+def compact(request: CompactRequest):
+    """Queues the compaction of a datasource kept in parts: its parts written into ONE parquet
+    at `output_key` (docs/specs/incremental-parts-write.md). INTERNAL, for the gateway, which
+    moves the datasource onto the file when the task has succeeded and queues what the
+    task's result names as no longer needed. Limited to the datasets' folder."""
+    from app.engine import parts
+
+    if not request.output_key.startswith("datasets/") or not request.output_key.endswith(".parquet") \
+            or parts.is_manifest(request.output_key):
+        raise HTTPException(422, "the output key is not a parquet file of the datasets")
+    if not request.key.startswith(("datasets/", "out/")):
+        raise HTTPException(422, "keys outside the managed data prefixes")
+    from app.core.config import get_settings
+    from app.tasks.jobs import compact_task
+
+    bucket = get_settings().storage.bucket
+    if request.bucket and request.bucket != bucket:
+        raise HTTPException(422, "not the engine's bucket")
+    task = compact_task.delay(
+        bucket=bucket,
+        key=request.key,
+        output_key=request.output_key,
+        sort_keys=request.sort_keys,
+    )
+    logger.info("📩 Submitting compact_task: %s → %s", request.key, request.output_key)
+    return TaskResponse(task_id=task.id, status="submitted", message=f"Compacting {request.key} → {request.output_key}")
 
 
 @router.get("/presigned")
@@ -118,6 +163,12 @@ def presigned_link(bucket: str, key: str, expires: int = Query(600, ge=60, le=36
         raise HTTPException(422, "key outside the managed data prefixes")
     if bucket != get_settings().storage.bucket:
         raise HTTPException(422, "bucket outside the storage's own")
+    from app.engine import parts
+
+    # a link to a manifest would be a link to a list, not to the data
+    refused = parts.refusal(key, "a link to its file (a notebook, a data API)")
+    if refused:
+        raise HTTPException(409, refused)
     storage = get_storage_service()
     size = storage.object_size(bucket, key)
     if size is None:

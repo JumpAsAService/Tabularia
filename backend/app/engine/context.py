@@ -17,7 +17,6 @@ from botocore.exceptions import ClientError
 
 from app.core.panel_settings import value_at_start
 from app.engine.base import DataSource
-from app.engine.exceptions import SourceNotFoundError
 from app.engine.temporal import naive_utc_lazy
 
 logger = logging.getLogger(__name__)
@@ -58,37 +57,45 @@ class OperationContext:
         The temporary file stays on disk until `cleanup()` is called, so the lazy scan
         (and the streaming) can read it.
         """
+        from app.engine import parts
+
+        # one file, or the parts of a datasource kept in parts: read together as one table
+        keys = parts.keys_of(self.storage, source)
         if self.direct:
-            lf = self._scan_in_place(source)
+            lf = self._scan_in_place(source, keys)
             if lf is not None:
                 return lf
-        local_path = self.tempfile(".parquet")
-        try:
-            self.storage.download_file(source.bucket, source.key, local_path)
-        except ClientError as e:
-            code = str(e.response.get("Error", {}).get("Code", ""))
-            if code in _NOT_FOUND_CODES:
-                raise SourceNotFoundError(source.bucket, source.key) from e
-            raise
+        paths = []
+        for key in keys:
+            local_path = self.tempfile(".parquet")
+            try:
+                self.storage.download_file(source.bucket, key, local_path)
+            except ClientError as e:
+                code = str(e.response.get("Error", {}).get("Code", ""))
+                if code in _NOT_FOUND_CODES:
+                    raise parts.missing(source, keys, part=key) from e
+                raise
+            paths.append(local_path)
         # parquet written with a time zone (runs of the external ClickHouse with s3)
         # → naive UTC datetimes, every engine's standard
-        return naive_utc_lazy(pl.scan_parquet(local_path))
+        return naive_utc_lazy(pl.scan_parquet(paths[0] if len(paths) == 1 else paths))
 
-    def _scan_in_place(self, source: DataSource) -> pl.LazyFrame | None:
+    def _scan_in_place(self, source: DataSource, keys: list[str]) -> pl.LazyFrame | None:
         """The source opened on the object storage itself; None when it cannot be (a name
         Polars would read as a pattern, a storage that does not answer its client): the
         download decides then, and says what is wrong in its own words."""
-        from app.engine import storage_direct
+        from app.engine import parts, storage_direct
 
-        url = storage_direct.polars_url(source.bucket, source.key)
-        if url is None:
+        urls = storage_direct.polars_urls(source.bucket, keys)
+        if urls is None:
             return None
         try:
             # the schema is read here (the footer, one request): a missing source is known now
-            return naive_utc_lazy(pl.scan_parquet(url, storage_options=storage_direct.polars_options()))
+            return naive_utc_lazy(pl.scan_parquet(urls[0] if len(urls) == 1 else urls,
+                                                  storage_options=storage_direct.polars_options()))
         except Exception as e:  # noqa: BLE001 — Polars raises OSError or its own, by version
             if storage_direct.not_found(e):
-                raise SourceNotFoundError(source.bucket, source.key) from e
+                raise parts.missing(source, keys, detail=str(e)) from e
             logger.warning("Polars downloads %s/%s: reading it in place failed (%s)", source.bucket, source.key, type(e).__name__)
             return None
 

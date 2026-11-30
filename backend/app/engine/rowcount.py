@@ -148,6 +148,16 @@ def parquet_metadata(storage, bucket: str, key: str):
 def parquet_rows(storage, bucket: str, key: str) -> int | None:
     """The rows a parquet object holds, read from its footer. None when it cannot be read:
     then the rows are counted."""
+    from app.engine import parts
+
+    if parts.is_manifest(key):
+        # a datasource kept in parts: its manifest holds the rows, no part is opened. A
+        # manifest that cannot be read is not counted here: the query that follows says why
+        try:
+            return parts.load(storage, bucket, key).rows
+        except Exception as e:  # noqa: BLE001 — any doubt: count instead
+            logger.info("the list of parts %s/%s was not read (%s)", bucket, key, e)
+            return None
     meta = parquet_metadata(storage, bucket, key)
     return int(meta.num_rows) if meta is not None else None
 

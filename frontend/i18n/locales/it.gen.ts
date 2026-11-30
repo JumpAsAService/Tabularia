@@ -2688,6 +2688,7 @@ export default {
     "noRunsSearch": "Nessuna esecuzione per questa ricerca.",
     "refresh": "Aggiorna",
     "refreshDatasource": "aggiornamento datasource",
+    "compaction": "compattazione",
     "runNumber": "run #{id}",
     "searchPlaceholder": "Cerca flusso, sorgente, autore o errore…",
     "statusAll": "Tutti",
@@ -4230,6 +4231,10 @@ export default {
         "label": "Attesa massima di una risposta durante un import",
         "help": "Per quanto si aspetta un database senza ricevere niente prima di dichiarare fallito l'import. ClickHouse non manda nulla finché non ha la prima riga, e sulle tabelle grandi può tacere a lungo. Deve restare sotto il limite morbido dei task, così l'errore dice cosa è successo.",
       },
+      "ingest_max_parts": {
+        "label": "Parti di una datasource incrementale, al massimo",
+        "help": "Quanti file può accumulare una datasource incrementale prima di dover essere compattata. Ogni file aggiunge un costo fisso a ogni query che legge la datasource, qualunque sia la query: con 64, una query impiega fino a un paio di secondi in più rispetto a un file solo. Un refresh che supererebbe questo numero fallisce e chiede una compattazione."
+      },
       "export_max_running_per_person": {
         "label": "Export contemporanei per persona",
         "help": "Quanti export e documenti (CSV, Excel, risultati degli script SQL, report e dashboard) una persona o un account di servizio può avere in preparazione insieme: usano la coda delle esecuzioni dei flussi, e senza tetto una sola persona potrebbe occuparla tutta. Dall'interfaccia, oltre il tetto, si chiede di aspettare; il codice (API REST con un token, tabularia.report() di un notebook) aspetta il suo turno invece di fallire.",
@@ -5100,6 +5105,9 @@ export default {
     "catalogHint": "Trascina un elemento in una cella, oppure sceglilo da una cella vuota.",
     "catalogFlows": "Flussi",
     "catalogRefresh": "Datasource da aggiornare",
+    "kindCompact": "Compatta",
+    "catalogCompact": "Datasource da compattare",
+    "refreshAndCompact": "\"{name}\" non può essere aggiornata e compattata nello stesso passo: compattala in un passo successivo",
     "catalogNoMatch": "Nessun risultato per \"{q}\"",
     "catalogNothing": "Nessuno visibile per te",
     "dragHint": "Trascina \"{name}\" in una cella",

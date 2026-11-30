@@ -29,7 +29,7 @@ from botocore.exceptions import ClientError
 from chdb import session as chdb_session
 
 from app.core.panel_settings import value_at_start
-from app.engine import storage_direct
+from app.engine import parts, storage_direct
 from app.engine.base import DataSource, Engine, Operation, PreviewResult, RunResult, preview_rows
 from app.engine.cache import StepCache, plan_hashes, source_fingerprint
 from app.engine.chdb_ops import get_chdb_operation, temporal_safe_sql
@@ -49,6 +49,10 @@ _EXT_SORT = int(value_at_start("CHDB_MAX_BYTES_BEFORE_EXTERNAL_SORT"))
 _MAX_BYTES_IN_JOIN = int(value_at_start("CHDB_MAX_BYTES_IN_JOIN"))
 
 
+# the steps that read every row whatever LIMIT follows (the external engine's _SCAN_HEAVY)
+_WHOLE_SCAN = frozenset({"group_by", "pivot", "unpivot", "sort", "join", "union", "unique", "sql"})
+
+
 class ChdbContext:
     """The state of a running chDB chain: session, storage, temporary files and a
     generator of unique names. The chain is a SQL string (nested SELECTs); the
@@ -66,6 +70,8 @@ class ChdbContext:
         self.direct = direct
         self._n = 0
         self.preview_limit = preview_limit
+        # set by a preview whose rows are the first ones (see `scan`)
+        self.first_rows_in_order = False
 
     def uid(self, prefix: str) -> str:
         self._n += 1
@@ -132,21 +138,42 @@ class ChdbContext:
 
     # ── sources and chain ────────────────────────────────────────────────
     def scan(self, source: DataSource) -> str:
-        url = storage_direct.chdb_url(source.bucket, source.key) if self.direct else None
+        # one file, or the parts of a datasource kept in parts (engine/parts.py), read as one
+        # table: `s3()` and `file()` take a list of names in braces
+        keys = parts.keys_of(self.storage, source)
+        if len(keys) > 1 and self.first_rows_in_order:
+            # the files of a list are read on parallel streams: the first rows were whichever
+            # part answered first, other rows at every request (seen: four parts, the first
+            # fifty rows from another part each time). On one stream, and each file in its own
+            # order, they are the first part's
+            self.session.query("SET max_threads = 1")
+            self.session.query("SET input_format_parquet_preserve_order = 1")
+        url = storage_direct.chdb_url_of(source.bucket, keys) if self.direct else None
+        key = source.key
         try:
             if url is not None:
                 # read in place by ranges: here only asked whether it is there, so that a
-                # missing source says so instead of failing inside the query
+                # missing source says so instead of failing inside the query. A part that is
+                # gone fails inside the query, and the entry points say it (parts.py)
                 self.storage.head_object(source.bucket, source.key)
                 return storage_direct.chdb_source_sql(url)
-            path = self.tempfile()
-            self.storage.download_file(source.bucket, source.key, path)
+            paths = []
+            for key in keys:
+                path = self.tempfile()
+                self.storage.download_file(source.bucket, key, path)
+                paths.append(path)
         except ClientError as e:
             code = str(e.response.get("Error", {}).get("Code", ""))
             if code in _NOT_FOUND_CODES:
-                raise SourceNotFoundError(source.bucket, source.key) from e
+                if key == source.key:  # the source itself (or its manifest)
+                    raise SourceNotFoundError(source.bucket, source.key) from e
+                raise parts.missing(source, keys, part=key) from e
             raise
-        return f"SELECT * FROM file('{path}', Parquet)"
+        if len(paths) == 1:
+            return f"SELECT * FROM file('{paths[0]}', Parquet)"
+        folder = os.path.commonpath(paths)
+        names = storage_direct.braces([os.path.relpath(path, folder) for path in paths])
+        return f"SELECT * FROM file('{folder}/{names}', Parquet)"
 
     def apply(self, sql: str, ops, index_offset: int = 0) -> str:
         for i, op in enumerate(ops):
@@ -282,6 +309,7 @@ class ChdbEngine(DeferredStepCache, Engine):
             shutil.rmtree(state_dir, ignore_errors=True)
 
     # ── Preview (synchronous, only N rows in RAM) ──────────────────────────
+    @parts.said_when_a_part_is_gone
     def preview(
         self,
         source: DataSource,
@@ -296,6 +324,9 @@ class ChdbEngine(DeferredStepCache, Engine):
         tmp: list[str] = []
         try:
             ctx = ChdbContext(sess, self.storage, tmp, preview_limit=limit + 1, direct=self.direct)
+            # the first rows of a datasource in parts are the first part's: only where the first
+            # rows are what is asked, never for a scan of everything, which wants its threads
+            ctx.first_rows_in_order = not any(op.type in _WHOLE_SCAN for op in ops)
             if use_cache:
                 self._defer_materialization(source, ops[:-1])
             cstate, ccap = self._cache_state(source, ops[:-1], use_cache)  # AFTER the answer, in a task of its own
@@ -328,6 +359,7 @@ class ChdbEngine(DeferredStepCache, Engine):
             self._cleanup(tmp, state_dir)
 
     # ── Run (materializza l'output in streaming su disco) ─────────────────
+    @parts.said_when_a_part_is_gone
     def run(
         self,
         source: DataSource,

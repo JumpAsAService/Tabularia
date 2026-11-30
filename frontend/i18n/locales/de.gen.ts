@@ -2660,6 +2660,7 @@ export default {
     "noRunsSearch": "Keine Ausführungen für diese Suche.",
     "refresh": "Aktualisieren",
     "refreshDatasource": "Datenquelle aktualisieren",
+    "compaction": "Verdichtung",
     "runNumber": "Ausführung Nr. {id}",
     "searchPlaceholder": "Flow, Quelle, Autor oder Fehler suchen…",
     "statusAll": "Alle",
@@ -4202,6 +4203,10 @@ export default {
         "label": "Längste Wartezeit auf eine Antwort beim Import",
         "help": "Wie lange eine Datenbank nichts senden darf, bevor der Import als gescheitert gilt. ClickHouse sendet nichts, bis die erste Zeile da ist, und bei großen Tabellen kann es lange still bleiben. Muss unter dem weichen Limit der Aufgaben bleiben, damit der Fehler sagt, was passiert ist.",
       },
+      "ingest_max_parts": {
+        "label": "Teile einer inkrementellen Datasource, höchstens",
+        "help": "Wie viele Dateien eine inkrementelle Datasource ansammeln darf, bevor sie verdichtet werden muss. Jede Datei fügt jeder Abfrage, die die Datasource liest, feste Kosten hinzu, gleich welche Abfrage: mit 64 dauert eine Abfrage bis zu ein paar Sekunden länger als bei einer einzigen Datei. Eine Aktualisierung, die diese Zahl überschreiten würde, schlägt fehl und verlangt eine Verdichtung."
+      },
       "export_max_running_per_person": {
         "label": "Gleichzeitige Exporte pro Person",
         "help": "Wie viele Exporte und Dokumente (CSV, Excel, Ergebnisse von SQL-Skripten, Reports und Dashboards) eine Person oder ein Dienstkonto gleichzeitig in Vorbereitung haben darf: sie nutzen die Warteschlange der Flow-Ausführungen, und ohne Obergrenze könnte eine einzige Person sie ganz belegen. In der Oberfläche wird oberhalb der Grenze um Geduld gebeten; Code (die REST-API mit einem Token, tabularia.report() eines Notebooks) wartet, bis er an der Reihe ist, statt zu scheitern.",
@@ -5072,6 +5077,9 @@ export default {
     "catalogHint": "Ziehe ein Element in eine Zelle oder wähle es in einer leeren Zelle aus.",
     "catalogFlows": "Flows",
     "catalogRefresh": "Zu aktualisierende Datasources",
+    "kindCompact": "Verdichten",
+    "catalogCompact": "Zu verdichtende Datasources",
+    "refreshAndCompact": "„{name}“ kann nicht im selben Schritt aktualisiert und verdichtet werden: in einem späteren Schritt verdichten",
     "catalogNoMatch": "Keine Treffer für „{q}“",
     "catalogNothing": "Keine für dich sichtbar",
     "dragHint": "„{name}“ in eine Zelle ziehen",

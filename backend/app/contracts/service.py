@@ -17,9 +17,18 @@ logger = logging.getLogger(__name__)
 
 
 def _scan(bucket: str, key: str, workdir: str) -> pl.LazyFrame:
-    local = os.path.join(workdir, "snapshot.parquet")
-    get_storage_service().download_file(bucket, key, local)
-    return naive_utc_lazy(pl.scan_parquet(local))
+    """The snapshot to judge, downloaded: one file, or the parts of a datasource kept in parts
+    (engine/parts.py), which an incremental refresh hands over as its new version."""
+    from app.engine import parts
+    from app.engine.base import DataSource
+
+    storage = get_storage_service()
+    paths = []
+    for i, part in enumerate(parts.keys_of(storage, DataSource(bucket=bucket, key=key))):
+        local = os.path.join(workdir, "snapshot.parquet" if i == 0 else f"snapshot-{i}.parquet")
+        storage.download_file(bucket, part, local)
+        paths.append(local)
+    return naive_utc_lazy(pl.scan_parquet(paths[0] if len(paths) == 1 else paths))
 
 
 def evaluate_key(bucket: str, key: str, document: dict, snapshot_at: datetime | None = None) -> dict:

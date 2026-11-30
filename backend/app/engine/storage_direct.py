@@ -127,6 +127,13 @@ def duckdb_url(bucket: str, key: str) -> str | None:
     return f"s3://{bucket}/{key}" if _addressable(bucket, key) else None
 
 
+def duckdb_urls(bucket: str, keys: list[str]) -> list[str] | None:
+    """The addresses of the files that are one source (a datasource in parts: engine/parts.py),
+    or None when one of them cannot be addressed: the source is then downloaded whole."""
+    urls = [duckdb_url(bucket, key) for key in keys]
+    return None if any(url is None for url in urls) else urls
+
+
 # ── chDB ──────────────────────────────────────────────────────────────────────
 @lru_cache(maxsize=1)
 def chdb_available() -> bool:
@@ -151,6 +158,23 @@ def chdb_url(bucket: str, key: str) -> str | None:
     endpoint = urlparse(st.endpoint or "")
     base = f"{endpoint.scheme}://{endpoint.netloc}" if endpoint.netloc else f"https://s3.{st.region or 'us-east-1'}.amazonaws.com"
     return f"{base}/{bucket}/{key}"
+
+
+def braces(names: list[str]) -> str:
+    """Several names as the one pattern ClickHouse's `s3()` and `file()` read as «each of
+    these»: `{a,b,c}`. The names may hold `/` (verified on the server 24.8 and on chDB); one
+    name is itself. Only for names with no pattern character of their own: a manifest's parts
+    are such by rule (engine/parts.py)."""
+    return names[0] if len(names) == 1 else "{" + ",".join(names) + "}"
+
+
+def chdb_url_of(bucket: str, keys: list[str]) -> str | None:
+    """The one address of the files that are a source, for `s3()`; None when one of them
+    cannot be addressed (the source is then downloaded)."""
+    if not all(_addressable(bucket, key) for key in keys):
+        return None
+    whole = chdb_url(bucket, "")
+    return None if whole is None else whole + braces(keys)
 
 
 def chdb_source_sql(url: str) -> str:
@@ -183,6 +207,12 @@ def polars_options() -> dict[str, str]:
 def polars_url(bucket: str, key: str) -> str | None:
     """`s3://bucket/key`, or None for a name Polars would read as a pattern."""
     return f"s3://{bucket}/{key}" if _addressable(bucket, key) else None
+
+
+def polars_urls(bucket: str, keys: list[str]) -> list[str] | None:
+    """As `duckdb_urls`, for a Polars scan."""
+    urls = [polars_url(bucket, key) for key in keys]
+    return None if any(url is None for url in urls) else urls
 
 
 def not_found(error: Exception) -> bool:

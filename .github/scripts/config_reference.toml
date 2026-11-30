@@ -1235,6 +1235,9 @@ text = "Rows per parquet row group written by imports. Large groups let the engi
 [var.INGEST__DB_READ_TIMEOUT_SECONDS]
 text = "How long an import from ClickHouse, or a write into it, waits while the server sends nothing (it may sort a whole table before the first row). Keep it below `CELERY__TASK_SOFT_TIME_LIMIT`, so people read this error and not a killed task."
 
+[var.INGEST__MAX_PARTS]
+text = "The most files an incremental datasource may gather before it must be compacted. Every file adds a fixed cost to each query that reads the datasource (about 25 ms on a remote storage), so a refresh that would pass this number fails and asks for a compaction."
+
 [var.EXPORT__MAX_ROWS]
 text = "Rows of a CSV download from the editor, the viewer or the chat: the browser holds the whole file in memory. Larger results go through an Output node. 0 = no cap."
 

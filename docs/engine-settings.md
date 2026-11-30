@@ -265,6 +265,7 @@ Container node) or greyed out (an engine that is not configured).
 |---|---|---|---|
 | Rows per row group | `INGEST__PARQUET_ROW_GROUP_ROWS` | 10,000 – 5,000,000 | live |
 | Longest wait for an answer during an import | `INGEST__DB_READ_TIMEOUT_SECONDS` | 30 s – 1 d | live |
+| Parts of an incremental datasource, at most | `INGEST__MAX_PARTS` | 2 – 256 | live |
 
 **Export**
 

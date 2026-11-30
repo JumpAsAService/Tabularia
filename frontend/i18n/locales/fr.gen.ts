@@ -2660,6 +2660,7 @@ export default {
     "noRunsSearch": "Aucune exécution pour cette recherche.",
     "refresh": "Actualiser",
     "refreshDatasource": "actualisation de la source de données",
+    "compaction": "compactage",
     "runNumber": "exécution nº{id}",
     "searchPlaceholder": "Rechercher un flux, une source, un auteur ou une erreur…",
     "statusAll": "Tous",
@@ -4202,6 +4203,10 @@ export default {
         "label": "Attente maximale d'une réponse pendant un import",
         "help": "Combien de temps une base de données peut ne rien envoyer avant que l'import soit déclaré en échec. ClickHouse n'envoie rien tant qu'il n'a pas la première ligne, et sur de grandes tables il peut rester longtemps silencieux. Doit rester sous la limite souple des tâches, pour que l'erreur dise ce qui s'est passé.",
       },
+      "ingest_max_parts": {
+        "label": "Parties d'une datasource incrémentale, au maximum",
+        "help": "Combien de fichiers une datasource incrémentale peut accumuler avant de devoir être compactée. Chaque fichier ajoute un coût fixe à chaque requête qui lit la datasource, quelle que soit la requête : avec 64, une requête prend jusqu'à deux secondes de plus que sur un seul fichier. Une actualisation qui dépasserait ce nombre échoue et demande un compactage."
+      },
       "export_max_running_per_person": {
         "label": "Exports simultanés par personne",
         "help": "Combien d'exports et de documents (CSV, Excel, résultats des scripts SQL, rapports et tableaux de bord) une personne ou un compte de service peut avoir en préparation en même temps : ils utilisent la file des exécutions des flux, et sans plafond une seule personne pourrait l'occuper entièrement. Depuis l'interface, au-delà du plafond, on demande d'attendre ; le code (l'API REST avec un jeton, tabularia.report() d'un notebook) attend son tour au lieu d'échouer.",
@@ -5072,6 +5077,9 @@ export default {
     "catalogHint": "Faites glisser un élément dans une cellule, ou choisissez-le depuis une cellule vide.",
     "catalogFlows": "Flux",
     "catalogRefresh": "Datasources à actualiser",
+    "kindCompact": "Compacter",
+    "catalogCompact": "Datasources à compacter",
+    "refreshAndCompact": "« {name} » ne peut pas être actualisée et compactée dans la même étape : compactez-la dans une étape suivante",
     "catalogNoMatch": "Aucun résultat pour « {q} »",
     "catalogNothing": "Aucun visible pour vous",
     "dragHint": "Faites glisser « {name} » dans une cellule",

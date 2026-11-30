@@ -239,6 +239,11 @@ def provenance_last(table: pl.DataFrame, provenance: list[str]) -> pl.DataFrame:
 def read_previous(storage, previous: dict | None, tmp: str, error: type[IngestError]) -> pl.DataFrame | None:
     if not previous or not previous.get("key"):
         return None
+    from app.engine import parts
+
+    refused = parts.refusal(previous["key"], "the append by key")
+    if refused:
+        raise error(refused)
     local = os.path.join(tmp, "previous.parquet")
     try:
         storage.download_file(previous.get("bucket") or "", previous["key"], local)

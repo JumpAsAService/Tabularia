@@ -544,6 +544,14 @@ class IngestSettings(BaseModel):
     # waits reads this error and not the killed task's. The connection test and the
     # table list keep 300 s: they answer at once.
     db_read_timeout_seconds: int = Field(default=3000, ge=10)
+    # The most PARTS an incremental datasource may gather before it must be compacted
+    # (env: INGEST__MAX_PARTS; docs/specs/incremental-parts-format.md). Every part adds a
+    # fixed price to every query that reads the datasource, whatever the query: about
+    # 25 ms on DuckDB reading a remote bucket (8M rows as 1, 64 and 512 parts: a count took
+    # 0.24, 2.6 and 14.3 s, and the data read is the same). It binds the WRITERS: a refresh
+    # that would pass it fails and asks for a compaction. A reader takes up to
+    # engine.parts.READ_MAX_PARTS, so lowering this never makes a datasource unreadable.
+    max_parts: int = Field(default=64, ge=1, le=1024)
 
 
 class ExportSettings(BaseModel):

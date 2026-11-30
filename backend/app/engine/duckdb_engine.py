@@ -25,11 +25,11 @@ import duckdb
 import polars as pl
 from botocore.exceptions import ClientError
 
-from app.engine import duckdb_budget, storage_direct
+from app.engine import duckdb_budget, parts, storage_direct
 from app.engine.base import DataSource, Engine, Operation, PreviewResult, RunResult, preview_rows
 from app.engine.cache import StepCache, plan_hashes, source_fingerprint
 from app.engine.duckdb_ops import _qi, get_duck_operation
-from app.engine.exceptions import EngineError, OperationError, SourceNotFoundError
+from app.engine.exceptions import EngineError, OperationError
 from app.engine.polars_engine import _coerce_ops, _columns_of
 from app.engine.query_tag import was_interrupted
 from app.engine.rowcount import ends_in_aggregation
@@ -70,25 +70,31 @@ class DuckContext:
         return path
 
     def scan(self, source: DataSource):
-        address = storage_direct.duckdb_url(source.bucket, source.key) if self.direct else None
-        if address is not None:
+        # one file, or the parts of a datasource kept in parts (engine/parts.py): read together
+        # as one table, in the order they were added
+        keys = parts.keys_of(self.storage, source)
+        addresses = storage_direct.duckdb_urls(source.bucket, keys) if self.direct else None
+        if addresses is not None:
             # by ranges: the footer, then only the columns and row groups the query needs
             try:
-                rel = self.con.read_parquet(address)
+                rel = self.con.read_parquet(addresses[0] if len(addresses) == 1 else addresses)
             except duckdb.HTTPException as e:
                 if getattr(e, "status_code", None) == 404:
-                    raise SourceNotFoundError(source.bucket, source.key) from e
+                    raise parts.missing(source, keys, detail=str(e)) from e
                 raise EngineError(f"Could not read {source.key} from the storage: {e}") from e
         else:
-            path = self.tempfile()
-            try:
-                self.storage.download_file(source.bucket, source.key, path)
-            except ClientError as e:
-                code = str(e.response.get("Error", {}).get("Code", ""))
-                if code in _NOT_FOUND_CODES:
-                    raise SourceNotFoundError(source.bucket, source.key) from e
-                raise
-            rel = self.con.read_parquet(path)
+            paths = []
+            for key in keys:
+                path = self.tempfile()
+                try:
+                    self.storage.download_file(source.bucket, key, path)
+                except ClientError as e:
+                    code = str(e.response.get("Error", {}).get("Code", ""))
+                    if code in _NOT_FOUND_CODES:
+                        raise parts.missing(source, keys, part=key) from e
+                    raise
+                paths.append(path)
+            rel = self.con.read_parquet(paths[0] if len(paths) == 1 else paths)
         # parquet written with a time zone (runs of the external ClickHouse with s3)
         # → naive UTC TIMESTAMP, every engine's standard (session in UTC)
         tz_cols = {c for c, t in zip(rel.columns, rel.types) if "WITH TIME ZONE" in str(t).upper()}
@@ -430,6 +436,7 @@ class DuckDBEngine(DeferredStepCache, Engine):
         return int(rel.limit(n + 1).aggregate("count(*)").fetchone()[0])
 
     # ── Preview (synchronous, only N rows in RAM) ──────────────────────────
+    @parts.said_when_a_part_is_gone
     def preview(
         self,
         source: DataSource,
@@ -502,6 +509,7 @@ class DuckDBEngine(DeferredStepCache, Engine):
             con.close()
             self._cleanup(tmp)
 
+    @parts.said_when_a_part_is_gone
     def count_rows(
         self,
         source: DataSource,
@@ -561,6 +569,7 @@ class DuckDBEngine(DeferredStepCache, Engine):
             con.close()
             self._cleanup(tmp)
 
+    @parts.said_when_a_part_is_gone
     def profile_aggregates(self, source, operations, specs, sample, use_cache=False) -> dict[str, Any]:
         from app.engine.profile import sql_aggregate
 
@@ -572,6 +581,7 @@ class DuckDBEngine(DeferredStepCache, Engine):
 
         return self._profile_relation(source, operations, sample, use_cache, run)
 
+    @parts.said_when_a_part_is_gone
     def profile_top(self, source, operations, column, sample, k, use_cache=False) -> list[tuple[Any, int]]:
         q = _qi(column)
 
@@ -581,6 +591,7 @@ class DuckDBEngine(DeferredStepCache, Engine):
 
         return self._profile_relation(source, operations, sample, use_cache, run)
 
+    @parts.said_when_a_part_is_gone
     def profile_histogram(self, source, operations, column, sample, lo, hi, bins, use_cache=False) -> list[tuple[int, int]]:
         from app.engine.profile import sql_histogram_bin
 
@@ -592,6 +603,7 @@ class DuckDBEngine(DeferredStepCache, Engine):
         return self._profile_relation(source, operations, sample, use_cache, run)
 
     # ── Run (materializza l'output in streaming su disco) ─────────────────
+    @parts.said_when_a_part_is_gone
     def run(
         self,
         source: DataSource,

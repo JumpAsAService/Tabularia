@@ -43,6 +43,7 @@ from botocore.exceptions import ClientError
 
 from app.core import panel_settings
 from app.core.config import ClickHouseExternalSettings, get_settings
+from app.engine import parts, storage_direct
 from app.engine.base import DataSource, Engine, Operation, PreviewResult, RunResult, preview_rows
 from app.engine.cache import StepCache, plan_hashes, source_fingerprint
 from app.engine.matview import MatViewStore
@@ -225,10 +226,12 @@ def _clean_error(e: Exception, host: str | None = None, port: int | None = None)
     return describe_db_error(e, "clickhouse", host, port)
 
 
-def s3_table_function(cfg: ClickHouseExternalSettings, source: DataSource) -> str:
-    """`s3(...)` pointing at the object `source`, as the server `cfg` reaches the storage."""
+def s3_table_function(cfg: ClickHouseExternalSettings, source: DataSource, keys: list[str] | None = None) -> str:
+    """`s3(...)` pointing at the object `source`, as the server `cfg` reaches the storage.
+    `keys`: the files that ARE the source when it is kept in parts (engine/parts.py), read as
+    one table through a list in braces."""
     endpoint = (cfg.s3_endpoint or get_settings().storage.endpoint).rstrip("/")
-    url = f"{endpoint}/{source.bucket}/{source.key}"
+    url = f"{endpoint}/{source.bucket}/{storage_direct.braces(keys or [source.key])}"
     if cfg.s3_named_collection:
         return f"s3({_qi(cfg.s3_named_collection)}, url = {_lit(url)}, format = 'Parquet')"
     st = get_settings().storage
@@ -530,28 +533,55 @@ class ClickHouseContext:
         """`s3(...)` pointing at the object `source` (read AND write)."""
         return s3_table_function(self.cfg, source)
 
+    def read_fn(self, source: DataSource) -> str:
+        """`s3(...)` to READ `source`: the object, or the parts of a datasource kept in parts.
+
+        The server reads a list in braces as a pattern: a file of the list that is not there
+        is not an error for it, the table simply has fewer rows (seen on 24.8: three parts
+        listed, one deleted, the count of two). So every part is asked for here first, and a
+        missing one is the broken datasource it is. The answers are remembered as a source's
+        own (`_source_exists`): parts never change."""
+        keys = parts.keys_of(self.storage, source)
+        if parts.is_manifest(source.key):
+            for key in keys:
+                if not _source_exists(self.storage, DataSource(bucket=source.bucket, key=key)):
+                    raise parts.PartMissingError(source.key, key)
+            if len(keys) > 1 and getattr(self, "first_rows_in_order", False):
+                # the server reads the files of a list on parallel streams: the first rows
+                # were whichever part answered first, other rows at every request (seen on
+                # 24.8: four parts, the first fifty rows from the fourth). On one stream the
+                # files are read one after the other, in the order of the list
+                self.settings["max_threads"] = 1
+        return s3_table_function(self.cfg, source, keys)
+
     # ── transport push: staging table ──────────────────────────────────────
     def _push(self, source: DataSource) -> str:
-        path = self.tempfile()
-        try:
-            self.storage.download_file(source.bucket, source.key, path)
-        except ClientError as e:
-            code = str(e.response.get("Error", {}).get("Code", ""))
-            if code in _NOT_FOUND_CODES:
-                raise SourceNotFoundError(source.bucket, source.key) from e
-            raise
-        except FileNotFoundError as e:
-            raise SourceNotFoundError(source.bucket, source.key) from e
+        # one file, or the parts of a datasource kept in parts: all into the one staging table,
+        # in the order they were added (they have the same columns by rule)
+        keys = parts.keys_of(self.storage, source)
+        files = []
+        for key in keys:
+            path = self.tempfile()
+            try:
+                self.storage.download_file(source.bucket, key, path)
+            except ClientError as e:
+                code = str(e.response.get("Error", {}).get("Code", ""))
+                if code in _NOT_FOUND_CODES:
+                    raise parts.missing(source, keys, part=key) from e
+                raise
+            except FileNotFoundError as e:
+                raise parts.missing(source, keys, part=key) from e
+            files.append(pq.ParquetFile(path))
         table = f"_tabularia_{uuid.uuid4().hex[:16]}"
         qualified = f"{_qi(self.cfg.database)}.{_qi(table)}"
-        pf = pq.ParquetFile(path)
         self.command(
-            f"CREATE TABLE {qualified} ({_staging_ddl(pf.schema_arrow)}) ENGINE = MergeTree ORDER BY tuple()"
+            f"CREATE TABLE {qualified} ({_staging_ddl(files[0].schema_arrow)}) ENGINE = MergeTree ORDER BY tuple()"
         )
         self.staging.append(qualified)
         try:
-            for i in range(pf.num_row_groups):
-                self.client.insert_arrow(table, pf.read_row_group(i), database=self.cfg.database)
+            for pf in files:
+                for i in range(pf.num_row_groups):
+                    self.client.insert_arrow(table, pf.read_row_group(i), database=self.cfg.database)
         except Exception as e:
             raise EngineError(
                 "Loading the source onto the server failed. "
@@ -575,7 +605,7 @@ class ClickHouseContext:
                 return f"SELECT * FROM {table}"
         if root:
             self.root_source = "s3" if self.cfg.transport != "push" else "push"
-        return f"SELECT * FROM {self.s3_fn(source)}"
+        return f"SELECT * FROM {self.read_fn(source)}"
 
     def apply(self, sql: str, ops, index_offset: int = 0) -> str:
         for i, op in enumerate(ops):
@@ -600,6 +630,8 @@ class ClickHouseContext:
     def matview_count(self, source: DataSource) -> int:
         """The source's rows without reading its data: ClickHouse counts from the parquet's
         metadata (footer), it does not scan."""
+        if parts.is_manifest(source.key):  # the manifest holds it: no part is opened
+            return parts.load(self.storage, source.bucket, source.key).rows
         return self.scalar(f"SELECT count() FROM {self.s3_fn(source)}")
 
     def matview_exists(self, db: str, table: str) -> bool:
@@ -613,7 +645,7 @@ class ClickHouseContext:
         RENAME makes the table visible only once the INSERT is COMPLETE: whoever looks at
         `matview_exists` never sees a copy half made. If another worker made it
         meanwhile, theirs is as good as this one."""
-        s3 = self.s3_fn(source)
+        s3 = self.read_fn(source)
         cols = self.schema_of(f"SELECT * FROM {s3}")
         if not cols:
             raise EngineError("materialization: the source schema is empty")
@@ -1044,6 +1076,9 @@ class ClickHouseEngine(DeferredStepCache, Engine):
         # 12 million rows: ids from 1,000,001 one time, from 1 the next). Free on a LIMIT,
         # and not measurable on a GROUP BY over 42 million rows.
         ctx.settings["input_format_parquet_preserve_order"] = 1
+        # and of a datasource in parts, the first part's (read_fn): only where the first rows
+        # are what is asked, never for a scan of everything, which wants its threads
+        ctx.first_rows_in_order = not _needs_scan_tuning(ops)
         if _needs_scan_tuning(ops):
             threads = self._scan_max_threads(ctx)
             if threads:
