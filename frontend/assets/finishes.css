@@ -363,9 +363,10 @@
    minute ago. Every finish that has one: slate and brutal have none, and nothing runs there.
    The reflection leaves the page's fixed layer for one of its own (body::before: over the
    texture and the ground as before, under retro's grid), a little larger than the window so
-   its edges never show, and only that layer's transform changes: nothing is painted again.
-   It moves in steps, ten a second, each a fraction of a pixel: the screen is drawn again ten
-   times a second and not sixty. Not with reduced motion, not with more contrast (the
+   its edges never show, and only that layer's transform changes: the layer is not painted
+   again, it is placed again (a bar that blurs what is behind it, as glass's, blurs it again
+   at each step). It moves in steps, about three a second (400 in the two minutes), each a
+   fraction of a pixel: the screen is drawn again three times a second and not sixty. Not with reduced motion, not with more contrast (the
    reflections are gone then), and never on the bars or the boxes, where the data is. */
 @keyframes fin-drift {
   0%, 100% { transform: translate3d(-2%, -1.5%, 0) rotate(-2deg) scale(1); }
