@@ -15,6 +15,7 @@ import {
   type HostKeyResult,
   type GsheetsTestResult,
   type MlflowTestResult,
+  type KafkaTestResult,
 } from '~/composables/useConnections'
 
 const props = defineProps<{
@@ -144,6 +145,21 @@ const mlVerify = ref(true)
 const mlCa = ref('')
 const mlUi = ref('')
 
+// Kafka (docs/specs/stream-connection.md): the bootstrap servers in host; how they are reached
+// (`extra.security`); SASL's mechanism, user and password; TLS verified against the system's
+// authorities or the connection's own. The password does not follow the connection to other
+// servers, another user or another mechanism (the gateway refuses it too).
+type KfSecurity = 'plaintext' | 'tls' | 'sasl_plaintext' | 'sasl_tls'
+const KF_SECURITIES: KfSecurity[] = ['tls', 'sasl_tls', 'sasl_plaintext', 'plaintext']
+const KF_MECHANISMS = ['PLAIN', 'SCRAM-SHA-256', 'SCRAM-SHA-512']
+const isKafka = computed(() => dbType.value === 'kafka')
+const kfSecurity = ref<KfSecurity>('tls')
+const kfMechanism = ref('PLAIN')
+const kfVerify = ref(true)
+const kfCa = ref('')
+const kfSasl = computed(() => kfSecurity.value === 'sasl_plaintext' || kfSecurity.value === 'sasl_tls')
+const kfTls = computed(() => kfSecurity.value === 'tls' || kfSecurity.value === 'sasl_tls')
+
 // Google Sheets: a service account's JSON key, pasted or read from its file, travels as
 // the password (encrypted at rest, never shown again). The gateway reads the account's
 // email and project from it; here the same two are read only to show, before saving,
@@ -234,6 +250,10 @@ watch(
     mlVerify.value = opts.verify_tls !== false
     mlCa.value = typeof opts.ca_cert === 'string' ? opts.ca_cert : ''
     mlUi.value = typeof opts.ui_url === 'string' ? opts.ui_url : ''
+    kfSecurity.value = c?.db_type === 'kafka' && KF_SECURITIES.includes(opts.security) ? opts.security : 'tls'
+    kfMechanism.value = KF_MECHANISMS.includes(opts.mechanism) ? opts.mechanism : 'PLAIN'
+    kfVerify.value = opts.verify_tls !== false
+    kfCa.value = c?.db_type === 'kafka' && typeof opts.ca_cert === 'string' ? opts.ca_cert : ''
     gsKey.value = '' // never shown, like the password
     privateKey.value = '' // never shown, like the password
     passphrase.value = ''
@@ -348,6 +368,14 @@ const exampleRows = computed<[string, string][]>(() => {
       [L('gsheets.keyLabel'), '{ "type": "service_account", "project_id": "acme-data", "private_key": "-----BEGIN PRIVATE KEY----- …", "client_email": "tabularia-reader@acme-data.iam.gserviceaccount.com", … }'],
       [L('gsheets.accountLabel'), 'tabularia-reader@acme-data.iam.gserviceaccount.com'],
     ]
+    case 'kafka': {
+      const rows: [string, string][] = [
+        [L('kafkaConn.serversLabel'), 'broker-1.example.com:9092,broker-2.example.com:9092'],
+        [L('kafkaConn.securityLabel'), L(`kafkaConn.security_${kfSecurity.value}`)],
+      ]
+      if (kfSasl.value) rows.push([L('kafkaConn.mechanismLabel'), kfMechanism.value], [L('connectionDialog.usernameLabel'), 'tabularia'], [L('connectionDialog.passwordLabel'), SECRET])
+      return rows
+    }
     case 'mlflow': {
       const rows: [string, string][] = [
         [L('mlflowConn.uriLabel'), 'https://mlflow.example.com'],
@@ -385,11 +413,11 @@ function draft(): ConnectionDraft {
     description: description.value,
     db_type: dbType.value,
     host: host.value.trim(),
-    port: port.value.trim() && !isApi.value && !isMl.value ? Number(port.value) : null,
-    username: (isApi.value && !apiUsesUser.value) || (isMl.value && mlAuth.value !== 'basic') ? '' : username.value,
+    port: port.value.trim() && !isApi.value && !isMl.value && !isKafka.value ? Number(port.value) : null,
+    username: (isApi.value && !apiUsesUser.value) || (isMl.value && mlAuth.value !== 'basic') || (isKafka.value && !kfSasl.value) ? '' : username.value,
     // SFTP with the key method, or an API without authentication: the password field
     // is hidden, nothing to send
-    password: isGs.value ? gsKey.value.trim() : (isSftp.value && sftpAuth.value === 'key') || (isApi.value && apiAuth.value === 'none') || (isMl.value && mlAuth.value === 'none') ? '' : password.value,
+    password: isGs.value ? gsKey.value.trim() : (isSftp.value && sftpAuth.value === 'key') || (isApi.value && apiAuth.value === 'none') || (isMl.value && mlAuth.value === 'none') || (isKafka.value && !kfSasl.value) ? '' : password.value,
     database: database.value.trim(),
     db_schema: dbSchema.value.trim(),
     ...(isSftp.value && sftpAuth.value === 'key' && privateKey.value.trim() ? { private_key: privateKey.value } : {}),
@@ -398,7 +426,14 @@ function draft(): ConnectionDraft {
     // always sent: for the other kinds it stays an empty object, and omitting it when
     // editing would mean «do not touch it», which here is never the intention
     extra: JSON.stringify(
-      isMl.value
+      isKafka.value
+        ? {
+            security: kfSecurity.value,
+            ...(kfSasl.value ? { mechanism: kfMechanism.value } : {}),
+            ...(kfTls.value ? { verify_tls: kfVerify.value } : {}),
+            ...(kfTls.value && kfVerify.value && kfCa.value.trim() ? { ca_cert: kfCa.value.trim() } : {}),
+          }
+        : isMl.value
         ? {
             auth: mlAuth.value,
             verify_tls: mlVerify.value,
@@ -471,6 +506,20 @@ const mlMoved = computed(() => {
   return originOf(host.value) !== originOf(c.host) || mlAuth.value !== beforeAuth ||
     (mlAuth.value === 'basic' && username.value.trim() !== c.username.trim())
 })
+// Kafka: the stored password does not follow the connection to other servers, another user or
+// another mechanism
+const kfServers = (text: string) => text.split(',').map((x) => x.trim()).filter(Boolean).join(',')
+const kfMoved = computed(() => {
+  const c = props.existing
+  if (!isEdit.value || !isKafka.value || !c) return false
+  let before: Record<string, any> = {}
+  try { before = JSON.parse(c.extra || '{}') } catch { /* defaults */ }
+  return kfServers(host.value) !== kfServers(c.host) || username.value.trim() !== (c.username ?? '').trim() ||
+    kfMechanism.value !== (KF_MECHANISMS.includes(before.mechanism) ? before.mechanism : 'PLAIN')
+})
+const kfNeedsSecret = computed(() =>
+  isKafka.value && kfSasl.value && !password.value && !(isEdit.value && props.existing?.has_password && !kfMoved.value))
+
 const mlNeedsSecret = computed(() =>
   isMl.value && mlAuth.value !== 'none' && !password.value && !(isEdit.value && props.existing?.has_password && !mlMoved.value))
 
@@ -500,7 +549,10 @@ const incomplete = computed(
     apiNeedsSecretAgain.value ||
     // MLflow: basic needs its user; the secret is stored, or typed now
     (isMl.value && mlAuth.value === 'basic' && !username.value.trim()) ||
-    mlNeedsSecret.value,
+    mlNeedsSecret.value ||
+    // Kafka: SASL needs its user, and its password (stored, or typed now)
+    (isKafka.value && kfSasl.value && !username.value.trim()) ||
+    kfNeedsSecret.value,
 )
 
 // changing kind, the fields the other kind does not show must not travel in the draft
@@ -513,7 +565,7 @@ function changeType(fresh: string) {
   dbType.value = fresh
   // «as before» is what THIS connection's driver did: another type has no «before»
   if (fresh !== old && dbTls.value === 'legacy' && !LEGACY_LABELS[fresh]) dbTls.value = 'verify'
-  if (fresh !== old && (['sharepoint', 'sftp', 'api', 'gsheets', 'mlflow'].includes(fresh) || ['sharepoint', 'sftp', 'api', 'gsheets', 'mlflow'].includes(old))) {
+  if (fresh !== old && (['sharepoint', 'sftp', 'api', 'gsheets', 'mlflow', 'kafka'].includes(fresh) || ['sharepoint', 'sftp', 'api', 'gsheets', 'mlflow', 'kafka'].includes(old))) {
     if (old === 'gsheets') host.value = '' // the account's email, not an address
     port.value = ''
     dbSchema.value = ''
@@ -615,6 +667,15 @@ async function test() {
       testResult.value = { ok: true, message: gsTestMessage(res) }
       return
     }
+    if (isKafka.value) {
+      // nothing changed that the stored password would not follow: the saved connection, with
+      // the options of the form; otherwise the draft, with what is typed
+      const res = (isEdit.value && !password.value && !kfMoved.value
+        ? await connApi.test(props.existing!.id, undefined, draft().extra)
+        : await connApi.testDraft(props.projectId, draft())) as unknown as KafkaTestResult
+      testResult.value = { ok: res.ok, message: kfMessage(res) }
+      return
+    }
     if (isMl.value) {
       // nothing changed that the stored secret would not follow: the saved connection, with
       // the options of the form; otherwise the draft, with what is typed
@@ -637,6 +698,12 @@ async function test() {
   } finally {
     testing.value = false
   }
+}
+
+// a Kafka test's answer in the person's language, with the broker's own words when it failed
+function kfMessage(res: KafkaTestResult): string {
+  if (!res.ok) return [t(`kafkaConn.err.${res.code ?? 'unreachable'}`), res.detail ?? ''].filter(Boolean).join('\n')
+  return t('kafkaConn.testOk', { brokers: res.brokers ?? 0, topics: res.topics ?? 0 })
 }
 
 // the test's lines in the person's language: what failed, or what works and what is missing
@@ -689,7 +756,7 @@ function confirm() {
             <label>{{ $t('connectionDialog.nameLabel') }}</label>
             <input v-model="name" type="text" :placeholder="$t('connectionDialog.namePlaceholder')" />
           </div>
-          <div class="cd-field cd-type" :class="{ 'cd-wide': isS3 || isSp || isApi || isGs || isMl }">
+          <div class="cd-field cd-type" :class="{ 'cd-wide': isS3 || isSp || isApi || isGs || isMl || isKafka }">
             <label>{{ $t('connectionDialog.typeLabel') }}</label>
             <Select :model-value="dbType" :options="typeOptions" @update:model-value="changeType" />
             <button
@@ -720,7 +787,7 @@ function confirm() {
             <p class="cd-example-tip">{{ exampleTip }}</p>
             <p class="cd-example-note">{{ $t('connectionExamples.madeUp') }}</p>
           </section></ExpandBody>
-          <div v-if="!isS3 && !isSp && !isApi && !isGs && !isMl" class="cd-field">
+          <div v-if="!isS3 && !isSp && !isApi && !isGs && !isMl && !isKafka" class="cd-field">
             <label>{{ $t('connectionDialog.portLabel') }} <span class="cd-hint">{{ $t('connectionDialog.portHintDefault') }}</span></label>
             <input v-model="port" type="text" inputmode="numeric" :placeholder="portPlaceholder" />
           </div>
@@ -732,12 +799,20 @@ function confirm() {
             </p>
           </div>
           <div v-if="!isGs" class="cd-field cd-wide">
-            <label>{{ isSp ? $t('sharepoint.siteLabel') : isS3 ? $t('connectionDialog.endpointLabel') : isSmtp ? $t('connectionDialog.smtpHostLabel') : isSftp ? $t('sftp.hostLabel') : isMl ? $t('mlflowConn.uriLabel') : isApi ? $t('apiSource.baseUrlLabel') : $t('connectionDialog.hostLabel') }} <span v-if="isS3" class="cd-hint">{{ $t('connectionDialog.hostHintAws') }}</span></label>
+            <label>{{ isSp ? $t('sharepoint.siteLabel') : isS3 ? $t('connectionDialog.endpointLabel') : isSmtp ? $t('connectionDialog.smtpHostLabel') : isSftp ? $t('sftp.hostLabel') : isMl ? $t('mlflowConn.uriLabel') : isKafka ? $t('kafkaConn.serversLabel') : isApi ? $t('apiSource.baseUrlLabel') : $t('connectionDialog.hostLabel') }} <span v-if="isS3" class="cd-hint">{{ $t('connectionDialog.hostHintAws') }}</span></label>
             <input
               v-model="host"
               type="text"
-              :placeholder="isSp ? 'https://contoso.sharepoint.com/sites/Finance' : isS3 ? 'https://minio.example.com:9000' : isSmtp ? 'smtp.example.com' : isSftp ? 'sftp.example.com' : isApi ? 'https://api.example.com/v1' : isMl ? 'https://mlflow.example.com' : 'db.internal.example.com'"
+              :placeholder="isSp ? 'https://contoso.sharepoint.com/sites/Finance' : isS3 ? 'https://minio.example.com:9000' : isSmtp ? 'smtp.example.com' : isSftp ? 'sftp.example.com' : isApi ? 'https://api.example.com/v1' : isMl ? 'https://mlflow.example.com' : isKafka ? 'broker-1.example.com:9092,broker-2.example.com:9092' : 'db.internal.example.com'"
             />
+          </div>
+          <div v-if="isKafka" class="cd-field">
+            <label>{{ $t('kafkaConn.securityLabel') }}</label>
+            <Select v-model="kfSecurity" :options="KF_SECURITIES.map((v) => ({ value: v, label: $t(`kafkaConn.security_${v}`) }))" />
+          </div>
+          <div v-if="isKafka && kfSasl" class="cd-field">
+            <label>{{ $t('kafkaConn.mechanismLabel') }}</label>
+            <Select v-model="kfMechanism" :options="KF_MECHANISMS.map((v) => ({ value: v, label: v }))" />
           </div>
           <div v-if="isMl" class="cd-field">
             <label>{{ $t('mlflowConn.authLabel') }}</label>
@@ -763,7 +838,7 @@ function confirm() {
               ]"
             />
           </div>
-          <div v-if="isMl ? mlAuth === 'basic' : (!isApi || apiUsesUser) && !isGs" class="cd-field">
+          <div v-if="isMl ? mlAuth === 'basic' : isKafka ? kfSasl : (!isApi || apiUsesUser) && !isGs" class="cd-field">
             <label>{{ isSp ? $t('sharepoint.clientIdLabel') : isS3 ? $t('connectionDialog.accessKeyLabel') : isApi && apiAuth === 'oauth2' ? $t('apiSource.clientIdLabel') : $t('connectionDialog.usernameLabel') }}</label>
             <input v-model="username" type="text" autocomplete="off" />
           </div>
@@ -777,7 +852,7 @@ function confirm() {
               ]"
             />
           </div>
-          <div v-if="(!isSftp || sftpAuth === 'password') && !(isApi && apiAuth === 'none') && !(isMl && mlAuth === 'none') && !isGs" class="cd-field">
+          <div v-if="(!isSftp || sftpAuth === 'password') && !(isApi && apiAuth === 'none') && !(isMl && mlAuth === 'none') && !(isKafka && !kfSasl) && !isGs" class="cd-field">
             <label>
               {{ isSp ? $t('sharepoint.secretLabel') : isS3 ? $t('connectionDialog.secretKeyLabel') : isMl ? $t(`mlflowConn.secret_${mlAuth}`) : isApi ? $t(`apiSource.secret_${apiAuth}`) : $t('connectionDialog.passwordLabel') }}
               <span v-if="isEdit" class="cd-hint">{{ $t('connectionDialog.passwordHintUnchanged') }}</span>
@@ -844,6 +919,26 @@ function confirm() {
                 {{ $t('gsheets.projectLabel') }} <code>{{ gsAccount?.project ?? existing?.database }}</code>
               </p>
             </div>
+          </template>
+          <template v-else-if="isKafka">
+            <template v-if="kfTls">
+              <label class="cd-field cd-wide cd-check">
+                <span><input v-model="kfVerify" type="checkbox" role="switch" /> {{ $t('kafkaConn.verifyLabel') }}</span>
+              </label>
+              <p v-if="!kfVerify" class="cd-hostkey none cd-wide">
+                <ShieldAlert :size="13" />
+                <span>{{ $t('kafkaConn.verifyOffWarning') }}</span>
+              </p>
+              <div v-if="kfVerify" class="cd-field cd-wide">
+                <label for="cd-kf-ca">{{ $t('connectionDialog.dbCaLabel') }} <span class="cd-hint">{{ $t('connectionDialog.dbCaHint') }}</span></label>
+                <textarea id="cd-kf-ca" v-model="kfCa" rows="3" spellcheck="false" autocomplete="off" class="cd-key" placeholder="-----BEGIN CERTIFICATE-----" />
+              </div>
+            </template>
+            <p v-if="kfSecurity === 'sasl_plaintext'" class="cd-hostkey none cd-wide">
+              <ShieldAlert :size="13" />
+              <span>{{ $t('kafkaConn.clearPasswordWarning') }}</span>
+            </p>
+            <p v-if="isEdit && kfMoved && kfSasl" class="cd-hostkey none cd-wide">{{ $t('kafkaConn.retypeSecret') }}</p>
           </template>
           <template v-else-if="isMl">
             <label class="cd-field cd-wide cd-check">
@@ -1023,6 +1118,9 @@ function confirm() {
           </template>
           <template v-else-if="isMl">
             {{ $t('mlflowConn.note') }}
+          </template>
+          <template v-else-if="isKafka">
+            {{ $t('kafkaConn.note') }}
           </template>
           <template v-else-if="isApi">
             {{ $t('apiSource.note') }}

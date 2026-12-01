@@ -80,6 +80,17 @@ export interface MlflowCheck {
   status?: number
   detail?: string
 }
+// what a Kafka connection's test found (docs/specs/stream-connection.md)
+export interface KafkaTestResult {
+  ok: boolean
+  brokers?: number
+  cluster_id?: string
+  topics?: number
+  // unreachable | refused | timeout | tls | auth | topic
+  code?: string
+  detail?: string
+}
+
 export interface MlflowTestResult {
   ok: boolean
   version: string
@@ -162,6 +173,10 @@ export const DB_TYPES = [
   // user, password = the basic password or the bearer token, extra = {auth, verify_tls,
   // ca_cert, ui_url}
   { value: 'mlflow', label: 'MLflow' },
+  // the brokers of a Kafka cluster, read by the consumers of a stream: host = the bootstrap
+  // servers («host:port,host:port»), username and password = SASL's, extra = {security,
+  // mechanism, verify_tls, ca_cert}. Never a database
+  { value: 'kafka', label: 'Kafka' },
 ]
 
 export function useConnections() {

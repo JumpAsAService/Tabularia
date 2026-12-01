@@ -289,6 +289,7 @@
   --conn-api: #da7262;  /* 5.0:1 */
   --conn-gsheets: #62da9e;  /* 9.2:1 */
   --conn-mlflow: #6276da;  /* 3.9:1 */
+  --conn-kafka: #86da62;
 }
 :root[data-theme="light"] {
   --conn-postgresql: #2b60ab;  /* 5.5:1 */
@@ -305,6 +306,7 @@
   --conn-api: #ab3c2b;  /* 5.4:1 */
   --conn-gsheets: #25935c;  /* 3.4:1 */
   --conn-mlflow: #2b40ab;  /* 7.7:1 */
+  --conn-kafka: #4a8b23;
 }
 :root[data-theme="dracula"] {
   --conn-postgresql: #6294da;  /* 3.8:1 */
@@ -321,6 +323,7 @@
   --conn-api: #da7262;  /* 3.7:1 */
   --conn-gsheets: #62da9e;  /* 6.8:1 */
   --conn-mlflow: #7384de;  /* 3.4:1 */
+  --conn-kafka: #86da62;
 }
 :root[data-theme="monokai"] {
   --conn-postgresql: #6294da;  /* 4.1:1 */
@@ -337,6 +340,7 @@
   --conn-api: #da7262;  /* 3.9:1 */
   --conn-gsheets: #62da9e;  /* 7.2:1 */
   --conn-mlflow: #6e81dd;  /* 3.5:1 */
+  --conn-kafka: #86da62;
 }
 :root[data-theme="imperium"] {
   --conn-postgresql: #2b60ab;  /* 5.1:1 */
@@ -353,6 +357,7 @@
   --conn-api: #ab3c2b;  /* 5.0:1 */
   --conn-gsheets: #238b57;  /* 3.5:1 */
   --conn-mlflow: #2b40ab;  /* 7.1:1 */
+  --conn-kafka: #478523;
 }
 
 * { box-sizing: border-box; }

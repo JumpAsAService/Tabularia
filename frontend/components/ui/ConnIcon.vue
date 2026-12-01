@@ -3,12 +3,12 @@
 // kind's colour. Decoration only: the kind's name is always written beside it, so it is
 // hidden from assistive technology.
 import { computed } from 'vue'
-import { Database, Columns3, Waypoints, Cylinder, Server, Archive, Mail, FolderOpen, FolderLock, Braces, Sheet, FlaskConical, Plug } from 'lucide-vue-next'
+import { Database, Columns3, Waypoints, Cylinder, Server, Archive, Mail, FolderOpen, FolderLock, Braces, Sheet, FlaskConical, Activity, Plug } from 'lucide-vue-next'
 import { connIcon } from '~/composables/connectionIcons'
 
 const props = withDefaults(defineProps<{ type: string | null | undefined; size?: number }>(), { size: 14 })
 
-const COMPONENTS: Record<string, any> = { Database, Columns3, Waypoints, Cylinder, Server, Archive, Mail, FolderOpen, FolderLock, Braces, Sheet, FlaskConical, Plug }
+const COMPONENTS: Record<string, any> = { Database, Columns3, Waypoints, Cylinder, Server, Archive, Mail, FolderOpen, FolderLock, Braces, Sheet, FlaskConical, Activity, Plug }
 const spec = computed(() => connIcon(props.type))
 </script>
 

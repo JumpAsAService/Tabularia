@@ -4062,6 +4062,29 @@ export default {
     "notAppliedGatewayHint": "Saved but not in force: it no longer passes a check (the environment changed under it), or this replica has not read it yet (within {seconds} seconds).",
     "leaveConfirm": "Some settings are changed and not saved. Leave without saving?",
   },
+  "kafkaConn": {
+    "serversLabel": "Bootstrap servers",
+    "securityLabel": "How the brokers are reached",
+    "security_tls": "TLS",
+    "security_sasl_tls": "TLS with SASL (user and password)",
+    "security_sasl_plaintext": "SASL without TLS",
+    "security_plaintext": "Plain (no TLS, no authentication)",
+    "mechanismLabel": "SASL mechanism",
+    "verifyLabel": "Verify the brokers' certificate",
+    "verifyOffWarning": "Without verification anyone between Tabularia and the brokers can pose as them and read what the consumers read. Only for a test cluster.",
+    "clearPasswordWarning": "Without TLS the password and the messages travel in clear: only inside a network you trust.",
+    "retypeSecret": "Other servers, another user or another mechanism: type the password again.",
+    "note": "One or more brokers as host:port, separated by commas: the others are learnt from them. Tabularia reads topics, never writes to them. The schema registry, for Avro, comes with the consumers of Avro topics.",
+    "testOk": "The brokers answer: {brokers} broker(s), {topics} topic(s).",
+    "err": {
+      "unreachable": "The brokers cannot be reached: check the servers and that the gateway's network reaches them.",
+      "refused": "The brokers refused the connection: is something listening on that port?",
+      "timeout": "The brokers did not answer in time.",
+      "tls": "TLS did not work: check whether the brokers expect TLS on that port, and the certificate authority.",
+      "auth": "The brokers refused the credentials: check the user, the password and the mechanism.",
+      "topic": "The topic does not exist."
+    }
+  },
   "mlflowConn": {
     "uriLabel": "Tracking URI",
     "authLabel": "Authentication",
@@ -4116,7 +4139,8 @@ export default {
       "sftp": "With a private key, paste the whole file, header lines included. The first test shows the server's key: compare it with your administrator's before accepting it.",
       "api": "The secret and the headers are sent only to the base URL's host. The test path is a light call that only needs to answer 200.",
       "gsheets": "Create a service account in Google Cloud, download its JSON key, enable the Google Sheets API (and Drive, to list the spreadsheets), then share each spreadsheet with the account's email as Viewer.",
-      "mlflow": "Use the tracking server's address, with its path if it has one (https://host/mlflow). With MLflow's basic authentication choose «User and password»; behind a reverse proxy or an identity provider, «Bearer token». Test says what the server can do: log runs, register models, receive files."
+      "mlflow": "Use the tracking server's address, with its path if it has one (https://host/mlflow). With MLflow's basic authentication choose «User and password»; behind a reverse proxy or an identity provider, «Bearer token». Test says what the server can do: log runs, register models, receive files.",
+      "kafka": "Write the bootstrap servers as host:port, separated by commas (broker-1:9092,broker-2:9092). Choose how they are reached as the cluster's administrators set it up; with SASL, the mechanism, the user and the password. Test says how many brokers and topics answer."
     }
   },
   "engineSettings": {

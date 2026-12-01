@@ -1592,7 +1592,8 @@ async function openDbDsDialog() {
   try {
     // every source but mail: databases, SharePoint, SFTP, HTTP APIs, and S3 (a
     // folder of a bucket, «S3 folder»)
-    usableConnections.value = (await connApi.list()).filter((c) => c.db_type !== 'smtp')
+    // SMTP sends mail and Kafka feeds the consumers of a stream: neither is a source of a datasource here
+    usableConnections.value = (await connApi.list()).filter((c) => c.db_type !== 'smtp' && c.db_type !== 'kafka')
   } catch { usableConnections.value = [] }
   showDbDsDialog.value = true
 }

@@ -4034,6 +4034,29 @@ export default {
     "notAppliedGatewayHint": "Guardado pero no en vigor: ya no pasa un control (el entorno cambió), o esta réplica aún no lo ha leído (en {seconds} segundos).",
     "leaveConfirm": "Hay ajustes cambiados y sin guardar. ¿Salir sin guardar?",
   },
+  "kafkaConn": {
+    "serversLabel": "Servidores de arranque",
+    "securityLabel": "Cómo se llega a los brokers",
+    "security_tls": "TLS",
+    "security_sasl_tls": "TLS con SASL (usuario y contraseña)",
+    "security_sasl_plaintext": "SASL sin TLS",
+    "security_plaintext": "Sin cifrar (sin TLS, sin autenticación)",
+    "mechanismLabel": "Mecanismo SASL",
+    "verifyLabel": "Verificar el certificado de los brokers",
+    "verifyOffWarning": "Sin verificación, cualquiera entre Tabularia y los brokers puede hacerse pasar por ellos y leer lo que leen los consumers. Solo para un clúster de pruebas.",
+    "clearPasswordWarning": "Sin TLS la contraseña y los mensajes viajan sin cifrar: solo dentro de una red de confianza.",
+    "retypeSecret": "Otros servidores, otro usuario u otro mecanismo: escribe de nuevo la contraseña.",
+    "note": "Uno o más brokers como host:puerto, separados por comas: los demás se aprenden de ellos. Tabularia lee los topics, nunca escribe en ellos. El registro de esquemas, para Avro, llega con los consumers de topics Avro.",
+    "testOk": "Los brokers responden: {brokers} broker(s), {topics} topic(s).",
+    "err": {
+      "unreachable": "No se llega a los brokers: revisa los servidores y que la red del gateway los alcance.",
+      "refused": "Los brokers rechazaron la conexión: ¿hay algo escuchando en ese puerto?",
+      "timeout": "Los brokers no respondieron a tiempo.",
+      "tls": "El TLS no funcionó: revisa si los brokers esperan TLS en ese puerto, y la autoridad de certificación.",
+      "auth": "Los brokers rechazaron las credenciales: revisa el usuario, la contraseña y el mecanismo.",
+      "topic": "El topic no existe."
+    }
+  },
   "mlflowConn": {
     "uriLabel": "URI de seguimiento",
     "authLabel": "Autenticación",
@@ -4088,7 +4111,8 @@ export default {
       "sftp": "Con una clave privada, pega el archivo entero, líneas de encabezado incluidas. La primera prueba muestra la clave del servidor: compárala con la de tu administrador antes de aceptarla.",
       "api": "El secreto y los encabezados se envían solo al host de la URL base. La ruta de prueba es una llamada ligera que solo tiene que responder 200.",
       "gsheets": "Cree una cuenta de servicio en Google Cloud, descargue su clave JSON, habilite la Google Sheets API (y Drive, para listar las hojas) y comparta cada hoja con el correo de la cuenta como Lector.",
-      "mlflow": "Use la dirección del servidor de seguimiento, con su ruta si la tiene (https://host/mlflow). Con la autenticación basic de MLflow elija «Usuario y contraseña»; detrás de un proxy inverso o un proveedor de identidad, «Token bearer». La prueba dice qué sabe hacer el servidor: registrar ejecuciones, registrar modelos, recibir archivos."
+      "mlflow": "Use la dirección del servidor de seguimiento, con su ruta si la tiene (https://host/mlflow). Con la autenticación basic de MLflow elija «Usuario y contraseña»; detrás de un proxy inverso o un proveedor de identidad, «Token bearer». La prueba dice qué sabe hacer el servidor: registrar ejecuciones, registrar modelos, recibir archivos.",
+      "kafka": "Escribe los servidores de arranque como host:puerto, separados por comas (broker-1:9092,broker-2:9092). Elige cómo se llega a ellos según lo configuraron los administradores del clúster; con SASL, el mecanismo, el usuario y la contraseña. Probar indica cuántos brokers y topics responden."
     }
   },
   "engineSettings": {

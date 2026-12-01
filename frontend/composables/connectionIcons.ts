@@ -23,6 +23,7 @@ export const CONN_ICONS: Record<string, ConnIconSpec> = {
   api: { icon: 'Braces', color: 'var(--conn-api)' },
   gsheets: { icon: 'Sheet', color: 'var(--conn-gsheets)' },
   mlflow: { icon: 'FlaskConical', color: 'var(--conn-mlflow)' },
+  kafka: { icon: 'Activity', color: 'var(--conn-kafka)' },
 }
 
 // a kind this build does not know: a neutral plug, in the muted text colour
