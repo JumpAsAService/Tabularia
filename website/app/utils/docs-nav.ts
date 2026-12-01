@@ -62,6 +62,7 @@ export const DOCS_GROUPS: { title: string, icon: DocsIcon, intro: string, items:
       ['/docs/capabilities/models', 'Statistical models'],
       ['/docs/capabilities/bayesian-models', 'Bayesian models'],
       ['/docs/connections/mlflow', 'MLflow connections'],
+      ['/docs/connections/kafka', 'Kafka connections'],
       ['/docs/licences', 'Licences of the components'],
     ],
   },

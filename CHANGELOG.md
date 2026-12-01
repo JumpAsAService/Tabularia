@@ -24,6 +24,13 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   a box. It is not offered with reduced motion or more contrast asked of the system.
 - **A datasource's and a flow's detail open over a moment**, like every other expander of the
   app: these two rows still opened and closed at once.
+- **Kafka connections.** A new kind of connection names the brokers of a Kafka cluster and how
+  to reach them: TLS (verified, with your own authority if needed), SASL with PLAIN or SCRAM,
+  or in clear. **Test connection** says how many brokers and topics answer, or why not (the
+  network, TLS, the credentials). Its topics can be listed and a sample of a topic read, with
+  the columns its JSON messages propose, without a consumer group and without committing
+  anything. It is the first piece of the consumers of a stream; a Kafka connection is never
+  offered where a database is chosen. ([Kafka connections](docs/connections/kafka.md))
 - **The trash: a deletion can be taken back.** A deleted flow, flow group, datasource,
   connection, saved view, script, SQL script, notebook, report, dashboard, data API, Bayesian
   model or folder is no longer lost at once: for **7 days** (Administration → Settings →
