@@ -18,7 +18,8 @@ import (
 )
 
 // NotDatabases is NOT_DATABASES: the connection types with no table to read, none to write.
-var NotDatabases = map[string]bool{"smtp": true, "sharepoint": true, "sftp": true, "api": true, "gsheets": true, "mlflow": true}
+var NotDatabases = map[string]bool{"smtp": true, "sharepoint": true, "sftp": true, "api": true, "gsheets": true, "mlflow": true,
+	"kafka": true}
 
 // Conn is a `connections` row.
 type Conn struct {
@@ -307,6 +308,10 @@ func Payload(c *Conn) pyjson.Object {
 		return GSheets(c.PasswordEncrypted, c.Host, c.Database)
 	case "mlflow":
 		return MLflow(c.Host, c.Username, c.PasswordEncrypted, c.Extra)
+	case "kafka":
+		// the engine never speaks Kafka (docs/specs/stream-connection.md): its kind only, so that
+		// whatever would hand it over is refused there, and neither its servers nor its secret go
+		return pyjson.Object{{Key: "db_type", Value: "kafka"}}
 	}
 	return Database(c.DBType, c.Host, c.Port, c.Username, c.PasswordEncrypted, c.Database, c.DBSchema, c.Extra)
 }

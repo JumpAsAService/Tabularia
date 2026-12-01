@@ -80,6 +80,9 @@ var goOnlyRoutes = []struct {
 	{after: "/admin/data-apis/{api_id}/pause", route: pyRoute{path: "/admin/data-apis/{api_id}", methods: []string{"DELETE"}, regex: `^/admin/data\-apis/(?P<api_id>[^/]+)$`}},
 	// the runtime of a data API, set by an administrator only (api/data_apis_admin.go)
 	{after: "/admin/data-apis/{api_id}", route: pyRoute{path: "/admin/data-apis/{api_id}/runtime", methods: []string{"PUT"}, regex: `^/admin/data\-apis/(?P<api_id>[^/]+)/runtime$`}},
+	// a Kafka connection's topics and a sample of a topic, read by the gateway (api/connections_kafka.go)
+	{after: "/connections/{conn_id}/s3/files", route: pyRoute{path: "/connections/{conn_id}/kafka/topics", methods: []string{"POST"}, regex: `^/connections/(?P<conn_id>[^/]+)/kafka/topics$`}},
+	{after: "/connections/{conn_id}/kafka/topics", route: pyRoute{path: "/connections/{conn_id}/kafka/sample", methods: []string{"POST"}, regex: `^/connections/(?P<conn_id>[^/]+)/kafka/sample$`}},
 	// the trash: what was deleted and can still be restored, for an administrator (api/trash.go)
 	{after: "/admin/data-apis/{api_id}/runtime", route: pyRoute{path: "/trash", methods: []string{"GET"}, regex: `^/trash$`}},
 	{after: "/trash", route: pyRoute{path: "/trash/days", methods: []string{"GET"}, regex: `^/trash/days$`}},

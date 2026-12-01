@@ -18,6 +18,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/auth"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/connpayload"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/dbtls"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/kafkaconn"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/mlflowconn"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyd"
@@ -44,7 +45,7 @@ func init() {
 }
 
 // supportedDBTypes is SUPPORTED_DB_TYPES, sorted as the refusal lists it.
-var supportedDBTypes = []string{"api", "clickhouse", "gsheets", "mariadb", "mlflow", "mysql", "oracle", "postgresql", "s3", "sftp",
+var supportedDBTypes = []string{"api", "clickhouse", "gsheets", "kafka", "mariadb", "mlflow", "mysql", "oracle", "postgresql", "s3", "sftp",
 	"sharepoint", "smtp", "sqlserver", "trino"}
 
 func supported(dbType string) bool {
@@ -104,6 +105,10 @@ func validExtra(extra *string, dbType string) (string, *auth.Refusal) {
 	case "mlflow":
 		if e := mlflowOptionError(data); e != "" {
 			return "", unprocessable("MLflow: " + e)
+		}
+	case "kafka":
+		if e := kafkaOptionError(data); e != "" {
+			return "", unprocessable("Kafka: " + e)
 		}
 	}
 	return raw, nil
@@ -554,6 +559,17 @@ func createConnection(d *Deps) authedFunc {
 				username = ""
 			}
 		}
+		if dbType == "kafka" {
+			if ref := checkKafka(host, username, extra, password != ""); ref != nil {
+				server.Refuse(w, ref)
+				return
+			}
+			host = kafkaHost(host)
+			port, database, dbSchema = nil, "", ""
+			if !kafkaconn.ParseOptions(host, extra).SASL() {
+				username, password = "", "" // no SASL: no user, no stored secret
+			}
+		}
 		if dbType == "gsheets" {
 			email, gproject, ref := gsheetsIdentity(password)
 			if ref != nil {
@@ -610,6 +626,9 @@ func createConnection(d *Deps) authedFunc {
 		detail := pyjson.Object{{Key: "project_id", Value: project}, {Key: "db_type", Value: dbType}, {Key: "host", Value: host}}
 		if dbType == "mlflow" {
 			detail = mlflowAuditDetail(detail, extra)
+		}
+		if dbType == "kafka" {
+			detail = kafkaAuditDetail(detail, host, extra)
 		}
 		audit.Record(ctx, d.DB, d.Log, audit.Event{Actor: &p.User, Action: "connection.create", TargetType: &kind, TargetID: &id,
 			TargetLabel: &name, Detail: detail})
@@ -724,6 +743,17 @@ func testDraftConnection(d *Deps) authedFunc {
 				return
 			}
 			answerMLflowTest(w, r, mlflowConfig(host, username, password, extra))
+			return
+		case "kafka":
+			if _, ref := validExtra(&extra, "kafka"); ref != nil {
+				server.Refuse(w, ref)
+				return
+			}
+			if ref := checkKafka(host, username, extra, password != ""); ref != nil {
+				server.Refuse(w, ref)
+				return
+			}
+			answerKafkaTest(w, r, host, username, password, extra)
 			return
 		case "gsheets":
 			email, gproject, ref := gsheetsIdentity(password)
@@ -910,6 +940,27 @@ func updateConnection(d *Deps) authedFunc {
 				password = &empty // no authentication: no stored secret
 			}
 		}
+		if conn.DBType == "kafka" {
+			newHost, newUser, newExtra := conn.Host, conn.Username, conn.Extra
+			if host != nil {
+				newHost = *host
+			}
+			if username != nil {
+				newUser = *username
+			}
+			if extra != nil {
+				newExtra = *extra
+			}
+			sasl := kafkaconn.ParseOptions(newHost, newExtra).SASL()
+			if sasl && kafkaMoved(conn, newHost, newUser, newExtra) && !truthy(password) && conn.PasswordEncrypted != "" {
+				server.Refuse(w, unprocessable("Kafka: other servers, another user or another mechanism need the password typed again"))
+				return
+			}
+			if !sasl && password == nil {
+				empty := ""
+				password = &empty // no SASL: no stored secret
+			}
+		}
 		// the edit, as the Python code applies it to the row
 		next := *conn
 		next.Name, next.ProjectID = name, target
@@ -989,6 +1040,16 @@ func updateConnection(d *Deps) authedFunc {
 				return
 			}
 		}
+		if conn.DBType == "kafka" {
+			if ref := checkKafka(next.Host, next.Username, next.Extra, next.PasswordEncrypted != ""); ref != nil {
+				server.Refuse(w, ref)
+				return
+			}
+			next.Host, next.Port, next.Database, next.DBSchema = kafkaHost(next.Host), nil, "", ""
+			if !kafkaconn.ParseOptions(next.Host, next.Extra).SASL() {
+				next.Username = ""
+			}
+		}
 		if conn.DBType == "api" {
 			if ref := checkAPI(next.Host, next.Username, next.Extra, next.PasswordEncrypted != ""); ref != nil {
 				server.Refuse(w, ref)
@@ -1021,6 +1082,9 @@ func updateConnection(d *Deps) authedFunc {
 		}
 		kind := "connection"
 		var updateDetail pyjson.Object
+		if conn.DBType == "kafka" {
+			updateDetail = kafkaAuditDetail(pyjson.Object{}, next.Host, next.Extra)
+		}
 		if conn.DBType == "mlflow" {
 			updateDetail = mlflowAuditDetail(pyjson.Object{}, next.Extra)
 		}

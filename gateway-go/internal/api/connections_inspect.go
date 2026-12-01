@@ -329,6 +329,14 @@ func testConnection(d *Deps) authedFunc {
 			testSavedMLflow(d, w, r, conn, extra)
 			return
 		}
+		if conn.DBType == "kafka" {
+			var extra *string
+			if body != nil {
+				extra = pyStr(body.Get("extra"))
+			}
+			testSavedKafka(d, w, r, conn, extra)
+			return
+		}
 		if conn.DBType != "sftp" {
 			payload := connpayload.Payload(conn)
 			if body != nil && body.Get("extra") != nil && dbtls.IsDB(conn.DBType) {
@@ -598,6 +606,10 @@ func listConnectionTables(d *Deps) authedFunc {
 	return func(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
 		conn, _, done := connectionWithBody(d, w, r, p, nil, false)
 		if done {
+			return
+		}
+		if conn.DBType == "kafka" {
+			server.Refuse(w, unprocessable("A Kafka connection has no tables: its topics are listed by the consumers' form"))
 			return
 		}
 		raw, ref, err := engineInspect(r.Context(), d, connpayload.Payload(conn), "tables", "", requestLanguage(r), nil)

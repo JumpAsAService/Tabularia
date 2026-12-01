@@ -620,7 +620,7 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | DELETE | `/admin/workers/{kind}/scaling` | `give_back` | **Go** |
 | PUT | `/admin/workers/{kind}/scaling` | `scala` | **Go** |
 
-## Go only (93)
+## Go only (95)
 
 | Method | Path | Served by |
 |---|---|---|
@@ -654,6 +654,8 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | GET | `/bayes-models/{model_id}/versions/{version}` | **Go** |
 | POST | `/bayes-models/{model_id}/versions/{version}/compile` | **Go** |
 | POST | `/bayes-models/{model_id}/versions/{version}/restore` | **Go** |
+| POST | `/connections/{conn_id}/kafka/sample` | **Go** |
+| POST | `/connections/{conn_id}/kafka/topics` | **Go** |
 | GET | `/data-apis` | **Go** |
 | GET | `/data-apis/limits` | **Go** |
 | DELETE | `/data-apis/{api_id}` | **Go** |
