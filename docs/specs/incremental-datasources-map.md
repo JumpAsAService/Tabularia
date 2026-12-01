@@ -48,6 +48,7 @@ left on the whole refresh behaves exactly as before, byte for byte in what it st
 | Where a compaction is scheduled | **In a flow group** (the owner, 2026-11-30: «let us put the compaction of a datasource inside the flow group»): a cell of its own, beside the Refresh cell. A datasource has no compaction schedule of its own |
 | The rows after a compaction | **Sorted by the datasource's sort keys** (the owner, 2026-11-30) |
 | A compaction from a flow | **An Output node may ask for it** (the owner, 2026-11-30: «the possibility, in a flow's Output node, to run the compaction, always if requested»): a choice of the Output that publishes by append, off unless a person turns it on. With it, the run that added its rows compacts the datasource before it ends. Part of `flow-output-incremental` |
+| Help beside the choice | **A help beside the option, which sends to the documentation** (the owner, 2026-11-30): the Output's «compact after the run», and with it the choice of the append mode on a datasource's form, each carry a help mark with one or two sentences and a link to the guide's page |
 | The migration | **Approved in advance by the owner on 2026-11-30** («fine for the migration»): the one `db-incremental` needs, below |
 
 ## What exists (verified)
@@ -126,13 +127,13 @@ Two operations beside the incremental refresh, complementary (the owner's words 
 
 - **Sync** downloads everything again: the source is read whole, exactly as a snapshot refresh
   does, and its one file replaces every part. It is what brings in the rows modified or deleted
-  at the source and the columns that changed. By hand («Sync now») and on a schedule of its own,
-  set on the datasource.
+  at the source and the columns that changed. By hand («Sync now») and on a schedule as a
+  **cell of a flow group**, as the compaction is (`db-incremental`).
 - **Compaction** does not touch the source: it writes the n parts the datasource has into **one
   file**, sorted by the datasource's sort keys, and the datasource points at that. It is a
   **cell of a flow group** (`compaction-cell`): by hand with the group's «Run now», on a
   schedule with the group's, after the refreshes it follows in the grid. A datasource has no
-  compaction schedule of its own.
+  compaction or sync schedule of its own: its own schedule is its refresh's.
 
 Both end in one Parquet file, the datasource of today: a manifest exists only between an
 appended part and the next sync or compaction. Neither runs by itself. Each is a run of the
@@ -236,8 +237,9 @@ ClickHouse on the bucket, more than 512 parts on the bucket, parts of unequal si
 One is expected, in `db-incremental`: where a database datasource keeps its mode and its cursor
 (its `source_ref` is plain text and cannot hold them; the compaction's schedule is a flow
 group's, so it needs no column). The owner approved it in advance on 2026-11-30; its spec
-still says exactly what it adds before it is written. `parts-format`, `parts-write`, `compaction-cell` and `parts-lifecycle` need none:
-the manifest is an object, and `pending_blob_deletions` already has a `reason`.
+still says exactly what it adds before it is written. `parts-format`, `parts-write` and `compaction-cell` need none:
+the manifest is an object. `parts-lifecycle` adds one column, in that same migration
+(`pending_blob_deletions.with_parts`: a `reason` is a text for people, not something to decide by).
 
 ## Not now
 

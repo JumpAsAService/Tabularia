@@ -191,27 +191,68 @@ None.
 
 ## As built (2026-11-30)
 
-Pieces 1 and 4, the ones a flow group's Compact cell needs
-(`docs/specs/incremental-compaction-cell.md`). Pieces 2 and 3, the append and the cursor's
-value, are not built: nothing adds a part yet.
+All four pieces. The compaction first, for a flow group's Compact cell
+(`docs/specs/incremental-compaction-cell.md`); the append and the cursor's value the same day.
 
 - **The manifest's writer** is `parts.write(storage, bucket, key, listed, columns, cursor)`. What
   it writes is first read by the reader's own rules, so a writer cannot leave a list a reader
   refuses; a list longer than `INGEST__MAX_PARTS` is refused there, for every writer
-  (`TooManyPartsError`, «Compact it first»).
+  (`TooManyPartsError`, «Compact it first»). `parts.document` is the same check without the
+  upload: the append asks it before it uploads its part, so a list it could not write leaves no
+  part behind.
+- **Append** is `parts_write.append(storage, bucket, key, rows_path, manifest_key,
+  cursor_column)`, as specified. Its answer: `appended`, `key`, `rows`, `rows_added`, `columns`,
+  `parts`, `cursor`, `dropped` (the previous manifest, or nothing when the datasource was one
+  file). With no rows: `appended` false, the key it was given, and the storage is not asked
+  anything. Learnt while building it:
+  - of an old file only a footer is ever read, with one ranged request: the one file's when it
+    becomes the first part (its rows, its columns, its size), nothing at all once the
+    datasource is in parts;
+  - the manifest keeps the types as text, written when it was made. Before a refusal the
+    newest part's own footer is asked: a later version that writes a type another way must
+    not refuse every refresh until a sync;
+  - the refusal names what changed: «added: …; removed: …; changed type: qty (Int64 →
+    String)», or «in another order: …».
+- **The cursor** in the manifest is `{"column", "kind", "max"}`, `kind` one of `integer`,
+  `decimal`, `date`, `timestamp`, `text`:
+
+  | `kind` | `max` | Beside it |
+  |---|---|---|
+  | `integer` | a JSON number, whatever its width (an unsigned 64-bit one too) | |
+  | `decimal` | text, plain, with the digits of its scale: `"12.20"` | |
+  | `date` | `"2026-02-01"` | |
+  | `timestamp` | `"2026-02-01 00:00:00.000005"`, with the digits of the column's unit | `unit` (`ms`, `us`, `ns`: 3, 6 or 9 digits), and `zone: "UTC"` when the column carries a time zone (the value is then in UTC) |
+  | `text` | itself | |
+
+  A date and a timestamp never pass through a type that would round them: they are taken as the
+  file stores them (days, or the unit's count since 1970) and written out digit by digit.
+- **The cursor's value** is `parts_write.highest(storage, bucket, key, column)`: the manifest's
+  when it keeps the cursor of that column (no file is asked); otherwise each file's footer, one
+  request a file; a query on that one column, by DuckDB, when a row group does not say its
+  greatest value, and always for text (a writer may cut a long text short in the statistics).
+  After a compaction or a sync the datasource is one file with no manifest: its footer answers.
 - **Compact** is `parts_write.compact(storage, bucket, key, file_key, sort_keys, progress)`, as
-  specified, with these two things learnt while building it:
+  specified, with these things learnt while building it:
   - the row groups are DuckDB's own size, not the import's («Compact», above): DuckDB holds a
     row group in memory outside what it spills;
   - with sort keys the connection is told it need not remember the order it read
     (`preserve_insertion_order = false`): the statement's `ORDER BY` is kept all the same, and
-    the sort needs less memory.
+    the sort needs less memory;
+  - **the types are kept, or the compaction refuses** (**measured**: DuckDB reads a timestamp
+    to the millisecond as one to the microsecond and writes it so; a categorical comes back as
+    text, a duration as a number, a time zone other than UTC as UTC). A column to the
+    millisecond is cast back to it in the statement. For a type DuckDB does not have, the
+    compaction fails naming the column and both types and uploads nothing: a file of other
+    types would make the next rows added «not the datasource's». Read in the imports from a
+    database (`ingest/db_source.py`), not run driver by driver: their timestamps are to the
+    milli-, micro- or nanosecond, with no zone or in UTC, and they make no categorical; what a
+    flow's Output may write is `flow-output-incremental`'s to say.
 - Its answer carries `dropped`, the manifest and every part, and `sorted_by`. It deletes nothing.
 - **The contract is not evaluated again** on a compacted file, against the map («the contract
   evaluated on what it wrote»): the rows are the ones the contract judged when they entered, and
   a rule about freshness would refuse a compaction for a reason that is not the compaction's.
 - The task is `app.tasks.jobs.compact_task`, queued by the engine's `POST /files/compact`
-  (internal, keys of the datasets only).
-- Tests: `backend/tests/test_parts_write.py`, 25, among them the sort of a table of 85 MB within
+  (internal, keys of the datasets only). The append and the cursor have no task of their own:
+  the import of a database calls them (`db-incremental`).
+- Tests: `backend/tests/test_parts_write.py`, 66, among them the sort of a table of 85 MB within
   64 MiB. Not done yet: the measure on 42 million rows.
-
