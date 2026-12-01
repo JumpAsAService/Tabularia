@@ -4,7 +4,9 @@
 # and this is how the Go code is tested on exactly the tables production has.
 #
 # The data APIs' program (gateway-go/dataapi, a module of its own, with cgo for DuckDB) is
-# tested after the gateway, in the same image.
+# tested after the gateway, in the same image; then the stream consumers' (gateway-go/stream,
+# another module of its own: its tests against a real broker run only where
+# KAFKA_TEST_BROKERS names one).
 #
 #   gateway-go/scripts/test.sh            all the tests
 #   GATEWAY_IMAGE=… gateway-go/scripts/test.sh   the image whose Python runs the migrations
@@ -33,4 +35,5 @@ docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/tmp -e GOCACH
     -e TEST_DATABASE_URL="$dsn" -v "$here":/src -v "$repo/backend/tests/fixtures:/backend/tests/fixtures:ro" \
     -v tabularia-gomod:/go/pkg/mod -w /src "$go_image" \
     sh -c 'test -z "$(gofmt -l .)" || { gofmt -l .; echo "gofmt: the files above"; exit 1; }; go vet ./... && go test -count=1 ./... &&
-        cd dataapi && go vet ./... && go test -count=1 ./...'
+        cd dataapi && go vet ./... && go test -count=1 ./... &&
+        cd ../stream && go vet ./... && go test -count=1 ./...'
