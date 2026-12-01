@@ -24,6 +24,29 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   a box. It is not offered with reduced motion or more contrast asked of the system.
 - **A datasource's and a flow's detail open over a moment**, like every other expander of the
   app: these two rows still opened and closed at once.
+- **The trash: a deletion can be taken back.** A deleted flow, flow group, datasource,
+  connection, saved view, script, SQL script, notebook, report, dashboard, data API, Bayesian
+  model or folder is no longer lost at once: for **7 days** (Administration → Settings →
+  History kept, or `TRASH__RETENTION_DAYS`, `trash.retentionDays` in the chart; 0 turns it off)
+  an administrator can **restore it as it was**, with its id, its versions, its run history, its schedule, its contract, its share
+  links, its keys and, for a folder, its permissions. ([the trash](docs/capabilities/trash.md))
+  - Nothing changes for whoever deletes, but the dialog's sentence, and nothing for whoever does
+    not: a deleted object is in no list, its schedule does not run, its name is free.
+  - Administrators see what was deleted from a folder under the folder's list in **Explore**,
+    faded, with **Restore** and **Delete now**; **Administration → Trash** lists it all.
+    Observers see it without the buttons.
+  - A restore that cannot be done says why: the name is taken (it asks for another), the
+    folder or something the object needs is itself in the trash («restore it first»).
+  - A deleted datasource's file stays in the storage for as long, so deleting a large
+    datasource frees its space when its days end or when an administrator deletes it now.
+    Meanwhile only an administrator can read the file.
+  - A report's or dashboard's share links now leave with it, at once, instead of at the
+    scheduler's next round.
+  - **A connection that sends a data contract's notices is no longer deleted**: the deletion is
+    refused, naming the datasources, as for one that sends a flow's failure notices. Before, it
+    was deleted and the contract's notices stopped with no word said.
+  - The audit gains `<kind>.restore` and `trash.purge`. Two tables are added to the catalog
+    (migration 0050).
 - **Incremental datasources: a refresh that reads only the new rows.** A datasource read from a
   database (a table or a query) can be refreshed **incrementally**: chosen on the datasource,
   with a **cursor column** (a sequence, a creation time), a refresh reads from the source only
