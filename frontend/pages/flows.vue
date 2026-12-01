@@ -3,6 +3,7 @@
 // an expander (like the Runs) with run metrics, the runs' timeline (Gantt) and the
 // version history with promotion.
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { useTrashDays } from '~/composables/useTrash'
 import Modal from '~/components/ui/Modal.vue'
 import { usePopover } from '~/composables/usePopover'
 import { useI18n } from 'vue-i18n'
@@ -34,6 +35,10 @@ const connectionsApi = useConnections()
 const toast = useToast()
 const { t } = useI18n()
 const { confirmAction } = useConfirm()
+// the trash (docs/capabilities/trash.md): the confirmation of a deletion says for how long an
+// administrator can take it back
+const trashDays = useTrashDays()
+const withTrashNote = (ask: string) => (trashDays.value > 0 ? `${ask} ${t('trash.deleteNote', { n: trashDays.value }, trashDays.value)}` : ask)
 
 /** A version's note in the language of the interface. The gateway writes stable
  *  English codes; versions saved before 1.2.0 have the Italian ones. */
@@ -242,7 +247,7 @@ async function promote(id: number, version: number) {
 }
 
 async function deleteFlow(f: FlowSummary) {
-  if (!(await confirmAction(t('flows.confirmDelete', { name: f.name }), 'delete'))) return
+  if (!(await confirmAction(withTrashNote(t('flows.confirmDelete', { name: f.name })), 'delete'))) return
   try {
     await flowsApi.remove(f.id)
     toast.success(t('flows.deleteSuccess', { name: f.name }))

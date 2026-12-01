@@ -3,6 +3,7 @@
 // creation stays in the folder (Explore), where the connection lives and takes its
 // permissions.
 import { nextTick, onMounted, ref, watch } from 'vue'
+import { useTrashDays } from '~/composables/useTrash'
 import { useI18n } from 'vue-i18n'
 import { Plug, Search, Trash2, Folder, Pencil, CheckCircle2, XCircle, LoaderCircle } from 'lucide-vue-next'
 import { errMessage } from '~/composables/useApi'
@@ -23,6 +24,10 @@ const projectsApi = useProjects()
 const toast = useToast()
 const { t } = useI18n()
 const { confirmAction } = useConfirm()
+// the trash (docs/capabilities/trash.md): the confirmation of a deletion says for how long an
+// administrator can take it back
+const trashDays = useTrashDays()
+const withTrashNote = (ask: string) => (trashDays.value > 0 ? `${ask} ${t('trash.deleteNote', { n: trashDays.value }, trashDays.value)}` : ask)
 
 // server-side search (name/host/database, over the whole dataset) + pagination
 const { q, items, total, offset, pageSize, loading, error, load, next, prev } =
@@ -83,7 +88,7 @@ async function saveEdit(draft: ConnectionDraft) {
 }
 
 async function remove(c: ConnectionInfo) {
-  if (!(await confirmAction(t('connections.deleteConfirm', { name: c.name }), 'delete'))) return
+  if (!(await confirmAction(withTrashNote(t('connections.deleteConfirm', { name: c.name })), 'delete'))) return
   try {
     await connApi.remove(c.id)
     toast.success(t('connections.deletedToast', { name: c.name }))

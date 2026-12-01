@@ -87,6 +87,8 @@ import ContractBadge from '~/components/ui/ContractBadge.vue'
 import ConnIcon from '~/components/ui/ConnIcon.vue'
 import ContractDialog from '~/components/ui/ContractDialog.vue'
 import { listState, rowActions, primaryAction, keyCommand, stepRow, dependentsOf, lineageType, DEPENDENT_TYPES, type DependentType, type RowAction, type RowFacts } from '~/composables/exploreList'
+import TrashList from '~/components/trash/TrashList.vue'
+import { useTrashDays } from '~/composables/useTrash'
 import Modal from '~/components/ui/Modal.vue'
 import DatasourcePanel from '~/components/ui/DatasourcePanel.vue'
 import ExploreStart from '~/components/ui/ExploreStart.vue'
@@ -135,6 +137,12 @@ const dataApisOn = ref(false)
 onMounted(() => { dataApisApi.limits().then((l) => (dataApisOn.value = l.enabled), () => (dataApisOn.value = false)) })
 const { user } = useAuth()
 const toast = useToast()
+// The trash (docs/specs/trash-map.md): for how many days a deletion can be taken back, said in
+// the dialog of every deletion; and, for administrators and observers, what was deleted in the
+// open folder, under its list. `trashVersion` is raised when something is deleted here.
+const trashDays = useTrashDays()
+const trashVersion = ref(0)
+const seesTrash = computed(() => !!user.value?.is_superuser || !!user.value?.is_observer)
 const { t, locale } = useI18n()
 const fmtx = useFormat()
 const folderPaths = useFolderPaths()
@@ -1047,12 +1055,20 @@ const depsUsed = computed(() => {
   return !!d && typeof d === 'object' && Object.values(d).some((n) => n)
 })
 
+// something came back from the trash into this folder (or a folder came back): the tree and the
+// open folder's lists are read again
+async function trashRestored() {
+  await loadProjects()
+  await loadFolder(currentId.value)
+}
+
 async function confirmDelete() {
   const a = delAsk.value
   if (!a || a.busy) return
   a.busy = true
   try {
     await deleteRow(a.row)
+    trashVersion.value++
     delAsk.value = null
     a.after?.()
   } catch (e) {
@@ -2026,6 +2042,8 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
       <button v-if="state === 'rows' && q.trim()" class="everywhere" @click="searchEverywhere(q)">
         <Search :size="14" /> {{ $t('projectBrowser.searchEverywhere', { q: q.trim() }) }} <ArrowRight :size="14" />
       </button>
+      <!-- what was deleted in this folder and can still be restored: administrators and observers only -->
+      <TrashList v-if="seesTrash && state !== 'loading'" :folder="currentId" :can-write="isSuper" :version="trashVersion" @restored="trashRestored" />
     </section>
 
     <RowMenu
@@ -2040,11 +2058,12 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
       @close="rowMenu = null"
     />
 
-    <Modal :open="!!delAsk" :title="$t('projectBrowser.deleteDialogTitle')" :width="460" @close="delAsk?.busy || (delAsk = null)">
+    <Modal :open="!!delAsk" :title="trashDays > 0 ? $t('trash.deleteTitle') : $t('projectBrowser.deleteDialogTitle')" :width="460" @close="delAsk?.busy || (delAsk = null)">
       <template v-if="delAsk">
         <p class="del-what">
           <component :is="KIND_ICON[delAsk.row.kind]" :size="15" class="kicon" />
-          {{ $t(CONFIRM_KEY[delAsk.row.kind], { name: delAsk.row.name }) }}
+          <!-- a datasource's sentence says its file is removed: with the trash, not before its days end -->
+          {{ $t(trashDays > 0 && delAsk.row.kind === 'datasource' ? 'trash.confirmDatasource' : CONFIRM_KEY[delAsk.row.kind], { name: delAsk.row.name }) }}
         </p>
         <p class="del-deps" :class="{ used: depsUsed }" aria-live="polite">
           <LoaderCircle v-if="delAsk.deps === 'loading'" :size="13" class="spin" />
@@ -2052,7 +2071,8 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
         </p>
         <!-- the graph does not see the reports, dashboards and views reading a datasource -->
         <p v-if="delAsk.row.kind === 'datasource' && typeof delAsk.deps === 'object'" class="muted del-final">{{ $t('projectBrowser.depsNotCounted') }}</p>
-        <p class="muted del-final">{{ $t('projectBrowser.deleteCannotUndo') }}</p>
+        <!-- with the trash on, a deletion can be taken back by an administrator for some days -->
+        <p class="muted del-final">{{ trashDays > 0 ? $t('trash.deleteNote', { n: trashDays }, trashDays) : $t('projectBrowser.deleteCannotUndo') }}</p>
       </template>
       <template #footer>
         <span class="grow" />

@@ -23,6 +23,8 @@ import RegistriesSection from '~/components/admin/RegistriesSection.vue'
 import AiPromptsSection from '~/components/admin/AiPromptsSection.vue'
 import AiProvidersSection from '~/components/admin/AiProvidersSection.vue'
 import ShareLinksSection from '~/components/admin/ShareLinksSection.vue'
+import TrashSection from '~/components/admin/TrashSection.vue'
+import { useTrash } from '~/composables/useTrash'
 import DataApisSection from '~/components/admin/DataApisSection.vue'
 import ModelsSection from '~/components/admin/ModelsSection.vue'
 import { useDataApis } from '~/composables/useDataApis'
@@ -69,7 +71,7 @@ const { t } = useI18n()
 const { confirmAction } = useConfirm()
 const fmtx = useFormat()
 
-type Section = 'users' | 'groups' | 'service' | 'webhooks' | 'banners' | 'privacy' | 'engines' | 'settings' | 'workers' | 'scripting' | 'registries' | 'siem' | 'backups' | 'ai' | 'share' | 'dataapis' | 'models'
+type Section = 'users' | 'groups' | 'service' | 'webhooks' | 'banners' | 'privacy' | 'engines' | 'settings' | 'workers' | 'scripting' | 'registries' | 'siem' | 'backups' | 'ai' | 'share' | 'trash' | 'dataapis' | 'models'
 const section = ref<Section>('users')
 // the Settings section with changes not saved: asked before going to another section
 const settingsToSave = ref(false)
@@ -111,6 +113,7 @@ const filteredUsers = computed(() =>
 const nService = ref(0)
 const nWebhook = ref(0)
 const nShare = ref(0)
+const nTrash = ref(0)
 // the data APIs active now; greyed out without Kubernetes, as the scripting
 const nDataApis = ref(0)
 const dataApisOff = ref(false)
@@ -144,6 +147,8 @@ const sections = computed(() => [
   { id: 'webhooks' as Section, label: t('integrations.webhooksTitle'), icon: WebhookIcon, badge: nWebhook.value },
   // the share links that answer now
   { id: 'share' as Section, label: t('share.adminTitle'), icon: Link2, badge: nShare.value },
+  // what was deleted and can still be restored
+  { id: 'trash' as Section, label: t('trash.title'), icon: Trash2, badge: nTrash.value },
   { id: 'banners' as Section, label: t('adminPanel.bannersTitle'), icon: TriangleAlert, badge: banners.value.length },
   { id: 'privacy' as Section, label: t('adminPanel.privacyTitle'), icon: ShieldCheck, badge: 0 },
   // the count is how many engines are ALLOWED: it is the number describing the
@@ -218,6 +223,7 @@ async function loadAll() {
       registriesOff.value = rg.disabled_reason === 'kubernetes'
     }),
     useModelsAdmin().get().then((m) => { nModelGroups.value = m.groups.filter((g) => g.enabled).length }),
+    useTrash().list().then((tr) => { nTrash.value = tr.items.length }),
     useDataApis().adminList().then((da) => {
       nDataApis.value = da.apis.filter((a) => a.state === 'active').length
       dataApisOff.value = da.reason === 'kubernetes' && !da.apis.length
@@ -831,6 +837,10 @@ async function toggleEngine(m: EnginePolicy) {
 
         <template v-else-if="section === 'share'">
           <ShareLinksSection :can-write="canWrite" @count="nShare = $event" />
+        </template>
+
+        <template v-else-if="section === 'trash'">
+          <TrashSection :can-write="canWrite" @count="nTrash = $event" />
         </template>
 
         <template v-else-if="section === 'dataapis'">

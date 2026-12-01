@@ -7,6 +7,7 @@
 // editor on the empty canvas with the templates. Shown to whoever may use the group `bayes`, never on
 // Docker Compose (as the Scripting tab).
 import { computed, nextTick, onMounted, ref } from 'vue'
+import { useTrashDays } from '~/composables/useTrash'
 import { useI18n } from 'vue-i18n'
 import {
   CircleCheck, CircleX, Clock, Copy, Dices, Ellipsis, FolderInput, History, Info, LoaderCircle, Pencil, Plus, Trash2, Workflow,
@@ -27,6 +28,10 @@ import { bayesFetchError } from '~/composables/bayesModelSave'
 import { bayesTemplates } from '~/composables/bayesTemplates'
 
 const { t, te } = useI18n()
+// the trash (docs/capabilities/trash.md): the confirmation of a deletion says for how long an
+// administrator can take it back
+const trashDays = useTrashDays()
+const withTrashNote = (ask: string) => (trashDays.value > 0 ? `${ask} ${t('trash.deleteNote', { n: trashDays.value }, trashDays.value)}` : ask)
 const fmt = useFormat()
 const toast = useToast()
 const api = useBayesModels()
@@ -374,7 +379,7 @@ async function remove () {
       </template>
     </Modal>
     <Modal :open="!!deleting" :title="t('bayesModels.list.deleteTitle')" :width="440" @close="deleting = null">
-      <p class="mbody">{{ deleting ? t('projectBrowser.confirmDeleteBayesModel', { name: deleting.name }) : '' }}</p>
+      <p class="mbody">{{ deleting ? withTrashNote(t('projectBrowser.confirmDeleteBayesModel', { name: deleting.name })) : '' }}</p>
       <template #footer>
         <button type="button" @click="deleting = null">{{ t('bayes.editor.store.cancel') }}</button>
         <button type="button" class="danger" @click="remove"><Trash2 :size="14" aria-hidden="true" />{{ t('bayesModels.list.delete') }}</button>

@@ -2,6 +2,7 @@
 // All the datasources in the readable folders: search, refresh (kind=database) with live
 // state, deletion.
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { useTrashDays } from '~/composables/useTrash'
 import { useI18n } from 'vue-i18n'
 import { useFormat } from '~/composables/useFormat'
 import { Database, Search, Trash2, Folder, RefreshCw, LoaderCircle, CalendarClock, BookText, ChevronRight, Save, Sparkles, ScrollText, ListOrdered, TriangleAlert, RefreshCcwDot, Layers } from 'lucide-vue-next'
@@ -25,6 +26,10 @@ const toast = useToast()
 const contractFor = ref<DatasourceInfo | null>(null)
 const { t, locale } = useI18n()
 const { confirmAction } = useConfirm()
+// the trash (docs/capabilities/trash.md): the confirmation of a deletion says for how long an
+// administrator can take it back
+const trashDays = useTrashDays()
+const withTrashNote = (ask: string) => (trashDays.value > 0 ? `${ask} ${t('trash.deleteNote', { n: trashDays.value }, trashDays.value)}` : ask)
 const fmtx = useFormat()
 
 // server-side search (name/description, over the whole dataset) + pagination
@@ -286,7 +291,9 @@ async function refresh(d: DatasourceInfo, whole = false) {
 }
 
 async function remove(d: DatasourceInfo) {
-  if (!(await confirmAction(t('datasources.confirmDelete', { name: d.name }), 'delete'))) return
+  // with the trash the file is not removed before the datasource's days end
+  const ask = trashDays.value > 0 ? t('trash.confirmDatasource', { name: d.name }) : t('datasources.confirmDelete', { name: d.name })
+  if (!(await confirmAction(withTrashNote(ask), 'delete'))) return
   try {
     await dsApi.remove(d.id)
     toast.success(t('datasources.deletedToast', { name: d.name }))
