@@ -710,6 +710,9 @@ frontend:
   # Where «Source code» in the menu leads. Empty = the project's repository. If you run a
   # changed version for others, the AGPL asks you to offer its source: point this at yours.
   publicSourceUrl: ""
+  # Where the help marks of the interface (the «?» beside a choice) send for the guide.
+  # Empty = the project's public guide. Point it at your own copy where that is not reachable.
+  publicDocsUrl: ""
   resources:
     requests: { cpu: 50m, memory: 128Mi }
     limits: { memory: 512Mi }

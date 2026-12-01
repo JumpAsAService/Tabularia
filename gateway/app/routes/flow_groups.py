@@ -74,11 +74,13 @@ def _cells(definition: FlowGroupDefinition):
 
 
 _KIND_NAME = {"flow": "flow", "refresh": "datasource", "script": "saved script", "container": "container",
-              "pushmail": "pushmail", "sql": "SQL script", "compact": "datasource"}
+              "pushmail": "pushmail", "sql": "SQL script", "compact": "datasource", "sync": "datasource"}
 # cells naming an object; container and pushmail cells hold their settings. A compact cell
 # (a datasource kept in parts written into one file) is run by the Go gateway only: here it
 # is read, named and checked, so that the assistants' tools describe a group that has one
-_OBJECT_KINDS = ("flow", "refresh", "script", "sql", "compact")
+_OBJECT_KINDS = ("flow", "refresh", "script", "sql", "compact", "sync")
+# the cells that write one datasource: two of them on the same one never share a step
+_DATASOURCE_WRITERS = {"refresh": "refreshed", "sync": "synced", "compact": "compacted"}
 _SETTINGS_KINDS = ("container", "pushmail")
 
 
@@ -115,7 +117,7 @@ def _objects(session: Session, definition: FlowGroupDefinition) -> dict[str, dic
     """The flows, datasources, saved scripts and SQL scripts a definition names, by kind
     of cell, read with one query per kind."""
     ids = {k: {c.id for c in _cells(definition) if c.kind == k} for k in _OBJECT_KINDS}
-    model = {"flow": Flow, "refresh": Datasource, "script": SavedScript, "sql": SqlScript, "compact": Datasource}
+    model = {"flow": Flow, "refresh": Datasource, "script": SavedScript, "sql": SqlScript, "compact": Datasource, "sync": Datasource}
     return {k: ({o.id: o for o in session.exec(select(model[k]).where(model[k].id.in_(ids[k]))).all()} if ids[k] else {})
             for k in _OBJECT_KINDS}
 
@@ -149,10 +151,13 @@ def _checked(session: Session, user: User, definition: FlowGroupDefinition,
             in_step.add(key)
             # the cells of a step run together: a compaction beside the refresh of its own
             # datasource would read what the refresh is replacing (as the Go gateway says it)
-            rival = {"refresh": "compact", "compact": "refresh"}.get(cell.kind)
-            if rival and (rival, cell.id) in in_step:
-                errors.append(f"step {n}: datasource {cell.id} is refreshed and compacted in the same step: "
-                              "compact it in a later step")
+            rival = next((k for k in _DATASOURCE_WRITERS if k != cell.kind and cell.kind in _DATASOURCE_WRITERS
+                          and (k, cell.id) in in_step), None)
+            if rival:
+                first, second = sorted((cell.kind, rival), key=list(_DATASOURCE_WRITERS).index)
+                hint = "compact it in a later step" if second == "compact" else "a sync reads everything, keep one of the two"
+                errors.append(f"step {n}: datasource {cell.id} is {_DATASOURCE_WRITERS[first]} and "
+                              f"{_DATASOURCE_WRITERS[second]} in the same step: {hint}")
                 continue
             if _cell_key(cell) in already:
                 continue
@@ -168,6 +173,8 @@ def _checked(session: Session, user: User, definition: FlowGroupDefinition,
                 errors.append(f"step {n}: {_KIND_NAME[cell.kind]} {cell.id} not found")
             elif cell.kind == "refresh" and obj.kind != "database":
                 errors.append(f"step {n}: '{obj.name}' is published by a flow, it cannot be refreshed")
+            elif cell.kind == "sync" and obj.kind != "database":
+                errors.append(f"step {n}: '{obj.name}' is published by a flow, it cannot be synced")
             elif cell.kind == "sql" and sql_script_runs.output_of(sql_scripts.content_of(session, obj)) is None:
                 errors.append(f"step {n}: '{obj.name}' does not save its result as a datasource: "
                               "give it one on its page first")

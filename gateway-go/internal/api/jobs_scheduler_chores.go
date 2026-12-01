@@ -429,15 +429,16 @@ func (s *scheduler) sweepBlobDeletions(ctx context.Context, now time.Time) (int6
 	type due struct {
 		id          int64
 		bucket, key string
+		withParts   bool
 	}
-	rows, err := s.d.DB.Query(ctx, `SELECT id, bucket, key FROM pending_blob_deletions WHERE delete_after <= $1`, now)
+	rows, err := s.d.DB.Query(ctx, `SELECT id, bucket, key, with_parts FROM pending_blob_deletions WHERE delete_after <= $1`, now)
 	if err != nil {
 		return 0, err
 	}
 	var list []due
 	for rows.Next() {
 		var x due
-		if err := rows.Scan(&x.id, &x.bucket, &x.key); err != nil {
+		if err := rows.Scan(&x.id, &x.bucket, &x.key, &x.withParts); err != nil {
 			rows.Close()
 			return 0, err
 		}
@@ -450,7 +451,12 @@ func (s *scheduler) sweepBlobDeletions(ctx context.Context, now time.Time) (int6
 	var removed int64
 	for _, x := range list {
 		cctx, cancel := withCheck(ctx)
-		res, _, err := s.d.Engine.JSON(cctx, http.MethodDelete, "/files/object?"+url.Values{"bucket": {x.bucket}, "key": {x.key}}.Encode(), nil)
+		params := url.Values{"bucket": {x.bucket}, "key": {x.key}}
+		if x.withParts {
+			// a version of a datasource: the engine reads the list and deletes its parts with it
+			params.Set("with_parts", "true")
+		}
+		res, _, err := s.d.Engine.JSON(cctx, http.MethodDelete, "/files/object?"+params.Encode(), nil)
 		cancel()
 		if err != nil {
 			s.d.Log.Warn("sweep blob postponed", "bucket", x.bucket, "key", x.key, "err", err)

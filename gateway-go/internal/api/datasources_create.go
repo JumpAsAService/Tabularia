@@ -617,13 +617,19 @@ func httpxErrorName(err error) string {
 }
 
 // refreshDatasource is POST /datasources/{ds_id}/refresh: RUN on the folder, CONNECT on the
-// connection's; one refresh at a time.
+// connection's; one refresh at a time. The refresh is the one of the datasource's mode;
+// `?whole=true` reads the source whole whatever the mode: the sync of a datasource refreshed
+// by append (docs/specs/incremental-db-incremental.md).
 func refreshDatasource(d *Deps) authedFunc {
 	return func(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
-		ids, ok := pathInts(w, r, "ds_id")
-		if !ok {
+		var ps pyd.Params
+		ids, _ := pathIntsInto(&ps, r, "ds_id")
+		wholeV := ps.Query(pyd.ParseQuery(r.URL.RawQuery), "whole", pyd.Bool(), false)
+		if resp := ps.Response(); resp != nil {
+			resp.Write(w)
 			return
 		}
+		whole, _ := wholeV.(bool)
 		q := d.req(w, r, p)
 		ds, done := dsByPath(d, w, r, ids[0])
 		if done {
@@ -659,14 +665,32 @@ func refreshDatasource(d *Deps) authedFunc {
 			q.fail(err)
 			return
 		}
-		if live, err := runlaunch.LiveRefresh(q.ctx, tx, ds.ID); err != nil {
+		// one writer of a datasource at a time: an append and a compaction both write the
+		// version the other read
+		if live, kind, err := runlaunch.LiveWriter(q.ctx, tx, ds.ID); err != nil {
 			q.fail(err)
 			return
-		} else if live {
-			server.Refuse(w, &auth.Refusal{Status: http.StatusConflict, Detail: "A refresh is already running for this datasource"})
+		} else if live != 0 {
+			detail := "A refresh is already running for this datasource"
+			if kind == "compact" {
+				detail = "This datasource is being compacted: refresh it when the compaction has ended"
+			}
+			server.Refuse(w, &auth.Refusal{Status: http.StatusConflict, Detail: detail})
 			return
 		}
-		src := &runlaunch.Source{ID: ds.ID, Bucket: ds.Bucket, Key: ds.Key, SourceType: ds.SourceType, SourceRef: ds.SourceRef, SortKeys: ds.SortKeys}
+		// read again now that no other writer can move it: the import just reconciled above, or
+		// a compaction another process closed meanwhile, may have left it on another version,
+		// and an append launched on the old one would fail for a datasource «that changed»
+		now, err := loadJobDatasource(q.ctx, tx, ds.ID)
+		if err != nil {
+			q.fail(err)
+			return
+		}
+		if now == nil {
+			server.Refuse(w, notFound("Datasource not found"))
+			return
+		}
+		src := now.source(whole)
 		runID, ref, err := runlaunch.Ingest(q.ctx, d.ingestEnv(tx), p.User.ID, src, conn, "manual", nil)
 		if err != nil || ref != nil {
 			launchFailure(d, w, ref, err)
@@ -678,7 +702,7 @@ func refreshDatasource(d *Deps) authedFunc {
 		}
 		kind := "datasource"
 		audit.Record(q.ctx, d.DB, d.Log, audit.Event{Actor: &p.User, Action: "datasource.refresh", TargetType: &kind, TargetID: &ds.ID,
-			TargetLabel: &ds.Name, Detail: pyjson.Object{{Key: "run_id", Value: runID}}})
+			TargetLabel: &ds.Name, Detail: pyjson.Object{{Key: "run_id", Value: runID}, {Key: "mode", Value: refreshWord(src, conn)}}})
 		run, err := q.readRun(runID)
 		if err != nil {
 			q.fail(err)
@@ -686,6 +710,19 @@ func refreshDatasource(d *Deps) authedFunc {
 		}
 		server.JSON(w, http.StatusAccepted, run.out())
 	}
+}
+
+// refreshWord is what a refresh launched with src does, for the audit and the run's notes:
+// "append" (the rows past the cursor), "sync" (everything, of a datasource refreshed by
+// append) or "snapshot" (everything, as always).
+func refreshWord(src *runlaunch.Source, conn *connpayload.Conn) string {
+	switch {
+	case runlaunch.Appends(src, conn):
+		return "append"
+	case src.RefreshMode == "append" && src.Whole:
+		return "sync"
+	}
+	return "snapshot"
 }
 
 // dsConnection is RUN on the datasource's folder, then its connection (a 409 when gone) and

@@ -4,10 +4,13 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useFormat } from '~/composables/useFormat'
-import { Database, Search, Trash2, Folder, RefreshCw, LoaderCircle, CalendarClock, BookText, ChevronRight, Save, Sparkles, ScrollText, ListOrdered, TriangleAlert } from 'lucide-vue-next'
+import { Database, Search, Trash2, Folder, RefreshCw, LoaderCircle, CalendarClock, BookText, ChevronRight, Save, Sparkles, ScrollText, ListOrdered, TriangleAlert, RefreshCcwDot, Layers } from 'lucide-vue-next'
 import { errMessage } from '~/composables/useApi'
 import { knownError } from '~/composables/knownErrors'
 import { useDatasources, type DatasourceInfo } from '~/composables/useDatasources'
+import { cursorColumns } from '~/composables/cursorColumns'
+import { ingestMode } from '~/composables/runGroups'
+import HelpMark from '~/components/ui/HelpMark.vue'
 import { useProjects } from '~/composables/useProjects'
 import { usePagedList } from '~/composables/usePagedList'
 import type { RunInfo } from '~/composables/useRuns'
@@ -84,6 +87,26 @@ function toggleKey(d: DatasourceInfo, name: string) {
   keyDrafts[d.id] = keys.includes(name) ? keys.filter((k) => k !== name) : [...keys, name]
 }
 
+// Refresh mode, saved with the same button. A database datasource read from a table or a query
+// only: whole (every refresh reads everything, as always) or incremental (a refresh reads the rows
+// past a cursor and adds them as a part). The cursor is picked among the columns that can be one.
+const modeDrafts = reactive<Record<number, 'snapshot' | 'append'>>({})
+const cursorDrafts = reactive<Record<number, string>>({})
+const canEditMode = (d: DatasourceInfo) => d.kind === 'database' && (d.source_type === 'table' || d.source_type === 'sql')
+const modeOf = (d: DatasourceInfo) => modeDrafts[d.id] ?? d.refresh_mode ?? 'snapshot'
+const cursorOf = (d: DatasourceInfo) => (modeOf(d) === 'append' ? cursorDrafts[d.id] ?? '' : '')
+const cursorChoices = (d: DatasourceInfo) => cursorColumns(d.columns)
+// the saved cursor stays in the list even if it is no longer an eligible column (renamed at the source)
+const cursorOptions = (d: DatasourceInfo): { name: string; gone: boolean }[] => {
+  const names = cursorChoices(d)
+  const saved = d.cursor_column
+  return [...names.map((name) => ({ name, gone: false })), ...(saved && !names.includes(saved) ? [{ name: saved, gone: true }] : [])]
+}
+const modeDirty = (d: DatasourceInfo) =>
+  canEditMode(d) && (modeOf(d) !== (d.refresh_mode ?? 'snapshot') || cursorOf(d) !== (d.cursor_column ?? ''))
+// incremental without a cursor cannot be saved: the gateway would refuse it
+const modeIncomplete = (d: DatasourceInfo) => canEditMode(d) && modeOf(d) === 'append' && !cursorOf(d)
+
 function toggle(d: DatasourceInfo) {
   if (expanded.value === d.id) {
     expanded.value = null
@@ -113,12 +136,15 @@ function resetDraft(d: DatasourceInfo) {
   aboutDrafts[d.id] = d.description ?? ''
   keyDrafts[d.id] = [...(d.sort_keys ?? [])]
   keyText[d.id] = (d.sort_keys ?? []).join(', ')
+  modeDrafts[d.id] = d.refresh_mode ?? 'snapshot'
+  cursorDrafts[d.id] = d.cursor_column ?? ''
 }
 const draftDescribed = (d: DatasourceInfo) => Object.values(drafts[d.id] ?? {}).filter((v) => v.trim()).length
 const aboutDirty = (d: DatasourceInfo) => (aboutDrafts[d.id] ?? '').trim() !== (d.description ?? '').trim()
 const isDirty = (d: DatasourceInfo) =>
   aboutDirty(d) ||
   keysDirty(d) ||
+  modeDirty(d) ||
   (!!drafts[d.id] && d.columns.some((c) => (drafts[d.id][c.name] ?? '').trim() !== (d.column_descriptions?.[c.name] ?? '')))
 
 async function saveDescriptions(d: DatasourceInfo) {
@@ -129,17 +155,22 @@ async function saveDescriptions(d: DatasourceInfo) {
     Object.entries(d.column_descriptions ?? {}).filter(([k]) => !d.columns.some((c) => c.name === k)),
   )
   const keysChanged = keysDirty(d)
+  const modeChanged = modeDirty(d)
+  if (modeChanged && modeIncomplete(d)) { toast.error(t('refreshMode.cursorNeeded')); return }
   savingDescriptions.value = d.id
   try {
     const updated = await dsApi.update(d.id, {
       description: (aboutDrafts[d.id] ?? '').trim(),
       column_descriptions: { ...stale, ...draft },
       ...(keysChanged ? { sort_keys: draftKeys(d) } : {}),
+      // back to whole forgets the cursor, on the gateway's side too
+      ...(modeChanged ? { refresh_mode: modeOf(d), cursor_column: modeOf(d) === 'append' ? cursorOf(d) : null } : {}),
     })
     items.value = items.value.map((x) => (x.id === updated.id ? { ...x, ...updated } : x))
     resetDraft(updated)
     toast.success(t('datasources.docsSavedToast', { n: describedCount(updated) }))
     if (keysChanged) toast.success(t('sortKeys.savedToast'))
+    if (modeChanged) toast.success(t('refreshMode.savedToast'))
   } catch (e) {
     toast.error(errMessage(e))
   } finally {
@@ -160,9 +191,13 @@ const watched = new Set<number>() // imports seen in progress: their end is anno
 function announceEnd(dsId: number, run: RunInfo) {
   if (!watched.delete(dsId)) return
   const name = items.value.find((x) => x.id === dsId)?.name ?? `#${dsId}`
-  announcement.value = run.status === 'SUCCESS'
-    ? t('datasources.announceDone', { name, n: fmtx.count(run.rows_written ?? 0) })
-    : t('datasources.announceFailed', { name })
+  // an incremental refresh wrote the rows it added, not the datasource: said as that
+  const added = ingestMode(run.notes)
+  announcement.value = run.status !== 'SUCCESS'
+    ? t('datasources.announceFailed', { name })
+    : added?.mode === 'append'
+      ? `${name}: ${t('runs.rowsAdded', { n: fmtx.count(added.rowsAdded) }, added.rowsAdded)}`
+      : t('datasources.announceDone', { name, n: fmtx.count(run.rows_written ?? 0) })
   // the same words on screen: the end of an import watched here gets a message
   if (run.status === 'SUCCESS') {
     toast.success(announcement.value)
@@ -237,9 +272,10 @@ watch(items, (list) => {
   }
 }, { immediate: true })
 
-async function refresh(d: DatasourceInfo) {
+// `whole`: the sync of an incremental datasource, which reads the whole source again
+async function refresh(d: DatasourceInfo, whole = false) {
   try {
-    const run = await dsApi.refresh(d.id)
+    const run = await dsApi.refresh(d.id, whole)
     ingestRuns.value = { ...ingestRuns.value, [d.id]: run }
     watched.add(d.id)
     announcement.value = t('datasources.announceStarted', { name: d.name })
@@ -310,6 +346,7 @@ async function saveSchedule(cron: string) {
               <Database :size="14" /> {{ d.name }}
               <span v-if="d.kind === 'database'" class="tag">{{ $t('datasources.tagDb') }}</span>
               <span v-else-if="d.kind === 'flow'" class="tag">{{ $t('datasources.tagFlow') }}</span>
+              <span v-if="d.in_parts" class="tag in-parts" :title="$t('refreshMode.inPartsTitle')"><Layers :size="10" /> {{ $t('refreshMode.inParts') }}</span>
               <ContractBadge :contract="d.contract" :size="15" />
               <!-- documented in full: the assistant can query it without guessing. The same symbol as
                    the Assistant item, so the link reads without explanations. -->
@@ -357,10 +394,18 @@ async function saveSchedule(cron: string) {
             <button
               v-if="d.kind === 'database'"
               class="mini"
-              :title="$t('datasources.refreshNowTitle')"
+              :title="d.refresh_mode === 'append' ? $t('refreshMode.refreshNowTitle') : $t('datasources.refreshNowTitle')"
               :disabled="isImporting(d.id)"
               @click="refresh(d)"
             ><RefreshCw :size="13" /></button>
+            <button
+              v-if="d.kind === 'database' && d.refresh_mode === 'append'"
+              class="mini"
+              :title="$t('refreshMode.syncNowTitle')"
+              :aria-label="$t('refreshMode.syncNowTitle')"
+              :disabled="isImporting(d.id)"
+              @click="refresh(d, true)"
+            ><RefreshCcwDot :size="13" /></button>
             <button class="mini" :title="$t('contracts.open')" :aria-label="$t('contracts.open')" @click="contractFor = d"><ScrollText :size="13" /></button>
             <button class="mini danger" :title="$t('datasources.deleteTitle')" @click="remove(d)"><Trash2 :size="13" /></button>
           </div>
@@ -415,6 +460,39 @@ async function saveSchedule(cron: string) {
               </div>
             </div>
           </template>
+          <template v-if="canEditMode(d)">
+            <div class="section-title">
+              <RefreshCw :size="12" /> {{ $t('refreshMode.heading') }}
+              <HelpMark path="capabilities/incremental-datasources" :label="$t('refreshMode.helpLabel')">{{ $t('refreshMode.help') }}</HelpMark>
+            </div>
+            <div class="rm-choice" role="radiogroup" :aria-label="$t('refreshMode.heading')">
+              <label class="rm-opt">
+                <input v-model="modeDrafts[d.id]" type="radio" :name="`rm-${d.id}`" value="snapshot" />
+                <span><strong>{{ $t('refreshMode.whole') }}</strong> <span class="muted">{{ $t('refreshMode.wholeHint') }}</span></span>
+              </label>
+              <label class="rm-opt">
+                <input v-model="modeDrafts[d.id]" type="radio" :name="`rm-${d.id}`" value="append" :disabled="!cursorChoices(d).length && modeOf(d) !== 'append'" />
+                <span><strong>{{ $t('refreshMode.incremental') }}</strong> <span class="muted">{{ $t('refreshMode.incrementalHint') }}</span></span>
+              </label>
+            </div>
+            <p v-if="!d.columns.length" class="muted hint">{{ $t('refreshMode.noColumnsYet') }}</p>
+            <p v-else-if="!cursorChoices(d).length" class="muted hint">{{ $t('refreshMode.noCursorColumns') }}</p>
+            <template v-if="modeOf(d) === 'append'">
+              <label class="rm-cursor">
+                <span>{{ $t('refreshMode.cursor') }}</span>
+                <select v-model="cursorDrafts[d.id]" :aria-label="$t('refreshMode.cursor')">
+                  <option value="" disabled>{{ $t('refreshMode.cursorPlaceholder') }}</option>
+                  <option v-for="o in cursorOptions(d)" :key="o.name" :value="o.name">{{ o.name }}{{ o.gone ? ` (${$t('refreshMode.cursorGone')})` : '' }}</option>
+                </select>
+              </label>
+              <p v-if="modeIncomplete(d)" class="hint rm-need">{{ $t('refreshMode.cursorNeeded') }}</p>
+              <ul class="muted hint rm-warn">
+                <li>{{ $t('refreshMode.warnCursor') }}</li>
+                <li>{{ $t('refreshMode.warnNull') }}</li>
+                <li>{{ $t('refreshMode.warnCompact') }}</li>
+              </ul>
+            </template>
+          </template>
           <template v-if="canEditKeys(d)">
             <div class="section-title"><ListOrdered :size="12" /> {{ $t('sortKeys.heading') }}</div>
             <p class="muted hint">{{ d.columns.length ? $t('sortKeys.intro') : $t('sortKeys.introNoColumns') }}</p>
@@ -447,7 +525,7 @@ async function saveSchedule(cron: string) {
             <span v-if="d.columns.length" class="muted">{{ $t('columnDescriptions.counter', { n: draftDescribed(d), total: d.columns.length }) }}</span>
             <span class="spacer" />
             <button v-if="isDirty(d)" :disabled="savingDescriptions === d.id" @click="resetDraft(d)">{{ $t('columnDescriptions.cancel') }}</button>
-            <button class="primary" :disabled="!isDirty(d) || savingDescriptions === d.id" @click="saveDescriptions(d)">
+            <button class="primary" :disabled="!isDirty(d) || modeIncomplete(d) || savingDescriptions === d.id" @click="saveDescriptions(d)">
               <LoaderCircle v-if="savingDescriptions === d.id" :size="13" class="spin" /><Save v-else :size="13" /> {{ $t('columnDescriptions.save') }}
             </button>
           </div>
@@ -531,6 +609,14 @@ async function saveSchedule(cron: string) {
 }
 .sk-missing code { text-decoration: line-through; }
 .sk-miss { font-size: 11px; color: var(--danger); }
+.in-parts { display: inline-flex; align-items: center; gap: 3px; }
+.rm-choice { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.rm-opt { display: inline-flex; align-items: flex-start; gap: 6px; font-size: 12.5px; cursor: pointer; }
+.rm-opt input { margin-top: 2px; }
+.rm-cursor { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; flex-wrap: wrap; }
+.rm-cursor select { font-family: ui-monospace, monospace; font-size: 12.5px; max-width: 100%; }
+.rm-need { color: var(--warning); }
+.rm-warn { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
 .sk-text { width: 100%; font-family: ui-monospace, monospace; font-size: 12.5px; }
 .sk-now { font-variant-numeric: tabular-nums; }
 .sched code { font-family: ui-monospace, monospace; }

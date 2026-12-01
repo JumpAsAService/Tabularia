@@ -29,6 +29,8 @@ func (e *httpError) Error() string { return e.Detail }
 type jobDatasource struct {
 	ID, ProjectID                    int64
 	Name, Bucket, Key, SortKeys      string
+	RefreshMode                      string
+	CursorColumn                     *string
 	ConnectionID, RefreshScheduledBy *int64
 	SourceType, SourceRef, Schedule  *string
 	RefreshedAt                      *time.Time
@@ -41,9 +43,10 @@ type jobDatasource struct {
 func loadJobDatasource(ctx context.Context, q perm.Querier, id int64) (*jobDatasource, error) {
 	var x jobDatasource
 	err := q.QueryRow(ctx, `SELECT id, project_id, name, bucket, key, sort_keys, connection_id, refresh_scheduled_by, source_type,
-		source_ref, refreshed_at, updated_at, created_at, next_refresh_at, refresh_schedule FROM datasources WHERE id = $1`, id).
+		source_ref, refreshed_at, updated_at, created_at, next_refresh_at, refresh_schedule, refresh_mode, cursor_column
+		FROM datasources WHERE id = $1`, id).
 		Scan(&x.ID, &x.ProjectID, &x.Name, &x.Bucket, &x.Key, &x.SortKeys, &x.ConnectionID, &x.RefreshScheduledBy, &x.SourceType,
-			&x.SourceRef, &x.RefreshedAt, &x.UpdatedAt, &x.CreatedAt, &x.NextRefreshAt, &x.RefreshSchedule)
+			&x.SourceRef, &x.RefreshedAt, &x.UpdatedAt, &x.CreatedAt, &x.NextRefreshAt, &x.RefreshSchedule, &x.RefreshMode, &x.CursorColumn)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -54,12 +57,24 @@ func loadJobDatasource(ctx context.Context, q perm.Querier, id int64) (*jobDatas
 	return &x, nil
 }
 
-// startRefreshIfFree is start_refresh_if_free: the new run's id, 0 when one is running. The
-// last import is reconciled first; then the check and the launch (runlaunch.Ingest, the
-// routes' launch too) happen in line with every other starter (the advisory lock held until
-// the new run is committed).
+// source is the datasource as a launch reads it. `whole` asks for a whole refresh whatever the
+// datasource's mode (a sync).
+func (x *jobDatasource) source(whole bool) *runlaunch.Source {
+	cursor := ""
+	if x.CursorColumn != nil {
+		cursor = *x.CursorColumn
+	}
+	return &runlaunch.Source{ID: x.ID, Bucket: x.Bucket, Key: x.Key, SourceType: x.SourceType, SourceRef: x.SourceRef, SortKeys: x.SortKeys,
+		RefreshMode: x.RefreshMode, CursorColumn: cursor, Whole: whole}
+}
+
+// startRefreshIfFree is start_refresh_if_free: the new run's id, 0 when an import or a
+// compaction of the datasource is running. The last import is reconciled first; then the
+// check and the launch (runlaunch.Ingest, the routes' launch too) happen in line with every
+// other starter (the advisory lock held until the new run is committed). The refresh is the
+// one of the datasource's mode; `whole` asks for a sync.
 func (d *Deps) startRefreshIfFree(ctx context.Context, user *auth.User, dsID int64, conn *connpayload.Conn,
-	trigger string, parent *int64) (int64, error) {
+	trigger string, parent *int64, whole bool) (int64, error) {
 	q := d.jobRequest(ctx, user)
 	var lastID int64
 	err := d.DB.QueryRow(ctx, `SELECT id FROM runs WHERE datasource_id = $1 AND kind = 'ingest' ORDER BY started_at DESC LIMIT 1`, dsID).
@@ -83,7 +98,7 @@ func (d *Deps) startRefreshIfFree(ctx context.Context, user *auth.User, dsID int
 		if err := runlaunch.InLine(ctx, tx, dsID); err != nil {
 			return err
 		}
-		if live, err := runlaunch.LiveRefresh(ctx, tx, dsID); err != nil || live {
+		if live, _, err := runlaunch.LiveWriter(ctx, tx, dsID); err != nil || live != 0 {
 			if err == nil {
 				err = errRollback // releases the lock
 			}
@@ -96,8 +111,7 @@ func (d *Deps) startRefreshIfFree(ctx context.Context, user *auth.User, dsID int
 		if ds == nil {
 			return errors.New("the datasource vanished")
 		}
-		src := &runlaunch.Source{ID: ds.ID, Bucket: ds.Bucket, Key: ds.Key, SourceType: ds.SourceType, SourceRef: ds.SourceRef, SortKeys: ds.SortKeys}
-		id, ref, err := runlaunch.Ingest(ctx, d.ingestEnv(tx), user.ID, src, conn, trigger, parent)
+		id, ref, err := runlaunch.Ingest(ctx, d.ingestEnv(tx), user.ID, ds.source(whole), conn, trigger, parent)
 		runID = id
 		return launchError(ref, err)
 	})
@@ -136,8 +150,7 @@ func (d *Deps) startCompactionIfFree(ctx context.Context, user *auth.User, dsID 
 		if !runlaunch.InParts(ds.Key) {
 			return errRollback
 		}
-		src := &runlaunch.Source{ID: ds.ID, Bucket: ds.Bucket, Key: ds.Key, SortKeys: ds.SortKeys}
-		id, ref, err := runlaunch.Compact(ctx, d.ingestEnv(tx), user.ID, src, trigger, parent)
+		id, ref, err := runlaunch.Compact(ctx, d.ingestEnv(tx), user.ID, ds.source(false), trigger, parent)
 		runID = id
 		return launchError(ref, err)
 	})

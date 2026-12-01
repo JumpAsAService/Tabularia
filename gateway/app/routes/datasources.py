@@ -171,11 +171,13 @@ def _to_out(ds: Datasource, refreshing: bool = False, contract: dict | None = No
         # `refreshing` is not a column: it is computed (see _refreshing_ids)
         # the COMPUTED ones are not on the model: `getattr` here would blow up
         if f not in ("columns", "column_descriptions", "sort_keys", "refreshing",
-                     "described_columns", "total_columns", "ai_ready", "contract")
+                     "described_columns", "total_columns", "ai_ready", "contract", "in_parts")
     }
     described, totals = count_described(cols, descs)
+    # kept in parts: told by the key alone, as the engine and the Go gateway tell it
+    in_parts = ds.key.startswith("datasets/") and ds.key.endswith(".parts.json")
     return DatasourceOut(
-        **fields, columns=cols, column_descriptions=descs, sort_keys=skeys, refreshing=refreshing,
+        **fields, columns=cols, column_descriptions=descs, sort_keys=skeys, refreshing=refreshing, in_parts=in_parts,
         described_columns=described, total_columns=totals,
         ai_ready=is_ai_ready(ds.description, described, totals),
         contract=contract,
@@ -752,9 +754,16 @@ async def refresh_datasource(
     request: Request,
     user: User = Depends(get_current_user),
     session: Session = Depends(get_session),
+    whole: bool = False,
 ):
-    """Runs the source again and replaces the snapshot: RUN on the datasource's folder +
-    CONNECT on the connection's. One refresh at a time."""
+    """Refreshes the datasource from its source: RUN on the datasource's folder + CONNECT on
+    the connection's. One refresh at a time.
+
+    The refresh is the one of the datasource's mode: the source read whole and the snapshot
+    replaced, or, for a datasource refreshed by append, only the rows past its cursor, added
+    to the ones it holds. `whole=true` reads the source whole whatever the mode: the sync of
+    a datasource refreshed by append. (The append is the Go gateway's: this one always reads
+    the source whole.)"""
     ds = _get_ds(session, ds_id)
     if ds.kind != "database":
         raise HTTPException(status_code=422, detail="Only database datasources can be refreshed")

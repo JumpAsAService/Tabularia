@@ -163,7 +163,7 @@ func ruleWhere(x pyjson.Object) string {
 
 // refuseSnapshot is _refuse_snapshot, in the claim's transaction.
 func (q *request) refuseSnapshot(tx pgx.Tx, run *runRow, report pyjson.Object) error {
-	if err := q.scheduleBlobDeletion(tx, run.OutputBucket, run.OutputKey, fmt.Sprintf("run %d refused by the data contract", run.ID)); err != nil {
+	if err := q.dropRunOutput(tx, run, fmt.Sprintf("run %d refused by the data contract", run.ID)); err != nil {
 		return err
 	}
 	target, err := q.contractTargetIDTx(tx, run)

@@ -291,8 +291,9 @@ class PushmailCell(BaseModel):
 class FlowGroupCell(BaseModel):
     # run a flow, refresh a database datasource, run a saved script, run an image,
     # send datasources by email, write a SQL script's datasource, compact a datasource
-    # kept in parts into one file (carried by the Go gateway only)
-    kind: Literal["flow", "refresh", "script", "container", "pushmail", "sql", "compact"]
+    # kept in parts into one file, sync a datasource refreshed by append (read its source
+    # whole again); the last two are carried by the Go gateway only
+    kind: Literal["flow", "refresh", "script", "container", "pushmail", "sql", "compact", "sync"]
     id: int  # of the flow, datasource, script or SQL script; a container or pushmail cell's own number in the group
     # a container cell's settings, as a Container node's data (registryId, repository,
     # tag, command, args, variables, cpu, memory, timeoutSeconds, retries…)
@@ -796,6 +797,12 @@ class DatasourceOut(BaseModel):
     # scheduled refresh (cron); next_refresh_at = the next run expected
     refresh_schedule: Optional[str] = None
     next_refresh_at: Optional[UtcDateTime] = None
+    # how a refresh reads the source: `snapshot` (whole) or `append` (the rows past the
+    # highest `cursor_column` held, added as one more part); `in_parts` says the datasource
+    # is kept in several files now, until a sync or a compaction
+    refresh_mode: str = "snapshot"
+    cursor_column: Optional[str] = None
+    in_parts: bool = False
     updated_at: Optional[UtcDateTime] = None
     # The data contract, when one is turned on: what the state icon needs (see
     # services/contracts.summary). None = no contract.
@@ -811,6 +818,11 @@ class DatasourceUpdate(BaseModel):
     # set = replaces the ORDER BY of the next imports ([] removes it). Database
     # datasources only: a flow sets them on its Output node, at every publish.
     sort_keys: Optional[list[str]] = Field(default=None, max_length=32)
+    # set = how the next refreshes read the source. `append` needs `cursor_column`, one of
+    # the datasource's columns (a number, a date or a timestamp); `snapshot` forgets it.
+    # Datasources read from a table or a query of a database only.
+    refresh_mode: Optional[Literal["snapshot", "append"]] = None
+    cursor_column: Optional[str] = Field(default=None, max_length=255)
 
 
 class ScheduleUpdate(BaseModel):

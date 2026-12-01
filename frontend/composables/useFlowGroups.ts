@@ -1,19 +1,32 @@
 // Flow groups: a grid of steps kept in a folder like a flow. Each step is a row of
 // cells run at the same time (a flow to run, a database datasource to refresh, a
-// SQL script's datasource to write, a datasource kept in parts to compact…); the
+// SQL script's datasource to write, a datasource kept in parts to compact, an incremental one to read whole again…); the
 // rows run in order, and the first failed step stops the group.
 //
 // The gateway checks every cell when the grid is saved and again when it runs;
 // `cells` in the detail is the label of each cell as the reader may see it.
 import type { PreviewRequest } from '~/composables/usePlaceholders'
 
-export type FlowGroupCellKind = 'flow' | 'refresh' | 'script' | 'container' | 'pushmail' | 'sql' | 'compact'
+export type FlowGroupCellKind = 'flow' | 'refresh' | 'script' | 'container' | 'pushmail' | 'sql' | 'compact' | 'sync'
 
-/** A refresh and a compaction of the same datasource cannot share a step: the cells of a step
- *  run together, and the compaction would read what the refresh is replacing. The kind that
- *  must not sit beside `kind` for the same datasource, or null. */
-export function rivalKind(kind: FlowGroupCellKind): FlowGroupCellKind | null {
-  return kind === 'refresh' ? 'compact' : kind === 'compact' ? 'refresh' : null
+/** Of the cells that name a datasource's refresh, its sync (a whole read of an incremental one) and
+ *  its compaction, two cannot share a step: the cells of a step run together, a compaction would
+ *  read what a refresh is replacing, and a sync reads everything a refresh would add to. The kinds
+ *  that must not sit beside `kind` for the same datasource (empty for every other kind). */
+export function rivalKinds(kind: FlowGroupCellKind): FlowGroupCellKind[] {
+  return kind === 'refresh' ? ['sync', 'compact'] : kind === 'sync' ? ['refresh', 'compact'] : kind === 'compact' ? ['refresh', 'sync'] : []
+}
+
+/** The message (flowGroups.*) for two such cells found in one step, whichever of the two is
+ *  the one being placed. */
+export function rivalMessageKey(a: FlowGroupCellKind, b: FlowGroupCellKind): string {
+  const pair = [a, b].sort().join('+')
+  return pair === 'compact+sync' ? 'flowGroups.syncAndCompact' : pair === 'refresh+sync' ? 'flowGroups.refreshAndSync' : 'flowGroups.refreshAndCompact'
+}
+
+/** Which datasources a Sync cell is offered for: the ones read from a database by append. */
+export function syncable(d: { kind?: string | null; refresh_mode?: string | null }): boolean {
+  return d.kind === 'database' && d.refresh_mode === 'append'
 }
 
 /** Which datasources a Compact cell is offered for: the ones a refresh or a flow writes, the

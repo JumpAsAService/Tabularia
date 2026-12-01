@@ -43,6 +43,7 @@ export const DOCS_GROUPS: { title: string, icon: DocsIcon, intro: string, items:
       ['/docs/capabilities/notebooks', 'marimo notebooks as apps'],
       ['/docs/container-node', 'Docker images in flows'],
       ['/docs/capabilities/flow-groups', 'Flow groups: orchestration'],
+      ['/docs/capabilities/incremental-datasources', 'Incremental datasources'],
       ['/docs/capabilities/scheduling', 'Scheduling'],
       ['/docs/pushmail', 'Pushmail: datasources, reports and dashboards by email'],
       ['/docs/placeholders', 'Dynamic dates'],

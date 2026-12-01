@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -202,7 +203,12 @@ func cellKey(c *cell) string {
 }
 
 var kindName = map[string]string{"flow": "flow", "refresh": "datasource", "script": "saved script", "container": "container",
-	"pushmail": "pushmail", "sql": "SQL script", "compact": "datasource"}
+	"pushmail": "pushmail", "sql": "SQL script", "compact": "datasource", "sync": "datasource"}
+
+// datasourceWriters are the cells that write one datasource, in the order their words are
+// said: two of them on the same datasource never share a step.
+var datasourceWriters = []string{"refresh", "sync", "compact"}
+var writerWord = map[string]string{"refresh": "refreshed", "sync": "synced", "compact": "compacted"}
 
 // groupObject is a flow, datasource, saved script or SQL script a cell names.
 type groupObject struct {
@@ -222,6 +228,7 @@ func (q *request) groupObjects(g *groupDef) (map[string]map[int64]*groupObject, 
 		"flow":    `SELECT id, name, project_id, definition, '', 0, '' FROM flows WHERE id = ANY($1)`,
 		"refresh": `SELECT id, name, project_id, '', kind, 0, '' FROM datasources WHERE id = ANY($1)`,
 		"compact": `SELECT id, name, project_id, '', kind, 0, '' FROM datasources WHERE id = ANY($1)`,
+		"sync":    `SELECT id, name, project_id, '', kind, 0, '' FROM datasources WHERE id = ANY($1)`,
 		"script":  `SELECT id, name, project_id, '', '', environment_id, '' FROM saved_scripts WHERE id = ANY($1)`,
 		"sql": `SELECT s.id, s.name, s.project_id, '', '', 0, coalesce(v.content, '') FROM sql_scripts s
 			LEFT JOIN sql_script_versions v ON v.script_id = s.id AND v.version = s.current_version WHERE s.id = ANY($1)`,
@@ -352,10 +359,29 @@ func (q *request) checked(def, before *groupDef) (*auth.Refusal, error) {
 			}
 			inStep[k] = true
 			// the cells of a step run together: a compaction beside the refresh of its own
-			// datasource would read what the refresh is replacing
-			if other := map[string]string{"refresh": "compact", "compact": "refresh"}[c.kind]; other != "" && inStep[other+"\x00"+c.idText] {
-				errs = append(errs, fmt.Sprintf("step %d: datasource %s is refreshed and compacted in the same step: compact it in a later step", n+1, c.idText))
-				continue
+			// datasource would read what the refresh is replacing, and a sync beside a refresh
+			// reads the source twice
+			if writerWord[c.kind] != "" {
+				rival := ""
+				for _, other := range datasourceWriters {
+					if other != c.kind && inStep[other+"\x00"+c.idText] {
+						rival = other
+						break
+					}
+				}
+				if rival != "" {
+					first, second := c.kind, rival
+					if slices.Index(datasourceWriters, first) > slices.Index(datasourceWriters, second) {
+						first, second = second, first
+					}
+					hint := "a sync reads everything, keep one of the two"
+					if second == "compact" {
+						hint = "compact it in a later step"
+					}
+					errs = append(errs, fmt.Sprintf("step %d: datasource %s is %s and %s in the same step: %s", n+1, c.idText,
+						writerWord[first], writerWord[second], hint))
+					continue
+				}
 			}
 			if already[cellKey(c)] {
 				continue
@@ -396,6 +422,8 @@ func (q *request) checked(def, before *groupDef) (*auth.Refusal, error) {
 				errs = append(errs, fmt.Sprintf("step %d: %s %s not found", n+1, kindName[c.kind], c.idText))
 			case c.kind == "refresh" && o.kind != "database":
 				errs = append(errs, fmt.Sprintf("step %d: '%s' is published by a flow, it cannot be refreshed", n+1, o.name))
+			case c.kind == "sync" && o.kind != "database":
+				errs = append(errs, fmt.Sprintf("step %d: '%s' is published by a flow, it cannot be synced", n+1, o.name))
 			case c.kind == "sql" && !o.sqlOutput:
 				errs = append(errs, fmt.Sprintf("step %d: '%s' does not save its result as a datasource: give it one on its page first", n+1, o.name))
 			default:
@@ -1068,7 +1096,7 @@ func (q *request) groupRunsOut(runs []*runRow) ([]FlowGroupRunOut, error) {
 	}
 	folderOf := map[string]int64{}
 	scripts := map[int64]*flowaccess.SavedScript{}
-	for kind, table := range map[string]string{"flow": "flows", "refresh": "datasources", "compact": "datasources", "sql": "sql_scripts",
+	for kind, table := range map[string]string{"flow": "flows", "refresh": "datasources", "compact": "datasources", "sync": "datasources", "sql": "sql_scripts",
 		"script": "saved_scripts"} {
 		if len(ids[kind]) == 0 {
 			continue

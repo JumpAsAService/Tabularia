@@ -31,10 +31,11 @@ from app.services.agent.planning import (
 from app.services.agent.registry import ToolContext, ToolError, _words, tool
 from app.services.flow_groups import definition_of
 
-_OBJECT_KINDS = ("flow", "refresh", "script", "sql", "compact")
+_OBJECT_KINDS = ("flow", "refresh", "script", "sql", "compact", "sync")
 _KIND_WORDS = {"flow": "run the flow", "refresh": "refresh the datasource", "script": "run the script",
                "sql": "write the datasource of the SQL script",
-               "compact": "compact into one file the datasource"}
+               "compact": "compact into one file the datasource",
+               "sync": "read whole again from its source the datasource"}
 
 
 def _group(session, user, group_id: int) -> FlowGroup:
@@ -177,12 +178,14 @@ async def get_flow_group(ctx: ToolContext, a: GroupIdArgs) -> dict:
 
 # ── plan: create or change ────────────────────────────────────────────────────
 class GroupCellArgs(BaseModel):
-    kind: Literal["flow", "refresh", "script", "container", "pushmail", "sql", "compact"] = Field(
+    kind: Literal["flow", "refresh", "script", "container", "pushmail", "sql", "compact", "sync"] = Field(
         description="flow: run a flow; refresh: refresh a datasource imported from a connection; script: run a saved "
                     "Python/R script; sql: write a SQL script's datasource; container: run an image; pushmail: email "
                     "datasources as .xlsx files and reports as PDF or Excel; compact: write a datasource kept in "
-                    "several files into one file again (never in the same step as the refresh of that datasource).")
-    id: Optional[int] = Field(None, description="flow, refresh, script, sql, compact: the object's id. container, pushmail: the "
+                    "several files into one file again (never in the same step as the refresh or the sync of that datasource); sync: read "
+                    "whole again from its source a datasource that is refreshed by append (never in the same step as its "
+                    "refresh or its compaction).")
+    id: Optional[int] = Field(None, description="flow, refresh, script, sql, compact, sync: the object's id. container, pushmail: the "
                                                 "cell's number in the group (get_flow_group) to keep it as it is, or to "
                                                 "change it with new settings; leave it out for a new one.")
     container: Optional[dict[str, Any]] = Field(None, description="container: the settings of a Container node — "

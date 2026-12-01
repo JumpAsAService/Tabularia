@@ -31,6 +31,12 @@ export interface DatasourceInfo {
   refreshing?: boolean // an ingest is running NOW (the server says it)
   refresh_schedule: string | null // cron expression; null = not scheduled
   next_refresh_at: string | null
+  // database datasources read from a table or a query: `append` reads only the rows past the
+  // cursor and adds them as one more part; `snapshot` (the default) reads everything again
+  refresh_mode: 'snapshot' | 'append'
+  cursor_column: string | null
+  // kept in several files, until a sync or a compaction writes them into one
+  in_parts: boolean
   updated_at: string | null
   // the data contract, when one is on: state for the icon (null = none)
   contract?: ContractSummary | null
@@ -206,8 +212,10 @@ export function useDatasources() {
         body,
       }),
 
-    // runs the source again and replaces the snapshot (returns the run to poll)
-    refresh: (id: number) => apiFetch<RunInfo>(`/datasources/${id}/refresh`, { method: 'POST' }),
+    // runs the source again and replaces the snapshot (returns the run to poll); `whole` is the
+    // sync of a datasource in append mode: everything is read again, one file replaces the parts
+    refresh: (id: number, whole = false) =>
+      apiFetch<RunInfo>(`/datasources/${id}/refresh${whole ? '?whole=true' : ''}`, { method: 'POST' }),
 
     // sets/disables the scheduled refresh (5-field cron; '' = disable)
     setSchedule: (id: number, cron: string) =>
@@ -224,6 +232,8 @@ export function useDatasources() {
         project_id: number
         column_descriptions: Record<string, string>
         sort_keys: string[] // database datasources only; applies from the next refresh
+        refresh_mode: 'snapshot' | 'append' // append needs `cursor_column`; snapshot forgets it
+        cursor_column: string | null
       }>,
     ) => apiFetch<DatasourceInfo>(`/datasources/${id}`, { method: 'PATCH', body }),
 

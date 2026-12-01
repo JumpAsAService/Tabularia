@@ -27,6 +27,10 @@ still tell, months later, who is answerable for each job that runs at night.
 | SQL script | the script's page, once it writes a datasource ([SQL scripts](../sql-scripts.md#on-a-schedule)) | **Schedule** |
 | Flow group | the group's page | **Schedule** |
 
+A datasource's schedule runs the refresh of its mode: for one
+[refreshed incrementally](incremental-datasources.md), the new rows only. Its sync and its
+compaction are scheduled as cells of a flow group.
+
 Each opens the same dialog: the cron expression, its meaning in words as you type
 («At 06:30, Monday through Friday»), four presets («Every 15 min», «Every hour»,
 «Every night (03:00)», «Every Monday (06:00)») and the time zone the times are read in.

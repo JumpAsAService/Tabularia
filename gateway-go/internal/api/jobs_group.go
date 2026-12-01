@@ -290,7 +290,9 @@ func (q *queue) runCell(ctx context.Context, id, userID int64, trigger string, c
 	case "sql":
 		why, err = q.sqlCell(ctx, id, userID, trigger, cell.id, cells, step, col, since)
 	case "refresh":
-		why, err = q.refreshCell(ctx, id, userID, trigger, cell.id, cells, step, col)
+		why, err = q.refreshCell(ctx, id, userID, trigger, cell.id, cells, step, col, false)
+	case "sync": // a Refresh cell that reads the source whole, whatever the datasource's mode
+		why, err = q.refreshCell(ctx, id, userID, trigger, cell.id, cells, step, col, true)
 	case "compact":
 		why, err = q.compactCell(ctx, id, userID, trigger, cell.id, cells, step, col)
 	case "pushmail":
@@ -640,7 +642,7 @@ func (q *queue) containerCell(ctx context.Context, id, userID int64, trigger str
 }
 
 // refreshCell is _refresh_cell.
-func (q *queue) refreshCell(ctx context.Context, id, userID int64, trigger string, dsID int64, cells *groupCells, step, col int) (string, error) {
+func (q *queue) refreshCell(ctx context.Context, id, userID int64, trigger string, dsID int64, cells *groupCells, step, col int, whole bool) (string, error) {
 	ds, err := loadJobDatasource(ctx, q.d.DB, dsID)
 	if err != nil {
 		return "", err
@@ -663,7 +665,7 @@ func (q *queue) refreshCell(ctx context.Context, id, userID int64, trigger strin
 		return fmt.Sprintf("'%s' cannot be refreshed", ds.Name), nil
 	}
 	parent := id
-	err = q.refreshAndWait(ctx, user, dsID, trigger, &parent)
+	err = q.refreshAndWait(ctx, user, dsID, trigger, &parent, whole)
 	var oe *orchestrationError
 	var h *httpError
 	switch {
@@ -858,7 +860,8 @@ func (q *queue) gapsOfGroup(ctx context.Context, user *auth.User, name string, p
 				if !(use && allowed) {
 					more = []string{fmt.Sprintf("use of the image %s of container registry '%s'", pyjson.Str(cell.container.Value("repository")), reg.Name)}
 				}
-			case "refresh":
+			case "refresh", "sync":
+				verb := map[string]string{"refresh": "refresh", "sync": "sync"}[cell.kind]
 				ds, err2 := loadJobDatasource(ctx, d.DB, cell.id)
 				if err2 != nil || ds == nil {
 					err = err2
@@ -868,7 +871,7 @@ func (q *queue) gapsOfGroup(ctx context.Context, user *auth.User, name string, p
 					err = err2
 					break
 				} else if !ok {
-					more = append(more, fmt.Sprintf("RUN on the folder of datasource '%s' (to refresh it)", ds.Name))
+					more = append(more, fmt.Sprintf("RUN on the folder of datasource '%s' (to %s it)", ds.Name, verb))
 				}
 				if ds.ConnectionID != nil && *ds.ConnectionID != 0 {
 					conn, err2 := connpayload.Load(ctx, d.DB, *ds.ConnectionID)
@@ -880,7 +883,7 @@ func (q *queue) gapsOfGroup(ctx context.Context, user *auth.User, name string, p
 						if ok, err2 := c.Has(ctx, conn.ProjectID, perm.Connect); err2 != nil {
 							err = err2
 						} else if !ok {
-							more = append(more, fmt.Sprintf("CONNECT on connection '%s' (to refresh '%s')", conn.Name, ds.Name))
+							more = append(more, fmt.Sprintf("CONNECT on connection '%s' (to %s '%s')", conn.Name, verb, ds.Name))
 						}
 					}
 				}

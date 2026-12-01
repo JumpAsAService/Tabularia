@@ -16,6 +16,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyd"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyd/gatewaymodels"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/runlaunch"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/server"
 )
 
@@ -66,6 +67,48 @@ var noSortKeys = map[string]string{
 	"api":        "API imports keep the rows in the order of the responses: no sort keys",
 	"s3":         "S3 imports keep the rows in file order: no sort keys",
 	"gsheets":    "Google Sheets imports keep the rows in the sheet's order: no sort keys",
+}
+
+// cursorTypes are the types (the engine's names, by their beginning) a cursor column may have:
+// a whole number, a decimal, a date or a timestamp; a floating-point column is taken by the
+// engine only while it holds whole numbers. Never text: a database orders it by its collation.
+var cursorTypes = []string{"Int", "UInt", "Float", "Decimal", "Date"}
+
+// checkedRefreshMode is how a datasource's next refreshes read its source, checked: "snapshot"
+// (and no cursor), or "append" with a cursor that is one of the datasource's columns and of a
+// type that may be one. Only a datasource read from a table or a query of a database.
+func checkedRefreshMode(ds *datasourceRow, mode, cursor string) (string, *string, *auth.Refusal) {
+	if mode != "append" {
+		return "snapshot", nil, nil
+	}
+	if ds.Kind != "database" || ds.SourceType == nil || (*ds.SourceType != "table" && *ds.SourceType != "sql") {
+		return "", nil, unprocessable("Only a datasource read from a table or a query of a database is refreshed incrementally")
+	}
+	cols, _ := loadOr(ds.Columns, "[]", []any{}).([]any)
+	if len(cols) == 0 {
+		return "", nil, unprocessable("This datasource has no columns yet: wait for its first import, then choose the cursor among them")
+	}
+	if cursor == "" {
+		return "", nil, unprocessable("An incremental refresh needs a cursor column: one that only grows, as a sequence or a creation time")
+	}
+	for _, c := range cols {
+		o, ok := c.(*pyd.Object)
+		if !ok {
+			continue
+		}
+		if name, _ := o.Get("name"); !pyEqual(name, cursor) {
+			continue
+		}
+		dtypeV, _ := o.Get("dtype")
+		dtype, _ := dtypeV.(string)
+		for _, t := range cursorTypes {
+			if strings.HasPrefix(dtype, t) {
+				return "append", &cursor, nil
+			}
+		}
+		return "", nil, unprocessable(fmt.Sprintf("The column %s (%s) cannot be the cursor: choose a number, a date or a timestamp", cursor, dtype))
+	}
+	return "", nil, unprocessable("Not a column of this datasource: " + cursor)
 }
 
 // checkedSortKeys is _checked_sort_keys: against the columns of the last import.
@@ -246,11 +289,30 @@ func updateDatasource(d *Deps) func(http.ResponseWriter, *http.Request, *auth.Pr
 			}
 			sortKeys, _ = pyjson.Dumps(checked, pyjson.Options{EnsureASCII: true})
 		}
+		refreshMode, cursorColumn := ds.RefreshMode, ds.CursorColumn
+		modeSet, cursorSet := pyStr(body.Get("refresh_mode")), pyStr(body.Get("cursor_column"))
+		if modeSet != nil || cursorSet != nil {
+			mode, cursor := ds.RefreshMode, ""
+			if ds.CursorColumn != nil {
+				cursor = *ds.CursorColumn
+			}
+			if modeSet != nil {
+				mode = *modeSet
+			}
+			if cursorSet != nil {
+				cursor = pyd.Strip(*cursorSet)
+			}
+			var ref *auth.Refusal
+			if refreshMode, cursorColumn, ref = checkedRefreshMode(ds, mode, cursor); ref != nil {
+				server.Refuse(w, ref)
+				return
+			}
+		}
 		_, err := d.DB.Exec(ctx, `UPDATE datasources SET name = $1, project_id = $2, description = $3, column_descriptions = $4, sort_keys = $5,
 			updated_at = $6, refresh_schedule = CASE WHEN $7 THEN NULL ELSE refresh_schedule END,
 			refresh_scheduled_by = CASE WHEN $7 THEN NULL ELSE refresh_scheduled_by END,
-			next_refresh_at = CASE WHEN $7 THEN NULL ELSE next_refresh_at END WHERE id = $8`,
-			name, target, description, descriptions, sortKeys, time.Now().UTC(), clearSchedule, ds.ID)
+			next_refresh_at = CASE WHEN $7 THEN NULL ELSE next_refresh_at END, refresh_mode = $9, cursor_column = $10 WHERE id = $8`,
+			name, target, description, descriptions, sortKeys, time.Now().UTC(), clearSchedule, ds.ID, refreshMode, cursorColumn)
 		if err != nil {
 			fail500(d, w, "datasources", err)
 			return
@@ -264,6 +326,9 @@ func updateDatasource(d *Deps) func(http.ResponseWriter, *http.Request, *auth.Pr
 		}
 		if name != fromName {
 			detail = append(detail, pyjson.KV{Key: "name", Value: pyjson.Object{{Key: "from", Value: fromName}, {Key: "to", Value: name}}})
+		}
+		if refreshMode != ds.RefreshMode || !sameText(cursorColumn, ds.CursorColumn) {
+			detail = append(detail, pyjson.KV{Key: "refresh_mode", Value: refreshMode}, pyjson.KV{Key: "cursor_column", Value: textOrNil(cursorColumn)})
 		}
 		if len(detail) > 0 {
 			kind := "datasource"
@@ -282,6 +347,22 @@ func updateDatasource(d *Deps) func(http.ResponseWriter, *http.Request, *auth.Pr
 		}
 		server.JSON(w, http.StatusOK, out)
 	}
+}
+
+// sameText says whether two optional texts are the same.
+func sameText(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+// textOrNil is an optional text as a JSON value.
+func textOrNil(s *string) any {
+	if s == nil {
+		return nil
+	}
+	return *s
 }
 
 // deleteDatasource is DELETE /datasources/{ds_id}: refused while saved views, reports or
@@ -346,6 +427,13 @@ func deleteDatasource(d *Deps) func(http.ResponseWriter, *http.Request, *auth.Pr
 			return
 		}
 		defer tx.Rollback(ctx)
+		// the version it is on NOW, the row locked: a refresh or a compaction that ended since
+		// the row was read above moved it, and queued the version read there itself
+		if err := tx.QueryRow(ctx, `SELECT bucket, key FROM datasources WHERE id = $1 FOR UPDATE`, ds.ID).Scan(&ds.Bucket, &ds.Key); err != nil &&
+			!errors.Is(err, pgx.ErrNoRows) {
+			fail500(d, w, "datasources", err)
+			return
+		}
 		for _, q := range []string{
 			`UPDATE runs SET datasource_id = NULL WHERE datasource_id = $1`,
 			`DELETE FROM datasources WHERE id = $1`,
@@ -361,8 +449,10 @@ func deleteDatasource(d *Deps) func(http.ResponseWriter, *http.Request, *auth.Pr
 		if ds.Key != "" { // schedule_blob_deletion, after blob_deletion_grace_seconds
 			now := time.Now().UTC()
 			grace := time.Duration(d.Panel.RunStaleTimeout()+600) * time.Second
-			if _, err := tx.Exec(ctx, `INSERT INTO pending_blob_deletions (bucket, key, delete_after, reason, created_at) VALUES ($1, $2, $3, $4, $5)`,
-				ds.Bucket, ds.Key, now.Add(grace), fmt.Sprintf("datasource %d deleted", ds.ID), now); err != nil {
+			// its version, whole: a datasource kept in parts leaves its list and every part
+			if _, err := tx.Exec(ctx, `INSERT INTO pending_blob_deletions (bucket, key, delete_after, reason, created_at, with_parts)
+				VALUES ($1, $2, $3, $4, $5, $6)`, ds.Bucket, ds.Key, now.Add(grace), fmt.Sprintf("datasource %d deleted", ds.ID), now,
+				runlaunch.InParts(ds.Key)); err != nil {
 				fail500(d, w, "datasources", err)
 				return
 			}

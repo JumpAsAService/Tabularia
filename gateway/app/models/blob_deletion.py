@@ -25,4 +25,8 @@ class PendingBlobDeletion(SQLModel, table=True):
     key: str = Field(index=True)
     delete_after: datetime = Field(index=True)
     reason: str = ""
+    # the key is a VERSION of a datasource nobody points at any more: when it is a list of
+    # parts, the engine deletes the parts it lists with it. False = that one object (the
+    # list an append left behind shares its parts with the list after it).
+    with_parts: bool = Field(default=False, sa_column_kwargs={"server_default": "false"})
     created_at: datetime = Field(default_factory=_now)

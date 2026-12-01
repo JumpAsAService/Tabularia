@@ -47,6 +47,12 @@ class Datasource(SQLModel, table=True):
     source_type: Optional[str] = None  # table | sql
     source_ref: Optional[str] = Field(default=None, sa_column=Column(Text))
     refreshed_at: Optional[datetime] = None
+    # How a refresh reads the source (table | sql only): `snapshot` reads it whole and
+    # replaces the blob, as always; `append` reads only the rows whose `cursor_column` is
+    # past the highest one held and adds them as one more part
+    # (docs/specs/incremental-db-incremental.md). A sync is a whole refresh of such a one.
+    refresh_mode: str = Field(default="snapshot", sa_column_kwargs={"server_default": "snapshot"})
+    cursor_column: Optional[str] = None
 
     # SCHEDULED refresh (kind="database" only): the gateway's scheduler runs the ingest
     # again when `next_refresh_at` is due, with the authority of `refresh_scheduled_by`

@@ -320,12 +320,12 @@ func (s *scheduler) fireDS(ctx context.Context, id int64, now, seen time.Time) e
 	if !taken {
 		return nil // another process took the slot
 	}
-	run, err := s.d.startRefreshIfFree(ctx, user, id, conn, "schedule", nil)
+	run, err := s.d.startRefreshIfFree(ctx, user, id, conn, "schedule", nil, false)
 	if err != nil {
 		return err
 	}
 	if run == 0 {
-		s.d.Log.Info("scheduler: datasource is already refreshing, scheduled slot skipped", "datasource", id, "name", ds.Name)
+		s.d.Log.Info("scheduler: datasource is already being refreshed or compacted, scheduled slot skipped", "datasource", id, "name", ds.Name)
 		return nil
 	}
 	s.d.Log.Info("scheduler: scheduled refresh launched", "datasource", id, "name", ds.Name)

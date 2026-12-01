@@ -84,3 +84,23 @@ export function runOpens(r: GroupableRun): RunOpens | null {
   if (r.flow_group_id && r.group_name) return { what: 'group', to: `/flow-group?id=${r.flow_group_id}` }
   return null
 }
+
+/** What an ingest run says of how it read, in its notes (JSON): an append of an incremental
+ *  datasource (`rows_added`, and `parts` once there are some: absent when nothing was added), or
+ *  a sync (a whole read of one). Null for a refresh as before, and for notes that are about
+ *  something else (the values a range skipped). */
+export type IngestMode = { mode: 'append'; rowsAdded: number; parts: number | null } | { mode: 'sync' }
+
+export function ingestMode(notes: string | null | undefined): IngestMode | null {
+  if (!notes) return null
+  try {
+    const n = JSON.parse(notes)
+    if (n?.mode === 'sync') return { mode: 'sync' }
+    if (n?.mode !== 'append') return null
+    const added = Number(n.rows_added)
+    const parts = Number(n.parts)
+    return { mode: 'append', rowsAdded: Number.isFinite(added) && added > 0 ? added : 0, parts: parts > 0 ? parts : null }
+  } catch {
+    return null
+  }
+}

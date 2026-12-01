@@ -336,6 +336,8 @@ var DatasourceUpdate = pyd.NewModel("DatasourceUpdate",
 	pyd.F("project_id", pyd.Optional(pyd.Int())).Default(nil),
 	pyd.F("column_descriptions", pyd.Optional(pyd.Dict(pyd.Str()))).Default(nil),
 	pyd.F("sort_keys", pyd.Optional(pyd.List(pyd.Str())).MaxLen(32)).Default(nil),
+	pyd.F("refresh_mode", pyd.Optional(pyd.Literal("snapshot", "append"))).Default(nil),
+	pyd.F("cursor_column", pyd.Optional(pyd.Str()).MaxLen(255)).Default(nil),
 )
 
 // DbDatasourceCreate is app.schemas.models.DbDatasourceCreate.
@@ -443,7 +445,7 @@ var FlowCreate = pyd.NewModel("FlowCreate",
 
 // FlowGroupCell is app.schemas.models.FlowGroupCell.
 var FlowGroupCell = pyd.NewModel("FlowGroupCell",
-	pyd.F("kind", pyd.Literal("flow", "refresh", "script", "container", "pushmail", "sql", "compact")),
+	pyd.F("kind", pyd.Literal("flow", "refresh", "script", "container", "pushmail", "sql", "compact", "sync")),
 	pyd.F("id", pyd.Int()),
 	pyd.F("container", pyd.Optional(pyd.Dict(pyd.AnyType()))).Default(nil),
 	pyd.F("pushmail", pyd.Optional(PushmailCell.Type())).Default(nil),

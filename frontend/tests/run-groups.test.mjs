@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { groupRuns, runOpens } from '../composables/runGroups.ts'
+import { groupRuns, runOpens, ingestMode } from '../composables/runGroups.ts'
 
 const run = (id, more = {}) => ({ id, kind: 'flow', status: 'FAILURE', error: 'boom', flow_id: 7, datasource_id: null, flow_name: 'orders', ...more })
 
@@ -47,4 +47,16 @@ test('a failed compaction and a failed refresh of the same datasource are two so
   assert.equal(groupRuns([of(3, 'compact'), of(2, 'compact'), of(1, 'ingest')]).length, 2)
   // of two datasources with the same name, two sources
   assert.equal(groupRuns([of(3, 'compact'), run(2, { kind: 'compact', flow_id: null, flow_name: null, datasource_id: 5, source_name: 'crm' })]).length, 2)
+})
+
+test('an ingest run says how it read: rows added by an append, or a sync', () => {
+  assert.deepEqual(ingestMode('{"mode": "append", "rows_added": 1204, "parts": 5}'), { mode: 'append', rowsAdded: 1204, parts: 5 })
+  // nothing added: no parts in the notes
+  assert.deepEqual(ingestMode('{"mode": "append", "rows_added": 0}'), { mode: 'append', rowsAdded: 0, parts: null })
+  assert.deepEqual(ingestMode('{"mode": "sync"}'), { mode: 'sync' })
+  // the notes of a refresh that skipped values, no notes, notes that are not JSON: nothing to say
+  assert.equal(ingestMode('{"missing": [], "missing_count": 2}'), null)
+  assert.equal(ingestMode(null), null)
+  assert.equal(ingestMode(''), null)
+  assert.equal(ingestMode('not json'), null)
 })

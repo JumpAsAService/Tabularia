@@ -60,9 +60,9 @@ SFTP, S3, APIs, SharePoint) belong to each connection, encrypted with
 | [Shared by the gateway and the engine](#shared-by-the-gateway-and-the-engine) | 7 |
 | [Gateway](#gateway) | 176 |
 | [Engine and workers](#engine-and-workers) | 107 |
-| [Frontend](#frontend) | 6 |
+| [Frontend](#frontend) | 7 |
 | [Compose and Helm only](#compose-and-helm-only) | 52 |
-| **Total** | **348** |
+| **Total** | **349** |
 
 ## Before production
 
@@ -671,6 +671,7 @@ sets them in the `frontend` service itself, not from `.env`.
 | `NUXT_PUBLIC_BUCKET` | `data-prep` | `externalServices.storage.bucket` | Default bucket; must match `STORAGE__BUCKET`. |
 | `NUXT_PUBLIC_GRAFANA_URL` | `http://localhost:3001` | `frontend.publicGrafanaUrl` | Grafana as the browser reaches it, embedded in the Monitoring tab (administrators only). Optional. |
 | `NUXT_PUBLIC_SOURCE_URL` | `https://github.com/JumpAsAService/Tabularia` | `frontend.publicSourceUrl` | Where **Source code** in the settings menu leads. Empty: the project's repository. If you offer a changed version to others over a network, the AGPL asks you to offer them its source: point this at it. |
+| `NUXT_PUBLIC_DOCS_URL` | `https://tabularia.org/docs` | `frontend.publicDocsUrl` | Where the interface's help marks (the **?** beside a choice) send for the guide: a page's address is this plus its path. Empty: the project's public guide. Point it at your own copy of the guide where people cannot reach the public one. |
 | `NUXT_PUBLIC_NOTEBOOKS_ORIGIN` | empty | from `scripts.notebooks.host` | The notebooks' own address, the gateway's `NOTEBOOKS__ORIGIN`: the pages' Content-Security-Policy lets them show the notebooks' apps and editors from it. |
 
 ## Compose and Helm only

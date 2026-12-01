@@ -17,7 +17,7 @@ import ScriptRunDetail from '~/components/scripting/ScriptRunDetail.vue'
 import ContainerRunDetail from '~/components/containers/ContainerRunDetail.vue'
 import ModelRunDetail from '~/components/models/ModelRunDetail.vue'
 import { usePagedList } from '~/composables/usePagedList'
-import { groupRuns, runOpens } from '~/composables/runGroups'
+import { groupRuns, runOpens, ingestMode, type IngestMode } from '~/composables/runGroups'
 
 const { t, te } = useI18n()
 const fmtx = useFormat()
@@ -46,6 +46,12 @@ function fmtDate(s: string | null): string {
   return fmtx.dateTime(s)
 }
 
+// «1,204 rows added · 5 parts»: an append's notes (the parts are not said when nothing was added)
+function addedText(m: IngestMode): string {
+  if (m.mode !== 'append') return ''
+  const added = t('runs.rowsAdded', { n: fmtx.count(m.rowsAdded) }, m.rowsAdded)
+  return m.parts ? `${added} · ${t('runs.partsCount', { n: fmtx.count(m.parts) }, m.parts)}` : added
+}
 // who started the run: when scheduled we show "schedule", otherwise the name
 // the Script or Container node's name, from what its run recorded
 function scriptLabel(r: RunInfo): string {
@@ -118,6 +124,11 @@ const STATUSES = computed<{ value: 'FAILURE' | 'SUCCESS' | ''; label: string }[]
             <component :is="g.head.kind === 'ingest' ? Database : g.head.kind === 'compact' ? Combine : g.head.kind === 'sql' ? DatabaseSearch : g.head.kind === 'script' ? FileCode2 : g.head.kind === 'container' ? Container : g.head.kind === 'model' ? ChartScatter : g.head.kind === 'model_predict' ? Sparkles : g.head.kind === 'pushmail' ? Mail : g.head.flow_group_id ? Rows3 : Workflow" :size="13" />
             {{ g.head.flow_name || g.head.sql_script_name || g.head.source_name || g.head.group_name || (g.head.kind === 'ingest' ? $t('runs.refreshDatasource') : $t('runs.runNumber', { id: g.head.id })) }}
             <span v-if="g.head.kind === 'compact'" class="muted">· {{ $t('runs.compaction') }}</span>
+            <!-- a sync says it is one whatever its outcome; what an append added, only once it has -->
+            <template v-if="g.head.kind === 'ingest' && ingestMode(g.head.notes)">
+              <span v-if="ingestMode(g.head.notes)!.mode === 'sync'" class="muted">· {{ $t('runs.sync') }}</span>
+              <span v-else-if="g.head.status === 'SUCCESS'" class="muted">· {{ addedText(ingestMode(g.head.notes)!) }}</span>
+            </template>
             <span v-if="g.head.kind === 'script' || g.head.kind === 'container' || g.head.kind === 'model' || g.head.kind === 'model_predict' || g.head.kind === 'pushmail'" class="muted">· {{ scriptLabel(g.head) }}</span>
           </span>
           <span v-if="g.head.status === 'SUCCESS' && runNotes(g.head.notes)" class="msg run-note">

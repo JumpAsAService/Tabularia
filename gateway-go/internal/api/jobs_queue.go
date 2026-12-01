@@ -22,6 +22,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/objects"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/runlaunch"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/savedscripts"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/scriptcfg"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/scriptnodes"
@@ -470,7 +471,7 @@ func (q *queue) orchestrate(ctx context.Context, user *auth.User, flow *jobFlow,
 		switch node.Value("type") {
 		case "refresh":
 			if ds := d.Value("datasourceId"); pyjson.Truthy(ds) {
-				if err := q.refreshAndWait(ctx, user, ds, trigger, parentID); err != nil {
+				if err := q.refreshAndWait(ctx, user, ds, trigger, parentID, false); err != nil {
 					return nil, err
 				}
 			}
@@ -622,7 +623,7 @@ func (q *queue) waitRun(ctx context.Context, id int64) (*runRow, error) {
 
 // refreshAndWait is _refresh_and_wait: a database datasource refreshed, its end awaited
 // (bounded).
-func (q *queue) refreshAndWait(ctx context.Context, user *auth.User, dsRef any, trigger string, parent *int64) error {
+func (q *queue) refreshAndWait(ctx context.Context, user *auth.User, dsRef any, trigger string, parent *int64, whole bool) error {
 	id, ok := pyjson.IsInt(dsRef)
 	if !ok {
 		return nil
@@ -662,42 +663,59 @@ func (q *queue) refreshAndWait(ctx context.Context, user *auth.User, dsRef any, 
 		}
 		return &orchestrationError{fmt.Sprintf("CONNECT missing for the refresh of datasource %d", id)}
 	}
+	req := q.d.jobRequest(ctx, user)
+	// awaited is a run followed to its end, or for as long as a refresh is waited for: each
+	// wait has its own time, so a long compaction awaited first takes none from the refresh
+	awaited := func(runID int64) (*runRow, error) {
+		deadline := time.Now().Add(jobs.Seconds(max(float64(q.d.Panel.RefreshWaitSeconds()), q.d.Panel.PollInterval())))
+		next := waitsOf(q.d.Panel.PollInterval())
+		for {
+			run, err := req.readRun(runID)
+			if err != nil {
+				return nil, err
+			}
+			if run, err = req.reconcile(run, progressOf{}); err != nil {
+				return nil, err
+			}
+			if terminal[run.Status] || !time.Now().Before(deadline) {
+				return run, nil
+			}
+			if !jobs.Sleep(ctx, jobs.Seconds(next())) {
+				return nil, ctx.Err()
+			}
+		}
+	}
 	var runID int64
 	for range 3 {
-		if runID, err = q.d.startRefreshIfFree(ctx, user, id, conn, trigger, parent); err != nil {
+		if runID, err = q.d.startRefreshIfFree(ctx, user, id, conn, trigger, parent, whole); err != nil {
 			return err
-		}
-		if runID == 0 {
-			err := q.d.DB.QueryRow(ctx, `SELECT id FROM runs WHERE datasource_id = $1 AND (kind = 'ingest' AND status NOT IN ('SUCCESS', 'FAILURE'))
-				ORDER BY id DESC LIMIT 1`, id).Scan(&runID)
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
 		}
 		if runID != 0 {
 			break
+		}
+		liveID, liveKind, err := runlaunch.LiveWriter(ctx, q.d.DB, id)
+		if err != nil {
+			return err
+		}
+		if liveID == 0 {
+			continue
+		}
+		if liveKind == "ingest" && !whole {
+			runID = liveID // the refresh already running is the refresh asked for
+			break
+		}
+		// a compaction, or for a sync a refresh that may not be a whole one: awaited, and the
+		// start is tried again
+		if _, err := awaited(liveID); err != nil {
+			return err
 		}
 	}
 	if runID == 0 {
 		return &orchestrationError{fmt.Sprintf("refresh of datasource %d could not be started", id)}
 	}
-	req := q.d.jobRequest(ctx, user)
-	deadline := time.Now().Add(jobs.Seconds(max(float64(q.d.Panel.RefreshWaitSeconds()), q.d.Panel.PollInterval())))
-	next := waitsOf(q.d.Panel.PollInterval())
-	var run *runRow
-	for {
-		if run, err = req.readRun(runID); err != nil {
-			return err
-		}
-		if run, err = req.reconcile(run, progressOf{}); err != nil {
-			return err
-		}
-		if terminal[run.Status] || !time.Now().Before(deadline) {
-			break
-		}
-		if !jobs.Sleep(ctx, jobs.Seconds(next())) {
-			return ctx.Err()
-		}
+	run, err := awaited(runID)
+	if err != nil {
+		return err
 	}
 	if run.Status != "SUCCESS" {
 		return &orchestrationError{fmt.Sprintf("refresh of datasource %d failed (%s)", id, run.Status)}
@@ -790,12 +808,32 @@ func (q *queue) stopSteps(ctx context.Context, id int64) int64 {
 				}
 				cancel()
 			}
-			tag, err := q.d.DB.Exec(ctx, `UPDATE runs SET status = 'FAILURE', error = $2, finished_at = $3 WHERE id = $1
-				AND status NOT IN ('SUCCESS', 'FAILURE')`, sid, stepInterrupted, jobs.Now())
+			var closed int64
+			err = pgx.BeginFunc(ctx, q.d.DB, func(tx pgx.Tx) error {
+				tag, err := tx.Exec(ctx, `UPDATE runs SET status = 'FAILURE', error = $2, finished_at = $3 WHERE id = $1
+					AND status NOT IN ('SUCCESS', 'FAILURE')`, sid, stepInterrupted, jobs.Now())
+				if err != nil {
+					return err
+				}
+				closed = tag.RowsAffected()
+				if closed == 0 {
+					return nil
+				}
+				// what the step may have written already, and nothing will ever point at: a
+				// compaction's file, a refresh by append's list and part
+				reason := fmt.Sprintf("run %d stopped with its orchestration", sid)
+				switch {
+				case run.Kind == "compact":
+					return req.dropObject(tx, run.OutputBucket, run.OutputKey, reason)
+				case run.Kind == "ingest" && runlaunch.InParts(run.OutputKey):
+					return req.dropRunOutput(tx, run, reason)
+				}
+				return nil
+			})
 			if err != nil {
 				return err
 			}
-			stopped += tag.RowsAffected()
+			stopped += closed
 			return nil
 		}()
 		if err != nil {

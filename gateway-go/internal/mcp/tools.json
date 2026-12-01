@@ -3150,7 +3150,7 @@
      "GroupCellArgs": {
       "properties": {
        "kind": {
-        "description": "flow: run a flow; refresh: refresh a datasource imported from a connection; script: run a saved Python/R script; sql: write a SQL script's datasource; container: run an image; pushmail: email datasources as .xlsx files and reports as PDF or Excel; compact: write a datasource kept in several files into one file again (never in the same step as the refresh of that datasource).",
+        "description": "flow: run a flow; refresh: refresh a datasource imported from a connection; script: run a saved Python/R script; sql: write a SQL script's datasource; container: run an image; pushmail: email datasources as .xlsx files and reports as PDF or Excel; compact: write a datasource kept in several files into one file again (never in the same step as the refresh or the sync of that datasource); sync: read whole again from its source a datasource that is refreshed by append (never in the same step as its refresh or its compaction).",
         "enum": [
          "flow",
          "refresh",
@@ -3158,7 +3158,8 @@
          "container",
          "pushmail",
          "sql",
-         "compact"
+         "compact",
+         "sync"
         ],
         "title": "Kind",
         "type": "string"
@@ -3173,7 +3174,7 @@
          }
         ],
         "default": null,
-        "description": "flow, refresh, script, sql, compact: the object's id. container, pushmail: the cell's number in the group (get_flow_group) to keep it as it is, or to change it with new settings; leave it out for a new one.",
+        "description": "flow, refresh, script, sql, compact, sync: the object's id. container, pushmail: the cell's number in the group (get_flow_group) to keep it as it is, or to change it with new settings; leave it out for a new one.",
         "title": "Id"
        },
        "container": {
@@ -6386,7 +6387,7 @@
      "GroupCellArgs": {
       "properties": {
        "kind": {
-        "description": "flow: run a flow; refresh: refresh a datasource imported from a connection; script: run a saved Python/R script; sql: write a SQL script's datasource; container: run an image; pushmail: email datasources as .xlsx files and reports as PDF or Excel; compact: write a datasource kept in several files into one file again (never in the same step as the refresh of that datasource).",
+        "description": "flow: run a flow; refresh: refresh a datasource imported from a connection; script: run a saved Python/R script; sql: write a SQL script's datasource; container: run an image; pushmail: email datasources as .xlsx files and reports as PDF or Excel; compact: write a datasource kept in several files into one file again (never in the same step as the refresh or the sync of that datasource); sync: read whole again from its source a datasource that is refreshed by append (never in the same step as its refresh or its compaction).",
         "enum": [
          "flow",
          "refresh",
@@ -6394,7 +6395,8 @@
          "container",
          "pushmail",
          "sql",
-         "compact"
+         "compact",
+         "sync"
         ],
         "title": "Kind",
         "type": "string"
@@ -6409,7 +6411,7 @@
          }
         ],
         "default": null,
-        "description": "flow, refresh, script, sql, compact: the object's id. container, pushmail: the cell's number in the group (get_flow_group) to keep it as it is, or to change it with new settings; leave it out for a new one.",
+        "description": "flow, refresh, script, sql, compact, sync: the object's id. container, pushmail: the cell's number in the group (get_flow_group) to keep it as it is, or to change it with new settings; leave it out for a new one.",
         "title": "Id"
        },
        "container": {

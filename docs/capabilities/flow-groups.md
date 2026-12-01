@@ -12,7 +12,7 @@ that run whether or not the data before them is ready.
 | | |
 |---|---|
 | Where | Explore → **New** → **New flow group**, in a folder; the group opens on its own page |
-| What a cell runs | a flow, the refresh of a datasource, the compaction of a datasource, a saved Python or R script, an image (Container), a SQL script that writes a datasource, a Pushmail email |
+| What a cell runs | a flow, the refresh of a datasource, its sync, its compaction, a saved Python or R script, an image (Container), a SQL script that writes a datasource, a Pushmail email |
 | Order | steps one after the other; the cells of a step in parallel |
 | Size | at most 50 steps and 20 columns |
 | On failure | the step finishes, then the group stops: the later steps are skipped |
@@ -39,6 +39,7 @@ there are unsaved changes.
 |---|---|---|
 | Flow | **Flows** | runs the flow on its production engine; label «Run flow» |
 | Refresh | **Datasources to refresh** | imports again a datasource read from a connection: a database table or query, S3, SFTP, an API, SharePoint |
+| Sync | **Datasources to sync** | reads whole again from its source a datasource refreshed incrementally: the rows modified or deleted there, and one file in place of its parts ([incremental datasources](incremental-datasources.md#sync)) |
 | Compact | **Datasources to compact** | writes a datasource kept in several files into one file again, sorted by its sort keys, without reading its source ([below](#compacting-a-datasource)) |
 | Saved script | **Saved scripts** | runs the current version of a saved Python or R script ([Python and R](../scripting.md#saved-scripts)); Kubernetes only |
 | Container | **Container (an image)** | runs an image of a registry granted to you, with no data in and none out ([the Container node](../container-node.md#in-a-flow-group)); Kubernetes only |
@@ -49,7 +50,9 @@ A datasource published by a flow cannot be refreshed: put its flow in the group
 instead. A SQL script goes in a group only once it writes a datasource. The same
 object twice in one step is refused; the same object in two different steps is
 allowed. A datasource cannot be refreshed and compacted in the same step: the cells of
-a step run together, so the compaction goes in a later step. The same holds, though the
+a step run together, so the compaction goes in a later step. Nor can it be synced beside
+its refresh or its compaction: a sync reads everything, so beside a refresh one of the
+two is enough, and a compaction goes in a later step. The same holds, though the
 grid does not check it, for a flow or a SQL script that writes the datasource: beside
 its compaction in one step, one of the two finds the datasource changed and fails.
 
@@ -78,7 +81,12 @@ A group never starts a second run of something that is already running.
   Otherwise it may have read data older than what the earlier steps produced, so the
   cell lets it finish and then runs the object itself. A cell that took over a run
   says «waited for the run in progress».
-- **Refresh**: the cell waits for the import already going and takes its outcome.
+- **Sync**: the cell waits for an import or a compaction of the datasource already going,
+  then reads the source whole itself: an import already going may not be a whole one.
+  Each wait is bounded as a refresh's is, below.
+- **Refresh**: the cell waits for the import already going and takes its outcome; a
+  compaction of the datasource already going is waited for first, and then the cell
+  refreshes.
   The wait is bounded by `ORCHESTRATOR__REFRESH_WAIT_SECONDS` (600 by default): past
   it the cell fails, even if the import goes on.
 - **SQL script**: as a flow: a write already going counts when it started after the
@@ -100,6 +108,7 @@ person who set the schedule. Every cell checks them again when it runs:
 |---|---|
 | Flow | RUN on the flow's folder, and what the flow itself needs: read access to its sources, EDIT where it publishes, CONNECT on the connections it writes to |
 | Refresh | RUN on the datasource's folder and CONNECT on its connection |
+| Sync | RUN on the datasource's folder and CONNECT on its connection, as a refresh |
 | Compact | RUN on the datasource's folder; no connection is used |
 | Saved script | to see the script (VIEW on its folder and the use of its environment), RUN on its folder, read access to its inputs, EDIT where it publishes |
 | Container | the use of the registry and of the image's repository |
@@ -263,7 +272,7 @@ whoever makes it, and does not take the schedule. Administrators see every group
 ## Compacting a datasource
 
 A datasource can be kept in **parts**: several files read together as one table, one
-file added at each incremental refresh. Every part costs a little at each query, so a
+file added at each [incremental refresh](incremental-datasources.md). Every part costs a little at each query, so a
 datasource is not left to gather them: a **Compact** cell writes its parts into one
 file again.
 
@@ -279,8 +288,8 @@ file again.
 - The old files are deleted after the same grace period as a replaced snapshot, so a
   run that was reading them ends undisturbed.
 - **A datasource that is one file has nothing to compact**: the cell succeeds at once
-  and starts nothing. Every datasource is one file until incremental refreshes are
-  available: the cell is here first so that a group can be laid out and scheduled ahead.
+  and starts nothing. Only a datasource [refreshed incrementally](incremental-datasources.md)
+  gathers parts: every other one is always one file.
 - The **Runs** page lists a compaction under its datasource, marked «compaction». It
   does not count as a refresh: the datasource's dates do not move.
 - A compaction that fails or is stopped leaves the datasource as it was; the file it

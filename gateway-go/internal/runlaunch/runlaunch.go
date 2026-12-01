@@ -52,6 +52,22 @@ func InParts(key string) bool {
 	return strings.HasPrefix(key, "datasets/") && strings.HasSuffix(key, ".parts.json")
 }
 
+// manifestSuffix ends the key of a datasource kept in parts (the engine's parts.MANIFEST_SUFFIX).
+const manifestSuffix = ".parts.json"
+
+// ManifestKey is the key of the list of parts a refresh by append writes: beside the
+// datasource's snapshots, the writing moment in the name as theirs.
+func ManifestKey(dsID int64) string {
+	return fmt.Sprintf("datasets/%d/%s-%s%s", dsID, jobs.Now().Format("20060102T150405Z"), Hex8(), manifestSuffix)
+}
+
+// PartKeyOf is where the one part a run adds goes, in the folder named after the run's list
+// (the engine's parts_write.part_key_of): what a run of an append leaves behind when nothing
+// points at it is its list and this.
+func PartKeyOf(manifestKey string) string {
+	return strings.TrimSuffix(manifestKey, manifestSuffix) + "/000000.parquet"
+}
+
 // Hex8 is uuid.uuid4().hex[:8]; Hex32 the whole hex.
 func Hex8() string { return randomHex(4) }
 
@@ -116,6 +132,22 @@ type Source struct {
 	SourceType *string
 	SourceRef  *string
 	SortKeys   string
+	// how a refresh reads a database's table or query: "append" with a cursor reads only the
+	// rows past the highest cursor held and adds them as a part; Whole asks for everything
+	// all the same (a sync)
+	RefreshMode  string
+	CursorColumn string
+	Whole        bool
+}
+
+// fileSources are the connections whose imports are not a database's table or query: they
+// keep the modes they have, and are never refreshed by append.
+var fileSources = map[string]bool{"sharepoint": true, "api": true, "gsheets": true, "sftp": true, "s3": true}
+
+// Appends says whether the next refresh of ds over conn is an append: a database datasource
+// in append mode with a cursor, already imported once, and no sync asked.
+func Appends(ds *Source, conn *connpayload.Conn) bool {
+	return ds.RefreshMode == "append" && ds.CursorColumn != "" && ds.Key != "" && !ds.Whole && conn != nil && !fileSources[conn.DBType]
 }
 
 // Env is what an import is launched with.
@@ -278,6 +310,14 @@ func textCut(raw []byte, n int) string {
 // succeeds.
 func Ingest(ctx context.Context, env Env, userID int64, ds *Source, conn *connpayload.Conn, trigger string, parent *int64) (int64, *auth.Refusal, error) {
 	outputKey := SnapshotKey(&ds.ID)
+	// only where the engine writes: a datasource left in another bucket (the installation's
+	// bucket was changed since) is read whole, which brings it into this one
+	appends := Appends(ds, conn) && ds.Bucket == env.Bucket
+	if appends {
+		// the run writes a list of parts: the key says so, and it is all the gateway needs to
+		// know, when the run does not succeed, what it may have left behind
+		outputKey = ManifestKey(ds.ID)
+	}
 	contract, err := ContractPayload(ctx, env.DB, &ds.ID)
 	if err != nil {
 		return 0, nil, err
@@ -376,17 +416,29 @@ func Ingest(ctx context.Context, env Env, userID int64, ds *Source, conn *connpa
 		body = pyjson.Object{{Key: "connection", Value: payload},
 			{Key: "source", Value: pyjson.Object{{Key: "mode", Value: mode}, {Key: "ref", Value: ref}, {Key: "sort_keys", Value: sk}}},
 			{Key: "bucket", Value: env.Bucket}, {Key: "output_key", Value: outputKey}}
+		if appends {
+			// the version the rows are added to: the datasource is moved onto the new list
+			// only if it still points here when the task has succeeded
+			body = append(body, pyjson.KV{Key: "append", Value: pyjson.Object{{Key: "bucket", Value: ds.Bucket}, {Key: "key", Value: ds.Key},
+				{Key: "cursor_column", Value: ds.CursorColumn}}})
+		}
 	}
 	taskID, ref, err := SubmitTask(ctx, env.Engine, path, withContract(body))
 	if err != nil || ref != nil {
 		return 0, ref, err
 	}
+	// a sync says so from its launch: its result is a whole import's, which says nothing of it
+	var notes *string
+	if ds.RefreshMode == "append" && ds.Whole && !fileSources[conn.DBType] {
+		said := `{"mode": "sync"}`
+		notes = &said
+	}
 	var id int64
 	err = env.DB.QueryRow(ctx, `INSERT INTO runs (kind, flow_id, datasource_id, task_id, status, launched_by, trigger_type, parent_run_id,
-		input_key, output_bucket, output_key, publish_description, publish_overwrite, publish_sort_keys, started_at)
-		VALUES ('ingest', NULL, $1, $2, 'PENDING', $3, $4, $5, $6, $7, $8, '', false, '[]', $9) RETURNING id`,
+		input_key, output_bucket, output_key, publish_description, publish_overwrite, publish_sort_keys, started_at, notes)
+		VALUES ('ingest', NULL, $1, $2, 'PENDING', $3, $4, $5, $6, $7, $8, '', false, '[]', $9, $10) RETURNING id`,
 		ds.ID, taskID, userID, trigger, parent, conn.DBType+"://"+conn.Host+"/"+conn.Database, env.Bucket, outputKey,
-		jobs.Now()).Scan(&id)
+		jobs.Now(), notes).Scan(&id)
 	return id, nil, err
 }
 
@@ -433,4 +485,17 @@ func LiveRefresh(ctx context.Context, q DB, dsID int64) (bool, error) {
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// LiveWriter is the import or the compaction of the datasource still running or queued: its
+// id and kind, 0 when there is none. A refresh starts only when there is none: an append and
+// a compaction both write the version the other read.
+func LiveWriter(ctx context.Context, q DB, dsID int64) (int64, string, error) {
+	var id int64
+	var kind string
+	err := q.QueryRow(ctx, `SELECT id, kind FROM runs WHERE datasource_id = $1 AND `+LiveWrite+` ORDER BY id DESC LIMIT 1`, dsID).Scan(&id, &kind)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, "", nil
+	}
+	return id, kind, err
 }

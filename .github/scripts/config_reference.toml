@@ -1028,6 +1028,10 @@ text = "The address the notebooks' apps and editors are served from, an origin o
 helm = "`frontend.publicSourceUrl`"
 text = "Where **Source code** in the settings menu leads. Empty: the project's repository. If you offer a changed version to others over a network, the AGPL asks you to offer them its source: point this at it."
 
+[var.NUXT_PUBLIC_DOCS_URL]
+helm = "`frontend.publicDocsUrl`"
+text = "Where the interface's help marks (the **?** beside a choice) send for the guide: a page's address is this plus its path. Empty: the project's public guide. Point it at your own copy of the guide where people cannot reach the public one."
+
 [var.NOTEBOOKS__ALLOW_SAME_ORIGIN]
 helm = "`scripts.notebooks.allowSameOrigin`"
 text = "Without `NOTEBOOKS__ORIGIN`, serve the notebooks' apps and editors on the interface's own address, as before: whoever may edit a notebook could then act in Tabularia as whoever opens it. Only to try notebooks alone on one machine, never where other people sign in; the pages show a warning while it is on."

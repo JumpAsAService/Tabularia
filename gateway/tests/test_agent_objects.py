@@ -417,6 +417,32 @@ def test_a_compact_cell_is_planned_described_and_kept(app, world, session):
     assert "refreshed and compacted in the same step" in words
 
 
+def test_a_sync_cell_is_planned_described_and_kept(app, world, session):
+    """A Sync cell (a datasource refreshed by append read whole again; run by the Go gateway
+    only) is read, said in words and kept as the Compact cell is, and never shares a step
+    with the refresh or the compaction of its own datasource."""
+    c = TestClient(app)
+    ds_id = _database_datasource(session, world)
+    steps = [[{"kind": "sync", "id": ds_id}], [{"kind": "compact", "id": ds_id}]]
+    plan = ok(c, world["write"], "plan_flow_group", folder_id=world["sales"], name="Weekly", steps=steps)
+    assert "Create the flow group «Weekly» in Sales: 2 steps, 2 cells" in plan["actions"][0]["words"]
+    assert ok(c, world["write"], "confirm_plan", plan_id=plan["plan_id"])["status"] == "applied"
+    group_id = session.exec(select(FlowGroup).where(FlowGroup.name == "Weekly")).one().id
+    seen = ok(c, world["read"], "get_flow_group", flow_group_id=group_id)
+    assert [row[0]["kind"] for row in seen["steps"]] == ["sync", "compact"] and seen["steps"][0][0]["id"] == ds_id
+
+    # a datasource a flow publishes has no source to read again
+    flow_ds = make_datasource(session, name="published", project_id=world["sales"], kind="flow", key="datasets/9/p.parquet").id
+    words = refused(c, world["write"], "plan_flow_group", folder_id=world["sales"], name="Published",
+                    steps=[[{"kind": "sync", "id": flow_ds}]])
+    assert "is published by a flow, it cannot be synced" in words
+    for rival, said in (("refresh", "refreshed and synced in the same step: a sync reads everything"),
+                        ("compact", "synced and compacted in the same step: compact it in a later step")):
+        words = refused(c, world["write"], "plan_flow_group", folder_id=world["sales"], name="Together",
+                        steps=[[{"kind": rival, "id": ds_id}, {"kind": "sync", "id": ds_id}]])
+        assert said in words
+
+
 def test_a_pushmail_keeps_within_the_domains_and_a_cell_must_be_runnable(app, world, session):
     c = TestClient(app)
     words = refused(c, world["write"], "plan_flow_group", folder_id=world["sales"], name="Leak",

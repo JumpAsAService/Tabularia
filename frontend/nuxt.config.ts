@@ -25,6 +25,9 @@ export default defineNuxtConfig({
       // the source of what is running, as the AGPL asks: who offers a changed version points it
       // at their own
       sourceUrl: process.env.NUXT_PUBLIC_SOURCE_URL || 'https://github.com/JumpAsAService/Tabularia',
+      // where the guide the help marks link to is published (a copy kept inside a network may
+      // point them at its own)
+      docsUrl: process.env.NUXT_PUBLIC_DOCS_URL || 'https://tabularia.org/docs',
       // the notebooks' own address (the gateway's NOTEBOOKS__ORIGIN): the frames of their
       // apps and editors, which the page's Content-Security-Policy must allow
       notebooksOrigin: process.env.NUXT_PUBLIC_NOTEBOOKS_ORIGIN || '',

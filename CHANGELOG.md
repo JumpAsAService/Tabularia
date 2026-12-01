@@ -24,18 +24,36 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   a box. It is not offered with reduced motion or more contrast asked of the system.
 - **A datasource's and a flow's detail open over a moment**, like every other expander of the
   app: these two rows still opened and closed at once.
-- **Groundwork for incremental datasources: parts, and a Compact cell in flow groups.** A
-  datasource can now be kept in parts, several Parquet files and the list that names them, read
-  as one table by all five engines (in place on the object storage where the engine can); its
-  row count and its profile's statistics come from the list and the files' footers. A flow
-  group has a new cell, **Compact**, which writes a datasource's parts into one file again,
-  sorted by the datasource's sort keys, on the worker's disk whatever the table's size, and
-  moves the datasource onto it only if the rows are all there and the datasource did not change
-  meanwhile ([flow groups](docs/capabilities/flow-groups.md#compacting-a-datasource)). The most
-  parts a datasource may gather is a new setting of Administration → Settings (64).
-  **Nothing makes a datasource in parts yet**: the incremental refresh that adds them comes in
-  a later release, so today every datasource is one file, a Compact cell finds nothing to do
-  and succeeds at once, and nothing else changes for a datasource.
+- **Incremental datasources: a refresh that reads only the new rows.** A datasource read from a
+  database (a table or a query) can be refreshed **incrementally**: chosen on the datasource,
+  with a **cursor column** (a sequence, a creation time), a refresh reads from the source only
+  the rows past the highest cursor the datasource holds and adds them, as one more file beside
+  the others. The whole refresh stays as it is and stays the default; nothing is converted.
+  ([incremental datasources](docs/capabilities/incremental-datasources.md))
+  - A refresh with nothing new changes nothing and says «0 rows added». Columns that changed at
+    the source fail the refresh, naming them, until a sync is run.
+  - **Sync** reads the source whole again and brings in the rows modified or deleted there:
+    **Sync now** on the datasource, or a **Sync** cell in a flow group.
+  - **Compact**, a new cell of flow groups, writes the files of a datasource into one again,
+    sorted by the datasource's sort keys, on the worker's disk whatever the table's size, without
+    reading the source ([flow groups](docs/capabilities/flow-groups.md#compacting-a-datasource)).
+    The most files a datasource may gather is a new setting of Administration → Settings (64).
+  - All five engines read such a datasource as one table (in place on the object storage where
+    the engine can); its row count and its profile's statistics come from the list of its files
+    and their footers.
+  - The cursor may be a whole number, a decimal, a date or a timestamp, not text. The condition
+    is written for PostgreSQL, MySQL, MariaDB, ClickHouse, SQL Server, Oracle and Trino.
+  - Not yet: an Output of a flow that adds to a datasource instead of rewriting it. A datasource
+    kept in several files is refused, with one sentence asking for a compaction, by what still
+    needs one file (a script's input, a notebook, a data API, a duplication, a dbt seed).
+  - Upgrading applies one schema revision (`0048`), additions only.
+
+- **Fixed: a ClickHouse `DateTime64` of 1, 2, 4, 5, 7 or 8 digits was imported at the wrong
+  moment.** A datasource read from ClickHouse took a `DateTime64` whose precision is not 3, 6 or
+  9 digits as an integer in that many decimals, while the server hands it over as a timestamp
+  already: a moment of 2026 landed in the year 7593 (1, 4, 7 digits) or 2532 (2, 5, 8). Columns
+  of 0, 3, 6 and 9 digits, and `DateTime`, were right and are unchanged. A datasource imported
+  before holds the wrong moments in such a column until its next refresh.
 
 ## 1.5.2 «Augustus» — 2026-11-28
 

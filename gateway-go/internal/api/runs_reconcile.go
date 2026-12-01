@@ -19,6 +19,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyd"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/runlaunch"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/scriptcfg"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/server"
 )
@@ -141,6 +142,15 @@ func sftpWritten(summary *string, outcome any) *string {
 
 // notesOf is _notes_of.
 func notesOf(result pyjson.Object) *string {
+	if result.Value("mode") == "append" {
+		// a refresh by append: what it added, and in how many parts the datasource is now
+		notes := pyjson.Object{{Key: "mode", Value: "append"}, {Key: "rows_added", Value: pyjson.Or(result.Value("rows_written"), int64(0))}}
+		if parts, ok := result.Value("parts").(int64); ok {
+			notes = notes.Set("parts", parts)
+		}
+		s := pyDumps(notes)
+		return &s
+	}
 	missing, _ := result.Value("missing").([]any)
 	repeated, _ := result.Value("duplicate_keys").(int64)
 	if len(missing) == 0 && repeated == 0 {
@@ -197,16 +207,46 @@ func emailNotSent(summary *string) *string {
 	return &s
 }
 
-// scheduleBlobDeletion is blobgc.schedule_blob_deletion (in the caller's transaction).
-func (q *request) scheduleBlobDeletion(tx pgx.Tx, bucket, key, reason string) error {
+// queueDeletion is blobgc.schedule_blob_deletion (in the caller's transaction): the object is
+// deleted by the scheduler's sweep after the grace period, longer than any run. `withParts`
+// says the key is a VERSION of a datasource: when it is a list of parts, the engine deletes
+// the parts it lists with it (docs/specs/incremental-parts-lifecycle.md).
+func (q *request) queueDeletion(tx pgx.Tx, bucket, key, reason string, withParts bool) error {
 	if key == "" {
 		return nil
 	}
 	now := jobs.Now()
 	grace := time.Duration(q.d.Panel.RunStaleTimeout()+600) * time.Second
-	_, err := tx.Exec(q.ctx, `INSERT INTO pending_blob_deletions (bucket, key, reason, delete_after, created_at) VALUES ($1, $2, $3, $4, $5)`,
-		bucket, key, reason, now.Add(grace), now)
+	_, err := tx.Exec(q.ctx, `INSERT INTO pending_blob_deletions (bucket, key, reason, delete_after, created_at, with_parts)
+		VALUES ($1, $2, $3, $4, $5, $6)`, bucket, key, reason, now.Add(grace), now, withParts)
 	return err
+}
+
+// dropVersion queues a version of a datasource nobody points at any more: the file, or the
+// list of parts with every part it lists. Only for a key a datasource pointed at and left for
+// good (replaced by a whole refresh, published over, deleted): never for a list that shares
+// its parts with the one the datasource is on.
+func (q *request) dropVersion(tx pgx.Tx, bucket, key, reason string) error {
+	return q.queueDeletion(tx, bucket, key, reason, runlaunch.InParts(key))
+}
+
+// dropObject queues that one object and nothing else.
+func (q *request) dropObject(tx pgx.Tx, bucket, key, reason string) error {
+	return q.queueDeletion(tx, bucket, key, reason, false)
+}
+
+// dropRunOutput queues what a run wrote and nothing points at. A whole import or a flow wrote
+// one file. A refresh by append wrote a list of parts, which lists the parts of the version
+// it added to: the list goes as an object, with the one part the run added, and never as a
+// version.
+func (q *request) dropRunOutput(tx pgx.Tx, run *runRow, reason string) error {
+	if err := q.dropObject(tx, run.OutputBucket, run.OutputKey, reason); err != nil {
+		return err
+	}
+	if runlaunch.InParts(run.OutputKey) {
+		return q.dropObject(tx, run.OutputBucket, runlaunch.PartKeyOf(run.OutputKey), reason)
+	}
+	return nil
 }
 
 // contractTargetID is _contract_target_id.
@@ -430,8 +470,14 @@ func (q *request) reconcile(run *runRow, progress progressOf) (*runRow, error) {
 			} else if after.Kind == "compact" {
 				// failed, stopped or timed out: the task may have uploaded its file already (it
 				// is its last step), and nothing will ever point at it
-				if err := q.scheduleBlobDeletion(tx, after.OutputBucket, after.OutputKey,
+				if err := q.dropObject(tx, after.OutputBucket, after.OutputKey,
 					fmt.Sprintf("compaction %d did not succeed", after.ID)); err != nil {
+					return err
+				}
+			} else if after.Kind == "ingest" && runlaunch.InParts(after.OutputKey) {
+				// a refresh by append that failed, was stopped or timed out: it may have
+				// uploaded its part, and its list too
+				if err := q.dropRunOutput(tx, after, fmt.Sprintf("refresh %d did not succeed", after.ID)); err != nil {
 					return err
 				}
 			} else if newStatus == "SUCCESS" && after.PublishName != nil && *after.PublishName != "" && after.PublishProjectID != nil &&
@@ -537,6 +583,61 @@ type dsSnapshot struct {
 	SnapshotRunID *int64
 }
 
+// appendOvertaken is what a refresh by append says when its datasource moved while it ran.
+const appendOvertaken = "The datasource changed while it was being refreshed: nothing was added. Run the refresh again."
+
+// appendOfNothing is what it says when the datasource was deleted while it ran.
+const appendOfNothing = "The datasource was deleted while it was being refreshed."
+
+// appendNotAnswered is what it says when the engine's answer is not an append's.
+const appendNotAnswered = "The engine did not answer as an incremental refresh does: nothing was added. Engine and gateway must be of the same version."
+
+// finalizeAppend is the swap of a refresh by append, its datasource locked (ds). With nothing
+// added the datasource keeps its version, and only says it was refreshed. Otherwise it moves
+// onto the new list of parts, if it still points at the version the rows were added to
+// (the result's base_key); when it moved meanwhile the run fails and what it wrote is dropped.
+func (q *request) finalizeAppend(tx pgx.Tx, run *runRow, ds *dsSnapshot, result pyjson.Object) error {
+	undone := func(reason, said string) error {
+		if err := q.dropRunOutput(tx, run, reason); err != nil {
+			return err
+		}
+		_, err := tx.Exec(q.ctx, `UPDATE runs SET status = 'FAILURE', rows_written = NULL, notes = NULL, error = $2 WHERE id = $1`, run.ID, said)
+		return err
+	}
+	appended, answered := result.Value("appended").(bool)
+	base, _ := result.Value("base_key").(string)
+	if result.Value("mode") != "append" || !answered || base == "" {
+		return undone(fmt.Sprintf("refresh %d: the engine's answer is not an append's", run.ID), appendNotAnswered)
+	}
+	now := jobs.Now()
+	if !appended {
+		// no new rows: nothing was written. The run's own key was never used: it names the
+		// version the datasource is on, which is what a contract was judged on
+		if _, err := tx.Exec(q.ctx, `UPDATE runs SET output_key = $2 WHERE id = $1`, run.ID, base); err != nil {
+			return err
+		}
+		_, err := tx.Exec(q.ctx, `UPDATE datasources SET refreshed_at = $2, snapshot_run_id = $3 WHERE id = $1`, ds.ID, now, run.ID)
+		return err
+	}
+	if ds.Key != base || ds.Bucket != run.OutputBucket {
+		return undone(fmt.Sprintf("refresh %d: datasource %d moved while it ran", run.ID, ds.ID), appendOvertaken)
+	}
+	rows, err := intColumn(result.Value("rows"))
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(q.ctx, `UPDATE datasources SET key = $2, rows = $3, columns = $4, refreshed_at = $5, updated_at = $5,
+		snapshot_run_id = $6 WHERE id = $1`, ds.ID, run.OutputKey, rows, pyDumps(pyjson.Or(result.Value("columns"), []any{})),
+		now, run.ID); err != nil {
+		return err
+	}
+	if runlaunch.InParts(ds.Key) {
+		// the list before: its parts are the new list's too, so it goes alone
+		return q.dropObject(tx, ds.Bucket, ds.Key, fmt.Sprintf("datasource %d: list of parts replaced by an append", ds.ID))
+	}
+	return nil // one file until now: it is the first part of the new list
+}
+
 // finalizeIngest is _finalize_ingest: the snapshot's swap, its datasource locked.
 func (q *request) finalizeIngest(tx pgx.Tx, run *runRow, result pyjson.Object) error {
 	var ds *dsSnapshot
@@ -551,12 +652,23 @@ func (q *request) finalizeIngest(tx pgx.Tx, run *runRow, result pyjson.Object) e
 			ds = &x
 		}
 	}
+	appends := runlaunch.InParts(run.OutputKey) // launched as a refresh by append
+	// an append that adds nothing after all does not stay a success that «added N rows»
+	lost := func(reason, said string) error {
+		if err := q.dropRunOutput(tx, run, reason); err != nil || !appends {
+			return err
+		}
+		_, err := tx.Exec(q.ctx, `UPDATE runs SET status = 'FAILURE', rows_written = NULL, notes = NULL, error = $2 WHERE id = $1`, run.ID, said)
+		return err
+	}
 	if ds == nil {
-		return q.scheduleBlobDeletion(tx, run.OutputBucket, run.OutputKey, "datasource gone during the refresh")
+		return lost("datasource gone during the refresh", appendOfNothing)
 	}
 	if ds.SnapshotRunID != nil && run.ID < *ds.SnapshotRunID {
-		return q.scheduleBlobDeletion(tx, run.OutputBucket, run.OutputKey,
-			fmt.Sprintf("refresh %d overtaken by run %d", run.ID, *ds.SnapshotRunID))
+		return lost(fmt.Sprintf("refresh %d overtaken by run %d", run.ID, *ds.SnapshotRunID), appendOvertaken)
+	}
+	if appends {
+		return q.finalizeAppend(tx, run, ds, result)
 	}
 	bucket := pyjson.Or(result.Value("bucket"), run.OutputBucket)
 	rows, err := intColumn(result.Value("rows_written"))
@@ -570,7 +682,8 @@ func (q *request) finalizeIngest(tx pgx.Tx, run *runRow, result pyjson.Object) e
 		return err
 	}
 	if ds.Key != "" && ds.Key != run.OutputKey {
-		return q.scheduleBlobDeletion(tx, ds.Bucket, ds.Key, fmt.Sprintf("snapshot of datasource %d replaced", ds.ID))
+		// replaced whole: a datasource that was in parts (a sync) leaves its list and every part
+		return q.dropVersion(tx, ds.Bucket, ds.Key, fmt.Sprintf("snapshot of datasource %d replaced", ds.ID))
 	}
 	return nil
 }
@@ -607,7 +720,7 @@ func (q *request) finalizeCompact(tx pgx.Tx, run *runRow, result pyjson.Object) 
 		found = err == nil
 	}
 	undone := func(reason, said string) error {
-		if err := q.scheduleBlobDeletion(tx, run.OutputBucket, run.OutputKey, reason); err != nil {
+		if err := q.dropObject(tx, run.OutputBucket, run.OutputKey, reason); err != nil {
 			return err
 		}
 		_, err := tx.Exec(q.ctx, `UPDATE runs SET status = 'FAILURE', rows_written = NULL, error = $2 WHERE id = $1`, run.ID, said)
@@ -643,7 +756,8 @@ func (q *request) finalizeCompact(tx pgx.Tx, run *runRow, result pyjson.Object) 
 			continue
 		}
 		queued[k] = true
-		if err := q.scheduleBlobDeletion(tx, bucket, k, reason); err != nil {
+		// each object by its name, as the engine named them: the list too goes as an object
+		if err := q.dropObject(tx, bucket, k, reason); err != nil {
 			return err
 		}
 	}
@@ -677,8 +791,7 @@ func (q *request) publishDatasource(tx pgx.Tx, run *runRow, result pyjson.Object
 		}
 		if existing != nil && existing.Kind == "flow" {
 			if existing.SnapshotRunID != nil && run.ID < *existing.SnapshotRunID {
-				return q.scheduleBlobDeletion(tx, run.OutputBucket, run.OutputKey,
-					fmt.Sprintf("publish %d overtaken by run %d", run.ID, *existing.SnapshotRunID))
+				return q.dropRunOutput(tx, run, fmt.Sprintf("publish %d overtaken by run %d", run.ID, *existing.SnapshotRunID))
 			}
 			owner := existing.OwnerID
 			if owner == nil || *owner == 0 {
@@ -693,7 +806,7 @@ func (q *request) publishDatasource(tx pgx.Tx, run *runRow, result pyjson.Object
 				return err
 			}
 			if existing.Key != "" && existing.Key != run.OutputKey {
-				return q.scheduleBlobDeletion(tx, existing.Bucket, existing.Key, fmt.Sprintf("datasource %d overwritten", existing.ID))
+				return q.dropVersion(tx, existing.Bucket, existing.Key, fmt.Sprintf("datasource %d overwritten", existing.ID))
 			}
 			return nil
 		}
@@ -730,7 +843,7 @@ func (q *request) publishDatasource(tx pgx.Tx, run *runRow, result pyjson.Object
 		return err
 	}
 	q.d.Log.Error("run: datasource not published (repeated conflicts or project deleted)", "run", run.ID)
-	return q.scheduleBlobDeletion(tx, run.OutputBucket, run.OutputKey, fmt.Sprintf("publishing of run %d failed", run.ID))
+	return q.dropRunOutput(tx, run, fmt.Sprintf("publishing of run %d failed", run.ID))
 }
 
 // runEvent is webhooks.run_event.

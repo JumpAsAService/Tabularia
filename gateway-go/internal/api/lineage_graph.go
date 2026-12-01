@@ -782,7 +782,7 @@ func buildLineage(ctx context.Context, q perm.Querier, c *perm.Checker, userID i
 			case "flow":
 				target, _ := flowRef(id)
 				g.edge(gid, target, edgeOrchestrate)
-			case "refresh":
+			case "refresh", "sync": // a sync is a refresh that reads the source whole
 				target, _ := dsRef(id)
 				g.edge(gid, target, edgeRefresh)
 			case "compact": // the group rewrites the datasource's files; no data moves
