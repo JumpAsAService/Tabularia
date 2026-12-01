@@ -4,25 +4,39 @@ On files only: no database, no gateway. The keys are the gateway's, given by the
 module never chooses one and never deletes an object. It says which objects the version it
 wrote no longer needs, and the gateway queues them for deletion after its grace period.
 
+APPEND adds a file of new rows to a datasource as one more part: the rows go in union with the
+ones held, no old part is read or written, and the new manifest is written last.
+
+HIGHEST is the greatest value of a column among the rows a datasource holds: the cursor an
+incremental refresh reads its source past. It is answered from the manifest, or from the
+files' footers, and only when neither says it by a query on that one column.
+
 COMPACT writes the parts of a datasource into the one Parquet file that holds the same rows.
 DuckDB does it on disk: one statement, within the worker's memory budget, spilling to its
 temporary directory past it, so the size of the table is never the size of the memory.
 """
 from __future__ import annotations
 
+import datetime as dt
+import io
 import logging
+import math
 import os
 import shutil
 import tempfile
+from contextlib import contextmanager
+from dataclasses import dataclass
+from decimal import Decimal, localcontext
 from typing import Any, Callable
 
 import duckdb
 import polars as pl
+import pyarrow as pa
 import pyarrow.parquet as pq
 
 from app.core.config import get_settings
-from app.engine import duckdb_budget, parts, storage_direct
-from app.engine.exceptions import EngineError
+from app.engine import duckdb_budget, parts, rowcount, storage_direct
+from app.engine.exceptions import EngineError, SourceNotFoundError
 
 logger = logging.getLogger(__name__)
 
@@ -31,10 +45,20 @@ logger = logging.getLogger(__name__)
 # in memory while it writes it, outside what it can spill: with the import's million rows a
 # table of 85 MB could not be written within 64 MiB (measured), with this size it is.
 ROW_GROUP_ROWS = 122_880
+# the one part a run adds, inside the run's own folder
+PART_NAME = "000000.parquet"
 
 
 class CompactionError(EngineError):
     """A compaction that cannot be done, or whose file is not the datasource's rows."""
+
+
+class AppendError(EngineError):
+    """New rows that cannot be added: they are not the datasource's."""
+
+
+class CursorError(EngineError):
+    """A column that cannot be a cursor, or whose highest value cannot be said exactly."""
 
 
 def _qi(name: str) -> str:
@@ -45,6 +69,384 @@ def _lit(value: str) -> str:
     return "'" + str(value).replace("'", "''") + "'"
 
 
+# ── the files, their footers and DuckDB over them ─────────────────────────────────────────
+def _columns(schema) -> list[dict[str, str]]:
+    """dtypes as Polars strings, as an import says them (ingest/db_source.py)."""
+    return [{"name": name, "dtype": str(dtype)} for name, dtype in schema.items()]
+
+
+def _footer(storage, bucket: str, key: str, manifest_key: str | None = None):
+    """A Parquet object's footer, with one request and no data: pyarrow's metadata (rows,
+    statistics), the columns as Polars reads them, and the object's size. `manifest_key` is
+    the list `key` is a part of, when it is one: a part that is gone is a broken datasource."""
+    try:
+        raw, size = rowcount.parquet_footer(storage, bucket, key)
+    except ValueError as e:
+        raise EngineError(f"This datasource's file ({key}) is not a Parquet file.") from e
+    except Exception as e:  # noqa: BLE001 — told apart just below
+        if parts.not_found(e):
+            if manifest_key:
+                raise parts.PartMissingError(manifest_key, key) from e
+            raise SourceNotFoundError(bucket, key) from e
+        raise
+    # the footer is a Parquet file of its own to a reader that asks only for the schema
+    return pq.read_metadata(pa.BufferReader(raw)), pl.scan_parquet(io.BytesIO(raw)).collect_schema(), size
+
+
+def _local_parts(storage, bucket: str, keys: list[str], folder: str, manifest_key: str | None) -> list[str]:
+    """The files downloaded, one each, for a storage DuckDB cannot read in place."""
+    paths = []
+    for i, key in enumerate(keys):
+        path = os.path.join(folder, f"part-{i:06d}.parquet")
+        try:
+            storage.download_file(bucket, key, path)
+        except Exception as e:  # noqa: BLE001 — told apart just below
+            if parts.not_found(e):
+                if manifest_key:
+                    raise parts.PartMissingError(manifest_key, key) from e
+                raise SourceNotFoundError(bucket, key) from e
+            raise
+        paths.append(path)
+    return paths
+
+
+@contextmanager
+def _duckdb_over(storage, bucket: str, keys: list[str], folder: str, manifest_key: str | None = None):
+    """A DuckDB connection with the engine's budget and its own spill directory in `folder`,
+    and `keys` as the list a `read_parquet` takes: read in place on the real object storage,
+    downloaded into `folder` otherwise (the tests use an in-memory storage)."""
+    from app.utils import StorageService
+
+    direct = isinstance(storage, StorageService) and storage_direct.duckdb_available()
+    sources = storage_direct.duckdb_urls(bucket, keys) if direct else None
+    if sources is None:
+        direct = False
+        sources = _local_parts(storage, bucket, keys, folder, manifest_key)
+    spill = os.path.join(folder, "spill")
+    os.makedirs(spill, exist_ok=True)
+    con = duckdb.connect(":memory:")
+    try:
+        # one directory per connection, as every connection of the engine (duckdb_engine)
+        con.execute(f"SET temp_directory = {_lit(spill)}")
+        duckdb_budget.apply(con, remote=direct)
+        if direct:
+            storage_direct.duckdb_enable(con)
+        try:
+            con.execute("SET TimeZone = 'UTC'")
+        except duckdb.Error:  # without the ICU extension DuckDB is in UTC anyway
+            pass
+        yield con, "[" + ", ".join(_lit(source) for source in sources) + "]"
+    finally:
+        con.close()
+
+
+# ── the cursor ────────────────────────────────────────────────────────────────────────────
+_DIGITS = {"s": 0, "ms": 3, "us": 6, "ns": 9}
+_EPOCH = dt.datetime(1970, 1, 1)
+_UNSAID = object()  # a footer that does not say the greatest value of a row group
+
+
+@dataclass(frozen=True)
+class _Kind:
+    """What a cursor column holds, and the form its value has in the manifest.
+
+    integer: a JSON number. decimal: text, plain, with the digits of its scale ("12.50").
+    date: "2026-01-31". timestamp: "2026-01-31 08:30:01.123456", with the digits of its unit
+    (3, 6 or 9); `zone` says the column carries a time zone, and the value is then in UTC.
+    text: itself.
+
+    `whole` says the column is a floating-point one, taken as a cursor only while its highest
+    value is a whole number a double holds exactly (some databases hand over an identifier
+    with no declared precision as a double)."""
+    name: str
+    unit: str = ""
+    scale: int = 0
+    zone: bool = False
+    whole: bool = False
+
+
+def _kind(column: str, schema: pa.Schema) -> _Kind:
+    if column not in schema.names:
+        raise CursorError(f"The cursor column {column} is not one of this datasource's columns.")
+    t = schema.field(column).type
+    if pa.types.is_integer(t):
+        return _Kind("integer")
+    if pa.types.is_floating(t):
+        return _Kind("integer", whole=True)
+    if pa.types.is_decimal(t):
+        return _Kind("decimal", scale=t.scale)
+    if pa.types.is_date32(t):
+        return _Kind("date")
+    if pa.types.is_timestamp(t):
+        return _Kind("timestamp", unit=t.unit, zone=t.tz is not None)
+    if pa.types.is_string(t) or pa.types.is_large_string(t) or pa.types.is_string_view(t):
+        return _Kind("text")
+    raise CursorError(
+        f"The column {column} cannot be a cursor: its type is {t}. A cursor is a number, a date, "
+        "a timestamp or text."
+    )
+
+
+def _said(column: str, kind: _Kind, value) -> dict[str, Any]:
+    """The cursor as the manifest keeps it. Nothing is lost between the files, the manifest
+    and the query a refresh sends to the database: a number is a number, the rest is text in
+    its plain form."""
+    if kind.name == "integer":
+        if kind.whole and not (math.isfinite(value) and value == int(value) and abs(value) < 2 ** 53):
+            raise CursorError(
+                f"The column {column} cannot be a cursor: it is a floating-point column and its highest value "
+                f"({value}) is not a whole number it holds exactly."
+            )
+        said: Any = int(value)
+    elif kind.name == "decimal":
+        with localcontext() as exact:  # the default context rounds past 28 digits; a decimal holds up to 76
+            exact.prec = 100
+            said = format(Decimal(value).quantize(Decimal(1).scaleb(-kind.scale)), "f")
+    elif kind.name == "date":
+        said = (_EPOCH + dt.timedelta(days=int(value))).date().isoformat()
+    elif kind.name == "timestamp":
+        digits = _DIGITS[kind.unit]
+        seconds, fraction = divmod(int(value), 10 ** digits)
+        said = (_EPOCH + dt.timedelta(seconds=seconds)).strftime("%Y-%m-%d %H:%M:%S")
+        if digits:
+            said += f".{fraction:0{digits}d}"
+    else:
+        said = str(value)
+    cursor = {"column": column, "kind": kind.name, "max": said}
+    if kind.name == "timestamp":
+        cursor["unit"] = kind.unit
+        if kind.zone:
+            cursor["zone"] = "UTC"
+    return cursor
+
+
+def _order(cursor: dict[str, Any]):
+    """What two cursors of one column and kind are compared by. The text forms of a date and
+    of a timestamp have a fixed width, so they order as the moments they say."""
+    return Decimal(cursor["max"]) if cursor["kind"] == "decimal" else cursor["max"]
+
+
+def _later(held: dict[str, Any] | None, new: dict[str, Any] | None) -> dict[str, Any] | None:
+    if held is None or new is None:
+        return new if held is None else held
+    comparable = all(held.get(member) == new.get(member) for member in ("kind", "unit", "zone"))
+    if not comparable:  # the columns were found equal: this is this module's fault, never a refresh's
+        raise CursorError(f"The cursor column {new['column']} does not hold the same kind of value in the new rows.")
+    return new if _order(new) > _order(held) else held
+
+
+def _from_statistics(meta, column: str, kind: _Kind):
+    """The greatest value of `column` as the footer's row groups say it, None when every value
+    is NULL, `_UNSAID` when a row group does not say it (then it is asked with a query)."""
+    if kind.name == "text":
+        return _UNSAID  # a writer may cut a long text short in the statistics
+    index = next((i for i in range(meta.num_columns) if meta.schema.column(i).path == column), None)
+    if index is None:
+        return _UNSAID
+    best = None
+    for group in range(meta.num_row_groups):
+        chunk = meta.row_group(group).column(index)
+        if not chunk.num_values:
+            continue
+        stats = chunk.statistics
+        if stats is None or not stats.has_min_max:
+            if stats is not None and stats.has_null_count and stats.null_count == chunk.num_values:
+                continue  # every value of the row group is NULL
+            return _UNSAID
+        # a date and a timestamp as the file stores them (days, or the unit's count since
+        # 1970): no value passes through a type that would round it
+        value = stats.max if kind.name in ("integer", "decimal") else stats.max_raw
+        wanted = Decimal if kind.name == "decimal" else float if kind.whole else int
+        if not isinstance(value, wanted) or isinstance(value, bool):
+            return _UNSAID
+        best = value if best is None or value > best else best
+    return best
+
+
+def _by_query(storage, bucket: str, keys: list[str], manifest_key: str | None, column: str, kind: _Kind):
+    """The greatest value of `column` read from the files: that one column, by DuckDB."""
+    if kind.name == "timestamp" and kind.zone and kind.unit == "ns":
+        # DuckDB keeps a timestamp with a time zone to the microsecond: the value would be cut
+        raise CursorError(f"The highest value of the cursor column {column} cannot be read exactly from this datasource's files.")
+    folder = tempfile.mkdtemp(prefix="cursor-")
+    try:
+        with _duckdb_over(storage, bucket, keys, folder, manifest_key) as (con, files):
+            result = con.sql(f"SELECT max({_qi(column)}) AS m FROM read_parquet({files})").to_arrow_table()
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    scalar = result.column(0)[0]
+    if not scalar.is_valid:
+        return None
+    if kind.name in ("date", "timestamp"):
+        value = scalar.value
+        if kind.name == "timestamp":
+            # DuckDB reads milliseconds as microseconds: back to the column's own unit, exactly
+            read_in = _DIGITS[result.schema.field(0).type.unit]
+            if read_in > _DIGITS[kind.unit]:
+                value //= 10 ** (read_in - _DIGITS[kind.unit])
+            elif read_in < _DIGITS[kind.unit]:
+                value *= 10 ** (_DIGITS[kind.unit] - read_in)
+        return value
+    return scalar.as_py()
+
+
+def _highest_of(storage, bucket: str, keys: list[str], manifest_key: str | None, column: str) -> dict[str, Any] | None:
+    best, kind = None, None
+    for key in keys:
+        meta, _, _ = _footer(storage, bucket, key, manifest_key)
+        kind = _kind(column, meta.schema.to_arrow_schema())
+        value = _from_statistics(meta, column, kind)
+        if value is _UNSAID:
+            best = _by_query(storage, bucket, keys, manifest_key, column, kind)
+            break
+        best = value if best is None or (value is not None and value > best) else best
+    return None if best is None or kind is None else _said(column, kind, best)
+
+
+def _highest_of_file(path: str, column: str) -> dict[str, Any] | None:
+    """`highest` of a file on the worker's disk (the new rows of a refresh)."""
+    meta = pq.read_metadata(path)
+    kind = _kind(column, meta.schema.to_arrow_schema())
+    value = _from_statistics(meta, column, kind)
+    if value is _UNSAID:
+        result = pl.scan_parquet(path).select(pl.col(column).max()).collect(engine="streaming").to_arrow()
+        scalar = result.column(0)[0]
+        if not scalar.is_valid:
+            return None
+        value = scalar.value if kind.name in ("date", "timestamp") else scalar.as_py()
+    return None if value is None else _said(column, kind, value)
+
+
+@parts.said_when_a_part_is_gone
+def highest(storage, bucket: str, key: str, column: str) -> dict[str, Any] | None:
+    """The cursor of the datasource at `bucket/key`: the greatest value of `column` among the
+    rows it holds, as the manifest keeps it (`column`, `kind`, `max`); None when it holds no
+    row or every value of the column is NULL.
+
+    From the manifest when it keeps the cursor of that column; otherwise from the files'
+    footers, one request a file; otherwise, when a footer does not say it, by a query that
+    reads that one column. A column that is not a whole number, a decimal, a date, a timestamp
+    or text is refused."""
+    if not parts.is_manifest(key):
+        return _highest_of(storage, bucket, [key], None, column)
+    manifest = parts.load(storage, bucket, key)
+    kept = manifest.cursor
+    if kept and kept.get("column") == column and "kind" in kept and "max" in kept:
+        return dict(kept)
+    return _highest_of(storage, bucket, manifest.keys, key, column)
+
+
+def arrow_schema_of(storage, bucket: str, key: str) -> pa.Schema:
+    """The columns of the datasource at `bucket/key` as its files hold them (Arrow's types),
+    from one footer: the one file's, or the newest part's."""
+    if not parts.is_manifest(key):
+        return _footer(storage, bucket, key)[0].schema.to_arrow_schema()
+    newest = parts.load(storage, bucket, key).keys[-1]
+    return _footer(storage, bucket, newest, key)[0].schema.to_arrow_schema()
+
+
+# ── append ────────────────────────────────────────────────────────────────────────────────
+def _differences(held: list[dict[str, Any]], new: list[dict[str, Any]]) -> list[str]:
+    """How the columns of the new rows are not the datasource's, said by name."""
+    had = {column["name"]: str(column.get("dtype")) for column in held}
+    has = {column["name"]: str(column.get("dtype")) for column in new}
+    added = [name for name in has if name not in had]
+    removed = [name for name in had if name not in has]
+    changed = [f"{name} ({had[name]} → {has[name]})" for name in had if name in has and had[name] != has[name]]
+    said = []
+    if added:
+        said.append("added: " + ", ".join(added))
+    if removed:
+        said.append("removed: " + ", ".join(removed))
+    if changed:
+        said.append("changed type: " + ", ".join(changed))
+    if not said and list(had) != list(has):
+        said.append("in another order: " + ", ".join(has))
+    return said
+
+
+def part_key_of(manifest_key: str) -> str:
+    """Where the part a run adds goes: in the folder named after the run's manifest."""
+    return manifest_key[: -len(parts.MANIFEST_SUFFIX)] + "/" + PART_NAME
+
+
+@parts.said_when_a_part_is_gone
+def append(storage, bucket: str, key: str, rows_path: str, manifest_key: str,
+           cursor_column: str | None = None) -> dict[str, Any]:
+    """The rows of the Parquet file at `rows_path` added to the datasource at `bucket/key`, as
+    one more part. The next version is the manifest written at `bucket/manifest_key`.
+
+    The rows go in union with the ones held: no key, no row replaced, no old file read or
+    written (a datasource that is one file becomes the first part as it is). The new file must
+    have the datasource's columns, the same names in the same order with the same types;
+    otherwise nothing is added and the sentence names what changed. With no rows nothing is
+    written at all (`appended` is False and the key is the one given). The manifest is written
+    last: a run that dies before leaves the datasource exactly as it was.
+
+    The answer: `appended`, the `key` the datasource is at now, the `rows` it holds and the
+    `rows_added`, its `columns`, the number of `parts`, the `cursor` (the highest value of
+    `cursor_column` among all the rows, when one is asked for) and `dropped`, the objects
+    nobody needs once the datasource points at the manifest (the previous manifest)."""
+    if not parts.is_manifest(manifest_key):
+        raise ValueError(f"not a manifest's key: {manifest_key}")
+    if manifest_key == key:
+        raise ValueError(f"the new manifest's key is the datasource's own: {key}")
+    added = pq.read_metadata(rows_path).num_rows
+    if not added:
+        return {"appended": False, "key": key, "rows_added": 0, "dropped": []}
+    new = _columns(pl.scan_parquet(rows_path).collect_schema())
+
+    in_parts = parts.is_manifest(key)
+    if in_parts:
+        manifest = parts.load(storage, bucket, key)
+        listed = list(manifest.parts)
+        held = [{"name": column["name"], "dtype": column.get("dtype")} for column in manifest.columns]
+    else:
+        meta, schema, size = _footer(storage, bucket, key)
+        listed = [parts.Part(key, meta.num_rows, size)]
+        held = _columns(schema)
+    said = _differences(held, new)
+    if said and in_parts:
+        # the list keeps the types as they were written when it was made: the newest part's
+        # own footer is what the files hold (one request, only on the way to a refusal)
+        _, schema, _ = _footer(storage, bucket, listed[-1].key, key)
+        said = _differences(_columns(schema), new)
+    if said:
+        raise AppendError(
+            f"The new rows do not have this datasource's columns ({'; '.join(said)}): nothing was added. "
+            "Run a sync to read the source again with the columns it has now."
+        )
+
+    part_key = part_key_of(manifest_key)
+    if part_key in (part.key for part in listed):
+        raise ValueError(f"the new part's key is one of the parts: {part_key}")
+    ceiling = parts.max_parts()
+    if len(listed) + 1 > ceiling:
+        raise parts.TooManyPartsError(len(listed) + 1, ceiling)
+    cursor = None
+    if cursor_column:
+        cursor = _later(highest(storage, bucket, key, cursor_column), _highest_of_file(rows_path, cursor_column))
+    listed.append(parts.Part(part_key, added, os.path.getsize(rows_path)))
+    # a list a reader would refuse is refused here, before the part is uploaded
+    parts.document(manifest_key, listed, new, cursor)
+
+    storage.create_bucket(bucket)
+    storage.upload_file(rows_path, bucket, part_key)
+    manifest = parts.write(storage, bucket, manifest_key, listed, new, cursor)
+    logger.info("appended %d rows to %s: %d parts → %s", added, key, len(listed), manifest_key)
+    return {
+        "appended": True,
+        "key": manifest_key,
+        "rows": manifest.rows,
+        "rows_added": added,
+        "columns": new,
+        "parts": len(listed),
+        "cursor": cursor,
+        "dropped": [key] if in_parts else [],
+    }
+
+
+# ── compact ───────────────────────────────────────────────────────────────────────────────
 def _sort_keys(sort_keys, columns: list[str]) -> list[str]:
     """The datasource's sort keys, each once, in their order; refused when one is no column."""
     keys: list[str] = []
@@ -63,19 +465,13 @@ def _sort_keys(sort_keys, columns: list[str]) -> list[str]:
     return keys
 
 
-def _local_parts(storage, bucket: str, manifest: parts.Manifest, folder: str) -> list[str]:
-    """The parts downloaded, one file each, for a storage DuckDB cannot read in place."""
-    paths = []
-    for i, part in enumerate(manifest.parts):
-        path = os.path.join(folder, f"part-{i:06d}.parquet")
-        try:
-            storage.download_file(bucket, part.key, path)
-        except Exception as e:  # noqa: BLE001 — told apart just below
-            if parts.not_found(e):
-                raise parts.PartMissingError(manifest.key, part.key) from e
-            raise
-        paths.append(path)
-    return paths
+def _kept_as_they_are(held) -> str:
+    """The columns DuckDB would not write back with the type the parts have, each cast to it
+    where DuckDB has the type: a timestamp to the millisecond, which it reads (and would
+    write) to the microsecond."""
+    casts = [f"CAST({_qi(name)} AS TIMESTAMP_MS) AS {_qi(name)}" for name, dtype in held.items()
+             if dtype == pl.Datetime("ms", None)]
+    return f" REPLACE ({', '.join(casts)})" if casts else ""
 
 
 @parts.said_when_a_part_is_gone
@@ -86,13 +482,12 @@ def compact(storage, bucket: str, key: str, file_key: str, sort_keys=(),
     The rows are sorted by `sort_keys` (the datasource's own: ascending, NULLs last) when there
     are any; otherwise they keep the order of the parts and, inside a part, their own. A
     datasource that is one file already is left as it is (`compacted` is False and nothing is
-    written). The file is uploaded only when it holds exactly the rows the manifest counts.
+    written). The file is uploaded only when it holds exactly the rows the manifest counts, in
+    the columns the parts have, each of the type it has in them.
 
     The answer: `compacted`, the `key` the datasource is at now, its `rows` and `columns`, the
     number of `parts` it had, and `dropped`, the objects nobody needs once the datasource
     points at the file (the manifest and every part)."""
-    from app.utils import StorageService
-
     advances = progress or (lambda *a, **k: None)
     if not parts.is_manifest(key):
         return {"compacted": False, "key": key, "parts": 1, "dropped": []}
@@ -106,43 +501,23 @@ def compact(storage, bucket: str, key: str, file_key: str, sort_keys=(),
     keys = _sort_keys(sort_keys, names)
     settings = get_settings()
     row_group = max(1, min(settings.ingest.parquet_row_group_rows, ROW_GROUP_ROWS))
+    # the types the rows have are the files' own: the newest part's footer says them
+    _, held, _ = _footer(storage, bucket, manifest.keys[-1], key)
 
     folder = tempfile.mkdtemp(prefix="compact-")
     try:
         advances("reading", rows=manifest.rows)
-        # only the real object storage can be read in place (the tests use an in-memory one)
-        direct = isinstance(storage, StorageService) and storage_direct.duckdb_available()
-        sources = storage_direct.duckdb_urls(bucket, manifest.keys) if direct else None
-        if sources is None:
-            direct = False
-            sources = _local_parts(storage, bucket, manifest, folder)
-
         out = os.path.join(folder, "compacted.parquet")
-        spill = os.path.join(folder, "spill")
-        os.mkdir(spill)
-        con = duckdb.connect(":memory:")
-        try:
-            # one directory per connection, as every connection of the engine (duckdb_engine)
-            con.execute(f"SET temp_directory = {_lit(spill)}")
-            duckdb_budget.apply(con, remote=direct)
-            if direct:
-                storage_direct.duckdb_enable(con)
-            try:
-                con.execute("SET TimeZone = 'UTC'")
-            except duckdb.Error:  # without the ICU extension DuckDB is in UTC anyway
-                pass
+        with _duckdb_over(storage, bucket, manifest.keys, folder, key) as (con, files):
             # with no sort keys the order of the rows is the order they are read in; with sort
             # keys the statement says the order, and DuckDB needs less memory when it need not
             # remember the one it read
             con.execute(f"SET preserve_insertion_order = {'false' if keys else 'true'}")
-            files = "[" + ", ".join(_lit(source) for source in sources) + "]"
             order = " ORDER BY " + ", ".join(f"{_qi(k)} ASC NULLS LAST" for k in keys) if keys else ""
             con.execute(
-                f"COPY (SELECT * FROM read_parquet({files}){order}) TO {_lit(out)} "
+                f"COPY (SELECT *{_kept_as_they_are(held)} FROM read_parquet({files}){order}) TO {_lit(out)} "
                 f"(FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE {row_group})"
             )
-        finally:
-            con.close()
 
         written = pq.read_metadata(out).num_rows
         if written != manifest.rows:
@@ -150,9 +525,8 @@ def compact(storage, bucket: str, key: str, file_key: str, sort_keys=(),
                 f"The compaction wrote {written} rows and this datasource holds {manifest.rows}: "
                 "nothing was changed. Run a sync to build it again."
             )
-        # dtypes as Polars strings, as an import says them (ingest/db_source.py)
         schema = pl.scan_parquet(out).collect_schema()
-        columns = [{"name": name, "dtype": str(dtype)} for name, dtype in schema.items()]
+        columns = _columns(schema)
         # DuckDB reads a list of files with the columns of the first: a part with other columns
         # would lose them without a word
         if list(schema.names()) != names:
@@ -160,6 +534,15 @@ def compact(storage, bucket: str, key: str, file_key: str, sort_keys=(),
                 "The compaction wrote other columns than this datasource has "
                 f"({', '.join(schema.names())} instead of {', '.join(names)}): nothing was changed. "
                 "Run a sync to build it again."
+            )
+        # a type DuckDB does not have comes back as another one (a categorical as text, a
+        # duration as a number): the next rows added would no longer be the datasource's
+        retyped = [f"{name} ({held[name]} would become {dtype})" for name, dtype in schema.items()
+                   if name in held and held[name] != dtype]
+        if retyped:
+            raise CompactionError(
+                "This datasource cannot be compacted: the compaction cannot keep the type of "
+                f"{', '.join(retyped)}. Nothing was changed. A sync writes it as one file again."
             )
 
         advances("saving", rows=written)

@@ -19,10 +19,17 @@ class SourceNotFoundError(EngineError):
     def __init__(self, bucket: str, key: str):
         self.bucket = bucket
         self.key = key
-        super().__init__(
+        self._said = (
             f"Source not found: {bucket}/{key} does not exist (the data may "
             f"have been removed). Upload the file again or refresh the source."
         )
+        super().__init__(self._said)
+        # what a task's result backend rebuilds the exception from (`cls(*args)`): the
+        # arguments, not the sentence, or the run would show the class's name around it
+        self.args = (bucket, key)
+
+    def __str__(self) -> str:
+        return self._said
 
 
 class OperationError(EngineError):

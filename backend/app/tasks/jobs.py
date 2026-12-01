@@ -720,6 +720,7 @@ def ingest_database_task(
     bucket: str,
     output_key: str,
     contract: dict[str, Any] | None = None,
+    append: dict[str, Any] | None = None,
 ) -> dict:
     """
     Ingest from a database: runs the source (table or SQL) and writes the result as
@@ -727,6 +728,12 @@ def ingest_database_task(
 
     `contract`: the data contract of the datasource being refreshed, evaluated on the
     parquet just written (see transform_data_task).
+
+    `append` (`{bucket, key, cursor_column}`: the version the datasource points at and its
+    cursor) makes it an incremental refresh: only the rows past the highest cursor held are
+    read, and they are added as one more part; `output_key` is then the new manifest's. A
+    worker that does not know the argument refuses the task: it must never read everything
+    into a manifest's key.
 
     `connection.password_encrypted` is encrypted (Fernet, the key shared with the
     gateway): the clear password never goes through the broker.
@@ -737,6 +744,8 @@ def ingest_database_task(
     logger.info(f"🚀 Starting ingest_database_task: {conn.db_type}@{conn.host} → {output_key}")
 
     advances = _Progress()
+    if append:
+        return _append_database(conn, DbSourceSpec(**source), bucket, output_key, contract, append, advances)
     result = ingest_db_to_parquet(
         conn=conn,
         source=DbSourceSpec(**source),
@@ -762,6 +771,40 @@ def ingest_database_task(
 
         advances("checking", rows=result["rows_written"])
         out["contract"] = check_before_publish(bucket, output_key, contract)
+    return out
+
+
+def _append_database(conn, source, bucket: str, manifest_key: str, contract: dict[str, Any] | None,
+                     append: dict[str, Any], advances) -> dict:
+    """`ingest_database_task` as an incremental refresh. `rows_written` is what the run wrote,
+    the rows added; `rows` and `columns` are the datasource's, when it changed. `base_key` is
+    the version the rows were added to: the gateway moves the datasource only if it still
+    points there."""
+    from app.ingest.db_incremental import append_db_to_parts
+
+    base = append["key"]
+    result = append_db_to_parts(conn, source, append.get("bucket") or bucket, base, manifest_key,
+                                append.get("cursor_column") or "", progress=advances)
+    logger.info(f"✅ Completed ingest_database_task (append): {result['key']} (+{result['rows_added']} rows)")
+    out = {
+        "status": "success",
+        "mode": "append",
+        "bucket": bucket,
+        "appended": result["appended"],
+        "base_key": base,
+        "output_key": result["key"],
+        "rows_written": result["rows_added"],
+        "dropped": result["dropped"],
+        "processed_at": time.time(),
+    }
+    for member in ("rows", "columns", "parts", "cursor"):
+        if member in result:
+            out[member] = result[member]
+    if contract:
+        from app.contracts.service import check_before_publish
+
+        advances("checking", rows=result["rows_added"])
+        out["contract"] = check_before_publish(bucket, result["key"], contract)
     return out
 
 

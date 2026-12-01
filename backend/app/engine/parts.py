@@ -51,7 +51,12 @@ class ManifestError(EngineError):
     def __init__(self, key: str, rule: str):
         self.key = key
         self.rule = rule
-        super().__init__(f"The list of parts of this datasource ({key}) cannot be read: {rule}.")
+        self._said = f"The list of parts of this datasource ({key}) cannot be read: {rule}."
+        super().__init__(self._said)
+        self.args = (key, rule)  # see PartsNotSupportedError
+
+    def __str__(self) -> str:
+        return self._said
 
 
 class PartsNotSupportedError(EngineError):
@@ -125,8 +130,13 @@ class TooManyPartsError(EngineError):
     def __init__(self, parts: int, ceiling: int):
         self.parts = parts
         self.ceiling = ceiling
-        super().__init__(f"This datasource would be kept in {parts} parts, more than the {ceiling} allowed "
-                         "(Administration → Settings). Compact it first.")
+        self._said = (f"This datasource would be kept in {parts} parts, more than the {ceiling} allowed "
+                      "(Administration → Settings). Compact it first.")
+        super().__init__(self._said)
+        self.args = (parts, ceiling)  # see PartsNotSupportedError
+
+    def __str__(self) -> str:
+        return self._said
 
 
 def is_manifest(key: str) -> bool:
@@ -206,6 +216,12 @@ def forget() -> None:
         _remembered.clear()
 
 
+def forget_one(bucket: str, key: str) -> None:
+    """Drops one manifest from what the process remembers: it is being deleted."""
+    with _lock:
+        _remembered.pop((bucket, key), None)
+
+
 def not_found(error: Exception) -> bool:
     """Whether `error` is the storage saying «no such object» (and not any other fault)."""
     if isinstance(error, FileNotFoundError):  # the tests' storage
@@ -247,16 +263,15 @@ def load(storage, bucket: str, key: str) -> Manifest:
     return manifest
 
 
-def write(storage, bucket: str, key: str, listed: list[Part], columns: list[dict[str, Any]],
-          cursor: dict[str, Any] | None = None) -> Manifest:
-    """Writes the manifest of `listed` at `bucket/key` and gives it back as a reader sees it.
+def document(key: str, listed: list[Part], columns: list[dict[str, Any]],
+             cursor: dict[str, Any] | None = None) -> tuple[bytes, Manifest]:
+    """The manifest of `listed` as the bytes to store at `key`, and as a reader sees it.
 
     The one place that knows a manifest's shape, beside `parse`: what is written is first read
     by the reader's own rules, so a writer can never leave a list a reader refuses. A list
-    longer than the installation's ceiling is refused here, for every writer."""
-    import os
-    import tempfile
-
+    longer than the installation's ceiling is refused here, for every writer. Nothing is
+    stored: a writer asks this before it uploads a part, so that a list it could not write
+    leaves no part behind."""
     if not is_manifest(key):
         raise ValueError(f"not a manifest's key: {key}")
     ceiling = max_parts()
@@ -272,7 +287,17 @@ def write(storage, bucket: str, key: str, listed: list[Part], columns: list[dict
     if cursor is not None:
         doc["cursor"] = cursor
     raw = json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    manifest = parse(key, raw)
+    return raw, parse(key, raw)
+
+
+def write(storage, bucket: str, key: str, listed: list[Part], columns: list[dict[str, Any]],
+          cursor: dict[str, Any] | None = None) -> Manifest:
+    """Writes the manifest of `listed` at `bucket/key` and gives it back as a reader sees it
+    (`document`: checked by the reader's rules and against the ceiling before it is stored)."""
+    import os
+    import tempfile
+
+    raw, manifest = document(key, listed, columns, cursor)
     fd, path = tempfile.mkstemp(suffix=MANIFEST_SUFFIX, prefix="parts_")
     try:
         with os.fdopen(fd, "wb") as out:

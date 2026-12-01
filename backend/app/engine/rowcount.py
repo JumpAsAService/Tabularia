@@ -115,27 +115,37 @@ def remember(key: str, rows: int, over: bool, at_most: int, client=None) -> None
         pass
 
 
+def parquet_footer(storage, bucket: str, key: str) -> tuple[bytes, int]:
+    """A parquet object's footer as a small Parquet file of its own (the magic, the footer, its
+    length, the magic: all a reader of the schema or of the statistics looks at), and the
+    object's size. One or two ranged reads of its last bytes, no data. Raises what the storage
+    raises, and ValueError for an object that is not a parquet file."""
+    tail, size = storage.read_tail(bucket, key, _TAIL_BYTES)
+    if len(tail) < 12 or tail[-4:] != _MAGIC:
+        raise ValueError(f"{bucket}/{key} is not a parquet file")
+    footer_len = int.from_bytes(tail[-8:-4], "little")
+    if footer_len + 8 > size:
+        raise ValueError(f"{bucket}/{key} is not a parquet file")
+    if footer_len + 8 > len(tail):
+        tail, _ = storage.read_tail(bucket, key, footer_len + 8)
+    return _MAGIC + tail[-(footer_len + 8):], size
+
+
 def parquet_metadata(storage, bucket: str, key: str):
     """A parquet object's footer (pyarrow's FileMetaData: rows, schema, the row groups'
     statistics), read with one or two ranged reads of its last bytes, no data. None when
     the storage cannot read a range or the object is not a parquet file."""
-    read_tail = getattr(storage, "read_tail", None)
-    if read_tail is None:
+    if getattr(storage, "read_tail", None) is None:
         return None
     try:
-        tail, size = read_tail(bucket, key, _TAIL_BYTES)
-        if len(tail) < 12 or tail[-4:] != _MAGIC:
-            return None
-        footer_len = int.from_bytes(tail[-8:-4], "little")
-        if footer_len + 8 > size:
-            return None
-        if footer_len + 8 > len(tail):
-            tail, _ = read_tail(bucket, key, footer_len + 8)
+        raw, _ = parquet_footer(storage, bucket, key)
         import pyarrow as pa
         import pyarrow.parquet as pq
 
         # the footer as a file of its own: the reader looks only at the end of it
-        return pq.read_metadata(pa.BufferReader(_MAGIC + tail[-(footer_len + 8):]))
+        return pq.read_metadata(pa.BufferReader(raw))
+    except ValueError:  # not a parquet file
+        return None
     except Exception as e:  # noqa: BLE001 — any doubt: count instead
         from app.engine.query_tag import was_interrupted
 

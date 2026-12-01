@@ -177,16 +177,38 @@ def presigned_link(bucket: str, key: str, expires: int = Query(600, ge=60, le=36
 
 
 @router.delete("/object", status_code=204)
-def delete_object(bucket: str, key: str):
+def delete_object(bucket: str, key: str, with_parts: bool = False):
     """Deletes an object from the storage (idempotent, as S3).
 
     An INTERNAL endpoint the gateway uses to clean up blobs (deleting a datasource): the
     S3 credentials live only in the engine, the control plane never touches the storage
     directly. Restricted, for safety, to the prefixes of the managed data.
+
+    `with_parts`: the key is a VERSION of a datasource nobody points at any more. When it is
+    a list of parts, the parts it lists are deleted with it (the gateway never reads the
+    storage: the list is read here, when the deletion is carried out). Without it only the
+    one object goes: the list an append left behind shares its parts with the list after it
+    (docs/specs/incremental-parts-lifecycle.md).
     """
     allowed = ("datasets/", "out/", "raw/")
     if not key.startswith(allowed):
         raise HTTPException(422, f"key outside the managed prefixes {allowed}")
+    from app.engine import parts
+    from app.engine.exceptions import SourceNotFoundError
     from app.utils import get_storage_service
 
-    get_storage_service().delete_object(bucket, key)
+    storage = get_storage_service()
+    if with_parts and parts.is_manifest(key):
+        try:
+            listed = parts.load(storage, bucket, key).keys
+        except SourceNotFoundError:
+            return  # gone already: a deletion done
+        except parts.ManifestError as e:
+            # a list that cannot be read names no part: it goes alone, and it is said
+            logger.warning("the list of parts %s/%s is deleted without its parts: %s", bucket, key, e)
+            listed = []
+        for part in listed:
+            if part.startswith(("datasets/", "out/")):
+                storage.delete_object(bucket, part)
+        parts.forget_one(bucket, key)
+    storage.delete_object(bucket, key)

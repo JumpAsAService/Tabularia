@@ -16,6 +16,7 @@ FIRST the Arrow schema, THEN the RecordBatches):
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import importlib.util
 import logging
 import os
@@ -167,12 +168,13 @@ def _tsql_ident(part: str) -> str:
     return "[" + part.replace("]", "]]") + "]"
 
 
-def _tsql_query(sql: str, conn: DbConnectionSpec, source: DbSourceSpec) -> str:
+def _tsql_query(sql: str, conn: DbConnectionSpec, source: DbSourceSpec, where: str = "") -> str:
     """The user's SQL on SQL Server. Not wrapped in `SELECT * FROM (…)`: in T-SQL a
     derived table may hold neither a CTE nor an ORDER BY, and both are frequent. It is
     checked instead to be ONE read query — a T-SQL batch could carry a `; DELETE …` —
     and sent as it is. With sort keys: wrapped when possible, otherwise (a CTE) the
-    ORDER BY goes at the end."""
+    ORDER BY goes at the end. With `where` (an incremental refresh's condition) it must be
+    wrapped: a query that begins with WITH is refused."""
     import sqlglot
     from sqlglot import exp
 
@@ -186,10 +188,25 @@ def _tsql_query(sql: str, conn: DbConnectionSpec, source: DbSourceSpec) -> str:
         if statement[0].find(exp.Into) is not None:  # a SELECT for sqlglot, a table creation for SQL Server
             raise DbSourceError("SQL Server: the SQL source must only read: SELECT … INTO creates a table, remove the INTO.")
     keys = [k.strip() for k in (source.sort_keys or []) if k and k.strip()]
+    order = " ORDER BY " + ", ".join(_tsql_ident(k) for k in keys) if keys else ""
+    has_with = statement is not None and statement[0].find(exp.With) is not None
+    if where:
+        if has_with:
+            raise DbSourceError(
+                "SQL Server: a query that begins with WITH cannot be refreshed incrementally, because the "
+                "condition on the cursor cannot be added around it. Make it a view, or write it without WITH."
+            )
+        top = statement is not None and any(statement[0].args.get(a) is not None for a in ("limit", "offset"))
+        if statement is not None and statement[0].args.get("order") is not None and not top:
+            # the server refuses an ORDER BY inside what the condition is put around (error 1033)
+            raise DbSourceError(
+                "SQL Server: a query that ends with ORDER BY cannot be refreshed incrementally, because the "
+                "condition on the cursor is added around it. Remove the ORDER BY: the datasource's sort keys order the rows."
+            )
+        return f"SELECT * FROM ({sql}) AS _q" + where + order
     if not keys:
         return sql if statement is not None else f"SELECT * FROM ({sql}) AS _q"
-    order = " ORDER BY " + ", ".join(_tsql_ident(k) for k in keys)
-    if statement is not None and statement[0].find(exp.With) is not None:
+    if has_with:
         return sql + order
     return f"SELECT * FROM ({sql}) AS _q" + order
 
@@ -209,8 +226,111 @@ def _oracle_ident(part: str) -> str:
     return f'"{part.upper()}"'
 
 
-def build_query(conn: DbConnectionSpec, source: DbSourceSpec) -> str:
-    """The final query to run on the database.
+_CURSOR_WHOLE = re.compile(r"-?\d+")
+_CURSOR_DECIMAL = re.compile(r"-?\d+(?:\.(\d+))?")
+_CURSOR_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_CURSOR_TIMESTAMP = re.compile(r"(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?")
+
+
+def _cursor_ident(conn: DbConnectionSpec, column: str) -> str:
+    """The cursor's column, quoted. Its name is one of the datasource's columns, that is the
+    name exactly as the database handed it over: on Oracle it is quoted as it is, never read
+    as a name someone typed (which Oracle would put in uppercase: a column created as
+    "created_at", or an alias in quotes, would not be found)."""
+    column = (column or "").strip()
+    if not column:
+        raise DbSourceError("The incremental refresh has no cursor column")
+    if conn.db_type == "oracle":
+        if '"' in column:
+            raise DbSourceError("Invalid cursor column: it contains '\"'")
+        return f'"{column}"'
+    if conn.db_type == "sqlserver":
+        return _tsql_ident(column)
+    q = _IDENT_QUOTE[conn.db_type]
+    if q in column:
+        raise DbSourceError(f"Invalid cursor column: it contains {q!r}")
+    return f"{q}{column}{q}"
+
+
+def cursor_literal(conn: DbConnectionSpec, cursor: dict) -> str:
+    """The highest cursor a datasource holds (`{kind, max}`, engine/parts_write.py) as the
+    database reads it in a comparison with the cursor's column.
+
+    The value is written into the query, never bound (the drivers are handed a text): it is
+    first held against its own form, so nothing of it can be read as SQL.
+
+    A timestamp that carries a zone at the source reaches a datasource as the UTC instant, and
+    one that carries none as it is: the literal must be read as UTC by the first and as it is
+    by the second, whichever the column is. PostgreSQL and SQL Server are handed an untyped
+    text, which takes the column's own type; ClickHouse an instant in UTC; MySQL and MariaDB a
+    text read in the session's zone, as the values were handed over; Oracle and Trino a
+    TIMESTAMP read in the session's zone, which an incremental refresh sets to UTC
+    (docs/specs/incremental-db-incremental.md, «The condition»)."""
+    kind, value, db = cursor.get("kind"), cursor.get("max"), conn.db_type
+    refused = DbSourceError(f"The cursor's value ({value!r}) is not a {kind}: the incremental refresh cannot use it.")
+    if kind == "integer":
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise refused
+        return str(value)
+    if not isinstance(value, str):
+        raise refused
+    if kind == "decimal":
+        m = _CURSOR_DECIMAL.fullmatch(value)
+        if not m:
+            raise refused
+        # ClickHouse reads a number with a point as a floating-point one
+        return f"CAST('{value}' AS Decimal(38, {len(m.group(1) or '')}))" if db == "clickhouse" else value
+    if kind == "date":
+        if not _CURSOR_DATE.fullmatch(value):
+            raise refused
+        if db == "clickhouse":
+            return f"toDate('{value}')"
+        return f"DATE '{value}'" if db in ("oracle", "trino") else f"'{value}'"
+    if kind == "timestamp":
+        m = _CURSOR_TIMESTAMP.fullmatch(value)
+        if not m:
+            raise refused
+        day, clock, fraction = m.group(1), m.group(2), m.group(3) or ""
+        dotted = f".{fraction}" if fraction else ""
+        if db == "postgresql":
+            return f"'{day} {clock}{dotted}+00'"
+        if db == "clickhouse":
+            return f"toDateTime64('{day} {clock}{dotted}', {len(fraction)}, 'UTC')"
+        if db == "sqlserver":
+            # a `datetime` takes three digits and no more, a `datetime2` seven: three whenever
+            # the rest is zero, which is every value a `datetime` column can have handed over
+            digits = fraction.ljust(7, "0")[:7]
+            digits = digits[:3] if not digits[3:].strip("0") else digits
+            return f"'{day}T{clock}.{digits}'"
+        if db == "oracle" and not fraction.strip("0"):
+            # a whole second, which is every value of a DATE column: as a DATE, so that the
+            # column is compared as it is (against a TIMESTAMP Oracle converts a DATE column,
+            # and no index on it serves)
+            return f"TO_DATE('{day} {clock}', 'YYYY-MM-DD HH24:MI:SS')"
+        if db in ("oracle", "trino"):
+            return f"TIMESTAMP '{day} {clock}{dotted}'"
+        return f"'{day} {clock}{dotted}'"
+    raise DbSourceError(f"A {kind} column cannot be the cursor of an incremental refresh: choose a number, a date or a timestamp.")
+
+
+def cursor_condition(conn: DbConnectionSpec, cursor: dict) -> str:
+    """` WHERE <cursor's column> > <the highest value held>`: what an incremental refresh adds
+    to the source's query."""
+    column, literal = _cursor_ident(conn, cursor.get("column", "")), cursor_literal(conn, cursor)
+    condition = f"{column} > {literal}"
+    if conn.db_type == "clickhouse" and cursor.get("kind") == "timestamp":
+        # a DateTime64 of 7 or 8 digits reaches a datasource cut to the microsecond: compared
+        # as it is, its highest row would be past its own cut value and be read again at every
+        # refresh. The column is cut the same way; the plain comparison stays in front, for
+        # the table's index to serve it (what passes the second passes the first).
+        digits = len(_CURSOR_TIMESTAMP.fullmatch(cursor["max"]).group(3) or "")
+        condition += f" AND toDateTime64({column}, {digits}, 'UTC') > {literal}"
+    return f" WHERE {condition}"
+
+
+def build_query(conn: DbConnectionSpec, source: DbSourceSpec, past: dict | None = None) -> str:
+    """The final query to run on the database. With `past` (the highest cursor a datasource
+    holds) only the rows past it: an incremental refresh.
 
     - mode=sql: the user's text is wrapped in `SELECT * FROM (…) AS _q`. Not a security
       barrier (the barrier is the CONNECT capability and a read-only database user): it
@@ -218,6 +338,7 @@ def build_query(conn: DbConnectionSpec, source: DbSourceSpec) -> str:
     - mode=table: identifiers quoted per dialect; `schema.table` accepted, otherwise the
       connection's schema goes in front when set.
     """
+    where = cursor_condition(conn, past) if past else ""
     if source.mode == "sql":
         sql = source.ref.strip().rstrip(";").strip()
         if not sql:
@@ -226,10 +347,10 @@ def build_query(conn: DbConnectionSpec, source: DbSourceSpec) -> str:
             # a comment on the last line would swallow the wrapper's closing parenthesis
             sql += "\n"
         if conn.db_type == "sqlserver":
-            return _tsql_query(sql, conn, source)
+            return _tsql_query(sql, conn, source, where)
         # Oracle wants no AS before a table's alias, nor an alias with «_»
         alias = " q" if conn.db_type == "oracle" else " AS _q"
-        return _with_order_by(f"SELECT * FROM ({sql}){alias}", conn, source)
+        return _with_order_by(f"SELECT * FROM ({sql}){alias}{where}", conn, source)
 
     if conn.db_type == "oracle":
         parts = [p.strip() for p in source.ref.split(".") if p.strip()]
@@ -237,7 +358,7 @@ def build_query(conn: DbConnectionSpec, source: DbSourceSpec) -> str:
             raise DbSourceError("The table name is empty")
         if len(parts) == 1 and conn.db_schema:
             parts = [conn.db_schema, parts[0]]
-        return _with_order_by("SELECT * FROM " + ".".join(_oracle_ident(p) for p in parts), conn, source)
+        return _with_order_by("SELECT * FROM " + ".".join(_oracle_ident(p) for p in parts) + where, conn, source)
 
     if conn.db_type == "sqlserver":
         parts = [p.strip() for p in source.ref.split(".") if p.strip()]
@@ -245,7 +366,7 @@ def build_query(conn: DbConnectionSpec, source: DbSourceSpec) -> str:
             raise DbSourceError("The table name is empty")
         if len(parts) == 1 and conn.db_schema:
             parts = [conn.db_schema, parts[0]]
-        return _with_order_by("SELECT * FROM " + ".".join(_tsql_ident(p) for p in parts), conn, source)
+        return _with_order_by("SELECT * FROM " + ".".join(_tsql_ident(p) for p in parts) + where, conn, source)
 
     q = _IDENT_QUOTE[conn.db_type]
     parts = [p.strip() for p in source.ref.split(".") if p.strip()]
@@ -256,7 +377,7 @@ def build_query(conn: DbConnectionSpec, source: DbSourceSpec) -> str:
     if len(parts) == 1 and conn.db_schema:
         parts = [conn.db_schema, parts[0]]
     qualified = ".".join(f"{q}{p}{q}" for p in parts)
-    return _with_order_by(f"SELECT * FROM {qualified}", conn, source)
+    return _with_order_by(f"SELECT * FROM {qualified}{where}", conn, source)
 
 
 def _with_order_by(base: str, conn: DbConnectionSpec, source: DbSourceSpec) -> str:
@@ -584,8 +705,9 @@ def _trino_connect(conn: DbConnectionSpec, **options):
             c.close()
 
 
-def _batches_trino(conn: DbConnectionSpec, query: str) -> Iterator[Any]:
-    with _trino_connect(conn) as c:
+def _batches_trino(conn: DbConnectionSpec, query: str, utc_session: bool = False) -> Iterator[Any]:
+    # an incremental refresh compares a timestamp with its cursor in the session's zone
+    with _trino_connect(conn, **({"timezone": "UTC"} if utc_session else {})) as c:
         cur = c.cursor()
         cur.execute(query)
         yield from _dbapi_batches(cur)
@@ -680,10 +802,14 @@ def _oracle_normalize(table: pa.Table) -> pa.Table:
     return table if schema.equals(table.schema) else table.cast(schema)
 
 
-def _batches_oracle(conn: DbConnectionSpec, query: str) -> Iterator[Any]:
+def _batches_oracle(conn: DbConnectionSpec, query: str, utc_session: bool = False) -> Iterator[Any]:
     c = _oracle_connect(conn)
     try:
         with c.cursor() as cur:
+            if utc_session:
+                # an incremental refresh compares a timestamp with its cursor in the session's
+                # zone: a column with a zone reads the literal as the UTC instant it is
+                cur.execute("ALTER SESSION SET TIME_ZONE = 'UTC'")
             cur.execute(f"SELECT * FROM ({query}) d WHERE 1 = 0")
             description = list(cur.description or [])
         names = [d[0] for d in description]
@@ -805,10 +931,13 @@ _DRIVERS = {
 }
 
 
-def _open_batches(conn: DbConnectionSpec, query: str, read_timeout: int | None = None) -> Iterator[Any]:
+def _open_batches(conn: DbConnectionSpec, query: str, read_timeout: int | None = None,
+                  utc_session: bool = False) -> Iterator[Any]:
     # of the sources' drivers only clickhouse-connect has a read timeout of its own
     # (see IngestSettings.db_read_timeout_seconds)
     driver = _DRIVERS[conn.db_type]
+    if utc_session and conn.db_type in ("oracle", "trino"):
+        return driver(conn, query, utc_session=True)
     if read_timeout and conn.db_type == "clickhouse":
         return driver(conn, query, read_timeout=read_timeout)
     return driver(conn, query)
@@ -892,13 +1021,24 @@ def _rows_to_table(rows, names: list[str], schema: pa.Schema | None) -> pa.Table
         ) from e
 
 
+# The types of the datasource an incremental refresh adds its rows to, while it reads: a
+# column whose first batch is all NULL has no type of its own, and takes the one it has there.
+_HELD_TYPES: contextvars.ContextVar[pa.Schema | None] = contextvars.ContextVar("db_source_held_types", default=None)
+
+
 def _null_types_to_string(schema: pa.Schema) -> pa.Schema:
     """Columns all NULL in the first batch → string (the null type cannot hold real
-    values in the next batches)."""
-    fields = [
-        pa.field(f.name, pa.string()) if pa.types.is_null(f.type) else f for f in schema
-    ]
-    return pa.schema(fields)
+    values in the next batches), or the type the column has in the datasource the rows
+    are being added to, when there is one."""
+    held = _HELD_TYPES.get()
+
+    def typed(f: pa.Field) -> pa.Field:
+        if not pa.types.is_null(f.type):
+            return f
+        known = held.field(f.name).type if held is not None and f.name in held.names else pa.string()
+        return pa.field(f.name, known)
+
+    return pa.schema([typed(f) for f in schema])
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -929,9 +1069,17 @@ def ingest_db_to_parquet(
     storage=None,
     progress: Callable[..., None] | None = None,
     cap: int | None = None,
+    past: dict | None = None,
+    held_types: pa.Schema | None = None,
+    deliver: Callable[[str, int], dict] | None = None,
 ) -> dict:
     """Runs the source and writes `bucket/key` (parquet). Returns the rows and the schema.
     With `cap` the database is asked for at most that many rows (a SQL script's export).
+
+    For an incremental refresh (ingest/db_incremental.py): `past` is the highest cursor the
+    datasource holds, and only the rows past it are read; `held_types` are the datasource's
+    types, for a column the driver cannot type; `deliver(path, rows)` is handed the Parquet
+    file on the worker's disk in place of the upload, and its answer is this function's.
 
     `progress(phase, rows=…)`, for whoever watches the import: «waiting» until the
     database sends the first row (connection, computing, sorting), «reading» at every
@@ -942,18 +1090,27 @@ def ingest_db_to_parquet(
 
         storage = get_storage_service()
 
-    query = build_query(conn, source)
+    query = build_query(conn, source, past)
     if cap:
         query = with_row_cap(conn, query, cap)
     logger.info("db-ingest %s@%s → %s (%s)", conn.db_type, conn.host, key, query[:200])
 
     # the driver's errors → the database server's message, not the Python exception
-    gen = _guarded(_open_batches(conn, query, get_settings().ingest.db_read_timeout_seconds), conn)
+    # every read of an incremental refresh in a session of the same zone, the first one too
+    # (a datasource still empty has no `past`): the values a query makes from the session's
+    # zone must be the ones the cursor is later compared with
+    incremental = past is not None or deliver is not None
+    gen = _guarded(_open_batches(conn, query, get_settings().ingest.db_read_timeout_seconds, utc_session=incremental), conn)
     advances("waiting")
+    # a generator runs in the context of whoever asks it for the next item: the types are
+    # there for the first batch, the only one a driver types its columns from
+    token = _HELD_TYPES.set(held_types)
     try:
         schema = next(gen)
     except StopIteration:  # no driver gets here, but the contract is defended
         raise DbSourceError("The driver returned no schema")
+    finally:
+        _HELD_TYPES.reset(token)
 
     fd, tmp = tempfile.mkstemp(suffix=".parquet", prefix="db_ingest_")
     os.close(fd)
@@ -995,6 +1152,8 @@ def ingest_db_to_parquet(
             _download(fine=True)  # the last block, nearly always shorter than the threshold
 
         advances("saving", rows=rows)
+        if deliver is not None:
+            return deliver(tmp, rows)
         storage.create_bucket(bucket)
         storage.upload_file(tmp, bucket, key)
 

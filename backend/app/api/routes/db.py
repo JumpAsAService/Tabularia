@@ -213,12 +213,21 @@ def pushmail(request: PushmailRequest):
                         message=f"Pushmail of {len(spec.attachments)} datasources, {len(spec.reports)} reports and {len(spec.dashboards)} dashboards")
 
 
+class DbAppend(BaseModel):
+    """An incremental refresh: the version the datasource points at, and its cursor."""
+    key: str
+    cursor_column: str = Field(min_length=1, max_length=255)
+    bucket: Optional[str] = None  # default: the engine's configured bucket
+
+
 class DbIngestRequest(BaseModel):
     connection: DbConnectionSpec
     source: DbSourceSpec
     output_key: str
     bucket: Optional[str] = None  # default: the engine's configured bucket
     contract: Optional[dict] = None  # the data contract of the datasource being refreshed
+    # set = an incremental refresh: `output_key` is then the key of the new list of parts
+    append: Optional[DbAppend] = None
 
 
 @router.post("/ingest", response_model=TaskResponse)
@@ -226,6 +235,21 @@ def ingest(request: DbIngestRequest):
     from app.tasks.jobs import ingest_database_task
 
     bucket = request.bucket or get_settings().storage.bucket
+    append = {}
+    if request.append is not None:
+        from app.engine import parts
+
+        held = request.append
+        if not parts.is_manifest(request.output_key):
+            raise HTTPException(status_code=422, detail="An incremental refresh writes a list of parts: output_key is not one")
+        if not held.key.startswith(("datasets/", "out/")) or held.key == request.output_key:
+            raise HTTPException(status_code=422, detail="Only a datasource is refreshed incrementally")
+        if (held.bucket or bucket) != bucket:
+            raise HTTPException(status_code=422, detail="The datasource is not in the engine's bucket")
+        append = {"append": {"bucket": bucket, "key": held.key, "cursor_column": held.cursor_column}}
+    elif request.output_key.endswith(".parts.json"):
+        # a whole import is one Parquet file: never written where a list of parts is read
+        raise HTTPException(status_code=422, detail="output_key is a list of parts' key, and the request is not an incremental refresh")
     task = ingest_database_task.delay(
         connection=request.connection.model_dump(),
         source=request.source.model_dump(),
@@ -234,6 +258,8 @@ def ingest(request: DbIngestRequest):
         # only when there is one: a worker not upgraded yet does not know the parameter
         # (see /tasks/transform-data)
         **({"contract": request.contract} if request.contract else {}),
+        # the same for an incremental refresh: such a worker refuses the task, as it must
+        **append,
     )
     logger.info("📩 Submitting ingest_database_task: %s → %s", request.connection.db_type, request.output_key)
     return TaskResponse(
