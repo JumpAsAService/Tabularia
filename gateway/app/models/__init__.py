@@ -42,6 +42,7 @@ from app.models.contract import DataContract, DataContractResult, DataContractVe
 from app.models.dbt_ai_text import DbtAiText
 from app.models.share_link import ShareLink, ShareLinkSession, ShareLinkSettings
 from app.models.data_api import DataApi, DataApiKey, DataApiPod, DataApiResource, DataApiStatus, DataApiUsage, DataApiVersion
+from app.models.stream_consumer import StreamConsumer, StreamOffset, StreamStatus
 from app.models.home import UserFavourite, UserHome
 from app.models.model_group import ModelGroup
 from app.models.bayes_model import BayesModel, BayesModelVersion
@@ -57,6 +58,7 @@ __all__ = [
     "DataContract", "DataContractResult", "DataContractVersion", "DbtAiText",
     "ShareLink", "ShareLinkSession", "ShareLinkSettings",
     "DataApi", "DataApiVersion", "DataApiResource", "DataApiKey", "DataApiUsage", "DataApiStatus", "DataApiPod",
+    "StreamConsumer", "StreamOffset", "StreamStatus",
     "UserHome", "UserFavourite", "ModelGroup", "BayesModel", "BayesModelVersion",
     "BayesBinary", "BayesSettings",
 ]

@@ -5,7 +5,7 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 ([spec](specs/gateway-go.md)). The Go gateway replaces the Python one when no line says *Python*;
 *AI service* lines are forwarded to the Python AI service (`APP__ROLE=ai`), where they stay.
 
-**348 of 362 in Go**, 14 forwarded to the AI service.
+**348 of 363 in Go**, 15 forwarded to the AI service.
 
 ## core.api_docs (2/2)
 
@@ -35,7 +35,7 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | POST | `/agent/plans/{plan_id}/cancel` | `cancel_plan` | **Go** |
 | POST | `/agent/plans/{plan_id}/confirm` | `confirm_plan` | AI service |
 
-## routes.ai (4/14)
+## routes.ai (4/15)
 
 | Method | Path | Python function | Served by |
 |---|---|---|---|
@@ -620,7 +620,7 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | DELETE | `/admin/workers/{kind}/scaling` | `give_back` | **Go** |
 | PUT | `/admin/workers/{kind}/scaling` | `scala` | **Go** |
 
-## Go only (84)
+## Go only (89)
 
 | Method | Path | Served by |
 |---|---|---|
@@ -629,6 +629,9 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | POST | `/admin/data-apis/{api_id}/pause` | **Go** |
 | PUT | `/admin/data-apis/{api_id}/runtime` | **Go** |
 | GET | `/admin/models` | **Go** |
+| POST | `/admin/models/bayes/cache/empty` | **Go** |
+| GET | `/admin/models/bayes/compile` | **Go** |
+| PUT | `/admin/models/bayes/compile` | **Go** |
 | GET | `/admin/models/{group_id}` | **Go** |
 | PUT | `/admin/models/{group_id}/access` | **Go** |
 | POST | `/admin/models/{group_id}/disable` | **Go** |
@@ -679,6 +682,8 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | POST | `/home/reset` | **Go** |
 | GET | `/internal/data-apis/{api_id}/manifest` | **Go** |
 | POST | `/internal/data-apis/{api_id}/usage` | **Go** |
+| POST | `/internal/stream-consumers/{consumer_id}/batches` | **Go** |
+| POST | `/internal/stream-consumers/{consumer_id}/batches/{batch}/commit` | **Go** |
 | GET | `/models/groups` | **Go** |
 | GET | `/models/mlflow/{connection_id}/experiments` | **Go** |
 | GET | `/models/mlflow/{connection_id}/versions` | **Go** |
