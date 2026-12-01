@@ -9,12 +9,13 @@ the schema and the row count already; beyond, it returns a `task_id` to poll on
 import json
 import logging
 import os
+import re
 import shutil
 import tempfile
 from typing import Optional
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.api.models import TaskResponse
 from app.engine import EngineError
@@ -174,6 +175,75 @@ def presigned_link(bucket: str, key: str, expires: int = Query(600, ge=60, le=36
     if size is None:
         raise HTTPException(404, "it has no data yet: refresh it first")
     return {"url": storage.get_presigned_url(bucket, key, expiration=expires), "size": size}
+
+
+class UploadLinkRequest(BaseModel):
+    key: str
+    bucket: Optional[str] = None  # default: the engine's configured bucket
+    expires: int = Field(600, ge=60, le=3600)
+
+
+_PART_OF_A_LIST = re.compile(r"datasets/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/000000\.parquet")
+
+
+def _own_bucket(bucket: Optional[str]) -> str:
+    """The engine's bucket, which is the only one these routes write in."""
+    from app.core.config import get_settings
+
+    own = get_settings().storage.bucket
+    if (bucket or own) != own:
+        raise HTTPException(422, "The datasource is not in the engine's bucket")
+    return own
+
+
+@router.post("/upload-link")
+def upload_link(request: UploadLinkRequest):
+    """A link to PUT one object, valid for `expires` seconds: the part a consumer of a stream
+    adds to its datasource (docs/specs/stream-part-append.md). The consumer holds no credential
+    of the storage: it uploads its batch with this, and the gateway, which chose the key, then
+    asks for the part to be added. INTERNAL, for the gateway; only for the part of a list of
+    parts (`datasets/<id>/<name>/000000.parquet`), only in the engine's bucket."""
+    from app.utils import get_storage_service
+
+    if not _PART_OF_A_LIST.fullmatch(request.key):
+        raise HTTPException(422, "a link is given only to upload the part of a list of parts")
+    bucket = _own_bucket(request.bucket)
+    storage = get_storage_service()
+    storage.create_bucket(bucket)
+    url = storage.get_presigned_url(bucket, request.key, expiration=request.expires, operation="put_object")
+    return {"url": url, "key": request.key, "expires": request.expires}
+
+
+class AppendPartRequest(BaseModel):
+    key: str = ""  # what the datasource points at: a file, a list of parts, or nothing yet
+    part_key: str
+    manifest_key: str
+    bucket: Optional[str] = None  # default: the engine's configured bucket
+
+
+@router.post("/append-part")
+def append_part(request: AppendPartRequest):
+    """Adds to a datasource a part that is already in the storage, and writes the next list of
+    parts (parts_write.append_part). It reads a footer or two and writes a small object: it
+    answers when it is done, it is no task. INTERNAL, for the gateway, which moves the
+    datasource onto the list it gets back. A refusal (other columns, too many parts, a part
+    with no rows or not there) is a 422 with its sentence; a datasource that is not there a
+    404."""
+    from app.engine import parts, parts_write
+    from app.engine.exceptions import EngineError, SourceNotFoundError
+    from app.utils import get_storage_service
+
+    if request.key and not request.key.startswith(("datasets/", "out/")):
+        raise HTTPException(422, "Only a datasource takes a part")
+    if not parts.is_manifest(request.manifest_key) or not _PART_OF_A_LIST.fullmatch(request.part_key):
+        raise HTTPException(422, "manifest_key and part_key are not a list of parts and its part")
+    bucket = _own_bucket(request.bucket)
+    try:
+        return parts_write.append_part(get_storage_service(), bucket, request.key, request.part_key, request.manifest_key)
+    except SourceNotFoundError as e:
+        raise HTTPException(404, str(e)) from e
+    except (EngineError, ValueError) as e:
+        raise HTTPException(422, str(e)) from e
 
 
 @router.delete("/object", status_code=204)

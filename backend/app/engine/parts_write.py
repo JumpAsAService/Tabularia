@@ -370,6 +370,39 @@ def part_key_of(manifest_key: str) -> str:
     return manifest_key[: -len(parts.MANIFEST_SUFFIX)] + "/" + PART_NAME
 
 
+def _parts_held(storage, bucket: str, key: str, new: list[dict[str, Any]], part_key: str, remedy: str) -> list[parts.Part]:
+    """The parts the datasource at `bucket/key` is made of now (one, when it is one file; none,
+    when there is no datasource yet and `key` is empty), once the new rows' columns are found
+    to be its own and one more part is found to fit. Nothing is written.
+
+    Of an old file only a footer is read: the one file's, when it becomes the first part."""
+    in_parts = parts.is_manifest(key)
+    if not key:
+        return []
+    if in_parts:
+        manifest = parts.load(storage, bucket, key)
+        listed = list(manifest.parts)
+        held = [{"name": column["name"], "dtype": column.get("dtype")} for column in manifest.columns]
+    else:
+        meta, schema, size = _footer(storage, bucket, key)
+        listed = [parts.Part(key, meta.num_rows, size)]
+        held = _columns(schema)
+    said = _differences(held, new)
+    if said and in_parts:
+        # the list keeps the types as they were written when it was made: the newest part's
+        # own footer is what the files hold (one request, only on the way to a refusal)
+        _, schema, _ = _footer(storage, bucket, listed[-1].key, key)
+        said = _differences(_columns(schema), new)
+    if said:
+        raise AppendError(f"The new rows do not have this datasource's columns ({'; '.join(said)}): nothing was added. {remedy}")
+    if part_key in (part.key for part in listed):
+        raise ValueError(f"the new part's key is one of the parts: {part_key}")
+    ceiling = parts.max_parts()
+    if len(listed) + 1 > ceiling:
+        raise parts.TooManyPartsError(len(listed) + 1, ceiling)
+    return listed
+
+
 @parts.said_when_a_part_is_gone
 def append(storage, bucket: str, key: str, rows_path: str, manifest_key: str,
            cursor_column: str | None = None) -> dict[str, Any]:
@@ -395,34 +428,10 @@ def append(storage, bucket: str, key: str, rows_path: str, manifest_key: str,
     if not added:
         return {"appended": False, "key": key, "rows_added": 0, "dropped": []}
     new = _columns(pl.scan_parquet(rows_path).collect_schema())
-
-    in_parts = parts.is_manifest(key)
-    if in_parts:
-        manifest = parts.load(storage, bucket, key)
-        listed = list(manifest.parts)
-        held = [{"name": column["name"], "dtype": column.get("dtype")} for column in manifest.columns]
-    else:
-        meta, schema, size = _footer(storage, bucket, key)
-        listed = [parts.Part(key, meta.num_rows, size)]
-        held = _columns(schema)
-    said = _differences(held, new)
-    if said and in_parts:
-        # the list keeps the types as they were written when it was made: the newest part's
-        # own footer is what the files hold (one request, only on the way to a refusal)
-        _, schema, _ = _footer(storage, bucket, listed[-1].key, key)
-        said = _differences(_columns(schema), new)
-    if said:
-        raise AppendError(
-            f"The new rows do not have this datasource's columns ({'; '.join(said)}): nothing was added. "
-            "Run a sync to read the source again with the columns it has now."
-        )
-
     part_key = part_key_of(manifest_key)
-    if part_key in (part.key for part in listed):
-        raise ValueError(f"the new part's key is one of the parts: {part_key}")
-    ceiling = parts.max_parts()
-    if len(listed) + 1 > ceiling:
-        raise parts.TooManyPartsError(len(listed) + 1, ceiling)
+    listed = _parts_held(storage, bucket, key, new, part_key,
+                         "Run a sync to read the source again with the columns it has now.")
+    in_parts = parts.is_manifest(key)
     cursor = None
     if cursor_column:
         cursor = _later(highest(storage, bucket, key, cursor_column), _highest_of_file(rows_path, cursor_column))
@@ -443,6 +452,47 @@ def append(storage, bucket: str, key: str, rows_path: str, manifest_key: str,
         "parts": len(listed),
         "cursor": cursor,
         "dropped": [key] if in_parts else [],
+    }
+
+
+@parts.said_when_a_part_is_gone
+def append_part(storage, bucket: str, key: str, part_key: str, manifest_key: str) -> dict[str, Any]:
+    """The Parquet file ALREADY IN THE STORAGE at `bucket/part_key` added to the datasource at
+    `bucket/key`, as one more part: `append`'s twin for a file somebody else uploaded (a
+    consumer of a stream, which holds no credential of the storage and puts its batch there
+    with a link; docs/specs/stream-part-append.md). The next version is the list written at
+    `bucket/manifest_key`, whose part `part_key` must be.
+
+    `key` may be empty: there is no datasource yet, and the part makes it (a list of one part).
+    Of the part only the footer is read, whatever its size: its rows, its columns, its bytes.
+    A part of no rows is refused. The answer is `append`'s, without a cursor."""
+    if not parts.is_manifest(manifest_key):
+        raise ValueError(f"not a manifest's key: {manifest_key}")
+    if manifest_key == key:
+        raise ValueError(f"the new manifest's key is the datasource's own: {key}")
+    if part_key != part_key_of(manifest_key):
+        raise ValueError(f"not the part of {manifest_key}: {part_key}")
+    try:
+        meta, schema, size = _footer(storage, bucket, part_key)
+    except SourceNotFoundError as e:
+        raise AppendError(f"The part to add ({part_key}) is not in the storage: nothing was added.") from e
+    if not meta.num_rows:
+        raise AppendError(f"The part to add ({part_key}) holds no rows: nothing was added.")
+    new = _columns(schema)
+    listed = _parts_held(storage, bucket, key, new, part_key,
+                         "The rows a consumer writes must have the columns its datasource has.")
+    listed.append(parts.Part(part_key, meta.num_rows, size))
+    manifest = parts.write(storage, bucket, manifest_key, listed, new)
+    logger.info("added the part %s to %s: %d parts → %s", part_key, key or "a new datasource", len(listed), manifest_key)
+    return {
+        "appended": True,
+        "key": manifest_key,
+        "rows": manifest.rows,
+        "rows_added": meta.num_rows,
+        "columns": new,
+        "parts": len(listed),
+        "cursor": None,
+        "dropped": [key] if parts.is_manifest(key) else [],
     }
 
 

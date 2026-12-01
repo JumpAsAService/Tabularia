@@ -248,6 +248,105 @@ def test_a_datasource_that_is_not_there_is_said_as_that(storage, tmp_path):
         parts_write.append(storage, BUCKET, ONE, rows_file(tmp_path, TABLE.slice(0, 2)), run_key(1))
 
 
+# ── a part that is already in the storage (docs/specs/stream-part-append.md) ──────────────────
+def uploaded(storage, df: pl.DataFrame, n: int, folder: str = "77") -> tuple[str, str]:
+    """`df` in the storage as the part of the list a batch will write: (part key, list's key)."""
+    manifest_key = f"datasets/{folder}/202612{n:02d}T020000Z-000000{n:02x}.parts.json"
+    part_key = parts_write.part_key_of(manifest_key)
+    upload_df(storage, df, part_key)
+    return part_key, manifest_key
+
+
+def test_parts_put_in_the_storage_by_someone_else_make_a_datasource_and_then_grow_it(storage, fredis, monkeypatch):
+    from app.engine.cache import StepCache
+
+    seen = watched(storage, monkeypatch)
+    key = ""  # no datasource yet: the first part makes it
+    added_keys = []
+    for n, (a, b) in enumerate([(0, 5), (5, 6), (6, 12)], start=1):
+        part_key, manifest_key = uploaded(storage, TABLE.slice(a, b - a), n)
+        added_keys.append(part_key)
+        seen["uploaded"].clear()
+        result = parts_write.append_part(storage, BUCKET, key, part_key, manifest_key)
+        assert (result["appended"], result["key"], result["rows"], result["rows_added"], result["parts"]) == (True, manifest_key, b, b - a, n)
+        assert result["columns"] == [{"name": name, "dtype": str(t)} for name, t in TABLE.schema.items()]
+        assert result["dropped"] == ([key] if key else []) and result["cursor"] is None
+        assert seen["uploaded"] == [manifest_key]  # the list, and nothing else: the part was there
+        key = result["key"]
+    # of each part only its footer was read, once, when it was added; nothing was downloaded
+    assert seen["downloaded"] == [] and [k for k in seen["tails"] if k.endswith(".parquet")] == added_keys
+    parts.forget()
+    assert parts.load(storage, BUCKET, key).keys == added_keys
+    for engine in (PolarsEngine, DuckDBEngine):
+        reader = engine(storage=storage, cache=StepCache(storage, redis_client=fredis))
+        preview = reader.preview(DataSource(bucket=BUCKET, key=key), [], limit=100, use_cache=False)
+        assert [r["id"] for r in preview.rows] == list(range(1, 13))
+
+
+def test_a_part_is_added_to_a_datasource_of_one_file_as_a_refresh_adds_one(storage):
+    upload_df(storage, TABLE.slice(0, 6), ONE)
+    part_key, manifest_key = uploaded(storage, TABLE.slice(6, 6), 1)
+    result = parts_write.append_part(storage, BUCKET, ONE, part_key, manifest_key)
+    assert (result["rows"], result["parts"], result["dropped"]) == (12, 2, [])
+    parts.forget()
+    assert parts.load(storage, BUCKET, manifest_key).keys == [ONE, part_key]
+
+
+def test_a_part_with_other_columns_is_refused_and_no_list_is_written(storage):
+    several = in_parts(storage)
+    part_key, manifest_key = uploaded(storage, TABLE.slice(0, 2).with_columns(pl.col("qty").cast(pl.String)), 1)
+    before = dict(storage.blobs)
+    with pytest.raises(parts_write.AppendError) as refused:
+        parts_write.append_part(storage, BUCKET, several.key, part_key, manifest_key)
+    assert str(refused.value) == (
+        "The new rows do not have this datasource's columns (changed type: qty (Int64 → String)): nothing was added. "
+        "The rows a consumer writes must have the columns its datasource has."
+    )
+    assert storage.blobs == before
+
+
+def test_a_part_of_no_rows_or_that_is_not_there_is_refused(storage):
+    several = in_parts(storage)
+    part_key, manifest_key = uploaded(storage, TABLE.clear(), 1)
+    with pytest.raises(parts_write.AppendError, match="holds no rows: nothing was added"):
+        parts_write.append_part(storage, BUCKET, several.key, part_key, manifest_key)
+    storage.delete_object(BUCKET, part_key)
+    with pytest.raises(parts_write.AppendError, match="is not in the storage: nothing was added"):
+        parts_write.append_part(storage, BUCKET, several.key, part_key, manifest_key)
+    assert not storage.exists(BUCKET, manifest_key)
+
+
+def test_a_part_is_added_only_as_the_part_of_its_own_list(storage):
+    several = in_parts(storage)
+    part_key, manifest_key = uploaded(storage, TABLE.slice(0, 2), 1)
+    other = upload_df(storage, TABLE.slice(0, 2), "datasets/77/elsewhere/000000.parquet").key
+    for wrong in ((other, manifest_key), (part_key, several.key), (part_key, "datasets/77/x.parquet")):
+        with pytest.raises(ValueError):
+            parts_write.append_part(storage, BUCKET, several.key, *wrong)
+    # a part of the list it is added to is not added twice
+    first = parts_write.append_part(storage, BUCKET, several.key, part_key, manifest_key)
+    again = "datasets/77/20261202T020000Z-00000002.parts.json"
+    with pytest.raises(ValueError):
+        parts_write.append_part(storage, BUCKET, first["key"], part_key, again)
+
+
+def test_a_part_past_the_ceiling_is_refused_asking_for_a_compaction(storage, monkeypatch):
+    several = in_parts(storage)  # three parts
+    monkeypatch.setattr(config.get_settings().ingest, "max_parts", 3)
+    part_key, manifest_key = uploaded(storage, TABLE.slice(0, 2), 1)
+    with pytest.raises(parts.TooManyPartsError, match="Compact it first"):
+        parts_write.append_part(storage, BUCKET, several.key, part_key, manifest_key)
+    assert not storage.exists(BUCKET, manifest_key)
+
+
+def test_a_datasource_that_is_not_there_is_said_as_that_when_a_part_is_added(storage):
+    from app.engine.exceptions import SourceNotFoundError
+
+    part_key, manifest_key = uploaded(storage, TABLE.slice(0, 2), 1)
+    with pytest.raises(SourceNotFoundError):
+        parts_write.append_part(storage, BUCKET, "datasets/77/gone.parts.json", part_key, manifest_key)
+
+
 # ── the cursor ────────────────────────────────────────────────────────────────────────────
 D = decimal.Decimal
 CURSORS = pl.DataFrame({
