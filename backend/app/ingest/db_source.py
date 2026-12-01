@@ -389,6 +389,13 @@ def _cast_ch_temporal(arr, target):
     arrow_t, scale = target
     if pa.types.is_date(arrow_t):
         return pc.cast(pc.cast(arr, pa.int32()), arrow_t)  # days since 1970
+    if pa.types.is_timestamp(arr.type):
+        # a server that hands a DateTime64 over as a timestamp already, in the unit that holds
+        # its digits (1–3: ms, 4–6: µs, 7–9: ns; measured on 24.8): it is brought to the
+        # column's unit from the unit it HAS. Read as an integer «in `scale` decimals», a
+        # DateTime64(7) of 2026 came out in the year 7593. Without the zone it is the UTC
+        # instant, as every temporal of this import; digits past the unit are cut.
+        return pc.cast(pc.cast(arr, pa.timestamp(arr.type.unit)), arrow_t, safe=False)
     raw = pc.cast(arr, pa.int64())
     if scale is not None and scale not in (0, 3, 6, 9):
         # DateTime64 with an unusual precision → rescaled to the chosen unit (us)

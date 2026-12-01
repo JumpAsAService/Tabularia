@@ -244,3 +244,45 @@ def test_a_decimal_wider_than_38_digits_uses_decimal256():
     desc = [("id", "integer", None, None, None, None, None), ("amount", "decimal(50,2)", None, None, 50, 2, None)]
     schema = next(_dbapi_batches(_DecimalCursor(_decimal_batches(), desc), batch_rows=1))
     assert schema.field("amount").type == pa.decimal256(50, 2)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# ClickHouse: a DateTime64 as the datasource's timestamp
+# ─────────────────────────────────────────────────────────────────────────────
+def test_a_clickhouse_datetime64_handed_over_as_a_timestamp_keeps_its_instant():
+    """A server hands a DateTime64 over as an Arrow timestamp in the unit that holds its digits
+    (1–3: ms, 4–6: µs, 7–9: ns; measured on 24.8). Read as an integer «in `scale` decimals» a
+    DateTime64(7) of 2026 landed in the year 7593, and one of 8 digits in 2532."""
+    import datetime as dt
+
+    from app.ingest.db_source import _cast_ch_temporal
+
+    at = dt.datetime(2026, 3, 29, 0, 10, 0)
+    seconds = int(at.replace(tzinfo=dt.timezone.utc).timestamp())
+    handed = {  # scale → (the unit it arrives in, its value)
+        1: ("ms", seconds * 1_000 + 100), 2: ("ms", seconds * 1_000 + 120), 3: ("ms", seconds * 1_000 + 123),
+        4: ("us", seconds * 1_000_000 + 123_400), 6: ("us", seconds * 1_000_000 + 123_456),
+        7: ("ns", seconds * 1_000_000_000 + 123_456_700), 8: ("ns", seconds * 1_000_000_000 + 123_456_780),
+        9: ("ns", seconds * 1_000_000_000 + 123_456_789),
+    }
+    wanted = {1: 100_000, 2: 120_000, 3: 123_000, 4: 123_400, 6: 123_456, 7: 123_456, 8: 123_456, 9: 123_456}
+    for scale, (unit, value) in handed.items():
+        target = pa.timestamp({3: "ms", 6: "us", 9: "ns"}.get(scale, "us"))  # as _clickhouse_temporal_targets chooses it
+        arr = pa.array([value, None], type=pa.timestamp(unit, tz="UTC"))
+        out = _cast_ch_temporal(arr, (target, scale))
+        assert out.type == target and out[1].as_py() is None
+        got = out.cast(pa.timestamp("us"), safe=False)[0].as_py()
+        assert got == at.replace(microsecond=wanted[scale]), (scale, got)
+
+
+def test_a_clickhouse_temporal_handed_over_as_an_integer_is_read_as_before():
+    from app.ingest.db_source import _cast_ch_temporal
+
+    seconds = pa.array([1774743000, None], type=pa.uint32())  # a DateTime
+    assert _cast_ch_temporal(seconds, (pa.timestamp("s"), None)).cast(pa.int64()).to_pylist() == [1774743000, None]
+    micros = pa.array([1774743000123456], type=pa.int64())    # a DateTime64(6) as its raw integer
+    assert _cast_ch_temporal(micros, (pa.timestamp("us"), 6)).cast(pa.int64()).to_pylist() == [1774743000123456]
+    tenths = pa.array([17747430001], type=pa.int64())         # a DateTime64(1) as its raw integer
+    assert _cast_ch_temporal(tenths, (pa.timestamp("us"), 1)).cast(pa.int64()).to_pylist() == [1774743000100000]
+    days = pa.array([20541], type=pa.uint16())                # a Date
+    assert _cast_ch_temporal(days, (pa.date32(), None)).cast(pa.int32()).to_pylist() == [20541]
