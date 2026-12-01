@@ -19,6 +19,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/bayestemplates"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/copynames"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/trash"
 )
 
 // Notes of a version: stable English codes the interface translates.
@@ -437,8 +438,16 @@ func (s *Store) Duplicate(ctx context.Context, src *Model, userID int64) (*Saved
 }
 
 // Delete removes a model and its versions in one transaction under its advisory lock (Lock), or
-// refuses with *InUse while a flow pins it.
+// refuses with *InUse while a flow pins it. Nothing of it is kept.
 func (s *Store) Delete(ctx context.Context, modelID int64) error {
+	return s.DeleteKeeping(ctx, modelID, func(ctx context.Context, tx pgx.Tx) (*trash.Keeper, error) {
+		return trash.Open(ctx, tx, 0, time.Time{}, "", trash.Item{})
+	})
+}
+
+// DeleteKeeping is Delete with what it removes kept by the keeper `open` gives for the
+// transaction (docs/specs/trash-versioned.md).
+func (s *Store) DeleteKeeping(ctx context.Context, modelID int64, open func(context.Context, pgx.Tx) (*trash.Keeper, error)) error {
 	return s.inTx(ctx, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1::integer, $2::integer)`, Lock, modelID); err != nil {
 			return err
@@ -454,17 +463,21 @@ func (s *Store) Delete(ctx context.Context, modelID int64) error {
 			}
 			return u
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM bayes_model_versions WHERE model_id = $1`, modelID); err != nil {
-			return err
-		}
-		tag, err := tx.Exec(ctx, `DELETE FROM bayes_models WHERE id = $1`, modelID)
+		keep, err := open(ctx, tx)
 		if err != nil {
 			return err
 		}
-		if tag.RowsAffected() != 1 {
+		if _, err := keep.Delete(ctx, "bayes_model_versions", `model_id = $1`, modelID); err != nil {
+			return err
+		}
+		n, err := keep.Delete(ctx, "bayes_models", `id = $1`, modelID)
+		if err != nil {
+			return err
+		}
+		if n != 1 {
 			return ErrNotFound
 		}
-		return nil
+		return keep.Close(ctx)
 	})
 }
 

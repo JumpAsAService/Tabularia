@@ -91,8 +91,8 @@ func TestEveryItemHasItsEnvironment(t *testing.T) {
 			t.Errorf("%s: no environment value", it.Key)
 		}
 	}
-	if len(Items) != 78 {
-		t.Errorf("%d items, overrides.ITEMS has 78", len(Items))
+	if len(Items) != 79 {
+		t.Errorf("%d items, overrides.ITEMS has 79", len(Items))
 	}
 	if env["engine.run_stale_timeout_seconds"] != int64(3900) || env["ai.dbt_export_timeout_seconds"] != int64(180) ||
 		env["oidc.timeout_seconds"] != 10.0 || env["db.pool_size"] != nil {
@@ -105,5 +105,38 @@ func TestEveryItemHasItsEnvironment(t *testing.T) {
 	})
 	if set["ai.dbt_export_timeout_seconds"] != 90.0 || set["scripts.build_cpu"] != "3" {
 		t.Errorf("from the environment: %v %q", set["ai.dbt_export_timeout_seconds"], set["scripts.build_cpu"])
+	}
+}
+
+// The trash's days (docs/specs/trash-core.md): 7 from the environment, from 0 (the trash off)
+// to 3650, and the panel's value over the environment's.
+func TestTheTrashsDaysAreAPanelSetting(t *testing.T) {
+	env, err := config.PanelEnvOf(func(string) (string, bool) { return "", false })
+	if err != nil || env["trash.retention_days"] != int64(7) {
+		t.Fatalf("the default: %v %v", env["trash.retention_days"], err)
+	}
+	set, _ := config.PanelEnvOf(func(k string) (string, bool) { return "30", k == "TRASH__RETENTION_DAYS" })
+	if set["trash.retention_days"] != int64(30) {
+		t.Fatalf("from the environment: %v", set["trash.retention_days"])
+	}
+	var item *Item
+	for i := range Items {
+		if Items[i].Key == "trash.retention_days" {
+			item = &Items[i]
+		}
+	}
+	if item == nil || item.Group != "history" || item.Unit != "days" || item.EnvVar() != "TRASH__RETENTION_DAYS" {
+		t.Fatalf("the item: %+v", item)
+	}
+	for value, good := range map[int64]bool{0: true, 7: true, 3650: true, 3651: false, -1: false} {
+		if _, problem := CheckOne(item, value); (problem == nil) != good {
+			t.Errorf("%d days: accepted %v, want %v (%v)", value, problem == nil, good, problem)
+		}
+	}
+	if got := Effective(set, pyjson.Object{{Key: "trash.retention_days", Value: int64(14)}}, "trash.retention_days"); got != int64(14) {
+		t.Errorf("the panel's value over the environment's: %v", got)
+	}
+	if got := Effective(set, pyjson.Object{}, "trash.retention_days"); got != int64(30) {
+		t.Errorf("the environment's when the panel has none: %v", got)
 	}
 }

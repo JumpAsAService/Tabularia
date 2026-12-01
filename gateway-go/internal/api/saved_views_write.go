@@ -196,7 +196,17 @@ func deleteSavedView(d *Deps) func(http.ResponseWriter, *http.Request, *auth.Pri
 		if refuseReadBy(d, w, ctx, c, "view", v.ID, "The saved view") {
 			return
 		}
-		if _, err := d.DB.Exec(ctx, `DELETE FROM saved_views WHERE id = $1`, v.ID); err != nil {
+		err := pgx.BeginFunc(ctx, d.DB, func(tx pgx.Tx) error {
+			k, err := d.trashOpen(ctx, tx, &p.User, "saved_view", v.ID, v.Name, &v.ProjectID)
+			if err != nil {
+				return err
+			}
+			if _, err := k.Delete(ctx, "saved_views", "id = $1", v.ID); err != nil {
+				return err
+			}
+			return k.Close(ctx)
+		})
+		if err != nil {
 			fail500(d, w, "saved views", err)
 			return
 		}

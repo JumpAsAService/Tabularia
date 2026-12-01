@@ -15,6 +15,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/auth"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/trash"
 )
 
 // Kind names the tables of one kind of object.
@@ -308,20 +309,15 @@ func (k *Kind) RecordView(ctx context.Context, db interface {
 	return tx.Commit(ctx)
 }
 
-// Delete removes the object with its versions and its openings, in one transaction.
-func (k *Kind) Delete(ctx context.Context, db interface {
-	Begin(context.Context) (pgx.Tx, error)
-}, id int64) error {
-	tx, err := db.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	for _, q := range []string{`DELETE FROM ` + k.Versions + ` WHERE ` + k.FK + ` = $1`, `DELETE FROM ` + k.Views + ` WHERE ` + k.FK + ` = $1`,
-		`DELETE FROM ` + k.Table + ` WHERE id = $1`} {
-		if _, err := tx.Exec(ctx, q, id); err != nil {
+// Delete removes the object with its versions and its openings, in the transaction of the
+// keeper it is given (docs/specs/trash-versioned.md): what it removes is kept, or not, as the
+// keeper was opened.
+func (k *Kind) Delete(ctx context.Context, keep *trash.Keeper, id int64) error {
+	for _, table := range []string{k.Versions, k.Views} {
+		if _, err := keep.Delete(ctx, table, k.FK+` = $1`, id); err != nil {
 			return err
 		}
 	}
-	return tx.Commit(ctx)
+	_, err := keep.Delete(ctx, k.Table, `id = $1`, id)
+	return err
 }

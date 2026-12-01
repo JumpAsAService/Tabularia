@@ -700,7 +700,7 @@ func TestDataAPIKeepsItsDatasourceAndFolder(t *testing.T) {
 	if w.Code != http.StatusNoContent {
 		t.Errorf("deleting another datasource: %d %s", w.Code, w.Body.String())
 	}
-	refusal, err := removeFolder(f.ctx, f.d, f.creator, f.apiFolder)
+	refusal, err := removeFolder(f.ctx, f.d, f.creator, f.apiFolder, true)
 	if err != nil || refusal == nil || refusal.Status != http.StatusConflict || !strings.Contains(refusal.Detail, "data APIs") {
 		t.Errorf("deleting the folder: %+v %v", refusal, err)
 	}

@@ -29,6 +29,11 @@ dsn="postgresql://test:test@127.0.0.1:$port/test"
 docker run --rm --network host -e DB__URL="$dsn" -v "$repo/gateway/app:/app/app:ro" \
     "$gateway_image" python -m app.db.migra
 
+# A pristine copy of the migrated database, which nothing connects to: the tests that compare
+# every table before and after a request (the trash's) make a database of their own from it,
+# while the other packages write the shared one.
+docker exec "$name" psql -q -U test -d postgres -c 'CREATE DATABASE test_template TEMPLATE test'
+
 # The engine's report fixtures sit beside the module, where the tests that check the gateway reads the
 # engine's rows (the models' MLflow logging, the shared parameter cases) look for them: ../../../backend.
 docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/tmp -e GOCACHE=/tmp/gocache \

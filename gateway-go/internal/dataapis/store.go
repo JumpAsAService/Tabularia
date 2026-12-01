@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/trash"
 )
 
 // Querier is a pool, a connection or a transaction.
@@ -301,9 +302,23 @@ func SetState(ctx context.Context, q Querier, id int64, state string) error {
 	return err
 }
 
-// Delete removes the data API: its versions, resources, keys and usage go with it.
-func Delete(ctx context.Context, q Querier, id int64) error {
-	_, err := q.Exec(ctx, `DELETE FROM data_apis WHERE id = $1`, id)
+// Delete removes the data API: its versions, resources, keys and usage go with it. They left by
+// their keys to it; they are deleted here a table at a time, through the keeper, so that what
+// leaves is kept or not as the keeper was opened (docs/specs/trash-data-apis.md).
+func Delete(ctx context.Context, keep *trash.Keeper, id int64) error {
+	// what the orchestrator saw of it and of its pods is of the moment
+	for _, table := range []string{"data_api_status", "data_api_pods"} {
+		if _, err := keep.Drop(ctx, table, `data_api_id = $1`, id); err != nil {
+			return err
+		}
+	}
+	// the usage before the keys it counts, then what else is under the data API
+	for _, table := range []string{"data_api_usage", "data_api_keys", "data_api_resources", "data_api_versions"} {
+		if _, err := keep.Delete(ctx, table, `data_api_id = $1`, id); err != nil {
+			return err
+		}
+	}
+	_, err := keep.Delete(ctx, "data_apis", `id = $1`, id)
 	return err
 }
 

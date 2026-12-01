@@ -434,24 +434,40 @@ func deleteDatasource(d *Deps) func(http.ResponseWriter, *http.Request, *auth.Pr
 			fail500(d, w, "datasources", err)
 			return
 		}
-		for _, q := range []string{
-			`UPDATE runs SET datasource_id = NULL WHERE datasource_id = $1`,
-			`DELETE FROM datasources WHERE id = $1`,
-			`DELETE FROM data_contracts WHERE datasource_id = $1`,
-			`DELETE FROM data_contract_versions WHERE datasource_id = $1`,
-			`DELETE FROM data_contract_results WHERE datasource_id = $1`,
-		} {
-			if _, err := tx.Exec(ctx, q, ds.ID); err != nil {
+		keep, err := d.trashOpen(ctx, tx, &p.User, "datasource", ds.ID, ds.Name, &ds.ProjectID)
+		if err != nil {
+			fail500(d, w, "datasources", err)
+			return
+		}
+		if _, err := keep.Cut(ctx, "runs", "datasource_id", `datasource_id = $1`, ds.ID); err != nil {
+			fail500(d, w, "datasources", err)
+			return
+		}
+		// what notebooks read of it left by its key: said here, so that it is kept. Then the
+		// datasource, then its contract and the contract's history (which no key ties to it).
+		for _, del := range [][2]string{{"notebook_reads", `datasource_id = $1`}, {"datasources", `id = $1`},
+			{"data_contracts", `datasource_id = $1`}, {"data_contract_versions", `datasource_id = $1`},
+			{"data_contract_results", `datasource_id = $1`}} {
+			if _, err := keep.Delete(ctx, del[0], del[1], ds.ID); err != nil {
 				fail500(d, w, "datasources", err)
 				return
 			}
 		}
+		if err := keep.Close(ctx); err != nil {
+			fail500(d, w, "datasources", err)
+			return
+		}
 		if ds.Key != "" { // schedule_blob_deletion, after blob_deletion_grace_seconds
 			now := time.Now().UTC()
-			grace := time.Duration(d.Panel.RunStaleTimeout()+600) * time.Second
+			// in the trash the file stays for the item's days, and then for the grace of always
+			// (docs/specs/trash-datasources.md); a restore takes it out of this queue
+			grace := d.blobGrace()
+			if keep.On() {
+				grace += time.Duration(d.trashDays()) * 24 * time.Hour
+			}
 			// its version, whole: a datasource kept in parts leaves its list and every part
 			if _, err := tx.Exec(ctx, `INSERT INTO pending_blob_deletions (bucket, key, delete_after, reason, created_at, with_parts)
-				VALUES ($1, $2, $3, $4, $5, $6)`, ds.Bucket, ds.Key, now.Add(grace), fmt.Sprintf("datasource %d deleted", ds.ID), now,
+				VALUES ($1, $2, $3, $4, $5, $6)`, ds.Bucket, ds.Key, now.Add(grace), trashFileReason(ds.ID), now,
 				runlaunch.InParts(ds.Key)); err != nil {
 				fail500(d, w, "datasources", err)
 				return

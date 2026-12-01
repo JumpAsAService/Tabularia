@@ -37,6 +37,11 @@ type JobsConfig struct {
 	// Admin.WebhooksTimeout
 	WebhooksRetentionDays int64
 
+	// TRASH__RETENTION_DAYS: the days a deleted object can still be restored; 0, the trash is
+	// off and a deletion is for good at once (docs/specs/trash-core.md). Read here to refuse
+	// a value out of its range at start; the value in force is the panel's (settings.TrashRetentionDays)
+	TrashRetentionDays int64
+
 	// BACKUP__PG_DUMP, BACKUP__TIMEOUT_SECONDS (BackupSettings); enabled, schedule and keep
 	// are in Admin
 	BackupPgDump  string
@@ -206,6 +211,7 @@ func loadJobs(r *reader) JobsConfig {
 		DeadAfter:             r.positive("ORCHESTRATOR__DEAD_AFTER_SECONDS", 60.0),
 		IPRetentionDays:       int64(r.integer("AUDIT__IP_RETENTION_DAYS", 90, 0, -1)),
 		WebhooksRetentionDays: int64(r.integer("WEBHOOKS__RETENTION_DAYS", 30, 1, -1)),
+		TrashRetentionDays:    int64(r.integer("TRASH__RETENTION_DAYS", 7, 0, 3650)),
 		BackupPgDump:          r.str("BACKUP__PG_DUMP", "pg_dump"),
 		BackupTimeout:         int64(r.integer("BACKUP__TIMEOUT_SECONDS", 3600, 60, -1)),
 		Kube:                  loadKubeJobs(r),

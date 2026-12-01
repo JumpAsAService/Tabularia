@@ -86,6 +86,7 @@ var Items = []Item{
 	pitem("orchestrator.versions_kept", "history", "int", "versions", i(0), i(10_000)),
 	pitem("orchestrator.ai_chat_retention_days", "history", "int", "days", i(0), i(3650)),
 	pitem("webhooks.retention_days", "history", "int", "days", i(1), i(3650)),
+	pitem("trash.retention_days", "history", "int", "days", i(0), i(3650)),
 	pitem("webhooks.timeout_seconds", "webhooks", "float", "seconds", i(1), i(60)),
 	plain("ai.metadata_only", "ai", "bool"),
 	plain("ai.default_model", "ai", "str"),

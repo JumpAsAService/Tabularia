@@ -18,6 +18,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyd/gatewaymodels"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/server"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/trash"
 )
 
 // ProjectOut is schemas/models.py ProjectOut.
@@ -171,7 +172,7 @@ func deleteProject(d *Deps) authedFunc {
 		if !ok {
 			return
 		}
-		refusal, err := removeFolder(r.Context(), d, &p.User, ids[0])
+		refusal, err := removeFolder(r.Context(), d, &p.User, ids[0], true)
 		if err != nil || refusal != nil {
 			refuseOr500(d, w, refusal, err)
 			return
@@ -182,7 +183,10 @@ func deleteProject(d *Deps) authedFunc {
 
 // removeFolder is the body of delete_project, also called by delete_user for the personal
 // folder of an account deleted.
-func removeFolder(ctx context.Context, d *Deps, actor *auth.User, id int64) (*auth.Refusal, error) {
+//
+// kept says whether the folder goes to the trash (docs/specs/trash-folders.md): not a deleted
+// user's own, which was nobody else's.
+func removeFolder(ctx context.Context, d *Deps, actor *auth.User, id int64, kept bool) (*auth.Refusal, error) {
 	pr, err := readProject(ctx, d.DB, id)
 	if err != nil {
 		return nil, err
@@ -223,15 +227,25 @@ func removeFolder(ctx context.Context, d *Deps, actor *auth.User, id int64) (*au
 		return nil, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+	keep, err := trash.Open(ctx, tx, 0, time.Time{}, "", trash.Item{})
+	if kept {
+		keep, err = d.trashOpen(ctx, tx, actor, "folder", id, pr.Name, pr.ParentID)
+	}
+	if err != nil {
+		return nil, err
+	}
 	// the runs that published into this folder keep their history, without the destination
-	for _, q := range []string{
-		`UPDATE runs SET publish_project_id = NULL WHERE publish_project_id = $1`,
-		`DELETE FROM permissions WHERE project_id = $1`,
-		`DELETE FROM projects WHERE id = $1`,
-	} {
-		if _, err := tx.Exec(ctx, q, id); err != nil {
-			return nil, err
-		}
+	if _, err := keep.Cut(ctx, "runs", "publish_project_id", `publish_project_id = $1`, id); err != nil {
+		return nil, err
+	}
+	if _, err := keep.Delete(ctx, "permissions", `project_id = $1`, id); err != nil {
+		return nil, err
+	}
+	if _, err := keep.Delete(ctx, "projects", `id = $1`, id); err != nil {
+		return nil, err
+	}
+	if err := keep.Close(ctx); err != nil {
+		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err

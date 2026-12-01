@@ -25,6 +25,24 @@
    "errors": "[{\"key\": \"auth.api_token_max_days\", \"code\": \"integer\"}]"
   },
   {
+   "values": "{\"trash.retention_days\": 0}",
+   "changed": [],
+   "good": "{\"trash.retention_days\": 0}",
+   "errors": "[]"
+  },
+  {
+   "values": "{\"trash.retention_days\": 3651}",
+   "changed": [],
+   "good": "{}",
+   "errors": "[{\"key\": \"trash.retention_days\", \"code\": \"max\", \"limit\": 3650}]"
+  },
+  {
+   "values": "{\"trash.retention_days\": -1}",
+   "changed": [],
+   "good": "{}",
+   "errors": "[{\"key\": \"trash.retention_days\", \"code\": \"min\", \"limit\": 0}]"
+  },
+  {
    "values": "{\"app.timezone\": \"Mars/Base\"}",
    "changed": [],
    "good": "{}",

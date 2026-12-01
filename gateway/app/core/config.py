@@ -530,6 +530,16 @@ class WebhookSettings(BaseModel):
     timeout_seconds: float = Field(default=10.0, gt=0, le=60)
 
 
+class TrashSettings(BaseModel):
+    """The trash: a deleted object can be restored for some days (docs/capabilities/trash.md).
+    Only the Go gateway reads it; the field is here for the panel's list and for the reference
+    of the settings, which are both generated from this tree."""
+
+    # env: TRASH__RETENTION_DAYS — for how many days a deleted object stays in the trash,
+    # where an administrator can restore it; 0 turns the trash off (a deletion is for good)
+    retention_days: int = Field(default=7, ge=0, le=3650)
+
+
 class AuditSettings(BaseModel):
     """How long the action log is kept.
 
@@ -915,6 +925,7 @@ class Settings(BaseSettings):
     audit: AuditSettings = Field(default_factory=AuditSettings)
     upload: UploadSettings = Field(default_factory=UploadSettings)
     webhooks: WebhookSettings = Field(default_factory=WebhookSettings)
+    trash: TrashSettings = Field(default_factory=TrashSettings)
     openlineage: OpenLineageSettings = Field(default_factory=OpenLineageSettings)
     kubernetes: KubernetesSettings = Field(default_factory=KubernetesSettings)
     scripts: ScriptsSettings = Field(default_factory=ScriptsSettings)

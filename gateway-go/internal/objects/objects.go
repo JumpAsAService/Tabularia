@@ -138,6 +138,15 @@ func canReadKey(ctx context.Context, q perm.Querier, user *auth.User, key string
 			return ok, err
 		}
 	}
+	// the file of a datasource that is in the trash waits there for its days: nobody reads it
+	// by its key meanwhile, as nobody will once it is deleted (docs/specs/trash-datasources.md)
+	// (its file, or, for a datasource in parts, anything under its own prefix: a part is not the
+	// key the datasource pointed at)
+	if ok, err := exists(`SELECT 1 FROM trash_items i WHERE i.kind = 'datasource' AND (
+			EXISTS (SELECT 1 FROM pending_blob_deletions p WHERE p.key = $1 AND p.reason = 'datasource ' || i.object_id || ' deleted')
+			OR starts_with($1, 'datasets/' || i.object_id || '/')) LIMIT 1`, key); err != nil || ok {
+		return false, err
+	}
 	// a run: whoever launched it, or VIEW (RUN) on its flow's folder
 	if ok, err := exists(`SELECT 1 FROM runs r WHERE (r.output_key = $1 OR r.input_key = $1) AND (r.launched_by = $2
 			OR (cardinality($3::bigint[]) > 0 AND EXISTS (SELECT 1 FROM flows f WHERE f.id = r.flow_id AND f.project_id = ANY($3)))) LIMIT 1`,

@@ -80,6 +80,11 @@ var goOnlyRoutes = []struct {
 	{after: "/admin/data-apis/{api_id}/pause", route: pyRoute{path: "/admin/data-apis/{api_id}", methods: []string{"DELETE"}, regex: `^/admin/data\-apis/(?P<api_id>[^/]+)$`}},
 	// the runtime of a data API, set by an administrator only (api/data_apis_admin.go)
 	{after: "/admin/data-apis/{api_id}", route: pyRoute{path: "/admin/data-apis/{api_id}/runtime", methods: []string{"PUT"}, regex: `^/admin/data\-apis/(?P<api_id>[^/]+)/runtime$`}},
+	// the trash: what was deleted and can still be restored, for an administrator (api/trash.go)
+	{after: "/admin/data-apis/{api_id}/runtime", route: pyRoute{path: "/trash", methods: []string{"GET"}, regex: `^/trash$`}},
+	{after: "/trash", route: pyRoute{path: "/trash/days", methods: []string{"GET"}, regex: `^/trash/days$`}},
+	{after: "/trash/days", route: pyRoute{path: "/trash/{item_id}/restore", methods: []string{"POST"}, regex: `^/trash/(?P<item_id>[^/]+)/restore$`}},
+	{after: "/trash/{item_id}/restore", route: pyRoute{path: "/trash/{item_id}", methods: []string{"DELETE"}, regex: `^/trash/(?P<item_id>[^/]+)$`}},
 	// a scripting environment's version: its internet access, set by an administrator (api/scripting.go)
 	{after: "/admin/scripting/environments/{environment_id}/versions/{version_id}/current", route: pyRoute{
 		path: "/admin/scripting/environments/{environment_id}/versions/{version_id}", methods: []string{"PATCH"},

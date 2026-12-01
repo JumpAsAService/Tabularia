@@ -142,10 +142,45 @@ func deleteConnection(d *Deps) func(http.ResponseWriter, *http.Request, *auth.Pr
 				Detail: fmt.Sprintf("The connection sends the failure notices of flows (%s): change their schedule first", names)})
 			return
 		}
+		// the notices of a data contract go through it too (no key ties them: before this check
+		// the connection was deleted and the notices were no longer sent, with no word said)
+		rows, err = d.DB.Query(ctx, `SELECT s.name FROM data_contracts c JOIN datasources s ON s.id = c.datasource_id
+			WHERE c.notify_connection_id = $1 ORDER BY s.name LIMIT 6`, conn.ID)
+		if err != nil {
+			fail500(d, w, "connections", err)
+			return
+		}
+		contracts, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			fail500(d, w, "connections", err)
+			return
+		}
+		if len(contracts) > 0 {
+			for i, n := range contracts {
+				contracts[i] = "'" + n + "'"
+			}
+			names := strings.Join(contracts[:min(5, len(contracts))], ", ")
+			if len(contracts) > 5 {
+				names += ", …"
+			}
+			server.Refuse(w, &auth.Refusal{Status: http.StatusConflict,
+				Detail: fmt.Sprintf("The connection sends the notices of the data contracts of datasources (%s): change them first", names)})
+			return
+		}
 		if refuseReadBy(d, w, ctx, c, "connection", conn.ID, "The connection") {
 			return
 		}
-		if _, err := d.DB.Exec(ctx, `DELETE FROM connections WHERE id = $1`, conn.ID); err != nil {
+		err = pgx.BeginFunc(ctx, d.DB, func(tx pgx.Tx) error {
+			k, err := d.trashOpen(ctx, tx, &p.User, "connection", conn.ID, conn.Name, &conn.ProjectID)
+			if err != nil {
+				return err
+			}
+			if _, err := k.Delete(ctx, "connections", "id = $1", conn.ID); err != nil {
+				return err
+			}
+			return k.Close(ctx)
+		})
+		if err != nil {
 			fail500(d, w, "connections", err)
 			return
 		}

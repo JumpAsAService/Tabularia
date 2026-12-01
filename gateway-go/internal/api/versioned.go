@@ -338,7 +338,26 @@ func (h *objectsAPI) remove(w http.ResponseWriter, r *http.Request, p *auth.Prin
 			Flows:   []string{}, Groups: names}})
 		return
 	}
-	if err := h.kind.Delete(ctx, h.d.DB, it.ID); err != nil {
+	err = pgx.BeginFunc(ctx, h.d.DB, func(tx pgx.Tx) error {
+		keep, err := h.d.trashOpen(ctx, tx, &p.User, h.kind.Label, it.ID, it.Name, &it.ProjectID)
+		if err != nil {
+			return err
+		}
+		// its share links leave with it (and come back with it): no link outlives its object
+		// until the scheduler's next round. Their sessions are of the moment.
+		if _, err := keep.Drop(ctx, "share_link_sessions", `link_id IN (SELECT id FROM share_links WHERE kind = $1 AND object_id = $2)`,
+			h.kind.Label, it.ID); err != nil {
+			return err
+		}
+		if _, err := keep.Delete(ctx, "share_links", `kind = $1 AND object_id = $2`, h.kind.Label, it.ID); err != nil {
+			return err
+		}
+		if err := h.kind.Delete(ctx, keep, it.ID); err != nil {
+			return err
+		}
+		return keep.Close(ctx)
+	})
+	if err != nil {
 		h.fail(w, r, err)
 		return
 	}

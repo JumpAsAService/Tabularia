@@ -14,6 +14,8 @@ check_cases = [
     ({"auth.session_idle_minutes": "30", "auth.personal_tokens": 1, "ai.max_cost_per_turn_usd": True, "ai.default_model": 5}, []),
     ({"auth.session_idle_minutes": 1441, "jwt.access_ttl_minutes": 14, "webhooks.timeout_seconds": 0.5}, []),
     ({"auth.api_token_max_days": 30.0}, []),
+    # the trash's days: 0 (the trash off) is a value, past 3650 and below 0 are not
+    ({"trash.retention_days": 0}, []), ({"trash.retention_days": 3651}, []), ({"trash.retention_days": -1}, []),
     ({"app.timezone": "Mars/Base"}, []), ({"app.timezone": "  "}, []), ({"app.timezone": " Europe/Rome "}, []),
     ({"ai.default_model": "m" * 201}, []), ({"ai.default_model": "  gpt  "}, []),
     ({"orchestrator.heartbeat_seconds": 30}, ["orchestrator.heartbeat_seconds"]),

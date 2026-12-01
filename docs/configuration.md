@@ -58,11 +58,11 @@ SFTP, S3, APIs, SharePoint) belong to each connection, encrypted with
 | Read by | Variables |
 |---|---|
 | [Shared by the gateway and the engine](#shared-by-the-gateway-and-the-engine) | 7 |
-| [Gateway](#gateway) | 176 |
+| [Gateway](#gateway) | 177 |
 | [Engine and workers](#engine-and-workers) | 107 |
 | [Frontend](#frontend) | 7 |
 | [Compose and Helm only](#compose-and-helm-only) | 52 |
-| **Total** | **349** |
+| **Total** | **350** |
 
 ## Before production
 
@@ -302,6 +302,14 @@ Webhook receivers are added in Administration → Webhooks ([API](api.md)); forw
 | `WEBHOOKS__TIMEOUT_SECONDS` | number, > 0 and ≤ 60 | `10` | `webhooks.timeoutSeconds` | How long a webhook receiver may take to answer. Also adjustable in Administration → Settings. |
 | `AUDIT__RETENTION_MINUTES` | integer, ≥ 0 | `0` | `app.auditRetentionMinutes` | Audit entries older than this many minutes are deleted, once a minute. 0 = kept forever. Minutes because on a public demo the useful window is an hour (43200 = thirty days). The privacy notice can quote it. |
 | `AUDIT__IP_RETENTION_DAYS` | integer, ≥ 0 | `90` | `extraEnv` | Client addresses and browser strings are personal data, kept for this many days: past them they are emptied from audit entries, API tokens and sessions, once an hour, and the entry itself stays (who did what, and when). 0 = kept forever. Deleting an account empties its addresses at once, failed sign-ins with its email included. Independent of `AUDIT__RETENTION_MINUTES`: when that one is shorter, entries go before their addresses would. |
+
+### The trash
+
+A deleted object of a folder (a flow, a datasource, a report, a folder itself, …) can be restored by an administrator for some days, as it was ([the trash](capabilities/trash.md)).
+
+| Variable | Type | Default | Helm value | Description |
+|---|---|---|---|---|
+| `TRASH__RETENTION_DAYS` | integer, 0–3650 | `7` | `trash.retentionDays` | Days a deleted object (a flow, a datasource, a report, a folder and every other object of a folder) stays in the trash, where an administrator can restore it as it was; after them it is gone for good. While it is there, what was kept of it stays in the catalog, and a deleted datasource's file stays in the storage. 0 turns the trash off: a deletion is for good at once. An object keeps the days it was deleted with ([the trash](capabilities/trash.md)). Also adjustable in Administration → Settings. |
 
 ### Monitoring
 

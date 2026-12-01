@@ -620,7 +620,7 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | DELETE | `/admin/workers/{kind}/scaling` | `give_back` | **Go** |
 | PUT | `/admin/workers/{kind}/scaling` | `scala` | **Go** |
 
-## Go only (89)
+## Go only (93)
 
 | Method | Path | Served by |
 |---|---|---|
@@ -711,5 +711,9 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | POST | `/tasks/preview/cancel` | **Go** |
 | POST | `/tasks/profile` | **Go** |
 | POST | `/tasks/stat-report` | **Go** |
+| GET | `/trash` | **Go** |
+| GET | `/trash/days` | **Go** |
+| DELETE | `/trash/{item_id}` | **Go** |
+| POST | `/trash/{item_id}/restore` | **Go** |
 | GET | `/users/me/flow-shortcuts` | **Go** |
 | PUT | `/users/me/flow-shortcuts` | **Go** |

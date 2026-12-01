@@ -102,6 +102,7 @@ ITEMS: tuple[Item, ...] = (
     Item("orchestrator.versions_kept", "history", "int", "versions", 0, 10_000),
     Item("orchestrator.ai_chat_retention_days", "history", "int", "days", 0, 3650),
     Item("webhooks.retention_days", "history", "int", "days", 1, 3650),
+    Item("trash.retention_days", "history", "int", "days", 0, 3650),
     # ── webhooks and SIEM ──
     Item("webhooks.timeout_seconds", "webhooks", "float", "seconds", 1, 60),
     # ── AI assistant ──

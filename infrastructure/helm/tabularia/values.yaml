@@ -298,6 +298,13 @@ webhooks:
   retentionDays: 30
   timeoutSeconds: 10
 
+# The trash: for how many days a deleted object (a flow, a datasource, a report, a
+# folder, …) can still be restored by an administrator before it is gone for good.
+# While it is there, what it kept stays in the catalog and a datasource's file stays
+# in the storage. 0 turns the trash off: a deletion is for good at once.
+trash:
+  retentionDays: 7
+
 # Optional single sign-on. With issuer empty, Tabularia keeps local email +
 # password login and the login page shows no SSO button.
 # SECURITY NOTE — read README → Known limits before enabling this against a

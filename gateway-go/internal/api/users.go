@@ -572,8 +572,15 @@ func deleteUser(d *Deps) authedFunc {
 		audit.Record(ctx, d.DB, d.Log, audit.Event{Actor: &p.User, Action: "user.delete", TargetType: ptr("user"),
 			TargetID: &id, TargetLabel: &u.Email})
 		if personal != nil {
-			// an empty personal folder goes with the account; one holding anything stays
-			if _, err := removeFolder(ctx, d, &p.User, *personal); err != nil {
+			// an empty personal folder goes with the account; one holding anything stays. Empty
+			// because what was in it is in the trash: the folder goes to the trash too, or none
+			// of it could come back (it comes back a folder of nobody, for an administrator to see)
+			var kept bool
+			if err := d.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM trash_items WHERE project_id = $1)`, *personal).Scan(&kept); err != nil {
+				fail(d, w, "reading the trash of the personal folder", err)
+				return
+			}
+			if _, err := removeFolder(ctx, d, &p.User, *personal, kept); err != nil {
 				fail(d, w, "deleting the personal folder", err)
 				return
 			}
@@ -581,6 +588,25 @@ func deleteUser(d *Deps) authedFunc {
 		returnsNone(w)
 	}
 }
+
+// userEmptied are the «table.column» that name a user and are emptied when the user is
+// deleted (remove_user's resets). The trash reads the list too: a row kept while its user was
+// deleted comes back with the column empty (trashUserRules).
+var userEmptied = []string{"projects.owner_id", "flows.owner_id", "datasources.owner_id", "connections.owner_id",
+	"runs.launched_by", "api_tokens.created_by", "webhooks.created_by", "flow_versions.created_by", "saved_views.owner_id",
+	"flow_groups.owner_id", "flows.run_scheduled_by", "datasources.refresh_scheduled_by", "flow_groups.run_scheduled_by",
+	"saved_scripts.owner_id", "saved_scripts.run_scheduled_by", "saved_script_versions.created_by", "sql_scripts.owner_id",
+	"sql_scripts.run_scheduled_by", "sql_script_versions.created_by", "reports.owner_id", "report_versions.created_by",
+	"dashboards.owner_id", "dashboard_versions.created_by", "notebooks.owner_id", "notebooks.draft_by",
+	"notebook_versions.created_by", "ai_models.updated_by", "ai_providers.updated_by", "banners.created_by",
+	"disabled_engines.disabled_by", "privacy_notice.updated_by", "bayes_models.owner_id", "bayes_model_versions.created_by",
+	"bayes_binaries.requested_by"}
+
+// userRowsGone are, among the tables the trash keeps rows of, the ones whose rows removeUser
+// deletes with the user, by the column that names the user: a row kept while its user was
+// deleted does not come back. (A chat's turns go with their chat: the trash's kind says so.)
+var userRowsGone = map[string]string{"ai_chats": "user_id", "permissions": "user_id", "report_views": "user_id",
+	"dashboard_views": "user_id"}
 
 // removeUser is routes/users.py remove_user: the account and what is only theirs, in one
 // transaction; every other reference to it is reset.
@@ -617,15 +643,7 @@ func removeUser(ctx context.Context, d *Deps, u *userRow) error {
 		{`DELETE FROM login_attempts WHERE email = $1`, []any{email}},
 		byID(`UPDATE audit_logs SET actor_id = NULL WHERE actor_id = $1`),
 	}
-	for _, ref := range []string{"projects.owner_id", "flows.owner_id", "datasources.owner_id", "connections.owner_id",
-		"runs.launched_by", "api_tokens.created_by", "webhooks.created_by", "flow_versions.created_by", "saved_views.owner_id",
-		"flow_groups.owner_id", "flows.run_scheduled_by", "datasources.refresh_scheduled_by", "flow_groups.run_scheduled_by",
-		"saved_scripts.owner_id", "saved_scripts.run_scheduled_by", "saved_script_versions.created_by", "sql_scripts.owner_id",
-		"sql_scripts.run_scheduled_by", "sql_script_versions.created_by", "reports.owner_id", "report_versions.created_by",
-		"dashboards.owner_id", "dashboard_versions.created_by", "notebooks.owner_id", "notebooks.draft_by",
-		"notebook_versions.created_by", "ai_models.updated_by", "ai_providers.updated_by", "banners.created_by",
-		"disabled_engines.disabled_by", "privacy_notice.updated_by", "bayes_models.owner_id", "bayes_model_versions.created_by",
-		"bayes_binaries.requested_by"} {
+	for _, ref := range userEmptied {
 		table, column, _ := strings.Cut(ref, ".")
 		statements = append(statements, byID(fmt.Sprintf(`UPDATE %s SET %s = NULL WHERE %s = $1`, table, column, column)))
 	}

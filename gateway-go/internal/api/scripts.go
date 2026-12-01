@@ -841,14 +841,20 @@ func deleteScript(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.Princ
 				{Key: "flows", Value: flows}, {Key: "groups", Value: groups}}
 			return scRefused
 		}
-		if _, err := tx.Exec(ctx, `UPDATE runs SET saved_script_id = NULL WHERE saved_script_id = $1`, s.ID); err != nil {
+		keep, err := d.trashOpen(ctx, tx, &p.User, "saved_script", s.ID, s.Name, &s.ProjectID)
+		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM saved_script_versions WHERE script_id = $1`, s.ID); err != nil {
+		if _, err := keep.Cut(ctx, "runs", "saved_script_id", `saved_script_id = $1`, s.ID); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `DELETE FROM saved_scripts WHERE id = $1`, s.ID)
-		return err
+		if _, err := keep.Delete(ctx, "saved_script_versions", `script_id = $1`, s.ID); err != nil {
+			return err
+		}
+		if _, err := keep.Delete(ctx, "saved_scripts", `id = $1`, s.ID); err != nil {
+			return err
+		}
+		return keep.Close(ctx)
 	})
 	if status != 0 {
 		scRefuseWith(w, status, why)

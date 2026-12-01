@@ -520,14 +520,20 @@ func deleteSQLScript(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.Pr
 			no = &refusal{ref.Status, why}
 			return scRefused
 		}
-		if _, err := tx.Exec(ctx, `UPDATE runs SET sql_script_id = NULL WHERE sql_script_id = $1`, s.ID); err != nil {
+		keep, err := d.trashOpen(ctx, tx, &p.User, "sql_script", s.ID, s.Name, &s.ProjectID)
+		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM sql_script_versions WHERE script_id = $1`, s.ID); err != nil {
+		if _, err := keep.Cut(ctx, "runs", "sql_script_id", `sql_script_id = $1`, s.ID); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `DELETE FROM sql_scripts WHERE id = $1`, s.ID)
-		return err
+		if _, err := keep.Delete(ctx, "sql_script_versions", `script_id = $1`, s.ID); err != nil {
+			return err
+		}
+		if _, err := keep.Delete(ctx, "sql_scripts", `id = $1`, s.ID); err != nil {
+			return err
+		}
+		return keep.Close(ctx)
 	})
 	if no != nil {
 		scRefuseWith(w, no.status, no.why)

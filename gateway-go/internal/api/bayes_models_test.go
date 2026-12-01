@@ -754,7 +754,7 @@ func TestBayesModelsEverywhere(t *testing.T) {
 
 	// a folder holding a model cannot be deleted
 	w.create("In the other folder", w.other, w.admin)
-	refusal, err := removeFolder(w.ctx, w.d, w.admin, w.other)
+	refusal, err := removeFolder(w.ctx, w.d, w.admin, w.other, true)
 	if err != nil || refusal == nil || refusal.Status != http.StatusConflict || refusal.Detail != "The folder contains Bayesian models: move or delete them first" {
 		t.Errorf("delete of a folder with a model: %v %v", refusal, err)
 	}

@@ -829,13 +829,26 @@ func deleteNotebook(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.Pri
 		if err := nbEndSessionsRuns(ctx, d, tx, n.ID); err != nil {
 			return err
 		}
-		for _, t := range []string{"notebook_visitors", "notebook_sessions", "notebook_tickets", "notebook_versions"} {
-			if _, err := tx.Exec(ctx, fmt.Sprintf(`DELETE FROM %s WHERE notebook_id = $1`, t), n.ID); err != nil {
+		keep, err := d.trashOpen(ctx, tx, &p.User, "notebook", n.ID, n.Name, &n.ProjectID)
+		if err != nil {
+			return err
+		}
+		// who is in it, its sessions and their tickets are of the moment
+		for _, t := range []string{"notebook_visitors", "notebook_sessions", "notebook_tickets"} {
+			if _, err := keep.Drop(ctx, t, `notebook_id = $1`, n.ID); err != nil {
 				return err
 			}
 		}
-		_, err := tx.Exec(ctx, `DELETE FROM notebooks WHERE id = $1`, n.ID)
-		return err
+		// what it read left with it by the key: said here, so that it is kept
+		for _, t := range []string{"notebook_reads", "notebook_versions"} {
+			if _, err := keep.Delete(ctx, t, `notebook_id = $1`, n.ID); err != nil {
+				return err
+			}
+		}
+		if _, err := keep.Delete(ctx, "notebooks", `id = $1`, n.ID); err != nil {
+			return err
+		}
+		return keep.Close(ctx)
 	})
 	if err != nil {
 		fail(d, w, "notebooks: deleting the notebook", err)

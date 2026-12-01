@@ -198,6 +198,13 @@ func (s *scheduler) tick(ctx context.Context) error {
 		s.d.Log.Info("scheduler: share links deleted", "count", n)
 	}
 
+	// the trash: what was deleted long enough ago is gone for good (docs/specs/trash-core.md)
+	if n, err := sweepTrash(ctx, s.d, now); err != nil {
+		s.d.Log.Error("scheduler: sweep of the trash failed", "err", err)
+	} else if n > 0 {
+		s.d.Log.Info("scheduler: objects in the trash deleted for good", "count", n)
+	}
+
 	// the blobs whose grace expired
 	if n, err := s.sweepBlobDeletions(ctx, now); err != nil {
 		s.d.Log.Error("scheduler: sweep of the deferred blobs failed", "err", err)

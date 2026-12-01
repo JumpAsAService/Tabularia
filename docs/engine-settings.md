@@ -98,6 +98,7 @@ Container node) or greyed out (an engine that is not configured).
 | Versions kept | `ORCHESTRATOR__VERSIONS_KEPT` | 0 – 10,000 | live |
 | Assistant conversations kept for | `ORCHESTRATOR__AI_CHAT_RETENTION_DAYS` | 0 d – 3650 d | live |
 | Webhook deliveries kept for | `WEBHOOKS__RETENTION_DAYS` | 1 d – 3650 d | live |
+| Deleted objects kept in the trash for | `TRASH__RETENTION_DAYS` | 0 d – 3650 d | live |
 
 **Webhooks and SIEM**
 

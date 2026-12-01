@@ -249,7 +249,17 @@ func adminDeleteDataAPI(d *Deps, w http.ResponseWriter, r *http.Request, p *auth
 		return
 	}
 	ctx := r.Context()
-	if err := dataapis.Delete(ctx, d.DB, a.ID); err != nil {
+	err := pgx.BeginFunc(ctx, d.DB, func(tx pgx.Tx) error {
+		keep, err := d.trashOpen(ctx, tx, &p.User, "data_api", a.ID, a.Name, &a.ProjectID)
+		if err != nil {
+			return err
+		}
+		if err := dataapis.Delete(ctx, keep, a.ID); err != nil {
+			return err
+		}
+		return keep.Close(ctx)
+	})
+	if err != nil {
 		adminFail(d, w, "data apis: deleting it", err)
 		return
 	}

@@ -219,6 +219,13 @@ title = "Webhooks and audit log"
 prefixes = ["WEBHOOKS", "AUDIT"]
 intro = "Webhook receivers are added in Administration → Webhooks ([API](api.md)); forwarding the audit log to a SIEM is set up in Administration → SIEM ([Splunk](siem-splunk.md)). Neither has an environment variable beyond these."
 
+
+[[section]]
+id = "gateway-trash"
+component = "gateway"
+title = "The trash"
+prefixes = ["TRASH"]
+intro = "A deleted object of a folder (a flow, a datasource, a report, a folder itself, …) can be restored by an administrator for some days, as it was ([the trash](capabilities/trash.md))."
 [[section]]
 id = "gateway-monitoring"
 component = "gateway"
@@ -526,6 +533,9 @@ text = "The latest data contract reports kept per datasource; older ones are del
 
 [var.ORCHESTRATOR__VERSIONS_KEPT]
 text = "The latest versions kept per flow and per saved script; the one in use is always kept. 0 keeps them all."
+
+[var.TRASH__RETENTION_DAYS]
+text = "Days a deleted object (a flow, a datasource, a report, a folder and every other object of a folder) stays in the trash, where an administrator can restore it as it was; after them it is gone for good. While it is there, what was kept of it stays in the catalog, and a deleted datasource's file stays in the storage. 0 turns the trash off: a deletion is for good at once. An object keeps the days it was deleted with ([the trash](capabilities/trash.md))."
 
 [var.ORCHESTRATOR__AI_CHAT_RETENTION_DAYS]
 text = "The assistant's conversations untouched for this many days are deleted, with their turns; the spending ledger stays. 0 keeps them."

@@ -33,6 +33,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyd"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/server"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/trash"
 )
 
 // bmOtherFields is what a body may hold beside the graph (name, description, ids): the body is
@@ -718,7 +719,10 @@ func deleteBayesModel(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.P
 	if !ok || !scEnsure(d, w, ctx, c, m.ProjectID, perm.Edit) {
 		return
 	}
-	if err := d.bayesStore().Delete(ctx, m.ID); err != nil {
+	err := d.bayesStore().DeleteKeeping(ctx, m.ID, func(ctx context.Context, tx pgx.Tx) (*trash.Keeper, error) {
+		return d.trashOpen(ctx, tx, &p.User, "bayes_model", m.ID, m.Name, &m.ProjectID)
+	})
+	if err != nil {
 		bayesFailure(d, w, "bayes models: deleting the model", err, bayesNameClash)
 		return
 	}

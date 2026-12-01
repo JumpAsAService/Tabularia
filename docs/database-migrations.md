@@ -88,6 +88,23 @@ serve requests. A revision must therefore work with **the previous version of th
   a long backfill belongs to the application, in batches.
 - Keep locks short: every statement of a revision runs while the previous version works.
 
+## The trash keeps rows of these tables
+
+A deleted object's rows are kept for some days in `trash_rows`, as JSON by column name, and put
+back by a restore into the tables **as they are then** ([the trash](capabilities/trash.md),
+`docs/specs/trash-core.md`). So a row may be restored into a table that a revision changed while
+the row was away:
+
+- **A column added** needs nothing: the restored row takes the column's default. Give a new
+  `NOT NULL` column a `server_default`, as the rolling-update rules already ask.
+- **A column dropped** needs nothing: the kept value is ignored.
+- **A column renamed, or given another type or meaning**, in a table the trash keeps: the
+  revision also rewrites the kept rows (`UPDATE trash_rows SET data = … WHERE table_name = …`),
+  or the objects in the trash come back with the new column empty.
+- **A new table that refers to one the trash keeps** (by a key, or by a column named as the
+  others that name it): say what a deletion does with it in the kind's declaration
+  (`gateway-go/internal/trash/kinds.go`). The Go gateway's tests fail until it is said.
+
 ## Before Alembic
 
 Until 2026-10 the gateway created its schema at startup: `create_all` plus a list of

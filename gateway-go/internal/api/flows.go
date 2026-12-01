@@ -325,24 +325,37 @@ func (d *Deps) deleteFlow(w http.ResponseWriter, r *http.Request, p *auth.Princi
 	if f == nil || !q.ensure(f.ProjectID, perm.Edit) {
 		return
 	}
+	// a deletion that has begun ends, whatever becomes of the request: keeping a long history
+	// takes longer than a proxy may wait, and a deletion cut short would never get through
+	q.ctx = context.WithoutCancel(q.ctx)
 	err := pgx.BeginFunc(q.ctx, d.DB, func(tx pgx.Tx) error {
-		for _, stmt := range []string{
-			`UPDATE datasources SET flow_id = NULL WHERE flow_id = $1`,
-			// runs this flow's runs started for other objects stay, no longer attached
-			`UPDATE runs SET parent_run_id = NULL WHERE parent_run_id IN (SELECT id FROM runs WHERE flow_id = $1)`,
-			`DELETE FROM runs WHERE flow_id = $1`,
-			`DELETE FROM flow_versions WHERE flow_id = $1`,
-			`DELETE FROM dbt_ai_texts WHERE flow_id = $1`,
-		} {
-			if _, err := tx.Exec(q.ctx, stmt, f.ID); err != nil {
+		keep, err := d.trashOpen(q.ctx, tx, &p.User, "flow", f.ID, f.Name, &f.ProjectID)
+		if err != nil {
+			return err
+		}
+		if _, err := keep.Cut(q.ctx, "datasources", "flow_id", `flow_id = $1`, f.ID); err != nil {
+			return err
+		}
+		// runs this flow's runs started for other objects stay, no longer attached
+		if _, err := keep.Cut(q.ctx, "runs", "parent_run_id", `parent_run_id IN (SELECT id FROM runs WHERE flow_id = $1)`, f.ID); err != nil {
+			return err
+		}
+		for _, table := range []string{"runs", "flow_versions", "dbt_ai_texts"} {
+			if _, err := keep.Delete(q.ctx, table, `flow_id = $1`, f.ID); err != nil {
 				return err
 			}
 		}
-		if err := forgetFlowChats(q.ctx, tx, f.ID); err != nil {
+		// ai_chats.forget_flow: the flow editor's conversations about it
+		if _, err := keep.Delete(q.ctx, "ai_chat_turns", `chat_id IN (SELECT id FROM ai_chats WHERE kind = 'flow' AND flow_id = $1)`, f.ID); err != nil {
 			return err
 		}
-		_, err := tx.Exec(q.ctx, `DELETE FROM flows WHERE id = $1`, f.ID)
-		return err
+		if _, err := keep.Delete(q.ctx, "ai_chats", `kind = 'flow' AND flow_id = $1`, f.ID); err != nil {
+			return err
+		}
+		if _, err := keep.Delete(q.ctx, "flows", `id = $1`, f.ID); err != nil {
+			return err
+		}
+		return keep.Close(q.ctx)
 	})
 	if err != nil {
 		q.fail(err)
@@ -350,23 +363,6 @@ func (d *Deps) deleteFlow(w http.ResponseWriter, r *http.Request, p *auth.Princi
 	}
 	q.audit(audit.Event{Action: "flow.delete", TargetType: strp("flow"), TargetID: &f.ID, TargetLabel: &f.Name})
 	returnsNone(w)
-}
-
-// forgetFlowChats is ai_chats.forget_flow: the flow editor's conversations about it.
-func forgetFlowChats(ctx context.Context, tx pgx.Tx, flowID int64) error {
-	rows, err := tx.Query(ctx, `SELECT id FROM ai_chats WHERE kind = 'flow' AND flow_id = $1`, flowID)
-	if err != nil {
-		return err
-	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-	if err != nil || len(ids) == 0 {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM ai_chat_turns WHERE chat_id = ANY($1)`, ids); err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `DELETE FROM ai_chats WHERE id = ANY($1)`, ids)
-	return err
 }
 
 // validateEngine is _validate_engine: in the catalog and not disabled by the

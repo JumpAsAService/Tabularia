@@ -75,6 +75,10 @@ func (p *Panel) AIChatRetentionDays() int64 { return p.panelInt("orchestrator.ai
 // WebhooksRetentionDays is webhooks.retention_days.
 func (p *Panel) WebhooksRetentionDays() int64 { return p.panelInt("webhooks.retention_days") }
 
+// TrashRetentionDays is trash.retention_days: the days a deleted object can still be restored
+// (0: the trash is off). An object keeps the days it was deleted with.
+func (p *Panel) TrashRetentionDays() int64 { return p.panelInt("trash.retention_days") }
+
 // BackupTimeout is backup.timeout_seconds.
 func (p *Panel) BackupTimeout() int64 { return p.panelInt("backup.timeout_seconds") }
 

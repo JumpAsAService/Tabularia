@@ -49,6 +49,7 @@ var panelEnvSpecs = []panelEnvSpec{
 	{key: "orchestrator.versions_kept", kind: "int", def: int64(50)},
 	{key: "orchestrator.ai_chat_retention_days", kind: "int", def: int64(90)},
 	{key: "webhooks.retention_days", kind: "int", def: int64(30)},
+	{key: "trash.retention_days", kind: "int", def: int64(7)},
 	{key: "webhooks.timeout_seconds", kind: "float", def: 10.0},
 	{key: "ai.metadata_only", kind: "bool", def: false},
 	{key: "ai.default_model", kind: "str", def: ""},

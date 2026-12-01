@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -899,6 +900,8 @@ func (d *Deps) deleteFlowGroup(w http.ResponseWriter, r *http.Request, p *auth.P
 		return
 	}
 	live := false
+	// a deletion that has begun ends, whatever becomes of the request (as a flow's)
+	q.ctx = context.WithoutCancel(q.ctx)
 	err := pgx.BeginFunc(q.ctx, d.DB, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(q.ctx, `SELECT pg_advisory_xact_lock($1, $2)`, groupQueueLock, int32(g.ID)); err != nil {
 			return err
@@ -912,16 +915,20 @@ func (d *Deps) deleteFlowGroup(w http.ResponseWriter, r *http.Request, p *auth.P
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		for _, sql := range []string{
-			`UPDATE runs SET parent_run_id = NULL WHERE parent_run_id IN (SELECT id FROM runs WHERE flow_group_id = $1)`,
-			`DELETE FROM runs WHERE flow_group_id = $1`,
-			`DELETE FROM flow_groups WHERE id = $1`,
-		} {
-			if _, err := tx.Exec(q.ctx, sql, g.ID); err != nil {
-				return err
-			}
+		keep, err := d.trashOpen(q.ctx, tx, &p.User, "flow_group", g.ID, g.Name, &g.ProjectID)
+		if err != nil {
+			return err
 		}
-		return nil
+		if _, err := keep.Cut(q.ctx, "runs", "parent_run_id", `parent_run_id IN (SELECT id FROM runs WHERE flow_group_id = $1)`, g.ID); err != nil {
+			return err
+		}
+		if _, err := keep.Delete(q.ctx, "runs", `flow_group_id = $1`, g.ID); err != nil {
+			return err
+		}
+		if _, err := keep.Delete(q.ctx, "flow_groups", `id = $1`, g.ID); err != nil {
+			return err
+		}
+		return keep.Close(q.ctx)
 	})
 	if live {
 		q.refuse(http.StatusConflict, "The flow group is queued or running: delete it once it has finished")
