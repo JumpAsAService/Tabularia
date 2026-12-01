@@ -4037,10 +4037,10 @@ export default {
   "kafkaConn": {
     "serversLabel": "Servidores de arranque",
     "securityLabel": "Cómo se llega a los brokers",
-    "security_tls": "TLS",
+    "security_tls": "TLS, sin autenticación",
     "security_sasl_tls": "TLS con SASL (usuario y contraseña)",
     "security_sasl_plaintext": "SASL sin TLS",
-    "security_plaintext": "Sin cifrar (sin TLS, sin autenticación)",
+    "security_plaintext": "Sin cifrar: sin TLS, sin autenticación",
     "mechanismLabel": "Mecanismo SASL",
     "verifyLabel": "Verificar el certificado de los brokers",
     "verifyOffWarning": "Sin verificación, cualquiera entre Tabularia y los brokers puede hacerse pasar por ellos y leer lo que leen los consumers. Solo para un clúster de pruebas.",

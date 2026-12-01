@@ -21,7 +21,7 @@ topics listed and a sample of a topic read.
 | Field | Meaning |
 |---|---|
 | Bootstrap servers | One or more `host:port`, separated by commas (`broker-1.example.com:9092,broker-2.example.com:9092`), at most 20. The other brokers of the cluster are learnt from them. |
-| How the brokers are reached | **TLS** (the default), **TLS with SASL**, **SASL without TLS**, **Plain**. As the cluster's administrators set up the listener you use. |
+| How the brokers are reached | **TLS, without authentication** (the default), **TLS with SASL**, **SASL without TLS**, **Plain: no TLS, no authentication**. As the cluster's administrators set up the listener you use. |
 | SASL mechanism | PLAIN, SCRAM-SHA-256 or SCRAM-SHA-512, with SASL. |
 | Username, Password | SASL's, with SASL. The password is encrypted and never shown again; editing, an empty field keeps the stored one. |
 | Verify the brokers' certificate | On by default, with TLS. Off only for a test cluster: the audit log marks the connection. |
