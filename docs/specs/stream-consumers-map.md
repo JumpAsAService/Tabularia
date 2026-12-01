@@ -135,6 +135,10 @@ message that does not fit them does not change the datasource.
 | `stream-rejects` | A message that cannot be read, or does not fit the columns: kept aside with its reason, without stopping the consumer | `stream-service` |
 | `stream-deploy` | The chart, Docker Compose, the configuration reference, the measures for Monitoring, the guide | all |
 
+Built so far (2026-12-01): `stream-part-append`; `stream-consumers` pieces 1 and 2; `stream-service`
+piece 1; `stream-connection` (the owner chose, the same day, that the gateway itself tries a Kafka
+connection, with the pods' library: `stream-connection.md`).
+
 Build order: `stream-part-append` → `stream-connection` → `stream-service` → `stream-consumers`
 → `stream-compaction` → `stream-avro` → `stream-rejects` → `stream-deploy`.
 
