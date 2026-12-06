@@ -3267,10 +3267,16 @@ function describeOutput(n: Node): OutputSummary {
   let error: string | null = null
   if (!d.name?.trim()) error = t('flowEditor.enterDatasourceName')
   else if (d.projectId == null) error = t('flowEditor.chooseFolder')
+  else if (d.publishMode === 'delete_insert' && !(d.publishKeys ?? []).length) error = t('nodePanel.keysNeeded')
+  let pubMode = ''
+  if (d.publishMode === 'append' || d.publishMode === 'delete_insert') {
+    pubMode = d.publishMode === 'append' ? t('flowEditor.destPubAppend') : t('flowEditor.destPubDeleteInsert', { keys: (d.publishKeys ?? []).join(', ') })
+    if (d.publishCompact) pubMode += ` · ${t('flowEditor.destPubCompact')}`
+  }
   return {
     id: n.id,
     label: t('flowEditor.datasourceLabel', { name: d.name?.trim() || '…' }),
-    detail: proj ? t('flowEditor.folderDetail', { name: proj.name }) : '',
+    detail: [proj ? t('flowEditor.folderDetail', { name: proj.name }) : '', pubMode].filter(Boolean).join(' · '),
     error,
   }
 }
@@ -3545,7 +3551,10 @@ async function executeOutputRuns() {
           name: d.name.trim(),
           project_id: d.projectId,
           description: d.description ?? '',
-          overwrite: !!d.overwrite,
+          overwrite: !!d.overwrite || (!!d.publishMode && d.publishMode !== 'replace'),
+          mode: d.publishMode ?? 'replace',
+          keys: d.publishMode === 'delete_insert' ? (d.publishKeys ?? []) : [],
+          compact: d.publishMode && d.publishMode !== 'replace' ? !!d.publishCompact : false,
           sort_keys: d.sortKeys ?? [],
         }
         // the S3 copy IN ADDITION to the datasource, as a scheduled run sends it

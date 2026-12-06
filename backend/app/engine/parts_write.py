@@ -548,6 +548,32 @@ def _rewritten_key(manifest_key: str, i: int) -> str:
 @parts.said_when_a_part_is_gone
 def delete_insert(storage, bucket: str, key: str, rows_path: str, manifest_key: str, keys,
                   cursor_column: str | None = None) -> dict[str, Any]:
+    return _delete_insert(storage, bucket, key, rows_path, manifest_key, keys, cursor_column, upload_rows=True)
+
+
+@parts.said_when_a_part_is_gone
+def delete_insert_part(storage, bucket: str, key: str, part_key: str, manifest_key: str, keys) -> dict[str, Any]:
+    """`delete_insert`'s twin for new rows ALREADY IN THE STORAGE at `bucket/part_key`, the part
+    of `manifest_key` (a flow's output, written there by the run: docs/specs/delete-insert.md,
+    `flow-output-modes`). The part is downloaded to be read, and is not uploaded again."""
+    if part_key != part_key_of(manifest_key):
+        raise ValueError(f"not the part of {manifest_key}: {part_key}")
+    folder = tempfile.mkdtemp(prefix="delete-insert-rows-")
+    try:
+        local = os.path.join(folder, "rows.parquet")
+        try:
+            storage.download_file(bucket, part_key, local)
+        except Exception as e:  # noqa: BLE001 — told apart just below
+            if parts.not_found(e):
+                raise AppendError(f"The rows to add ({part_key}) are not in the storage: nothing was added.") from e
+            raise
+        return _delete_insert(storage, bucket, key, local, manifest_key, keys, None, upload_rows=False)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def _delete_insert(storage, bucket: str, key: str, rows_path: str, manifest_key: str, keys,
+                   cursor_column: str | None, upload_rows: bool) -> dict[str, Any]:
     """The rows of the Parquet file at `rows_path` put into the datasource at `bucket/key` by
     delete and insert on `keys`: every row held whose key is among the new rows' keys leaves the
     datasource, then the new rows are added as one more part. A NULL in a key matches a NULL;
@@ -640,7 +666,8 @@ def delete_insert(storage, bucket: str, key: str, rows_path: str, manifest_key: 
         storage.create_bucket(bucket)
         for path, rewritten_key in rewritten:
             storage.upload_file(path, bucket, rewritten_key)
-        storage.upload_file(rows_path, bucket, part_key)
+        if upload_rows:
+            storage.upload_file(rows_path, bucket, part_key)
         manifest = parts.write(storage, bucket, manifest_key, kept, new, cursor)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
@@ -660,7 +687,49 @@ def delete_insert(storage, bucket: str, key: str, rows_path: str, manifest_key: 
         "parts": len(kept),
         "cursor": cursor,
         "dropped": dropped,
+        # what this call uploaded, for whoever must take it back when the version is not taken
+        "written": [k for _, k in rewritten] + [part_key, manifest_key],
     }
+
+
+# ── a flow's output published into its datasource ─────────────────────────────────────────
+PUBLISH_MODES = ("append", "delete_insert")
+
+
+def publish_part(storage, bucket: str, key: str, part_key: str, manifest_key: str, mode: str, keys=(),
+                 compact_to: str | None = None, sort_keys=()) -> dict[str, Any]:
+    """A flow's output, written by its run at `bucket/part_key` (the part of `manifest_key`),
+    put into the datasource at `bucket/key` by `mode`: `append` (one more part) or
+    `delete_insert` on `keys` (docs/specs/delete-insert.md, `flow-output-modes`). With
+    `compact_to` the new version is then compacted into that one file, sorted by `sort_keys`.
+
+    An output of no rows changes nothing (`appended` is False and the key is `key`). The answer:
+    `mode`, `appended`, `base_key` (the version the rows went into: the gateway moves the
+    datasource only if it still points there), the `key` the datasource is at now, its `rows`,
+    `columns` and `parts`, the `rows_added` (and with delete_insert `rows_deleted` and
+    `duplicate_keys`), `compacted`, and `dropped`: every object nobody needs once the datasource
+    points at `key`, the new list itself when it was compacted."""
+    if mode not in PUBLISH_MODES:
+        raise ValueError(f"not a way of publishing into parts: {mode}")
+    meta, _, _ = _footer(storage, bucket, part_key)
+    said: dict[str, Any] = {"mode": mode, "base_key": key, "compacted": False}
+    if not meta.num_rows:
+        return {**said, "appended": False, "key": key, "rows_added": 0, "dropped": []}
+    if mode == "append":
+        result = append_part(storage, bucket, key, part_key, manifest_key)
+    else:
+        result = delete_insert_part(storage, bucket, key, part_key, manifest_key, keys)
+    said.update({member: result[member] for member in ("appended", "key", "rows", "rows_added", "columns", "parts", "dropped")
+                 if member in result})
+    for member in ("rows_deleted", "parts_rewritten", "duplicate_keys"):
+        if member in result:
+            said[member] = result[member]
+    if compact_to:
+        compacted = compact(storage, bucket, result["key"], compact_to, sort_keys)
+        said.update({"key": compacted["key"], "rows": compacted["rows"], "columns": compacted["columns"], "parts": 1,
+                     "compacted": True})
+        said["dropped"] = list(dict.fromkeys([*said["dropped"], *compacted["dropped"]]))
+    return said
 
 
 # ── compact ───────────────────────────────────────────────────────────────────────────────

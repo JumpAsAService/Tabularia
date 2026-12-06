@@ -363,9 +363,17 @@ def transform_data_task(
     email: dict[str, Any] | None = None,
     engine: str | None = None,
     contract: dict[str, Any] | None = None,
+    publish_parts: dict[str, Any] | None = None,
 ) -> dict:
     """
     Runs a transformation flow (a whole run) on a parquet of the storage.
+
+    `publish_parts` (`{key, manifest_key, mode, keys, compact_to, sort_keys}`): the Output
+    publishes into its datasource by `append` or `delete_insert` (docs/specs/delete-insert.md):
+    `output_key` is then the new part, and the datasource at `key` gets the new version at
+    `manifest_key` (compacted into `compact_to` when it is set). The contract, when there is
+    one, is judged on the new version before any compaction. A worker that does not know the
+    argument refuses the task: it must never publish the output whole in its place.
 
     `contract`: the data contract of the datasource the output will be published to.
     It is evaluated on the parquet just written and the report comes back with the
@@ -409,10 +417,39 @@ def transform_data_task(
         "processed_at": time.time(),
     }
 
+    if publish_parts:
+        from app.engine import parts_write
+
+        spec = publish_parts
+        compact_to = spec.get("compact_to") or None
+        published = parts_write.publish_part(
+            get_storage_service(), bucket, spec.get("key") or "", output_key, spec["manifest_key"], spec["mode"],
+            keys=spec.get("keys") or [], sort_keys=spec.get("sort_keys") or [],
+            # the contract judges the version before it is compacted: a refused one is not compacted
+            compact_to=None if contract else compact_to,
+        )
+        out["publish"] = published
+        # the run's notes say what the publish did, as a refresh's do (the gateway's notesOf)
+        out["mode"] = spec["mode"]
+        out["rows_written"] = published.get("rows_added", 0)
+        for member in ("parts", "rows_deleted", "duplicate_keys"):
+            if member in published:
+                out[member] = published[member]
+
     if contract:
         from app.contracts.service import check_before_publish
 
-        out["contract"] = check_before_publish(bucket, output_key, contract)
+        judged = out["publish"]["key"] if publish_parts and out["publish"].get("appended") else output_key
+        out["contract"] = check_before_publish(bucket, judged, contract)
+        if publish_parts and out["contract"]["outcome"] != "failed" and compact_to and out["publish"].get("appended"):
+            from app.engine import parts_write
+
+            compacted = parts_write.compact(get_storage_service(), bucket, out["publish"]["key"], compact_to,
+                                            publish_parts.get("sort_keys") or [])
+            out["publish"].update({"key": compacted["key"], "rows": compacted["rows"], "columns": compacted["columns"],
+                                   "parts": 1, "compacted": True,
+                                   "dropped": list(dict.fromkeys([*out["publish"]["dropped"], *compacted["dropped"]]))})
+            out["parts"] = 1
         if out["contract"]["outcome"] == "failed":
             # A blocking rule is violated: the gateway will not publish this data.
             # Nothing that follows may take it out — the S3 copy and the email would

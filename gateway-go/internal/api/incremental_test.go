@@ -541,3 +541,105 @@ func TestADeleteAndInsertDropsTheListBeforeAndThePartsItWroteAgain(t *testing.T)
 		t.Errorf("the notes: %v", notes)
 	}
 }
+
+// ── an Output that publishes into its datasource's parts (`flow-output-modes`) ──────────────
+
+// flowPublish is a flow's run that published by mode into the flow datasource at key: the
+// datasource, and the run as its close reads it.
+func (w *compactionWorld) flowPublish(key, mode string) (int64, *runRow) {
+	w.t.Helper()
+	ds := w.one(`INSERT INTO datasources (name, description, project_id, owner_id, bucket, key, rows, columns, sort_keys,
+		column_descriptions, kind, created_at, updated_at, refreshed_at) VALUES ('fp out', '', $1, $2, 'data-prep', $3, 12,
+		'[{"name": "id", "dtype": "Int64"}]', '["id"]', '{}', 'flow', now(), now(), now()) RETURNING id`, w.folder, w.user, key)
+	manifest := runlaunch.ManifestKey(ds)
+	id := w.one(`INSERT INTO runs (kind, task_id, status, launched_by, trigger_type, input_key, output_bucket, output_key,
+		publish_name, publish_project_id, publish_description, publish_overwrite, publish_sort_keys, started_at, publish_mode,
+		publish_keys) VALUES ('flow', 'task-fp', 'SUCCESS', $1, 'manual', 'in.parquet', 'data-prep', $2, 'fp out', $3, '', true,
+		'["id"]', now(), $4, '["id"]') RETURNING id`, w.user, manifest, w.folder, mode)
+	run, err := scanRunTx(w.ctx, w.tx, id)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return ds, run
+}
+
+func publishedResult(run *runRow, base string, appended bool, more ...pyjson.KV) pyjson.Object {
+	pub := pyjson.Object{{Key: "mode", Value: "delete_insert"}, {Key: "appended", Value: appended}, {Key: "base_key", Value: base},
+		{Key: "compacted", Value: false}}
+	if appended {
+		pub = append(pub, pyjson.KV{Key: "key", Value: run.OutputKey}, pyjson.KV{Key: "rows", Value: int64(20)},
+			pyjson.KV{Key: "columns", Value: []any{pyjson.Object{{Key: "name", Value: "id"}, {Key: "dtype", Value: "Int64"}}}},
+			pyjson.KV{Key: "dropped", Value: []any{base}})
+	} else {
+		pub = append(pub, pyjson.KV{Key: "key", Value: base}, pyjson.KV{Key: "dropped", Value: []any{}})
+	}
+	for _, kv := range more {
+		pub = pub.Set(kv.Key, kv.Value)
+	}
+	return pyjson.Object{{Key: "status", Value: "success"}, {Key: "rows_written", Value: int64(3)}, {Key: "publish", Value: pub}}
+}
+
+func TestAnOutputIntoPartsMovesItsDatasourceOntoTheNewVersionAndDropsWhatItNoLongerNeeds(t *testing.T) {
+	w := newCompactionWorld(t)
+	ds, run := w.flowPublish(inManifest, "delete_insert")
+	if err := w.q.publishDatasource(w.tx, run, publishedResult(run, inManifest, true)); err != nil {
+		t.Fatal(err)
+	}
+	if now := w.now(ds); now.key != run.OutputKey || now.rows != 20 || now.snapshotRun == nil || *now.snapshotRun != run.ID {
+		t.Errorf("the datasource: %+v", now)
+	}
+	if queued := w.deletions(); len(queued) != 1 || queued[inManifest] {
+		t.Errorf("queued for deletion (key → with its parts): %v", queued)
+	}
+}
+
+func TestAnOutputIntoPartsCompactedPointsAtItsFileAndDropsTheNewListToo(t *testing.T) {
+	w := newCompactionWorld(t)
+	ds, run := w.flowPublish(inManifest, "append")
+	file := "datasets/7/20261206T030000Z-0000000f.parquet"
+	part := runlaunch.PartKeyOf(run.OutputKey)
+	result := publishedResult(run, inManifest, true, pyjson.KV{Key: "key", Value: file}, pyjson.KV{Key: "compacted", Value: true},
+		pyjson.KV{Key: "dropped", Value: []any{inManifest, run.OutputKey, part}})
+	if err := w.q.publishDatasource(w.tx, run, result); err != nil {
+		t.Fatal(err)
+	}
+	if now := w.now(ds); now.key != file {
+		t.Errorf("the datasource points at %s", now.key)
+	}
+	if queued := w.deletions(); len(queued) != 3 || !(queued[inManifest] == false && queued[run.OutputKey] == false) {
+		t.Errorf("queued for deletion: %v", queued)
+	}
+}
+
+func TestAnOutputIntoPartsWhoseDatasourceMovedFailsAndDropsWhatItWrote(t *testing.T) {
+	w := newCompactionWorld(t)
+	ds, run := w.flowPublish(inManifest, "delete_insert")
+	if err := w.q.publishDatasource(w.tx, run, publishedResult(run, inOne, true)); err != nil { // read another version
+		t.Fatal(err)
+	}
+	if now := w.now(ds); now.key != inManifest {
+		t.Errorf("the datasource moved to %s", now.key)
+	}
+	after, err := scanRunTx(w.ctx, w.tx, run.ID)
+	if err != nil || after.Status != "FAILURE" || after.Error == nil || *after.Error != publishOvertaken {
+		t.Errorf("the run: %+v (%v)", after, err)
+	}
+	queued := w.deletions()
+	if _, list := queued[run.OutputKey]; !list || len(queued) != 2 {
+		t.Errorf("queued for deletion: %v", queued)
+	}
+}
+
+func TestAnOutputIntoPartsOfNoRowsKeepsTheVersionAndDropsItsPart(t *testing.T) {
+	w := newCompactionWorld(t)
+	ds, run := w.flowPublish(inManifest, "append")
+	if err := w.q.publishDatasource(w.tx, run, publishedResult(run, inManifest, false)); err != nil {
+		t.Fatal(err)
+	}
+	if now := w.now(ds); now.key != inManifest || now.snapshotRun == nil || *now.snapshotRun != run.ID {
+		t.Errorf("the datasource: %+v", now)
+	}
+	if _, part := w.deletions()[runlaunch.PartKeyOf(run.OutputKey)]; !part {
+		t.Errorf("the run's part is not queued: %v", w.deletions())
+	}
+}

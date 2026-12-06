@@ -39,6 +39,19 @@ class TransformDataRequest(BaseModel):
     # the data contract of the datasource the output will be published to: evaluated on
     # the parquet just written, the report comes back with the task's result
     contract: Optional[dict[str, Any]] = Field(default=None, description="The data contract to evaluate on the output")
+    # the Output publishes into its datasource by append or delete_insert: `output_key` is the
+    # new part of `manifest_key` (docs/specs/delete-insert.md)
+    publish_parts: Optional["PublishParts"] = Field(default=None, description="Publishing into the datasource's parts")
+
+
+class PublishParts(BaseModel):
+    """How a flow's output goes into its datasource when it is not written whole."""
+    key: str = ""  # the version the datasource points at ("" = none yet)
+    manifest_key: str
+    mode: Literal["append", "delete_insert"]
+    keys: list[str] = Field(default_factory=list, max_length=20)
+    compact_to: str = ""  # set = compacted after the run into this one file
+    sort_keys: list[str] = Field(default_factory=list)
 
 
 class TaskResponse(BaseModel):
@@ -188,3 +201,6 @@ class CacheStatusRequest(BaseModel):
     """The nodes whose result the editor asks about, for its engine."""
     engine: Optional[str] = None
     chains: list[CacheChain] = Field(default_factory=list, max_length=2000)
+
+
+TransformDataRequest.model_rebuild()

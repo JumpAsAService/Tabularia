@@ -138,6 +138,16 @@ function toggleKey(name: string) {
   else cur.push(name)
   emit('update', { keys: cur })
 }
+// Same, for an Output that publishes a datasource (`publishKeys`).
+function togglePublishKey(name: string) {
+  const cur: string[] = [...(props.node?.data?.publishKeys ?? [])]
+  const i = cur.indexOf(name)
+  if (i >= 0) cur.splice(i, 1)
+  else cur.push(name)
+  emit('update', { publishKeys: cur })
+}
+// Append and delete-and-insert always write into the same datasource: Overwrite is locked on.
+const publishLocked = computed(() => ['append', 'delete_insert'].includes(props.node?.data?.publishMode))
 function keyUnfit(dtype: string): boolean {
   return /float|double|real|list|array|struct|map|\[\]/i.test(dtype ?? '')
 }
@@ -407,16 +417,54 @@ function pickDatasource(id: number | null) {
           :placeholder="$t('nodePanel.descriptionPlaceholder')"
           @input="emit('update', { description: ($event.target as HTMLInputElement).value })"
         />
+        <label>{{ $t('nodePanel.writeModeLabel') }}
+          <HelpMark path="capabilities/write-modes" :label="$t('nodePanel.writeModeHelpLabel')">{{ $t('nodePanel.pubWriteModeHelp') }}</HelpMark>
+        </label>
+        <Select
+          :model-value="node.data.publishMode ?? 'replace'"
+          :options="[
+            { value: 'replace', label: $t('nodePanel.pubModeReplace') },
+            { value: 'append', label: $t('nodePanel.pubModeAppend') },
+            { value: 'delete_insert', label: $t('nodePanel.pubModeDeleteInsert') },
+          ]"
+          @update:model-value="(v: any) => emit('update', { publishMode: v, ...(v !== 'replace' ? { overwrite: true } : {}) })"
+        />
+        <template v-if="node.data.publishMode === 'delete_insert'">
+          <label>{{ $t('nodePanel.keysLabel') }} <span class="muted">{{ $t('nodePanel.keysHint') }}</span></label>
+          <div v-if="inputColumns.length" class="partchecks">
+            <label v-for="c in inputColumns" :key="c.name" class="chk" :title="keyUnfit(c.dtype) ? $t('nodePanel.keyUnfit') : undefined">
+              <input
+                type="checkbox"
+                :checked="(node.data.publishKeys ?? []).includes(c.name)"
+                :disabled="keyUnfit(c.dtype)"
+                @change="togglePublishKey(c.name)"
+              />
+              {{ c.name }}
+            </label>
+          </div>
+          <p v-else class="muted outhint">{{ $t('nodePanel.sortKeysNoColumns') }}</p>
+          <p v-if="!(node.data.publishKeys ?? []).length" class="muted warn outhint">{{ $t('nodePanel.keysNeeded') }}</p>
+        </template>
+        <label v-if="node.data.publishMode === 'append' || node.data.publishMode === 'delete_insert'" class="chk">
+          <input
+            type="checkbox"
+            :checked="node.data.publishCompact ?? false"
+            @change="emit('update', { publishCompact: ($event.target as HTMLInputElement).checked })"
+          />
+          {{ $t('nodePanel.pubCompactLabel') }}
+          <HelpMark path="capabilities/write-modes" :label="$t('nodePanel.writeModeHelpLabel')">{{ $t('nodePanel.pubCompactHelp') }}</HelpMark>
+        </label>
         <label class="chk ovw">
           <input
             type="checkbox" role="switch"
-            :checked="node.data.overwrite ?? false"
+            :checked="publishLocked ? true : (node.data.overwrite ?? false)"
+            :disabled="publishLocked"
             @change="emit('update', { overwrite: ($event.target as HTMLInputElement).checked })"
           />
           {{ $t('nodePanel.overwriteIfExists') }}
         </label>
         <p class="muted outhint">
-          {{ $t('nodePanel.overwriteHint') }}
+          {{ publishLocked ? $t('nodePanel.pubOverwriteLocked') : $t('nodePanel.overwriteHint') }}
         </p>
 
         <label>{{ $t('nodePanel.sortKeysLabel') }} <span class="muted">{{ $t('nodePanel.sortKeysHint') }}</span></label>

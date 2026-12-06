@@ -212,22 +212,31 @@ one file, the columns refused, the ceiling, types kept (timestamp ms, decimal), 
   (`docs/capabilities/write-modes.md`, new: the three modes for a table, a datasource published
   by a flow and a datasource read from a database, the key, NULLs, repeated keys, «compact after
   the run», and what a sync is for).
-- **Launch**: the frontend and `flowresolver.go` carry `mode`, `keys` and `compact` in `publish`;
-  `flowrun.go` saves them in `runs.publish_mode` / `publish_keys` / `publish_compact`. When the
-  datasource exists, is the flow's own and the mode is not `replace`, the run's output key is a
-  run file (`out/<uuid>.parquet`) and the run's manifest key is reserved as for an append; the
-  sort operation for the sort keys is not added (the parts are sorted by the compaction).
-- **Engine**: after the flow's output is written, `transform_data_task` adds it to the
-  datasource's current key with `parts_write.append` or `parts_write.delete_insert` (a new task
-  argument `publish_parts = {bucket, key, manifest_key, mode, keys, compact}`, which a worker of
-  the previous version refuses). With `compact`, the same task then compacts the new version
-  (`parts_write.compact`, sorted by the datasource's sort keys) into one file, and the run's
-  result carries both the manifest and the file: the gateway swaps to the file.
-- **Close** (`publishDatasource`): in `append` and `delete_insert` the swap is done only if the
-  datasource still points at the key the run read (as `finalizeAppend`); otherwise the run fails
-  with «The datasource changed while this run was writing into it». It uses the same lock
-  (`LiveWriter`) as the refreshes and compactions of that datasource: a run that finds one
-  running fails with a sentence, it does not wait.
+- **Launch** (as built): the frontend and `flowresolver.go` carry `mode`, `keys` and `compact` in
+  `publish`; `flowrun.go` saves them in `runs.publish_mode` / `publish_keys` / `publish_compact`.
+  When the datasource exists, is the flow's own, is in the engine's bucket and the mode is not
+  `replace`, the run is a new list of parts: `runs.output_key` is `runlaunch.ManifestKey(ds)`,
+  and the task writes the flow's output at that list's part (`PartKeyOf`), so a run that does
+  not stand is cleaned up as a refresh by append is (`dropRunOutput`: the list and its part).
+  The sort operation for the sort keys is not added (the parts are sorted by the compaction). A
+  refresh or a compaction of that datasource running at launch refuses the run (409, with a
+  sentence: run the flow again when it is done).
+- **Engine** (as built): `transform_data_task(publish_parts = {key, manifest_key, mode, keys,
+  compact_to, sort_keys})`, a keyword an older worker refuses. After the flow's output is
+  written, `parts_write.publish_part` adds it to the datasource's current key: `append_part`
+  for `append`, `delete_insert_part` (the new rows read where the run wrote them, not uploaded
+  again) for `delete_insert`. An output of no rows changes nothing. With a contract, the new
+  version is judged first; with `compact_to` (the datasource's next snapshot key) and a version
+  the contract does not refuse, it is then compacted into that file. The result carries
+  `publish = {mode, appended, base_key, key, rows, columns, parts, rows_added, rows_deleted,
+  duplicate_keys, compacted, dropped}`, and the top-level `mode`, `parts`, `rows_deleted`,
+  `duplicate_keys` the run's notes are made of, as a refresh's.
+- **Close** (`publishDatasource` → `publishIntoParts`): the swap is done only if the datasource
+  still points at the key the run read (`base_key`, as `finalizeAppend`); otherwise the run fails
+  with «The datasource changed while this run was writing into it: nothing was published» and
+  what it wrote is dropped (its list, its part, its compacted file). Every key of `dropped` is
+  queued for deletion, one object each. Known: a delete and insert whose version the contract
+  refuses leaves the parts it wrote again (`rewritten-…`) behind; they are never listed.
 - **The first run** (no datasource yet) publishes as today: one file.
 - **Back to replace**: the next run rewrites the datasource as one file and drops the parts
   (`dropVersion`, built).

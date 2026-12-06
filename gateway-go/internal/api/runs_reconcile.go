@@ -485,9 +485,9 @@ func (q *request) reconcile(run *runRow, progress progressOf) (*runRow, error) {
 					fmt.Sprintf("compaction %d did not succeed", after.ID)); err != nil {
 					return err
 				}
-			} else if after.Kind == "ingest" && runlaunch.InParts(after.OutputKey) {
-				// a refresh by append that failed, was stopped or timed out: it may have
-				// uploaded its part, and its list too
+			} else if (after.Kind == "ingest" || (after.Kind == "flow" && newStatus != "SUCCESS")) && runlaunch.InParts(after.OutputKey) {
+				// a refresh by append, or a flow publishing into parts, that failed, was stopped
+				// or timed out: it may have uploaded its part, and its list too
 				if err := q.dropRunOutput(tx, after, fmt.Sprintf("refresh %d did not succeed", after.ID)); err != nil {
 					return err
 				}
@@ -811,6 +811,9 @@ func (q *request) publishDatasource(tx pgx.Tx, run *runRow, result pyjson.Object
 		}
 		return &x, err
 	}
+	if published, ok := result.Value("publish").(pyjson.Object); ok && runlaunch.InParts(run.OutputKey) {
+		return q.publishIntoParts(tx, run, published, find)
+	}
 	if run.PublishOverwrite {
 		existing, err := find(*run.PublishName)
 		if err != nil {
@@ -871,6 +874,75 @@ func (q *request) publishDatasource(tx pgx.Tx, run *runRow, result pyjson.Object
 	}
 	q.d.Log.Error("run: datasource not published (repeated conflicts or project deleted)", "run", run.ID)
 	return q.dropRunOutput(tx, run, fmt.Sprintf("publishing of run %d failed", run.ID))
+}
+
+// publishOvertaken is what a flow's Output by append or delete and insert says when its
+// datasource moved while the run wrote into it.
+const publishOvertaken = "The datasource changed while this run was writing into it: nothing was published. Run the flow again."
+
+// publishIntoParts is the close of an Output that appended or deleted and inserted into its
+// datasource (docs/specs/delete-insert.md, `flow-output-modes`): the datasource moves onto the
+// version the run wrote only if it still points at the one the run read (base_key); otherwise
+// the run fails and what it wrote is dropped. An output of no rows changes nothing.
+func (q *request) publishIntoParts(tx pgx.Tx, run *runRow, published pyjson.Object, find func(string) (*dsSnapshot, error)) error {
+	undone := func(reason string) error {
+		if err := q.dropRunOutput(tx, run, reason); err != nil {
+			return err
+		}
+		// a version compacted into its file names that file, which nothing will point at
+		if key, _ := published.Value("key").(string); published.Value("compacted") == true && key != "" {
+			if err := q.dropObject(tx, run.OutputBucket, key, reason); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(q.ctx, `UPDATE runs SET status = 'FAILURE', notes = NULL, error = $2 WHERE id = $1`, run.ID, publishOvertaken)
+		return err
+	}
+	existing, err := find(*run.PublishName)
+	if err != nil {
+		return err
+	}
+	base, _ := published.Value("base_key").(string)
+	if existing == nil || existing.Kind != "flow" || existing.Key != base || existing.Bucket != run.OutputBucket {
+		return undone(fmt.Sprintf("publish %d: its datasource moved while it ran", run.ID))
+	}
+	owner := existing.OwnerID
+	if owner == nil || *owner == 0 {
+		owner = run.LaunchedBy
+	}
+	if _, err := tx.Exec(q.ctx, `UPDATE runs SET datasource_id = $2 WHERE id = $1`, run.ID, existing.ID); err != nil {
+		return err
+	}
+	if published.Value("appended") != true {
+		// no rows: the datasource keeps its version; the run's part (never listed) goes
+		if _, err := tx.Exec(q.ctx, `UPDATE datasources SET sort_keys = $2, description = $3, flow_id = $4, owner_id = $5,
+			snapshot_run_id = $6 WHERE id = $1`, existing.ID, run.PublishSortKeys, run.PublishDescription, run.FlowID, owner, run.ID); err != nil {
+			return err
+		}
+		return q.dropRunOutput(tx, run, fmt.Sprintf("publish %d added no rows", run.ID))
+	}
+	key, _ := published.Value("key").(string)
+	rows, err := intColumn(published.Value("rows"))
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(q.ctx, `UPDATE datasources SET key = $2, rows = $3, columns = $4, sort_keys = $5, description = $6,
+		flow_id = $7, owner_id = $8, snapshot_run_id = $9 WHERE id = $1`, existing.ID, key, rows,
+		pyDumps(pyjson.Or(published.Value("columns"), []any{})), run.PublishSortKeys, run.PublishDescription, run.FlowID, owner,
+		run.ID); err != nil {
+		return err
+	}
+	// what nobody needs now: the list before, the parts written again or emptied, and, when the
+	// version was compacted, the new list and its parts too
+	dropped, _ := published.Value("dropped").([]any)
+	for _, k := range dropped {
+		if k, _ := k.(string); k != "" && k != key {
+			if err := q.dropObject(tx, run.OutputBucket, k, fmt.Sprintf("datasource %d: replaced by publish %d", existing.ID, run.ID)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // runEvent is webhooks.run_event.

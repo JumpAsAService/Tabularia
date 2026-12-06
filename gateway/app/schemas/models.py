@@ -583,6 +583,13 @@ class PublishSpec(BaseModel):
     # columns for the ORDER BY: the result is sorted before being written (a sorted
     # parquet → pruning downstream) and the keys stay on the datasource
     sort_keys: list[str] = Field(default_factory=list)
+    # how the output goes into the datasource (docs/specs/delete-insert.md): `replace` writes it
+    # whole (as before); `append` adds it as one more part; `delete_insert` first takes out the
+    # rows whose key (`keys`) is among the output's. Both of these imply `overwrite`. `compact`
+    # writes the new version into one file after the run.
+    mode: Literal["replace", "append", "delete_insert"] = "replace"
+    keys: list[str] = Field(default_factory=list, max_length=20)
+    compact: bool = False
 
 
 class RunDestinationSpec(BaseModel):

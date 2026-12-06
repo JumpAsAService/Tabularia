@@ -649,6 +649,9 @@ var PublishSpec = pyd.NewModel("PublishSpec",
 	pyd.F("description", pyd.Str()).Default(""),
 	pyd.F("overwrite", pyd.Bool()).Default(false),
 	pyd.F("sort_keys", pyd.List(pyd.Str())).DefaultJSON("[]"),
+	pyd.F("mode", pyd.Literal("replace", "append", "delete_insert")).Default("replace"),
+	pyd.F("keys", pyd.List(pyd.Str()).MaxLen(20)).DefaultJSON("[]"),
+	pyd.F("compact", pyd.Bool()).Default(false),
 )
 
 // PushmailAttachmentCell is app.schemas.models.PushmailAttachmentCell.

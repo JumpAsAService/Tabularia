@@ -263,16 +263,29 @@ func LaunchFlowRun(ctx context.Context, env FlowEnv, user *auth.User, f *Flow, b
 		publish = nil
 	}
 	publishKeys := []string{}
+	// how the output goes into its datasource: replace (whole, as always), append or
+	// delete_insert on matchKeys (docs/specs/delete-insert.md); the last two imply overwrite
+	publishMode, matchKeys, publishCompact := "replace", []string{}, false
 	if publish != nil {
 		for _, k := range strList(get(publish, "sort_keys")) {
 			if pystr.Strip(k) != "" {
 				publishKeys = append(publishKeys, pystr.Strip(k))
 			}
 		}
-	}
-	if len(publishKeys) > 0 {
-		operations = append(append([]any{}, operations...), pyjson.Object{{Key: "type", Value: "sort"},
-			{Key: "params", Value: pyjson.Object{{Key: "by", Value: anyList(publishKeys)}, {Key: "ignore_missing", Value: true}}}})
+		if m := str(publish, "mode"); m == "append" || m == "delete_insert" {
+			publishMode = m
+		}
+		if publishMode == "delete_insert" {
+			for _, k := range strList(get(publish, "keys")) {
+				if k = pystr.Strip(k); k != "" && !slices.Contains(matchKeys, k) {
+					matchKeys = append(matchKeys, k)
+				}
+			}
+			if len(matchKeys) == 0 {
+				return 0, unprocessable("«Delete and insert» needs the key's columns: choose them in the Output node"), nil
+			}
+		}
+		publishCompact = publishMode != "replace" && get(publish, "compact") == true
 	}
 
 	var publishTarget *int64
@@ -303,7 +316,7 @@ func LaunchFlowRun(ctx context.Context, env FlowEnv, user *auth.User, f *Flow, b
 			Scan(&existing, &kind)
 		switch {
 		case err == nil:
-			if get(publish, "overwrite") != true {
+			if get(publish, "overwrite") != true && publishMode == "replace" {
 				return 0, &auth.Refusal{Status: http.StatusConflict,
 					Detail: fmt.Sprintf("There is already a datasource '%s' in this folder", str(publish, "name"))}, nil
 			}
@@ -315,6 +328,43 @@ func LaunchFlowRun(ctx context.Context, env FlowEnv, user *auth.User, f *Flow, b
 		case !errors.Is(err, pgx.ErrNoRows):
 			return 0, nil, err
 		}
+	}
+
+	// an Output that appends or deletes and inserts writes into the datasource it published
+	// before: the output becomes the new part of a new list, and the datasource moves onto it at
+	// the close only if it still points at the version read here. The first run (no datasource
+	// yet), and a datasource kept in another bucket, publish whole as always.
+	var publishParts pyjson.Object
+	var manifest string
+	if publishTarget != nil && publishMode != "replace" {
+		var dsBucket, dsKey string
+		if err := env.DB.QueryRow(ctx, `SELECT bucket, key FROM datasources WHERE id = $1`, *publishTarget).Scan(&dsBucket, &dsKey); err != nil {
+			return 0, nil, err
+		}
+		if dsBucket == bucket && dsKey != "" {
+			if live, kind, err := LiveWriter(ctx, env.DB, *publishTarget); err != nil {
+				return 0, nil, err
+			} else if live != 0 {
+				doing := map[string]string{"compact": "compacted"}[kind]
+				if doing == "" {
+					doing = "refreshed"
+				}
+				return 0, &auth.Refusal{Status: http.StatusConflict, Detail: fmt.Sprintf("The datasource '%s' is being %s (run %d): "+
+					"run the flow again when it is done", str(publish, "name"), doing, live)}, nil
+			}
+			manifest = ManifestKey(*publishTarget)
+			publishParts = pyjson.Object{{Key: "key", Value: dsKey}, {Key: "manifest_key", Value: manifest},
+				{Key: "mode", Value: publishMode}, {Key: "keys", Value: anyList(matchKeys)}, {Key: "compact_to", Value: ""},
+				{Key: "sort_keys", Value: anyList(publishKeys)}}
+			if publishCompact {
+				publishParts = publishParts.Set("compact_to", SnapshotKey(publishTarget))
+			}
+		}
+	}
+	// the sort keys sort a whole output; a part is sorted with the rest when it is compacted
+	if len(publishKeys) > 0 && publishParts == nil {
+		operations = append(append([]any{}, operations...), pyjson.Object{{Key: "type", Value: "sort"},
+			{Key: "params", Value: pyjson.Object{{Key: "by", Value: anyList(publishKeys)}, {Key: "ignore_missing", Value: true}}}})
 	}
 
 	// the Output's destination: the connection by id, its payload built here
@@ -610,6 +660,12 @@ func LaunchFlowRun(ctx context.Context, env FlowEnv, user *auth.User, f *Flow, b
 	if publish != nil {
 		outputKey = SnapshotKey(publishTarget)
 	}
+	// into parts: the run is the new list (dropped with its part if the run does not stand, as
+	// a refresh by append), and the task writes the output as that list's part
+	taskOutputKey := outputKey
+	if publishParts != nil {
+		outputKey, taskOutputKey = manifest, PartKeyOf(manifest)
+	}
 	var publishName *string
 	var publishProject *int64
 	publishDescription, publishOverwrite := "", false
@@ -618,16 +674,17 @@ func LaunchFlowRun(ctx context.Context, env FlowEnv, user *auth.User, f *Flow, b
 		publishName = &n
 		pid, _ := id(get(publish, "project_id"))
 		publishProject = &pid
-		publishDescription, publishOverwrite = str(publish, "description"), get(publish, "overwrite") == true
+		publishDescription, publishOverwrite = str(publish, "description"), get(publish, "overwrite") == true || publishMode != "replace"
 	}
 	insert := func(q DB, taskID string) (int64, error) {
 		var rid int64
 		err := q.QueryRow(ctx, `INSERT INTO runs (kind, flow_id, task_id, status, launched_by, trigger_type, parent_run_id, engine, input_key,
 			output_bucket, output_key, publish_name, publish_project_id, publish_description, publish_overwrite, publish_sort_keys,
-			destination, mirror, email, started_at) VALUES ('flow', $1, $2, 'PENDING', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-			$15, $16, $17, $18) RETURNING id`, f.ID, taskID, user.ID, trigger, o.ParentRunID, engineName, inputKey, bucket, outputKey,
-			publishName, publishProject, publishDescription, publishOverwrite, dumps(anyList(publishKeys)), destSummary, mirrorSummary,
-			emailSummary, jobs.Now()).Scan(&rid)
+			destination, mirror, email, started_at, publish_mode, publish_keys, publish_compact) VALUES ('flow', $1, $2, 'PENDING', $3, $4, $5,
+			$6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21) RETURNING id`, f.ID, taskID, user.ID, trigger,
+			o.ParentRunID, engineName, inputKey, bucket, outputKey, publishName, publishProject, publishDescription, publishOverwrite,
+			dumps(anyList(publishKeys)), destSummary, mirrorSummary, emailSummary, jobs.Now(), publishMode, dumps(anyList(matchKeys)),
+			publishCompact).Scan(&rid)
 		return rid, err
 	}
 
@@ -658,7 +715,7 @@ func LaunchFlowRun(ctx context.Context, env FlowEnv, user *auth.User, f *Flow, b
 		}
 	}
 	submit := func() (string, *auth.Refusal, error) {
-		task := pyjson.Object{{Key: "bucket", Value: bucket}, {Key: "input_key", Value: inputKey}, {Key: "output_key", Value: outputKey},
+		task := pyjson.Object{{Key: "bucket", Value: bucket}, {Key: "input_key", Value: inputKey}, {Key: "output_key", Value: taskOutputKey},
 			{Key: "operations", Value: operations}, {Key: "destination", Value: nilIfEmpty(destPayload)},
 			{Key: "mirror", Value: nilIfEmpty(mirrorPayload)}, {Key: "email", Value: nilIfEmpty(emailPayload)}, {Key: "engine", Value: engineName}}
 		contract, err := ContractPayload(ctx, env.DB, publishTarget)
@@ -667,6 +724,9 @@ func LaunchFlowRun(ctx context.Context, env FlowEnv, user *auth.User, f *Flow, b
 		}
 		if contract != nil {
 			task = append(task, pyjson.KV{Key: "contract", Value: contract})
+		}
+		if publishParts != nil {
+			task = append(task, pyjson.KV{Key: "publish_parts", Value: publishParts})
 		}
 		return SubmitTask(ctx, env.Engine, "/tasks/transform-data", task)
 	}

@@ -76,6 +76,9 @@ export interface PublishSpec {
   project_id: number
   description?: string
   overwrite?: boolean
+  mode?: 'replace' | 'append' | 'delete_insert'
+  keys?: string[] // delete_insert: the key columns
+  compact?: boolean // append / delete_insert: rewrite into a single file after the run
   sort_keys?: string[] // the published datasource's ORDER BY (empty = none)
 }
 

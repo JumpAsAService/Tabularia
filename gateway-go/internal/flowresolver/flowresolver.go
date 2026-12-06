@@ -581,6 +581,10 @@ func outputBody(node any, src *Source, operations []any, defaultBucket string) p
 			{Key: "description", Value: orEmpty("description")},
 			{Key: "overwrite", Value: pyval.Truthy(get("overwrite"))},
 			{Key: "sort_keys", Value: pyval.Or(get("sortKeys"), []any{})},
+			// how the output goes into the datasource (docs/specs/delete-insert.md)
+			{Key: "mode", Value: pyval.Or(get("publishMode"), "replace")},
+			{Key: "keys", Value: pyval.Or(get("publishKeys"), []any{})},
+			{Key: "compact", Value: pyval.Truthy(get("publishCompact"))},
 		}})
 		if pyval.Truthy(get("mirrorEnabled")) && pyval.Truthy(get("mirrorConnectionId")) {
 			body = append(body, pyjson.KV{Key: "mirror", Value: pyjson.Object{

@@ -1467,7 +1467,20 @@ func (p *Project) outputModel(f *Flow, u *output, inter *pyval.Dict, order []cut
 		dsName := pyval.Or(pyval.Get(pub, "name"), "model")
 		projectID := pyval.Get(pub, "project_id")
 		set(model, "name", p.names.new(dsName, suffix, false))
-		set(model, "materialized", "table")
+		// the Output's mode is the model's materialization, as for a table (docs/specs/delete-insert.md)
+		switch pyval.Or(pyval.Get(pub, "mode"), "replace") {
+		case "append":
+			set(model, "materialized", "incremental")
+		case "delete_insert":
+			set(model, "materialized", "incremental")
+			set(model, "incremental_strategy", "delete+insert")
+			set(model, "unique_key", pyval.Or(pyval.Get(pub, "keys"), []any{}))
+			p.note = append(p.note, "The output «"+pyval.Str(dsName)+"» deletes and inserts by its key in Tabularia, where a NULL "+
+				"in the key meets a NULL; dbt's delete+insert compares the key with `=` on most adapters, so a row whose key has a "+
+				"NULL is inserted again at every `dbt run` there.")
+		default:
+			set(model, "materialized", "table")
+		}
 		set(model, "publishes", []any{dsName, projectID})
 		set(model, "description", "Output «"+pyval.Str(dsName)+"» of the flow «"+f.Name+"»."+desc)
 		set(model, "_output", "output «"+pyval.Str(dsName)+"» (datasource)")

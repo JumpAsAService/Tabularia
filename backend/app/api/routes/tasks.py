@@ -45,6 +45,18 @@ def submit_transform_data_task(request: TransformDataRequest):
     logger.info(f"📩 Submitting transform_data_task: {request.input_key}")
     
     operations = [op.model_dump() for op in request.operations]
+    publish_parts = None
+    if request.publish_parts is not None:
+        from app.engine import parts, parts_write
+
+        spec = request.publish_parts
+        if not parts.is_manifest(spec.manifest_key) or request.output_key != parts_write.part_key_of(spec.manifest_key):
+            raise HTTPException(status_code=422, detail="Publishing into parts writes the output as the new list's part")
+        if not spec.manifest_key.startswith("datasets/") or (spec.key and not spec.key.startswith("datasets/")):
+            raise HTTPException(status_code=422, detail="Only a datasource is published into parts")
+        if spec.mode == "delete_insert" and not [k for k in spec.keys if k.strip()]:
+            raise HTTPException(status_code=422, detail="A delete and insert needs the key's columns")
+        publish_parts = spec.model_dump()
 
     # OPTIONAL kwargs are sent only when set. Celery serializes by name: an upgraded
     # API that sends a parameter the still-old worker lacks in its signature makes it
@@ -61,6 +73,8 @@ def submit_transform_data_task(request: TransformDataRequest):
             ("email", request.email),
             ("engine", request.engine),
             ("contract", request.contract),
+            # a worker that does not know it refuses the task: never the output whole instead
+            ("publish_parts", publish_parts),
         )
         if v is not None
     }

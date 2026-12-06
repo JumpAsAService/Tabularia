@@ -1,7 +1,8 @@
 # Write modes
 
-An **Output** node that writes to a table of a database can do it in three ways. The mode is
-chosen on the node, under **Write mode**, and is read again at every run.
+An **Output** node that writes to a table of a database, or publishes a Tabularia datasource,
+can do it in three ways: the same three for both. The mode is chosen on the node, under
+**Write mode**, and is read again at every run.
 
 ## At a glance
 
@@ -52,9 +53,33 @@ comes back at every `dbt run`; the export's README says it for each such model.
 
 ## Tabularia datasources
 
+An **Output that publishes a datasource** has the same three modes, under **Write mode**:
+
+| Mode | What the run does to the datasource |
+|---|---|
+| **Replace** | Writes it whole from the flow's output, as one file (as always) |
+| **Append** | Adds the flow's output as one more file of the datasource |
+| **Delete and insert (by key)** | Takes out the rows whose key is among the output's keys, then adds the output |
+
+- With **Append** and **Delete and insert**, **Overwrite** is ticked and cannot be cleared: to
+  append means adding rows to that datasource, to delete and insert means replacing by key the
+  rows of that datasource. If every run made a new datasource there would be nothing to append
+  to and no key to remove: it would be a replace under another name.
+- The **first run** creates the datasource, as one file. From the second run on, the datasource
+  is kept in several files: only the files that hold a key that arrives are written again.
+- A name already taken by a datasource that no flow published is refused, as always.
+- If a refresh or a compaction of the datasource is running, the run is refused with a sentence:
+  run the flow again when it is done. If the datasource changes while the run writes into it,
+  the run fails and nothing is published.
+- **Compact after the run** (off by default): once the output is in, the same run writes the
+  datasource into one file again, sorted by its sort keys. Without it, the files add up until a
+  compaction (a [flow group](flow-groups.md)'s Compact cell) or the ceiling of files, which asks
+  for one. With a data contract, the new version is judged first, and a version the contract
+  refuses is neither published nor compacted.
+- The dbt export makes such an Output an `incremental` model, with `delete+insert` on its key
+  for **Delete and insert**.
+
 A **datasource read from a database** has the same choice as its refresh mode, under
 **Refresh mode** in **Datasources**: **Whole** (replace), **Incremental** (append) and
 **Incremental with replacement by key** (delete and insert, by a cursor and a key). See
 [incremental datasources](incremental-datasources.md#replacement-by-key).
-
-The same three modes are coming for the Output that publishes a datasource.

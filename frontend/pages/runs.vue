@@ -127,7 +127,7 @@ const STATUSES = computed<{ value: 'FAILURE' | 'SUCCESS' | ''; label: string }[]
             {{ g.head.flow_name || g.head.sql_script_name || g.head.source_name || g.head.group_name || (g.head.kind === 'ingest' ? $t('runs.refreshDatasource') : $t('runs.runNumber', { id: g.head.id })) }}
             <span v-if="g.head.kind === 'compact'" class="muted">· {{ $t('runs.compaction') }}</span>
             <!-- a sync says it is one whatever its outcome; what an append added, only once it has -->
-            <template v-if="g.head.kind === 'ingest' && ingestMode(g.head.notes)">
+            <template v-if="(g.head.kind === 'ingest' || !g.head.kind || g.head.kind === 'flow') && ingestMode(g.head.notes)">
               <span v-if="ingestMode(g.head.notes)!.mode === 'sync'" class="muted">· {{ $t('runs.sync') }}</span>
               <span v-else-if="g.head.status === 'SUCCESS'" class="muted">· {{ addedText(ingestMode(g.head.notes)!) }}</span>
             </template>

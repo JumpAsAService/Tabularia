@@ -32,6 +32,15 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   A schema migration (0051) adds the key's column and three columns of the runs used by the
   Output's modes; it changes no row.
   ([incremental datasources](docs/capabilities/incremental-datasources.md#replacement-by-key))
+- **An Output that publishes a datasource has the database's three write modes.** Beside
+  *Replace* (the whole datasource, as always), **Append** adds the flow's output as one more file
+  of the datasource, and **Delete and insert (by key)** first takes out the rows whose key is
+  among the output's keys. With these two, *Overwrite* is ticked and locked: they always write
+  into the same datasource. The first run creates it; from then on only the files that hold a
+  key that arrives are written again, and the datasource moves onto the new version only if it
+  is still the one the run read. **Compact after the run**, off by default, writes the
+  datasource into one file again at the end of the run. The dbt export follows the mode.
+  ([write modes](docs/capabilities/write-modes.md#tabularia-datasources))
 
 - **What was loading arrives instead of popping in.** When a page's or a widget's skeleton
   gives way to its content, a list comes in as a list: its first rows one after another (the
