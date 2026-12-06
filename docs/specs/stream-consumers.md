@@ -128,8 +128,68 @@ Every 409 carries the recorded offsets, so the pod always knows where the dataso
    that is on; the pod's state.
 6. The form and the page; lineage; audit; the guide.
 
-Pieces 3 to 6 are specified here when `stream-connection` and `stream-service` are built: they
-need the connection's shape and what the pod reports.
+Pieces 4 to 6 are specified here when piece 3 and the program of `stream-service` are built:
+they need what the pod reports.
+
+## Piece 3: the pod's configuration and its report
+
+Written on 2026-12-06, with `stream-connection` built. Two more routes of the pod, with its
+token, Go only, beside a batch's two.
+
+**The stored settings.** `stream_consumers.settings` holds `{batch_rows, batch_seconds, start,
+start_at}` (and, with `stream-compaction`, its own). Read leniently, as a connection's options:
+a value missing or out of bounds takes its default.
+
+| Key | Values | Default |
+|---|---|---|
+| `batch_rows` | 1 – 1,000,000 | 100,000 |
+| `batch_seconds` | 5 – 3,600 | 60 |
+| `start` | `earliest`, `latest`, `time` | `earliest` |
+| `start_at` | an RFC 3339 moment, for `time` (without one, `earliest`) | — |
+
+**The configuration.** `GET /internal/stream-consumers/{id}/config` →
+
+```json
+{"state": "active", "revision": "<sha-256, hex>", "topic": "orders", "format": "json",
+ "columns": [{"name": "id", "type": "integer", "path": "id"}],
+ "batch": {"rows": 100000, "seconds": 60}, "start": {"where": "earliest", "at": null},
+ "group": "tabularia-stream-12",
+ "connection": {"servers": ["broker:9092"], "security": "sasl_tls", "mechanism": "PLAIN",
+                "username": "app", "verify_tls": true, "ca_cert": ""},
+ "offsets": {"0": 1200, "1": 1185}}
+```
+
+- `connection` is the consumer's Kafka connection read as the gateway reads it to test it
+  (`kafkaconn.ParseOptions`): never its password, which the pod has from its Secret.
+- `group` is `tabularia-stream-<id>`, the broker's group the datasource's offsets are written to
+  for the tools that show a lag.
+- `revision` is the sha-256 of everything above but `state`, `revision` and `offsets`: what the
+  pod reads with. A pod whose revision is not the gateway's reads its configuration again.
+- A consumer whose connection is not of the kind `kafka` (it can only be by an edit of the
+  catalog) is answered 409 with its sentence; one whose columns are not a list, 409 too: the pod
+  says it in a report and waits. That report is kept, and answered with the state and no
+  revision.
+
+**The report.** `POST /internal/stream-consumers/{id}/report`, at most 1 MB, every 30 seconds
+and at a change of what the pod is doing (not more often than every 5):
+
+```json
+{"doing": "reading", "waiting": "", "error": "",
+ "stopped": {"partition": 2, "offset": 881, "reason": "…"},
+ "lag": {"0": 0, "1": 12}, "batches": 40, "rows": 412000, "last_batch_at": "…",
+ "pod": "<the pod's name>", "version": "1.5.3", "started_at": "…", "revision": "…"}
+```
+
+- `doing` is one of `starting`, `reading`, `committing`, `waiting`, `stopped`, `paused`; the
+  texts are cut to 2,000 characters; at most 10,000 partitions in `lag`. Anything else is a 422.
+- It is kept as the pod sent it, checked, in `stream_status.report` with `reported_at` (the row
+  made when missing). `batches` and `rows` there are the pod's since it started; the consumer's
+  totals stay the commits'.
+- The answer is `{state, revision}`: the pod's poll as well, so nothing else is asked every half
+  minute.
+
+What a consumer's page shows of it, and when a report is old enough to say the pod is gone, is
+piece 6's.
 
 ## Where the code goes
 
@@ -184,3 +244,17 @@ Pieces 1 and 2.
   batch is in.
 - The two routes are Go only (`internal/server/go_only_routes.go`).
 - Tests: `gateway-go/internal/streams/batch_test.go`, on the real schema.
+
+## As built (2026-12-06)
+
+Piece 3.
+
+- `gateway-go/internal/streams/pod.go`: `ParseSettings`, `ConfigOf` (the revision is the
+  sha-256 of the configuration's JSON without the state, the offsets and itself), `Report.Check`,
+  `SaveReport`. The two routes in `api/stream_pods.go`, Go only.
+- Tests on the real schema: the settings' bounds; the connection read without its password,
+  the user only with SASL; the revision moved by the columns, the settings, the topic and the
+  servers, not by the state or the offsets; a connection of another kind and columns that are
+  not a list, said; a report checked, cut, kept without touching the commits' totals, answered
+  with the state and the revision; the routes open only to the consumer's own token.
+- On the test cluster with the program of `stream-service` piece 2 (there, «As built»).

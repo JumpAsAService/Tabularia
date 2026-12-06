@@ -58,7 +58,28 @@ is missing (as the data APIs').
    answer of the commit; tried against a real broker, with the pod killed at each point.
 2. The program: its configuration from the gateway, its Secret, its report (lag, last batch,
    last error), the signals; its image and its licences.
-3. TLS and SASL to the brokers (`stream-connection`).
+3. TLS and SASL to the brokers: with piece 2, through `kafkaconn` (`stream-connection`).
+
+## Piece 2: the program
+
+Written on 2026-12-06, with `stream-connection` built: the pod reaches the brokers with the
+gateway's own `kafkaconn` (TLS and SASL included, so piece 3 comes with it), and the module
+requires the gateway's, as the data APIs' does.
+
+| Topic | Decision |
+|---|---|
+| Its environment | `STREAM__CONSUMER_ID`, `STREAM__GATEWAY_URL`, `STREAM__POD_TOKEN` and `STREAM__PASSWORD` (both from the consumer's Secret; the password is the connection's, empty without SASL), `STREAM__DATA_DIR` (`/data`, an emptyDir), `STREAM__REPORT_SECONDS` (30), `HOSTNAME`. A variable missing or wrong: the pod says which and ends (2) |
+| Its configuration | Asked of the gateway at the start (`stream-consumers.md`, piece 3) and again whenever a report's answer carries another revision: the loop is stopped (a batch not yet committed is dropped, the offsets make it harmless) and started again with the new one, in the same process |
+| A consumer that is not on | The loop is stopped; the pod reports `paused` and asks again at every report. The orchestrator removes its Deployment anyway: this is for the moments between |
+| The client of the brokers | `kafkaconn.Options.ClientOpts` (the guarded dialer, TLS, SASL), with a pod's patience instead of a person's: more retries, longer timeouts |
+| The report | What the loop is doing, the lag of every partition (the broker's end offset less the datasource's, read with the report), the last thing that went wrong, the message it stopped at |
+| A message that does not fit, a batch refused for good, columns that are not a decoder's | The pod does not end (a restart would only repeat it): it reports `stopped` with why, and waits for another revision |
+| A gateway that refuses the token | The token was rotated: the pod ends (1), and its Deployment is the orchestrator's to replace |
+| Stopping | SIGTERM: a commit in flight is finished (at most 60 seconds; a commit waiting for a compaction is not waited for), a batch being read is dropped, the last report says `stopped`; within the Deployment's grace (90 seconds) |
+| Memory | Go's limit at 80% of the container's (cgroup) unless `GOMEMLIMIT` is set |
+| No port | It serves nothing: no Service, no probe. A pod that ends is restarted by its Deployment; one that hangs shows as an old report |
+| Its image | `tabularia-stream`, built from `gateway-go/` (`gateway-go/stream/Dockerfile`), without cgo, on Debian slim with the CA certificates, user 10001, the root filesystem read-only but `/data`. `licences.json` lists every module it links, reviewed by hand; `licences.sh` fails the build on one not listed, as the data APIs' |
+| Not here | Wiring the image into the release and the CI, and the Deployment: `stream-deploy` and `stream-consumers` piece 5 |
 
 ## Where the code goes
 
@@ -67,7 +88,10 @@ gateway-go/stream/go.mod                 the module, with the gateway's module b
 gateway-go/stream/internal/rows/         a message into a row of the declared columns
 gateway-go/stream/internal/part/         the batch's Parquet file
 gateway-go/stream/internal/gateway/      begin, upload, commit
-gateway-go/stream/internal/consume/      the loop
+gateway-go/stream/internal/consume/      the loop, the Kafka source and its lag
+gateway-go/stream/internal/program/      the pod: its environment, its configuration, its report
+gateway-go/stream/main.go                the program
+gateway-go/stream/Dockerfile             its image; licences.json, checked by dataapi/licences.sh
 gateway-go/scripts/test.sh               its tests, after the data APIs'
 ```
 
@@ -120,3 +144,50 @@ Piece 1.
   now, from a moment) as told.
 - Not built: the program around the loop and its image, with the list of the licences of
   everything it links (piece 2); TLS and SASL (piece 3).
+
+## As built (2026-12-06)
+
+Piece 2, and with it piece 3.
+
+- `internal/program`: the environment of «Piece 2» (`LoadEnv`, which names every variable
+  missing or wrong); Go's memory limit from the container's; the program (`Program.Run`): the
+  configuration asked until it comes (a 409 waited at the report's pace), the loop started with
+  it, a report at every half minute and at a change of what the loop does, the loop stopped and
+  started again in the same process when a report's answer carries another revision or another
+  state. A message that does not fit, a batch refused for good, columns or a format the pod
+  cannot read with: reported `stopped`, with the message's partition and offset when there is
+  one, and waited, never ended. A token refused (401, on the configuration, a report or a
+  batch): the pod ends with 1. SIGTERM: the last report says `stopped`, with the revision and
+  where it stopped.
+- **What the review found** (2026-12-06, before the commit), and was mended: the admin client
+  of the topic was made lazily from two goroutines (the loop, the report's lag), now under a
+  lock; a SIGTERM cut the commit in flight, now finished (the loop has a context of its own,
+  `FinishWait` 60 seconds); a failed upload's error carried the signed link into the report,
+  now only what failed; a token refused while the loop asked for its offsets was tried again,
+  now it ends the pod; a configuration refused (409) was said only to the log, now reported,
+  and the gateway keeps that report (answered with no revision); the topic is closed while the
+  pod waits after a stop; two configurations are never asked closer than 5 seconds (two
+  gateways of different versions during a rollout would otherwise make the pod ask on and on).
+  To know for piece 5: the password is the pod's environment, so a password changed in the
+  connection reaches the pod only when the orchestrator replaces it (the Secret's change); a
+  batch refused because of the datasource, not of the consumer, waits for a pause and a start.
+- `OpenKafka` builds the client with `kafkaconn.Options.ClientOpts` and a pod's patience over
+  it (`Patience`: 20 retries, a minute, 30 seconds of overhead, client id `tabularia-stream`).
+  `consume.Kafka.Lag`: the end offset of every partition less the datasource's.
+- The client's `Config`, `Offsets` (from the configuration) and `Report`.
+- The module requires the gateway's (`replace … => ../`): `go mod tidy` took `golang.org/x/*`
+  to the gateway's versions. 25 modules linked, each reviewed by hand in `licences.json`
+  (MIT, BSD-2-Clause, BSD-3-Clause, Apache-2.0; the Apache-2.0 part of
+  `klauspost/compress`, `gzhttp`, is not linked). The image (`tabularia-stream`, 120 MB) is
+  built without cgo; `dataapi/licences.sh` runs in `stream/` and copies every licence file.
+- **On the test cluster**, with the trial broker (no authentication) and the consumer made in
+  the catalog by hand (its API is `stream-consumers` piece 4): 45 messages on three partitions
+  in three batches of 20, 5 seconds; the settings changed (a new revision, read without a
+  restart) and 30 more in one batch; a message whose `id` is not a number stopped the reading
+  at its partition and offset after the one before it was committed, the pod still running and
+  reporting; paused and active again: `paused`, then the same stop; the column changed to
+  text: the gateway refused the batch (the datasource's `id` is a whole number) and nothing
+  moved; the pod deleted and made again: from the recorded offsets, nothing added twice
+  (76 rows, as many as the messages that fit). The datasource's ten columns as declared.
+- Not built: the image in the release and the CI (`stream-deploy`); the Deployment, its Secret
+  and its policy (`stream-consumers` piece 5).

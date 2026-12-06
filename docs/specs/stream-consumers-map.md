@@ -137,7 +137,9 @@ message that does not fit them does not change the datasource.
 
 Built so far (2026-12-01): `stream-part-append`; `stream-consumers` pieces 1 and 2; `stream-service`
 piece 1; `stream-connection` (the owner chose, the same day, that the gateway itself tries a Kafka
-connection, with the pods' library: `stream-connection.md`).
+connection, with the pods' library: `stream-connection.md`). On 2026-12-06: `stream-service`
+pieces 2 and 3 (the program and its image) and `stream-consumers` piece 3 (the pod's
+configuration and report).
 
 Build order: `stream-part-append` → `stream-connection` → `stream-service` → `stream-consumers`
 → `stream-compaction` → `stream-avro` → `stream-rejects` → `stream-deploy`.
