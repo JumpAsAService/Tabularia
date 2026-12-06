@@ -1177,11 +1177,12 @@ table.data td.null { color: var(--muted); font-style: italic; }
   /* ── Icons that move by their meaning ──────────────────────────────────────────
      A lucide icon is an <svg class="lucide lucide-<name>">: inside any control under the
      pointer it moves once, in --dur-icon, by what it does. Only the icons of actions; the
-     spinners and the status icons never move. */
-  :where(:root:not(:has(.rv, .dv, .rdz, .ddz))) :where(button, a, [role="button"], [role="menuitem"], [role="option"], [role="tab"], label) :where(svg.lucide) {
+     spinners and the status icons never move. Never inside a menu entry or an option: those
+     only tint (they are met hundreds of times a day). */
+  :where(:root:not(:has(.rv, .dv, .rdz, .ddz))) :where(button, a, [role="button"], [role="tab"], label):where(:not([role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], .menu-item, .rm-item)) :where(svg.lucide) {
     transition: transform var(--dur-icon) var(--ease-out);
   }
-  :where(:root:not(:has(.rv, .dv, .rdz, .ddz))) :where(button:not(:disabled, [aria-disabled="true"]), a, [role="button"], [role="menuitem"]:not([aria-disabled="true"]), [role="option"], [role="tab"]):hover :where(svg.lucide) {
+  :where(:root:not(:has(.rv, .dv, .rdz, .ddz))) :where(button:not(:disabled, [aria-disabled="true"]), a, [role="button"], [role="tab"]):where(:not([role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], .menu-item, .rm-item)):hover :where(svg.lucide) {
     /* reload, again */
     &:where(.lucide-refresh-cw, .lucide-rotate-cw, .lucide-repeat, .lucide-history) { transform: rotate(180deg); }
     &:where(.lucide-rotate-ccw) { transform: rotate(-180deg); }
