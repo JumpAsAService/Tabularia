@@ -13,8 +13,9 @@ UNIFORM semantics on every dialect (the Output node's contract):
 3. streaming inserts in batches;
 4. any post-insert statements (separated by `;`), on the same connection.
 
-Everywhere but on ClickHouse the delete and the inserts are one transaction. On ClickHouse,
-which has no transactions, the staging is loaded first (a failed load leaves the table as it
+Everywhere but on ClickHouse and Trino the delete and the inserts are one transaction. On
+ClickHouse, which has no transactions, and on Trino, whose connectors that change tables write
+only in autocommit, the staging is loaded first (a failed load leaves the table as it
 was), then a synchronous lightweight DELETE, then one INSERT … SELECT: a failure between the
 two leaves the keys deleted, and running the flow again puts the table right (delete and
 insert is idempotent).
@@ -31,8 +32,9 @@ A driver per dialect (the sources' own):
                       table of the session, then one INSERT … SELECT by column name
 - clickhouse        → clickhouse-connect (insert_arrow)
 - mysql / mariadb   → PyMySQL executemany in chunks
-- trino             → a parametric multi-row INSERT (slow by nature: Trino is not meant
-                      for OLTP, but it works)
+- trino             → a parametric multi-row INSERT into a staging table, then one
+                      INSERT … SELECT (slow by nature: Trino is not meant for OLTP, but it
+                      works); in autocommit, the only way Iceberg and Delta Lake write
 - oracle            → python-oracledb (Thin) executemany: array DML in chunks
 - sqlserver         → mssql-python executemany: column-wise parameter arrays in chunks
                       (the optional driver, as for reading)
@@ -210,20 +212,33 @@ def _quoted_columns(conn: DbConnectionSpec, schema: pa.Schema) -> str:
 # ─────────────────────────────────────────────────────────────────────────────
 # A writer per dialect: the same signature, the same semantics
 # ─────────────────────────────────────────────────────────────────────────────
+def _pg_key_types(cur, qualified: str, keys: list[str]) -> dict[str, str]:
+    """The table's own type of each key column (`format_type`), to compare the staging's value
+    in it: the staging holds the flow's types, and `text = bigint` has no operator."""
+    cur.execute(
+        "SELECT a.attname, format_type(a.atttypid, a.atttypmod) FROM pg_attribute a "
+        f"WHERE a.attrelid = '{qualified.replace(chr(39), chr(39) * 2)}'::regclass AND a.attnum > 0 AND NOT a.attisdropped"
+    )
+    found = {name: kind for name, kind in cur.fetchall()}
+    return {k: found[k] for k in keys if k in found}
+
+
 def _pg_delete_keys(cur, qualified: str, staging: str, keys: list[str]) -> int:
     """Deletes from the table the rows whose key is among the staging's; their number. A
     plain `=` first, which an index of the table serves; then, only when some new row has a
     NULL in its key, the same with IS NOT DISTINCT FROM for those rows alone (PostgreSQL
-    uses no index for it)."""
+    uses no index for it). The staging's side is cast to the table's type of the column."""
+    types = _pg_key_types(cur, qualified, keys)
     cols = [f'"{k}"' for k in keys]
+    theirs = {c: (f"CAST(s.{c} AS {types[k]})" if k in types else f"s.{c}") for c, k in zip(cols, keys)}
     cur.execute(f"DELETE FROM {qualified} AS t USING {staging} AS s WHERE "
-                + " AND ".join(f"t.{c} = s.{c}" for c in cols))
+                + " AND ".join(f"t.{c} = {theirs[c]}" for c in cols))
     deleted = max(cur.rowcount or 0, 0)
     any_null = " OR ".join(f"s.{c} IS NULL" for c in cols)
     cur.execute(f"SELECT 1 FROM {staging} AS s WHERE {any_null} LIMIT 1")
     if cur.fetchone() is not None:
         cur.execute(f"DELETE FROM {qualified} AS t USING {staging} AS s WHERE ({any_null}) AND "
-                    + " AND ".join(_null_safe("postgresql", f"t.{c}", f"s.{c}") for c in cols))
+                    + " AND ".join(_null_safe("postgresql", f"t.{c}", theirs[c]) for c in cols))
         deleted += max(cur.rowcount or 0, 0)
     return deleted
 
@@ -428,8 +443,10 @@ def _write_mysql(
         with c.cursor() as cur:
             cur.execute(_create_table_sql(conn, qualified, schema))
             if staging:
-                cur.execute(_create_table_sql(conn, staging, schema).replace(
-                    "CREATE TABLE IF NOT EXISTS", "CREATE TEMPORARY TABLE", 1))
+                # the table's own columns, types and collations: comparing a key of another
+                # collation fails (error 1267, «Illegal mix of collations»), common on tables
+                # made by an application or migrated from 5.7
+                cur.execute(f"CREATE TEMPORARY TABLE {staging} SELECT {columns} FROM {qualified} LIMIT 0")
             if dest.mode == "replace":
                 # DELETE (DML, transactional) and NOT TRUNCATE: in MySQL/MariaDB TRUNCATE
                 # is DDL and makes an implicit COMMIT, so it would empty the table OUTSIDE
@@ -450,7 +467,8 @@ def _write_mysql(
                 cur.execute(_repeated_keys_sql(staging, ", ".join(key_cols)))
                 _said(report, keys, deleted, cur.fetchone()[0])
                 cur.execute(f"INSERT INTO {qualified} ({columns}) SELECT {columns} FROM {staging}")
-                cur.execute(f"DROP TEMPORARY TABLE {staging}")
+                # not dropped here: DROP TEMPORARY TABLE inside a transaction is refused with GTIDs
+                # (error 1787); the table goes with the connection, closed below
             for stmt in _post_statements(dest.post_sql):
                 cur.execute(stmt)
         c.commit()
@@ -463,9 +481,15 @@ def _write_trino(
     conn: DbConnectionSpec, dest: DbDestinationSpec, qualified: str, parts: list[str],
     schema: pa.Schema, batches: Iterator[pa.RecordBatch], report: dict | None = None,
 ) -> int:
+    """Trino writes in AUTOCOMMIT: Iceberg and Delta Lake, the connectors that change tables,
+    refuse a write inside an explicit transaction (`Catalog only supports writes using
+    autocommit`, measured on Trino 476 with Iceberg), so a transaction across the statements
+    is not to be had. As on ClickHouse, the new rows are loaded into a STAGING table next to
+    the target first (a load that fails leaves the target as it was), then each mode is one or
+    two statements: append one INSERT … SELECT; replace DELETE then INSERT … SELECT; delete
+    and insert the DELETE of the keys then INSERT … SELECT. A failure between the two says
+    that running the flow again puts the table right. The staging is dropped whatever happens."""
     import uuid
-
-    import trino
 
     def _run(cur, sql: str, params=None):
         cur.execute(sql, params) if params else cur.execute(sql)
@@ -473,58 +497,69 @@ def _write_trino(
 
     keys = _key_columns(dest, schema)
     columns = _quoted_columns(conn, schema)
-    # Trino has no temporary tables: with a key the staging is a table next to the target,
-    # dropped at the end whatever happens
-    staging = ".".join(f'"{p}"' for p in [*parts[:-1], f"{parts[-1]}__tab_stg_{uuid.uuid4().hex[:8]}"]) if keys else None
+    staging = ".".join(f'"{p}"' for p in [*parts[:-1], f"{parts[-1]}__tab_stg_{uuid.uuid4().hex[:8]}"])
     one_row = "(" + ", ".join(["?"] * len(schema)) + ")"
-    prefix = f"INSERT INTO {staging or qualified} ({columns}) VALUES "
+    prefix = f"INSERT INTO {staging} ({columns}) VALUES "
     rows = 0
-    # an explicit transaction: DELETE + INSERT must be atomic, otherwise an error half
-    # way leaves the table emptied or partial. NB: transactions in Trino depend on the
-    # CONNECTOR (Iceberg/Delta support them, plain Hive does not); where they are not
-    # supported commit/rollback degrade to the previous behavior.
-    with _trino_connect(conn, isolation_level=trino.transaction.IsolationLevel.READ_UNCOMMITTED) as c:
+    with _trino_connect(conn) as c:
         cur = c.cursor()
+        staged = False
         try:
             _run(cur, _create_table_sql(conn, qualified, schema))
-            if staging:
-                _run(cur, _create_table_sql(conn, staging, schema))
-            c.commit()  # the DDL outside the data's transaction
-            if dest.mode == "replace":
-                _run(cur, f"DELETE FROM {qualified}")  # Trino does not have TRUNCATE everywhere
+            # the table's own types: the flow's values are converted on their way in, as an INSERT
+            # into the table would, and the key is compared in one type
+            _run(cur, f"CREATE TABLE {staging} AS SELECT {columns} FROM {qualified} WITH NO DATA")
+            staged = True
             for batch in batches:
                 for chunk in _row_chunks(batch, schema, TRINO_CHUNK_ROWS):
                     sql = prefix + ", ".join([one_row] * len(chunk))
                     _run(cur, sql, [v for row in chunk for v in row])
                     rows += len(chunk)
-            if staging:
+            took_out = None  # what the first statement took out of the table, said if the second fails
+            if dest.mode == "replace":
+                _run(cur, f"DELETE FROM {qualified}")  # Trino does not have TRUNCATE everywhere
+                took_out = "The table was emptied"
+            elif keys:
                 # DELETE takes no alias in Trino: the table's columns are named by its own name
                 own = f'"{parts[-1]}"'
-                match = " AND ".join(_null_safe("trino", f'{own}."{k}"', f's."{k}"') for k in keys)
-                _run(cur, f"DELETE FROM {qualified} WHERE EXISTS (SELECT 1 FROM {staging} AS s WHERE {match})")
-                deleted = cur.rowcount
+                # the staging's alias is one no table of a customer's is named: with `s`, a table
+                # named s made the condition compare the staging with itself (always true)
+                match = " AND ".join(_null_safe("trino", f'{own}."{k}"', f'tabularia_stg."{k}"') for k in keys)
                 repeated = _run(cur, _repeated_keys_sql(staging, ", ".join(f'"{k}"' for k in keys)))[0][0]
-                _said(report, keys, deleted, repeated)
-                _run(cur, f"INSERT INTO {qualified} ({columns}) SELECT {columns} FROM {staging}")
-            for stmt in _post_statements(dest.post_sql):
-                _run(cur, stmt)
-            c.commit()  # DELETE + INSERT together: all or nothing
-        except Exception as e:
+                _run(cur, f"DELETE FROM {qualified} WHERE EXISTS (SELECT 1 FROM {staging} AS tabularia_stg WHERE {match})")
+                _said(report, keys, cur.rowcount, repeated)
+                took_out = f"The rows of the keys that arrived were deleted from {qualified}"
             try:
-                c.rollback()
-            except Exception:
-                pass
-            if staging and "not support" in str(e).lower() and "delete" in str(e).lower():
+                _run(cur, f"INSERT INTO {qualified} ({columns}) SELECT {columns} FROM {staging}")
+            except Exception as e:
+                if took_out is None:
+                    raise
                 raise DbDestinationError(
-                    f"The connector of {qualified} does not delete rows, so «Delete and insert» cannot write into it "
-                    "(Trino deletes rows only through connectors that support it, such as Iceberg or Delta Lake)."
+                    f"{took_out}, but the new rows could not be inserted "
+                    f"({describe_db_error(e, conn.db_type, conn.host, conn.port_or_default)}). Run the flow again: "
+                    "Trino writes each statement on its own, and running it again puts the table right."
+                ) from e
+            for stmt in _post_statements(dest.post_sql):
+                try:
+                    _run(cur, stmt)
+                except Exception as e:
+                    raise DbDestinationError(_post_sql_failed(rows, qualified, dest.mode, describe_db_error(
+                        e, conn.db_type, conn.host, conn.port_or_default))) from e
+        except DbDestinationError:
+            raise
+        except Exception as e:
+            said = str(e).lower()
+            if dest.mode != "append" and "not support" in said and ("delete" in said or "modifying" in said):
+                raise DbDestinationError(
+                    f"The connector of {qualified} does not delete rows, so «{'Replace' if dest.mode == 'replace' else 'Delete and insert'}» "
+                    "cannot write into it (Trino deletes rows only through connectors that support it, such as "
+                    "Iceberg or Delta Lake)."
                 ) from e
             raise
         finally:
-            if staging:
+            if staged:
                 try:
                     _run(cur, f"DROP TABLE IF EXISTS {staging}")
-                    c.commit()
                 except Exception:
                     pass
     return rows
@@ -659,11 +694,12 @@ def _write_oracle(
             # DDL commits by itself in Oracle: the table is made before the data's transaction
             cur.execute(f"CREATE TABLE {qualified} ({shape})")
         if keys:
-            # the staging is a table next to the target (a private temporary table needs 18c,
-            # a global one is DDL as well): made here, before the data's transaction, as DDL
-            # commits; dropped at the end whatever happens
-            staging = ".".join(f'"{p}"' for p in [*parts[:-1], f"TAB_STG_{uuid.uuid4().hex[:12].upper()}"])
-            cur.execute(f"CREATE TABLE {staging} ({shape})")
+            # the staging is a table of the user's OWN schema (a private temporary table needs
+            # 18c, a global one is DDL as well; in the target's schema it would need a grant an
+            # ETL user seldom has), with the table's own types: made here, before the data's
+            # transaction, as DDL commits; dropped at the end whatever happens
+            staging = f'"TAB_STG_{uuid.uuid4().hex[:12].upper()}"'
+            cur.execute(f"CREATE TABLE {staging} AS SELECT {columns} FROM {qualified} WHERE 1 = 0")
         if dest.mode == "replace":
             # DELETE and not TRUNCATE: TRUNCATE is DDL and commits, so a failure half way
             # through the inserts would leave the table empty; DELETE rolls back with them
@@ -750,9 +786,7 @@ def _write_sqlserver(
     shape = ", ".join(f"{_tsql_ident(f.name)} {_sqlserver_sql_type(f.type)}" for f in schema)
     keys = _key_columns(dest, schema)
     # with a key the rows go into a LOCAL temporary table first: this session's alone (the
-    # global one the bulk copy would need is what the note above refuses). Its text takes the
-    # database's collation, or comparing it with the table's text fails on a server whose
-    # tempdb has another one
+    # global one the bulk copy would need is what the note above refuses)
     staging = f"#tabularia_stg_{uuid.uuid4().hex[:12]}" if keys else None
     insert = f"INSERT INTO {staging or qualified} ({columns}) VALUES ({', '.join('?' * len(schema))})"
     c = _sqlserver_connect(conn)
@@ -764,10 +798,9 @@ def _write_sqlserver(
         if cur.fetchone()[0] is None:
             cur.execute(f"CREATE TABLE {qualified} ({shape})")
         if staging:
-            staged = ", ".join(
-                f"{_tsql_ident(f.name)} {t}{' COLLATE DATABASE_DEFAULT' if t.startswith('NVARCHAR') else ''}"
-                for f, t in ((f, _sqlserver_sql_type(f.type)) for f in schema))
-            cur.execute(f"CREATE TABLE {staging} ({staged})")
+            # the table's own columns, types and collations (a column of its own collation would
+            # not compare with tempdb's), and none of its rows
+            cur.execute(f"SELECT TOP 0 {columns} INTO {staging} FROM {qualified}")
         if dest.mode == "replace":
             # DELETE rather than TRUNCATE: it needs the DELETE permission only (TRUNCATE
             # wants ALTER) and works on a table other tables reference

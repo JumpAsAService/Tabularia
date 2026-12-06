@@ -216,3 +216,25 @@ def test_delete_insert_refuses_a_table_that_is_no_merge_tree(ch, table, storage)
     ch.command(f"CREATE TABLE {table} (id Int64, v String) ENGINE = Log")
     with pytest.raises(DbDestinationError, match="MergeTree family"):
         _write_di(storage, table, ["id"], {"id": [1], "v": ["x"]})
+
+
+def test_delete_insert_the_shared_scenario(ch, table, storage):
+    from tests import delete_insert_live as live
+    from app.ingest.db_destination import DbDestinationError  # noqa: F401
+
+    # ClickHouse has no transaction: the scenario's last step (a failing post-SQL changes nothing)
+    # does not hold there, so it is run to its third write only
+    first = live.write(_conn(), storage, table, live.FIRST, ["id", "region"])
+    assert first["rows_written"] == 5
+    live.write(_conn(), storage, table, live.SECOND, ["id", "region"])
+    read = lambda: [tuple(r) for r in ch.query(f"SELECT id, region, amount FROM {table}").result_rows]  # noqa: E731
+    assert live.normal(read()) == live.AFTER
+    live.write(_conn(), storage, table, live.SECOND, ["id", "region"])
+    assert live.normal(read()) == live.AFTER
+
+
+def test_delete_insert_on_a_date_key(ch, table, storage):
+    from tests import delete_insert_live as live
+
+    live.run_date_key(_conn(), storage, table,
+                      lambda: [tuple(r) for r in ch.query(f"SELECT id, region, amount FROM {table}").result_rows])

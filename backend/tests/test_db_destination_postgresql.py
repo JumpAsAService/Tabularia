@@ -158,3 +158,28 @@ def test_delete_insert_is_all_or_nothing(db, table, storage):
     with pytest.raises(DbDestinationError):
         _write_di(storage, table, ["id"], {"id": [1], "v": ["new"]}, post_sql="SELECT 1/0")
     assert _rows(db, f"SELECT id, v FROM {table}") == [(1, "old")]
+
+
+def test_delete_insert_the_shared_scenario(db, table, storage):
+    from tests import delete_insert_live as live
+
+    live.run(_conn(), storage, table, lambda: _rows(db, f"SELECT id, region, amount FROM {table}"))
+
+
+def test_delete_insert_on_a_date_key(db, table, storage):
+    from tests import delete_insert_live as live
+
+    live.run_date_key(_conn(), storage, table, lambda: _rows(db, f"SELECT id, region, amount FROM {table}"))
+
+
+def test_delete_insert_compares_the_key_in_the_tables_own_type(db, table, storage):
+    """The table keeps the key as text, the flow hands it as a number: `text = bigint` has no
+    operator in PostgreSQL, the staging's side is cast to the table's type."""
+    from tests import delete_insert_live as live
+
+    with db.cursor() as cur:
+        cur.execute(f"CREATE TABLE {table} (id text, region text, amount numeric(10, 2), day date)")
+        cur.execute(f"INSERT INTO {table} VALUES ('2', 's', 2, '2026-12-01'), ('7', 'q', 7, '2026-12-01')")
+    out = live.write(_conn(), storage, table, live.SECOND, ["id"])
+    assert out["rows_deleted"] == 1
+    assert sorted(r[0] for r in _rows(db, f"SELECT id FROM {table}")) == ["2", "3", "5", "5", "7"]

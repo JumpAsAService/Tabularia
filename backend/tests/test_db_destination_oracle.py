@@ -200,3 +200,18 @@ def test_a_synonym_writes_into_its_table(db, table, storage):
         assert _rows(db, f"SELECT customer, amount FROM {table}") == [("acme", 9.5)]
     finally:
         db.cursor().execute(f"DROP SYNONYM {synonym}")
+
+
+# ── delete and insert (docs/specs/delete-insert.md) ─────────────────────────────────────────
+def test_delete_insert_replaces_the_rows_of_the_keys_null_safely_and_is_all_or_nothing(db, table, storage):
+    from tests import delete_insert_live as live
+
+    live.run(_conn(), storage, table, lambda: _rows(db, f"SELECT id, region, amount FROM {table}"))
+    # the staging tables are gone
+    assert _rows(db, "SELECT table_name FROM user_tables WHERE table_name LIKE 'TAB_STG_%'") == []
+
+
+def test_delete_insert_on_a_date_key(db, table, storage):
+    from tests import delete_insert_live as live
+
+    live.run_date_key(_conn(), storage, table, lambda: _rows(db, f"SELECT id, region, amount FROM {table}"))

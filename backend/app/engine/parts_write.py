@@ -654,7 +654,8 @@ def _delete_insert(storage, bucket: str, key: str, rows_path: str, manifest_key:
                 if list(schema.names()) != list(held.names()) or retyped:
                     raise DeleteInsertError(
                         "This datasource cannot take a delete and insert: a part written again would not keep "
-                        f"{', '.join(retyped) or 'its columns'}. Nothing was changed. A sync writes it as one file again."
+                        f"{', '.join(retyped) or 'its columns'}. Nothing was changed. Cast the column to another type "
+                        "in the source or the flow, or write this datasource with «Replace» or «Append»."
                     )
                 rewritten_key = _rewritten_key(manifest_key, i)
                 kept.append(parts.Part(rewritten_key, written, os.path.getsize(out)))
@@ -717,8 +718,10 @@ def publish_part(storage, bucket: str, key: str, part_key: str, manifest_key: st
         return {**said, "appended": False, "key": key, "rows_added": 0, "dropped": []}
     if mode == "append":
         result = append_part(storage, bucket, key, part_key, manifest_key)
+        said["written"] = [part_key, manifest_key]
     else:
         result = delete_insert_part(storage, bucket, key, part_key, manifest_key, keys)
+        said["written"] = list(result.get("written") or [])
     said.update({member: result[member] for member in ("appended", "key", "rows", "rows_added", "columns", "parts", "dropped")
                  if member in result})
     for member in ("rows_deleted", "parts_rewritten", "duplicate_keys"):
@@ -728,6 +731,7 @@ def publish_part(storage, bucket: str, key: str, part_key: str, manifest_key: st
         compacted = compact(storage, bucket, result["key"], compact_to, sort_keys)
         said.update({"key": compacted["key"], "rows": compacted["rows"], "columns": compacted["columns"], "parts": 1,
                      "compacted": True})
+        said["written"].append(compacted["key"])
         said["dropped"] = list(dict.fromkeys([*said["dropped"], *compacted["dropped"]]))
     return said
 

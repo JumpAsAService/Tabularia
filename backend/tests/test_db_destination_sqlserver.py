@@ -183,3 +183,16 @@ def test_the_flow_other_types(db, table, storage):
     at = dt.datetime(2024, 3, 15, 12, 30, 15, 250000)  # the UTC instant, whatever the zone's label
     assert _rows(db, f"SELECT name, kind, nothing, slot, raw, at, at_rome FROM [{table}] ORDER BY id") == [
         ("Caffè", "a", None, "13:45:30.0000000", b"\x00\x01", at, at), (None, "b", None, None, None, None, None)]
+
+
+# ── delete and insert (docs/specs/delete-insert.md) ─────────────────────────────────────────
+def test_delete_insert_replaces_the_rows_of_the_keys_null_safely_and_is_all_or_nothing(db, table, storage):
+    from tests import delete_insert_live as live
+
+    live.run(_conn(), storage, table, lambda: _rows(db, f"SELECT id, region, amount FROM [{table}]"))
+
+
+def test_delete_insert_on_a_date_key(db, table, storage):
+    from tests import delete_insert_live as live
+
+    live.run_date_key(_conn(), storage, table, lambda: _rows(db, f"SELECT id, region, amount FROM [{table}]"))

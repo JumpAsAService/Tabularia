@@ -3229,7 +3229,11 @@ def _real_table_lines(m: dict) -> list[str]:
     if not table:
         return []
     if m.get("materialized") == "incremental":
-        lines = [f"This model appends to `{table}`, the table Tabularia writes."]
+        keys = [k for k in (m.get("unique_key") or []) if k]
+        lines = ([f"This model deletes and inserts by {', '.join(f'`{k}`' for k in keys)} into `{table}`, the table "
+                  "Tabularia writes: the rows of the keys that arrive are deleted, then every new row is inserted."]
+                 if m.get("incremental_strategy") == "delete+insert" and keys else
+                 [f"This model appends to `{table}`, the table Tabularia writes."])
         if ch:
             lines.append("WARNING: dbt-clickhouse inserts the rows by position, not by name: if the table's columns are in "
                          "another order than this model's, the values land in the wrong columns without an error. Keep the "

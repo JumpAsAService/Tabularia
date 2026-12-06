@@ -446,6 +446,7 @@ def transform_data_task(
 
             compacted = parts_write.compact(get_storage_service(), bucket, out["publish"]["key"], compact_to,
                                             publish_parts.get("sort_keys") or [])
+            out["publish"].setdefault("written", []).append(compacted["key"])
             out["publish"].update({"key": compacted["key"], "rows": compacted["rows"], "columns": compacted["columns"],
                                    "parts": 1, "compacted": True,
                                    "dropped": list(dict.fromkeys([*out["publish"]["dropped"], *compacted["dropped"]]))})
@@ -843,7 +844,7 @@ def _append_database(conn, source, bucket: str, manifest_key: str, contract: dic
         "dropped": result["dropped"],
         "processed_at": time.time(),
     }
-    for member in ("rows", "columns", "parts", "cursor", "rows_deleted", "parts_rewritten", "duplicate_keys"):
+    for member in ("rows", "columns", "parts", "cursor", "rows_deleted", "parts_rewritten", "duplicate_keys", "written"):
         if member in result:
             out[member] = result[member]
     if contract:

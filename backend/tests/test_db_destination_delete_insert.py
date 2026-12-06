@@ -118,11 +118,13 @@ def test_mysql_stages_deletes_null_safely_and_inserts_in_one_transaction(monkeyp
 
     assert rows == 3
     staging = log[1].split("`")[1]
-    assert log[1].startswith(f"CREATE TEMPORARY TABLE `{staging}` (")
+    # the table's own columns, types and collations: a copy of none of its rows
+    assert log[1] == f"CREATE TEMPORARY TABLE `{staging}` SELECT `id`, `region`, `amount` FROM `sales` LIMIT 0"
     assert log[2] == ("many", f"INSERT INTO `{staging}` (`id`, `region`, `amount`) VALUES (%s, %s, %s)", 3)
     assert log[3] == (f"DELETE t FROM `sales` AS t JOIN `{staging}` AS s ON t.`id` <=> s.`id` AND t.`region` <=> s.`region`")
     assert log[5] == f"INSERT INTO `sales` (`id`, `region`, `amount`) SELECT `id`, `region`, `amount` FROM `{staging}`"
-    assert log[6] == f"DROP TEMPORARY TABLE `{staging}`"
+    # no DROP inside the transaction (refused with GTIDs): it goes with the connection
+    assert not any(str(e).startswith("DROP") for e in log)
     assert log[-1] == "COMMIT" and log.count("COMMIT") == 1
     assert report == {"keys": ["id", "region"], "rows_deleted": 4, "duplicate_keys": 1}
 
@@ -156,10 +158,11 @@ def test_sqlserver_stages_in_a_local_temporary_table_with_the_databases_collatio
     report: dict = {}
     mod._write_sqlserver(conn, _di(["region"]), qualified, parts, SCHEMA, iter([BATCH]), report=report)
 
-    created = next(s for s in _statements(log) if s.startswith("CREATE TABLE #"))
-    staging = created.split()[2]
-    assert not staging.startswith("##")  # a local one: this session's alone
-    assert "[region] NVARCHAR(MAX) COLLATE DATABASE_DEFAULT" in created and "[id] BIGINT," in created
+    created = next(s for s in _statements(log) if s.startswith("SELECT TOP 0"))
+    staging = created.split(" INTO ")[1].split()[0]
+    assert staging.startswith("#tabularia_stg_") and not staging.startswith("##")  # this session's alone
+    # the table's own columns, types and collations
+    assert created == f"SELECT TOP 0 [id], [region], [amount] INTO {staging} FROM [dbo].[sales]"
     delete = next(s for s in _statements(log) if s.startswith("DELETE"))
     assert delete == (f"DELETE t FROM [dbo].[sales] AS t WHERE EXISTS (SELECT 1 FROM {staging} AS s WHERE "
                       "(t.[region] = s.[region] OR (t.[region] IS NULL AND s.[region] IS NULL)))")
@@ -180,8 +183,9 @@ def test_oracle_stages_in_a_table_next_to_the_target_and_drops_it(monkeypatch):
     statements = _statements(log)
     created = next(s for s in statements if s.startswith("CREATE TABLE"))
     staging = created.split()[2]
-    assert staging.startswith('"SALESAPP"."TAB_STG_')
-    assert '"ID" NUMBER(19)' in created  # the table's own names
+    # in the user's own schema (no grant on the target's needed), with the table's own types and names
+    assert staging.startswith('"TAB_STG_') and "." not in staging
+    assert created.endswith(' AS SELECT "ID", "REGION", "AMOUNT" FROM "SALESAPP"."SALES" WHERE 1 = 0')
     assert (f'DELETE FROM "SALESAPP"."SALES" t WHERE EXISTS (SELECT 1 FROM {staging} s WHERE '
             '(t."ID" = s."ID" OR (t."ID" IS NULL AND s."ID" IS NULL)))') in statements
     assert statements[-1] == f"DROP TABLE {staging} PURGE"
@@ -206,22 +210,47 @@ def test_oracle_drops_the_staging_after_a_failure(monkeypatch):
     assert "ROLLBACK" in log and log[-1].startswith("DROP TABLE") and log[-1].endswith(" PURGE")
 
 
-def test_trino_deletes_by_the_tables_own_name_and_drops_the_staging(monkeypatch):
-    import trino  # noqa: F401 — the writer imports it
+def _trino(monkeypatch, conn_obj):
+    monkeypatch.setattr(mod, "_trino_connect", lambda conn, **kw: (kw == {} or pytest.fail(f"options {kw}")) and conn_obj)
 
+
+@pytest.mark.parametrize("mode, between", [
+    ("append", []),
+    ("replace", ['DELETE FROM "lake"."sales"']),
+])
+def test_trino_writes_in_autocommit_through_a_staging_table(monkeypatch, mode, between):
+    """Iceberg and Delta Lake write only in autocommit: no transaction is asked for, the rows go
+    into a staging table first and reach the table in one INSERT … SELECT."""
     log: list = []
-    monkeypatch.setattr(mod, "_trino_connect", lambda conn, **kw: _Conn(log))
+    _trino(monkeypatch, _Conn(log))
+    conn = _conn("trino", "lake")
+    qualified, parts = _qualified_table(conn, "sales")
+    mod._write_trino(conn, DbDestinationSpec(table="sales", mode=mode), qualified, parts, SCHEMA, iter([BATCH]))
+    statements = _statements(log)
+    staging = next(s for s in statements if "__tab_stg_" in s and s.startswith("CREATE")).split()[2]
+    load = [s for s in statements if s.startswith("INSERT INTO")]
+    assert load[0].startswith(f"INSERT INTO {staging} ") and load[-1].startswith(f'INSERT INTO "lake"."sales" ')
+    middle = statements[statements.index(load[-2]) + 1: statements.index(load[-1])]
+    assert middle == between
+    assert statements[-1] == f"DROP TABLE IF EXISTS {staging}"
+    assert "COMMIT" not in log and "ROLLBACK" not in log
+
+
+def test_trino_deletes_by_the_tables_own_name_and_drops_the_staging(monkeypatch):
+    log: list = []
+    _trino(monkeypatch, _Conn(log))
     conn = _conn("trino", "lake")
     qualified, parts = _qualified_table(conn, "sales")
     mod._write_trino(conn, _di(["id", "region"]), qualified, parts, SCHEMA, iter([BATCH]))
 
     statements = _statements(log)
-    staging = next(s for s in statements if "__tab_stg_" in s and s.startswith("CREATE")).split()[5]
+    staging = next(s for s in statements if "__tab_stg_" in s and s.startswith("CREATE")).split()[2]
     assert staging.startswith('"lake"."sales__tab_stg_')
-    assert (f'DELETE FROM "lake"."sales" WHERE EXISTS (SELECT 1 FROM {staging} AS s WHERE '
-            '"sales"."id" IS NOT DISTINCT FROM s."id" AND "sales"."region" IS NOT DISTINCT FROM s."region")') in statements
+    assert (f'DELETE FROM "lake"."sales" WHERE EXISTS (SELECT 1 FROM {staging} AS tabularia_stg WHERE '
+            '"sales"."id" IS NOT DISTINCT FROM tabularia_stg."id" AND "sales"."region" IS NOT DISTINCT FROM tabularia_stg."region")') in statements
+    assert f'CREATE TABLE {staging} AS SELECT "id", "region", "amount" FROM "lake"."sales" WITH NO DATA' in statements
     assert any(s.startswith(f"INSERT INTO {staging} ") for s in statements)
-    assert statements[-1] == f"DROP TABLE IF EXISTS {staging}" and log[-1] == "COMMIT"
+    assert statements[-1] == f"DROP TABLE IF EXISTS {staging}"
 
 
 def test_trino_says_when_the_connector_does_not_delete(monkeypatch):
@@ -235,12 +264,31 @@ def test_trino_says_when_the_connector_does_not_delete(monkeypatch):
             raise RuntimeError("This connector does not support modifying table rows (DELETE)")
 
     conn_obj._cur.execute = execute
-    monkeypatch.setattr(mod, "_trino_connect", lambda conn, **kw: conn_obj)
+    _trino(monkeypatch, conn_obj)
     conn = _conn("trino", "hive")
     qualified, parts = _qualified_table(conn, "sales")
     with pytest.raises(DbDestinationError, match="does not delete rows"):
         mod._write_trino(conn, _di(["id"]), qualified, parts, SCHEMA, iter([BATCH]))
-    assert "ROLLBACK" in log and _statements(log)[-1].startswith("DROP TABLE IF EXISTS")
+    assert _statements(log)[-1].startswith("DROP TABLE IF EXISTS")
+
+
+def test_trino_says_the_keys_are_deleted_when_the_insert_fails_after_them(monkeypatch):
+    log: list = []
+    conn_obj = _Conn(log)
+    real = conn_obj._cur.execute
+
+    def execute(sql, *a):
+        real(sql, *a)
+        if sql.startswith('INSERT INTO "hive"."sales"'):
+            raise RuntimeError("Query exceeded per-node memory limit")
+
+    conn_obj._cur.execute = execute
+    _trino(monkeypatch, conn_obj)
+    conn = _conn("trino", "hive")
+    qualified, parts = _qualified_table(conn, "sales")
+    with pytest.raises(DbDestinationError, match="keys that arrived were deleted.*Run the flow again"):
+        mod._write_trino(conn, _di(["id"]), qualified, parts, SCHEMA, iter([BATCH]))
+    assert _statements(log)[-1].startswith("DROP TABLE IF EXISTS")
 
 
 def test_the_post_sql_sentence_of_a_delete_insert_says_running_again_is_safe():
