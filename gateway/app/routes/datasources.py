@@ -165,19 +165,27 @@ def _to_out(ds: Datasource, refreshing: bool = False, contract: dict | None = No
         skeys = []
     if not isinstance(skeys, list):
         skeys = []
+    # the key of a refresh by delete and insert: a JSON list in its column, as the sort keys
+    try:
+        match_keys = json.loads(getattr(ds, "key_columns", None) or "[]")
+    except json.JSONDecodeError:
+        match_keys = []
+    if not isinstance(match_keys, list):
+        match_keys = []
     fields = {
         f: getattr(ds, f)
         for f in DatasourceOut.model_fields
         # `refreshing` is not a column: it is computed (see _refreshing_ids)
         # the COMPUTED ones are not on the model: `getattr` here would blow up
         if f not in ("columns", "column_descriptions", "sort_keys", "refreshing",
-                     "described_columns", "total_columns", "ai_ready", "contract", "in_parts")
+                     "described_columns", "total_columns", "ai_ready", "contract", "in_parts", "key_columns")
     }
     described, totals = count_described(cols, descs)
     # kept in parts: told by the key alone, as the engine and the Go gateway tell it
     in_parts = ds.key.startswith("datasets/") and ds.key.endswith(".parts.json")
     return DatasourceOut(
         **fields, columns=cols, column_descriptions=descs, sort_keys=skeys, refreshing=refreshing, in_parts=in_parts,
+        key_columns=[str(k) for k in match_keys],
         described_columns=described, total_columns=totals,
         ai_ready=is_ai_ready(ds.description, described, totals),
         contract=contract,
