@@ -211,6 +211,27 @@ Written on 2026-12-06, after piece 3. Routes of the Go gateway only, with a pers
 | Audit | `stream_consumer.create`, `.update` (the fields changed), `.delete`, `.start`, `.stop` |
 | Not here | Moving and copying a consumer; its versions; lineage (piece 6) |
 
+## Piece 5: the orchestrator's loop
+
+Written on 2026-12-06, with the owner's decision of the same day on the installation's new
+settings («as the data APIs»). It follows the data APIs' reconcile loop
+(`api/jobs_data_apis.go`, `dataapis/cluster.go`) wherever this says nothing.
+
+| Topic | Decision |
+|---|---|
+| The settings | Read by the Go gateway only (`internal/config/config_jobs.go`), set by the chart: `STREAM__NAMESPACE` (the scripts' namespace when empty), `STREAM__IMAGE`, `STREAM__IMAGE_PULL_POLICY` (`IfNotPresent`), `STREAM__IMAGE_PULL_SECRETS`, `STREAM__GATEWAY_URL` (`NOTEBOOKS__GATEWAY_URL` when empty), `STREAM__NETWORK_POLICY` (on), `STREAM__NETWORK_POLICY_EGRESS` (a JSON list of egress rules). No `…_ENABLED`: the chart sets `STREAM__IMAGE` only with `streams.enabled`, and a consumer runs only where it is set |
+| Where they come from | The chart's section `streams` (`enabled: false`, `namespace`, `networkPolicy: {enabled, brokerEgress, extraEgress}`) and `image.stream` (`tabularia-stream`). The orchestrator gets a Role of its own in the namespace (Deployments, Secrets, NetworkPolicies: get, list, create, patch, delete; pods: get, list), **with `streams.enabled` off too** (in the scripts' namespace), so that a loop switched off removes what is left; the gateway gets none of its own. In the scripts' namespace the users' code policy (`scripts.blockTabularia`) leaves the consumers' pods out, as the data APIs': policies add up, and it would open them |
+| Where a consumer runs | Kubernetes with the scripting environments (piece 4's criterion) **and** `STREAM__IMAGE` set. Otherwise starting one answers 409 «Consumers of a stream need Kubernetes, with streams switched on in the chart (streams.enabled)», and `on_kubernetes` is false |
+| What a consumer has | **Active**: a Secret, a Deployment of **one** pod (strategy `Recreate`: never two at once, the offsets make a second one useless) and, with the policies on, a NetworkPolicy. **Draft or paused**: nothing; its objects are removed. Deleted, or its objects labelled for a consumer the catalog no longer has: removed |
+| The names | `<release>-stream-<id>` (cut to 63), labels `app.kubernetes.io/instance=<release>`, `app.kubernetes.io/component=stream-consumer`, `tabularia.org/stream-consumer=<id>` |
+| The Secret | `pod-token` and `password` (the connection's, decrypted by the gateway; empty without SASL). The token is made here, at the first round after a start (the route forgets the one before), its sha-256 in the catalog; one whose Secret is gone, or holds another token, gets a new one. A password changed in the connection is put in the Secret at the next round |
+| The pod | The image, `STREAM__CONSUMER_ID`, `STREAM__GATEWAY_URL`, the token and the password from the Secret, `/data` an emptyDir; non-root (10001), read-only root, no capabilities, no service account token; `terminationGracePeriodSeconds` 90. An annotation, a fingerprint of the token and the password together, restarts it when either changes |
+| Its resources | From `stream_consumers.runtime` (`{cpu, memory, disk}`), each missing or not a quantity taking its default: `500m`, `256Mi` (requests and limits; the measured peak is about 150 MB), a disk of `2Gi`. Its editing is an administrator's, later (as the data APIs' runtime); not here |
+| The NetworkPolicy | In: nothing. Out: DNS, the gateway's pods (as the data APIs'), the object storage (as the data APIs'), and the brokers: `streams.networkPolicy.brokerEgress`, by default any address on the ports 9092, 9093, 9094 and 9096 (the usual ones of Kafka, and SASL/SCRAM on some managed services); an installation lists its brokers there to close it, and adds what else with `extraEgress` |
+| What it keeps of the cluster | `stream_status.cluster` and `checked_at`: `{wanted, ready, pod: {name, phase, ready, restarts, reason}, error}`, written every round for every active consumer |
+| The round | Every 30 seconds in the orchestrator, one at a time across them (the session advisory lock 7402160); where consumers cannot run, it returns at once; with `STREAM__IMAGE` empty it removes what is left, and the pods' routes refuse every token (a pod left over cannot go on writing). It removes a consumer's pod before its policy and its Secret (a pod that is stopping keeps both), and gives a token only to a consumer that is still on |
+| Not here | The image in the release and the CI, the chart's documentation page beyond its values (`stream-deploy`); the page (piece 6) |
+
 ## Where the code goes
 
 ```
@@ -309,3 +330,41 @@ Piece 4.
   differing only by case passed; a start or a stop overtaken by another request, or by a
   deletion, answered 500 (now the consumer as it is, or 404); a moment to start from with a
   fraction of a second came back without it, and a page sending the settings back changed them.
+
+Piece 5.
+
+- `gateway-go/internal/config/config_jobs.go`: `StreamPods`, the seven `STREAM__*` settings.
+  `gateway-go/internal/streams/cluster.go`: the Secret, the Deployment, the NetworkPolicy, the
+  runtime's defaults, the status the page reads. `gateway-go/internal/api/jobs_streams.go`: the
+  loop (job `stream_consumers_loop`). Piece 4's `on_kubernetes` and its start now ask for
+  `STREAM__IMAGE` too.
+- The chart: `streams` and `image.stream` in `values.yaml`; `templates/streams.yaml` (the
+  orchestrator's Role in the namespace); `tabularia.streamEnv` on the gateway's and the
+  orchestrator's containers. The data APIs' egress to the gateway and the storage is now one
+  define, `tabularia.podsBaseEgress`, which both use: with `streams.enabled` off the chart
+  renders as before but for the orchestrator's Role in the scripts' namespace (the review's). `docs/configuration.md` has the seven settings.
+- Tests: the objects without a cluster (one pod, `Recreate`, no secret outside the Secret, the
+  fingerprint following the token and the password, the policy); the loop on the real schema
+  against a namespace kept in memory (a draft has nothing; a start makes the three objects with
+  a token the catalog knows and the password; a second round rotates nothing; a password
+  changed reaches the Secret and restarts the pod; a stop removes everything and empties the
+  status; a start again gets a new token; an orphan is removed; without the image everything
+  is removed; what the cluster refuses, and a password the key cannot read, are kept for the
+  page).
+- **On the test cluster** (kind, three nodes, Calico enforcing the policies), with the chart's
+  Role and settings applied by hand (rendered by `helm template` with the test cluster's
+  values) and the trial broker: a consumer started had its Secret, its Deployment and its
+  NetworkPolicy within a round, and its pod read 30 messages of three partitions through the
+  policy (the gateway, the object storage outside the cluster, the broker on 9092); stopped,
+  everything was removed and its last report said `stopped`; started again, a new token, and
+  15 more messages read: 45 rows, none twice.
+- **The review** (2026-12-06, before the commit) found, and it was mended: the users' code
+  policy of the scripts' namespace took the consumers' pods in too, which opened them to the
+  internet (policies add up) or, with their own policy off, cut them off the gateway; switching
+  `streams.enabled` off took the orchestrator's Role away with the image, so its pods were left
+  running and writing (now the Role stays, the loop removes them, the pods' routes refuse);
+  the objects of a consumer stopped were removed Secret first; a namespace of their own was
+  not made when it was the data APIs' while those were off; a pod's reason could begin with
+  «: »; a status written for a consumer deleted during the round ended the round; a token
+  could be made for a consumer stopped during the round; the disk's limit left no room for the
+  logs (now 256Mi more); the brokers' default ports gained 9096.
