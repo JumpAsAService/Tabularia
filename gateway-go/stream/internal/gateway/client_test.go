@@ -105,3 +105,78 @@ func TestEveryAnswerOfTheGatewayIsToldApart(t *testing.T) {
 		t.Errorf("a refused upload: %v", err)
 	}
 }
+
+func TestTheConfigurationAndTheReportAreAskedWithThePodsToken(t *testing.T) {
+	status := http.StatusOK
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		asked = append(asked, r.Method+" "+r.URL.Path+" "+r.Header.Get("Authorization")+" "+string(body))
+		if status != http.StatusOK {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"detail": "the consumer's connection is not a Kafka connection"}`))
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/config") {
+			_, _ = w.Write([]byte(`{"state": "active", "revision": "abc", "topic": "orders", "format": "json",
+				"columns": [{"name": "id", "type": "integer", "path": "customer.id"}], "batch": {"rows": 500, "seconds": 15},
+				"start": {"where": "time", "at": "2026-12-01T08:00:00Z"}, "group": "tabularia-stream-7",
+				"connection": {"servers": ["b1:9093"], "security": "sasl_tls", "mechanism": "PLAIN", "username": "app", "verify_tls": true, "ca_cert": ""},
+				"offsets": {"0": 12, "3": 4}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"state": "paused", "revision": "abd"}`))
+	}))
+	defer srv.Close()
+	c := New(srv.URL, 7, "tsp_secret")
+	ctx := context.Background()
+	cfg, ref, err := c.Config(ctx)
+	if err != nil || ref != nil {
+		t.Fatalf("%v %v", ref, err)
+	}
+	if cfg.Revision != "abc" || cfg.Columns[0].Path != "customer.id" || cfg.Batch.Rows != 500 || cfg.Start.At == nil ||
+		cfg.Connection.Username != "app" || cfg.Offsets[3] != 4 {
+		t.Fatalf("%+v", cfg)
+	}
+	if off, err := c.Offsets(ctx); err != nil || off[0] != 12 || len(off) != 2 {
+		t.Fatalf("%v %v", off, err)
+	}
+	polled, err := c.Report(ctx, Report{Doing: "reading", Lag: map[int32]int64{0: 3}})
+	if err != nil || polled.State != "paused" || polled.Revision != "abd" {
+		t.Fatalf("%+v %v", polled, err)
+	}
+	if !strings.HasPrefix(asked[0], "GET /internal/stream-consumers/7/config Bearer tsp_secret") ||
+		!strings.HasPrefix(asked[2], `POST /internal/stream-consumers/7/report Bearer tsp_secret {"doing":"reading"`) {
+		t.Fatalf("%q", asked)
+	}
+	// a refusal says why; a token refused is ErrToken, for both
+	status = http.StatusConflict
+	if _, ref, err := c.Config(ctx); err != nil || ref == nil || !strings.Contains(ref.Detail, "not a Kafka connection") {
+		t.Fatalf("%v %v", ref, err)
+	}
+	status = http.StatusUnauthorized
+	if _, _, err := c.Config(ctx); err != ErrToken {
+		t.Fatalf("config: %v", err)
+	}
+	if _, err := c.Report(ctx, Report{Doing: "reading"}); err != ErrToken {
+		t.Fatalf("report: %v", err)
+	}
+	status = http.StatusBadGateway
+	if _, err := c.Report(ctx, Report{Doing: "reading"}); err == nil || err == ErrToken {
+		t.Fatalf("a gateway in trouble: %v", err)
+	}
+}
+
+func TestAFailedUploadDoesNotSayItsSignedLink(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	link := srv.URL + "/put/the-part?X-Amz-Signature=deadbeef&X-Amz-Credential=someone"
+	srv.Close() // nothing answers there any more
+	path := filepath.Join(t.TempDir(), "batch.parquet")
+	if err := os.WriteFile(path, []byte("PAR1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := New("http://gateway.test", 7, "tsp_x").Upload(context.Background(), link, path)
+	if err == nil || strings.Contains(err.Error(), "Signature") || strings.Contains(err.Error(), "deadbeef") || strings.Contains(err.Error(), "Credential") {
+		t.Fatalf("%v", err)
+	}
+}

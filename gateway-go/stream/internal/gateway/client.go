@@ -1,18 +1,23 @@
-// Package gateway is the pod's side of a batch (docs/specs/stream-consumers.md, «A batch»): it
-// begins one, uploads its file with the link it gets, and commits it. Every refusal comes with
-// the offsets the gateway has recorded, so the pod always knows where its datasource is.
+// Package gateway is the pod's side of the gateway (docs/specs/stream-consumers.md, «A batch» and
+// «Piece 3»): its configuration; a batch begun, its file uploaded with the link it gets, and
+// committed; its report, whose answer is its poll. Every refusal of a batch comes with the
+// offsets the gateway has recorded, so the pod always knows where its datasource is.
 package gateway
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/JumpAsAService/Tabularia/gateway-go/stream/internal/rows"
 )
 
 // Why a batch is refused with a 409.
@@ -75,6 +80,10 @@ func New(base string, consumer int64, token string) *Client {
 }
 
 func (c *Client) post(ctx context.Context, path string, body any, into any) (*Refusal, error) {
+	return c.call(ctx, http.MethodPost, path, body, into)
+}
+
+func (c *Client) call(ctx context.Context, method, path string, body any, into any) (*Refusal, error) {
 	var payload io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -83,7 +92,7 @@ func (c *Client) post(ctx context.Context, path string, body any, into any) (*Re
 		}
 		payload = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/internal/stream-consumers/%d%s", c.Base, c.Consumer, path), payload)
+	req, err := http.NewRequestWithContext(ctx, method, fmt.Sprintf("%s/internal/stream-consumers/%d%s", c.Base, c.Consumer, path), payload)
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +137,7 @@ func (c *Client) Begin(ctx context.Context) (*Begun, *Refusal, error) {
 }
 
 // Upload puts the batch's file where its link says.
-func (c *Client) Upload(ctx context.Context, url, path string) error {
+func (c *Client) Upload(ctx context.Context, link, path string) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -138,13 +147,18 @@ func (c *Client) Upload(ctx context.Context, url, path string) error {
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, f)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, link, f)
 	if err != nil {
 		return err
 	}
 	req.ContentLength = info.Size() // a signed link takes no chunked body
 	res, err := c.Storage.Do(req)
 	if err != nil {
+		// not the link: its query is a signature, and the error goes into the pod's report
+		var uerr *url.Error
+		if errors.As(err, &uerr) {
+			return fmt.Errorf("%s to the storage: %w", uerr.Op, uerr.Err)
+		}
 		return err
 	}
 	defer res.Body.Close()
@@ -163,4 +177,116 @@ func (c *Client) Commit(ctx context.Context, batch string, in Commit) (*Committe
 		return nil, ref, err
 	}
 	return &done, nil, nil
+}
+
+// Connection is how the pod reaches the brokers: the connection's options without its password.
+type Connection struct {
+	Servers   []string `json:"servers"`
+	Security  string   `json:"security"`
+	Mechanism string   `json:"mechanism"`
+	Username  string   `json:"username"`
+	VerifyTLS bool     `json:"verify_tls"`
+	CACert    string   `json:"ca_cert"`
+}
+
+// Config is the pod's configuration: what it reads with, and where the datasource is.
+type Config struct {
+	State    string        `json:"state"`
+	Revision string        `json:"revision"`
+	Topic    string        `json:"topic"`
+	Format   string        `json:"format"`
+	Columns  []rows.Column `json:"columns"`
+	Batch    struct {
+		Rows    int64 `json:"rows"`
+		Seconds int64 `json:"seconds"`
+	} `json:"batch"`
+	Start struct {
+		Where string     `json:"where"`
+		At    *time.Time `json:"at"`
+	} `json:"start"`
+	Group      string          `json:"group"`
+	Connection Connection      `json:"connection"`
+	Offsets    map[int32]int64 `json:"offsets"`
+}
+
+// The state of a consumer whose pod reads.
+const Active = "active"
+
+// ErrToken is the gateway refusing the pod's token: it was rotated, and this pod is not the
+// consumer's any more.
+var ErrToken = errors.New("the gateway refuses this pod's token")
+
+// Config asks for the pod's configuration. A refusal (409) says why the pod cannot read.
+func (c *Client) Config(ctx context.Context) (*Config, *Refusal, error) {
+	var cfg Config
+	ref, err := c.call(ctx, http.MethodGet, "/config", nil, &cfg)
+	if err != nil || ref != nil {
+		return nil, ref, tokenRefused(ref, err)
+	}
+	return &cfg, nil, nil
+}
+
+// Offsets are the recorded offsets, from the configuration.
+func (c *Client) Offsets(ctx context.Context) (map[int32]int64, error) {
+	cfg, ref, err := c.Config(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if ref != nil {
+		return nil, ref
+	}
+	if cfg.Offsets == nil {
+		cfg.Offsets = map[int32]int64{}
+	}
+	return cfg.Offsets, nil
+}
+
+// Stopped is the message the pod stopped at.
+type Stopped struct {
+	Partition int32  `json:"partition"`
+	Offset    int64  `json:"offset"`
+	Reason    string `json:"reason"`
+}
+
+// Report is what the pod says of itself.
+type Report struct {
+	Doing       string          `json:"doing"`
+	Waiting     string          `json:"waiting"`
+	Error       string          `json:"error"`
+	Stopped     *Stopped        `json:"stopped"`
+	Lag         map[int32]int64 `json:"lag"`
+	Batches     int64           `json:"batches"`
+	Rows        int64           `json:"rows"`
+	LastBatchAt *time.Time      `json:"last_batch_at"`
+	Pod         string          `json:"pod"`
+	Version     string          `json:"version"`
+	StartedAt   *time.Time      `json:"started_at"`
+	Revision    string          `json:"revision"`
+}
+
+// Polled is the answer to a report: the consumer's state and revision now.
+type Polled struct {
+	State    string `json:"state"`
+	Revision string `json:"revision"`
+}
+
+// Report sends the pod's report and returns the poll.
+func (c *Client) Report(ctx context.Context, r Report) (*Polled, error) {
+	var p Polled
+	ref, err := c.post(ctx, "/report", r, &p)
+	if err != nil || ref != nil {
+		if err := tokenRefused(ref, err); err != nil {
+			return nil, err
+		}
+		return nil, ref
+	}
+	return &p, nil
+}
+
+// tokenRefused is ErrToken for a 401, the error otherwise.
+func tokenRefused(ref *Refusal, err error) error {
+	if ref != nil && ref.Status == http.StatusUnauthorized {
+		return ErrToken
+	}
+	return err
 }

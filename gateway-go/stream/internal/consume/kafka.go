@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kadm"
@@ -34,6 +35,8 @@ type Kafka struct {
 	Group string    // the group the datasource's offsets are written to, for tools; "" for none
 	Opts  []kgo.Opt // the brokers, and how to reach them (TLS, SASL)
 
+	// the admin client is used by the loop and by the report's lag, from two goroutines
+	mu         sync.Mutex
 	admin      *kgo.Client
 	reader     *kgo.Client
 	partitions int
@@ -46,6 +49,8 @@ const pollWait = time.Second
 const pollRecords = 5000
 
 func (k *Kafka) adm() (*kadm.Client, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
 	if k.admin == nil {
 		cl, err := kgo.NewClient(k.Opts...)
 		if err != nil {
@@ -193,12 +198,47 @@ func (k *Kafka) Committed(ctx context.Context, offsets map[int32]int64) error {
 	return err
 }
 
-// Close ends the connections to the broker.
+// Lag is, for every partition of the topic, how many messages the broker keeps past `at` (a
+// partition not in `at` is behind by all it has): for the report, never for reading.
+func (k *Kafka) Lag(ctx context.Context, at map[int32]int64) (map[int32]int64, error) {
+	adm, err := k.adm()
+	if err != nil {
+		return nil, err
+	}
+	starts, err := adm.ListStartOffsets(ctx, k.Topic)
+	if err != nil {
+		return nil, err
+	}
+	ends, err := adm.ListEndOffsets(ctx, k.Topic)
+	if err != nil {
+		return nil, err
+	}
+	out := map[int32]int64{}
+	ends.Each(func(o kadm.ListedOffset) {
+		if o.Topic != k.Topic || o.Err != nil {
+			return
+		}
+		from, ok := at[o.Partition]
+		if !ok {
+			if s, found := starts.Lookup(k.Topic, o.Partition); found && s.Err == nil {
+				from = s.Offset
+			}
+		}
+		out[o.Partition] = max(o.Offset-from, 0)
+	})
+	return out, nil
+}
+
+// Close ends the connections to the broker; a second Close does nothing.
 func (k *Kafka) Close() {
 	if k.reader != nil {
 		k.reader.Close()
+		k.reader = nil
 	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
 	if k.admin != nil {
 		k.admin.Close()
+		k.admin = nil
 	}
 }

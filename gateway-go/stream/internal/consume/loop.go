@@ -138,7 +138,7 @@ func (l *Loop) retry(ctx context.Context, what string, try func() error) error {
 		}
 		var refused *Refused
 		var stale *staleBatch
-		if errors.As(err, &refused) || errors.As(err, &stale) {
+		if errors.As(err, &refused) || errors.As(err, &stale) || errors.Is(err, gateway.ErrToken) {
 			return err // not a thing waiting mends
 		}
 		l.say(func(s *State) { s.Doing, s.Waiting, s.Error = "waiting", what, err.Error() })

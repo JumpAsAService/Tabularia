@@ -1,5 +1,6 @@
 #!/bin/sh
-# The licences of what the data APIs' program links, for its image (dataapi/Dockerfile): every
+# The licences of what the data APIs' program links, for its image (dataapi/Dockerfile), and of
+# what the stream consumers' program links, for its own (stream/Dockerfile, run in stream/): every
 # module the build used (go list -deps, for this platform) must be in licences.json, reviewed by
 # hand, and carry its licence file; the files are copied to <out>/<module>/, and <out>/modules.json
 # lists the modules and their licences for the release's check (.github/scripts/image_licence_check.py
