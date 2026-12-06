@@ -33,16 +33,24 @@ appear in the new rows are left alone.
 
 ## What happens if it fails
 
-On every database except ClickHouse the deletion and the insertion are **one transaction**: if
-the run fails, the table is as it was before.
+On PostgreSQL, MySQL, MariaDB, SQL Server and Oracle the deletion and the insertion are **one
+transaction**: if the run fails, the table is as it was before.
 
 On **ClickHouse** there is no transaction across the two steps. The run writes the new rows to
 a staging table, deletes the old rows with a synchronous `DELETE`, then inserts from the
 staging table. If it fails in the middle, **run the flow again**: it brings the table right.
 The table must belong to the **MergeTree** family.
 
-On **Trino** the mode works only with connectors that can delete rows, such as Iceberg and
-Delta Lake.
+On **Trino** the connectors that change tables (Iceberg, Delta Lake) write only one statement
+at a time (autocommit), so it goes as on ClickHouse: the new rows are written to a staging table
+first, then the old rows are deleted and the new ones inserted. If it fails in the middle,
+**run the flow again**. **Replace** works the same way on Trino (the table is emptied, then
+filled), and **Append** inserts all the new rows in one statement. Delete and insert and Replace
+need a connector that can delete rows.
+
+To compare the key, the staging table takes the table's own column types (and, where the
+database has them, its collations), so a key that is text in the table and a number in the flow
+is compared as the table's text.
 
 ## dbt export
 

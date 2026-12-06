@@ -14,12 +14,22 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   the new rows' keys is deleted, then every new row is inserted. A key that comes back takes the
   place of its old rows, a new key is added, the others are left as they are, and running the
   flow twice leaves the same rows. A NULL in a key matches a NULL; keys that come on more than
-  one new row are all kept, and the run says how many there were. On every database the delete
-  and the inserts are one transaction; on ClickHouse, which has none, the rows are staged first
-  and a failure between the delete and the insert says that running the flow again puts the
-  table right (a MergeTree table is needed). On Trino the table's connector must delete rows
-  (Iceberg, Delta Lake). The dbt export makes such an Output an incremental model with
-  `delete+insert` on its key. ([write modes](docs/capabilities/write-modes.md))
+  one new row are all kept, and the run says how many there were. On PostgreSQL, MySQL, MariaDB,
+  SQL Server and Oracle the delete and the inserts are one transaction; on ClickHouse, which has
+  none, and on Trino, whose Iceberg and Delta Lake connectors write only in autocommit, the rows
+  are staged first and a failure between the delete and the insert says that running the flow
+  again puts the table right (a MergeTree table is needed on ClickHouse). Tried live on
+  PostgreSQL 16, MySQL 8.4, MariaDB 11.4, SQL Server 2022, Oracle 23, ClickHouse 24.8 and Trino 476
+  with Iceberg. The dbt export makes such an Output an incremental model with `delete+insert` on
+  its key. ([write modes](docs/capabilities/write-modes.md))
+- **Fixed: an Output could not write into a Trino table of Iceberg or Delta Lake.** Every write,
+  append and replace too, failed with «Catalog only supports writes using autocommit»: the rows
+  were written inside an explicit transaction, which these connectors refuse. Trino now writes
+  in autocommit through a staging table, so a failed load leaves the table as it was.
+- **Upgrading: let every part reach this version before using the new write modes.** While a
+  gateway, an engine or a worker of the previous version still runs, a run that appends to a
+  datasource or deletes and inserts into one is refused, or fails with a sentence, and changes
+  nothing; it never falls back to a whole rewrite. Run it again once the upgrade is done.
 - **A datasource read from a database can be refreshed by replacement by key.** Beside *Whole*
   and *Incremental*, a third refresh mode: **Incremental with replacement by key**. A refresh
   reads the rows past the cursor, as the incremental mode does, takes out of the datasource every
