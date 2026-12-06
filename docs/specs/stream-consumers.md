@@ -191,6 +191,26 @@ and at a change of what the pod is doing (not more often than every 5):
 What a consumer's page shows of it, and when a report is old enough to say the pod is gone, is
 piece 6's.
 
+## Piece 4: the object's API
+
+Written on 2026-12-06, after piece 3. Routes of the Go gateway only, with a person's session.
+
+| Topic | Decision |
+|---|---|
+| Where | On Kubernetes only, as the data APIs (the scripting environments' criterion: their namespace and registry). Elsewhere a consumer can be made, listed and edited (a draft), and turning one on answers 409 «Consumers of a stream need Kubernetes». No new setting of the installation |
+| Routes | `GET /stream-consumers` (every one the person sees), `GET /projects/{project_id}/stream-consumers`, `POST /projects/{project_id}/stream-consumers`, `GET`, `PATCH`, `DELETE /stream-consumers/{consumer_id}`, `POST /stream-consumers/{consumer_id}/start`, `POST /stream-consumers/{consumer_id}/stop` |
+| Who | VIEW on its folder sees it. EDIT on its folder makes, edits and deletes it, with CONNECT on the folder of the connection it names (when made, and when the connection changes). RUN on its folder starts and stops it. An observer only sees |
+| Making one | `{name, description, connection_id, topic, format, columns, settings, datasource_name}`. In one transaction: the datasource, of kind `stream`, in the same folder, named `datasource_name` (the consumer's name when not given), with no data yet (`key` empty) and the person as its owner; the consumer, `draft`, pointing at it. A name already taken in the folder, of a consumer or of a datasource: 409 |
+| Its checks | `name` 1 – 200 characters; `description` at most 2,000; `topic` 1 – 249 characters of `a-z A-Z 0-9 . _ -`; `format` `json` (`avro` answers 422 «comes with Avro»); `columns` 1 – 500 of `{name, type, path}`: a name of 1 – 128 characters, not beginning with `_`, once (its case aside: the engines do not tell `id` from `ID`); a type of the pod's (`text`, `integer`, `number`, `boolean`, `timestamp`, `timestamp_ms`, `date`, `json`); a path of at most 10 keys joined by dots, none empty (empty: the name, held to the same rule), kept trimmed; `settings` as piece 3 says, but strictly (a value out of bounds is a 422, not its default); the connection, of the kind `kafka` |
+| Editing | `PATCH` with any of the fields above. The name, the description and the settings at any time (a pod that is on reads them at its next report). The topic, the connection, the format and the columns **only while the consumer has read nothing** (no offset recorded, its datasource without data): afterwards 409 «The consumer has read from its topic: its topic, connection and columns stay as they are». And **only while it is not on** (409 «Stop the consumer before…»): a pod may be writing its first batch with what it read before, which would be committed from the old topic, with the old columns. The datasource is renamed on its own page |
+| Starting | `draft` or `paused` → `active`, with valid columns and a Kafka connection; the pod's token is forgotten (`pod_token_hash` empty): the orchestrator makes a new one with the pod (piece 5), and a pod of before is refused from then on. Already `active`: the same answer, nothing changed. Two starts at once change it once (the second finds it on) |
+| Stopping | `active` → `paused`; any other state: 409 |
+| Deleting | Into the trash (a kind of its own, `stream_consumer`): the consumer, its offsets and its status leave and come back together. **Its datasource stays**, with its rows: nothing feeds it any more. A consumer restored comes back `paused`, with no token; one whose datasource or connection was deleted meanwhile is restored after them («restore it first», the trash's rule) |
+| What it holds | A datasource fed by a consumer cannot be deleted: 409 «The datasource is fed by the consumer 'x': delete it first». A connection a consumer reads through: 409, its consumers named. In both, a consumer in a folder the person cannot see is counted, not named. A folder with a consumer: 409 «The folder contains consumers of a stream: move or delete them first». A deletion takes the datasource's line and then the consumer, in the order a commit takes them |
+| The answer | `{id, name, description, project_id, state, topic, format, columns, settings, connection: {id, name}, datasource: {id, name}, creator, created_at, updated_at, has_read, status: {batches, rows, last_batch_at, last_batch, reported_at, report, offsets}, can_edit, can_run, on_kubernetes}`; the lists, the same without `status.last_batch` and `status.offsets`. The name of the connection, and of the datasource, is null to whoever may not read its folder |
+| Audit | `stream_consumer.create`, `.update` (the fields changed), `.delete`, `.start`, `.stop` |
+| Not here | Moving and copying a consumer; its versions; lineage (piece 6) |
+
 ## Where the code goes
 
 ```
@@ -258,3 +278,34 @@ Piece 3.
   not a list, said; a report checked, cut, kept without touching the commits' totals, answered
   with the state and the revision; the routes open only to the consumer's own token.
 - On the test cluster with the program of `stream-service` piece 2 (there, «As built»).
+
+Piece 4.
+
+- `gateway-go/internal/streams/object.go`: the checks (`CheckName`, `CheckTopic`, `CheckFormat`,
+  `CheckColumns`, `CheckSettings`), the rows (`Load`, `In`, `Insert` with its datasource,
+  `Update`, `SetState`, `HasRead`, `StatusOf`), who holds what (`FeedersOf`, `ReadersOf`).
+  `gateway-go/internal/api/stream_consumers.go`: the eight routes, Go only.
+- The trash: the kind `stream_consumer` (its offsets and its status kept with it; restored
+  `paused`, with no token, by a tidy statement). The kinds `connection`, `datasource` and
+  `folder` now refuse their deletion under a consumer, with the consumer named (they were held
+  only by the database's RESTRICT, with no row possible until now).
+- The frontend, only what the trash and the audit need: the kind's label in five languages and
+  its icon (`RadioReceiver`), the five audit actions. The consumers' page is piece 6.
+- Tests on the real schema, through the routes as the server mounts them: made with its
+  datasource (kind `stream`, empty, the person's), the names taken (the consumer's, the
+  datasource's); every check; who may do what (a viewer, an outsider, a connection whose
+  folder the person may not connect with); the topic, the connection and the columns fixed
+  once an offset is recorded, the rest editable; started (the token forgotten), started again
+  (nothing), stopped, refused without columns, with a connection no longer Kafka, without
+  Kubernetes; deleted with its offsets and status and restored paused, the trash on and off;
+  its datasource, its connection and its folder not deleted under it.
+- **The review** (2026-12-06, before the commit) found, and it was mended: the fixed fields
+  could change while the pod wrote its first batch with the old ones (now refused while the
+  consumer is on); a deletion locked the consumer's rows in the other order from a commit's and
+  could deadlock with one (now the datasource's line, then the consumer, as a commit); the
+  names of a connection and a datasource the person may not read were shown, and the refusals
+  named consumers of folders the person cannot see (now null, and counted); a column's path was
+  checked trimmed and kept as sent, and a name used as its path was not checked; two columns
+  differing only by case passed; a start or a stop overtaken by another request, or by a
+  deletion, answered 500 (now the consumer as it is, or 404); a moment to start from with a
+  fraction of a second came back without it, and a page sending the settings back changed them.
