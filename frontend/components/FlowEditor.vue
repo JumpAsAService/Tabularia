@@ -1261,7 +1261,7 @@ function walkGraph(way: Walk) {
   selectOnCanvas(to)
   nextTick(() => {
     focusNodeOf(canvasEl.value, to)
-    revealNode(to)
+    revealNode(to, true)
   })
 }
 
@@ -1465,8 +1465,12 @@ function addStep(parentId: string, opType: string, params: Record<string, any>, 
   return id
 }
 
-/** Brings a node into view when it is not whole on the canvas, at the zoom there is. */
-function revealNode(id: string) {
+/**
+ * Brings a node into view when it is not whole on the canvas, at the zoom there is: over 300ms
+ * after a pointer action, at once when the keyboard walks the graph (a key pressed again and
+ * again must not wait for the view) and under reduced motion.
+ */
+function revealNode(id: string, instant = false) {
   const n = findNode(id)
   if (!n) return
   const { x, y, zoom } = getViewport()
@@ -1476,7 +1480,7 @@ function revealNode(id: string) {
   const top = n.computedPosition.y * zoom + y
   const pane = paneSize.value
   if (left >= 8 && top >= 8 && left + w * zoom <= pane.width - 8 && top + h * zoom <= pane.height - 8) return
-  setCenter(n.computedPosition.x + w / 2, n.computedPosition.y + h / 2, { zoom, duration: reducedMotion() ? 0 : 300 })
+  setCenter(n.computedPosition.x + w / 2, n.computedPosition.y + h / 2, { zoom, duration: instant || reducedMotion() ? 0 : 300 })
 }
 
 /** The node a Models palette item makes («model:linear», «model:arima:sarima», «model_predict»), or null. */
@@ -1797,7 +1801,7 @@ function autoLayout() {
     const n = findNode(id)
     if (n) n.position = pos
   }
-  nextTick(() => fitView({ padding: 0.15, duration: 300 }))
+  nextTick(() => fitView({ padding: 0.15, duration: reducedMotion() ? 0 : 300 }))
 }
 
 // ── Drag & drop from the components' sidebar ─────────────────────────────
