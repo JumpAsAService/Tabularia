@@ -493,3 +493,77 @@ def test_a_single_file_is_deleted_the_same_with_or_without_parts(storage, deleti
     one = upload_df(storage, TABLE, ONE)
     deleting(BUCKET, one.key, with_parts=True)
     assert not storage.blobs
+
+
+# ── a refresh by delete and insert (docs/specs/delete-insert.md) ──────────────────────────────
+@pytest.fixture
+def changing(monkeypatch):
+    """A table with a modification time: a row changed at the source gets a newer one."""
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE orders (id INTEGER, status TEXT, changed INTEGER)")
+    asked: list[str] = []
+
+    def driver(_conn, query):
+        asked.append(query)
+        cur = db.cursor()
+        cur.execute(query)
+        yield from _dbapi_batches(cur, batch_rows=4)
+
+    monkeypatch.setitem(db_source._DRIVERS, "postgresql", driver)
+    db.executemany("INSERT INTO orders VALUES (?, ?, ?)", [(1, "new", 1), (2, "new", 2), (3, "new", 3)])
+    return db, asked
+
+
+CHANGING = DbSourceSpec(mode="table", ref="orders", sort_keys=["id"])
+
+
+def test_a_row_changed_at_the_source_replaces_its_old_self(storage, changing):
+    db, asked = changing
+    ingest_db_to_parquet(conn(), CHANGING, BUCKET, ONE, storage=storage)
+    db.execute("UPDATE orders SET status = 'paid', changed = 4 WHERE id = 2")
+    db.execute("INSERT INTO orders VALUES (4, 'new', 5)")
+    result = append_db_to_parts(conn(), CHANGING, BUCKET, ONE, run_key(1), "changed", storage=storage, keys=["id"])
+    assert asked[-1] == 'SELECT * FROM "orders" WHERE "changed" > 3 ORDER BY "id"'
+    assert (result["rows"], result["rows_added"], result["rows_deleted"], result["parts_rewritten"]) == (4, 2, 1, 1)
+    assert result["cursor"]["max"] == 5
+
+
+def test_a_refresh_by_delete_and_insert_without_a_key_is_refused_never_an_append(storage, changing):
+    ingest_db_to_parquet(conn(), CHANGING, BUCKET, ONE, storage=storage)
+    with pytest.raises(db_source.DbSourceError, match="has no key"):
+        append_db_to_parts(conn(), CHANGING, BUCKET, ONE, run_key(1), "changed", storage=storage, keys=[])
+
+
+def test_the_task_answers_as_a_delete_and_insert(storage, changing, monkeypatch):
+    import app.utils
+    from app.tasks.jobs import ingest_database_task
+
+    db, _ = changing
+    ingest_db_to_parquet(conn(), CHANGING, BUCKET, ONE, storage=storage)
+    db.execute("UPDATE orders SET status = 'paid', changed = 4 WHERE id IN (1, 2)")
+    monkeypatch.setattr(app.utils, "get_storage_service", lambda: storage)
+    result = ingest_database_task(conn().model_dump(), CHANGING.model_dump(), BUCKET, output_key=run_key(1),
+                                  append={"bucket": BUCKET, "key": ONE, "cursor_column": "changed"},
+                                  delete_insert={"keys": ["id"]})
+    assert (result["mode"], result["appended"], result["base_key"]) == ("delete_insert", True, ONE)
+    assert (result["rows_written"], result["rows_deleted"], result["rows"], result["duplicate_keys"]) == (2, 2, 3, 0)
+    assert result["dropped"] == [ONE]  # the one file was written again without ids 1 and 2
+    with pytest.raises(ValueError, match="comes with `append`"):
+        ingest_database_task(conn().model_dump(), CHANGING.model_dump(), BUCKET, output_key=run_key(2),
+                             delete_insert={"keys": ["id"]})
+
+
+def test_the_route_hands_the_task_its_key_as_a_keyword_of_its_own(monkeypatch):
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from app.api.routes import db
+    from app.tasks import jobs
+
+    queued = {}
+    monkeypatch.setattr(jobs.ingest_database_task, "delay", lambda **kwargs: queued.update(kwargs) or SimpleNamespace(id="t-1"))
+    db.ingest(route_request(output_key=run_key(1), append={"key": ONE, "cursor_column": "id"}, delete_insert={"keys": ["id"]}))
+    assert queued["delete_insert"] == {"keys": ["id"]} and "keys" not in queued["append"]
+    with pytest.raises(HTTPException):
+        db.ingest(route_request(output_key=ONE, delete_insert={"keys": ["id"]}))

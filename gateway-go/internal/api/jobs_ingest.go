@@ -29,7 +29,7 @@ func (e *httpError) Error() string { return e.Detail }
 type jobDatasource struct {
 	ID, ProjectID                    int64
 	Name, Bucket, Key, SortKeys      string
-	RefreshMode                      string
+	RefreshMode, KeyColumns          string
 	CursorColumn                     *string
 	ConnectionID, RefreshScheduledBy *int64
 	SourceType, SourceRef, Schedule  *string
@@ -43,10 +43,11 @@ type jobDatasource struct {
 func loadJobDatasource(ctx context.Context, q perm.Querier, id int64) (*jobDatasource, error) {
 	var x jobDatasource
 	err := q.QueryRow(ctx, `SELECT id, project_id, name, bucket, key, sort_keys, connection_id, refresh_scheduled_by, source_type,
-		source_ref, refreshed_at, updated_at, created_at, next_refresh_at, refresh_schedule, refresh_mode, cursor_column
-		FROM datasources WHERE id = $1`, id).
+		source_ref, refreshed_at, updated_at, created_at, next_refresh_at, refresh_schedule, refresh_mode, cursor_column,
+		key_columns FROM datasources WHERE id = $1`, id).
 		Scan(&x.ID, &x.ProjectID, &x.Name, &x.Bucket, &x.Key, &x.SortKeys, &x.ConnectionID, &x.RefreshScheduledBy, &x.SourceType,
-			&x.SourceRef, &x.RefreshedAt, &x.UpdatedAt, &x.CreatedAt, &x.NextRefreshAt, &x.RefreshSchedule, &x.RefreshMode, &x.CursorColumn)
+			&x.SourceRef, &x.RefreshedAt, &x.UpdatedAt, &x.CreatedAt, &x.NextRefreshAt, &x.RefreshSchedule, &x.RefreshMode, &x.CursorColumn,
+			&x.KeyColumns)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -65,7 +66,19 @@ func (x *jobDatasource) source(whole bool) *runlaunch.Source {
 		cursor = *x.CursorColumn
 	}
 	return &runlaunch.Source{ID: x.ID, Bucket: x.Bucket, Key: x.Key, SourceType: x.SourceType, SourceRef: x.SourceRef, SortKeys: x.SortKeys,
-		RefreshMode: x.RefreshMode, CursorColumn: cursor, Whole: whole}
+		RefreshMode: x.RefreshMode, CursorColumn: cursor, KeyColumns: keyColumns(x.KeyColumns), Whole: whole}
+}
+
+// keyColumns is the JSON list of datasources.key_columns, as strings ([] when it is not one).
+func keyColumns(text string) []string {
+	items, _ := loadOr(text, "[]", []any{}).([]any)
+	out := []string{}
+	for _, it := range items {
+		if s, ok := it.(string); ok && s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // startRefreshIfFree is start_refresh_if_free: the new run's id, 0 when an import or a

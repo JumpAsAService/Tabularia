@@ -2675,6 +2675,7 @@ export default {
     "refreshDatasource": "Datenquelle aktualisieren",
     "compaction": "Verdichtung",
     "rowsAdded": "{n} Zeile hinzugefügt | {n} Zeilen hinzugefügt",
+    "rowsReplaced": "{n} Zeile ersetzt | {n} Zeilen ersetzt",
     "partsCount": "{n} Teil | {n} Teile",
     "sync": "Synchronisierung",
     "runNumber": "Ausführung Nr. {id}",
@@ -5051,7 +5052,7 @@ export default {
   "refreshMode": {
     "heading": "Aktualisierungsmodus",
     "helpLabel": "Hilfe: Aktualisierungsmodus",
-    "help": "Eine inkrementelle Aktualisierung liest aus der Quelle nur die Zeilen, deren Cursor über dem höchsten bereits vorhandenen liegt, und fügt sie als einen weiteren Teil hinzu. An der Quelle geänderte oder gelöschte Zeilen kommen nur mit einer Synchronisierung an, die alles neu liest.",
+    "help": "Eine inkrementelle Aktualisierung liest aus der Quelle nur die Zeilen, deren Cursor über dem höchsten bereits vorhandenen liegt, und fügt sie als einen weiteren Teil hinzu. An der Quelle geänderte oder gelöschte Zeilen kommen nur mit einer Synchronisierung an, die alles neu liest. Bei der Ersetzung nach Schlüssel werden die bereits vorhandenen Zeilen mit demselben Schlüssel wie die neuen Zeilen entfernt, sodass der Cursor ein Änderungsdatum sein kann; an der Quelle gelöschte Zeilen bleiben bis zu einer Synchronisierung.",
     "whole": "Vollständig",
     "wholeHint": "Liest bei jeder Aktualisierung alles neu.",
     "incremental": "Inkrementell",
@@ -5069,7 +5070,14 @@ export default {
     "inParts": "in Teilen",
     "inPartsTitle": "In mehreren Dateien gehalten, bis eine Synchronisierung oder eine Verdichtung sie in eine einzige schreibt.",
     "syncNowTitle": "Jetzt synchronisieren: liest die gesamte Quelle neu und ersetzt die Teile durch eine Datei",
-    "refreshNowTitle": "Jetzt aktualisieren: liest nur die neuen Zeilen der Quelle"
+    "refreshNowTitle": "Jetzt aktualisieren: liest nur die neuen Zeilen der Quelle",
+    "deleteInsert": "Inkrementell mit Ersetzung nach Schlüssel",
+    "deleteInsertHint": "Fügt die neuen Zeilen hinzu und ersetzt die geänderten, erkannt am Schlüssel.",
+    "keys": "Schlüsselspalten",
+    "keysNeeded": "Wählen Sie mindestens eine Schlüsselspalte, um speichern zu können.",
+    "keyUnfit": "Eine Gleitkommaspalte, eine Liste oder eine Struktur kann kein Schlüssel sein.",
+    "warnCursorDeleteInsert": "Der Cursor darf nur wachsen, kann aber ein Änderungsdatum sein: Eine an der Quelle geänderte Zeile kommt zurück und ersetzt die alte, erkannt am Schlüssel.",
+    "warnKeys": "Der Schlüssel muss eine Zeile an der Quelle identifizieren: Haben zwei neue Zeilen denselben Schlüssel, bleiben beide, und die Aktualisierung meldet es. Ein NULL-Schlüssel ist gleich einem anderen NULL-Schlüssel."
   },
   "sortKeys": {
     "heading": "Sortierung",

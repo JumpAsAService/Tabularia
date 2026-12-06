@@ -804,6 +804,8 @@ class DatasourceOut(BaseModel):
     # is kept in several files now, until a sync or a compaction
     refresh_mode: str = "snapshot"
     cursor_column: Optional[str] = None
+    # `delete_insert`: the key's columns (docs/specs/delete-insert.md)
+    key_columns: list[str] = Field(default_factory=list)
     in_parts: bool = False
     updated_at: Optional[UtcDateTime] = None
     # The data contract, when one is turned on: what the state icon needs (see
@@ -822,9 +824,12 @@ class DatasourceUpdate(BaseModel):
     sort_keys: Optional[list[str]] = Field(default=None, max_length=32)
     # set = how the next refreshes read the source. `append` needs `cursor_column`, one of
     # the datasource's columns (a number, a date or a timestamp); `snapshot` forgets it.
-    # Datasources read from a table or a query of a database only.
-    refresh_mode: Optional[Literal["snapshot", "append"]] = None
+    # Datasources read from a table or a query of a database only. `delete_insert` needs the
+    # cursor and `key_columns` (1 to 20 of its columns, not floating-point): the rows past the
+    # cursor replace the rows held with the same key (docs/specs/delete-insert.md).
+    refresh_mode: Optional[Literal["snapshot", "append", "delete_insert"]] = None
     cursor_column: Optional[str] = Field(default=None, max_length=255)
+    key_columns: Optional[list[str]] = Field(default=None, max_length=20)
 
 
 class ScheduleUpdate(BaseModel):

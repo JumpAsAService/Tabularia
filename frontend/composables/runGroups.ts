@@ -89,16 +89,23 @@ export function runOpens(r: GroupableRun): RunOpens | null {
  *  datasource (`rows_added`, and `parts` once there are some: absent when nothing was added), or
  *  a sync (a whole read of one). Null for a refresh as before, and for notes that are about
  *  something else (the values a range skipped). */
-export type IngestMode = { mode: 'append'; rowsAdded: number; parts: number | null } | { mode: 'sync' }
+export type IngestMode =
+  | { mode: 'append'; rowsAdded: number; parts: number | null }
+  | { mode: 'delete_insert'; rowsAdded: number; rowsDeleted: number; parts: number | null }
+  | { mode: 'sync' }
 
 export function ingestMode(notes: string | null | undefined): IngestMode | null {
   if (!notes) return null
   try {
     const n = JSON.parse(notes)
     if (n?.mode === 'sync') return { mode: 'sync' }
-    if (n?.mode !== 'append') return null
+    if (n?.mode !== 'append' && n?.mode !== 'delete_insert') return null
     const added = Number(n.rows_added)
     const parts = Number(n.parts)
+    if (n.mode === 'delete_insert') {
+      const deleted = Number(n.rows_deleted)
+      return { mode: 'delete_insert', rowsAdded: Number.isFinite(added) && added > 0 ? added : 0, rowsDeleted: Number.isFinite(deleted) && deleted > 0 ? deleted : 0, parts: parts > 0 ? parts : null }
+    }
     return { mode: 'append', rowsAdded: Number.isFinite(added) && added > 0 ? added : 0, parts: parts > 0 ? parts : null }
   } catch {
     return null

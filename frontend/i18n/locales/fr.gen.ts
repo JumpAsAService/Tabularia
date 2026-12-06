@@ -2675,6 +2675,7 @@ export default {
     "refreshDatasource": "actualisation de la source de données",
     "compaction": "compactage",
     "rowsAdded": "{n} ligne ajoutée | {n} lignes ajoutées",
+    "rowsReplaced": "{n} ligne remplacée | {n} lignes remplacées",
     "partsCount": "{n} partie | {n} parties",
     "sync": "synchronisation",
     "runNumber": "exécution nº{id}",
@@ -5051,7 +5052,7 @@ export default {
   "refreshMode": {
     "heading": "Mode d'actualisation",
     "helpLabel": "Aide : mode d'actualisation",
-    "help": "Une actualisation incrémentale ne lit à la source que les lignes dont le curseur dépasse le plus élevé déjà présent, et les ajoute comme une partie de plus. Les lignes modifiées ou supprimées à la source n'arrivent qu'avec une synchronisation, qui relit tout.",
+    "help": "Une actualisation incrémentale ne lit à la source que les lignes dont le curseur dépasse le plus élevé déjà présent, et les ajoute comme une partie de plus. Les lignes modifiées ou supprimées à la source n'arrivent qu'avec une synchronisation, qui relit tout. Avec le remplacement par clé, les lignes déjà présentes ayant la même clé que les nouvelles lignes sont retirées, si bien que le curseur peut être une date de modification ; les lignes supprimées à la source restent jusqu'à une synchronisation.",
     "whole": "Complète",
     "wholeHint": "Relit tout à chaque actualisation.",
     "incremental": "Incrémentale",
@@ -5069,7 +5070,14 @@ export default {
     "inParts": "en parties",
     "inPartsTitle": "Conservée en plusieurs fichiers jusqu'à ce qu'une synchronisation ou un compactage les écrive en un seul.",
     "syncNowTitle": "Synchroniser maintenant : relit toute la source et remplace les parties par un seul fichier",
-    "refreshNowTitle": "Actualiser maintenant : lit seulement les lignes nouvelles à la source"
+    "refreshNowTitle": "Actualiser maintenant : lit seulement les lignes nouvelles à la source",
+    "deleteInsert": "Incrémental avec remplacement par clé",
+    "deleteInsertHint": "Ajoute les nouvelles lignes et remplace celles modifiées, reconnues par la clé.",
+    "keys": "Colonnes clé",
+    "keysNeeded": "Choisissez au moins une colonne clé pour pouvoir enregistrer.",
+    "keyUnfit": "Une colonne à virgule flottante, une liste ou une structure ne peut pas être une clé.",
+    "warnCursorDeleteInsert": "Le curseur ne doit que croître, mais peut être une date de modification : une ligne modifiée à la source revient et remplace l'ancienne, reconnue par la clé.",
+    "warnKeys": "La clé doit identifier une ligne à la source : si deux nouvelles lignes ont la même clé, les deux restent et la mise à jour le signale. Une clé NULL est égale à une autre clé NULL."
   },
   "sortKeys": {
     "heading": "Tri",

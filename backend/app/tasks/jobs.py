@@ -721,6 +721,7 @@ def ingest_database_task(
     output_key: str,
     contract: dict[str, Any] | None = None,
     append: dict[str, Any] | None = None,
+    delete_insert: dict[str, Any] | None = None,
 ) -> dict:
     """
     Ingest from a database: runs the source (table or SQL) and writes the result as
@@ -735,6 +736,10 @@ def ingest_database_task(
     worker that does not know the argument refuses the task: it must never read everything
     into a manifest's key.
 
+    `delete_insert` (`{keys}`, with `append`): the rows read past the cursor replace the rows
+    held with the same key (docs/specs/delete-insert.md). A keyword of its own, so that a
+    worker that does not know it refuses the task instead of appending the rows.
+
     `connection.password_encrypted` is encrypted (Fernet, the key shared with the
     gateway): the clear password never goes through the broker.
     """
@@ -744,8 +749,11 @@ def ingest_database_task(
     logger.info(f"🚀 Starting ingest_database_task: {conn.db_type}@{conn.host} → {output_key}")
 
     advances = _Progress()
+    if delete_insert and not append:
+        raise ValueError("a delete and insert is an incremental refresh: it comes with `append`")
     if append:
-        return _append_database(conn, DbSourceSpec(**source), bucket, output_key, contract, append, advances)
+        keys = list((delete_insert or {}).get("keys") or []) if delete_insert is not None else None
+        return _append_database(conn, DbSourceSpec(**source), bucket, output_key, contract, append, advances, keys)
     result = ingest_db_to_parquet(
         conn=conn,
         source=DbSourceSpec(**source),
@@ -775,7 +783,7 @@ def ingest_database_task(
 
 
 def _append_database(conn, source, bucket: str, manifest_key: str, contract: dict[str, Any] | None,
-                     append: dict[str, Any], advances) -> dict:
+                     append: dict[str, Any], advances, keys: list[str] | None = None) -> dict:
     """`ingest_database_task` as an incremental refresh. `rows_written` is what the run wrote,
     the rows added; `rows` and `columns` are the datasource's, when it changed. `base_key` is
     the version the rows were added to: the gateway moves the datasource only if it still
@@ -784,11 +792,12 @@ def _append_database(conn, source, bucket: str, manifest_key: str, contract: dic
 
     base = append["key"]
     result = append_db_to_parts(conn, source, append.get("bucket") or bucket, base, manifest_key,
-                                append.get("cursor_column") or "", progress=advances)
-    logger.info(f"✅ Completed ingest_database_task (append): {result['key']} (+{result['rows_added']} rows)")
+                                append.get("cursor_column") or "", progress=advances, keys=keys)
+    mode = "delete_insert" if keys is not None else "append"
+    logger.info(f"✅ Completed ingest_database_task ({mode}): {result['key']} (+{result['rows_added']} rows)")
     out = {
         "status": "success",
-        "mode": "append",
+        "mode": mode,
         "bucket": bucket,
         "appended": result["appended"],
         "base_key": base,
@@ -797,7 +806,7 @@ def _append_database(conn, source, bucket: str, manifest_key: str, contract: dic
         "dropped": result["dropped"],
         "processed_at": time.time(),
     }
-    for member in ("rows", "columns", "parts", "cursor"):
+    for member in ("rows", "columns", "parts", "cursor", "rows_deleted", "parts_rewritten", "duplicate_keys"):
         if member in result:
             out[member] = result[member]
     if contract:

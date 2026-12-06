@@ -2703,6 +2703,7 @@ export default {
     "refreshDatasource": "aggiornamento datasource",
     "compaction": "compattazione",
     "rowsAdded": "{n} riga aggiunta | {n} righe aggiunte",
+    "rowsReplaced": "{n} riga sostituita | {n} righe sostituite",
     "partsCount": "{n} parte | {n} parti",
     "sync": "sincronizzazione",
     "runNumber": "run #{id}",
@@ -5079,7 +5080,7 @@ export default {
   "refreshMode": {
     "heading": "Modalità di aggiornamento",
     "helpLabel": "Aiuto: modalità di aggiornamento",
-    "help": "Un aggiornamento incrementale legge dalla sorgente solo le righe il cui cursore supera il più alto già presente e le aggiunge come una parte in più. Le righe modificate o cancellate alla sorgente arrivano solo con una sincronizzazione, che rilegge tutto.",
+    "help": "Un aggiornamento incrementale legge dalla sorgente solo le righe il cui cursore supera il più alto già presente e le aggiunge come una parte in più. Le righe modificate o cancellate alla sorgente arrivano solo con una sincronizzazione, che rilegge tutto. Con la sostituzione per chiave le righe già presenti con la stessa chiave delle righe nuove vengono tolte, così il cursore può essere una data di modifica; le righe cancellate alla sorgente restano comunque fino a una sincronizzazione.",
     "whole": "Completo",
     "wholeHint": "Rilegge tutto a ogni aggiornamento.",
     "incremental": "Incrementale",
@@ -5097,7 +5098,14 @@ export default {
     "inParts": "in parti",
     "inPartsTitle": "Tenuta in più file finché una sincronizzazione o una compattazione non li scrive in uno solo.",
     "syncNowTitle": "Sincronizza ora: rilegge tutta la sorgente e sostituisce le parti con un solo file",
-    "refreshNowTitle": "Aggiorna ora: legge solo le righe nuove alla sorgente"
+    "refreshNowTitle": "Aggiorna ora: legge solo le righe nuove alla sorgente",
+    "deleteInsert": "Incrementale con sostituzione per chiave",
+    "deleteInsertHint": "Aggiunge le righe nuove e sostituisce quelle modificate, riconosciute dalla chiave.",
+    "keys": "Colonne chiave",
+    "keysNeeded": "Scegli almeno una colonna chiave per poter salvare.",
+    "keyUnfit": "Una colonna a virgola mobile, una lista o una struttura non può essere chiave.",
+    "warnCursorDeleteInsert": "Il cursore deve solo crescere, ma può essere una data di modifica: una riga modificata alla sorgente torna e sostituisce la vecchia, riconosciuta dalla chiave.",
+    "warnKeys": "La chiave deve identificare una riga alla sorgente: se due righe nuove hanno la stessa chiave, restano entrambe e l'aggiornamento lo segnala. Una chiave NULL è uguale a un'altra chiave NULL."
   },
   "sortKeys": {
     "heading": "Ordinamento",

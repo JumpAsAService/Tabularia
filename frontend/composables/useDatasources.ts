@@ -33,8 +33,10 @@ export interface DatasourceInfo {
   next_refresh_at: string | null
   // database datasources read from a table or a query: `append` reads only the rows past the
   // cursor and adds them as one more part; `snapshot` (the default) reads everything again
-  refresh_mode: 'snapshot' | 'append'
+  // `delete_insert` also removes the rows whose key arrives again (the cursor may be a modification date)
+  refresh_mode: 'snapshot' | 'append' | 'delete_insert'
   cursor_column: string | null
+  key_columns?: string[] // delete_insert only: 1 to 20 columns that identify a row
   // kept in several files, until a sync or a compaction writes them into one
   in_parts: boolean
   updated_at: string | null
@@ -232,8 +234,9 @@ export function useDatasources() {
         project_id: number
         column_descriptions: Record<string, string>
         sort_keys: string[] // database datasources only; applies from the next refresh
-        refresh_mode: 'snapshot' | 'append' // append needs `cursor_column`; snapshot forgets it
+        refresh_mode: 'snapshot' | 'append' | 'delete_insert' // append needs `cursor_column`, delete_insert also `key_columns`; snapshot forgets both
         cursor_column: string | null
+        key_columns: string[]
       }>,
     ) => apiFetch<DatasourceInfo>(`/datasources/${id}`, { method: 'PATCH', body }),
 

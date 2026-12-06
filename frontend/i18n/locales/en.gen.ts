@@ -2703,6 +2703,7 @@ export default {
     "refreshDatasource": "refresh datasource",
     "compaction": "compaction",
     "rowsAdded": "{n} row added | {n} rows added",
+    "rowsReplaced": "{n} row replaced | {n} rows replaced",
     "partsCount": "{n} part | {n} parts",
     "sync": "sync",
     "runNumber": "run #{id}",
@@ -5079,7 +5080,7 @@ export default {
   "refreshMode": {
     "heading": "Refresh mode",
     "helpLabel": "Help: refresh mode",
-    "help": "An incremental refresh reads from the source only the rows whose cursor is past the highest one already here, and adds them as one more part. Rows changed or deleted at the source arrive only with a sync, which reads everything again.",
+    "help": "An incremental refresh reads from the source only the rows whose cursor is past the highest one already here, and adds them as one more part. Rows changed or deleted at the source arrive only with a sync, which reads everything again. With replacement by key, the rows already present with the same key as the new rows are removed, so the cursor may be a modification date; rows deleted at the source stay until a sync.",
     "whole": "Whole",
     "wholeHint": "Reads everything again at every refresh.",
     "incremental": "Incremental",
@@ -5097,7 +5098,14 @@ export default {
     "inParts": "in parts",
     "inPartsTitle": "Kept in several files until a sync or a compaction writes them into one.",
     "syncNowTitle": "Sync now: reads the whole source again and replaces the parts with one file",
-    "refreshNowTitle": "Refresh now: reads only the rows that are new at the source"
+    "refreshNowTitle": "Refresh now: reads only the rows that are new at the source",
+    "deleteInsert": "Incremental with replacement by key",
+    "deleteInsertHint": "Adds the new rows and replaces the modified ones, matched by key.",
+    "keys": "Key columns",
+    "keysNeeded": "Choose at least one key column to be able to save.",
+    "keyUnfit": "A floating-point column, a list or a struct cannot be a key.",
+    "warnCursorDeleteInsert": "The cursor must only grow, but it may be a modification date: a row modified at the source comes back and replaces the old one, matched by key.",
+    "warnKeys": "The key must identify a row at the source: if two new rows have the same key, both stay and the refresh reports it. A NULL key equals another NULL key."
   },
   "sortKeys": {
     "heading": "Order",

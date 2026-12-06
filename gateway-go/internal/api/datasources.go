@@ -53,6 +53,7 @@ type DatasourceOut struct {
 	NextRefreshAt      *string          `json:"next_refresh_at"`
 	RefreshMode        string           `json:"refresh_mode"`
 	CursorColumn       *string          `json:"cursor_column"`
+	KeyColumns         []string         `json:"key_columns"`
 	InParts            bool             `json:"in_parts"`
 	UpdatedAt          *string          `json:"updated_at"`
 	Contract           *ContractSummary `json:"contract"`
@@ -67,19 +68,19 @@ type datasourceRow struct {
 	SourceType, SourceRef, RefreshSchedule *string
 	RefreshedAt, NextRefreshAt             *time.Time
 	UpdatedAt                              time.Time
-	RefreshMode                            string
+	RefreshMode, KeyColumns                string
 	CursorColumn                           *string
 }
 
 const datasourceColumns = `id, project_id, name, description, bucket, key, kind, owner_id, rows, flow_id, connection_id,
 	columns, sort_keys, column_descriptions, source_type, source_ref, refresh_schedule, refreshed_at, next_refresh_at, updated_at,
-	refresh_mode, cursor_column`
+	refresh_mode, cursor_column, key_columns`
 
 func scanDatasource(row pgx.Row) (datasourceRow, error) {
 	var d datasourceRow
 	err := row.Scan(&d.ID, &d.ProjectID, &d.Name, &d.Description, &d.Bucket, &d.Key, &d.Kind, &d.OwnerID, &d.Rows, &d.FlowID,
 		&d.ConnectionID, &d.Columns, &d.SortKeys, &d.ColumnDescriptions, &d.SourceType, &d.SourceRef, &d.RefreshSchedule,
-		&d.RefreshedAt, &d.NextRefreshAt, &d.UpdatedAt, &d.RefreshMode, &d.CursorColumn)
+		&d.RefreshedAt, &d.NextRefreshAt, &d.UpdatedAt, &d.RefreshMode, &d.CursorColumn, &d.KeyColumns)
 	return d, err
 }
 
@@ -188,7 +189,7 @@ func datasourceOut(d datasourceRow, refreshing bool, contract *ContractSummary) 
 		FlowID: d.FlowID, ConnectionID: d.ConnectionID, SourceType: d.SourceType, SourceRef: d.SourceRef,
 		RefreshedAt: isoPtr(d.RefreshedAt), Refreshing: refreshing, RefreshSchedule: d.RefreshSchedule,
 		NextRefreshAt: isoPtr(d.NextRefreshAt), RefreshMode: d.RefreshMode, CursorColumn: d.CursorColumn,
-		InParts: runlaunch.InParts(d.Key), UpdatedAt: isoPtr(&d.UpdatedAt), Contract: contract,
+		KeyColumns: keyColumns(d.KeyColumns), InParts: runlaunch.InParts(d.Key), UpdatedAt: isoPtr(&d.UpdatedAt), Contract: contract,
 	}, nil
 }
 

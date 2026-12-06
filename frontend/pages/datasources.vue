@@ -95,11 +95,23 @@ function toggleKey(d: DatasourceInfo, name: string) {
 // Refresh mode, saved with the same button. A database datasource read from a table or a query
 // only: whole (every refresh reads everything, as always) or incremental (a refresh reads the rows
 // past a cursor and adds them as a part). The cursor is picked among the columns that can be one.
-const modeDrafts = reactive<Record<number, 'snapshot' | 'append'>>({})
+const modeDrafts = reactive<Record<number, 'snapshot' | 'append' | 'delete_insert'>>({})
 const cursorDrafts = reactive<Record<number, string>>({})
+// the key of delete and insert: the columns that identify a row, in the order they were ticked
+// (the sort-key drafts above are another thing)
+const matchKeyDrafts = reactive<Record<number, string[]>>({})
+const isIncremental = (d: DatasourceInfo) => modeOf(d) !== 'snapshot'
+const isDeleteInsert = (d: DatasourceInfo) => modeOf(d) === 'delete_insert'
+const matchKeysOf = (d: DatasourceInfo) => (isDeleteInsert(d) ? matchKeyDrafts[d.id] ?? [] : [])
+// a floating point number, a list or a struct cannot identify a row
+const matchKeyUnfit = (dtype: string) => /^(Float|List|Array|Struct)/.test(dtype ?? '')
+function toggleMatchKey(d: DatasourceInfo, name: string) {
+  const cur = matchKeyDrafts[d.id] ?? []
+  matchKeyDrafts[d.id] = cur.includes(name) ? cur.filter((k) => k !== name) : [...cur, name]
+}
 const canEditMode = (d: DatasourceInfo) => d.kind === 'database' && (d.source_type === 'table' || d.source_type === 'sql')
 const modeOf = (d: DatasourceInfo) => modeDrafts[d.id] ?? d.refresh_mode ?? 'snapshot'
-const cursorOf = (d: DatasourceInfo) => (modeOf(d) === 'append' ? cursorDrafts[d.id] ?? '' : '')
+const cursorOf = (d: DatasourceInfo) => (modeOf(d) !== 'snapshot' ? cursorDrafts[d.id] ?? '' : '')
 const cursorChoices = (d: DatasourceInfo) => cursorColumns(d.columns)
 // the saved cursor stays in the list even if it is no longer an eligible column (renamed at the source)
 const cursorOptions = (d: DatasourceInfo): { name: string; gone: boolean }[] => {
@@ -108,9 +120,10 @@ const cursorOptions = (d: DatasourceInfo): { name: string; gone: boolean }[] => 
   return [...names.map((name) => ({ name, gone: false })), ...(saved && !names.includes(saved) ? [{ name: saved, gone: true }] : [])]
 }
 const modeDirty = (d: DatasourceInfo) =>
-  canEditMode(d) && (modeOf(d) !== (d.refresh_mode ?? 'snapshot') || cursorOf(d) !== (d.cursor_column ?? ''))
-// incremental without a cursor cannot be saved: the gateway would refuse it
-const modeIncomplete = (d: DatasourceInfo) => canEditMode(d) && modeOf(d) === 'append' && !cursorOf(d)
+  canEditMode(d) && (modeOf(d) !== (d.refresh_mode ?? 'snapshot') || cursorOf(d) !== (d.cursor_column ?? '') ||
+    matchKeysOf(d).join('\u0000') !== (d.refresh_mode === 'delete_insert' ? d.key_columns ?? [] : []).join('\u0000'))
+// incremental without a cursor, or delete and insert without a key, cannot be saved: the gateway would refuse it
+const modeIncomplete = (d: DatasourceInfo) => canEditMode(d) && isIncremental(d) && (!cursorOf(d) || (isDeleteInsert(d) && !matchKeysOf(d).length))
 
 function toggle(d: DatasourceInfo) {
   if (expanded.value === d.id) {
@@ -143,6 +156,7 @@ function resetDraft(d: DatasourceInfo) {
   keyText[d.id] = (d.sort_keys ?? []).join(', ')
   modeDrafts[d.id] = d.refresh_mode ?? 'snapshot'
   cursorDrafts[d.id] = d.cursor_column ?? ''
+  matchKeyDrafts[d.id] = [...(d.key_columns ?? [])]
 }
 const draftDescribed = (d: DatasourceInfo) => Object.values(drafts[d.id] ?? {}).filter((v) => v.trim()).length
 const aboutDirty = (d: DatasourceInfo) => (aboutDrafts[d.id] ?? '').trim() !== (d.description ?? '').trim()
@@ -161,7 +175,7 @@ async function saveDescriptions(d: DatasourceInfo) {
   )
   const keysChanged = keysDirty(d)
   const modeChanged = modeDirty(d)
-  if (modeChanged && modeIncomplete(d)) { toast.error(t('refreshMode.cursorNeeded')); return }
+  if (modeChanged && modeIncomplete(d)) { toast.error(t(isDeleteInsert(d) && cursorOf(d) ? 'refreshMode.keysNeeded' : 'refreshMode.cursorNeeded')); return }
   savingDescriptions.value = d.id
   try {
     const updated = await dsApi.update(d.id, {
@@ -169,7 +183,7 @@ async function saveDescriptions(d: DatasourceInfo) {
       column_descriptions: { ...stale, ...draft },
       ...(keysChanged ? { sort_keys: draftKeys(d) } : {}),
       // back to whole forgets the cursor, on the gateway's side too
-      ...(modeChanged ? { refresh_mode: modeOf(d), cursor_column: modeOf(d) === 'append' ? cursorOf(d) : null } : {}),
+      ...(modeChanged ? { refresh_mode: modeOf(d), cursor_column: isIncremental(d) ? cursorOf(d) : null, key_columns: matchKeysOf(d) } : {}),
     })
     items.value = items.value.map((x) => (x.id === updated.id ? { ...x, ...updated } : x))
     resetDraft(updated)
@@ -200,8 +214,8 @@ function announceEnd(dsId: number, run: RunInfo) {
   const added = ingestMode(run.notes)
   announcement.value = run.status !== 'SUCCESS'
     ? t('datasources.announceFailed', { name })
-    : added?.mode === 'append'
-      ? `${name}: ${t('runs.rowsAdded', { n: fmtx.count(added.rowsAdded) }, added.rowsAdded)}`
+    : added?.mode === 'append' || added?.mode === 'delete_insert'
+      ? `${name}: ${t('runs.rowsAdded', { n: fmtx.count(added.rowsAdded) }, added.rowsAdded)}${added.mode === 'delete_insert' ? `, ${t('runs.rowsReplaced', { n: fmtx.count(added.rowsDeleted) }, added.rowsDeleted)}` : ''}`
       : t('datasources.announceDone', { name, n: fmtx.count(run.rows_written ?? 0) })
   // the same words on screen: the end of an import watched here gets a message
   if (run.status === 'SUCCESS') {
@@ -401,12 +415,12 @@ async function saveSchedule(cron: string) {
             <button
               v-if="d.kind === 'database'"
               class="mini"
-              :title="d.refresh_mode === 'append' ? $t('refreshMode.refreshNowTitle') : $t('datasources.refreshNowTitle')"
+              :title="d.refresh_mode === 'append' || d.refresh_mode === 'delete_insert' ? $t('refreshMode.refreshNowTitle') : $t('datasources.refreshNowTitle')"
               :disabled="isImporting(d.id)"
               @click="refresh(d)"
             ><RefreshCw :size="13" /></button>
             <button
-              v-if="d.kind === 'database' && d.refresh_mode === 'append'"
+              v-if="d.kind === 'database' && (d.refresh_mode === 'append' || d.refresh_mode === 'delete_insert')"
               class="mini"
               :title="$t('refreshMode.syncNowTitle')"
               :aria-label="$t('refreshMode.syncNowTitle')"
@@ -481,10 +495,14 @@ async function saveSchedule(cron: string) {
                 <input v-model="modeDrafts[d.id]" type="radio" :name="`rm-${d.id}`" value="append" :disabled="!cursorChoices(d).length && modeOf(d) !== 'append'" />
                 <span><strong>{{ $t('refreshMode.incremental') }}</strong> <span class="muted">{{ $t('refreshMode.incrementalHint') }}</span></span>
               </label>
+              <label class="rm-opt">
+                <input v-model="modeDrafts[d.id]" type="radio" :name="`rm-${d.id}`" value="delete_insert" :disabled="!cursorChoices(d).length && modeOf(d) !== 'delete_insert'" />
+                <span><strong>{{ $t('refreshMode.deleteInsert') }}</strong> <span class="muted">{{ $t('refreshMode.deleteInsertHint') }}</span></span>
+              </label>
             </div>
             <p v-if="!d.columns.length" class="muted hint">{{ $t('refreshMode.noColumnsYet') }}</p>
             <p v-else-if="!cursorChoices(d).length" class="muted hint">{{ $t('refreshMode.noCursorColumns') }}</p>
-            <template v-if="modeOf(d) === 'append'">
+            <template v-if="isIncremental(d)">
               <label class="rm-cursor">
                 <span>{{ $t('refreshMode.cursor') }}</span>
                 <select v-model="cursorDrafts[d.id]" :aria-label="$t('refreshMode.cursor')">
@@ -492,9 +510,23 @@ async function saveSchedule(cron: string) {
                   <option v-for="o in cursorOptions(d)" :key="o.name" :value="o.name">{{ o.name }}{{ o.gone ? ` (${$t('refreshMode.cursorGone')})` : '' }}</option>
                 </select>
               </label>
-              <p v-if="modeIncomplete(d)" class="hint rm-need">{{ $t('refreshMode.cursorNeeded') }}</p>
+              <fieldset v-if="isDeleteInsert(d)" class="rm-keys">
+                <legend>{{ $t('refreshMode.keys') }}</legend>
+                <label v-for="c in d.columns" :key="c.name" class="chk" :title="matchKeyUnfit(c.dtype) ? $t('refreshMode.keyUnfit') : undefined">
+                  <input
+                    type="checkbox"
+                    :checked="matchKeysOf(d).includes(c.name)"
+                    :disabled="matchKeyUnfit(c.dtype)"
+                    @change="toggleMatchKey(d, c.name)"
+                  />
+                  <span>{{ c.name }}</span>
+                  <span v-if="matchKeysOf(d).includes(c.name)" class="muted">#{{ matchKeysOf(d).indexOf(c.name) + 1 }}</span>
+                </label>
+              </fieldset>
+              <p v-if="modeIncomplete(d)" class="hint rm-need">{{ $t(isDeleteInsert(d) && cursorOf(d) ? 'refreshMode.keysNeeded' : 'refreshMode.cursorNeeded') }}</p>
               <ul class="muted hint rm-warn">
-                <li>{{ $t('refreshMode.warnCursor') }}</li>
+                <li>{{ $t(isDeleteInsert(d) ? 'refreshMode.warnCursorDeleteInsert' : 'refreshMode.warnCursor') }}</li>
+                <li v-if="isDeleteInsert(d)">{{ $t('refreshMode.warnKeys') }}</li>
                 <li>{{ $t('refreshMode.warnNull') }}</li>
                 <li>{{ $t('refreshMode.warnCompact') }}</li>
               </ul>
@@ -621,6 +653,9 @@ async function saveSchedule(cron: string) {
 .rm-opt { display: inline-flex; align-items: flex-start; gap: 6px; font-size: 12.5px; cursor: pointer; }
 .rm-opt input { margin-top: 2px; }
 .rm-cursor { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; flex-wrap: wrap; }
+.rm-keys { border: 0; margin: 6px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; }
+.rm-keys legend { padding: 0; margin-bottom: 4px; color: var(--text-muted); }
+.rm-keys .chk { display: inline-flex; align-items: center; gap: 5px; }
 .rm-cursor select { font-family: ui-monospace, monospace; font-size: 12.5px; max-width: 100%; }
 .rm-need { color: var(--warning); }
 .rm-warn { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }

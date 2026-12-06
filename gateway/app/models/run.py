@@ -139,6 +139,12 @@ class Run(SQLModel, table=True):
     # the ORDER BY columns promised to the published datasource (JSON): the result comes
     # out sorted and the datasource inherits them (see _publish_datasource)
     publish_sort_keys: str = "[]"
+    # how the Output publishes its datasource: replace (the whole datasource), append or
+    # delete_insert on `publish_keys` (JSON), and whether it compacts it after the run
+    # (docs/specs/delete-insert.md)
+    publish_mode: str = Field(default="replace", sa_column_kwargs={"server_default": "replace"})
+    publish_keys: str = Field(default="[]", sa_column=Column(Text, nullable=False, server_default="[]"))
+    publish_compact: bool = Field(default=False, sa_column_kwargs={"server_default": "false"})
     datasource_id: Optional[int] = Field(default=None, foreign_key="datasources.id")
 
     # the output's database destination (Output node): a JSON summary for the history —

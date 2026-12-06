@@ -142,9 +142,16 @@ func sftpWritten(summary *string, outcome any) *string {
 
 // notesOf is _notes_of.
 func notesOf(result pyjson.Object) *string {
-	if result.Value("mode") == "append" {
-		// a refresh by append: what it added, and in how many parts the datasource is now
-		notes := pyjson.Object{{Key: "mode", Value: "append"}, {Key: "rows_added", Value: pyjson.Or(result.Value("rows_written"), int64(0))}}
+	if mode := result.Value("mode"); mode == "append" || mode == "delete_insert" {
+		// a refresh by append: what it added, and in how many parts the datasource is now; by
+		// delete and insert, what it took out too, and the keys that came on more than one row
+		notes := pyjson.Object{{Key: "mode", Value: mode}, {Key: "rows_added", Value: pyjson.Or(result.Value("rows_written"), int64(0))}}
+		if mode == "delete_insert" {
+			notes = notes.Set("rows_deleted", pyjson.Or(result.Value("rows_deleted"), int64(0)))
+			if repeated, _ := result.Value("duplicate_keys").(int64); repeated > 0 {
+				notes = notes.Set("duplicate_keys", repeated)
+			}
+		}
 		if parts, ok := result.Value("parts").(int64); ok {
 			notes = notes.Set("parts", parts)
 		}
@@ -610,7 +617,8 @@ func (q *request) finalizeAppend(tx pgx.Tx, run *runRow, ds *dsSnapshot, result 
 	}
 	appended, answered := result.Value("appended").(bool)
 	base, _ := result.Value("base_key").(string)
-	if result.Value("mode") != "append" || !answered || base == "" {
+	mode := result.Value("mode")
+	if (mode != "append" && mode != "delete_insert") || !answered || base == "" {
 		return undone(fmt.Sprintf("refresh %d: the engine's answer is not an append's", run.ID), appendNotAnswered)
 	}
 	now := jobs.Now()
@@ -634,6 +642,21 @@ func (q *request) finalizeAppend(tx pgx.Tx, run *runRow, ds *dsSnapshot, result 
 		snapshot_run_id = $6 WHERE id = $1`, ds.ID, run.OutputKey, rows, pyDumps(pyjson.Or(result.Value("columns"), []any{})),
 		now, run.ID); err != nil {
 		return err
+	}
+	if mode == "delete_insert" {
+		// the list before and each object a part was written again from, or that held only rows
+		// of the keys that arrived: the new list names none of them (docs/specs/delete-insert.md)
+		dropped, _ := result.Value("dropped").([]any)
+		for _, k := range dropped {
+			key, _ := k.(string)
+			if key == "" || key == run.OutputKey {
+				continue
+			}
+			if err := q.dropObject(tx, ds.Bucket, key, fmt.Sprintf("datasource %d: replaced by a delete and insert", ds.ID)); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	if runlaunch.InParts(ds.Key) {
 		// the list before: its parts are the new list's too, so it goes alone

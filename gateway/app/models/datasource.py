@@ -53,6 +53,9 @@ class Datasource(SQLModel, table=True):
     # (docs/specs/incremental-db-incremental.md). A sync is a whole refresh of such a one.
     refresh_mode: str = Field(default="snapshot", sa_column_kwargs={"server_default": "snapshot"})
     cursor_column: Optional[str] = None
+    # `delete_insert`: as `append`, after taking out the rows held whose key (these columns, a
+    # JSON list) is among the new rows' keys (docs/specs/delete-insert.md)
+    key_columns: str = Field(default="[]", sa_column=Column(Text, nullable=False, server_default="[]"))
 
     # SCHEDULED refresh (kind="database" only): the gateway's scheduler runs the ingest
     # again when `next_refresh_at` is due, with the authority of `refresh_scheduled_by`

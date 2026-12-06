@@ -24,9 +24,9 @@ export function rivalMessageKey(a: FlowGroupCellKind, b: FlowGroupCellKind): str
   return pair === 'compact+sync' ? 'flowGroups.syncAndCompact' : pair === 'refresh+sync' ? 'flowGroups.refreshAndSync' : 'flowGroups.refreshAndCompact'
 }
 
-/** Which datasources a Sync cell is offered for: the ones read from a database by append. */
+/** Which datasources a Sync cell is offered for: the ones read from a database by append or by delete and insert. */
 export function syncable(d: { kind?: string | null; refresh_mode?: string | null }): boolean {
-  return d.kind === 'database' && d.refresh_mode === 'append'
+  return d.kind === 'database' && (d.refresh_mode === 'append' || d.refresh_mode === 'delete_insert')
 }
 
 /** Which datasources a Compact cell is offered for: the ones a refresh or a flow writes, the

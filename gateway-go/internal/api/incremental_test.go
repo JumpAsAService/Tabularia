@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -414,13 +415,13 @@ func TestTheModeAndTheCursorOfADatasourceAreChecked(t *testing.T) {
 		{"name": "ratio", "dtype": "Float64"}, {"name": "name", "dtype": "String"}, {"name": "ok", "dtype": "Boolean"}]`
 	db := &datasourceRow{Kind: "database", SourceType: &table, Columns: columns}
 	for _, cursor := range []string{"id", "price", "day", "at", "ratio"} {
-		mode, got, ref := checkedRefreshMode(db, "append", cursor)
-		if ref != nil || mode != "append" || got == nil || *got != cursor {
+		mode, got, keys, ref := checkedRefreshMode(db, "append", cursor, []string{"id"})
+		if ref != nil || mode != "append" || got == nil || *got != cursor || keys != "[]" {
 			t.Errorf("%s as the cursor: %s %v %v", cursor, mode, got, ref)
 		}
 	}
 	// back to the whole refresh the cursor is forgotten, whatever was sent with it
-	if mode, got, ref := checkedRefreshMode(db, "snapshot", "id"); ref != nil || mode != "snapshot" || got != nil {
+	if mode, got, keys, ref := checkedRefreshMode(db, "snapshot", "id", []string{"id"}); ref != nil || mode != "snapshot" || got != nil || keys != "[]" {
 		t.Errorf("snapshot: %s %v %v", mode, got, ref)
 	}
 	refused := []struct {
@@ -437,9 +438,106 @@ func TestTheModeAndTheCursorOfADatasourceAreChecked(t *testing.T) {
 		{&datasourceRow{Kind: "database", SourceType: &sheet, Columns: columns}, "id", "Only a datasource read from a table or a query of a database"},
 	}
 	for _, c := range refused {
-		_, _, ref := checkedRefreshMode(c.ds, "append", c.cursor)
+		_, _, _, ref := checkedRefreshMode(c.ds, "append", c.cursor, nil)
 		if ref == nil || ref.Status != 422 || !strings.Contains(ref.Detail, c.said) {
 			t.Errorf("cursor %q: %v, want a 422 saying %q", c.cursor, ref, c.said)
 		}
+	}
+}
+
+// docs/specs/delete-insert.md: delete and insert takes the append's cursor and a key of the
+// datasource's own columns, none floating-point; the key is kept as JSON.
+func TestTheKeyOfADeleteAndInsertIsChecked(t *testing.T) {
+	table := "table"
+	columns := `[{"name": "id", "dtype": "Int64"}, {"name": "region", "dtype": "String"}, {"name": "at", "dtype": "Date"},
+		{"name": "ratio", "dtype": "Float64"}, {"name": "tags", "dtype": "List(String)"}]`
+	db := &datasourceRow{Kind: "database", SourceType: &table, Columns: columns}
+	mode, cursor, keys, ref := checkedRefreshMode(db, "delete_insert", "at", []string{" id ", "region", ""})
+	if ref != nil || mode != "delete_insert" || cursor == nil || *cursor != "at" || keys != `["id", "region"]` {
+		t.Errorf("delete and insert: %s %v %s %v", mode, cursor, keys, ref)
+	}
+	refused := []struct {
+		keys   []string
+		cursor string
+		said   string
+	}{
+		{nil, "at", "needs the key's columns"},
+		{[]string{"id", "id"}, "at", "The key names id more than once"},
+		{[]string{"nope"}, "at", "Not a column of this datasource: nope"},
+		{[]string{"ratio"}, "at", "The column ratio (Float64) cannot be part of a key"},
+		{[]string{"tags"}, "at", "The column tags (List(String)) cannot be part of a key"},
+		{[]string{"id"}, "", "An incremental refresh needs a cursor column"},
+	}
+	for _, c := range refused {
+		_, _, _, ref := checkedRefreshMode(db, "delete_insert", c.cursor, c.keys)
+		if ref == nil || ref.Status != 422 || !strings.Contains(ref.Detail, c.said) {
+			t.Errorf("keys %v: %v, want a 422 saying %q", c.keys, ref, c.said)
+		}
+	}
+	many := make([]string, 21)
+	for i := range many {
+		many[i] = fmt.Sprintf("c%d", i)
+	}
+	if _, _, _, ref := checkedRefreshMode(db, "delete_insert", "at", many); ref == nil || !strings.Contains(ref.Detail, "at most 20 columns") {
+		t.Errorf("21 columns: %v", ref)
+	}
+}
+
+// ── delete and insert by key (docs/specs/delete-insert.md) ────────────────────────────────────
+
+func deleteInsertSource(ds int64, key string) *runlaunch.Source {
+	src := appendSource(ds, key)
+	src.RefreshMode, src.CursorColumn, src.KeyColumns = "delete_insert", "changed", []string{"id", "region"}
+	return src
+}
+
+func TestARefreshByDeleteAndInsertSendsItsKeyAsAKeywordOfItsOwn(t *testing.T) {
+	w := newCompactionWorld(t)
+	ds := w.datasource(inOne)
+	run := w.launchRefresh(deleteInsertSource(ds, inOne), "postgresql")
+	if !runlaunch.InParts(run.OutputKey) {
+		t.Errorf("a delete and insert writes a list: %s", run.OutputKey)
+	}
+	asked := strings.ReplaceAll((*w.asked)[len(*w.asked)-1], ": ", ":")
+	for _, want := range []string{`"append":{"bucket":"data-prep","key":"` + inOne + `","cursor_column":"changed"}`,
+		`"delete_insert":{"keys":["id","region"]}`} {
+		if !strings.Contains(asked, want) {
+			t.Errorf("the engine's request lacks %s: %s", want, asked)
+		}
+	}
+	// without its key it is never launched as an append: a whole refresh instead
+	noKey := deleteInsertSource(ds, inOne)
+	noKey.KeyColumns = nil
+	if run := w.launchRefresh(noKey, "postgresql"); runlaunch.InParts(run.OutputKey) {
+		t.Errorf("a delete and insert without a key is launched incrementally: %s", run.OutputKey)
+	}
+	// a sync of such a datasource says so
+	sync := deleteInsertSource(ds, inOne)
+	sync.Whole = true
+	if run := w.launchRefresh(sync, "postgresql"); run.Notes == nil || *run.Notes != `{"mode": "sync"}` {
+		t.Errorf("the notes of a sync: %v", run.Notes)
+	}
+}
+
+func TestADeleteAndInsertDropsTheListBeforeAndThePartsItWroteAgain(t *testing.T) {
+	w := newCompactionWorld(t)
+	ds := w.datasource(inManifest)
+	run := w.launchRefresh(deleteInsertSource(ds, inManifest), "postgresql")
+	rewrittenFrom := "datasets/7/20261129T020000Z-00000009/000000.parquet"
+	result := appendResult(run, inManifest, true).Set("mode", "delete_insert").Set("rows_deleted", int64(4)).
+		Set("duplicate_keys", int64(1)).Set("dropped", []any{inManifest, rewrittenFrom})
+	if err := w.q.finalizeIngest(w.tx, run, result); err != nil {
+		t.Fatal(err)
+	}
+	if now := w.now(ds); now.key != run.OutputKey || now.rows != 15 {
+		t.Errorf("the datasource: %+v", now)
+	}
+	queued := w.deletions()
+	if len(queued) != 2 || queued[inManifest] || queued[rewrittenFrom] {
+		t.Errorf("queued for deletion (key → with its parts): %v", queued)
+	}
+	if notes := notesOf(result); notes == nil ||
+		*notes != `{"mode": "delete_insert", "rows_added": 3, "rows_deleted": 4, "duplicate_keys": 1, "parts": 2}` {
+		t.Errorf("the notes: %v", notes)
 	}
 }

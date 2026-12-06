@@ -2675,6 +2675,7 @@ export default {
     "refreshDatasource": "actualización de la fuente de datos",
     "compaction": "compactación",
     "rowsAdded": "{n} fila añadida | {n} filas añadidas",
+    "rowsReplaced": "{n} fila sustituida | {n} filas sustituidas",
     "partsCount": "{n} parte | {n} partes",
     "sync": "sincronización",
     "runNumber": "ejecución n.º{id}",
@@ -5051,7 +5052,7 @@ export default {
   "refreshMode": {
     "heading": "Modo de actualización",
     "helpLabel": "Ayuda: modo de actualización",
-    "help": "Una actualización incremental lee de la fuente solo las filas cuyo cursor supera el más alto que ya hay, y las añade como una parte más. Las filas modificadas o borradas en la fuente llegan solo con una sincronización, que vuelve a leer todo.",
+    "help": "Una actualización incremental lee de la fuente solo las filas cuyo cursor supera el más alto que ya hay, y las añade como una parte más. Las filas modificadas o borradas en la fuente llegan solo con una sincronización, que vuelve a leer todo. Con la sustitución por clave, las filas ya presentes con la misma clave que las filas nuevas se quitan, así que el cursor puede ser una fecha de modificación; las filas borradas en el origen se quedan hasta una sincronización.",
     "whole": "Completa",
     "wholeHint": "Vuelve a leer todo en cada actualización.",
     "incremental": "Incremental",
@@ -5069,7 +5070,14 @@ export default {
     "inParts": "en partes",
     "inPartsTitle": "Guardada en varios archivos hasta que una sincronización o una compactación los escriba en uno solo.",
     "syncNowTitle": "Sincronizar ahora: vuelve a leer toda la fuente y sustituye las partes por un solo archivo",
-    "refreshNowTitle": "Actualizar ahora: lee solo las filas nuevas de la fuente"
+    "refreshNowTitle": "Actualizar ahora: lee solo las filas nuevas de la fuente",
+    "deleteInsert": "Incremental con sustitución por clave",
+    "deleteInsertHint": "Añade las filas nuevas y sustituye las modificadas, reconocidas por la clave.",
+    "keys": "Columnas clave",
+    "keysNeeded": "Elige al menos una columna clave para poder guardar.",
+    "keyUnfit": "Una columna de coma flotante, una lista o una estructura no puede ser clave.",
+    "warnCursorDeleteInsert": "El cursor solo debe crecer, pero puede ser una fecha de modificación: una fila modificada en el origen vuelve y sustituye a la antigua, reconocida por la clave.",
+    "warnKeys": "La clave debe identificar una fila en el origen: si dos filas nuevas tienen la misma clave, se quedan las dos y la actualización lo avisa. Una clave NULL es igual a otra clave NULL."
   },
   "sortKeys": {
     "heading": "Orden",

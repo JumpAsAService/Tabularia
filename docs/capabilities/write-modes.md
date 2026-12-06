@@ -52,5 +52,9 @@ comes back at every `dbt run`; the export's README says it for each such model.
 
 ## Tabularia datasources
 
-The same three modes are coming for the Output that publishes a datasource, and for the
-datasources read from a database. This page will say how when they arrive.
+A **datasource read from a database** has the same choice as its refresh mode, under
+**Refresh mode** in **Datasources**: **Whole** (replace), **Incremental** (append) and
+**Incremental with replacement by key** (delete and insert, by a cursor and a key). See
+[incremental datasources](incremental-datasources.md#replacement-by-key).
+
+The same three modes are coming for the Output that publishes a datasource.

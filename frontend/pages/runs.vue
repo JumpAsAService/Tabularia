@@ -48,8 +48,10 @@ function fmtDate(s: string | null): string {
 
 // «1,204 rows added · 5 parts»: an append's notes (the parts are not said when nothing was added)
 function addedText(m: IngestMode): string {
-  if (m.mode !== 'append') return ''
-  const added = t('runs.rowsAdded', { n: fmtx.count(m.rowsAdded) }, m.rowsAdded)
+  if (m.mode === 'sync') return ''
+  let added = t('runs.rowsAdded', { n: fmtx.count(m.rowsAdded) }, m.rowsAdded)
+  // delete and insert: the rows removed are the old versions of the keys that came back
+  if (m.mode === 'delete_insert') added += ` · ${t('runs.rowsReplaced', { n: fmtx.count(m.rowsDeleted) }, m.rowsDeleted)}`
   return m.parts ? `${added} · ${t('runs.partsCount', { n: fmtx.count(m.parts) }, m.parts)}` : added
 }
 // who started the run: when scheduled we show "schedule", otherwise the name

@@ -137,8 +137,15 @@ type Source struct {
 	// all the same (a sync)
 	RefreshMode  string
 	CursorColumn string
-	Whole        bool
+	// delete_insert: the key's columns; the rows held with a key among the new rows' are taken
+	// out before the new rows are added (docs/specs/delete-insert.md)
+	KeyColumns []string
+	Whole      bool
 }
+
+// Incremental says whether a refresh mode reads only the rows past the cursor and adds them as
+// a part: the append, and the delete and insert by key.
+func Incremental(mode string) bool { return mode == "append" || mode == "delete_insert" }
 
 // fileSources are the connections whose imports are not a database's table or query: they
 // keep the modes they have, and are never refreshed by append.
@@ -147,7 +154,10 @@ var fileSources = map[string]bool{"sharepoint": true, "api": true, "gsheets": tr
 // Appends says whether the next refresh of ds over conn is an append: a database datasource
 // in append mode with a cursor, already imported once, and no sync asked.
 func Appends(ds *Source, conn *connpayload.Conn) bool {
-	return ds.RefreshMode == "append" && ds.CursorColumn != "" && ds.Key != "" && !ds.Whole && conn != nil && !fileSources[conn.DBType]
+	if ds.RefreshMode == "delete_insert" && len(ds.KeyColumns) == 0 {
+		return false // never without its key: a whole refresh instead
+	}
+	return Incremental(ds.RefreshMode) && ds.CursorColumn != "" && ds.Key != "" && !ds.Whole && conn != nil && !fileSources[conn.DBType]
 }
 
 // Env is what an import is launched with.
@@ -421,6 +431,11 @@ func Ingest(ctx context.Context, env Env, userID int64, ds *Source, conn *connpa
 			// only if it still points here when the task has succeeded
 			body = append(body, pyjson.KV{Key: "append", Value: pyjson.Object{{Key: "bucket", Value: ds.Bucket}, {Key: "key", Value: ds.Key},
 				{Key: "cursor_column", Value: ds.CursorColumn}}})
+			if ds.RefreshMode == "delete_insert" {
+				// a keyword of its own: a worker of the previous version refuses it rather
+				// than append the rows without deleting the ones they replace
+				body = append(body, pyjson.KV{Key: "delete_insert", Value: pyjson.Object{{Key: "keys", Value: anyStrings(ds.KeyColumns)}}})
+			}
 		}
 	}
 	taskID, ref, err := SubmitTask(ctx, env.Engine, path, withContract(body))
@@ -429,7 +444,7 @@ func Ingest(ctx context.Context, env Env, userID int64, ds *Source, conn *connpa
 	}
 	// a sync says so from its launch: its result is a whole import's, which says nothing of it
 	var notes *string
-	if ds.RefreshMode == "append" && ds.Whole && !fileSources[conn.DBType] {
+	if Incremental(ds.RefreshMode) && ds.Whole && !fileSources[conn.DBType] {
 		said := `{"mode": "sync"}`
 		notes = &said
 	}
@@ -498,4 +513,13 @@ func LiveWriter(ctx context.Context, q DB, dsID int64) (int64, string, error) {
 		return 0, "", nil
 	}
 	return id, kind, err
+}
+
+// anyStrings is a []string as the []any a JSON body holds.
+func anyStrings(ss []string) []any {
+	out := make([]any, len(ss))
+	for i, s := range ss {
+		out[i] = s
+	}
+	return out
 }

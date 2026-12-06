@@ -20,6 +20,18 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   table right (a MergeTree table is needed). On Trino the table's connector must delete rows
   (Iceberg, Delta Lake). The dbt export makes such an Output an incremental model with
   `delete+insert` on its key. ([write modes](docs/capabilities/write-modes.md))
+- **A datasource read from a database can be refreshed by replacement by key.** Beside *Whole*
+  and *Incremental*, a third refresh mode: **Incremental with replacement by key**. A refresh
+  reads the rows past the cursor, as the incremental mode does, takes out of the datasource every
+  row whose key (one to twenty of its columns) is among the new rows' keys, then adds the new
+  rows. So the cursor can be a modification time: a row changed at the source comes back and
+  takes the place of its old version instead of entering twice. Only the files of the
+  datasource that hold such a key are written again (with DuckDB, on disk); the others are not
+  touched. NULL equals NULL in a key; the run says the rows added, the rows taken out and the
+  keys that came on more than one row. Sync and compaction work as for the incremental mode.
+  A schema migration (0051) adds the key's column and three columns of the runs used by the
+  Output's modes; it changes no row.
+  ([incremental datasources](docs/capabilities/incremental-datasources.md#replacement-by-key))
 
 - **What was loading arrives instead of popping in.** When a page's or a widget's skeleton
   gives way to its content, a list comes in as a list: its first rows one after another (the

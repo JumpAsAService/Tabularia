@@ -713,13 +713,14 @@ func refreshDatasource(d *Deps) authedFunc {
 }
 
 // refreshWord is what a refresh launched with src does, for the audit and the run's notes:
-// "append" (the rows past the cursor), "sync" (everything, of a datasource refreshed by
-// append) or "snapshot" (everything, as always).
+// "append" (the rows past the cursor), "delete_insert" (the same, replacing the rows of their
+// keys), "sync" (everything, of a datasource refreshed incrementally) or "snapshot"
+// (everything, as always).
 func refreshWord(src *runlaunch.Source, conn *connpayload.Conn) string {
 	switch {
 	case runlaunch.Appends(src, conn):
-		return "append"
-	case src.RefreshMode == "append" && src.Whole:
+		return src.RefreshMode
+	case runlaunch.Incremental(src.RefreshMode) && src.Whole:
 		return "sync"
 	}
 	return "snapshot"

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -74,13 +75,75 @@ var noSortKeys = map[string]string{
 // engine only while it holds whole numbers. Never text: a database orders it by its collation.
 var cursorTypes = []string{"Int", "UInt", "Float", "Decimal", "Date"}
 
+// maxKeyColumns is the most columns a key has (docs/specs/delete-insert.md).
+const maxKeyColumns = 20
+
 // checkedRefreshMode is how a datasource's next refreshes read its source, checked: "snapshot"
-// (and no cursor), or "append" with a cursor that is one of the datasource's columns and of a
-// type that may be one. Only a datasource read from a table or a query of a database.
-func checkedRefreshMode(ds *datasourceRow, mode, cursor string) (string, *string, *auth.Refusal) {
-	if mode != "append" {
-		return "snapshot", nil, nil
+// (no cursor, no key), "append" with a cursor that is one of the datasource's columns and of a
+// type that may be one, or "delete_insert" with such a cursor and a key of 1 to 20 of its
+// columns, none floating-point, a list, a struct or a map. Only a datasource read from a table
+// or a query of a database. The key is returned as the JSON text the row keeps.
+func checkedRefreshMode(ds *datasourceRow, mode, cursor string, keys []string) (string, *string, string, *auth.Refusal) {
+	if !runlaunch.Incremental(mode) {
+		return "snapshot", nil, "[]", nil
 	}
+	checked, keysText, ref := checkedKeyColumns(ds, mode, keys)
+	if ref != nil {
+		return "", nil, "", ref
+	}
+	m, c, ref := checkedCursor(ds, checked, cursor)
+	return m, c, keysText, ref
+}
+
+// checkedKeyColumns is the key of a delete_insert, checked against the datasource's columns;
+// none for the append. The mode is returned as it is.
+func checkedKeyColumns(ds *datasourceRow, mode string, keys []string) (string, string, *auth.Refusal) {
+	if mode != "delete_insert" {
+		return mode, "[]", nil
+	}
+	picked := []string{}
+	for _, k := range keys {
+		if k = pyd.Strip(k); k != "" {
+			if slices.Contains(picked, k) {
+				return "", "", unprocessable("The key names " + k + " more than once")
+			}
+			picked = append(picked, k)
+		}
+	}
+	if len(picked) == 0 {
+		return "", "", unprocessable("A refresh by delete and insert needs the key's columns: the rows past the cursor replace the rows held with the same key")
+	}
+	if len(picked) > maxKeyColumns {
+		return "", "", unprocessable(fmt.Sprintf("A key has at most %d columns, this one has %d", maxKeyColumns, len(picked)))
+	}
+	dtypes := map[string]string{}
+	cols, _ := loadOr(ds.Columns, "[]", []any{}).([]any)
+	for _, c := range cols {
+		if o, ok := c.(*pyd.Object); ok {
+			name, _ := o.Get("name")
+			dtype, _ := o.Get("dtype")
+			if n, ok := name.(string); ok {
+				dtypes[n], _ = dtype.(string)
+			}
+		}
+	}
+	for _, k := range picked {
+		dtype, ok := dtypes[k]
+		if !ok {
+			return "", "", unprocessable("Not a column of this datasource: " + k)
+		}
+		for _, unfit := range []string{"Float", "List", "Array", "Struct", "Object"} {
+			if strings.HasPrefix(dtype, unfit) {
+				return "", "", unprocessable(fmt.Sprintf("The column %s (%s) cannot be part of a key: a floating-point number, a list or a struct is never compared exactly", k, dtype))
+			}
+		}
+	}
+	text, _ := pyjson.Dumps(anyList(picked), pyjson.Options{EnsureASCII: true})
+	return mode, text, nil
+}
+
+// checkedCursor is the cursor of an incremental mode, checked.
+func checkedCursor(ds *datasourceRow, mode, cursor string) (string, *string, *auth.Refusal) {
 	if ds.Kind != "database" || ds.SourceType == nil || (*ds.SourceType != "table" && *ds.SourceType != "sql") {
 		return "", nil, unprocessable("Only a datasource read from a table or a query of a database is refreshed incrementally")
 	}
@@ -103,7 +166,7 @@ func checkedRefreshMode(ds *datasourceRow, mode, cursor string) (string, *string
 		dtype, _ := dtypeV.(string)
 		for _, t := range cursorTypes {
 			if strings.HasPrefix(dtype, t) {
-				return "append", &cursor, nil
+				return mode, &cursor, nil
 			}
 		}
 		return "", nil, unprocessable(fmt.Sprintf("The column %s (%s) cannot be the cursor: choose a number, a date or a timestamp", cursor, dtype))
@@ -289,10 +352,11 @@ func updateDatasource(d *Deps) func(http.ResponseWriter, *http.Request, *auth.Pr
 			}
 			sortKeys, _ = pyjson.Dumps(checked, pyjson.Options{EnsureASCII: true})
 		}
-		refreshMode, cursorColumn := ds.RefreshMode, ds.CursorColumn
+		refreshMode, cursorColumn, keyColumnsText := ds.RefreshMode, ds.CursorColumn, ds.KeyColumns
 		modeSet, cursorSet := pyStr(body.Get("refresh_mode")), pyStr(body.Get("cursor_column"))
-		if modeSet != nil || cursorSet != nil {
-			mode, cursor := ds.RefreshMode, ""
+		keysSet, keysGiven := body.Get("key_columns").([]any)
+		if modeSet != nil || cursorSet != nil || keysGiven {
+			mode, cursor, keys := ds.RefreshMode, "", keyColumns(ds.KeyColumns)
 			if ds.CursorColumn != nil {
 				cursor = *ds.CursorColumn
 			}
@@ -302,8 +366,16 @@ func updateDatasource(d *Deps) func(http.ResponseWriter, *http.Request, *auth.Pr
 			if cursorSet != nil {
 				cursor = pyd.Strip(*cursorSet)
 			}
+			if keysGiven {
+				keys = keys[:0]
+				for _, k := range keysSet {
+					if s, ok := k.(string); ok {
+						keys = append(keys, s)
+					}
+				}
+			}
 			var ref *auth.Refusal
-			if refreshMode, cursorColumn, ref = checkedRefreshMode(ds, mode, cursor); ref != nil {
+			if refreshMode, cursorColumn, keyColumnsText, ref = checkedRefreshMode(ds, mode, cursor, keys); ref != nil {
 				server.Refuse(w, ref)
 				return
 			}
@@ -311,8 +383,9 @@ func updateDatasource(d *Deps) func(http.ResponseWriter, *http.Request, *auth.Pr
 		_, err := d.DB.Exec(ctx, `UPDATE datasources SET name = $1, project_id = $2, description = $3, column_descriptions = $4, sort_keys = $5,
 			updated_at = $6, refresh_schedule = CASE WHEN $7 THEN NULL ELSE refresh_schedule END,
 			refresh_scheduled_by = CASE WHEN $7 THEN NULL ELSE refresh_scheduled_by END,
-			next_refresh_at = CASE WHEN $7 THEN NULL ELSE next_refresh_at END, refresh_mode = $9, cursor_column = $10 WHERE id = $8`,
-			name, target, description, descriptions, sortKeys, time.Now().UTC(), clearSchedule, ds.ID, refreshMode, cursorColumn)
+			next_refresh_at = CASE WHEN $7 THEN NULL ELSE next_refresh_at END, refresh_mode = $9, cursor_column = $10,
+			key_columns = $11 WHERE id = $8`,
+			name, target, description, descriptions, sortKeys, time.Now().UTC(), clearSchedule, ds.ID, refreshMode, cursorColumn, keyColumnsText)
 		if err != nil {
 			fail500(d, w, "datasources", err)
 			return
@@ -327,8 +400,11 @@ func updateDatasource(d *Deps) func(http.ResponseWriter, *http.Request, *auth.Pr
 		if name != fromName {
 			detail = append(detail, pyjson.KV{Key: "name", Value: pyjson.Object{{Key: "from", Value: fromName}, {Key: "to", Value: name}}})
 		}
-		if refreshMode != ds.RefreshMode || !sameText(cursorColumn, ds.CursorColumn) {
+		if refreshMode != ds.RefreshMode || !sameText(cursorColumn, ds.CursorColumn) || keyColumnsText != ds.KeyColumns {
 			detail = append(detail, pyjson.KV{Key: "refresh_mode", Value: refreshMode}, pyjson.KV{Key: "cursor_column", Value: textOrNil(cursorColumn)})
+			if refreshMode == "delete_insert" {
+				detail = append(detail, pyjson.KV{Key: "key_columns", Value: anyList(keyColumns(keyColumnsText))})
+			}
 		}
 		if len(detail) > 0 {
 			kind := "datasource"

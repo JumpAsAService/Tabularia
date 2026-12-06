@@ -220,6 +220,11 @@ class DbAppend(BaseModel):
     bucket: Optional[str] = None  # default: the engine's configured bucket
 
 
+class DbDeleteInsert(BaseModel):
+    """A refresh by delete and insert: the key whose rows the new rows replace."""
+    keys: list[str] = Field(min_length=1, max_length=20)
+
+
 class DbIngestRequest(BaseModel):
     connection: DbConnectionSpec
     source: DbSourceSpec
@@ -228,6 +233,8 @@ class DbIngestRequest(BaseModel):
     contract: Optional[dict] = None  # the data contract of the datasource being refreshed
     # set = an incremental refresh: `output_key` is then the key of the new list of parts
     append: Optional[DbAppend] = None
+    # set (with `append`) = the new rows replace the rows held with the same key
+    delete_insert: Optional[DbDeleteInsert] = None
 
 
 @router.post("/ingest", response_model=TaskResponse)
@@ -247,6 +254,11 @@ def ingest(request: DbIngestRequest):
         if (held.bucket or bucket) != bucket:
             raise HTTPException(status_code=422, detail="The datasource is not in the engine's bucket")
         append = {"append": {"bucket": bucket, "key": held.key, "cursor_column": held.cursor_column}}
+        if request.delete_insert is not None:
+            # a keyword of its own: a worker not upgraded yet refuses the task, never appends
+            append["delete_insert"] = {"keys": request.delete_insert.keys}
+    elif request.delete_insert is not None:
+        raise HTTPException(status_code=422, detail="A delete and insert is an incremental refresh: it needs `append`")
     elif request.output_key.endswith(".parts.json"):
         # a whole import is one Parquet file: never written where a list of parts is read
         raise HTTPException(status_code=422, detail="output_key is a list of parts' key, and the request is not an incremental refresh")

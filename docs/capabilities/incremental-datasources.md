@@ -9,15 +9,23 @@ An **incremental** datasource reads from its source only the rows that are new s
 refresh and adds them to the ones it holds. The whole refresh stays as it is, and stays the
 default: incremental is a choice made on one datasource, and can be left again.
 
+There are two incremental modes:
+
+- **Incremental** adds the new rows beside the ones held: no row is ever replaced.
+- **Incremental with replacement by key** first takes out of the datasource every row whose
+  **key** is among the new rows' keys, then adds the new rows. A row modified at the source comes
+  back and takes the place of its old version (see [below](#replacement-by-key)).
+
 ## At a glance
 
 | | |
 |---|---|
 | Which datasources | The ones read from a database, by a table's name or a query |
 | What a refresh reads | The rows whose **cursor** is past the highest one the datasource holds |
-| What happens to the rows | They are **added**, as one more file beside the others. No row is replaced, none is removed |
+| What happens to the rows | They are **added**, as one more file beside the others. With replacement by key, the rows held with the same key go first |
 | The cursor | One column: a whole number, a decimal, a date or a timestamp. Not text |
-| Rows modified or deleted at the source | They reach the datasource with a **sync**, which reads everything again |
+| Rows modified at the source | With replacement by key and a modification time as the cursor, at the next refresh; otherwise with a **sync** |
+| Rows deleted at the source | They leave the datasource with a **sync**, which reads everything again |
 | Many small files | A **compaction** writes them into one file again, without reading the source |
 | On a schedule | The refresh on the datasource's own schedule; the sync and the compaction as cells of a [flow group](flow-groups.md) |
 | Who | EDIT on the datasource's folder to choose the mode; RUN and CONNECT to refresh, as always |
@@ -26,7 +34,8 @@ default: incremental is a choice made on one datasource, and can be left again.
 
 1. Create the datasource as usual. Its first import reads everything.
 2. Open its row in **Datasources**. Under **Refresh mode** choose **Incremental** and the
-   **cursor column**, then save.
+   **cursor column**, or **Incremental with replacement by key**, the cursor column and the
+   **key columns**, then save.
 
 From then on **Refresh now**, the datasource's schedule and a flow group's Refresh cell all
 read only the new rows. To go back, choose **Whole**: the next refresh reads everything and
@@ -39,8 +48,10 @@ The cursor is how a refresh knows which rows are new: it reads the rows whose cu
 that
 
 - **only grows** as rows are added: a sequence, an identity, a creation time;
-- **a row keeps for life**. A modification time is not a cursor: a row modified at the source
-  would be read again and **added a second time**, beside its old version.
+- **a row keeps for life**. A modification time is not a cursor for **Incremental**: a row
+  modified at the source would be read again and **added a second time**, beside its old
+  version. With **replacement by key** it is the cursor to choose: the row read again replaces
+  its old version.
 
 What to know before choosing it:
 
@@ -83,6 +94,34 @@ With a [data contract](../governance/data-contracts.md) on the datasource, the c
 judged on the whole datasource after the rows are added, as after a whole refresh. Today that
 means every file is downloaded to be judged, at every refresh: on a very large datasource the
 contract costs more than the refresh.
+
+## Replacement by key
+
+With **Incremental with replacement by key** a refresh reads the rows past the cursor, as the
+plain incremental mode does, and then:
+
+1. every row the datasource holds whose **key** is among the new rows' keys is taken out;
+2. every new row is added, as one more file.
+
+- **The key** is one to twenty columns of the datasource, in the order you click them. A
+  floating-point column, a list or a struct cannot be part of a key.
+- **NULL equals NULL**: a new row with a NULL in a key column replaces the rows held with a
+  NULL in the same place.
+- **Repeated keys are all kept**: if several new rows share a key, all of them are added, and
+  the run says how many keys came on more than one row.
+- **Only the files that hold such a key are written again**, each without those rows; the
+  others are not touched. A file left with no rows leaves the datasource. The work of a refresh
+  grows with the rows that changed, not with the size of the datasource.
+- **The cursor should be a modification time** (`updated_at`, a version number): a row changed
+  at the source then has a newer cursor, comes back, and replaces its old version. Everything
+  said above about the cursor holds: a NULL cursor is never read, a row committed late with an
+  older modification time is missed until a sync.
+- **Rows deleted at the source** are not seen by a refresh: they leave with a sync.
+
+The run says the rows added, the rows taken out, and in how many files the datasource is now.
+
+The same mode exists for an Output that writes into a database table: see
+[write modes](write-modes.md).
 
 ## Sync
 
