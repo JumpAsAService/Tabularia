@@ -594,6 +594,9 @@ type dsSnapshot struct {
 	SnapshotRunID *int64
 }
 
+// modeNotAnswered is what a refresh says when the engine wrote it another way than asked.
+const modeNotAnswered = "The engine did not refresh this datasource the way it was asked (an engine of an earlier version?): nothing was changed. Run the refresh again once every part of Tabularia is upgraded."
+
 // appendOvertaken is what a refresh by append says when its datasource moved while it ran.
 const appendOvertaken = "The datasource changed while it was being refreshed: nothing was added. Run the refresh again."
 
@@ -612,6 +615,9 @@ func (q *request) finalizeAppend(tx pgx.Tx, run *runRow, ds *dsSnapshot, result 
 		if err := q.dropRunOutput(tx, run, reason); err != nil {
 			return err
 		}
+		if err := q.dropWritten(tx, run, result, reason); err != nil {
+			return err
+		}
 		_, err := tx.Exec(q.ctx, `UPDATE runs SET status = 'FAILURE', rows_written = NULL, notes = NULL, error = $2 WHERE id = $1`, run.ID, said)
 		return err
 	}
@@ -620,6 +626,11 @@ func (q *request) finalizeAppend(tx pgx.Tx, run *runRow, ds *dsSnapshot, result 
 	mode := result.Value("mode")
 	if (mode != "append" && mode != "delete_insert") || !answered || base == "" {
 		return undone(fmt.Sprintf("refresh %d: the engine's answer is not an append's", run.ID), appendNotAnswered)
+	}
+	if runlaunch.Incremental(run.PublishMode) && mode != run.PublishMode {
+		// an engine of the previous version appended what was to be deleted and inserted (its API
+		// drops the field it does not know): the datasource would hold every changed row twice
+		return undone(fmt.Sprintf("refresh %d: asked %s, the engine answered %v", run.ID, run.PublishMode, mode), modeNotAnswered)
 	}
 	now := jobs.Now()
 	if !appended {
@@ -811,7 +822,13 @@ func (q *request) publishDatasource(tx pgx.Tx, run *runRow, result pyjson.Object
 		}
 		return &x, err
 	}
-	if published, ok := result.Value("publish").(pyjson.Object); ok && runlaunch.InParts(run.OutputKey) {
+	if runlaunch.InParts(run.OutputKey) {
+		published, ok := result.Value("publish").(pyjson.Object)
+		if !ok {
+			// an engine of the previous version wrote the output whole where the part goes, and
+			// never touched the datasource: it must not be moved, nor its version dropped
+			return q.publishUndone(tx, run, nil, fmt.Sprintf("publish %d: the engine did not publish into parts", run.ID), modeNotPublished)
+		}
 		return q.publishIntoParts(tx, run, published, find)
 	}
 	if run.PublishOverwrite {
@@ -884,19 +901,49 @@ const publishOvertaken = "The datasource changed while this run was writing into
 // datasource (docs/specs/delete-insert.md, `flow-output-modes`): the datasource moves onto the
 // version the run wrote only if it still points at the one the run read (base_key); otherwise
 // the run fails and what it wrote is dropped. An output of no rows changes nothing.
-func (q *request) publishIntoParts(tx pgx.Tx, run *runRow, published pyjson.Object, find func(string) (*dsSnapshot, error)) error {
-	undone := func(reason string) error {
-		if err := q.dropRunOutput(tx, run, reason); err != nil {
+// dropWritten queues what the engine says it wrote for a version that is not taken: the parts a
+// delete and insert wrote again, beside the run's list and part (dropRunOutput drops those).
+func (q *request) dropWritten(tx pgx.Tx, run *runRow, answer pyjson.Object, reason string) error {
+	if answer == nil {
+		return nil
+	}
+	written, _ := answer.Value("written").([]any)
+	for _, k := range written {
+		key, _ := k.(string)
+		if key == "" || key == run.OutputKey || key == runlaunch.PartKeyOf(run.OutputKey) {
+			continue
+		}
+		if err := q.dropObject(tx, run.OutputBucket, key, reason); err != nil {
 			return err
 		}
-		// a version compacted into its file names that file, which nothing will point at
-		if key, _ := published.Value("key").(string); published.Value("compacted") == true && key != "" {
-			if err := q.dropObject(tx, run.OutputBucket, key, reason); err != nil {
-				return err
-			}
-		}
-		_, err := tx.Exec(q.ctx, `UPDATE runs SET status = 'FAILURE', notes = NULL, error = $2 WHERE id = $1`, run.ID, publishOvertaken)
+	}
+	return nil
+}
+
+// modeNotPublished is what a flow's run into parts says when the engine did not publish it so.
+const modeNotPublished = "The engine did not add this output to its datasource (an engine of an earlier version?): nothing was published. Run the flow again once every part of Tabularia is upgraded."
+
+// publishUndone fails a flow's run into parts and drops what it wrote: its list, its part and,
+// when the version was compacted, its file. The datasource is not touched.
+func (q *request) publishUndone(tx pgx.Tx, run *runRow, published pyjson.Object, reason, said string) error {
+	if err := q.dropRunOutput(tx, run, reason); err != nil {
 		return err
+	}
+	if err := q.dropWritten(tx, run, published, reason); err != nil {
+		return err
+	}
+	if key, _ := published.Value("key").(string); published != nil && published.Value("compacted") == true && key != "" {
+		if err := q.dropObject(tx, run.OutputBucket, key, reason); err != nil {
+			return err
+		}
+	}
+	_, err := tx.Exec(q.ctx, `UPDATE runs SET status = 'FAILURE', rows_written = NULL, notes = NULL, error = $2 WHERE id = $1`, run.ID, said)
+	return err
+}
+
+func (q *request) publishIntoParts(tx pgx.Tx, run *runRow, published pyjson.Object, find func(string) (*dsSnapshot, error)) error {
+	undone := func(reason string) error {
+		return q.publishUndone(tx, run, published, reason, publishOvertaken)
 	}
 	existing, err := find(*run.PublishName)
 	if err != nil {

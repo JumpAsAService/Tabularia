@@ -449,11 +449,17 @@ func Ingest(ctx context.Context, env Env, userID int64, ds *Source, conn *connpa
 		notes = &said
 	}
 	var id int64
+	// the mode the run was asked for: its close refuses an answer of another mode (an engine of
+	// the previous version that appended what was to be deleted and inserted)
+	asked := "replace"
+	if appends {
+		asked = ds.RefreshMode
+	}
 	err = env.DB.QueryRow(ctx, `INSERT INTO runs (kind, flow_id, datasource_id, task_id, status, launched_by, trigger_type, parent_run_id,
-		input_key, output_bucket, output_key, publish_description, publish_overwrite, publish_sort_keys, started_at, notes)
-		VALUES ('ingest', NULL, $1, $2, 'PENDING', $3, $4, $5, $6, $7, $8, '', false, '[]', $9, $10) RETURNING id`,
+		input_key, output_bucket, output_key, publish_description, publish_overwrite, publish_sort_keys, started_at, notes, publish_mode)
+		VALUES ('ingest', NULL, $1, $2, 'PENDING', $3, $4, $5, $6, $7, $8, '', false, '[]', $9, $10, $11) RETURNING id`,
 		ds.ID, taskID, userID, trigger, parent, conn.DBType+"://"+conn.Host+"/"+conn.Database, env.Bucket, outputKey,
-		jobs.Now(), notes).Scan(&id)
+		jobs.Now(), notes, asked).Scan(&id)
 	return id, nil, err
 }
 

@@ -825,7 +825,7 @@ func (q *queue) stopSteps(ctx context.Context, id int64) int64 {
 				switch {
 				case run.Kind == "compact":
 					return req.dropObject(tx, run.OutputBucket, run.OutputKey, reason)
-				case run.Kind == "ingest" && runlaunch.InParts(run.OutputKey):
+				case (run.Kind == "ingest" || run.Kind == "flow") && runlaunch.InParts(run.OutputKey):
 					return req.dropRunOutput(tx, run, reason)
 				}
 				return nil

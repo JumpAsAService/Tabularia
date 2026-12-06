@@ -99,25 +99,28 @@ type runRow struct {
 	PublishDescription                              string
 	PublishOverwrite                                bool
 	PublishSortKeys                                 string
-	DatasourceID                                    *int64
-	Destination, Mirror, Email, Notes, Script       *string
-	EngineMode, ClaimedBy                           *string
-	HeartbeatAt, EngineStartedAt, FinishedAt        *time.Time
-	StartedAt                                       time.Time
+	// how the run writes into its datasource: replace (whole), append or delete_insert, for a
+	// flow's Output and for a refresh alike (docs/specs/delete-insert.md)
+	PublishMode                               string
+	DatasourceID                              *int64
+	Destination, Mirror, Email, Notes, Script *string
+	EngineMode, ClaimedBy                     *string
+	HeartbeatAt, EngineStartedAt, FinishedAt  *time.Time
+	StartedAt                                 time.Time
 }
 
 const runColumns = `r.id, r.kind, r.flow_id, r.flow_group_id, r.saved_script_id, r.sql_script_id, r.group_cells, r.task_id, r.status,
 	r.launched_by, r.trigger_type, r.engine, r.parent_run_id, r.input_key, r.output_bucket, r.output_key, r.rows_written, r.error,
 	r.error_detail, r.publish_name, r.publish_project_id, r.publish_description, r.publish_overwrite, r.publish_sort_keys,
 	r.datasource_id, r.destination, r.mirror, r.email, r.notes, r.script, r.engine_mode, r.claimed_by, r.heartbeat_at,
-	r.engine_started_at, r.finished_at, r.started_at`
+	r.engine_started_at, r.finished_at, r.started_at, r.publish_mode`
 
 func (x *runRow) dest() []any {
 	return []any{&x.ID, &x.Kind, &x.FlowID, &x.FlowGroupID, &x.SavedScriptID, &x.SQLScriptID, &x.GroupCells, &x.TaskID, &x.Status,
 		&x.LaunchedBy, &x.TriggerType, &x.Engine, &x.ParentRunID, &x.InputKey, &x.OutputBucket, &x.OutputKey, &x.RowsWritten,
 		&x.Error, &x.ErrorDetail, &x.PublishName, &x.PublishProjectID, &x.PublishDescription, &x.PublishOverwrite,
 		&x.PublishSortKeys, &x.DatasourceID, &x.Destination, &x.Mirror, &x.Email, &x.Notes, &x.Script, &x.EngineMode,
-		&x.ClaimedBy, &x.HeartbeatAt, &x.EngineStartedAt, &x.FinishedAt, &x.StartedAt}
+		&x.ClaimedBy, &x.HeartbeatAt, &x.EngineStartedAt, &x.FinishedAt, &x.StartedAt, &x.PublishMode}
 }
 
 func (x *runRow) out() RunOut {

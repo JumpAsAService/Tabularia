@@ -341,7 +341,14 @@ func LaunchFlowRun(ctx context.Context, env FlowEnv, user *auth.User, f *Flow, b
 		if err := env.DB.QueryRow(ctx, `SELECT bucket, key FROM datasources WHERE id = $1`, *publishTarget).Scan(&dsBucket, &dsKey); err != nil {
 			return 0, nil, err
 		}
-		if dsBucket == bucket && dsKey != "" {
+		if dsKey != "" && dsBucket != bucket {
+			// appending to it, or deleting and inserting into it, would have to read it where it is:
+			// publishing the output whole instead would lose every row whose key is not in it
+			return 0, &auth.Refusal{Status: http.StatusConflict, Detail: fmt.Sprintf("The datasource '%s' is kept in another "+
+				"bucket than this run's: it can be appended to or deleted and inserted into only from there. Publish it with "+
+				"«Replace» once to bring it here.", str(publish, "name"))}, nil
+		}
+		if dsKey != "" {
 			if live, kind, err := LiveWriter(ctx, env.DB, *publishTarget); err != nil {
 				return 0, nil, err
 			} else if live != 0 {
@@ -675,6 +682,12 @@ func LaunchFlowRun(ctx context.Context, env FlowEnv, user *auth.User, f *Flow, b
 		pid, _ := id(get(publish, "project_id"))
 		publishProject = &pid
 		publishDescription, publishOverwrite = str(publish, "description"), get(publish, "overwrite") == true || publishMode != "replace"
+	}
+	if publishParts != nil {
+		// a run into parts is closed by publishIntoParts, which does not read it; a gateway of the
+		// previous version closing it would overwrite the datasource with the new list and drop
+		// the version before with its parts, which the new list still names (a rolling update)
+		publishOverwrite = false
 	}
 	insert := func(q DB, taskID string) (int64, error) {
 		var rid int64

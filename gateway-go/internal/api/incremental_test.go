@@ -554,7 +554,7 @@ func (w *compactionWorld) flowPublish(key, mode string) (int64, *runRow) {
 	manifest := runlaunch.ManifestKey(ds)
 	id := w.one(`INSERT INTO runs (kind, task_id, status, launched_by, trigger_type, input_key, output_bucket, output_key,
 		publish_name, publish_project_id, publish_description, publish_overwrite, publish_sort_keys, started_at, publish_mode,
-		publish_keys) VALUES ('flow', 'task-fp', 'SUCCESS', $1, 'manual', 'in.parquet', 'data-prep', $2, 'fp out', $3, '', true,
+		publish_keys) VALUES ('flow', 'task-fp', 'SUCCESS', $1, 'manual', 'in.parquet', 'data-prep', $2, 'fp out', $3, '', false,
 		'["id"]', now(), $4, '["id"]') RETURNING id`, w.user, manifest, w.folder, mode)
 	run, err := scanRunTx(w.ctx, w.tx, id)
 	if err != nil {
@@ -614,7 +614,10 @@ func TestAnOutputIntoPartsCompactedPointsAtItsFileAndDropsTheNewListToo(t *testi
 func TestAnOutputIntoPartsWhoseDatasourceMovedFailsAndDropsWhatItWrote(t *testing.T) {
 	w := newCompactionWorld(t)
 	ds, run := w.flowPublish(inManifest, "delete_insert")
-	if err := w.q.publishDatasource(w.tx, run, publishedResult(run, inOne, true)); err != nil { // read another version
+	rewritten := strings.TrimSuffix(run.OutputKey, ".parts.json") + "/rewritten-000000.parquet"
+	result := publishedResult(run, inOne, true, pyjson.KV{Key: "written", // read another version
+		Value: []any{rewritten, runlaunch.PartKeyOf(run.OutputKey), run.OutputKey}})
+	if err := w.q.publishDatasource(w.tx, run, result); err != nil {
 		t.Fatal(err)
 	}
 	if now := w.now(ds); now.key != inManifest {
@@ -625,8 +628,11 @@ func TestAnOutputIntoPartsWhoseDatasourceMovedFailsAndDropsWhatItWrote(t *testin
 		t.Errorf("the run: %+v (%v)", after, err)
 	}
 	queued := w.deletions()
-	if _, list := queued[run.OutputKey]; !list || len(queued) != 2 {
+	if _, list := queued[run.OutputKey]; !list || len(queued) != 3 {
 		t.Errorf("queued for deletion: %v", queued)
+	}
+	if _, again := queued[rewritten]; !again {
+		t.Errorf("the part written again is not queued: %v", queued)
 	}
 }
 
@@ -641,5 +647,49 @@ func TestAnOutputIntoPartsOfNoRowsKeepsTheVersionAndDropsItsPart(t *testing.T) {
 	}
 	if _, part := w.deletions()[runlaunch.PartKeyOf(run.OutputKey)]; !part {
 		t.Errorf("the run's part is not queued: %v", w.deletions())
+	}
+}
+
+// ── what the review of 2026-12-06 found: versions of the engine and the gateway side by side ──
+
+func TestAnOutputIntoPartsAnsweredWithoutAPublishFailsAndLeavesTheDatasource(t *testing.T) {
+	w := newCompactionWorld(t)
+	ds, run := w.flowPublish(inManifest, "delete_insert")
+	// an engine of the previous version: the output written whole where the part goes, no publish
+	whole := pyjson.Object{{Key: "status", Value: "success"}, {Key: "rows_written", Value: int64(3)},
+		{Key: "columns", Value: []any{}}}
+	if err := w.q.publishDatasource(w.tx, run, whole); err != nil {
+		t.Fatal(err)
+	}
+	if now := w.now(ds); now.key != inManifest || now.rows != 12 {
+		t.Errorf("the datasource was touched: %+v", now)
+	}
+	after, err := scanRunTx(w.ctx, w.tx, run.ID)
+	if err != nil || after.Status != "FAILURE" || after.Error == nil || *after.Error != modeNotPublished || after.RowsWritten != nil {
+		t.Errorf("the run: %+v (%v)", after, err)
+	}
+	queued := w.deletions()
+	if _, version := queued[inManifest]; version || len(queued) != 2 {
+		t.Errorf("queued for deletion: %v", queued)
+	}
+}
+
+func TestARefreshAskedToDeleteAndInsertThatAppendedIsRefused(t *testing.T) {
+	w := newCompactionWorld(t)
+	ds := w.datasource(inManifest)
+	run := w.launchRefresh(deleteInsertSource(ds, inManifest), "postgresql")
+	if run.PublishMode != "delete_insert" {
+		t.Fatalf("the mode asked is not kept: %q", run.PublishMode)
+	}
+	// an engine API of the previous version dropped `delete_insert` and appended
+	if err := w.q.finalizeIngest(w.tx, run, appendResult(run, inManifest, true)); err != nil {
+		t.Fatal(err)
+	}
+	if now := w.now(ds); now.key != inManifest {
+		t.Errorf("the datasource moved to %s", now.key)
+	}
+	after, err := scanRunTx(w.ctx, w.tx, run.ID)
+	if err != nil || after.Status != "FAILURE" || after.Error == nil || *after.Error != modeNotAnswered {
+		t.Errorf("the run: %+v (%v)", after, err)
 	}
 }
