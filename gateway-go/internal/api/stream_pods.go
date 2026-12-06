@@ -1,13 +1,16 @@
 package api
 
 // The pods of the consumers of a stream talking to the gateway (docs/specs/stream-consumers.md,
-// «A batch»): a pod begins a batch, uploads its Parquet file with the link it gets, and commits
-// it with the offsets it covers. Both routes take only the pod token of that very consumer
+// «A batch» and «Piece 3»): a pod reads its configuration, begins a batch, uploads its Parquet
+// file with the link it gets, commits it with the offsets it covers, and reports what it is
+// doing (the report's answer is its poll). Both routes take only the pod token of that very consumer
 // (streams.RotatePodToken: random, in the pod's Secret, its sha-256 in stream_consumers), never
 // a person's session; the token is good for nothing else.
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -26,6 +29,8 @@ func init() {
 		return []server.Route{
 			{Method: http.MethodPost, Pattern: "/internal/stream-consumers/{consumer_id}/batches", Handler: streamPod(d, streamBegin)},
 			{Method: http.MethodPost, Pattern: "/internal/stream-consumers/{consumer_id}/batches/{batch}/commit", Handler: streamPod(d, streamCommit)},
+			{Method: http.MethodGet, Pattern: "/internal/stream-consumers/{consumer_id}/config", Handler: streamPod(d, streamConfig)},
+			{Method: http.MethodPost, Pattern: "/internal/stream-consumers/{consumer_id}/report", Handler: streamPod(d, streamReport)},
 		}
 	})
 }
@@ -109,5 +114,47 @@ func streamCommit(d *Deps, w http.ResponseWriter, r *http.Request, c *streams.Co
 		streamRefusal(w, ref)
 	default:
 		server.JSON(w, http.StatusOK, done)
+	}
+}
+
+// GET /internal/stream-consumers/{consumer_id}/config
+func streamConfig(d *Deps, w http.ResponseWriter, r *http.Request, c *streams.Consumer) {
+	cfg, err := streams.ConfigOf(r.Context(), d.DB, c.ID)
+	switch {
+	case errors.Is(err, streams.ErrNotKafka), errors.Is(err, streams.ErrColumns):
+		server.JSON(w, http.StatusConflict, map[string]any{"detail": err.Error()})
+	case err != nil:
+		fail(d, w, "stream consumers: the configuration", err)
+	case cfg == nil:
+		detail(w, http.StatusNotFound, "No such consumer")
+	default:
+		server.JSON(w, http.StatusOK, cfg)
+	}
+}
+
+// POST /internal/stream-consumers/{consumer_id}/report
+func streamReport(d *Deps, w http.ResponseWriter, r *http.Request, c *streams.Consumer) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, streams.ReportMaxBytes+1))
+	if err == nil && len(raw) > streams.ReportMaxBytes {
+		detail(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("A report is at most %d bytes", streams.ReportMaxBytes))
+		return
+	}
+	var in streams.Report
+	if err != nil || json.Unmarshal(raw, &in) != nil {
+		detail(w, http.StatusUnprocessableEntity, "A report is a JSON object: what the pod is doing, its lag, its last error")
+		return
+	}
+	if wrong := in.Check(); wrong != "" {
+		detail(w, http.StatusUnprocessableEntity, "Not a report: "+wrong)
+		return
+	}
+	polled, err := streams.SaveReport(r.Context(), d.DB, c.ID, in, time.Now())
+	switch {
+	case err != nil:
+		fail(d, w, "stream consumers: a report", err)
+	case polled == nil:
+		detail(w, http.StatusNotFound, "No such consumer")
+	default:
+		server.JSON(w, http.StatusOK, polled)
 	}
 }
