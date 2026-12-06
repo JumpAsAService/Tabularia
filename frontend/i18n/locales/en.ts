@@ -314,6 +314,7 @@ export default {
     emailSummary: 'email to {to}',
     chooseRecipients: 'choose the recipients…',
     modeReplace: 'replace',
+    modeDeleteInsert: 'delete and insert by {keys}',
     modeAppend: 'append',
     tableSummary: 'table {table} ({mode})',
     chooseTable: 'choose the table…',

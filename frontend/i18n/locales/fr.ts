@@ -313,6 +313,7 @@ export default {
     emailSummary: 'e-mail à {to}',
     chooseRecipients: 'choisissez les destinataires…',
     modeReplace: 'remplacer',
+    modeDeleteInsert: 'supprimer et insérer par {keys}',
     modeAppend: 'ajouter',
     tableSummary: 'table {table} ({mode})',
     chooseTable: 'choisissez la table…',

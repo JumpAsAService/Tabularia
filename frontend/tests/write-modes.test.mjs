@@ -29,3 +29,13 @@ for (const lang of ['it', 'en', 'fr', 'de', 'es']) {
     }
   })
 }
+
+test('the Output node on the canvas says a delete and insert, for a table and for a datasource', () => {
+  const node = readFileSync(new URL('../components/nodes/OutputNode.vue', import.meta.url), 'utf8')
+  assert.match(node, /d\.mode === 'delete_insert' \? t\('outputNode\.modeDeleteInsert'/)
+  assert.match(node, /d\.publishMode === 'delete_insert' \? t\('outputNode\.modeDeleteInsert'/)
+  for (const lang of ['it', 'en', 'fr', 'de', 'es']) {
+    const text = readFileSync(new URL(`../i18n/locales/${lang}.ts`, import.meta.url), 'utf8')
+    assert.match(text, /modeDeleteInsert: '[^']*\{keys\}[^']*'/, lang)
+  }
+})

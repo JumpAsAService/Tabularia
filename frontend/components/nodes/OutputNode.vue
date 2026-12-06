@@ -39,7 +39,12 @@ const summary = computed(() => {
   if (destType.value === 'database') {
     const tbl = d.table?.trim()
     return tbl
-      ? t('outputNode.tableSummary', { table: tbl, mode: d.mode === 'replace' ? t('outputNode.modeReplace') : t('outputNode.modeAppend') })
+      ? t('outputNode.tableSummary', {
+          table: tbl,
+          mode: d.mode === 'replace' ? t('outputNode.modeReplace')
+            : d.mode === 'delete_insert' ? t('outputNode.modeDeleteInsert', { keys: (d.keys ?? []).join(', ') || '…' })
+            : t('outputNode.modeAppend'),
+        })
       : t('outputNode.chooseTable')
   }
   if (destType.value === 's3') {
@@ -57,7 +62,12 @@ const summary = computed(() => {
     return to.length ? t('outputNode.emailSummary', { to: to.join(', ') }) : t('outputNode.chooseRecipients')
   }
   const n = d.name?.trim()
-  return n ? t('outputNode.datasourceSummary', { name: n }) : t('outputNode.nameDatasource')
+  if (!n) return t('outputNode.nameDatasource')
+  // how the output goes into its datasource, when it is not written whole (docs/specs/delete-insert.md)
+  const mode = d.publishMode === 'append' ? t('outputNode.modeAppend')
+    : d.publishMode === 'delete_insert' ? t('outputNode.modeDeleteInsert', { keys: (d.publishKeys ?? []).join(', ') || '…' })
+    : ''
+  return t('outputNode.datasourceSummary', { name: n }) + (mode ? ` (${mode})` : '')
 })
 </script>
 
