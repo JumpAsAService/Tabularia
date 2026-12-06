@@ -1534,6 +1534,11 @@ export default {
     "sessionsShowFewer": "Mostrar menos",
     "sessionsExpand": "Sesiones de {who}",
     "sessionsPassword": "contraseña",
+    "streamConsumerCreateAction": "Consumidor de stream creado",
+    "streamConsumerUpdateAction": "Consumidor de stream modificado",
+    "streamConsumerDeleteAction": "Consumidor de stream eliminado",
+    "streamConsumerStartAction": "Consumidor de stream iniciado",
+    "streamConsumerStopAction": "Consumidor de stream detenido",
     "dataApiCreateAction": "API de datos creada",
     "dataApiUpdateAction": "API de datos modificada",
     "dataApiDeleteAction": "API de datos eliminada",
@@ -5688,7 +5693,8 @@ export default {
       "dashboard": "panel",
       "data_api": "data API",
       "bayes_model": "modelo bayesiano",
-      "folder": "carpeta"
+      "folder": "carpeta",
+      "stream_consumer": "consumidor de stream"
     },
     "problem": {
       "nameTaken": "Ahora hay un objeto llamado «{name}»: restaura este con otro nombre.",

@@ -7,7 +7,7 @@ import { ref } from 'vue'
 /** The kinds the trash keeps, as the gateway names them. */
 export type TrashKind =
   | 'flow' | 'flow_group' | 'datasource' | 'connection' | 'saved_view' | 'saved_script' | 'sql_script' | 'notebook'
-  | 'report' | 'dashboard' | 'data_api' | 'bayes_model' | 'folder'
+  | 'report' | 'dashboard' | 'data_api' | 'bayes_model' | 'folder' | 'stream_consumer'
 
 export interface TrashItem {
   id: number
@@ -70,7 +70,7 @@ export function useTrash() {
 const EXPLORE_KIND: Record<TrashKind, string> = {
   flow: 'flow', flow_group: 'group', datasource: 'datasource', connection: 'connection', saved_view: 'view',
   saved_script: 'script', sql_script: 'sql', notebook: 'notebook', report: 'report', dashboard: 'dashboard',
-  data_api: 'dataapi', bayes_model: 'bayes', folder: 'folder',
+  data_api: 'dataapi', bayes_model: 'bayes', folder: 'folder', stream_consumer: 'stream',
 }
 export const exploreKind = (k: TrashKind): string => EXPLORE_KIND[k] ?? 'flow'
 

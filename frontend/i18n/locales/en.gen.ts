@@ -1534,6 +1534,11 @@ export default {
     "sessionsShowFewer": "Show fewer",
     "sessionsExpand": "Sessions of {who}",
     "sessionsPassword": "password",
+    "streamConsumerCreateAction": "Stream consumer created",
+    "streamConsumerUpdateAction": "Stream consumer updated",
+    "streamConsumerDeleteAction": "Stream consumer deleted",
+    "streamConsumerStartAction": "Stream consumer started",
+    "streamConsumerStopAction": "Stream consumer stopped",
     "dataApiCreateAction": "Data API created",
     "dataApiUpdateAction": "Data API changed",
     "dataApiDeleteAction": "Data API deleted",
@@ -5688,7 +5693,8 @@ export default {
       "dashboard": "dashboard",
       "data_api": "data API",
       "bayes_model": "Bayesian model",
-      "folder": "folder"
+      "folder": "folder",
+      "stream_consumer": "stream consumer"
     },
     "problem": {
       "nameTaken": "An object named «{name}» is there now: restore this one under another name.",

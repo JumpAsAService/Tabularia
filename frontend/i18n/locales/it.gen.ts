@@ -1534,6 +1534,11 @@ export default {
     "sessionsShowFewer": "Mostra meno",
     "sessionsExpand": "Sessioni di {who}",
     "sessionsPassword": "password",
+    "streamConsumerCreateAction": "Consumer di uno stream creato",
+    "streamConsumerUpdateAction": "Consumer di uno stream modificato",
+    "streamConsumerDeleteAction": "Consumer di uno stream eliminato",
+    "streamConsumerStartAction": "Consumer di uno stream avviato",
+    "streamConsumerStopAction": "Consumer di uno stream fermato",
     "dataApiCreateAction": "API dati creata",
     "dataApiUpdateAction": "API dati modificata",
     "dataApiDeleteAction": "API dati eliminata",
@@ -5688,7 +5693,8 @@ export default {
       "dashboard": "dashboard",
       "data_api": "data API",
       "bayes_model": "modello bayesiano",
-      "folder": "cartella"
+      "folder": "cartella",
+      "stream_consumer": "consumer di uno stream"
     },
     "problem": {
       "nameTaken": "Ora c'è un oggetto che si chiama «{name}»: ripristina questo con un altro nome.",

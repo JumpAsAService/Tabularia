@@ -1534,6 +1534,11 @@ export default {
     "sessionsShowFewer": "Afficher moins",
     "sessionsExpand": "Sessions de {who}",
     "sessionsPassword": "mot de passe",
+    "streamConsumerCreateAction": "Consommateur de flux créé",
+    "streamConsumerUpdateAction": "Consommateur de flux modifié",
+    "streamConsumerDeleteAction": "Consommateur de flux supprimé",
+    "streamConsumerStartAction": "Consommateur de flux démarré",
+    "streamConsumerStopAction": "Consommateur de flux arrêté",
     "dataApiCreateAction": "API de données créée",
     "dataApiUpdateAction": "API de données modifiée",
     "dataApiDeleteAction": "API de données supprimée",
@@ -5688,7 +5693,8 @@ export default {
       "dashboard": "tableau de bord",
       "data_api": "data API",
       "bayes_model": "modèle bayésien",
-      "folder": "dossier"
+      "folder": "dossier",
+      "stream_consumer": "consommateur de flux"
     },
     "problem": {
       "nameTaken": "Un objet nommé « {name} » s'y trouve maintenant : restaurez celui-ci sous un autre nom.",
