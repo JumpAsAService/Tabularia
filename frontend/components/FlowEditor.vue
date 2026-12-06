@@ -3203,6 +3203,7 @@ function describeOutput(n: Node): OutputSummary {
     else if (!conn) error = t('flowEditor.connectionUnavailable')
     else if (conn.db_type === 's3') error = t('flowEditor.connectionIsS3')
     else if (!d.table?.trim()) error = t('flowEditor.enterTargetTable')
+    else if (d.mode === 'delete_insert' && !(d.keys ?? []).length) error = t('nodePanel.keysNeeded')
     return {
       id: n.id,
       label: t('flowEditor.tableLabel', { table: d.table?.trim() || '…' }),
@@ -3551,7 +3552,10 @@ async function executeOutputRuns() {
           name: d.name.trim(),
           project_id: d.projectId,
           description: d.description ?? '',
-          overwrite: !!d.overwrite || (!!d.publishMode && d.publishMode !== 'replace'),
+          // the person's own choice: append and delete and insert imply overwrite, and the gateway
+          // knows it; a gateway of an earlier version, which does not know the mode, then refuses
+          // the run (409) instead of overwriting the datasource with the changed rows alone
+          overwrite: !!d.overwrite,
           mode: d.publishMode ?? 'replace',
           keys: d.publishMode === 'delete_insert' ? (d.publishKeys ?? []) : [],
           compact: d.publishMode && d.publishMode !== 'replace' ? !!d.publishCompact : false,

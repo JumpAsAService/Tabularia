@@ -104,7 +104,13 @@ const isIncremental = (d: DatasourceInfo) => modeOf(d) !== 'snapshot'
 const isDeleteInsert = (d: DatasourceInfo) => modeOf(d) === 'delete_insert'
 const matchKeysOf = (d: DatasourceInfo) => (isDeleteInsert(d) ? matchKeyDrafts[d.id] ?? [] : [])
 // a floating point number, a list or a struct cannot identify a row
-const matchKeyUnfit = (dtype: string) => /^(Float|List|Array|Struct)/.test(dtype ?? '')
+const matchKeyUnfit = (dtype: string) => /^(Float|List|Array|Struct|Object)/.test(dtype ?? '')
+// the columns offered as key, plus the saved keys no longer among them (so they can be unticked)
+const matchKeyChoices = (d: DatasourceInfo) => [
+  ...d.columns.map((c) => ({ name: c.name, dtype: c.dtype, gone: false })),
+  ...matchKeysOf(d).filter((k) => !d.columns.some((c) => c.name === k)).map((k) => ({ name: k, dtype: '', gone: true })),
+]
+const matchKeyBlocked = (d: DatasourceInfo, c: { name: string; dtype: string }) => matchKeyUnfit(c.dtype) && !matchKeysOf(d).includes(c.name)
 function toggleMatchKey(d: DatasourceInfo, name: string) {
   const cur = matchKeyDrafts[d.id] ?? []
   matchKeyDrafts[d.id] = cur.includes(name) ? cur.filter((k) => k !== name) : [...cur, name]
@@ -512,14 +518,16 @@ async function saveSchedule(cron: string) {
               </label>
               <fieldset v-if="isDeleteInsert(d)" class="rm-keys">
                 <legend>{{ $t('refreshMode.keys') }}</legend>
-                <label v-for="c in d.columns" :key="c.name" class="chk" :title="matchKeyUnfit(c.dtype) ? $t('refreshMode.keyUnfit') : undefined">
+                <label v-for="c in matchKeyChoices(d)" :key="c.name" class="chk" :title="matchKeyBlocked(d, c) ? $t('refreshMode.keyUnfit') : undefined">
                   <input
                     type="checkbox"
                     :checked="matchKeysOf(d).includes(c.name)"
-                    :disabled="matchKeyUnfit(c.dtype)"
+                    :disabled="matchKeyBlocked(d, c)"
                     @change="toggleMatchKey(d, c.name)"
                   />
                   <span>{{ c.name }}</span>
+                  <span v-if="c.gone" class="muted">{{ $t('refreshMode.keyGone') }}</span>
+                  <span v-else-if="matchKeyBlocked(d, c)" class="muted">{{ $t('refreshMode.keyUnfitShort') }}</span>
                   <span v-if="matchKeysOf(d).includes(c.name)" class="muted">#{{ matchKeysOf(d).indexOf(c.name) + 1 }}</span>
                 </label>
               </fieldset>

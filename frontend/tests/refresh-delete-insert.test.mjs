@@ -17,7 +17,7 @@ test('the page offers delete_insert and sends the key columns only for it', () =
   assert.match(page, /key_columns: matchKeysOf\(d\)/)
   assert.match(page, /isDeleteInsert\(d\) \? matchKeyDrafts\[d\.id\] \?\? \[\] : \[\]/)
   assert.match(page, /isDeleteInsert\(d\) && !matchKeysOf\(d\)\.length/)
-  assert.match(page, /matchKeyUnfit\(c\.dtype\) \? \$t\('refreshMode\.keyUnfit'\)/)
+  assert.match(page, /matchKeyBlocked\(d, c\) \? \$t\('refreshMode\.keyUnfit'\)/)
 })
 
 test('the types carry the mode and the key', () => {
@@ -41,5 +41,20 @@ for (const lang of ['it', 'en', 'fr', 'de', 'es']) {
     for (const k of ['deleteInsert', 'deleteInsertHint', 'keys', 'keysNeeded', 'keyUnfit', 'warnCursorDeleteInsert', 'warnKeys', 'rowsReplaced']) {
       assert.match(src, new RegExp(`"${k}":`), `${lang}: ${k}`)
     }
+  })
+}
+
+test('the datasource key shows saved keys that are gone and never locks a ticked one', () => {
+  assert.ok(page.includes('/^(Float|List|Array|Struct|Object)/'))
+  assert.match(page, /const matchKeyChoices = /)
+  assert.match(page, /refreshMode\.keyGone/)
+  assert.match(page, /refreshMode\.keyUnfitShort/)
+  assert.match(page, /matchKeyUnfit\(c\.dtype\) && !matchKeysOf\(d\)\.includes\(c\.name\)/)
+})
+
+for (const lang of ['it', 'en', 'fr', 'de', 'es']) {
+  test(`the ${lang} messages carry the refreshMode key-gone words`, () => {
+    const src = read(`../i18n/locales/${lang}.gen.ts`)
+    assert.equal((src.match(/"keyUnfitShort":/g) ?? []).length, 2)
   })
 }

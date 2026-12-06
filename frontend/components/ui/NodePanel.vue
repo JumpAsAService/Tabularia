@@ -149,7 +149,17 @@ function togglePublishKey(name: string) {
 // Append and delete-and-insert always write into the same datasource: Overwrite is locked on.
 const publishLocked = computed(() => ['append', 'delete_insert'].includes(props.node?.data?.publishMode))
 function keyUnfit(dtype: string): boolean {
-  return /float|double|real|list|array|struct|map|\[\]/i.test(dtype ?? '')
+  // anchored: a Datetime(time_zone='America/Montreal') must not match "real"
+  return /^(float|double|real|list|array|struct|map|object)/i.test(dtype ?? '') || /\[\]$/.test(dtype ?? '')
+}
+// The columns offered as key: those coming in, plus the keys already chosen that are no longer
+// among them (renamed or gone upstream), so that they can still be unticked.
+function keyChoices(selected: string[] | undefined): { name: string; dtype: string; gone: boolean }[] {
+  const have = new Set(props.inputColumns.map((c: any) => c.name))
+  return [
+    ...props.inputColumns.map((c: any) => ({ name: c.name, dtype: c.dtype, gone: false })),
+    ...(selected ?? []).filter((k) => !have.has(k)).map((k) => ({ name: k, dtype: '', gone: true })),
+  ]
 }
 
 // Email recipients: the flow SAVES them as a list, because that is how the server-side
@@ -417,9 +427,10 @@ function pickDatasource(id: number | null) {
           :placeholder="$t('nodePanel.descriptionPlaceholder')"
           @input="emit('update', { description: ($event.target as HTMLInputElement).value })"
         />
-        <label>{{ $t('nodePanel.writeModeLabel') }}
+        <div class="lblrow">
+          <label>{{ $t('nodePanel.writeModeLabel') }}</label>
           <HelpMark path="capabilities/write-modes" :label="$t('nodePanel.writeModeHelpLabel')">{{ $t('nodePanel.pubWriteModeHelp') }}</HelpMark>
-        </label>
+        </div>
         <Select
           :model-value="node.data.publishMode ?? 'replace'"
           :options="[
@@ -427,33 +438,39 @@ function pickDatasource(id: number | null) {
             { value: 'append', label: $t('nodePanel.pubModeAppend') },
             { value: 'delete_insert', label: $t('nodePanel.pubModeDeleteInsert') },
           ]"
-          @update:model-value="(v: any) => emit('update', { publishMode: v, ...(v !== 'replace' ? { overwrite: true } : {}) })"
+          @update:model-value="(v: any) => emit('update', { publishMode: v })"
         />
         <template v-if="node.data.publishMode === 'delete_insert'">
-          <label>{{ $t('nodePanel.keysLabel') }} <span class="muted">{{ $t('nodePanel.keysHint') }}</span></label>
-          <div v-if="inputColumns.length" class="partchecks">
-            <label v-for="c in inputColumns" :key="c.name" class="chk" :title="keyUnfit(c.dtype) ? $t('nodePanel.keyUnfit') : undefined">
-              <input
-                type="checkbox"
-                :checked="(node.data.publishKeys ?? []).includes(c.name)"
-                :disabled="keyUnfit(c.dtype)"
-                @change="togglePublishKey(c.name)"
-              />
-              {{ c.name }}
-            </label>
-          </div>
-          <p v-else class="muted outhint">{{ $t('nodePanel.sortKeysNoColumns') }}</p>
+          <fieldset class="keysfs">
+            <legend>{{ $t('nodePanel.keysLabel') }} <span class="muted">{{ $t('nodePanel.keysHint') }}</span></legend>
+            <div v-if="keyChoices(node.data.publishKeys).length" class="partchecks">
+              <label v-for="c in keyChoices(node.data.publishKeys)" :key="c.name" class="chk" :title="keyUnfit(c.dtype) && !(node.data.publishKeys ?? []).includes(c.name) ? $t('nodePanel.keyUnfit') : undefined">
+                <input
+                  type="checkbox"
+                  :checked="(node.data.publishKeys ?? []).includes(c.name)"
+                  :disabled="keyUnfit(c.dtype) && !(node.data.publishKeys ?? []).includes(c.name)"
+                  @change="togglePublishKey(c.name)"
+                />
+                {{ c.name }}
+                <span v-if="c.gone" class="muted">{{ $t('nodePanel.keyGone') }}</span>
+                <span v-else-if="keyUnfit(c.dtype) && !(node.data.publishKeys ?? []).includes(c.name)" class="muted">{{ $t('nodePanel.keyUnfitShort') }}</span>
+              </label>
+            </div>
+            <p v-else class="muted outhint">{{ $t('nodePanel.keysNoColumns') }}</p>
+          </fieldset>
           <p v-if="!(node.data.publishKeys ?? []).length" class="muted warn outhint">{{ $t('nodePanel.keysNeeded') }}</p>
         </template>
-        <label v-if="node.data.publishMode === 'append' || node.data.publishMode === 'delete_insert'" class="chk">
-          <input
-            type="checkbox"
-            :checked="node.data.publishCompact ?? false"
-            @change="emit('update', { publishCompact: ($event.target as HTMLInputElement).checked })"
-          />
-          {{ $t('nodePanel.pubCompactLabel') }}
-          <HelpMark path="capabilities/write-modes" :label="$t('nodePanel.writeModeHelpLabel')">{{ $t('nodePanel.pubCompactHelp') }}</HelpMark>
-        </label>
+        <div v-if="node.data.publishMode === 'append' || node.data.publishMode === 'delete_insert'" class="lblrow">
+          <label class="chk">
+            <input
+              type="checkbox"
+              :checked="node.data.publishCompact ?? false"
+              @change="emit('update', { publishCompact: ($event.target as HTMLInputElement).checked })"
+            />
+            {{ $t('nodePanel.pubCompactLabel') }}
+          </label>
+          <HelpMark path="capabilities/write-modes" :label="$t('nodePanel.pubCompactHelpLabel')">{{ $t('nodePanel.pubCompactHelp') }}</HelpMark>
+        </div>
         <label class="chk ovw">
           <input
             type="checkbox" role="switch"
@@ -750,9 +767,10 @@ function pickDatasource(id: number | null) {
           :placeholder="$t('nodePanel.destTablePlaceholder')"
           @input="emit('update', { table: ($event.target as HTMLInputElement).value })"
         />
-        <label>{{ $t('nodePanel.writeModeLabel') }}
+        <div class="lblrow">
+          <label>{{ $t('nodePanel.writeModeLabel') }}</label>
           <HelpMark path="capabilities/write-modes" :label="$t('nodePanel.writeModeHelpLabel')">{{ $t('nodePanel.writeModeHelp') }}</HelpMark>
-        </label>
+        </div>
         <Select
           :model-value="node.data.mode ?? 'append'"
           :options="[
@@ -763,19 +781,23 @@ function pickDatasource(id: number | null) {
           @update:model-value="(v: any) => emit('update', { mode: v })"
         />
         <template v-if="node.data.mode === 'delete_insert'">
-          <label>{{ $t('nodePanel.keysLabel') }} <span class="muted">{{ $t('nodePanel.keysHint') }}</span></label>
-          <div v-if="inputColumns.length" class="partchecks">
-            <label v-for="c in inputColumns" :key="c.name" class="chk" :title="keyUnfit(c.dtype) ? $t('nodePanel.keyUnfit') : undefined">
-              <input
-                type="checkbox"
-                :checked="(node.data.keys ?? []).includes(c.name)"
-                :disabled="keyUnfit(c.dtype)"
-                @change="toggleKey(c.name)"
-              />
-              {{ c.name }}
-            </label>
-          </div>
-          <p v-else class="muted outhint">{{ $t('nodePanel.sortKeysNoColumns') }}</p>
+          <fieldset class="keysfs">
+            <legend>{{ $t('nodePanel.keysLabel') }} <span class="muted">{{ $t('nodePanel.keysHint') }}</span></legend>
+            <div v-if="keyChoices(node.data.keys).length" class="partchecks">
+              <label v-for="c in keyChoices(node.data.keys)" :key="c.name" class="chk" :title="keyUnfit(c.dtype) && !(node.data.keys ?? []).includes(c.name) ? $t('nodePanel.keyUnfit') : undefined">
+                <input
+                  type="checkbox"
+                  :checked="(node.data.keys ?? []).includes(c.name)"
+                  :disabled="keyUnfit(c.dtype) && !(node.data.keys ?? []).includes(c.name)"
+                  @change="toggleKey(c.name)"
+                />
+                {{ c.name }}
+                <span v-if="c.gone" class="muted">{{ $t('nodePanel.keyGone') }}</span>
+                <span v-else-if="keyUnfit(c.dtype) && !(node.data.keys ?? []).includes(c.name)" class="muted">{{ $t('nodePanel.keyUnfitShort') }}</span>
+              </label>
+            </div>
+            <p v-else class="muted outhint">{{ $t('nodePanel.keysNoColumns') }}</p>
+          </fieldset>
           <p v-if="!(node.data.keys ?? []).length" class="muted warn outhint">{{ $t('nodePanel.keysNeeded') }}</p>
         </template>
         <label>{{ $t('nodePanel.postSqlLabel') }}</label>
@@ -1097,4 +1119,7 @@ label { font-size: 12px; color: var(--muted); }
   background: var(--accent); color: var(--on-accent); border-radius: 4px; padding: 0 5px; font-size: 11px;
 }
 .tag.right { background: var(--accent-2); color: var(--on-accent-2); }
+.lblrow { display: flex; align-items: center; gap: 6px; }
+.keysfs { border: 0; margin: 0; padding: 0; min-width: 0; }
+.keysfs legend { padding: 0; font-size: 12px; margin-bottom: 4px; }
 </style>
