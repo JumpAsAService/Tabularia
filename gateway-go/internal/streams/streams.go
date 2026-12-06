@@ -54,19 +54,22 @@ func Get(ctx context.Context, q Querier, id int64) (*Consumer, error) {
 	return &c, nil
 }
 
-// RotatePodToken makes a new token for the consumer's pod and keeps its sha-256: the token
-// before stops at once. It is returned to be put in the pod's Secret, and never kept.
+// ErrNotOn is a consumer that is not on (or no longer there): its pod gets no token.
+var ErrNotOn = errors.New("the consumer is not on")
+
+// RotatePodToken makes a new token for the pod of a consumer that is on and keeps its sha-256:
+// the token before stops at once. It is returned to be put in the pod's Secret, and never kept.
 func RotatePodToken(ctx context.Context, q Querier, id int64) (string, error) {
 	token, err := dataapiwire.Random(PodTokenPrefix)
 	if err != nil {
 		return "", err
 	}
-	tag, err := q.Exec(ctx, `UPDATE stream_consumers SET pod_token_hash = $2 WHERE id = $1`, id, dataapiwire.Hash(token))
+	tag, err := q.Exec(ctx, `UPDATE stream_consumers SET pod_token_hash = $2 WHERE id = $1 AND state = $3`, id, dataapiwire.Hash(token), Active)
 	if err != nil {
 		return "", err
 	}
 	if tag.RowsAffected() != 1 {
-		return "", fmt.Errorf("stream consumer %d: no such consumer", id)
+		return "", fmt.Errorf("stream consumer %d: %w", id, ErrNotOn)
 	}
 	return token, nil
 }

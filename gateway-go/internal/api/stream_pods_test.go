@@ -17,6 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/config"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/streams"
 )
 
@@ -83,7 +84,9 @@ func TestStreamPodConfigAndReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &Deps{DB: db, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	gw := &config.Config{ScriptsEnabled: true, ScriptsNamespace: "scripts", ScriptsRegistry: "registry:5000"}
+	gw.Jobs.Streams.Image = "tabularia-stream:test"
+	d := &Deps{DB: db, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Config: gw}
 	call := func(h streamPodHandler, method, tok string, id int64, body []byte) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, "/internal/stream-consumers/x", bytes.NewReader(body))
 		r.SetPathValue("consumer_id", strconv.FormatInt(id, 10))
@@ -152,6 +155,12 @@ func TestStreamPodConfigAndReport(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 
+	// consumers switched off here: a pod left over is not let in
+	gw.Jobs.Streams.Image = ""
+	if w := call(streamConfig, http.MethodGet, token, mine, nil); w.Code != http.StatusUnauthorized {
+		t.Fatalf("a pod of consumers switched off: %d", w.Code)
+	}
+	gw.Jobs.Streams.Image = "tabularia-stream:test"
 	// a connection that is not Kafka any more: said, not a failure of the gateway; the pod's
 	// report of it is kept, answered with no revision
 	exec(`UPDATE connections SET db_type = 'postgresql' WHERE id = $1`, conn)

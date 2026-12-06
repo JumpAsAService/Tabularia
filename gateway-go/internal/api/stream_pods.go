@@ -50,6 +50,12 @@ func streamPod(d *Deps, h streamPodHandler) http.Handler {
 			refuse()
 			return
 		}
+		// consumers switched off here (STREAM__IMAGE gone): a pod left over is not let in, so that
+		// it cannot go on writing while the loop removes it
+		if !streamsOnKube(d) {
+			refuse()
+			return
+		}
 		c, err := streams.ByPodToken(r.Context(), d.DB, id, strings.TrimSpace(token))
 		if err != nil {
 			fail(d, w, "stream consumers: the pod token", err)

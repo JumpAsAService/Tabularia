@@ -143,6 +143,8 @@ func newTrashWorldWith(t *testing.T, days int64) *trashWorld {
 		DataAPI: config.DataAPIConfig{Enabled: true, MaxAPIs: 1000, MaxTotalReplicas: 1000, KeyMaxDays: 365, KeyDefaultRate: 600}}
 	// the environment's value, as the configuration hands it to the panel's settings
 	cfg.Jobs.TrashRetentionDays = days
+	// and the consumers of a stream, with their pods' image
+	cfg.Jobs.Streams = config.StreamPods{Namespace: "scripts", Release: "tabularia", Image: "tabularia-stream:test", ImagePullPolicy: "IfNotPresent"}
 	cfg.PanelEnv = map[string]any{"trash.retention_days": days}
 	panel := settings.New(cfg, false, log)
 	w := &trashWorld{t: t, ctx: ctx, db: db, mux: http.NewServeMux(), tokens: map[int64]string{}}

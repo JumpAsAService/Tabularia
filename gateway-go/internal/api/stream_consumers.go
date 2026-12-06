@@ -50,9 +50,10 @@ func init() {
 }
 
 // streamsOnKube says whether a consumer can run here: on Kubernetes, by the criterion of the
-// scripting environments and the data APIs.
+// scripting environments and the data APIs, with the pods' image the chart sets only with
+// streams.enabled (docs/specs/stream-consumers.md, «Piece 5»).
 func streamsOnKube(d *Deps) bool {
-	return d.Config.ScriptsEnabled && d.Config.ScriptsNamespace != "" && d.Config.ScriptsRegistry != ""
+	return streamsOnKubeOnly(d) && d.Config.Jobs.Streams.Image != ""
 }
 
 // ── shapes ────────────────────────────────────────────────────────────────────
@@ -710,7 +711,7 @@ func startStreamConsumer(d *Deps, w http.ResponseWriter, r *http.Request, p *aut
 	}
 	ctx := r.Context()
 	if !streamsOnKube(d) {
-		detail(w, http.StatusConflict, "Consumers of a stream need Kubernetes")
+		detail(w, http.StatusConflict, "Consumers of a stream need Kubernetes, with streams switched on in the chart (streams.enabled)")
 		return
 	}
 	if s.State == streams.Active {

@@ -50,6 +50,9 @@ type JobsConfig struct {
 	// Kube is what the Kubernetes loops read (scaling, script builds, notebooks, settings
 	// rollout) that internal/scriptcfg and internal/kube do not
 	Kube KubeJobsConfig
+
+	// STREAM__*: how the orchestrator runs the pods of the consumers of a stream (loadStreamPods)
+	Streams StreamPods
 }
 
 // KubeJobsConfig are the KUBERNETES__*, SCRIPTS__* and NOTEBOOKS__* values the Kubernetes
@@ -215,6 +218,7 @@ func loadJobs(r *reader) JobsConfig {
 		BackupPgDump:          r.str("BACKUP__PG_DUMP", "pg_dump"),
 		BackupTimeout:         int64(r.integer("BACKUP__TIMEOUT_SECONDS", 3600, 60, -1)),
 		Kube:                  loadKubeJobs(r),
+		Streams:               loadStreamPods(r),
 	}
 	known := false
 	for _, role := range Roles {
@@ -225,4 +229,60 @@ func loadJobs(r *reader) JobsConfig {
 		r.fail("APP__ROLE", fmt.Sprintf("is not one of 'all', 'api', 'orchestrator': %q", j.Role))
 	}
 	return j
+}
+
+// StreamPods is how the orchestrator runs the pod of each consumer of a stream that is on
+// (docs/specs/stream-consumers.md, «Piece 5»); the Helm chart sets every value, and sets
+// STREAM__IMAGE only with streams.enabled: a consumer runs only where it is set.
+type StreamPods struct {
+	// STREAM__NAMESPACE: where the pods and their objects go (default: SCRIPTS__NAMESPACE)
+	Namespace string
+	// KUBERNETES__RELEASE: the release whose objects these are (their names and labels)
+	Release string
+	// STREAM__IMAGE, STREAM__IMAGE_PULL_POLICY, STREAM__IMAGE_PULL_SECRETS (names,
+	// comma-separated, of Secrets of the namespace): the pods' image, tabularia-stream
+	Image            string
+	ImagePullPolicy  string
+	ImagePullSecrets []string
+	// STREAM__GATEWAY_URL: the gateway's address inside the cluster, which the pods ask for
+	// their configuration and commit to (default: NOTEBOOKS__GATEWAY_URL)
+	GatewayURL string
+	// STREAM__NETWORK_POLICY: each consumer gets a NetworkPolicy: nothing in; out, DNS and the
+	// rules of STREAM__NETWORK_POLICY_EGRESS (a JSON list of NetworkPolicyEgressRule: the
+	// gateway, the object storage, the brokers) and nothing else
+	NetworkPolicy bool
+	Egress        []any
+}
+
+func loadStreamPods(r *reader) StreamPods {
+	p := StreamPods{
+		Namespace:       strings.TrimSpace(r.str("STREAM__NAMESPACE", "")),
+		Release:         strings.TrimSpace(r.str("KUBERNETES__RELEASE", "")),
+		Image:           strings.TrimSpace(r.str("STREAM__IMAGE", "")),
+		ImagePullPolicy: strings.TrimSpace(r.str("STREAM__IMAGE_PULL_POLICY", "IfNotPresent")),
+		GatewayURL:      strings.TrimRight(strings.TrimSpace(r.str("STREAM__GATEWAY_URL", "")), "/"),
+		NetworkPolicy:   r.boolean("STREAM__NETWORK_POLICY", true),
+		Egress:          jsonList(r, "STREAM__NETWORK_POLICY_EGRESS"),
+	}
+	if p.Namespace == "" {
+		p.Namespace = strings.TrimSpace(r.str("SCRIPTS__NAMESPACE", ""))
+	}
+	if p.Release == "" {
+		p.Release = "tabularia"
+	}
+	switch p.ImagePullPolicy {
+	case "Always", "IfNotPresent", "Never":
+	default:
+		r.fail("STREAM__IMAGE_PULL_POLICY", fmt.Sprintf("is not Always, IfNotPresent or Never: %q", p.ImagePullPolicy))
+		p.ImagePullPolicy = "IfNotPresent"
+	}
+	for _, name := range strings.Split(r.str("STREAM__IMAGE_PULL_SECRETS", ""), ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			p.ImagePullSecrets = append(p.ImagePullSecrets, name)
+		}
+	}
+	if p.GatewayURL == "" {
+		p.GatewayURL = strings.TrimRight(strings.TrimSpace(r.str("NOTEBOOKS__GATEWAY_URL", "")), "/")
+	}
+	return p
 }
