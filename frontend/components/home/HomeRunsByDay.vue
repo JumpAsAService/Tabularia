@@ -74,7 +74,7 @@ const colLabel = (c: { key: string; total: number; ok: number; ko: number }) => 
 .cols li .seg:first-of-type { border-radius: 2px 2px 0 0; }
 .axis { display: flex; justify-content: space-between; margin: 4px 0 0; color: var(--muted); font-size: 11.5px; }
 @media (prefers-reduced-motion: no-preference) {
-  .cols li { animation: grow 480ms var(--ease-out, cubic-bezier(.16, 1, .3, 1)) both; transform-origin: bottom; }
+  .cols li { animation: grow var(--dur-arrive) var(--ease-out) both; transform-origin: bottom; }
 }
 @keyframes grow { from { transform: scaleY(0.05); } to { transform: none; } }
 </style>

@@ -105,8 +105,8 @@ const barLabel = (r: FlowRunBar) => `${statusText(r.status)} · ${fmt.dateTime(r
   .bars { grid-column: 1 / -1; grid-row: 2; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .bar { animation: rise 520ms var(--ease-out, cubic-bezier(.16, 1, .3, 1)) both; }
-  .bar.t-live { animation: rise 520ms var(--ease-out, cubic-bezier(.16, 1, .3, 1)) both, live 1.6s ease-in-out 520ms infinite; }
+  .bar { animation: rise var(--dur-arrive) var(--ease-out) both; }
+  .bar.t-live { animation: rise var(--dur-arrive) var(--ease-out) both, live 1.6s ease-in-out var(--dur-arrive) infinite; }
 }
 @keyframes rise { from { transform: scaleY(0.05); opacity: 0.4; } to { transform: none; opacity: 1; } }
 @keyframes live { 50% { opacity: 0.45; } }
