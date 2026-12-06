@@ -57,8 +57,9 @@ metadata:
     {{- include "tabularia.labels" $ | nindent 4 }}
 spec:
   {{- $dataApis := and $.Values.dataApi.enabled (eq $ns (include "tabularia.dataApiNamespace" $)) }}
+  {{- $streams := and $.Values.scripts.enabled $.Values.streams.enabled (eq $ns (include "tabularia.streamNamespace" $)) }}
   {{- $offline := and $.Values.scripts.enabled (has $ns (list (include "tabularia.scriptsNamespace" $) (include "tabularia.scriptTrialsNamespace" $))) }}
-  {{- if or $dataApis $offline }}
+  {{- if or $dataApis $streams $offline }}
   podSelector:
     matchExpressions:
       {{- if $dataApis }}
@@ -67,6 +68,12 @@ spec:
       - key: app.kubernetes.io/component
         operator: NotIn
         values: [data-api]
+      {{- end }}
+      {{- if $streams }}
+      # nor the consumers' of a stream: theirs too (internal/streams/cluster.go)
+      - key: app.kubernetes.io/component
+        operator: NotIn
+        values: [stream-consumer]
       {{- end }}
       {{- if $offline }}
       # every pod but the scripts' and notebooks' of a version without internet access:

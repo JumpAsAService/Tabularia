@@ -53,6 +53,13 @@ image:
     repository: tabularia-data-api
     tag: "1.5.2"
 
+  # The pods of the consumers of a stream (gateway-go/stream/Dockerfile, built from
+  # gateway-go/): run by the orchestrator in streams.namespace, one Deployment per consumer
+  # that is on.
+  stream:
+    repository: tabularia-stream
+    tag: "1.5.2"
+
 # ─────────────────────────────────────────────────────────────────────────────
 # External services — not deployed by this chart
 # ─────────────────────────────────────────────────────────────────────────────
@@ -862,6 +869,36 @@ dataApi:
     # address on the storage's port, never the private ranges nor the cloud metadata
     storageCIDRs: []
     # more egress rules, as NetworkPolicyEgressRule (a proxy, a storage elsewhere)
+    extraEgress: []
+
+# The consumers of a stream (docs/specs/stream-consumers.md): each consumer that is on reads a
+# Kafka topic into its datasource from a pod of its own, which the orchestrator runs (one
+# Deployment, its Secret and its NetworkPolicy) in this namespace. Needs scripts.enabled
+# (Kubernetes with the scripting environments). Off: a consumer can be made and edited, not
+# started.
+streams:
+  enabled: false
+  # where the pods and their objects go; empty: the scripts' namespace (scripts.namespace).
+  # Another one is created with scripts.createNamespaces, at the `restricted` Pod Security
+  # level; it needs the image pull secrets of image.pullSecrets.
+  namespace: ""
+  # The pods' NetworkPolicy, one per consumer: nothing in; out, DNS, the gateway's pod routes,
+  # the object storage (as the data APIs': dataApi.networkPolicy.storageCIDRs) and the brokers.
+  # Needs a network plugin that enforces NetworkPolicy (Calico, Cilium…).
+  networkPolicy:
+    enabled: true
+    # the brokers, as NetworkPolicyEgressRule. By default any address on Kafka's usual ports
+    # (9092 – 9094, and 9096 of SASL/SCRAM on some managed services);
+    # list your brokers' addresses (and their ports) to close it, e.g.
+    #   - to: [{ipBlock: {cidr: 10.20.0.0/24}}]
+    #     ports: [{protocol: TCP, port: 9093}]
+    brokerEgress:
+      - ports:
+          - {protocol: TCP, port: 9092}
+          - {protocol: TCP, port: 9093}
+          - {protocol: TCP, port: 9094}
+          - {protocol: TCP, port: 9096}
+    # more egress rules, as NetworkPolicyEgressRule (a schema registry, a proxy)
     extraEgress: []
 
 # Restricts who may reach the engine API. Strongly recommended: the engine holds

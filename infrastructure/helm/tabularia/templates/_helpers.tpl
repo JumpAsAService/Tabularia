@@ -416,14 +416,15 @@ gateway adds). The storage's namespace is read from its endpoint when it is a Se
 cluster (minio.deps.svc → deps; a bare name: the release's own namespace); otherwise
 dataApi.networkPolicy.storageCIDRs, or any public address, on the storage's port.
 */}}
-{{- define "tabularia.dataApiEnv" -}}
-{{- $d := .Values.dataApi -}}
-{{- $np := $d.networkPolicy | default dict -}}
-{{- $ing := $d.ingress | default dict -}}
-{{- $secrets := list -}}
-{{- range .Values.image.pullSecrets }}{{ $secrets = append $secrets .name }}{{ end -}}
-{{- $firstHost := "" -}}
-{{- with .Values.ingress.hosts }}{{ $firstHost = (first .).host | default "" }}{{ end -}}
+{{/*
+The egress every pod the orchestrator runs needs (the data APIs', the consumers' of a stream):
+the gateway's pods, and the object storage. The storage's namespace is read from its endpoint
+when it is a Service of this cluster (minio.deps.svc → deps; a bare name: the release's own
+namespace); otherwise dataApi.networkPolicy.storageCIDRs, or any public address, on the
+storage's port. A JSON list of NetworkPolicyEgressRule.
+*/}}
+{{- define "tabularia.podsBaseEgress" -}}
+{{- $np := .Values.dataApi.networkPolicy | default dict -}}
 {{- $gateway := dict "to" (list (dict
       "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" .Release.Namespace))
       "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" (include "tabularia.name" .) "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "gateway"))))
@@ -446,7 +447,18 @@ dataApi.networkPolicy.storageCIDRs, or any public address, on the storage's port
 {{- $to = list (dict "ipBlock" (dict "cidr" "0.0.0.0/0" "except" (list "10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16" "100.64.0.0/10" "169.254.0.0/16"))) -}}
 {{- end -}}
 {{- $storage := dict "to" $to "ports" (list (dict "protocol" "TCP" "port" $storagePort)) -}}
-{{- $egress := concat (list $gateway $storage) ($np.extraEgress | default list) -}}
+{{- toJson (list $gateway $storage) -}}
+{{- end -}}
+
+{{- define "tabularia.dataApiEnv" -}}
+{{- $d := .Values.dataApi -}}
+{{- $np := $d.networkPolicy | default dict -}}
+{{- $ing := $d.ingress | default dict -}}
+{{- $secrets := list -}}
+{{- range .Values.image.pullSecrets }}{{ $secrets = append $secrets .name }}{{ end -}}
+{{- $firstHost := "" -}}
+{{- with .Values.ingress.hosts }}{{ $firstHost = (first .).host | default "" }}{{ end -}}
+{{- $egress := concat (include "tabularia.podsBaseEgress" . | fromJsonArray) ($np.extraEgress | default list) -}}
 {{- $ctl := $np.ingressController | default dict -}}
 {{- $from := list (dict
       "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" ($ctl.namespace | default "ingress-nginx")))
@@ -481,6 +493,39 @@ dataApi.networkPolicy.storageCIDRs, or any public address, on the storage's port
 - name: DATA_API__NETWORK_POLICY_INGRESS_FROM
   value: {{ toJson $from | quote }}
 - name: DATA_API__NETWORK_POLICY_EGRESS
+  value: {{ toJson $egress | quote }}
+{{- end -}}
+
+{{/* The namespace of the consumers' pods: streams.namespace, or the scripts' one. */}}
+{{- define "tabularia.streamNamespace" -}}
+{{- .Values.streams.namespace | default (include "tabularia.scriptsNamespace" .) -}}
+{{- end -}}
+
+{{/*
+How the orchestrator runs the pods of the consumers of a stream (internal/streams/cluster.go):
+their image, the gateway's address they read their configuration from and commit to, and their
+NetworkPolicy: nothing in; out, the gateway's pods, the object storage and the brokers
+(streams.networkPolicy.brokerEgress), DNS the gateway adds. STREAM__IMAGE is what switches
+them on: the chart sets these only with streams.enabled.
+*/}}
+{{- define "tabularia.streamEnv" -}}
+{{- $np := .Values.streams.networkPolicy | default dict -}}
+{{- $secrets := list -}}
+{{- range .Values.image.pullSecrets }}{{ $secrets = append $secrets .name }}{{ end -}}
+{{- $egress := concat (include "tabularia.podsBaseEgress" . | fromJsonArray) ($np.brokerEgress | default list) ($np.extraEgress | default list) -}}
+- name: STREAM__NAMESPACE
+  value: {{ include "tabularia.streamNamespace" . | quote }}
+- name: STREAM__IMAGE
+  value: {{ include "tabularia.image" (dict "root" . "component" "stream") | quote }}
+- name: STREAM__IMAGE_PULL_POLICY
+  value: {{ .Values.image.pullPolicy | quote }}
+- name: STREAM__IMAGE_PULL_SECRETS
+  value: {{ join "," $secrets | quote }}
+- name: STREAM__GATEWAY_URL
+  value: {{ printf "http://%s-gateway.%s.svc:%v" (include "tabularia.fullname" .) .Release.Namespace .Values.service.gatewayPort | quote }}
+- name: STREAM__NETWORK_POLICY
+  value: {{ ne $np.enabled false | quote }}
+- name: STREAM__NETWORK_POLICY_EGRESS
   value: {{ toJson $egress | quote }}
 {{- end -}}
 

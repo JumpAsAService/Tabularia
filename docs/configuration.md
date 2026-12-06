@@ -61,8 +61,8 @@ SFTP, S3, APIs, SharePoint) belong to each connection, encrypted with
 | [Gateway](#gateway) | 177 |
 | [Engine and workers](#engine-and-workers) | 107 |
 | [Frontend](#frontend) | 7 |
-| [Compose and Helm only](#compose-and-helm-only) | 52 |
-| **Total** | **350** |
+| [Compose and Helm only](#compose-and-helm-only) | 59 |
+| **Total** | **357** |
 
 ## Before production
 
@@ -717,6 +717,13 @@ containers.
 | `DATA_API__NETWORK_POLICY` | `true` | Helm chart | Each data API gets a NetworkPolicy: in, the ingress controller only; out, DNS, the gateway and the object storage only. |
 | `DATA_API__NETWORK_POLICY_INGRESS_FROM` | *(set by the chart)* | Helm chart | Who may reach the data APIs' pods, a JSON list of NetworkPolicy peers: the ingress controller's namespace and pods. |
 | `DATA_API__NETWORK_POLICY_EGRESS` | *(set by the chart)* | Helm chart | Where the data APIs' pods may go besides DNS, a JSON list of NetworkPolicy egress rules: the gateway's pods, and the object storage (its namespace when it is a Service of the cluster, else `storageCIDRs` or any public address, on its port). |
+| `STREAM__NAMESPACE` | the scripts' namespace | Helm chart | Where the orchestrator runs the pods of the [consumers of a stream](specs/stream-consumers.md) and keeps their objects (Deployment, Secret, NetworkPolicy). Empty: `SCRIPTS__NAMESPACE`. The chart gives the orchestrator a Role of its own there (in the scripts' namespace the gateway has the scripts' rights besides), with `streams.enabled` off too, so that it removes what is left of the pods. |
+| `STREAM__IMAGE` | *(set by the chart)* | Helm chart | The image of the consumers' pods, `tabularia-stream`. It is what switches them on: where it is empty a consumer can be made and edited, not started (409), and the orchestrator removes what is left of their pods. |
+| `STREAM__IMAGE_PULL_POLICY` | `IfNotPresent` | Helm chart | The pull policy of the consumers' pods: `Always`, `IfNotPresent` or `Never`. |
+| `STREAM__IMAGE_PULL_SECRETS` | *(none)* | Helm chart | The Secrets, comma-separated, the consumers' pods pull their image with; they must exist in `STREAM__NAMESPACE`. |
+| `STREAM__GATEWAY_URL` | `NOTEBOOKS__GATEWAY_URL` | Helm chart | The gateway's address inside the cluster, where the consumers' pods read their configuration, commit their batches and report. |
+| `STREAM__NETWORK_POLICY` | `true` | Helm chart | Each consumer's pod gets a NetworkPolicy: nothing in; out, DNS and the rules of `STREAM__NETWORK_POLICY_EGRESS`, nothing else. Needs a network plugin that enforces NetworkPolicy. |
+| `STREAM__NETWORK_POLICY_EGRESS` | *(set by the chart)* | Helm chart | Where the consumers' pods may go besides DNS, a JSON list of NetworkPolicy egress rules: the gateway's pods, the object storage (as the data APIs'), and the brokers: by default any address on the ports 9092, 9093, 9094 and 9096; list your brokers in `brokerEgress` to close it. |
 | `SHARE__PUBLIC_BASE_URL` | empty | Helm chart | The address the share links are written with in the **Share** dialog, such as `https://share.example.com`, when the installation exposes the links alone on a host of its own outside its internal network ([Exposing the links outside the internal network](capabilities/share-links.md#exposing-the-links-outside-the-internal-network)). Empty: the links are written with the interface's own address. |
 | `SCRIPTS__EGRESS_PROXY` | *(empty: no proxy)* | Helm chart | The egress proxy's address (`http://<release>-egress-proxy.<namespace>.svc:3128`): the scripts and notebooks of a version without internet access get it as `HTTPS_PROXY` and `HTTP_PROXY`, and reach the storage outside the cluster through it. Empty: they reach it only through `scripts.noInternet.allowCIDRs`. |
 | `SCRIPTS__EGRESS_PORTS` | `443,80,9000` | Helm chart | The storage ports the egress proxy's Service passes on for the libraries that ignore `HTTPS_PROXY`: the bucket's names are added to those pods' `/etc/hosts` only when the bucket is on one of these ports. |

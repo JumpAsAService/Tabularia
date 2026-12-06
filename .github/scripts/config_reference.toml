@@ -1602,6 +1602,41 @@ helm = "*(set by the chart)*, `dataApi.networkPolicy.storageCIDRs`, `dataApi.net
 default = "*(set by the chart)*"
 text = "Where the data APIs' pods may go besides DNS, a JSON list of NetworkPolicy egress rules: the gateway's pods, and the object storage (its namespace when it is a Service of the cluster, else `storageCIDRs` or any public address, on its port)."
 
+[var.STREAM__NAMESPACE]
+helm = "`streams.namespace`"
+default = "the scripts' namespace"
+text = "Where the orchestrator runs the pods of the [consumers of a stream](specs/stream-consumers.md) and keeps their objects (Deployment, Secret, NetworkPolicy). Empty: `SCRIPTS__NAMESPACE`. The chart gives the orchestrator a Role of its own there (in the scripts' namespace the gateway has the scripts' rights besides), with `streams.enabled` off too, so that it removes what is left of the pods."
+
+[var.STREAM__IMAGE]
+helm = "`image.registry`, `image.stream`, set only with `streams.enabled`"
+default = "*(set by the chart)*"
+text = "The image of the consumers' pods, `tabularia-stream`. It is what switches them on: where it is empty a consumer can be made and edited, not started (409), and the orchestrator removes what is left of their pods."
+
+[var.STREAM__IMAGE_PULL_POLICY]
+helm = "`image.pullPolicy`"
+default = "`IfNotPresent`"
+text = "The pull policy of the consumers' pods: `Always`, `IfNotPresent` or `Never`."
+
+[var.STREAM__IMAGE_PULL_SECRETS]
+helm = "`image.pullSecrets`"
+default = "*(none)*"
+text = "The Secrets, comma-separated, the consumers' pods pull their image with; they must exist in `STREAM__NAMESPACE`."
+
+[var.STREAM__GATEWAY_URL]
+helm = "*(set by the chart)*"
+default = "`NOTEBOOKS__GATEWAY_URL`"
+text = "The gateway's address inside the cluster, where the consumers' pods read their configuration, commit their batches and report."
+
+[var.STREAM__NETWORK_POLICY]
+helm = "`streams.networkPolicy.enabled`"
+default = "`true`"
+text = "Each consumer's pod gets a NetworkPolicy: nothing in; out, DNS and the rules of `STREAM__NETWORK_POLICY_EGRESS`, nothing else. Needs a network plugin that enforces NetworkPolicy."
+
+[var.STREAM__NETWORK_POLICY_EGRESS]
+helm = "*(set by the chart)*, `streams.networkPolicy.brokerEgress`, `streams.networkPolicy.extraEgress`"
+default = "*(set by the chart)*"
+text = "Where the consumers' pods may go besides DNS, a JSON list of NetworkPolicy egress rules: the gateway's pods, the object storage (as the data APIs'), and the brokers: by default any address on the ports 9092, 9093, 9094 and 9096; list your brokers in `brokerEgress` to close it."
+
 [var.EGRESS__LISTEN]
 helm = "*(set by the chart)*"
 default = "`:3128`"
