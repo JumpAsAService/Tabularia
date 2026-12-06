@@ -7,12 +7,26 @@ import { useToast } from '~/composables/useToast'
 const { toasts, dismiss } = useToast()
 
 const icons = { success: CheckCircle2, error: XCircle, warning: TriangleAlert, info: Info }
+
+/**
+ * A toast that leaves is taken out of the column where it stands (pinned by its distance from
+ * the column's bottom edge, which is the one that stays still), so the toasts around it slide
+ * into its place (.toast-move) while it goes out through the right edge.
+ */
+function pinLeaving(el: Element) {
+  const box = el as HTMLElement
+  const column = box.parentElement
+  if (!column) return
+  box.style.width = `${box.offsetWidth}px`
+  box.style.bottom = `${column.clientHeight - box.offsetTop - box.offsetHeight}px`
+  box.style.right = '0px'
+}
 </script>
 
 <template>
   <Teleport to="body">
     <div class="toasts" aria-live="polite">
-      <TransitionGroup name="toast">
+      <TransitionGroup name="toast" @before-leave="pinLeaving">
         <div v-for="t in toasts" :key="t.id" class="toast" :class="t.kind" @click="dismiss(t.id)">
           <component :is="icons[t.kind]" :size="16" class="ticon" />
           <span class="tmsg">{{ t.message }}</span>
@@ -64,12 +78,15 @@ const icons = { success: CheckCircle2, error: XCircle, warning: TriangleAlert, i
 }
 .tx:hover { color: var(--text); box-shadow: none; }
 
-/* in from the right edge the stack hugs, and out through the same edge, faster */
+/* in from the right edge the stack hugs, and out through the same edge, faster; the toast that
+   leaves is out of the column (pinLeaving), and the others slide into its place */
 .toast-enter-active { transition: transform var(--dur-3) var(--ease-out), opacity var(--dur-3) var(--ease-out); }
-.toast-leave-active { transition: transform var(--dur-2) ease-out, opacity var(--dur-2) ease-out; pointer-events: none; }
+.toast-leave-active { position: absolute; transition: transform var(--dur-2) ease-out, opacity var(--dur-2) ease-out; pointer-events: none; }
 .toast-enter-from, .toast-leave-to { opacity: 0; transform: translateX(100%); }
+.toast-move { transition: transform var(--dur-3) var(--ease-out); }
 @media (prefers-reduced-motion: reduce) {
   .toast-enter-active, .toast-leave-active { transition: opacity 120ms ease-out; }
   .toast-enter-from, .toast-leave-to { transform: none; }
+  .toast-move { transition: none; }
 }
 </style>
