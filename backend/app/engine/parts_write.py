@@ -7,6 +7,10 @@ wrote no longer needs, and the gateway queues them for deletion after its grace 
 APPEND adds a file of new rows to a datasource as one more part: the rows go in union with the
 ones held, no old part is read or written, and the new manifest is written last.
 
+DELETE AND INSERT adds a file of new rows the way the append does, after taking out of the
+datasource every row whose KEY is among the new rows' keys (docs/specs/delete-insert.md): only
+the parts that hold such a key are written again, each without those rows, by DuckDB on disk.
+
 HIGHEST is the greatest value of a column among the rows a datasource holds: the cursor an
 incremental refresh reads its source past. It is answered from the manifest, or from the
 files' footers, and only when neither says it by a query on that one column.
@@ -59,6 +63,10 @@ class AppendError(EngineError):
 
 class CursorError(EngineError):
     """A column that cannot be a cursor, or whose highest value cannot be said exactly."""
+
+
+class DeleteInsertError(EngineError):
+    """A key that cannot be one, or a part rewritten that is not the rows it should hold."""
 
 
 def _qi(name: str) -> str:
@@ -115,6 +123,13 @@ def _duckdb_over(storage, bucket: str, keys: list[str], folder: str, manifest_ke
     """A DuckDB connection with the engine's budget and its own spill directory in `folder`,
     and `keys` as the list a `read_parquet` takes: read in place on the real object storage,
     downloaded into `folder` otherwise (the tests use an in-memory storage)."""
+    with _duckdb_sources(storage, bucket, keys, folder, manifest_key) as (con, sources):
+        yield con, "[" + ", ".join(_lit(source) for source in sources) + "]"
+
+
+@contextmanager
+def _duckdb_sources(storage, bucket: str, keys: list[str], folder: str, manifest_key: str | None = None):
+    """`_duckdb_over`, with each of `keys` as the one source DuckDB reads it from, in their order."""
     from app.utils import StorageService
 
     direct = isinstance(storage, StorageService) and storage_direct.duckdb_available()
@@ -135,7 +150,7 @@ def _duckdb_over(storage, bucket: str, keys: list[str], folder: str, manifest_ke
             con.execute("SET TimeZone = 'UTC'")
         except duckdb.Error:  # without the ICU extension DuckDB is in UTC anyway
             pass
-        yield con, "[" + ", ".join(_lit(source) for source in sources) + "]"
+        yield con, list(sources)
     finally:
         con.close()
 
@@ -493,6 +508,158 @@ def append_part(storage, bucket: str, key: str, part_key: str, manifest_key: str
         "parts": len(listed),
         "cursor": None,
         "dropped": [key] if parts.is_manifest(key) else [],
+    }
+
+
+# ── delete and insert ─────────────────────────────────────────────────────────────────────
+MAX_KEYS = 20  # as a database Output's and the files' «append by key»
+REWRITTEN_NAME = "rewritten-{:06d}.parquet"  # a part written again, inside the run's own folder
+
+
+def checked_keys(keys, schema: pa.Schema) -> list[str]:
+    """The key's columns, each once, in their order; refused with a sentence when they cannot be
+    a key of rows of `schema`: none, more than 20, one that is no column, or a floating-point
+    number, a list, a struct or a map, which are never compared exactly."""
+    picked = [str(k).strip() for k in keys or () if k and str(k).strip()]
+    if not picked:
+        raise DeleteInsertError("«Delete and insert» needs the key's columns.")
+    if len(picked) > MAX_KEYS:
+        raise DeleteInsertError(f"A key has at most {MAX_KEYS} columns, this one has {len(picked)}.")
+    repeated = sorted({k for k in picked if picked.count(k) > 1})
+    if repeated:
+        raise DeleteInsertError(f"The key names {', '.join(repeated)} more than once.")
+    types = {f.name: (f.type.value_type if pa.types.is_dictionary(f.type) else f.type) for f in schema}
+    missing = [k for k in picked if k not in types]
+    if missing:
+        raise DeleteInsertError(f"The key's column(s) {', '.join(missing)} are not columns of the new rows.")
+    unfit = [k for k in picked if pa.types.is_floating(types[k]) or pa.types.is_nested(types[k])]
+    if unfit:
+        raise DeleteInsertError(
+            f"{', '.join(unfit)} cannot be part of a key: a floating-point number, a list, a struct or a map "
+            "is never compared exactly."
+        )
+    return picked
+
+
+def _rewritten_key(manifest_key: str, i: int) -> str:
+    return manifest_key[: -len(parts.MANIFEST_SUFFIX)] + "/" + REWRITTEN_NAME.format(i)
+
+
+@parts.said_when_a_part_is_gone
+def delete_insert(storage, bucket: str, key: str, rows_path: str, manifest_key: str, keys,
+                  cursor_column: str | None = None) -> dict[str, Any]:
+    """The rows of the Parquet file at `rows_path` put into the datasource at `bucket/key` by
+    delete and insert on `keys`: every row held whose key is among the new rows' keys leaves the
+    datasource, then the new rows are added as one more part. A NULL in a key matches a NULL;
+    keys that come on more than one new row are all kept (`duplicate_keys` counts them). The
+    next version is the manifest written at `bucket/manifest_key`, last.
+
+    Only the parts holding such a key are written again, into the run's folder, each without
+    those rows (a part left with no rows leaves the list); a part that holds none is not read
+    past its key columns. The new rows must have the datasource's columns, as for `append`; with
+    no rows nothing is written. `key` may be empty: there is no datasource yet, and the new rows
+    make it (a list of one part).
+
+    The answer is `append`'s, plus `rows_deleted`, `parts_rewritten` and `duplicate_keys`;
+    `dropped` names the previous manifest and every object a part was rewritten from."""
+    if not parts.is_manifest(manifest_key):
+        raise ValueError(f"not a manifest's key: {manifest_key}")
+    if manifest_key == key:
+        raise ValueError(f"the new manifest's key is the datasource's own: {key}")
+    meta = pq.read_metadata(rows_path)
+    added = meta.num_rows
+    if not added:
+        return {"appended": False, "key": key, "rows_added": 0, "rows_deleted": 0, "parts_rewritten": 0,
+                "duplicate_keys": 0, "dropped": []}
+    picked = checked_keys(keys, meta.schema.to_arrow_schema())
+    new = _columns(pl.scan_parquet(rows_path).collect_schema())
+    part_key = part_key_of(manifest_key)
+    listed = _parts_held(storage, bucket, key, new, part_key,
+                         "Run a sync to read the source again with the columns it has now.")
+    in_parts = parts.is_manifest(key)
+    cursor = None
+    if cursor_column:
+        cursor = _later(highest(storage, bucket, key, cursor_column), _highest_of_file(rows_path, cursor_column))
+
+    settings = get_settings()
+    row_group = max(1, min(settings.ingest.parquet_row_group_rows, ROW_GROUP_ROWS))
+    quoted = [_qi(k) for k in picked]
+    match = " AND ".join(f"p.{k} IS NOT DISTINCT FROM n.{k}" for k in quoted)
+    kept: list[parts.Part] = []
+    rewritten: list[tuple[str, str]] = []  # (local file, its key)
+    dropped: list[str] = [key] if in_parts else []
+    deleted = 0
+    folder = tempfile.mkdtemp(prefix="delete-insert-")
+    try:
+        with _duckdb_sources(storage, bucket, [part.key for part in listed], folder, key if in_parts else None) as (con, sources):
+            # the new rows' keys, each once, held by DuckDB (spilled past its budget)
+            con.execute(f"CREATE TEMP TABLE new_keys AS SELECT DISTINCT {', '.join(quoted)} FROM read_parquet({_lit(rows_path)})")
+            repeated = con.execute(
+                f"SELECT count(*) FROM (SELECT 1 FROM read_parquet({_lit(rows_path)}) GROUP BY {', '.join(quoted)} "
+                "HAVING count(*) > 1)"
+            ).fetchone()[0]
+            for i, (part, source) in enumerate(zip(listed, sources)):
+                hit = con.execute(
+                    f"SELECT count(*) FROM read_parquet({_lit(source)}) p SEMI JOIN new_keys n ON {match}"
+                ).fetchone()[0]
+                if not hit:
+                    kept.append(part)
+                    continue
+                deleted += hit
+                dropped.append(part.key)
+                if hit == part.rows:  # every row of the part goes: the part leaves the list
+                    continue
+                _, held, _ = _footer(storage, bucket, part.key, key if in_parts else None)
+                out = os.path.join(folder, f"rewritten-{i:06d}.parquet")
+                con.execute(
+                    f"COPY (SELECT *{_kept_as_they_are(held)} FROM (SELECT p.* FROM read_parquet({_lit(source)}) p "
+                    f"ANTI JOIN new_keys n ON {match})) TO {_lit(out)} "
+                    f"(FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE {row_group})"
+                )
+                written = pq.read_metadata(out).num_rows
+                if written != part.rows - hit:
+                    raise DeleteInsertError(
+                        f"A part rewritten without the keys that arrived holds {written} rows instead of "
+                        f"{part.rows - hit}: nothing was changed. Run a sync to build the datasource again."
+                    )
+                schema = pl.scan_parquet(out).collect_schema()
+                retyped = [f"{name} ({held[name]} would become {dtype})" for name, dtype in schema.items()
+                           if name in held and held[name] != dtype]
+                if list(schema.names()) != list(held.names()) or retyped:
+                    raise DeleteInsertError(
+                        "This datasource cannot take a delete and insert: a part written again would not keep "
+                        f"{', '.join(retyped) or 'its columns'}. Nothing was changed. A sync writes it as one file again."
+                    )
+                rewritten_key = _rewritten_key(manifest_key, i)
+                kept.append(parts.Part(rewritten_key, written, os.path.getsize(out)))
+                rewritten.append((out, rewritten_key))
+
+        kept.append(parts.Part(part_key, added, os.path.getsize(rows_path)))
+        # a list a reader would refuse is refused here, before anything is uploaded
+        parts.document(manifest_key, kept, new, cursor)
+        storage.create_bucket(bucket)
+        for path, rewritten_key in rewritten:
+            storage.upload_file(path, bucket, rewritten_key)
+        storage.upload_file(rows_path, bucket, part_key)
+        manifest = parts.write(storage, bucket, manifest_key, kept, new, cursor)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+    touched = len(dropped) - (1 if in_parts else 0)  # rewritten, or left with no rows
+    logger.info("delete and insert into %s on %s: %d rows deleted from %d parts, %d added → %s",
+                key or "a new datasource", picked, deleted, touched, added, manifest_key)
+    return {
+        "appended": True,
+        "key": manifest_key,
+        "rows": manifest.rows,
+        "rows_added": added,
+        "rows_deleted": deleted,
+        "parts_rewritten": touched,
+        "duplicate_keys": int(repeated),
+        "columns": new,
+        "parts": len(kept),
+        "cursor": cursor,
+        "dropped": dropped,
     }
 
 

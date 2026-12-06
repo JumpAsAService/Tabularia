@@ -154,7 +154,8 @@ for the incremental refresh.
    (`read_parquet([...], filename = true)` semi-joined to the new rows, null-safe, grouped by
    file): the number of rows to delete per part. A datasource that is one file is one part.
 4. **Each touched part** is written again by DuckDB on disk (`COPY … ANTI JOIN … TO`, the types
-   kept as the compaction keeps them, the order of the part's rows kept) into the run's folder:
+   kept as the compaction keeps them; the order of its rows is DuckDB's, as a join gives it: a
+   compaction sorts by the sort keys anyway) into the run's folder:
    `<manifest folder>/rewritten-<i>.parquet`. Its rows are counted: they must be the part's rows
    minus the ones counted in step 3, or nothing is written and the run fails. A part left empty
    leaves the list.
