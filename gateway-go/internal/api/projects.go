@@ -162,6 +162,7 @@ var folderContents = []struct{ table, detail string }{
 	{"dashboards", "The folder contains dashboards: move or delete them first"},
 	{"data_apis", "The folder contains data APIs: move or delete them first"},
 	{"bayes_models", "The folder contains Bayesian models: move or delete them first"},
+	{"stream_consumers", "The folder contains consumers of a stream: move or delete them first"},
 }
 
 // deleteProject is routes/projects.py delete_project: MANAGE, not a personal folder (but for

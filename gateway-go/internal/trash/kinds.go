@@ -86,8 +86,8 @@ func init() {
 	register(&Kind{Name: "connection", Label: "connection", Table: "connections", Kept: []string{"connections"},
 		Suffix: "connection_id",
 		// (a contract's notices name their connection with no key: the handler holds it all the same)
-		Refuses:    []string{"datasources.connection_id", "flows.notify_connection_id", "data_contracts.notify_connection_id"},
-		Restricted: []string{"stream_consumers.connection_id"},
+		Refuses: []string{"datasources.connection_id", "flows.notify_connection_id", "data_contracts.notify_connection_id",
+			"stream_consumers.connection_id"},
 		// a run names the MLflow server it logged to, with no key: a record of what happened
 		Left: []string{"runs.mlflow_connection_id"}})
 
@@ -112,25 +112,23 @@ func init() {
 	// docs/specs/trash-datasources.md
 	register(&Kind{Name: "datasource", Label: "datasource", Table: "datasources", Suffix: "datasource_id",
 		// notebook_reads leaves by its key; the contract and its history by the handler
-		Kept:       []string{"datasources", "notebook_reads", "data_contracts", "data_contract_versions", "data_contract_results"},
-		Cut:        []string{"runs.datasource_id"},
-		Refuses:    []string{"saved_views.datasource_id", "data_api_resources.datasource_id"},
-		Restricted: []string{"stream_consumers.datasource_id"},
-		Schedules:  []Schedule{{Spec: "refresh_schedule", Next: "next_refresh_at"}}})
+		Kept:      []string{"datasources", "notebook_reads", "data_contracts", "data_contract_versions", "data_contract_results"},
+		Cut:       []string{"runs.datasource_id"},
+		Refuses:   []string{"saved_views.datasource_id", "data_api_resources.datasource_id", "stream_consumers.datasource_id"},
+		Schedules: []Schedule{{Spec: "refresh_schedule", Next: "next_refresh_at"}}})
 
 	// docs/specs/trash-folders.md
 	folder := &Kind{Name: "folder", Label: "folder", Table: "projects", Folder: "parent_id", Suffix: "project_id",
 		Kept: []string{"projects", "permissions"}, Cut: []string{"runs.publish_project_id"},
 		// a subfolder, a webhook limited to it, an object of any kind: the folder must be empty
-		Refuses:    []string{"projects.parent_id", "webhooks.project_id"},
-		Restricted: []string{"stream_consumers.project_id"},
+		Refuses: []string{"projects.parent_id", "webhooks.project_id"},
 		// the assistant's work area names the folder of the flow it drafts; it goes by its age
 		Left: []string{"agent_drafts.project_id"},
 		// deleting a user or a group deletes their permissions: one whose subject went meanwhile
 		// came back with neither
 		Tidy: []string{`DELETE FROM permissions WHERE project_id = $1 AND user_id IS NULL AND group_id IS NULL`}}
 	for _, table := range []string{"flows", "datasources", "connections", "saved_views", "flow_groups", "saved_scripts", "sql_scripts",
-		"notebooks", "reports", "dashboards", "data_apis", "bayes_models"} {
+		"notebooks", "reports", "dashboards", "data_apis", "bayes_models", "stream_consumers"} {
 		folder.Refuses = append(folder.Refuses, table+".project_id")
 	}
 	register(folder)
@@ -140,6 +138,14 @@ func init() {
 		Kept:   []string{"data_apis", "data_api_versions", "data_api_resources", "data_api_keys", "data_api_usage"},
 		Moment: []string{"data_api_status", "data_api_pods"},
 		Taken:  map[string]string{"slug": "Its address is another data API's now: it cannot be restored while that one has it"}})
+
+	// docs/specs/stream-consumers.md, «Piece 4»: its offsets and its status leave and come back
+	// with it; its datasource stays. It comes back paused, with no pod token: the orchestrator
+	// makes a token with a pod, when somebody starts it again
+	register(&Kind{Name: "stream_consumer", Label: "consumer of a stream", Table: "stream_consumers", Suffix: "consumer_id",
+		Kept: []string{"stream_consumers", "stream_offsets", "stream_status"},
+		Tidy: []string{`UPDATE stream_consumers SET state = CASE WHEN state = 'active' THEN 'paused' ELSE state END,
+			pod_token_hash = NULL WHERE id = $1`}})
 
 	// docs/specs/trash-runs.md
 	register(&Kind{Name: "flow", Label: "flow", Table: "flows", Suffix: "flow_id", Runs: "flow_id",
@@ -165,6 +171,7 @@ var labels = map[string]string{
 	"script_environments": "scripting environment", "saved_views": "saved view", "data_apis": "data API",
 	"notebooks": "notebook", "reports": "report", "dashboards": "dashboard", "flow_groups": "flow group",
 	"saved_scripts": "script", "sql_scripts": "SQL script", "bayes_models": "Bayesian model",
+	"stream_consumers": "consumer of a stream",
 }
 
 func labelOf(table string) string {

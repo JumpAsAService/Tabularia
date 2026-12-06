@@ -529,6 +529,8 @@ func TestAFolderThatIsNotEmptyIsNotDeleted(t *testing.T) {
 				cols["environment_id"] = w.mk("script_environments", row{"name": "for " + c.table})
 			case "data_apis":
 				cols["slug"], cols["creator_id"] = "one", w.editor.ID
+			case "stream_consumers":
+				cols["creator_id"], cols["connection_id"] = w.editor.ID, w.kafka("for the consumer", w.folder)
 			}
 			id := w.mk(c.table, cols)
 			rec, got := w.doing(w.admin, http.MethodDelete, path, nil)

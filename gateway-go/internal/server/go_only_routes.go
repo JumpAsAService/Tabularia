@@ -73,7 +73,13 @@ var goOnlyRoutes = []struct {
 	{after: "/internal/stream-consumers/{consumer_id}/batches/{batch}/commit", route: pyRoute{path: "/internal/stream-consumers/{consumer_id}/config", methods: []string{"GET"}, regex: `^/internal/stream\-consumers/(?P<consumer_id>[^/]+)/config$`}},
 	{after: "/internal/stream-consumers/{consumer_id}/config", route: pyRoute{path: "/internal/stream-consumers/{consumer_id}/report", methods: []string{"POST"}, regex: `^/internal/stream\-consumers/(?P<consumer_id>[^/]+)/report$`}},
 	// data APIs: how their pods are, for the page (api/data_apis_status.go)
-	{after: "/internal/stream-consumers/{consumer_id}/report", route: pyRoute{path: "/data-apis/{api_id}/status", methods: []string{"GET"}, regex: `^/data\-apis/(?P<api_id>[^/]+)/status$`}},
+	// the consumers of a stream as objects of a folder (api/stream_consumers.go)
+	{after: "/internal/stream-consumers/{consumer_id}/report", route: pyRoute{path: "/stream-consumers", methods: []string{"GET"}, regex: `^/stream\-consumers$`}},
+	{after: "/stream-consumers", route: pyRoute{path: "/projects/{project_id}/stream-consumers", methods: []string{"GET", "POST"}, regex: `^/projects/(?P<project_id>[^/]+)/stream\-consumers$`}},
+	{after: "/projects/{project_id}/stream-consumers", route: pyRoute{path: "/stream-consumers/{consumer_id}", methods: []string{"GET", "PATCH", "DELETE"}, regex: `^/stream\-consumers/(?P<consumer_id>[^/]+)$`}},
+	{after: "/stream-consumers/{consumer_id}", route: pyRoute{path: "/stream-consumers/{consumer_id}/start", methods: []string{"POST"}, regex: `^/stream\-consumers/(?P<consumer_id>[^/]+)/start$`}},
+	{after: "/stream-consumers/{consumer_id}/start", route: pyRoute{path: "/stream-consumers/{consumer_id}/stop", methods: []string{"POST"}, regex: `^/stream\-consumers/(?P<consumer_id>[^/]+)/stop$`}},
+	{after: "/stream-consumers/{consumer_id}/stop", route: pyRoute{path: "/data-apis/{api_id}/status", methods: []string{"GET"}, regex: `^/data\-apis/(?P<api_id>[^/]+)/status$`}},
 	// data APIs: the documentation, for the page, with no key (api/data_apis_docs.go)
 	{after: "/data-apis/{api_id}/status", route: pyRoute{path: "/data-apis/{api_id}/documentation", methods: []string{"GET"}, regex: `^/data\-apis/(?P<api_id>[^/]+)/documentation$`}},
 	// data APIs in Administration: every one, paused or deleted by an administrator (api/data_apis_admin.go)

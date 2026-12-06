@@ -421,6 +421,10 @@ func deleteDatasource(d *Deps) func(http.ResponseWriter, *http.Request, *auth.Pr
 		if refuseDataAPIPublished(ctx, d, w, ds.ID) {
 			return
 		}
+		// a consumer of a stream keeps the datasource it feeds (RESTRICT): named
+		if refuseStreamFed(ctx, d, w, c, ds.ID) {
+			return
+		}
 		tx, err := d.DB.Begin(ctx)
 		if err != nil {
 			fail500(d, w, "datasources", err)

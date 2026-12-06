@@ -620,7 +620,7 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | DELETE | `/admin/workers/{kind}/scaling` | `give_back` | **Go** |
 | PUT | `/admin/workers/{kind}/scaling` | `scala` | **Go** |
 
-## Go only (97)
+## Go only (105)
 
 | Method | Path | Served by |
 |---|---|---|
@@ -695,6 +695,8 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | POST | `/projects/{project_id}/bayes-models` | **Go** |
 | GET | `/projects/{project_id}/data-apis` | **Go** |
 | POST | `/projects/{project_id}/data-apis` | **Go** |
+| GET | `/projects/{project_id}/stream-consumers` | **Go** |
+| POST | `/projects/{project_id}/stream-consumers` | **Go** |
 | GET | `/share-links` | **Go** |
 | POST | `/share-links` | **Go** |
 | POST | `/share-links/{link_id}/password` | **Go** |
@@ -709,6 +711,12 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | POST | `/share/{token}/password` | **Go** |
 | POST | `/share/{token}/render` | **Go** |
 | POST | `/share/{token}/session` | **Go** |
+| GET | `/stream-consumers` | **Go** |
+| DELETE | `/stream-consumers/{consumer_id}` | **Go** |
+| GET | `/stream-consumers/{consumer_id}` | **Go** |
+| PATCH | `/stream-consumers/{consumer_id}` | **Go** |
+| POST | `/stream-consumers/{consumer_id}/start` | **Go** |
+| POST | `/stream-consumers/{consumer_id}/stop` | **Go** |
 | POST | `/tasks/count` | **Go** |
 | POST | `/tasks/exports/{task_id}/cancel` | **Go** |
 | POST | `/tasks/model-report` | **Go** |

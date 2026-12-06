@@ -167,6 +167,10 @@ func deleteConnection(d *Deps) func(http.ResponseWriter, *http.Request, *auth.Pr
 				Detail: fmt.Sprintf("The connection sends the notices of the data contracts of datasources (%s): change them first", names)})
 			return
 		}
+		// a consumer of a stream keeps the connection it reads through (RESTRICT): named
+		if refuseStreamReaders(ctx, d, w, c, conn.ID) {
+			return
+		}
 		if refuseReadBy(d, w, ctx, c, "connection", conn.ID, "The connection") {
 			return
 		}

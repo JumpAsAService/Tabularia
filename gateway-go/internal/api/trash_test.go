@@ -27,7 +27,7 @@ var trashKindsToCome []string
 
 func TestTheKindsTheTrashKeeps(t *testing.T) {
 	all := []string{"bayes_model", "connection", "dashboard", "data_api", "datasource", "flow", "flow_group", "folder", "notebook",
-		"report", "saved_script", "saved_view", "sql_script"}
+		"report", "saved_script", "saved_view", "sql_script", "stream_consumer"}
 	kept := map[string]bool{}
 	for _, k := range trash.Kinds() {
 		kept[k.Name] = true
