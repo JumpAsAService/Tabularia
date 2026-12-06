@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -417,12 +418,29 @@ func LaunchFlowRun(ctx context.Context, env FlowEnv, user *auth.User, f *Flow, b
 			if table == "" {
 				return 0, unprocessable("The destination table name is empty"), nil
 			}
+			// delete and insert: the key's columns, each once (docs/specs/delete-insert.md); the
+			// other modes carry none, whatever the node still holds from an earlier choice
+			destKeys := []string{}
+			if str(dest, "mode") == "delete_insert" {
+				for _, k := range strList(get(dest, "keys")) {
+					if k = pystr.Strip(k); k != "" && !slices.Contains(destKeys, k) {
+						destKeys = append(destKeys, k)
+					}
+				}
+				if len(destKeys) == 0 {
+					return 0, unprocessable("«Delete and insert» needs the key's columns: choose them in the Output node"), nil
+				}
+			}
 			destPayload = pyjson.Object{{Key: "type", Value: "database"}, {Key: "connection", Value: connpayload.Payload(conn)},
 				{Key: "target", Value: pyjson.Object{{Key: "table", Value: table}, {Key: "mode", Value: str(dest, "mode")},
-					{Key: "post_sql", Value: str(dest, "post_sql")}}}}
-			s := dumps(pyjson.Object{{Key: "type", Value: "database"}, {Key: "connection_id", Value: conn.ID}, {Key: "db_type", Value: conn.DBType},
+					{Key: "keys", Value: anyList(destKeys)}, {Key: "post_sql", Value: str(dest, "post_sql")}}}}
+			summary := pyjson.Object{{Key: "type", Value: "database"}, {Key: "connection_id", Value: conn.ID}, {Key: "db_type", Value: conn.DBType},
 				{Key: "host", Value: conn.Host}, {Key: "database", Value: conn.Database}, {Key: "table", Value: table},
-				{Key: "mode", Value: str(dest, "mode")}})
+				{Key: "mode", Value: str(dest, "mode")}}
+			if len(destKeys) > 0 {
+				summary = append(summary, pyjson.KV{Key: "keys", Value: anyList(destKeys)})
+			}
+			s := dumps(summary)
 			destSummary = &s
 		}
 	}

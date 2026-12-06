@@ -199,3 +199,27 @@ func TestABayesModelNodeIsAStep(t *testing.T) {
 		t.Errorf("the steps an output reads: %v %v", up, err)
 	}
 }
+
+// docs/specs/delete-insert.md: a database Output's key travels with its mode; a node without one
+// sends an empty list (the launch refuses delete_insert without a key, and ignores keys otherwise).
+func TestADatabaseOutputCarriesItsKey(t *testing.T) {
+	for _, tc := range []struct {
+		data string
+		mode string
+		keys int
+	}{
+		{`{"destType": "database", "connectionId": 4, "table": "t", "mode": "delete_insert", "keys": ["id", "region"]}`, "delete_insert", 2},
+		{`{"destType": "database", "connectionId": 4, "table": "t"}`, "append", 0},
+	} {
+		d := def(t, `{"nodes": [{"id": "s", "type": "source", "data": {"datasourceId": 1}},
+			{"id": "o", "type": "output", "data": `+tc.data+`}], "edges": [{"source": "s", "target": "o"}]}`)
+		chains, err := ResolveOutputChains(d, resolveDS, "data-prep", nil)
+		if err != nil || len(chains) != 1 {
+			t.Fatal(err, chains)
+		}
+		dest := chains[0].Body.Value("destination").(pyjson.Object)
+		if dest.Value("mode") != tc.mode || len(dest.Value("keys").([]any)) != tc.keys {
+			t.Errorf("destination %v", dest)
+		}
+	}
+}

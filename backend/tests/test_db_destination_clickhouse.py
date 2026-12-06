@@ -181,3 +181,38 @@ def test_the_flow_other_types(ch, table, storage):
     write_parquet_to_db(_conn(), DbDestinationSpec(table=table, mode="replace"), "b", "k.parquet", storage=storage)
     assert ch.query(f"SELECT customer, kind, nothing, toString(at) FROM {table}").result_rows == [
         ("acme", "a", None, "2024-03-15 12:30:15.250000")]
+
+
+# ── delete and insert (docs/specs/delete-insert.md) ─────────────────────────────────────────
+def _write_di(storage, table, keys, data: dict):
+    fd, path = tempfile.mkstemp(suffix=".parquet")
+    os.close(fd)
+    pq.write_table(pa.table(data), path)
+    storage.upload_file(path, "b", "k.parquet")
+    os.remove(path)
+    return write_parquet_to_db(_conn(), DbDestinationSpec(table=table, mode="delete_insert", keys=keys), "b", "k.parquet",
+                               storage=storage)
+
+
+def test_delete_insert_replaces_the_rows_of_the_keys_that_arrive(ch, table, storage):
+    ch.command(f"CREATE TABLE {table} (id Int32, region Nullable(String), amount Float64) ENGINE = MergeTree ORDER BY id")
+    ch.command(f"INSERT INTO {table} VALUES (1, 'n', 1), (2, 's', 2), (2, 's', 3), (3, NULL, 4), (4, 'e', 5)")
+    out = _write_di(storage, table, ["id", "region"], {
+        "id": [2, 3, 5, 5], "region": ["s", None, "w", "w"], "amount": [20.0, 40.0, 50.0, 51.0]})
+    assert out["rows_written"] == 4 and out["duplicate_keys"] == 1 and out["rows_deleted"] is None
+    assert _rows(ch, table, "id, amount") == [
+        (1, "n", 1.0), (2, "s", 20.0), (3, None, 40.0), (4, "e", 5.0), (5, "w", 50.0), (5, "w", 51.0)]
+
+
+def test_delete_insert_run_twice_leaves_the_same_rows(ch, table, storage):
+    data = {"id": [1, 2, None], "v": ["a", "b", "c"]}
+    _write_di(storage, table, ["id"], data)
+    _write_di(storage, table, ["id"], data)
+    assert _rows(ch, table, "id") == [(1, "a"), (2, "b"), (None, "c")]
+    assert not [r for r in ch.query("SHOW TABLES").result_rows if "__tab_stg_" in r[0]]
+
+
+def test_delete_insert_refuses_a_table_that_is_no_merge_tree(ch, table, storage):
+    ch.command(f"CREATE TABLE {table} (id Int64, v String) ENGINE = Log")
+    with pytest.raises(DbDestinationError, match="MergeTree family"):
+        _write_di(storage, table, ["id"], {"id": [1], "v": ["x"]})

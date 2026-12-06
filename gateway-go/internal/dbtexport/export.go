@@ -1485,9 +1485,18 @@ func (p *Project) outputModel(f *Flow, u *output, inter *pyval.Dict, order []cut
 		}
 		set(model, "name", p.names.new(nm, suffix, false))
 		mode := pyval.Or(pyval.Get(dest, "mode"), "append")
-		if pyval.Eq(mode, "append") {
+		switch {
+		case pyval.Eq(mode, "append"):
 			set(model, "materialized", "incremental")
-		} else {
+		case pyval.Eq(mode, "delete_insert"):
+			// dbt's delete+insert on the Output's key (docs/specs/delete-insert.md)
+			set(model, "materialized", "incremental")
+			set(model, "incremental_strategy", "delete+insert")
+			set(model, "unique_key", pyval.Or(pyval.Get(dest, "keys"), []any{}))
+			p.note = append(p.note, "The output `"+tbl+"` deletes and inserts by its key in Tabularia, where a NULL in the key "+
+				"meets a NULL; dbt's delete+insert compares the key with `=` on most adapters, so a row whose key has a NULL "+
+				"is inserted again at every `dbt run` there.")
+		default:
 			set(model, "materialized", "table")
 		}
 		if p.root != nil && f.ID == *p.root {

@@ -45,6 +45,7 @@ does not do, with an example on the sample data of the Docker Compose stack.
 |---|---|---|
 | Flow groups | Flows, refreshes, scripts, images and emails in steps: the cells of a step in parallel, the steps in order | [Flow groups](flow-groups.md) |
 | Incremental datasources | A datasource of a database refreshed by reading only its new rows, with a sync and a compaction to keep it right and quick | [Incremental datasources](incremental-datasources.md) |
+| Write modes | The three ways an Output writes to a database table: replace, append, and delete and insert by key | [Write modes](write-modes.md) |
 | The trash | A deleted object can be restored by an administrator for some days, as it was: its versions, its runs, its schedule | [The trash](trash.md) |
 | Scheduling | Flows, datasource refreshes, scripts and flow groups on a cron, in the installation's time zone, with an email when a scheduled flow fails | [Scheduling](scheduling.md) |
 | Dynamic dates | File names, folders, API calls and outputs with dates that move by themselves (`{yesterday:yyyyMMdd}`) and ranges of days | [Placeholders](../placeholders.md) |

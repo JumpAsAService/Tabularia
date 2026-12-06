@@ -3,10 +3,21 @@
 
 UNIFORM semantics on every dialect (the Output node's contract):
 1. CREATE TABLE IF NOT EXISTS with types mapped from the Arrow schema;
-2. mode="replace" → the table emptied (its definition stays, the data does not);
-   mode="append"  → appended to what is there;
+2. mode="replace"       → the table emptied (its definition stays, the data does not);
+   mode="append"        → appended to what is there;
+   mode="delete_insert" → the rows held whose KEY (`keys`, one or more columns) is among the
+                          new rows' keys deleted, then every new row inserted. NULL equals
+                          NULL in a key, and repeated keys among the new rows are all kept
+                          (it is delete and insert, not an upsert of one row). The new rows go
+                          into a STAGING first, so the delete is one statement against it;
 3. streaming inserts in batches;
 4. any post-insert statements (separated by `;`), on the same connection.
+
+Everywhere but on ClickHouse the delete and the inserts are one transaction. On ClickHouse,
+which has no transactions, the staging is loaded first (a failed load leaves the table as it
+was), then a synchronous lightweight DELETE, then one INSERT … SELECT: a failure between the
+two leaves the keys deleted, and running the flow again puts the table right (delete and
+insert is idempotent).
 
 Columns are matched by NAME on every database: a column the existing table lacks
 stops the write, columns the flow lacks take their DEFAULT, and the values take the
@@ -42,7 +53,7 @@ from typing import Iterator, Literal
 
 import pyarrow as pa
 import pyarrow.parquet as pq
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.core.config import get_settings
 from app.ingest.converters import IngestError
@@ -67,8 +78,62 @@ class DbDestinationError(IngestError):
 
 class DbDestinationSpec(BaseModel):
     table: str  # the table's name (schema.table too)
-    mode: Literal["append", "replace"] = "append"
+    mode: Literal["append", "replace", "delete_insert"] = "append"
+    keys: list[str] = Field(default_factory=list)  # the key's columns, with delete_insert (ignored otherwise)
     post_sql: str = ""  # post-insert statements separated by `;` (optional)
+
+
+MAX_KEYS = 20  # as the files' «append by key» (file_templates)
+
+
+def _key_columns(dest: DbDestinationSpec, schema: pa.Schema) -> list[str]:
+    """The key of a delete and insert, checked against the output's columns; [] for the
+    other modes. Every column of the output is a column of the table (or the insert stops
+    by name), so a key that is the output's is the table's too."""
+    if dest.mode != "delete_insert":
+        return []
+    keys = [k.strip() for k in dest.keys if k and k.strip()]
+    if not keys:
+        raise DbDestinationError("«Delete and insert» needs the key's columns: choose them in the Output node.")
+    if len(keys) > MAX_KEYS:
+        raise DbDestinationError(f"A key has at most {MAX_KEYS} columns, this one has {len(keys)}.")
+    repeated = sorted({k for k in keys if keys.count(k) > 1})
+    if repeated:
+        raise DbDestinationError(f"The key names {', '.join(repeated)} more than once.")
+    types = {f.name: f.type for f in schema}
+    missing = [k for k in keys if k not in types]
+    if missing:
+        raise DbDestinationError(
+            f"The key's column(s) {', '.join(missing)} are not columns of the output: "
+            "choose the key again in the Output node."
+        )
+    unfit = [k for k in keys if pa.types.is_floating(types[k]) or pa.types.is_nested(types[k])]
+    if unfit:
+        raise DbDestinationError(
+            f"{', '.join(unfit)} cannot be part of a key: a floating-point number, a list, a struct or a "
+            "map is never compared exactly. Choose other columns."
+        )
+    return keys
+
+
+def _null_safe(db_type: str, left: str, right: str) -> str:
+    """`left` equals `right`, NULL equal to NULL, in the dialect's own words."""
+    if db_type in ("mysql", "mariadb"):
+        return f"{left} <=> {right}"
+    if db_type in ("postgresql", "trino"):
+        return f"{left} IS NOT DISTINCT FROM {right}"
+    return f"({left} = {right} OR ({left} IS NULL AND {right} IS NULL))"
+
+
+def _repeated_keys_sql(staging: str, key_list: str) -> str:
+    """How many keys come on more than one of the new rows (GROUP BY puts NULLs together)."""
+    return f"SELECT COUNT(*) FROM (SELECT 1 AS one FROM {staging} GROUP BY {key_list} HAVING COUNT(*) > 1) repeated"
+
+
+def _said(report: dict | None, keys: list[str], deleted, repeated) -> None:
+    if report is not None:
+        report.update({"keys": keys, "rows_deleted": deleted if deleted is not None and deleted >= 0 else None,
+                       "duplicate_keys": int(repeated or 0)})
 
 
 def _qualified_table(conn: DbConnectionSpec, table_ref: str) -> tuple[str, list[str]]:
@@ -145,14 +210,33 @@ def _quoted_columns(conn: DbConnectionSpec, schema: pa.Schema) -> str:
 # ─────────────────────────────────────────────────────────────────────────────
 # A writer per dialect: the same signature, the same semantics
 # ─────────────────────────────────────────────────────────────────────────────
+def _pg_delete_keys(cur, qualified: str, staging: str, keys: list[str]) -> int:
+    """Deletes from the table the rows whose key is among the staging's; their number. A
+    plain `=` first, which an index of the table serves; then, only when some new row has a
+    NULL in its key, the same with IS NOT DISTINCT FROM for those rows alone (PostgreSQL
+    uses no index for it)."""
+    cols = [f'"{k}"' for k in keys]
+    cur.execute(f"DELETE FROM {qualified} AS t USING {staging} AS s WHERE "
+                + " AND ".join(f"t.{c} = s.{c}" for c in cols))
+    deleted = max(cur.rowcount or 0, 0)
+    any_null = " OR ".join(f"s.{c} IS NULL" for c in cols)
+    cur.execute(f"SELECT 1 FROM {staging} AS s WHERE {any_null} LIMIT 1")
+    if cur.fetchone() is not None:
+        cur.execute(f"DELETE FROM {qualified} AS t USING {staging} AS s WHERE ({any_null}) AND "
+                    + " AND ".join(_null_safe("postgresql", f"t.{c}", f"s.{c}") for c in cols))
+        deleted += max(cur.rowcount or 0, 0)
+    return deleted
+
+
 def _write_postgresql(
     conn: DbConnectionSpec, dest: DbDestinationSpec, qualified: str, parts: list[str],
-    schema: pa.Schema, batches: Iterator[pa.RecordBatch],
+    schema: pa.Schema, batches: Iterator[pa.RecordBatch], report: dict | None = None,
 ) -> int:
     import uuid
 
     staging = f"tabularia_stg_{uuid.uuid4().hex[:12]}"  # lowercase: the same name quoted or not
     columns = _quoted_columns(conn, schema)
+    keys = _key_columns(dest, schema)
     rows = [0]
     with _pg_connect(conn) as c:
         with c.cursor() as cur:
@@ -169,6 +253,11 @@ def _write_postgresql(
             # converting them as any INSERT does.
             reader = pa.RecordBatchReader.from_batches(schema, _counted(batches, rows))
             cur.adbc_ingest(staging, reader, mode="create", temporary=True)
+            if keys:
+                # in the same transaction as the inserts: all or nothing
+                deleted = _pg_delete_keys(cur, qualified, staging, keys)
+                cur.execute(_repeated_keys_sql(staging, ", ".join(f'"{k}"' for k in keys)))
+                _said(report, keys, deleted, cur.fetchone()[0])
             cur.execute(f"INSERT INTO {qualified} ({columns}) SELECT {columns} FROM {staging}")
             cur.execute(f"DROP TABLE {staging}")
             for stmt in _post_statements(dest.post_sql):
@@ -179,16 +268,36 @@ def _write_postgresql(
 
 def _write_clickhouse(
     conn: DbConnectionSpec, dest: DbDestinationSpec, qualified: str, parts: list[str],
-    schema: pa.Schema, batches: Iterator[pa.RecordBatch],
+    schema: pa.Schema, batches: Iterator[pa.RecordBatch], report: dict | None = None,
 ) -> int:
     # INSERT … SELECT from the staging and the post-SQL (an OPTIMIZE) may stay silent for long
     with _clickhouse_client(conn, send_receive_timeout=get_settings().ingest.db_read_timeout_seconds) as client:
-        return _write_clickhouse_with(client, conn, dest, qualified, parts, schema, batches)
+        return _write_clickhouse_with(client, conn, dest, qualified, parts, schema, batches, report)
+
+
+# the DELETE returns once the rows are gone on every replica, so the INSERT never meets them
+_CH_DELETE_SETTINGS = {"lightweight_deletes_sync": 2}
+
+
+def _ch_null_safe_key(keys: list[str]) -> str:
+    """The key as a tuple with no NULL in it, for `IN`: each column as (isNull(k),
+    assumeNotNull(k)), so NULL meets NULL and never a value. A lightweight DELETE ignores
+    `transform_null_in` (measured on 24.8: a NULL key deleted nothing)."""
+    return ", ".join(f"isNull(`{k}`), assumeNotNull(`{k}`)" for k in keys)
+
+
+def _clickhouse_engine(client, parts: list[str]) -> str:
+    if len(parts) > 1:
+        where, params = "database = {db:String}", {"db": parts[-2], "t": parts[-1]}
+    else:
+        where, params = "database = currentDatabase()", {"t": parts[-1]}
+    rows = client.query(f"SELECT engine FROM system.tables WHERE {where} AND name = {{t:String}}", parameters=params).result_rows
+    return rows[0][0] if rows else ""
 
 
 def _write_clickhouse_with(
     client, conn: DbConnectionSpec, dest: DbDestinationSpec, qualified: str, parts: list[str],
-    schema: pa.Schema, batches: Iterator[pa.RecordBatch],
+    schema: pa.Schema, batches: Iterator[pa.RecordBatch], report: dict | None = None,
 ) -> int:
     # ClickHouse has no transactions on a streaming INSERT: writing straight into the
     # table (TRUNCATE + batched inserts) would leave it PARTIAL if something fails half
@@ -200,6 +309,7 @@ def _write_clickhouse_with(
     stg_parts = parts[:-1] + [f"{parts[-1]}__tab_stg_{uuid.uuid4().hex[:8]}"]
     stg_qualified = ".".join(f"{q}{p}{q}" for p in stg_parts)
     columns = _quoted_columns(conn, schema)
+    keys = _key_columns(dest, schema)
     rows = 0
     try:
         existing = _clickhouse_columns(client, parts)
@@ -207,6 +317,14 @@ def _write_clickhouse_with(
             # the first write: the table takes the flow's shape
             client.command(_create_table_sql(conn, qualified, schema))
         else:
+            if keys:
+                engine = _clickhouse_engine(client, parts)
+                if "MergeTree" not in engine:
+                    raise DbDestinationError(
+                        f"The table {qualified} is a {engine or 'view or dictionary'}: ClickHouse deletes rows only "
+                        "from a table of the MergeTree family, so «Delete and insert» cannot write into it. "
+                        "Choose «Append» or «Replace», or write into a MergeTree table."
+                    )
             # the customer's table: columns are matched by name, as on every other
             # database, so one the table lacks would land nowhere (or, by position, in
             # the wrong column). Columns the flow lacks take their DEFAULT.
@@ -230,6 +348,23 @@ def _write_clickhouse_with(
         if dest.mode == "replace":
             # ATOMIC swap: the destination goes from the old data to the new in one stroke
             client.command(f"EXCHANGE TABLES {qualified} AND {stg_qualified}")
+        elif keys:
+            key_list = ", ".join(f"{q}{k}{q}" for k in keys)
+            repeated = client.query(_repeated_keys_sql(stg_qualified, key_list)).result_rows[0][0]
+            if existing:  # a table made by this write holds nothing to delete
+                key = _ch_null_safe_key(keys)
+                client.command(f"DELETE FROM {qualified} WHERE ({key}) IN (SELECT {key} FROM {stg_qualified})",
+                               settings=_CH_DELETE_SETTINGS)
+            try:
+                client.command(f"INSERT INTO {qualified} ({columns}) SELECT {columns} FROM {stg_qualified}")
+            except Exception as e:
+                # no transaction: the keys are gone and their new rows are not there yet
+                raise DbDestinationError(
+                    f"The rows of the keys that arrived were deleted from {qualified}, but the new rows could not "
+                    f"be inserted ({describe_db_error(e, conn.db_type, conn.host, conn.port_or_default)}). Run the "
+                    "flow again: it deletes and inserts the same keys, so it puts the table right."
+                ) from e
+            _said(report, keys, None, repeated)  # a lightweight DELETE does not say how many rows it marked
         else:
             # append: one server-side INSERT, by column name
             client.command(f"INSERT INTO {qualified} ({columns}) SELECT {columns} FROM {stg_qualified}")
@@ -253,6 +388,8 @@ def _post_sql_failed(rows: int, qualified: str, mode: str, error: str) -> str:
     again = ("Do not run the flow again as it is: it would add the same rows a second time. "
              "Fix the post-SQL and run it on the database yourself."
              if mode == "append" else
+             "Running the flow again deletes and inserts the same keys again, so it is safe once the post-SQL is fixed."
+             if mode == "delete_insert" else
              "Running the flow again replaces the data again, so it is safe once the post-SQL is fixed.")
     return f"The data was written: {rows} rows are in {qualified}. Only the post-SQL failed ({error}). {again}"
 
@@ -272,17 +409,27 @@ def _clickhouse_columns(client, parts: list[str]) -> list[str]:
 
 def _write_mysql(
     conn: DbConnectionSpec, dest: DbDestinationSpec, qualified: str, parts: list[str],
-    schema: pa.Schema, batches: Iterator[pa.RecordBatch],
+    schema: pa.Schema, batches: Iterator[pa.RecordBatch], report: dict | None = None,
 ) -> int:
+    import uuid
+
+    keys = _key_columns(dest, schema)
     # naive timestamps are UTC: a TIMESTAMP column would otherwise read them in the
     # server's zone and store an instant one or two hours off
     c = _mysql_connect(conn, init_command="SET time_zone = '+00:00'")
+    columns = _quoted_columns(conn, schema)
+    # with a key the rows go into a temporary table of the session first (CREATE TEMPORARY
+    # TABLE makes no implicit commit: it stays inside the transaction of the delete)
+    staging = f"`tabularia_stg_{uuid.uuid4().hex[:12]}`" if keys else None
     placeholders = ", ".join(["%s"] * len(schema))
-    insert = f"INSERT INTO {qualified} ({_quoted_columns(conn, schema)}) VALUES ({placeholders})"
+    insert = f"INSERT INTO {staging or qualified} ({columns}) VALUES ({placeholders})"
     rows = 0
     try:
         with c.cursor() as cur:
             cur.execute(_create_table_sql(conn, qualified, schema))
+            if staging:
+                cur.execute(_create_table_sql(conn, staging, schema).replace(
+                    "CREATE TABLE IF NOT EXISTS", "CREATE TEMPORARY TABLE", 1))
             if dest.mode == "replace":
                 # DELETE (DML, transactional) and NOT TRUNCATE: in MySQL/MariaDB TRUNCATE
                 # is DDL and makes an implicit COMMIT, so it would empty the table OUTSIDE
@@ -294,6 +441,16 @@ def _write_mysql(
                 for chunk in _row_chunks(batch, schema, MYSQL_CHUNK_ROWS):
                     cur.executemany(insert, chunk)
                     rows += len(chunk)
+            if staging:
+                key_cols = [f"`{k}`" for k in keys]
+                # `<=>` is MySQL's NULL-safe equality, and an index of the table serves it
+                cur.execute(f"DELETE t FROM {qualified} AS t JOIN {staging} AS s ON "
+                            + " AND ".join(_null_safe(conn.db_type, f"t.{k}", f"s.{k}") for k in key_cols))
+                deleted = cur.rowcount
+                cur.execute(_repeated_keys_sql(staging, ", ".join(key_cols)))
+                _said(report, keys, deleted, cur.fetchone()[0])
+                cur.execute(f"INSERT INTO {qualified} ({columns}) SELECT {columns} FROM {staging}")
+                cur.execute(f"DROP TEMPORARY TABLE {staging}")
             for stmt in _post_statements(dest.post_sql):
                 cur.execute(stmt)
         c.commit()
@@ -304,25 +461,34 @@ def _write_mysql(
 
 def _write_trino(
     conn: DbConnectionSpec, dest: DbDestinationSpec, qualified: str, parts: list[str],
-    schema: pa.Schema, batches: Iterator[pa.RecordBatch],
+    schema: pa.Schema, batches: Iterator[pa.RecordBatch], report: dict | None = None,
 ) -> int:
+    import uuid
+
     import trino
 
-    def _run(cur, sql: str, params=None) -> None:
+    def _run(cur, sql: str, params=None):
         cur.execute(sql, params) if params else cur.execute(sql)
-        cur.fetchall()  # the Trino client completes the query only by consuming it
+        return cur.fetchall()  # the Trino client completes the query only by consuming it
 
+    keys = _key_columns(dest, schema)
+    columns = _quoted_columns(conn, schema)
+    # Trino has no temporary tables: with a key the staging is a table next to the target,
+    # dropped at the end whatever happens
+    staging = ".".join(f'"{p}"' for p in [*parts[:-1], f"{parts[-1]}__tab_stg_{uuid.uuid4().hex[:8]}"]) if keys else None
     one_row = "(" + ", ".join(["?"] * len(schema)) + ")"
-    prefix = f"INSERT INTO {qualified} ({_quoted_columns(conn, schema)}) VALUES "
+    prefix = f"INSERT INTO {staging or qualified} ({columns}) VALUES "
     rows = 0
     # an explicit transaction: DELETE + INSERT must be atomic, otherwise an error half
     # way leaves the table emptied or partial. NB: transactions in Trino depend on the
     # CONNECTOR (Iceberg/Delta support them, plain Hive does not); where they are not
     # supported commit/rollback degrade to the previous behavior.
     with _trino_connect(conn, isolation_level=trino.transaction.IsolationLevel.READ_UNCOMMITTED) as c:
+        cur = c.cursor()
         try:
-            cur = c.cursor()
             _run(cur, _create_table_sql(conn, qualified, schema))
+            if staging:
+                _run(cur, _create_table_sql(conn, staging, schema))
             c.commit()  # the DDL outside the data's transaction
             if dest.mode == "replace":
                 _run(cur, f"DELETE FROM {qualified}")  # Trino does not have TRUNCATE everywhere
@@ -331,15 +497,36 @@ def _write_trino(
                     sql = prefix + ", ".join([one_row] * len(chunk))
                     _run(cur, sql, [v for row in chunk for v in row])
                     rows += len(chunk)
+            if staging:
+                # DELETE takes no alias in Trino: the table's columns are named by its own name
+                own = f'"{parts[-1]}"'
+                match = " AND ".join(_null_safe("trino", f'{own}."{k}"', f's."{k}"') for k in keys)
+                _run(cur, f"DELETE FROM {qualified} WHERE EXISTS (SELECT 1 FROM {staging} AS s WHERE {match})")
+                deleted = cur.rowcount
+                repeated = _run(cur, _repeated_keys_sql(staging, ", ".join(f'"{k}"' for k in keys)))[0][0]
+                _said(report, keys, deleted, repeated)
+                _run(cur, f"INSERT INTO {qualified} ({columns}) SELECT {columns} FROM {staging}")
             for stmt in _post_statements(dest.post_sql):
                 _run(cur, stmt)
             c.commit()  # DELETE + INSERT together: all or nothing
-        except Exception:
+        except Exception as e:
             try:
                 c.rollback()
             except Exception:
                 pass
+            if staging and "not support" in str(e).lower() and "delete" in str(e).lower():
+                raise DbDestinationError(
+                    f"The connector of {qualified} does not delete rows, so «Delete and insert» cannot write into it "
+                    "(Trino deletes rows only through connectors that support it, such as Iceberg or Delta Lake)."
+                ) from e
             raise
+        finally:
+            if staging:
+                try:
+                    _run(cur, f"DROP TABLE IF EXISTS {staging}")
+                    c.commit()
+                except Exception:
+                    pass
     return rows
 
 
@@ -452,10 +639,14 @@ def _oracle_post_sql(c, cur, conn: DbConnectionSpec, dest: DbDestinationSpec, qu
 
 def _write_oracle(
     conn: DbConnectionSpec, dest: DbDestinationSpec, qualified: str, parts: list[str],
-    schema: pa.Schema, batches: Iterator[pa.RecordBatch],
+    schema: pa.Schema, batches: Iterator[pa.RecordBatch], report: dict | None = None,
 ) -> int:
+    import uuid
+
     import oracledb
 
+    keys = _key_columns(dest, schema)
+    staging = None
     c = _oracle_connect(conn)
     rows = 0
     try:
@@ -463,15 +654,21 @@ def _write_oracle(
         existing = _oracle_existing_columns(cur, parts)
         names = _oracle_column_names(schema, existing, qualified)
         columns = ", ".join(f'"{n}"' for n in names)
+        shape = ", ".join(f'"{n}" {_oracle_sql_type(f.type)}' for n, f in zip(names, schema))
         if not existing:
             # DDL commits by itself in Oracle: the table is made before the data's transaction
-            cols = ", ".join(f'"{n}" {_oracle_sql_type(f.type)}' for n, f in zip(names, schema))
-            cur.execute(f"CREATE TABLE {qualified} ({cols})")
+            cur.execute(f"CREATE TABLE {qualified} ({shape})")
+        if keys:
+            # the staging is a table next to the target (a private temporary table needs 18c,
+            # a global one is DDL as well): made here, before the data's transaction, as DDL
+            # commits; dropped at the end whatever happens
+            staging = ".".join(f'"{p}"' for p in [*parts[:-1], f"TAB_STG_{uuid.uuid4().hex[:12].upper()}"])
+            cur.execute(f"CREATE TABLE {staging} ({shape})")
         if dest.mode == "replace":
             # DELETE and not TRUNCATE: TRUNCATE is DDL and commits, so a failure half way
             # through the inserts would leave the table empty; DELETE rolls back with them
             cur.execute(f"DELETE FROM {qualified}")
-        insert = f"INSERT INTO {qualified} ({columns}) VALUES ({', '.join(f':{i + 1}' for i in range(len(schema)))})"
+        insert = f"INSERT INTO {staging or qualified} ({columns}) VALUES ({', '.join(f':{i + 1}' for i in range(len(schema)))})"
         # values the driver cannot bind as they come: a boolean goes as 1/0 (NUMBER(1):
         # before 23ai Oracle has no boolean to bind), a time of day as text (Oracle has
         # no such type, a VARCHAR2 column holds it)
@@ -487,6 +684,14 @@ def _write_oracle(
                 cur.setinputsizes(*sizes)
                 cur.executemany(insert, chunk)
                 rows += len(chunk)
+        if staging:
+            key_cols = [f'"{names[[f.name for f in schema].index(k)]}"' for k in keys]  # the table's own names
+            match = " AND ".join(_null_safe("oracle", f"t.{k}", f"s.{k}") for k in key_cols)
+            cur.execute(f"DELETE FROM {qualified} t WHERE EXISTS (SELECT 1 FROM {staging} s WHERE {match})")
+            deleted = cur.rowcount
+            cur.execute(_repeated_keys_sql(staging, ", ".join(key_cols)))
+            _said(report, keys, deleted, cur.fetchone()[0])
+            cur.execute(f"INSERT INTO {qualified} ({columns}) SELECT {columns} FROM {staging}")
         _oracle_post_sql(c, cur, conn, dest, qualified, rows)
         c.commit()
     except Exception:
@@ -496,6 +701,11 @@ def _write_oracle(
             pass
         raise
     finally:
+        if staging:
+            try:
+                c.cursor().execute(f"DROP TABLE {staging} PURGE")
+            except Exception:
+                pass
         c.close()
     return rows
 
@@ -523,7 +733,7 @@ def _sqlserver_sql_type(t: pa.DataType) -> str:
 
 def _write_sqlserver(
     conn: DbConnectionSpec, dest: DbDestinationSpec, qualified: str, parts: list[str],
-    schema: pa.Schema, batches: Iterator[pa.RecordBatch],
+    schema: pa.Schema, batches: Iterator[pa.RecordBatch], report: dict | None = None,
 ) -> int:
     # One transaction on one connection: the table made if missing, emptied for
     # «replace», the rows inserted by column name with array-bound executemany, the
@@ -534,9 +744,17 @@ def _write_sqlserver(
     for f in schema:
         if "]" in f.name:
             raise DbDestinationError(f"Invalid column name for sqlserver: {f.name!r}")
+    import uuid
+
     columns = ", ".join(_tsql_ident(f.name) for f in schema)
     shape = ", ".join(f"{_tsql_ident(f.name)} {_sqlserver_sql_type(f.type)}" for f in schema)
-    insert = f"INSERT INTO {qualified} ({columns}) VALUES ({', '.join('?' * len(schema))})"
+    keys = _key_columns(dest, schema)
+    # with a key the rows go into a LOCAL temporary table first: this session's alone (the
+    # global one the bulk copy would need is what the note above refuses). Its text takes the
+    # database's collation, or comparing it with the table's text fails on a server whose
+    # tempdb has another one
+    staging = f"#tabularia_stg_{uuid.uuid4().hex[:12]}" if keys else None
+    insert = f"INSERT INTO {staging or qualified} ({columns}) VALUES ({', '.join('?' * len(schema))})"
     c = _sqlserver_connect(conn)
     rows = 0
     try:
@@ -545,6 +763,11 @@ def _write_sqlserver(
         cur.execute("SELECT OBJECT_ID(?, 'U')", (qualified,))
         if cur.fetchone()[0] is None:
             cur.execute(f"CREATE TABLE {qualified} ({shape})")
+        if staging:
+            staged = ", ".join(
+                f"{_tsql_ident(f.name)} {t}{' COLLATE DATABASE_DEFAULT' if t.startswith('NVARCHAR') else ''}"
+                for f, t in ((f, _sqlserver_sql_type(f.type)) for f in schema))
+            cur.execute(f"CREATE TABLE {staging} ({staged})")
         if dest.mode == "replace":
             # DELETE rather than TRUNCATE: it needs the DELETE permission only (TRUNCATE
             # wants ALTER) and works on a table other tables reference
@@ -553,6 +776,15 @@ def _write_sqlserver(
             for chunk in _row_chunks(batch, schema, SQLSERVER_CHUNK_ROWS):
                 cur.executemany(insert, chunk)
                 rows += len(chunk)
+        if staging:
+            key_cols = [_tsql_ident(k) for k in keys]
+            match = " AND ".join(_null_safe("sqlserver", f"t.{k}", f"s.{k}") for k in key_cols)
+            cur.execute(f"DELETE t FROM {qualified} AS t WHERE EXISTS (SELECT 1 FROM {staging} AS s WHERE {match})")
+            deleted = cur.rowcount
+            cur.execute(_repeated_keys_sql(staging, ", ".join(key_cols)))
+            _said(report, keys, deleted, cur.fetchone()[0])
+            cur.execute(f"INSERT INTO {qualified} ({columns}) SELECT {columns} FROM {staging}")
+            cur.execute(f"DROP TABLE {staging}")
         for stmt in _post_statements(dest.post_sql):
             cur.execute(stmt)
         c.commit()  # T-SQL DDL is transactional: a table made here goes if anything fails
@@ -649,9 +881,10 @@ def write_parquet_to_db(
             "db-dest %s@%s ← %s → %s (%s, %d columns)",
             conn.db_type, conn.host, key, qualified, dest.mode, len(schema),
         )
+        report: dict = {}
         try:
             batches = _plain_batches(pf.iter_batches(batch_size=BATCH_ROWS), schema)
-            rows = writer(conn, dest, qualified, parts, schema, batches)
+            rows = writer(conn, dest, qualified, parts, schema, batches, report=report)
         except IngestError:
             raise
         except Exception as e:  # the driver's error → the database server's message
@@ -665,4 +898,6 @@ def write_parquet_to_db(
             pass
 
     logger.info("db-dest done: %s (%d rows, %s)", qualified, rows, dest.mode)
-    return {"rows_written": rows, "table": qualified, "mode": dest.mode}
+    # with delete_insert: `keys`, `rows_deleted` (None where the database does not say it) and
+    # `duplicate_keys`, the keys that came on more than one of the new rows
+    return {"rows_written": rows, "table": qualified, "mode": dest.mode, **report}

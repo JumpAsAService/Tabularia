@@ -8,6 +8,19 @@ exposes at `/system/info` and in the app's settings menu.
 Development on `main` for the next release. 1.5 is the current line; the long-term support
 line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 
+- **Delete and insert by key, on a database table.** An Output that writes into a table has a
+  third write mode beside *Append* and *Replace*: **Delete and insert (by key)**. You choose the
+  key's columns (one to twenty, not floating-point); every row of the table whose key is among
+  the new rows' keys is deleted, then every new row is inserted. A key that comes back takes the
+  place of its old rows, a new key is added, the others are left as they are, and running the
+  flow twice leaves the same rows. A NULL in a key matches a NULL; keys that come on more than
+  one new row are all kept, and the run says how many there were. On every database the delete
+  and the inserts are one transaction; on ClickHouse, which has none, the rows are staged first
+  and a failure between the delete and the insert says that running the flow again puts the
+  table right (a MergeTree table is needed). On Trino the table's connector must delete rows
+  (Iceberg, Delta Lake). The dbt export makes such an Output an incremental model with
+  `delete+insert` on its key. ([write modes](docs/capabilities/write-modes.md))
+
 - **What was loading arrives instead of popping in.** When a page's or a widget's skeleton
   gives way to its content, a list comes in as a list: its first rows one after another (the
   Home's widgets and their rows, the flows, the datasources, the runs, the connections, the

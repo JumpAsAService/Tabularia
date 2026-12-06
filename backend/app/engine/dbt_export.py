@@ -3257,7 +3257,16 @@ def _model_header(m: dict) -> str:
     mat = m.get("materialized", "table")
     parts = [f"materialized={_jinja_str(mat)}"]
     if mat == "incremental":
-        parts.append("incremental_strategy='append'")
+        # the Output's mode: «append» (the default) or «delete and insert» by its key
+        # (docs/specs/delete-insert.md): dbt's delete+insert deletes the rows of the keys that
+        # arrive, then inserts every new row, as Tabularia does
+        keys = [k for k in (m.get("unique_key") or []) if k]
+        if m.get("incremental_strategy") == "delete+insert" and keys:
+            parts.append("incremental_strategy='delete+insert'")
+            parts.append("unique_key=" + (_jinja_str(keys[0]) if len(keys) == 1 else
+                                          "[" + ", ".join(_jinja_str(k) for k in keys) + "]"))
+        else:
+            parts.append("incremental_strategy='append'")
     if m.get("schema"):
         parts.append(f"schema={_jinja_str(m['schema'])}")
     if m.get("alias"):

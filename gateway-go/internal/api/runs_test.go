@@ -31,6 +31,11 @@ func TestRunHelpers(t *testing.T) {
 	if got := notesOf(res.(pyjson.Object)); got == nil || *got != `{"missing": [1, 2], "missing_count": 2, "expansions": null, "duplicate_keys": 4}` {
 		t.Errorf("notes: %v", got)
 	}
+	// a database Output by delete and insert says its repeated keys in the destination's result
+	di, _ := pyjson.Loads(`{"rows_written": 3, "destination": {"mode": "delete_insert", "keys": ["id"], "rows_deleted": 2, "duplicate_keys": 1}}`)
+	if got := notesOf(di.(pyjson.Object)); got == nil || *got != `{"missing": [], "missing_count": 0, "expansions": null, "duplicate_keys": 1}` {
+		t.Errorf("delete and insert notes: %v", got)
+	}
 	if got := emailSent(strp(`{"to": ["a"], "ok": null}`), pyjson.Object{{Key: "ok", Value: true}}); got != `{"to": ["a"], "ok": true}` {
 		t.Errorf("email sent: %s", got)
 	}

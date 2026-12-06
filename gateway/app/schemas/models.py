@@ -593,7 +593,9 @@ class RunDestinationSpec(BaseModel):
     connection_id: int
     # type="database"
     table: str = ""
-    mode: Literal["append", "replace"] = "append"
+    mode: Literal["append", "replace", "delete_insert"] = "append"
+    # with mode="delete_insert": the key's columns (docs/specs/delete-insert.md)
+    keys: list[str] = Field(default_factory=list, max_length=20)
     post_sql: str = ""
     # type="s3"
     bucket: str = ""  # empty = the connection's default bucket

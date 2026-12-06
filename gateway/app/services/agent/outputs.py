@@ -40,7 +40,8 @@ class OutputSettings(BaseModel):
     connection_id: Optional[int] = Field(None, description="database, s3, sftp, email: the connection (see list_connections).")
     # database
     table: Optional[str] = Field(None, max_length=300, description="database: the table, schema.table if needed.")
-    mode: Literal["append", "replace"] = Field("append", description="database: add the rows, or replace the table's content.")
+    mode: Literal["append", "replace", "delete_insert"] = Field("append", description="database: add the rows, replace the table's content, or delete_insert: delete the rows whose key is among the new rows' keys, then insert every new row.")
+    keys: Optional[list[str]] = Field(None, max_length=20, description="database with mode delete_insert: the key's columns (1 to 20 columns of the output, not floating-point).")
     post_sql: Optional[str] = Field(None, max_length=20_000, description="database: SQL run on the database after the write.")
     # s3 and sftp
     key: Optional[str] = Field(None, max_length=1000, description="s3: the object's key (or the prefix when partitioned); placeholders like {date} allowed.")
@@ -70,6 +71,8 @@ def node_data(s: OutputSettings, flow_folder: Optional[int]) -> dict[str, Any]:
     elif s.kind == "database":
         d = {"destType": "database", "connectionId": s.connection_id, "table": (s.table or "").strip(), "mode": s.mode,
              "postSql": s.post_sql or ""}
+        if s.mode == "delete_insert":
+            d["keys"] = [k.strip() for k in (s.keys or []) if k and k.strip()]
     elif s.kind == "s3":
         d = {"destType": "s3", "connectionId": s.connection_id, "s3Bucket": (s.bucket or "").strip(),
              "s3Key": (s.key or "").strip(), "s3Format": s.format or "parquet", "partitionBy": s.partition_by or []}
@@ -131,14 +134,20 @@ def _check(session: Session, user: User, d: dict) -> tuple[dict, dict[str, tuple
         table = str(d.get("table") or "").strip()
         if not table:
             raise ToolError("A database Output needs table.")
-        mode = "replacing its rows" if d.get("mode") == "replace" else "adding rows"
+        keys = [str(k) for k in (d.get("keys") or [])] if d.get("mode") == "delete_insert" else []
+        if d.get("mode") == "delete_insert" and not keys:
+            raise ToolError("A database Output with mode delete_insert needs keys: the key's columns.")
+        mode = ("replacing its rows" if d.get("mode") == "replace" else
+                f"deleting the rows of the keys that arrive by {', '.join(keys)}, then inserting every new row" if keys else
+                "adding rows")
         # the post-SQL runs on the database at every run, with the connection's user: the
         # person confirming reads it whole (the plan's page), the model its beginning
         post_sql = str(d.get("postSql") or "").strip()
         words = f"writes the table {table} on «{conn.name}» ({conn.db_type}), {mode}" + \
             (f", then runs this post-SQL on the database: {_excerpt(post_sql)}" if post_sql else "")
         return {"kind": dest, "words": words, "target": table, "connection": conn.name,
-                "mode": "replace" if d.get("mode") == "replace" else "append",
+                "mode": d.get("mode") if d.get("mode") in ("replace", "delete_insert") else "append",
+                **({"keys": keys} if keys else {}),
                 **({"post_sql": post_sql} if post_sql else {})}, {}, ""
     if dest == "s3":
         conn = _connection(session, user, d.get("connectionId"), "S3")

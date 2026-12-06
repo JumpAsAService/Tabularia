@@ -554,6 +554,7 @@ func outputBody(node any, src *Source, operations []any, defaultBucket string) p
 			{Key: "connection_id", Value: get("connectionId")},
 			{Key: "table", Value: pyval.Strip(orEmpty("table"))},
 			{Key: "mode", Value: pyval.Or(get("mode"), "append")},
+			{Key: "keys", Value: pyval.Or(get("keys"), []any{})},
 			{Key: "post_sql", Value: orEmpty("postSql")},
 		}})
 	case pyval.Eq(destType, "sftp"):

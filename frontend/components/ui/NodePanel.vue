@@ -12,6 +12,7 @@ import { useNodeStats } from '~/composables/useNodeStats'
 import { useFormat } from '~/composables/useFormat'
 import { useFolderPaths } from '~/composables/useFolderPaths'
 import { usePlaceholderPreview, type PreviewRequest, type TemplateTarget } from '~/composables/usePlaceholders'
+import HelpMark from '~/components/ui/HelpMark.vue'
 import TemplatePreview from '~/components/ui/TemplatePreview.vue'
 import PlaceholderCheat from '~/components/ui/PlaceholderCheat.vue'
 import ScriptNodePanel from '~/components/scripting/ScriptNodePanel.vue'
@@ -125,6 +126,20 @@ function toggleSortKey(name: string) {
   if (i >= 0) cur.splice(i, 1)
   else cur.push(name)
   emit('update', { sortKeys: cur })
+}
+
+// Key columns of a database output in `delete_insert` mode: the rows of the table whose key is
+// among the new rows' keys are deleted, then all the new rows are inserted. The selection order
+// is the keys' order. A float, a list, a struct or a map cannot be a key.
+function toggleKey(name: string) {
+  const cur: string[] = [...(props.node?.data?.keys ?? [])]
+  const i = cur.indexOf(name)
+  if (i >= 0) cur.splice(i, 1)
+  else cur.push(name)
+  emit('update', { keys: cur })
+}
+function keyUnfit(dtype: string): boolean {
+  return /float|double|real|list|array|struct|map|\[\]/i.test(dtype ?? '')
 }
 
 // Email recipients: the flow SAVES them as a list, because that is how the server-side
@@ -687,15 +702,34 @@ function pickDatasource(id: number | null) {
           :placeholder="$t('nodePanel.destTablePlaceholder')"
           @input="emit('update', { table: ($event.target as HTMLInputElement).value })"
         />
-        <label>{{ $t('nodePanel.writeModeLabel') }}</label>
+        <label>{{ $t('nodePanel.writeModeLabel') }}
+          <HelpMark path="capabilities/write-modes" :label="$t('nodePanel.writeModeHelpLabel')">{{ $t('nodePanel.writeModeHelp') }}</HelpMark>
+        </label>
         <Select
           :model-value="node.data.mode ?? 'append'"
           :options="[
             { value: 'append', label: $t('nodePanel.modeAppend') },
             { value: 'replace', label: $t('nodePanel.modeReplace') },
+            { value: 'delete_insert', label: $t('nodePanel.modeDeleteInsert') },
           ]"
           @update:model-value="(v: any) => emit('update', { mode: v })"
         />
+        <template v-if="node.data.mode === 'delete_insert'">
+          <label>{{ $t('nodePanel.keysLabel') }} <span class="muted">{{ $t('nodePanel.keysHint') }}</span></label>
+          <div v-if="inputColumns.length" class="partchecks">
+            <label v-for="c in inputColumns" :key="c.name" class="chk" :title="keyUnfit(c.dtype) ? $t('nodePanel.keyUnfit') : undefined">
+              <input
+                type="checkbox"
+                :checked="(node.data.keys ?? []).includes(c.name)"
+                :disabled="keyUnfit(c.dtype)"
+                @change="toggleKey(c.name)"
+              />
+              {{ c.name }}
+            </label>
+          </div>
+          <p v-else class="muted outhint">{{ $t('nodePanel.sortKeysNoColumns') }}</p>
+          <p v-if="!(node.data.keys ?? []).length" class="muted warn outhint">{{ $t('nodePanel.keysNeeded') }}</p>
+        </template>
         <label>{{ $t('nodePanel.postSqlLabel') }}</label>
         <textarea
           :value="node.data.postSql ?? ''"

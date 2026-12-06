@@ -3207,7 +3207,7 @@ function describeOutput(n: Node): OutputSummary {
       id: n.id,
       label: t('flowEditor.tableLabel', { table: d.table?.trim() || '…' }),
       detail: conn
-        ? `${conn.name} (${conn.db_type}) · ${d.mode === 'replace' ? t('flowEditor.destModeReplace') : t('flowEditor.destModeAppend')}`
+        ? `${conn.name} (${conn.db_type}) · ${d.mode === 'replace' ? t('flowEditor.destModeReplace') : d.mode === 'delete_insert' ? t('flowEditor.destModeDeleteInsert', { keys: (d.keys ?? []).join(', ') }) : t('flowEditor.destModeAppend')}`
         : '',
       error,
     }
@@ -3517,6 +3517,7 @@ async function executeOutputRuns() {
           connection_id: d.connectionId,
           table: d.table.trim(),
           mode: d.mode ?? 'append',
+          keys: d.mode === 'delete_insert' ? (d.keys ?? []) : [],
           post_sql: d.postSql ?? '',
         }
       } else if (destType === 'sftp') {

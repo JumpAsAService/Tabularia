@@ -153,6 +153,10 @@ func notesOf(result pyjson.Object) *string {
 	}
 	missing, _ := result.Value("missing").([]any)
 	repeated, _ := result.Value("duplicate_keys").(int64)
+	if dest, ok := result.Value("destination").(pyjson.Object); ok && repeated == 0 {
+		// a database Output by delete and insert: the keys that came on more than one new row
+		repeated, _ = dest.Value("duplicate_keys").(int64)
+	}
 	if len(missing) == 0 && repeated == 0 {
 		return nil
 	}

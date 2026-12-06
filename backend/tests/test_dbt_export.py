@@ -4149,3 +4149,16 @@ def test_a_model_that_writes_the_real_table_says_what_dbt_does_to_it(mode, mater
     # a model in the project's schema says nothing of it
     plain = _files(_with_names(mode, materialized=materialized))
     assert "rebuilds" not in plain["models/uno.sql"] and "by position" not in plain["README.md"]
+
+
+def test_an_output_by_delete_and_insert_is_dbts_delete_insert_on_its_key():
+    """docs/specs/delete-insert.md: the Output's key is the model's unique_key."""
+    one = d._model_header({"name": "m", "materialized": "incremental", "incremental_strategy": "delete+insert",
+                           "unique_key": ["id"]})
+    assert one.startswith("{{ config(materialized='incremental', incremental_strategy='delete+insert', unique_key='id') }}")
+    two = d._model_header({"name": "m", "materialized": "incremental", "incremental_strategy": "delete+insert",
+                           "unique_key": ["id", "o'region"]})
+    assert "incremental_strategy='delete+insert', unique_key=['id', \"o'region\"]" in two
+    # without a key it stays the append it was
+    assert "incremental_strategy='append'" in d._model_header({"name": "m", "materialized": "incremental",
+                                                                "incremental_strategy": "delete+insert"})

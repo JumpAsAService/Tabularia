@@ -1737,12 +1737,29 @@
      },
      "mode": {
       "default": "append",
-      "description": "database: add the rows, or replace the table's content.",
+      "description": "database: add the rows, replace the table's content, or delete_insert: delete the rows whose key is among the new rows' keys, then insert every new row.",
       "enum": [
        "append",
-       "replace"
+       "replace",
+       "delete_insert"
       ],
       "type": "string"
+     },
+     "keys": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "maxItems": 20,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "database with mode delete_insert: the key's columns (1 to 20 columns of the output, not floating-point)."
      },
      "post_sql": {
       "anyOf": [
@@ -5008,12 +5025,29 @@
      },
      "mode": {
       "default": "append",
-      "description": "database: add the rows, or replace the table's content.",
+      "description": "database: add the rows, replace the table's content, or delete_insert: delete the rows whose key is among the new rows' keys, then insert every new row.",
       "enum": [
        "append",
-       "replace"
+       "replace",
+       "delete_insert"
       ],
       "type": "string"
+     },
+     "keys": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "maxItems": 20,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "database with mode delete_insert: the key's columns (1 to 20 columns of the output, not floating-point)."
      },
      "post_sql": {
       "anyOf": [

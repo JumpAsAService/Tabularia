@@ -115,3 +115,46 @@ def test_a_new_table_takes_the_flow_other_types(db, table, storage):
     assert out["rows_written"] == 2
     assert _rows(db, f"SELECT name, kind, nothing, slot, at FROM {table} ORDER BY id") == [
         ("Caffè", "a", None, "13:45:30", at), (None, "b", None, None, None)]
+
+
+# ── delete and insert (docs/specs/delete-insert.md) ─────────────────────────────────────────
+def _write_di(storage, table, keys, data, post_sql=""):
+    fd, path = tempfile.mkstemp(suffix=".parquet")
+    os.close(fd)
+    pq.write_table(pa.table(data), path)
+    storage.upload_file(path, "b", "k.parquet")
+    os.remove(path)
+    return write_parquet_to_db(_conn(), DbDestinationSpec(table=table, mode="delete_insert", keys=keys, post_sql=post_sql),
+                               "b", "k.parquet", storage=storage)
+
+
+def test_delete_insert_replaces_the_rows_of_the_keys_that_arrive_and_leaves_the_others(db, table, storage):
+    with db.cursor() as cur:
+        cur.execute(f"CREATE TABLE {table} (id INTEGER, region TEXT, amount NUMERIC(10, 2))")
+        cur.execute(f"CREATE INDEX ON {table} (id)")
+        cur.execute(f"INSERT INTO {table} VALUES (1, 'n', 1), (2, 's', 2), (2, 's', 3), (3, NULL, 4), (4, 'e', 5)")
+    out = _write_di(storage, table, ["id", "region"], {
+        "id": [2, 3, 5, 5], "region": ["s", None, "w", "w"], "amount": [20.0, 40.0, 50.0, 51.0]})
+    assert out["mode"] == "delete_insert" and out["rows_written"] == 4
+    # the two rows of (2, s) and the one of (3, NULL): NULL equals NULL
+    assert out["rows_deleted"] == 3 and out["duplicate_keys"] == 1 and out["keys"] == ["id", "region"]
+    assert _rows(db, f"SELECT id, region, amount::float FROM {table} ORDER BY id, amount") == [
+        (1, "n", 1.0), (2, "s", 20.0), (3, None, 40.0), (4, "e", 5.0), (5, "w", 50.0), (5, "w", 51.0)]
+
+
+def test_delete_insert_run_twice_leaves_the_same_rows(db, table, storage):
+    data = {"id": [1, 2, None], "v": ["a", "b", "c"]}
+    _write_di(storage, table, ["id"], data)  # the first write makes the table: nothing to delete
+    first = _rows(db, f"SELECT id, v FROM {table} ORDER BY id NULLS LAST")
+    again = _write_di(storage, table, ["id"], data)
+    assert again["rows_deleted"] == 3
+    assert _rows(db, f"SELECT id, v FROM {table} ORDER BY id NULLS LAST") == first == [(1, "a"), (2, "b"), (None, "c")]
+
+
+def test_delete_insert_is_all_or_nothing(db, table, storage):
+    with db.cursor() as cur:
+        cur.execute(f"CREATE TABLE {table} (id INTEGER, v TEXT)")
+        cur.execute(f"INSERT INTO {table} VALUES (1, 'old')")
+    with pytest.raises(DbDestinationError):
+        _write_di(storage, table, ["id"], {"id": [1], "v": ["new"]}, post_sql="SELECT 1/0")
+    assert _rows(db, f"SELECT id, v FROM {table}") == [(1, "old")]

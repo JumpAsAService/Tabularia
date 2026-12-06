@@ -84,7 +84,8 @@ export interface DestinationSpec {
   connection_id: number
   // type="database"
   table?: string
-  mode?: 'append' | 'replace'
+  mode?: 'append' | 'replace' | 'delete_insert'
+  keys?: string[] // delete_insert: the key columns
   post_sql?: string
   // type="s3"
   bucket?: string
