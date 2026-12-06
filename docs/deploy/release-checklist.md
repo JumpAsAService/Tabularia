@@ -226,6 +226,15 @@ runs the deploy; the product changes are in `CHANGELOG.md`.
    `CLICKHOUSE_EXTERNAL__MAX_MEMORY_USAGE_FOR_USER`, `externalServices.clickhouse.maxMemoryUsage`
    and `maxMemoryUsageForUser` in the chart; 0, the default, sets no limit. Only the engine's
    and the interface's images differ from 1.5.1.
+   **New in 1.5.3:** revisions 0048 to 0051 (chart 2.10.0), all additive with server defaults:
+   the incremental datasources, the consumers of a stream (not usable yet: `streams.enabled`
+   stays false and their image is not published), the trash and delete and insert by key. Take
+   the backup of step 2 all the same. The new variables are optional: `TRASH__RETENTION_DAYS`
+   (`trash.retentionDays`, 7; 0 turns the trash off) and `INGEST__MAX_PARTS` (64, also in
+   Administration → Settings). Let every part reach 1.5.3 before using the new write modes
+   (append and delete and insert into a datasource, delete and insert into a table): while a
+   gateway, an engine or a worker of 1.5.2 still runs, such a run is refused or fails with a
+   sentence and changes nothing.
 4. **SQL Server.** The published backend images no longer contain the SQL Server
    driver (since 1.1.1): it is Microsoft's, under Microsoft's licence, and an AGPL
    image cannot carry it. If you have SQL Server connections, build or extend the

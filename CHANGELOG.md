@@ -8,6 +8,13 @@ exposes at `/system/info` and in the app's settings menu.
 Development on `main` for the next release. 1.5 is the current line; the long-term support
 line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 
+## 1.5.3 «Augustus» — 2026-12-07
+
+Datasources that refresh only their new rows, delete and insert by key, the trash and Kafka
+connections. Four migrations (0048 to 0051), all additive; the chart is 2.10.0. Let every part
+of Tabularia reach 1.5.3 before using the new write modes. The consumers of a stream are not
+usable yet: their switch (`streams.enabled`) stays off and their image is not published.
+
 - **Delete and insert by key, on a database table.** An Output that writes into a table has a
   third write mode beside *Append* and *Replace*: **Delete and insert (by key)**. You choose the
   key's columns (one to twenty, not floating-point); every row of the table whose key is among
