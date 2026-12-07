@@ -232,6 +232,27 @@ settings («as the data APIs»). It follows the data APIs' reconcile loop
 | The round | Every 30 seconds in the orchestrator, one at a time across them (the session advisory lock 7402160); where consumers cannot run, it returns at once; with `STREAM__IMAGE` empty it removes what is left, and the pods' routes refuse every token (a pod left over cannot go on writing). It removes a consumer's pod before its policy and its Secret (a pod that is stopping keeps both), and gives a token only to a consumer that is still on |
 | Not here | The image in the release and the CI, the chart's documentation page beyond its values (`stream-deploy`); the page (piece 6) |
 
+## Piece 6: the form, the page, lineage, the guide
+
+Written on 2026-12-07, after piece 5. What a person sees of a consumer: everything piece 4's API
+and piece 5's status already hold, shown; nothing new is stored but what «The Runs page» says.
+
+| Topic | Decision |
+|---|---|
+| Where it is made | A folder's **New** menu in Explore gets **Stream consumer** (with EDIT on the folder). The consumer is listed in its folder with its icon (`RadioReceiver`) and its state, found by the search, and opened at `/stream-consumer?id=<id>` |
+| The form | One form makes and edits it. Name and description; the **connection**, among the Kafka connections the person may connect with; the **topic**, from the connection's list (`POST /connections/{id}/kafka/topics`) or typed; the format, JSON (Avro shown, off, «comes with Avro»); **Read a sample** (`…/kafka/sample`, 20 messages, the oldest or the newest) shows the messages and **proposes the columns** the sample answers, which the person corrects in a table (name, type, path; add, remove, move); the batch (rows, seconds) and where to start (the oldest, the newest, a moment), under «Batch and start»; the datasource's name, when made. The topic, the connection, the format and the columns are shown locked, with piece 4's reason, once the consumer has read or while it is on |
+| The page | The state and its actions: **Start** and **Stop** (RUN), **Edit** (EDIT), **Delete** (into the trash). What the pod reports: what it is doing, its error, where it stopped (partition, offset, reason), the lag (the total, and each partition's), the batches and rows since it started, the last batch (when, rows, bytes); the consumer's totals; the datasource, linked; the offsets per partition. A consumer that is on and whose last report is older than **2 minutes** (4 reports) says «No news from the consumer's pod since …». Without Kubernetes (`on_kubernetes` false) the page says why it cannot be started. Read again every 10 seconds while the page is visible |
+| Lineage | On the lineage page: the Kafka connection → the consumer (`stream:<id>`, type `stream_consumer`, its topic and state in its `meta`) → its datasource, and from there what already reads the datasource. The topic is the consumer's, not a node of its own: one topic read by two consumers is two lines from the same connection |
+| The Runs page | A consumer's **starts, stops, failures and recoveries** (the map's «No run for every batch»), not its batches, in a list of their own beside the runs. Migration 0056 (approved by the owner on 2026-12-07): `stream_events` `{id, consumer_id, kind, source, actor_id, detail, at}`. A start and a stop are written by their routes, with who. A **failure** is written when a source turns from well to failing, a **recovery** when the failing source is at work again: the source `pod` is its report (failing: an error, or where it stopped; at work: reading or committing), the source `cluster` the orchestrator's look (failing: the status's error, a pod that cannot start; at work: the pod ready). A pod failing for hours is one row; a start or a stop begins afresh (a failure before a stop is closed by it), and nothing is written for a consumer that is not on. The source `merge` is a merge of its small parts that failed (`stream-compaction.md`). Kept 90 days, removed by the orchestrator's loop; they go into the trash with the consumer. Routes: `GET /stream-events` (`kind`, `q`, `limit`, `offset`; the consumers of the folders the person reads) and `GET /stream-consumers/{id}/events` (`limit`) |
+| The guide | `docs/capabilities/streams.md`: a consumer from a Kafka topic to a datasource, made in the form, its page, what to do when it stops; linked from the connections' guide and the site's menu |
+| Not here | Avro (`stream-avro`); the image in the release and the CI, Docker Compose (`stream-deploy`); merging the small parts (`stream-compaction`) |
+
+Tests: the form's helpers (the columns proposed and corrected, the locked fields, the settings
+sent back unchanged) and the page's (the pod gone, the lag) in the frontend's unit tests; the
+lineage graph's nodes and edges in Go; on the test cluster with the trial broker, in Chrome and
+Firefox: made from a sample, started, rows in the datasource, stopped, edited, deleted and
+restored.
+
 ## Where the code goes
 
 ```
