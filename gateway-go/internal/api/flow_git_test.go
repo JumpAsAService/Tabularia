@@ -135,7 +135,7 @@ func TestPublicationsBecomeCommitsInOrder(t *testing.T) {
 	if n := w.count(`SELECT count(*) FROM git_settings WHERE last_commit = $1 AND last_error IS NULL`, commits[0].Hash.String()); n != 1 {
 		t.Fatal("the settings do not say the latest commit")
 	}
-	// renamed and published again: the file moves in one commit
+	// renamed: the file moves at once (a commit of its own); published again: its new version
 	if rec := w.call(w.editor, http.MethodPatch, fmt.Sprintf("/flows/%d", id), map[string]any{"name": "Orders v2"}); rec.Code != http.StatusOK {
 		t.Fatalf("rename: %d %s", rec.Code, rec.Body)
 	}
@@ -153,7 +153,8 @@ func TestPublicationsBecomeCommitsInOrder(t *testing.T) {
 	if _, ok := gitFileAt(t, dir, moved); !ok {
 		t.Fatal("the moved file is not there")
 	}
-	if c := gitCommits(t, dir); len(c) != 2 || !strings.HasPrefix(c[0].Message, "Publish «Orders v2»") {
+	if c := gitCommits(t, dir); len(c) != 3 || !strings.HasPrefix(c[0].Message, "Publish «Orders v2»") ||
+		!strings.HasPrefix(c[1].Message, "Move «Orders v2»") {
 		t.Fatalf("%v", c)
 	}
 	// to the trash: removed; restored: written again

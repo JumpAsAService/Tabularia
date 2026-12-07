@@ -20,7 +20,7 @@ as before.
 | How many repositories | One per installation |
 | What goes in it | The **published version** of every flow, as the [export file](../capabilities/flows.md#export-and-import-a-flow): its settings and every object it uses named by kind, name and folder. **No secret**, no draft, no data, no connection |
 | Where | `<folder>/<the flow's folders>/<the flow's name>.tabularia-flow.json`, under a folder of the repository (`tabularia` by default) |
-| When | One commit per publication, within seconds. Its message is the publication's message; its author is the person who published; the committer is «Tabularia» |
+| When | One commit per publication, within seconds. Its message is the publication's message; its author is the person who published; the committer is «Tabularia» (configurable, [below](#good-to-know)) |
 | Who | Administrators configure it in **Administration → Git**; observers see its state. Publishing is unchanged |
 
 ## Setting it up
@@ -28,10 +28,14 @@ as before.
 1. Create a repository (or choose one) and a token that may **read and write** it. Most servers
    take any user name with a token; if yours wants a particular one, write it in **User name**.
 2. In **Administration → Git**, fill in the repository's **URL** (`https://…`), the **branch**
-   (`main` by default; it is created by the first commit if the repository has none), the user
+   (`main` by default; a branch that is not there yet is made by the first commit), the user
    name, the **token** and the **folder** Tabularia writes into.
 3. **Check the connection**: it says whether the server answered, and at which commit the branch
    is.
+   When the branch does not exist yet, it says so: «the branch «dev» is not there yet: the first
+   commit makes it from «main»». A repository that already has commits gets the new branch
+   **starting from its default branch**, so the two share a history and a merge request from `dev`
+   into `main` can be opened. Only an empty repository starts a new history.
 4. Switch Git **on** and **Save**. A first commit writes every flow already published.
 
 The token is kept encrypted, as connections' passwords are, and never shown again: leaving the
@@ -41,8 +45,9 @@ field empty keeps it. It never appears in a log or in the audit.
 
 - **Publishing** a flow writes its file (a publication that changes nothing in the file makes no
   commit).
-- **Renaming or moving** a flow moves its file at the flow's next publication: one commit removes
-  the old path and writes the new one.
+- **Renaming or moving** a flow that is published, or renaming or moving a folder that holds
+  published flows, queues the move of the file **at once** (a commit «Move …» that removes the old
+  path and writes the new one), without waiting for a new publication.
 - **Moving a flow to the trash** removes its file; **restoring** it writes it again, if it was
   published.
 - Two flows of one name in the same folder do not share a file: the second one's file carries its
@@ -50,9 +55,14 @@ field empty keeps it. It never appears in a log or in the audit.
 - **Write every published flow now** makes one commit after which the folder holds **exactly**
   the published flows: files of flows no longer published, or put in that folder by hand, are
   removed. The folder is Tabularia's; the rest of the repository is never touched.
-- Changing the repository, the branch or the folder writes every published flow to the new place;
-  what was waiting for the old one is dropped, and the files already at the old place are left as
-  they are.
+- Changing the repository, the branch or the folder (in write mode) clears the latest error and
+  the latest commit shown, drops the commits waiting for the old place and writes every published
+  flow to the new one. The panel asks for confirmation first, saying how many commits are
+  dropped and that files in the new folder that are not Tabularia's are removed. The files already
+  at the old place are left as they are. Switching writing on from off does the same «every
+  published flow», with the same confirmation. Going from «Follow» to «Write» does not. A new
+  token makes the queue try again at once.
+- The entries of the queue already written stay 90 days as a record, then are deleted.
 - Each commit's message ends with the flow's name, its version and its file's path.
 
 ## When Git does not answer
@@ -60,14 +70,24 @@ field empty keeps it. It never appears in a log or in the audit.
 A publication **never fails** because of Git. Its commit is queued with it, in the same
 transaction, and written in order by the orchestrator. If the server cannot be reached, refuses
 the token, or the branch moved meanwhile (the commits are then made again on its new tip), the
-commits wait: **Administration → Git** shows how many wait and since when, the latest error, and
+commits wait (a rejected push of several commits is first tried commit by commit, below):
+**Administration → Git** shows how many wait and since when, the latest error, and
 when they will be tried again (after 15 seconds, then longer each time, up to every 10 minutes).
 **Try again** tries at once.
 
-A commit the server refuses for good (a hook, a protected branch, a scanner that takes a value in
-a flow for a secret) holds the ones behind it. The panel shows it with its error; **Skip this
-commit** leaves that publication's file unwritten and lets the others go on (the flow's next
-publication writes its file again). The audit log records it.
+A commit the server refuses for good (a hook, a scanner that takes a value in a flow for a
+secret) holds the ones behind it. When the server refuses a push of several commits as a whole,
+Tabularia tries the first commit alone; if it goes through, the others are tried at the next
+round, one at a time, until the one refused is the first. The error therefore stays on the right
+commit, and it is the one **Skip this commit** skips. The panel shows it with its error; skipping
+lets the others go on. The audit log records it.
+
+After a skip, use **Write every published flow now** to bring the folder back in line: a file
+that was skipped does not arrive until the flow is published again with a change, and a file that
+was to be removed stays.
+
+A **protected branch** refuses every commit: skipping does not help. Fix the token's permission or
+choose another branch.
 
 ## Good to know
 
@@ -77,16 +97,33 @@ publication writes its file again). The audit log records it.
 - A Git server with a company certificate: give its authority (PEM) in the chart's
   `git.caCert`; the gateway and the orchestrator trust it besides the public ones.
 - A test installation with its own Git server inside the cluster may allow `http://` with the
-  chart's `git.allowHttp: true` (`GIT__ALLOW_HTTP` on the gateway and the orchestrator).
+  chart's `git.allowHttp: true` (`GIT__ALLOW_HTTP` on the gateway and the orchestrator). When the
+  setting is switched off later, an `http://` URL already saved is refused too: the loop and the
+  check stop with a clear error, and the token is never sent in clear.
 - **One installation writes a folder.** The first commit writes `.tabularia-writer` in the
-  folder, naming the installation (a print of its encryption key, or the chart's `git.writerId`).
-  Another installation, a copy of the database restored elsewhere for instance, is refused there:
-  the two would remove each other's files. Choose another folder or branch for it; if it is the
-  same installation after its key changed, set `git.writerId` or remove that file in the
-  repository.
-- **A branch of its own.** Every commit is made on the branch's tip, cloned (only the tip) into a
-  temporary folder: a repository or a branch for the flows alone keeps that small and quick. A
-  branch other tools commit to often makes Tabularia start again more often.
+  folder, holding the installation's id: the chart's `git.writerId` (`GIT__WRITER_ID`) or, when
+  that is not set, a print of the **first** encryption (Fernet) key. With a rotated key
+  («new,old») the print of **any** configured key is accepted, so the folder stays its own.
+  Another installation is refused there: the two would remove each other's files. Choose another
+  folder or branch for it.
+- **A copy of the database started with the same key cannot be told apart** from the original.
+  Before starting such a copy, switch Git off on it, or set a different `git.writerId`. (The
+  same copy would also start the schedules.)
+- A `git.writerId` set to take over an existing folder must be **exactly** the content of
+  `.tabularia-writer`; or remove that file from the repository.
+- **A branch of its own.** Every commit is made on the branch's tip, cloned (only the tip, a
+  shallow clone) into a temporary folder on disk, not in memory: a repository or a branch for the
+  flows alone keeps that small and quick. A branch that moved meanwhile is recognised and the
+  commits are made again on its new tip, up to 3 times. Folders left by a killed process are
+  removed when the loop starts. A branch other tools commit to often makes Tabularia start again
+  more often.
+- **The committer** is «Tabularia <tabularia@localhost>». For a server whose push rules accept
+  only known committers, set `git.committerName` and `git.committerEmail` in the chart
+  (`GIT__COMMITTER_NAME`, `GIT__COMMITTER_EMAIL`). The author stays the person who published.
+- **Who can read what.** The repository holds the published flows of **all** folders, personal
+  or restricted ones too, with the folders' names in the paths. Whoever can read the repository
+  sees all of them: the folders' permissions do not apply there. Give the repository's access
+  accordingly.
 - The repository is a record: what is changed in it by hand is not read back by the
   installation that writes it. Another installation can follow it (below).
 - The commits are written with a library built into Tabularia: the images need no `git` program.
@@ -116,13 +153,20 @@ flows it changed. An installation either writes or follows, never both.
    server: **Generate a secret** in the panel (it is shown once: copy it then), and give the
    server the address the panel shows (`<the installation's address><API prefix>/git/webhook`,
    `/api/git/webhook` on a standard installation), the secret, content type JSON, and the
-   **push** events. Most Git servers sign the request with the secret; servers that send it as a
-   token instead are accepted too. The request is only a signal: the installation reads the
-   branch itself.
+   **push** events. The signature is accepted in `X-Hub-Signature-256` (`sha256=…`),
+   `X-Hub-Signature` (`sha256=…`, some servers) or `X-Gitea-Signature`, or the secret itself in
+   `X-Gitlab-Token`. The body may be up to 25 MB. A request that is not signed gets 401, even when
+   the installation follows no branch (it does not say). The request is only a signal: the
+   installation reads the branch itself.
 
 The flows already in the installation with the name and folder of a file on the branch are
 **adopted**: they become the branch's, with their schedules and history. The others are made,
-with the folders they need.
+with the folders they need. A branch that does not exist is an error here («nothing to follow»).
+
+The time to read the branch again is decided by the database's clock. A tip that cannot be read
+or applied (a missing folder, a huge repository) is not cloned again every minute but after a
+growing wait, up to 30 minutes, or at once when the webhook, **Check now** or a change of the map
+asks.
 
 ### What happens to the flows
 
@@ -130,15 +174,29 @@ with the folders they need.
   the flow's draft and its published version, a version noted «from Git» with the commit. Name,
   description and engines come from the file too.
 - A flow renamed or moved where it is written stays the **same flow** here, with its schedule and
-  runs: the file carries the id the flow had there. A flow moved to the trash and restored where
+  runs. A file's identity is the pair (installation, flow id) that the file carries. If the
+  installation that writes changes (a development rebuilt, flows imported again), the same path
+  stays the same flow, with its schedule and history, instead of being taken for another. A flow moved to the trash and restored where
   it is written comes back here as a new flow (its old one is in the trash).
 - A file that **leaves the branch** sends its flow to the **trash**, from which an administrator
-  can restore it as an ordinary flow. The whole **folder** missing from the branch is taken for a
+  can restore it as an ordinary flow. If a file was removed by mistake, restore the flow from the
+  trash **first** (it comes back as an ordinary flow), **then** revert the commit: the file comes
+  back and adopts the flow of the same name in the same folder, with its schedule and history.
+  Done the other way round (revert first), a new flow is made, and restoring from the trash would
+  leave two flows of one name. The whole **folder** missing from the branch is taken for a
   mistake, not for «no flow»: the panel says so, and nothing is applied or sent to the trash until
   it is back.
 - The flows from the branch are **read-only**: saving, publishing, renaming, moving and deleting
-  them is refused with a sentence naming the branch. An emergency is fixed with a commit on the
-  branch. Their **schedule**, «Run now», Duplicate (the copy is an ordinary flow) and Export stay.
+  them is refused with a sentence naming the branch (the assistant does not open them to change
+  nor save them either). An emergency is fixed with a commit on the branch. Their **schedule**,
+  «Run now», Duplicate (the copy is an ordinary flow) and Export stay.
+- A fix made as a commit directly on `main` must also be made in development (the same change in
+  the editor and published, or the file imported there as a new version). Otherwise the next
+  publication of that flow in development undoes it, or makes a conflict in the merge request.
+- An error on one file, even an unexpected one, stays on that file; the others go on. A reference
+  to a flow that another file of the same commit is about to create is not matched by name to a
+  flow of the same name elsewhere: it waits until that flow exists. A file applied at the same
+  time by another replica, or while the map changed, is applied again at the next round.
 - The tests do not run here: they ran where the flow was published, and the merge request is
   the review.
 - Leaving «Follow» (Git off, or «Write») makes every flow from the branch an ordinary one again;
@@ -152,9 +210,13 @@ folder, or the only one of that name. When development's names differ from produ
 connection «Warehouse (test)» there, «Warehouse» here), the file **waits**: the panel lists it
 under **References to match**, with a choice of this installation's objects of that kind.
 Choosing one writes it in the **map** (which object stands for which), and the file is applied
-within seconds; the map serves every later file, and changing an entry applies again the flows
-that use it. A reference the file holds without a name (an object deleted where the flow was
-written) is never matched by its number: it is listed to match too. A flow that reads an
+within seconds; the map serves every later file, and changing an entry applies again the files
+that name that reference (recognised by their references, not by their text). A reference the file holds without a name (an object deleted where the flow was
+written) is never matched by its number: it is listed to match too. An
+[import](../capabilities/flows.md#export-and-import-a-flow) matches by id only when the file comes
+from this same installation (the file's `exported_from.installation` is this installation's id);
+a file from another installation is never matched by id: by name in the same folder, or the only
+object of that name, or left to fix by hand. A flow that reads an
 uploaded file is not applied: the file does not travel in Git, so make it a datasource where the
 flow is written.
 

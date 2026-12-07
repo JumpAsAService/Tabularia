@@ -115,11 +115,13 @@ func (h *housekeeping) onePass(ctx context.Context) (map[string]int64, error) {
 			if kept <= 0 {
 				return 0, nil
 			}
+			// a published version stays: it is what ran in production, its message and who
+			// published it (docs/specs/flow-publish.md); only the saves of the draft are pruned
 			return h.inBatches(ctx, `DELETE FROM flow_versions WHERE id IN (
 				SELECT id FROM (
-					SELECT id, ROW_NUMBER() OVER (PARTITION BY flow_id ORDER BY version DESC) AS n
+					SELECT id, published_at, ROW_NUMBER() OVER (PARTITION BY flow_id ORDER BY version DESC) AS n
 					FROM flow_versions) t
-				WHERE t.n > $2 LIMIT $1)`, kept)
+				WHERE t.n > $2 AND t.published_at IS NULL LIMIT $1)`, kept)
 		},
 		"saved_script_versions": versions("saved_script_versions", "script_id", "saved_scripts"),
 		"sql_script_versions":   versions("sql_script_versions", "script_id", "sql_scripts"),

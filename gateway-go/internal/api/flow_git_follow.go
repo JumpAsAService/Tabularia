@@ -20,6 +20,7 @@ import (
 	gopath "path"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -38,7 +39,7 @@ import (
 const (
 	gitFollowEvery  = time.Minute
 	gitFollowPasses = 5 // a flow that names another flow of the same commit finds it on a later pass
-	gitWebhookMax   = 1 << 20
+	gitWebhookMax   = 25 << 20
 	gitActorLabel   = "Git"
 )
 
@@ -89,7 +90,12 @@ func (q *request) gitManagedRefused(f *flowRow) bool {
 // followRound reads the branch when it is time (every minute, or soon after a wake), takes in
 // its files, and applies what waits. The caller holds the loop's advisory lock.
 func followRound(ctx context.Context, d *Deps, conn *pgxpool.Conn, s *gitSettings, now time.Time) error {
-	due := s.FollowCheckedAt == nil || !now.Before(s.FollowCheckedAt.Add(gitFollowEvery)) ||
+	// the database's clock, as follow_checked_at and the webhook's wake are (the pods' may differ)
+	var dbNow time.Time
+	if err := conn.QueryRow(ctx, `SELECT timezone('utc', clock_timestamp())`).Scan(&dbNow); err != nil {
+		return err
+	}
+	due := s.FollowCheckedAt == nil || !dbNow.Before(s.FollowCheckedAt.Add(gitFollowEvery)) ||
 		s.FollowWakeAt != nil && !s.FollowWakeAt.Before(*s.FollowCheckedAt)
 	if !due {
 		return nil
@@ -104,23 +110,24 @@ func followRound(ctx context.Context, d *Deps, conn *pgxpool.Conn, s *gitSetting
 	}
 	cctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	head, err := flowgit.Check(cctx, rem)
+	head, _, err := flowgit.Check(cctx, rem)
 	if err != nil {
 		return followFailed(ctx, conn, now, err)
 	}
 	if head == "" {
-		return followFailed(ctx, conn, now, fmt.Errorf("the branch «%s» has no commit yet: there is nothing to follow", s.Branch))
+		return followFailed(ctx, conn, now, fmt.Errorf("the branch «%s» is not in the repository yet: there is nothing to follow", s.Branch))
 	}
-	if s.FollowCommit == nil || *s.FollowCommit != head {
+	if (s.FollowCommit == nil || *s.FollowCommit != head) && followRetryDue(s, head, dbNow) {
 		snap, err := flowgit.Files(cctx, rem, s.Folder, gitFileExt)
 		if errors.Is(err, flowgit.ErrNoFolder) {
 			err = fmt.Errorf("the folder «%s» is not on the branch «%s» at %s: nothing is applied, and no flow is sent to the trash",
 				s.Folder, s.Branch, head[:min(len(head), 10)])
 		}
-		if err != nil {
-			return followFailed(ctx, conn, now, err)
+		if err == nil {
+			err = followSync(ctx, d, s, snap, now)
 		}
-		if err := followSync(ctx, d, s, snap, now); err != nil {
+		followTriedHead(s, head, dbNow, err)
+		if err != nil {
 			return followFailed(ctx, conn, now, err)
 		}
 	}
@@ -129,6 +136,51 @@ func followRound(ctx context.Context, d *Deps, conn *pgxpool.Conn, s *gitSetting
 	}
 	_, err = conn.Exec(ctx, `UPDATE git_settings SET last_error = NULL, last_error_at = NULL WHERE id = 1`)
 	return err
+}
+
+// followTried is the branch's tip this process could not take in, and when: the same tip is not
+// cloned again every minute (a large repository, a folder missing), but after a wait that grows
+// to half an hour, or at once when someone asks (a wake: the webhook, «Sync now», the map).
+var followTried struct {
+	sync.Mutex
+	key string
+	at  time.Time
+	n   int
+}
+
+func followKey(s *gitSettings, head string) string {
+	return s.URL + "\x00" + s.Branch + "\x00" + s.Folder + "\x00" + head
+}
+
+func followRetryDue(s *gitSettings, head string, now time.Time) bool {
+	followTried.Lock()
+	defer followTried.Unlock()
+	if followTried.key != followKey(s, head) {
+		return true
+	}
+	if s.FollowWakeAt != nil && s.FollowWakeAt.After(followTried.at) {
+		return true
+	}
+	wait := gitFollowEvery << min(followTried.n, 5)
+	if wait > 30*time.Minute {
+		wait = 30 * time.Minute
+	}
+	return !now.Before(followTried.at.Add(wait))
+}
+
+func followTriedHead(s *gitSettings, head string, now time.Time, err error) {
+	followTried.Lock()
+	defer followTried.Unlock()
+	if err == nil {
+		followTried.key, followTried.n = "", 0
+		return
+	}
+	if k := followKey(s, head); followTried.key == k {
+		followTried.n++
+	} else {
+		followTried.key, followTried.n = k, 0
+	}
+	followTried.at = now
 }
 
 func followFailed(ctx context.Context, conn *pgxpool.Conn, now time.Time, cause error) error {
@@ -170,19 +222,28 @@ type followRow struct {
 	problem         *string // why the file cannot be read, kept as its error
 }
 
-// fileOrigin is the id the flow had where its file was written (exported_from.flow_id), "" when
-// the file does not say.
-func fileOrigin(content string) string {
+// origin is where a file was written: the installation (exported_from.installation, "" in a
+// file that does not say) and the flow's id there (exported_from.flow_id).
+type origin struct{ inst, id string }
+
+func (o origin) known() bool { return o.id != "" }
+
+// key is the origin as a map's key: an id is an installation's own (two installations' flow 5
+// are two flows).
+func (o origin) key() string { return o.inst + "\x00" + o.id }
+
+// fileOrigin is where a file was written; the zero origin when the file does not say.
+func fileOrigin(content string) origin {
 	var head struct {
 		ExportedFrom map[string]any `json:"exported_from"`
 	}
 	if json.Unmarshal([]byte(content), &head) != nil {
-		return ""
+		return origin{}
 	}
-	if v, ok := head.ExportedFrom["flow_id"].(string); ok {
-		return v
-	}
-	return ""
+	o := origin{}
+	o.id, _ = head.ExportedFrom["flow_id"].(string)
+	o.inst, _ = head.ExportedFrom["installation"].(string)
+	return o
 }
 
 // followSync takes in the tip's files: a new or changed file waits to be applied; a file gone
@@ -233,14 +294,19 @@ func followSync(ctx context.Context, d *Deps, s *gitSettings, snap *flowgit.Snap
 		var leaving []*followRow
 		replaced := map[string]bool{}
 		byOrigin := map[string]*followRow{}
+		// files written before files named their installation: known by the id alone
+		byOldID := map[string]*followRow{}
 		for p, r := range known {
 			f, still := snap.Files[p]
 			switch {
 			case !still:
 				leaving = append(leaving, r)
 			case r.blob != f.Blob && r.flowID != nil:
+				// another flow's file only when the same installation says so: written by
+				// another one (development rebuilt, its flows imported again), the path is the
+				// same flow, and its schedule and history stay
 				was, is := fileOrigin(r.content), fileOrigin(string(f.Content))
-				if was == "" || is == "" || was == is {
+				if !was.known() || !is.known() || was.inst != is.inst || was.id == is.id {
 					continue
 				}
 				replaced[p] = true
@@ -248,8 +314,11 @@ func followSync(ctx context.Context, d *Deps, s *gitSettings, snap *flowgit.Snap
 			default:
 				continue
 			}
-			if o := fileOrigin(r.content); o != "" && r.flowID != nil {
-				byOrigin[o] = r
+			if o := fileOrigin(r.content); o.known() && r.flowID != nil {
+				byOrigin[o.key()] = r
+				if o.inst == "" {
+					byOldID[o.id] = r
+				}
 			}
 		}
 		paths := make([]string, 0, len(snap.Files))
@@ -273,8 +342,14 @@ func followSync(ctx context.Context, d *Deps, s *gitSettings, snap *flowgit.Snap
 				continue
 			}
 			var flowID *int64
-			if v := byOrigin[fileOrigin(string(f.Content))]; v != nil && !taken[*v.flowID] {
-				flowID, taken[*v.flowID] = v.flowID, true
+			if o := fileOrigin(string(f.Content)); o.known() {
+				v := byOrigin[o.key()]
+				if v == nil {
+					v = byOldID[o.id]
+				}
+				if v != nil && !taken[*v.flowID] {
+					flowID, taken[*v.flowID] = v.flowID, true
+				}
 			}
 			if ok { // the path holds another flow's file now: it starts again, with that flow
 				if _, err := tx.Exec(ctx, `UPDATE git_follow_files SET blob = $2, content = $3, updated_at = $4, commit = $5,
@@ -362,17 +437,40 @@ func followApply(ctx context.Context, d *Deps, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	print, err := gitMapPrint(ctx, d.DB)
+	if err != nil {
+		return err
+	}
+	var failed error
 	for pass := 0; pass < gitFollowPasses && len(waiting) > 0; pass++ {
 		// read again at each pass: a flow the previous pass made is a candidate now
 		cat, err := q.gitCatalog()
 		if err != nil {
 			return err
 		}
+		// the flows the files waiting make: a reference to one is not matched by its name to
+		// another flow before it is made (a commit adding a flow and one that runs it)
+		pending := map[string]int64{}
+		for _, r := range waiting {
+			if k := followFlowKey(s, r); k != "" {
+				pending[k] = r.id
+			}
+		}
 		var next []*followRow
 		for _, r := range waiting {
-			applied, err := q.followApplyFile(s, r, now, cat, mapped)
+			applied, err := q.followApplyFile(s, r, now, cat, mapped, print, pending)
 			if err != nil {
-				return err
+				if ctx.Err() != nil {
+					return err
+				}
+				// kept on the file; the others go on
+				if _, serr := q.stopFile(r, "Not applied: "+err.Error(), nil); serr != nil {
+					return err
+				}
+				if failed == nil {
+					failed = fmt.Errorf("«%s»: %w", r.path, err)
+				}
+				continue
 			}
 			if !applied {
 				next = append(next, r)
@@ -383,7 +481,49 @@ func followApply(ctx context.Context, d *Deps, now time.Time) error {
 		}
 		waiting = next
 	}
-	return nil
+	return failed
+}
+
+// followFlowKey is the flow a waiting file makes, as a map's key; "" when it cannot be read.
+func followFlowKey(s *gitSettings, r *followRow) string {
+	var head struct {
+		Flow struct {
+			Name string `json:"name"`
+		} `json:"flow"`
+	}
+	if r.content == "" || json.Unmarshal([]byte(r.content), &head) != nil {
+		return ""
+	}
+	name := strings.TrimSpace(head.Flow.Name)
+	if name == "" {
+		name = strings.TrimSuffix(gopath.Base(r.path), gitFileExt)
+	}
+	folders := followFolders(s.Folder, r.path)
+	if len(folders) == 0 {
+		return ""
+	}
+	return gitMapKey("flow", name, folders)
+}
+
+// gitMapPrint is the map as it is now, to see it did not change while a file was applied.
+func gitMapPrint(ctx context.Context, db pgxQuerier) (string, error) {
+	var print string
+	err := db.QueryRow(ctx, `SELECT coalesce(md5(string_agg(kind || '|' || name || '|' || folder || '|' || target_id, ';'
+		ORDER BY kind, name, folder)), '') FROM git_reference_map`).Scan(&print)
+	return print, err
+}
+
+// stopFile keeps why a file is not applied (and what it names that is not here), written only
+// when it changed: the files waiting are tried every round.
+func (q *request) stopFile(r *followRow, why string, missing []FollowMissing) (bool, error) {
+	var m any
+	if len(missing) > 0 {
+		b, _ := json.Marshal(missing)
+		m = string(b)
+	}
+	_, err := q.d.DB.Exec(q.ctx, `UPDATE git_follow_files SET error = $2, missing = $3 WHERE id = $1 AND blob = $4
+		AND (error IS DISTINCT FROM $2 OR missing IS DISTINCT FROM $3)`, r.id, scClip(why, 1000), m, r.blob)
+	return false, err
 }
 
 // FollowMissing is a reference of a followed file not matched here.
@@ -431,18 +571,10 @@ var errFollowStale = errors.New("the followed file or the settings changed meanw
 // made the draft and the published version, in one transaction that checks the settings and the
 // file are still the ones read. false with the reason kept on the file when it cannot be applied;
 // an error only for what is not the file's (the database).
-func (q *request) followApplyFile(s *gitSettings, r *followRow, now time.Time, cat *flowCatalog, mapped map[string]int64) (bool, error) {
+func (q *request) followApplyFile(s *gitSettings, r *followRow, now time.Time, cat *flowCatalog, mapped map[string]int64,
+	mapPrint string, pending map[string]int64) (bool, error) {
 	ctx := q.ctx
-	stop := func(why string, missing []FollowMissing) (bool, error) {
-		var m any
-		if len(missing) > 0 {
-			b, _ := json.Marshal(missing)
-			m = string(b)
-		}
-		_, err := q.d.DB.Exec(ctx, `UPDATE git_follow_files SET error = $2, missing = $3 WHERE id = $1 AND blob = $4`,
-			r.id, scClip(why, 1000), m, r.blob)
-		return false, err
-	}
+	stop := func(why string, missing []FollowMissing) (bool, error) { return q.stopFile(r, why, missing) }
 	if r.content == "" {
 		if r.problem != nil && *r.problem != "" {
 			return stop(*r.problem, nil)
@@ -492,6 +624,10 @@ func (q *request) followApplyFile(s *gitSettings, r *followRow, now time.Time, c
 				return &cands[i], "path"
 			}
 			named = append(named, &cands[i])
+		}
+		// a flow another file waiting makes there: that one, once made, not another of its name
+		if id, ok := pending[gitMapKey(label.Kind, *label.Name, label.Folder)]; ok && id != r.id {
+			return &catObj{ID: -1}, "unmatched"
 		}
 		if len(named) == 1 {
 			return named[0], "name"
@@ -593,6 +729,7 @@ func (q *request) followApplyFile(s *gitSettings, r *followRow, now time.Time, c
 		prod = nil
 	}
 	description, _ := flow["description"].(string)
+	description = strings.ReplaceAll(strings.ToValidUTF8(description, "?"), "\x00", "") // a text column holds neither
 	if folderID == nil {
 		if folderID, err = q.makeFolders(folders); err != nil {
 			return false, err
@@ -648,13 +785,22 @@ func (q *request) followApplyFile(s *gitSettings, r *followRow, now time.Time, c
 			return errFollowStale
 		}
 		var current string
-		if err := tx.QueryRow(ctx, `SELECT blob FROM git_follow_files WHERE id = $1 FOR UPDATE`, r.id).Scan(&current); err != nil {
+		var applied *string
+		if err := tx.QueryRow(ctx, `SELECT blob, applied_blob FROM git_follow_files WHERE id = $1 FOR UPDATE`, r.id).Scan(&current,
+			&applied); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errFollowStale
 			}
 			return err
 		}
-		if current != r.blob {
+		// applied meanwhile (another replica, its lock lost), or the map changed (an object chosen
+		// for a reference): what was read is not what is there
+		if current != r.blob || applied != nil && *applied == r.blob {
+			return errFollowStale
+		}
+		if now, err := gitMapPrint(ctx, tx); err != nil {
+			return err
+		} else if now != mapPrint {
 			return errFollowStale
 		}
 		if f == nil {
@@ -993,7 +1139,7 @@ func putGitMap(d *Deps) adminHandler {
 		}
 		// the files that name it are applied again, those applied already too: an object chosen
 		// wrongly is corrected here, not only at the file's next commit
-		if _, err := d.DB.Exec(ctx, `UPDATE git_follow_files SET applied_blob = NULL WHERE strpos(content, $1) > 0`, in.Name); err != nil {
+		if err := followFilesNaming(ctx, d, gitMapKey(in.Kind, in.Name, in.Folder)); err != nil {
 			adminFail(d, w, "git: the map", err)
 			return
 		}
@@ -1004,6 +1150,40 @@ func putGitMap(d *Deps) adminHandler {
 		audit.Record(ctx, d.DB, d.Log, audit.Event{Actor: &p.User, Action: "git.map", TargetType: strp("git"), Detail: detail})
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+// followFilesNaming makes the files that name a reference (by its kind, name and folder, as
+// their references say) wait to be applied again.
+func followFilesNaming(ctx context.Context, d *Deps, key string) error {
+	rows, err := d.DB.Query(ctx, `SELECT id, content FROM git_follow_files`)
+	if err != nil {
+		return err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		var content string
+		if err := rows.Scan(&id, &content); err != nil {
+			rows.Close()
+			return err
+		}
+		var file map[string]any
+		if json.Unmarshal([]byte(content), &file) != nil {
+			continue
+		}
+		for _, l := range fileLabels(file) {
+			if gitMapKey(l.Kind, derefOr(l.Name, l.Ref), l.Folder) == key {
+				ids = append(ids, id)
+				break
+			}
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil || len(ids) == 0 {
+		return err
+	}
+	_, err = d.DB.Exec(ctx, `UPDATE git_follow_files SET applied_blob = NULL WHERE id = ANY($1)`, ids)
+	return err
 }
 
 // gitSync is POST /admin/git/sync: the branch is read at the loop's next round (within seconds).
@@ -1057,26 +1237,39 @@ func gitWebhookSecret(d *Deps) adminHandler {
 }
 
 // gitWebhook is POST /git/webhook: the Git server says the branch moved. Its body is not read for
-// anything but the signature: the round reads the branch itself.
+// anything but the signature (streamed: a push of many commits is large): the round reads the
+// branch itself. Whether this installation follows a branch is not said to an unsigned request.
 func gitWebhook(d *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, gitWebhookMax))
-		if err != nil {
-			adminDetail(w, http.StatusRequestEntityTooLarge, "The request is larger than 1 MB")
-			return
-		}
 		ctx := r.Context()
+		refused := func() {
+			adminDetail(w, http.StatusUnauthorized, "The request is not signed with this installation's secret")
+		}
 		s, err := readGit(ctx, d.DB)
 		if err != nil {
 			adminFail(d, w, "git: reading the settings", err)
 			return
 		}
 		if !s.follows() || s.WebhookSecretEncrypted == nil || *s.WebhookSecretEncrypted == "" {
-			adminDetail(w, http.StatusNotFound, "This installation follows no branch")
+			refused()
 			return
 		}
 		secret, err := d.Fernet.Decrypt(*s.WebhookSecretEncrypted)
-		if err != nil || !webhookSigned(r.Header, body, secret) {
+		if err != nil {
+			refused()
+			return
+		}
+		mac := hmac.New(sha256.New, []byte(secret))
+		if _, err := io.Copy(mac, http.MaxBytesReader(w, r.Body, gitWebhookMax)); err != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				adminDetail(w, http.StatusRequestEntityTooLarge, "The request is larger than 25 MB")
+				return
+			}
+			adminDetail(w, http.StatusBadRequest, "The request's body could not be read")
+			return
+		}
+		if !webhookSigned(r.Header, mac.Sum(nil), secret) {
 			adminDetail(w, http.StatusUnauthorized, "The request is not signed with this installation's secret")
 			return
 		}
@@ -1088,19 +1281,24 @@ func gitWebhook(d *Deps) http.HandlerFunc {
 	}
 }
 
-// webhookSigned checks the signature the Git servers send: an HMAC-SHA256 of the body
-// (X-Hub-Signature-256 «sha256=…», X-Gitea-Signature), or the secret itself (X-Gitlab-Token).
-func webhookSigned(h http.Header, body []byte, secret string) bool {
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write(body)
-	want := mac.Sum(nil)
+// webhookSigned checks the signature the Git servers send: an HMAC-SHA256 of the body, want
+// (X-Hub-Signature-256 «sha256=…»; X-Hub-Signature «sha256=…» of some servers; X-Gitea-Signature),
+// or the secret itself (X-Gitlab-Token).
+func webhookSigned(h http.Header, want []byte, secret string) bool {
 	sameHex := func(v string) bool {
 		got, err := hex.DecodeString(strings.TrimSpace(v))
 		return err == nil && hmac.Equal(got, want)
 	}
-	if v := h.Get("X-Hub-Signature-256"); v != "" {
-		hexsig, ok := strings.CutPrefix(strings.TrimSpace(v), "sha256=")
-		return ok && sameHex(hexsig)
+	for _, name := range []string{"X-Hub-Signature-256", "X-Hub-Signature"} {
+		if v := h.Get(name); v != "" {
+			hexsig, ok := strings.CutPrefix(strings.TrimSpace(v), "sha256=")
+			if ok {
+				return sameHex(hexsig)
+			}
+			if name == "X-Hub-Signature-256" {
+				return false
+			}
+		}
 	}
 	if v := h.Get("X-Gitea-Signature"); v != "" {
 		return sameHex(v)

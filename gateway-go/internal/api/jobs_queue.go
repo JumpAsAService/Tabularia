@@ -299,6 +299,14 @@ func (q *queue) claim(ctx context.Context, limit int64) ([]int64, []int64) {
 		var pe *pgconn.PgError
 		if errors.As(err, &pe) && strings.HasPrefix(pe.Code, "23") {
 			if c.trigger == "schedule" {
+				// the flow runs its draft in the editor (a trial): production's slot waits for it,
+				// never skipped for a person's try
+				var trial bool
+				if err := q.d.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM runs r JOIN runs s ON s.flow_id = r.flow_id
+					WHERE s.id = $1 AND r.kind = 'orchestration' AND r.status = 'STARTED' AND r.trigger_type = 'editor')`,
+					c.id).Scan(&trial); err == nil && trial {
+					continue
+				}
 				// a slot that fired while the previous round had not finished: skipped without a trace
 				if _, err := q.d.DB.Exec(ctx, `DELETE FROM runs WHERE id = $1 AND status = 'PENDING'`, c.id); err != nil {
 					q.d.Log.Error("orchestrate: the skipped slot not removed", "run", c.id, "err", err)

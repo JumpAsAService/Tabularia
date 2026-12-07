@@ -114,3 +114,43 @@ test('files and references: tone, folder label, map body and key', () => {
   assert.equal(m.adminGitMapBody(ref, null).target_id, null)
   assert.notEqual(m.adminGitRefKey(ref), m.adminGitRefKey({ ...ref, folder: [] }))
 })
+
+test('a save that makes the server write every flow is announced: startWrite and moveWrite', () => {
+  const d = (o = {}) => ({ mode: 'write', enabled: true, url: 'https://git.example.com/t/f.git', branch: 'main', username: 'git', token: '', folder: 'tabularia', ...o })
+  // from off, or from a state with no address: the folder is rewritten
+  assert.deepEqual(m.adminGitSaveEffects(d(), state({ enabled: false })), ['startWrite'])
+  assert.deepEqual(m.adminGitSaveEffects(d(), state({ enabled: false, url: '' })), ['startWrite'])
+  // nothing moved while writing: nothing to say
+  assert.deepEqual(m.adminGitSaveEffects(d(), state({ mode: 'write' })), [])
+  assert.deepEqual(m.adminGitSaveEffects(d({ username: 'other', token: 'x' }), state()), [])
+  // url, branch or folder changed while writing (spaces and empty fields as the body sends them)
+  assert.deepEqual(m.adminGitSaveEffects(d({ url: 'https://git.example.com/t/g.git' }), state()), ['moveWrite'])
+  assert.deepEqual(m.adminGitSaveEffects(d({ branch: 'dev' }), state()), ['moveWrite'])
+  assert.deepEqual(m.adminGitSaveEffects(d({ folder: 'other' }), state()), ['moveWrite'])
+  assert.deepEqual(m.adminGitSaveEffects(d({ branch: ' ', url: ' https://git.example.com/t/f.git ' }), state()), [])
+  // from follow the server does not write by itself: only the end of following is said
+  assert.deepEqual(m.adminGitSaveEffects(d(), state({ mode: 'follow' })), ['leaveFollow'])
+  // switching off or following: no write effect
+  assert.deepEqual(m.adminGitSaveEffects(d({ enabled: false, branch: 'dev' }), state()), ['stopWrite'])
+  assert.deepEqual(m.adminGitSaveEffects(d({ mode: 'follow', branch: 'dev' }), state()), ['enterFollow', 'stopWrite'])
+  assert.deepEqual(m.adminGitSaveEffects(d(), null), [])
+})
+
+test('Check works without a token when following; writing needs one saved or typed', () => {
+  const d = (o = {}) => ({ mode: 'write', enabled: true, url: 'https://x/y.git', branch: 'main', username: 'git', token: '', folder: 'f', ...o })
+  assert.equal(m.adminGitCanCheck(d(), state({ token_set: false })), false)
+  assert.equal(m.adminGitCanCheck(d(), state({ token_set: true })), true)
+  assert.equal(m.adminGitCanCheck(d({ token: 't' }), state({ token_set: false })), true)
+  assert.equal(m.adminGitCanCheck(d({ mode: 'follow' }), state({ token_set: false })), true)
+  assert.equal(m.adminGitCanCheck(d({ mode: 'follow', url: ' ' }), state()), false)
+})
+
+test('a stuck entry is worded by its kind, and each kind has its own question', () => {
+  assert.equal(m.adminGitStuckKindKey('write'), 'adminGit.stuckKind.write')
+  assert.equal(m.adminGitStuckKindKey('remove'), 'adminGit.stuckKind.remove')
+  assert.equal(m.adminGitStuckKindKey('all'), 'adminGit.stuckKind.all')
+  assert.equal(m.adminGitStuckKindKey('weird'), null)
+  assert.equal(m.adminGitSkipKey('write'), 'adminGit.confirmSkip')
+  assert.equal(m.adminGitSkipKey('remove'), 'adminGit.confirmSkipRemove')
+  assert.equal(m.adminGitSkipKey('all'), 'adminGit.confirmSkipAll')
+})

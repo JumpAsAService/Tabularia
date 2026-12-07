@@ -26,7 +26,12 @@ func TestMain(m *testing.M) {
 func bare(t *testing.T) Remote {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "flows.git")
-	if _, err := git.PlainInit(dir, true); err != nil {
+	repo, err := git.PlainInit(dir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// as a server's: its default branch is main
+	if err := repo.Storer.SetReference(plumbing.NewSymbolicReference(plumbing.HEAD, plumbing.NewBranchReferenceName("main"))); err != nil {
 		t.Fatal(err)
 	}
 	return Remote{URL: "file://" + dir, Branch: "main"}
@@ -60,8 +65,8 @@ func ada() object.Signature { return object.Signature{Name: "Ada", Email: "ada@e
 func TestCommitsAreMadeInOrderOnANewBranch(t *testing.T) {
 	ctx := context.Background()
 	r := bare(t)
-	if head, err := Check(ctx, r); err != nil || head != "" {
-		t.Fatalf("an empty repository: %q %v", head, err)
+	if head, from, err := Check(ctx, r); err != nil || head != "" || from != "" {
+		t.Fatalf("an empty repository: %q %q %v", head, from, err)
 	}
 	shas, err := Apply(ctx, r, []Change{
 		{Kind: "write", Path: "tabularia/Sales/orders.tabularia-flow.json", Content: []byte("{\"v\": 1}\n"), Message: "first", Author: ada()},
@@ -79,7 +84,7 @@ func TestCommitsAreMadeInOrderOnANewBranch(t *testing.T) {
 	if shas[0] != commits[1].Hash.String() || shas[1] != commits[0].Hash.String() || shas[2] != shas[1] {
 		t.Fatalf("the commits answered: %v", shas)
 	}
-	if head, err := Check(ctx, r); err != nil || head != shas[1] {
+	if head, _, err := Check(ctx, r); err != nil || head != shas[1] {
 		t.Fatalf("the branch: %q %v", head, err)
 	}
 	got, err := Read(ctx, r, "tabularia/Sales/orders.tabularia-flow.json")
@@ -170,7 +175,7 @@ func isMoved(err error) bool {
 // A repository that is not there is said, and nothing is made.
 func TestAnUnreachableRepositoryIsSaid(t *testing.T) {
 	r := Remote{URL: "file://" + filepath.Join(t.TempDir(), "nothing.git"), Branch: "main"}
-	if _, err := Check(context.Background(), r); err == nil {
+	if _, _, err := Check(context.Background(), r); err == nil {
 		t.Fatal("a repository that is not there answers")
 	}
 }
@@ -197,5 +202,81 @@ func TestTwoInstallationsDoNotWriteOneFolder(t *testing.T) {
 	other.Writer = "staging"
 	if _, err := Apply(ctx, other, []Change{{Kind: "write", Path: "tabularia/F/a.json", Content: []byte("x"), Message: "theirs"}}, at); !errors.Is(err, ErrNotOurs) {
 		t.Fatalf("another installation wrote the folder: %v", err)
+	}
+}
+
+// A branch that is not in a repository with commits starts from its default branch: the two
+// share their history, and a merge request between them can be made.
+func TestANewBranchStartsFromTheDefaultOne(t *testing.T) {
+	ctx := context.Background()
+	r := bare(t)
+	if _, err := Apply(ctx, r, []Change{{Kind: "write", Path: "README.md", Content: []byte("hello\n"), Message: "readme"}}, at); err != nil {
+		t.Fatal(err)
+	}
+	main := log(t, r)
+	dev := r
+	dev.Branch = "dev"
+	if head, from, err := Check(ctx, dev); err != nil || head != "" || from != "main" {
+		t.Fatalf("a branch not there yet: %q %q %v", head, from, err)
+	}
+	if _, err := Apply(ctx, dev, []Change{{Kind: "write", Path: "tabularia/F/a.json", Content: []byte("1"), Message: "a"}}, at); err != nil {
+		t.Fatal(err)
+	}
+	commits := log(t, dev)
+	if len(commits) != 2 || commits[1].Hash != main[0].Hash {
+		t.Fatalf("the new branch does not start from main: %v", commits)
+	}
+	if got, err := Read(ctx, dev, "README.md"); err != nil || string(got) != "hello\n" {
+		t.Fatalf("the new branch does not hold main's files: %q %v", got, err)
+	}
+}
+
+// The branch moved between the clone and the push, with a history longer than the clone holds
+// (it is shallow): ErrMoved, not «object not found».
+func TestABranchThatMovedUnderAShallowCloneIsSaid(t *testing.T) {
+	ctx := context.Background()
+	r := bare(t)
+	for _, m := range []string{"one", "two", "three"} {
+		if _, err := Apply(ctx, r, []Change{{Kind: "write", Path: m, Content: []byte(m), Message: m}}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stale, _, done, err := open(ctx, r, true)
+	defer done()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Apply(ctx, r, []Change{{Kind: "write", Path: "y", Content: []byte("theirs"), Message: "theirs"}}, at); err != nil {
+		t.Fatal(err)
+	}
+	wt, _ := stale.Worktree()
+	if err := apply(wt, Change{Kind: "write", Path: "z", Content: []byte("ours")}); err != nil {
+		t.Fatal(err)
+	}
+	c := Committer(at)
+	if _, err := wt.Commit("ours", &git.CommitOptions{Author: &c, Committer: &c}); err != nil {
+		t.Fatal(err)
+	}
+	if err := push(ctx, stale, r); !errors.Is(err, ErrMoved) {
+		t.Fatalf("a stale push from a shallow clone: %v", err)
+	}
+}
+
+// A key rotated: the folder written under the old key's name is still this installation's; the
+// committer is the one configured.
+func TestAKeyRotatedKeepsItsFolder(t *testing.T) {
+	ctx := context.Background()
+	r := bare(t)
+	r.Folder, r.Writer = "tabularia", "old-key"
+	if _, err := Apply(ctx, r, []Change{{Kind: "write", Path: "tabularia/F/a.json", Content: []byte("1"), Message: "one"}}, at); err != nil {
+		t.Fatal(err)
+	}
+	r.Writer, r.Also = "new-key", []string{"old-key"}
+	r.CommitterName, r.CommitterEmail = "Flows bot", "flows-bot@example.com"
+	if _, err := Apply(ctx, r, []Change{{Kind: "write", Path: "tabularia/F/a.json", Content: []byte("2"), Message: "two"}}, at); err != nil {
+		t.Fatalf("the folder of the old key: %v", err)
+	}
+	if c := log(t, r)[0]; c.Committer.Name != "Flows bot" || c.Committer.Email != "flows-bot@example.com" {
+		t.Fatalf("the committer: %v", c.Committer)
 	}
 }

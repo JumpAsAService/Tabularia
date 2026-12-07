@@ -315,6 +315,7 @@ func (d *Deps) updateFlow(w http.ResponseWriter, r *http.Request, p *auth.Princi
 		}
 	}
 	before := f.Definition
+	oldName, oldProject := f.Name, f.ProjectID
 	// a draft runs nothing: only a move (another folder's rights) can turn someone else's schedule
 	// off here; the definition is judged when it is published (flows_publish.go)
 	off := q.guardSomeoneElsesSchedule(f, nil, moved)
@@ -344,8 +345,34 @@ func (d *Deps) updateFlow(w http.ResponseWriter, r *http.Request, p *auth.Princi
 		}
 		f.ProductionEngine = e
 	}
-	if q.refused(q.saveFlow(f, before)) {
+	columns := []string{}
+	for _, k := range changed {
+		columns = append(columns, k.(string))
+	}
+	if off != nil {
+		columns = append(columns, "schedule")
+	}
+	ref, err := q.saveFlow(f, before, columns...)
+	if errors.Is(err, errSavedFromGit) {
+		q.refuse(http.StatusConflict, "This flow now comes from Git: it is changed in the repository, not here")
 		return
+	}
+	if q.refused(ref, err) {
+		return
+	}
+	// published, renamed or moved: with Git on, its file moves now (a publication with no
+	// change to the definition would never come)
+	if f.PublishedDefinition != nil && (f.Name != oldName || f.ProjectID != oldProject) {
+		if err := pgx.BeginFunc(q.ctx, d.DB, func(tx pgx.Tx) error {
+			if err := gitQueueLocked(q.ctx, tx); err != nil {
+				return err
+			}
+			_, err := q.gitQueueWrite(tx, f, *f.PublishedDefinition, fmt.Sprintf("Move «%s»\n\nFlow: %s", f.Name, f.Name), true)
+			return err
+		}); err != nil {
+			q.fail(err)
+			return
+		}
 	}
 	if definition != nil { // only DAG changes make a version
 		if _, err := q.snapshotVersion(f.ID, "edited"); err != nil {
@@ -365,15 +392,61 @@ func (d *Deps) updateFlow(w http.ResponseWriter, r *http.Request, p *auth.Princi
 	server.JSON(w, http.StatusOK, g.detail())
 }
 
+// errSavedFromGit: the flow was adopted by the followed Git branch between its read and its save.
+var errSavedFromGit = errors.New("the flow comes from Git")
+
 // saveFlow writes the flow's editable columns, with a new updated_at, under the locks of the Bayesian
-// models its definition pins (writePinned; `before` is the definition the flow had).
-func (q *request) saveFlow(f *flowRow, before string) (*auth.Refusal, error) {
+// models its definition pins (writePinned; `before` is the definition the flow had). A flow that
+// came from Git meanwhile is not written (errSavedFromGit): the save would undo what was applied.
+//
+// Only the columns named are written (name, description, definition, project_id, engine,
+// production_engine, schedule): the others keep what they are, changed meanwhile or not (a
+// rename does not write back the draft read before someone else saved it).
+func (q *request) saveFlow(f *flowRow, before string, columns ...string) (*auth.Refusal, error) {
+	set := []string{"updated_at = $2"}
+	args := []any{f.ID, time.Now().UTC()}
+	add := func(col string, v any) {
+		args = append(args, v)
+		set = append(set, fmt.Sprintf("%s = $%d", col, len(args)))
+	}
+	for _, c := range columns {
+		switch c {
+		case "name":
+			add("name", f.Name)
+		case "description":
+			add("description", f.Description)
+		case "definition":
+			add("definition", f.Definition)
+		case "project_id":
+			add("project_id", f.ProjectID)
+		case "engine":
+			add("engine", f.Engine)
+		case "production_engine":
+			add("production_engine", f.ProductionEngine)
+		case "schedule":
+			add("run_schedule", f.RunSchedule)
+			add("run_scheduled_by", f.RunScheduledBy)
+			add("next_run_at", f.NextRunAt)
+		default:
+			return nil, fmt.Errorf("saveFlow: no column %q", c)
+		}
+	}
 	return q.writePinned(before, f.Definition, func(tx pgx.Tx) error {
-		_, err := tx.Exec(q.ctx, `UPDATE flows SET name = $2, description = $3, definition = $4, project_id = $5, engine = $6,
-		production_engine = $7, run_schedule = $8, run_scheduled_by = $9, next_run_at = $10, notify_emails = $11,
-		notify_connection_id = $12, updated_at = $13 WHERE id = $1`, f.ID, f.Name, f.Description, f.Definition, f.ProjectID,
-			f.Engine, f.ProductionEngine, f.RunSchedule, f.RunScheduledBy, f.NextRunAt, f.NotifyEmails, f.NotifyConnectionID,
-			time.Now().UTC())
+		tag, err := tx.Exec(q.ctx, `UPDATE flows SET `+strings.Join(set, ", ")+` WHERE id = $1 AND NOT git_managed`, args...)
+		if err == nil && tag.RowsAffected() == 0 {
+			return errSavedFromGit
+		}
+		return err
+	})
+}
+
+// saveSchedule writes only the flow's schedule, its production engine and whom a failure
+// notifies: the rest may have changed meanwhile (a flow from Git applied by the loop).
+func (q *request) saveSchedule(f *flowRow) (*auth.Refusal, error) {
+	return q.writePinned(f.Definition, f.Definition, func(tx pgx.Tx) error {
+		_, err := tx.Exec(q.ctx, `UPDATE flows SET production_engine = $2, run_schedule = $3, run_scheduled_by = $4,
+		next_run_at = $5, notify_emails = $6, notify_connection_id = $7, updated_at = $8 WHERE id = $1`, f.ID,
+			f.ProductionEngine, f.RunSchedule, f.RunScheduledBy, f.NextRunAt, f.NotifyEmails, f.NotifyConnectionID, time.Now().UTC())
 		return err
 	})
 }
@@ -701,8 +774,8 @@ func (d *Deps) setFlowSchedule(w http.ResponseWriter, r *http.Request, p *auth.P
 			return
 		}
 	}
-	// the definition written back as read: its pins are unchanged, only their existence is checked
-	if q.refused(q.saveFlow(f, f.Definition)) {
+	// its pins are unchanged, only their existence is checked
+	if q.refused(q.saveSchedule(f)) {
 		return
 	}
 	g, err := q.reread(f.ID)
@@ -797,11 +870,23 @@ func (d *Deps) runFlowNow(w http.ResponseWriter, r *http.Request, p *auth.Princi
 	}
 	trigger := "manual"
 	if draft {
-		if !q.ensure(f.ProjectID, perm.Edit) {
+		canEdit, err := q.c.Has(q.ctx, f.ProjectID, perm.Edit)
+		if err != nil {
+			q.fail(err)
 			return
 		}
-		trigger = "editor"
-	} else {
+		switch {
+		case canEdit:
+			trigger = "editor"
+		case f.PublishedDefinition != nil && *f.PublishedDefinition == f.Definition:
+			draft = false // the draft is what is published: run it as Run now does
+		default:
+			q.refuse(http.StatusForbidden, "The draft has changes not published: running them needs the right to edit the flow; "+
+				"Run now runs the published version")
+			return
+		}
+	}
+	if !draft {
 		if f.PublishedDefinition == nil {
 			q.refuse(http.StatusConflict, neverPublished)
 			return
@@ -840,6 +925,6 @@ func (d *Deps) runFlowNow(w http.ResponseWriter, r *http.Request, p *auth.Princi
 		return
 	}
 	q.audit(audit.Event{Action: "flow.run", TargetType: strp("flow"), TargetID: &f.ID, TargetLabel: &f.Name,
-		Detail: pyjson.Object{{Key: "run_id", Value: runID}, {Key: "trigger", Value: "manual"}, {Key: "engine_mode", Value: mode}}})
+		Detail: pyjson.Object{{Key: "run_id", Value: runID}, {Key: "trigger", Value: trigger}, {Key: "engine_mode", Value: mode}}})
 	server.JSON(w, http.StatusAccepted, pyjson.Object{{Key: "status", Value: "started"}, {Key: "flow_id", Value: f.ID}, {Key: "run_id", Value: runID}})
 }

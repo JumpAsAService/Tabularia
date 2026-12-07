@@ -1127,9 +1127,15 @@ git:
   # reached over a network you do not trust (GIT__ALLOW_HTTP)
   allowHttp: false
   # how this installation names itself in the folder it writes (<folder>/.tabularia-writer):
-  # empty = a print of its encryption key. Set it to keep the same name after the key changes
-  # (GIT__WRITER_ID)
+  # empty = a print of its encryption key (a key rotated, "new,old", keeps its folder). Set it on
+  # a copy of the database run with the same key (any other value), or to the exact content of
+  # that file when a folder is taken over (GIT__WRITER_ID)
   writerId: ""
+  # who commits (the author is the person who published): for a server whose push rules accept
+  # only known committers. Empty = "Tabularia <tabularia@localhost>"
+  # (GIT__COMMITTER_NAME, GIT__COMMITTER_EMAIL)
+  committerName: ""
+  committerEmail: ""
 
 # Administration → Container registries: the registries the images of the Container
 # node come from, with their credentials, how to trust their certificate (a company

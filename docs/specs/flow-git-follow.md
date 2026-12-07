@@ -27,18 +27,24 @@ applied (it names a connection production does not have) changes nothing there a
 |---|---|
 | Write or follow | An installation **writes** (the third step) **or follows**, never both: **Administration → Git** has a mode, «Write my published flows» or «Follow a branch». The repository's URL, branch, user name, token and folder are the same fields |
 | What is read | The files `*.tabularia-flow.json` under the folder, at the branch's tip. Nothing else of the repository |
-| How production learns | **Every minute** the orchestrator asks the server for the branch's tip (one light request); **and a webhook** (the owner): the Git server calls `POST /api/git/webhook` at every push, signed with a secret Tabularia generates, and the next round starts within seconds. «Check now» in the panel does the same |
-| Which flow a file is | In order: the flow that file **already** made or updated (by its path); the flow of the **same id in the writing installation** (`exported_from.flow_id`, written in every file from now on: a flow renamed or moved in development keeps its schedules and history in production); a flow **not from Git of the same name in the same folder** (it is adopted: this is how the flows already in production are attached the first time); otherwise **a new flow** |
+| How production learns | **Every minute** (by the database's clock) the orchestrator asks the server for the branch's tip (one light request); **and a webhook** (the owner): the Git server calls `POST /api/git/webhook` at every push, signed with a secret Tabularia generates, and the next round starts within seconds. «Check now» in the panel does the same |
+| Which flow a file is | In order: the flow that file **already** made or updated (by its path); the flow of the **same id in the writing installation** (the pair `exported_from.installation` + `exported_from.flow_id`, written in every file: a flow renamed or moved in development keeps its schedules and history in production; if the writing installation changes (development rebuilt, flows imported again), the same path stays the same flow, with its schedule and history, instead of being taken for another); a flow **not from Git of the same name in the same folder** (it is adopted: this is how the flows already in production are attached the first time); otherwise **a new flow** |
 | Where | The file's path under the folder is the flow's folder path; missing folders are made (owned by the administrator who last saved the Git settings). The flow's name is the file's (`flow.name`) |
-| References | Matched by their name in a folder of the same path, or as the only object of that name (never by their id: ids of two installations say nothing of each other), after **the map**: a table the administrator fills in **Administration → Git** saying which object stands for one the files name («connection «Warehouse (test)»» → «Warehouse»). A reference the file names without a name (an object gone where it was written) is never matched by its number: ids of two installations say nothing of each other. A reference not matched **stops that file**: the flow stays as it was, the panel names what is missing, with a picker that writes the map. Every round tries again |
+| References | Matched by their name in a folder of the same path, or as the only object of that name (never by their id: ids of two installations say nothing of each other), after **the map**: a table the administrator fills in **Administration → Git** saying which object stands for one the files name («connection «Warehouse (test)»» → «Warehouse»). A reference the file names without a name (an object gone where it was written) is never matched by its number: ids of two installations say nothing of each other. A reference to a flow that another file of the same commit is about to create is not matched by name to a namesake elsewhere: it waits until that flow exists. A reference not matched **stops that file**: the flow stays as it was, the panel names what is missing, with a picker that writes the map. Every round tries again |
 | Uploaded files | A flow whose source is an uploaded file is not applied (the file does not travel): the panel says to make it a datasource |
 | Tests | **Not run in production** (the owner): the merge request's review is the check; the tests ran in development before the publication |
 | What is written | The file's definition becomes the flow's draft **and** its published version, in one transaction: a version noted «from Git <commit>», published by no one (shown «from Git»), its message the tip commit's subject. Name, description and engines too (an engine production does not offer falls back to its default, as the import does) |
 | Read-only | A flow from Git refuses, with a sentence naming the branch: saving, renaming, moving, publishing, promoting an old version, importing a version onto it, moving it to the trash. Its **schedule**, its runs, «Run now», its tests panel, Duplicate (the copy is an ordinary flow) and Export stay. **No detaching** (the owner): an emergency is a commit on the branch |
 | Schedules | They stay as production set them, whoever wrote the new version: the review is the check, and each run is still checked with its scheduler's rights. The audit records each application |
 | A file that leaves the branch | Its flow goes **to the trash** (the owner), as a deletion does: restorable by an administrator, restored as an ordinary flow (no longer from Git). The **folder** gone from the branch is an error, not «no file»: nothing is applied and nothing sent to the trash until it is back |
-| The map changed | The files that name that object are applied again at once: an object chosen wrongly is corrected without waiting for a commit |
-| Files that cannot be read | A file larger than 5 MB, not UTF-8, or not a flow's file waits with its error; the others are applied |
+| The map changed | The files that name that reference (recognised by their references, not by their text) are applied again at once: an object chosen wrongly is corrected without waiting for a commit |
+| Files that cannot be read | A file larger than 5 MB, not UTF-8, or not a flow's file waits with its error; the others are applied. Any error on a file, even an unexpected one, stays on that file and the others go on |
+| A tip that cannot be applied | A tip that cannot be read or applied (a missing folder, a huge repository) is not cloned again every minute: the wait grows up to 30 minutes, or ends at once on a webhook, «Check now» or a change of the map |
+| Concurrency | A file applied at the same moment by another replica, or while the map changed, is applied again at the next round |
+| A missing branch | An error («nothing to follow»); the branch is never made by a following installation |
+| A file removed by mistake | The flow goes to the trash. To get it back with schedule and history: restore it from the trash first (an ordinary flow again), then revert the commit: the file returns and adopts the flow of the same name in the same folder. In the other order a new flow is made, and the restore would leave two flows of one name |
+| An emergency fix on `main` | It must also be made in development (the same change in the editor and published, or the file imported as a new version); otherwise development's next publication of that flow undoes it or conflicts in the merge request |
+| The assistant | It does not open a flow from Git to change it, nor save it |
 | Mode changed | Leaving «Follow» (Git off, or «Write») makes every flow from Git an ordinary flow again; nothing is deleted |
 | Who | Administrators configure it, fill the map and generate the webhook's secret; observers see the state |
 | Secrets | The webhook's secret is generated by Tabularia, shown **once**, kept encrypted (Fernet), never answered again (only whether one is set). The webhook's body is never trusted: it only wakes the round, which reads the branch itself |
@@ -46,7 +52,8 @@ applied (it names a connection production does not have) changes nothing there a
 ## The file
 
 The file the third step writes gains `exported_from.flow_id` (the flow's id where it was
-written, as a string like `app_version`). Exports downloaded by hand carry it too: it names
+written, as a string like `app_version`) and `exported_from.installation` (the writing
+installation's id, the one of the `.tabularia-writer` marker). Exports downloaded by hand carry it too: it names
 nothing secret, and an import ignores it. Files written by hand without it are matched by path
 and name.
 
@@ -80,16 +87,17 @@ Additive only; server defaults; nothing removed.
 - `PUT /admin/git/map` `{kind, name, folder, target_id}` (admin): writes an entry of the map
   (`target_id` null removes it) and starts a round. Audit `git.map`.
 - `POST /git/webhook` (no session): accepted when signed with the secret, by
-  `X-Hub-Signature-256: sha256=<hmac>` (GitHub, Gitea, Forgejo and others), `X-Gitea-Signature`
-  or `X-Gitlab-Token`; 204 and the round wakes; 401 otherwise, 404 when the installation does
-  not follow a branch. The body (1 MB at most) is not read for anything else.
+  `X-Hub-Signature-256: sha256=<hmac>` (GitHub, Gitea, Forgejo and others), `X-Hub-Signature:
+  sha256=<hmac>` (some servers), `X-Gitea-Signature`, or `X-Gitlab-Token`; 204 and the round
+  wakes; 401 otherwise, **also** when the installation follows no branch (it does not reveal
+  that). The body (25 MB at most) is not read for anything else.
 - The routes that change a flow refuse a flow from Git with 409.
 
 ## The orchestrator
 
 The `flow_git_loop` of the third step, in «follow» mode, under the same advisory lock: every
 minute, or within 5 seconds of a wake, it reads the branch's tip (`ls-remote`). When the tip
-moved, it clones the branch (shallow, in memory), reads the folder's files, and updates
+moved, it clones the branch (shallow, into a temporary folder on disk), reads the folder's files, and updates
 `git_follow_files`: a new or changed blob waits to be applied; a path gone sends its flow to the
 trash. Then every file whose blob is not applied yet is applied, each in its own transaction (which
 checks again that the settings and the file are the ones read, and writes the draft, the version

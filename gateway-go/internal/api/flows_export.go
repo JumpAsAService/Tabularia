@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -337,12 +338,12 @@ func sameFolder(a, b []string) bool {
 	return true
 }
 
-// match finds the object a reference names here: the same id with the same name (the same
-// installation), else the same name in a folder of the same path, else the only one of that
-// name. "" when none.
-func match(ref FlowFileRef, cands []catObj) (*catObj, string) {
+// match finds the object a reference names here: the same id with the same name (a file this
+// installation exported: here only), else the same name in a folder of the same path, else the
+// only one of that name. "" when none. The ids of two installations say nothing of each other.
+func match(ref FlowFileRef, cands []catObj, here bool) (*catObj, string) {
 	if ref.Name == nil {
-		if ref.ID != nil {
+		if ref.ID != nil && here {
 			for i := range cands {
 				if cands[i].ID == *ref.ID {
 					return &cands[i], "id" // no name given: the exporter could not see it
@@ -351,7 +352,7 @@ func match(ref FlowFileRef, cands []catObj) (*catObj, string) {
 		}
 		return nil, ""
 	}
-	if ref.ID != nil {
+	if ref.ID != nil && here {
 		for i := range cands {
 			if cands[i].ID == *ref.ID && cands[i].Name == *ref.Name {
 				return &cands[i], "same"
@@ -451,12 +452,30 @@ func (q *request) flowFileWith(f *flowRow, cat *flowCatalog) (*flowFile, error) 
 		out = append(out, FlowFileRef{Ref: fmt.Sprintf("upload:%d", i+1), Kind: "upload", Filename: u.filename})
 	}
 	return &flowFile{Format: flowFileFormat, FormatVersion: flowFileVersion,
-		// the flow's id here: an installation following the branch knows it renamed or moved
-		// (docs/specs/flow-git-follow.md)
-		ExportedFrom: map[string]string{"app_version": q.d.Config.AppVersion, "flow_id": strconv.FormatInt(f.ID, 10)},
+		// the flow's id here, and this installation: an installation following the branch knows it
+		// renamed or moved (docs/specs/flow-git-follow.md); an import here may trust its ids
+		ExportedFrom: exportedFrom(q.d, f.ID),
 		Flow: flowFileFlow{Name: f.Name, Description: f.Description, Engine: f.Engine, ProductionEngine: f.ProductionEngine,
 			Definition: def},
 		References: out}, nil
+}
+
+func exportedFrom(d *Deps, flowID int64) map[string]string {
+	out := map[string]string{"app_version": d.Config.AppVersion, "flow_id": strconv.FormatInt(flowID, 10)}
+	if id := gitWriter(d); id != "" {
+		out["installation"] = id
+	}
+	return out
+}
+
+// fromHere says the file was exported by this installation: its ids are this installation's.
+func (q *request) fromHere(file map[string]any) bool {
+	from, _ := file["exported_from"].(map[string]any)
+	inst, _ := from["installation"].(string)
+	if inst == "" {
+		return false
+	}
+	return inst == gitWriter(q.d) || slices.Contains(gitWriterAlso(q.d), inst)
 }
 
 func orEmptyObject(s string) string {
@@ -567,6 +586,7 @@ func (q *request) planWith(cat *flowCatalog, file map[string]any, def any,
 	first func(label FlowFileRef, cands []catObj) (*catObj, string)) (*importPlan, map[string]planRef, error) {
 	var err error
 	labels := fileLabels(file)
+	here := first == nil && q.fromHere(file) // a followed branch's files are never this installation's
 	refs, uploads := sitesOf(def)
 	byRef := map[string]planRef{}
 	order := []string{}
@@ -594,7 +614,7 @@ func (q *request) planWith(cat *flowCatalog, file map[string]any, def any,
 			m, how = first(label, cands[ck])
 		}
 		if m == nil {
-			m, how = match(label, cands[ck])
+			m, how = match(label, cands[ck], here)
 		}
 		if m != nil {
 			pr.Match, pr.How = m, how
@@ -608,15 +628,16 @@ func (q *request) planWith(cat *flowCatalog, file map[string]any, def any,
 				}
 			}
 		}
-		if len(pr.Candidates) > flowCandidates {
-			pr.Candidates = pr.Candidates[:flowCandidates]
-		}
-		byRef[key] = pr
+		byRef[key] = pr // every candidate: a choice is checked against them all
 		order = append(order, key)
 	}
 	plan := &importPlan{References: []planRef{}, Uploads: []string{}}
 	for _, k := range order {
-		plan.References = append(plan.References, byRef[k])
+		pr := byRef[k]
+		if len(pr.Candidates) > flowCandidates { // the list offered is cut, not what may be chosen
+			pr.Candidates = pr.Candidates[:flowCandidates]
+		}
+		plan.References = append(plan.References, pr)
 	}
 	for _, u := range uploads {
 		plan.Uploads = append(plan.Uploads, u.filename)
@@ -863,12 +884,21 @@ func (d *Deps) importFlow(w http.ResponseWriter, r *http.Request, p *auth.Princi
 			return
 		}
 		before := f.Definition
-		off := q.guardSomeoneElsesSchedule(f, nil, false) // the draft only: judged when published
-		if q.refused(q.writePinned(before, definition, func(tx pgx.Tx) error {
-			_, err := tx.Exec(q.ctx, `UPDATE flows SET definition = $2, updated_at = $3, run_schedule = $4, run_scheduled_by = $5,
-				next_run_at = $6 WHERE id = $1`, f.ID, definition, time.Now().UTC(), f.RunSchedule, f.RunScheduledBy, f.NextRunAt)
+		// the draft only: a schedule is judged when the flow is published; its columns are not
+		// written back (changed meanwhile, they keep what they are)
+		ref, err := q.writePinned(before, definition, func(tx pgx.Tx) error {
+			tag, err := tx.Exec(q.ctx, `UPDATE flows SET definition = $2, updated_at = $3 WHERE id = $1 AND NOT git_managed`,
+				f.ID, definition, time.Now().UTC())
+			if err == nil && tag.RowsAffected() == 0 {
+				return errSavedFromGit
+			}
 			return err
-		})) {
+		})
+		if errors.Is(err, errSavedFromGit) {
+			q.refuse(http.StatusConflict, "This flow now comes from Git: it is changed in the repository, not here")
+			return
+		}
+		if q.refused(ref, err) {
 			return
 		}
 		if f, err = q.snapshotVersion(f.ID, note); err != nil {
@@ -876,7 +906,6 @@ func (d *Deps) importFlow(w http.ResponseWriter, r *http.Request, p *auth.Princi
 			return
 		}
 		q.audit(audit.Event{Action: "flow.import", TargetType: strp("flow"), TargetID: &f.ID, TargetLabel: &f.Name, Detail: detail})
-		q.recordScheduleOff(f, off)
 		if f, err = q.reread(f.ID); err != nil {
 			q.fail(err)
 			return

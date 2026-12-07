@@ -2229,6 +2229,7 @@ export default {
     "versionImported": "importada de {file}",
     "versionImportedNoName": "importada de un archivo",
     "versionPublishedAtUpgrade": "publicada en la actualización",
+    "versionCreatedByAssistant": "creado por el asistente",
     "devEngineLabel": "Motor (desarrollo)",
     "prodEngineLabel": "Motor (producción)",
     "sameAsDevEngine": "igual que desarrollo",
@@ -5187,7 +5188,14 @@ export default {
     "download": "Descargar"
   },
   "adminGit": {
-    "confirmSkip": "El archivo de esta publicación no se escribe; las publicaciones siguientes continúan. ¿Continuar?",
+    "confirmSkip": "El archivo de esta publicación no se escribe; las publicaciones siguientes continúan. El archivo no llega hasta que el flujo se vuelva a publicar con un cambio: después usa «Escribir ahora todos los flujos publicados» para realinear la carpeta. ¿Continuar?",
+    "confirmSkipRemove": "La eliminación de este archivo no se realiza; las publicaciones siguientes continúan. El archivo sigue en el repositorio hasta que uses «Escribir ahora todos los flujos publicados» para realinear la carpeta. ¿Continuar?",
+    "confirmSkipAll": "La escritura de todos los flujos no se realiza; las publicaciones siguientes continúan. Después usa «Escribir ahora todos los flujos publicados» para realinear la carpeta. ¿Continuar?",
+    "stuckKind": {
+      "write": "escritura del archivo",
+      "remove": "eliminación del archivo",
+      "all": "escritura de todos los flujos"
+    },
     "skipped": "Commit omitido",
     "skip": "Omitir este commit",
     "stuckTitle": "Un commit sigue fallando y retiene los siguientes",
@@ -5196,7 +5204,10 @@ export default {
     "confirm": {
       "enterFollow": "Los flujos que ya están aquí con el nombre y la carpeta de un archivo de la rama se adoptan: su borrador y su versión publicada se sustituyen por los de la rama y pasan a ser de solo lectura.",
       "leaveFollow": "Cada flujo que viene de la rama pasa a ser un flujo normal, editable.",
-      "stopWrite": "Las publicaciones dejan de escribirse en el repositorio."
+      "stopWrite": "Las publicaciones dejan de escribirse en el repositorio.",
+      "startWrite": "La carpeta de la rama se igualará a los flujos publicados: se eliminará cualquier archivo que contenga y que no venga de Tabularia.",
+      "moveWrite": "El nuevo repositorio, rama o carpeta se igualará a los flujos publicados: se eliminará cualquier archivo que contenga y que no venga de Tabularia.",
+      "moveWriteDropped": "{count} commits aún en espera no se escribirán: el repositorio cambió."
     },
     "navTitle": "Git",
     "title": "Repositorio Git",
@@ -5219,6 +5230,7 @@ export default {
     "repoTitle": "Repositorio",
     "contents": "Qué va al repositorio: el archivo JSON de la versión publicada de cada flujo, sin secretos. Un commit por publicación, con autoría de quien publica.",
     "notContents": "Qué no: borradores, datos ni conexiones.",
+    "writeNote": "Los archivos del repositorio contienen los flujos publicados de TODAS las carpetas, también las personales o reservadas, con los nombres de las carpetas en las rutas. Quien pueda leer el repositorio los ve todos: los permisos de las carpetas no valen allí.",
     "enabled": "Registrar cada publicación en el repositorio",
     "url": "Dirección del repositorio",
     "httpsOnly": "La dirección debe empezar por https://.",

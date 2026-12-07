@@ -79,7 +79,8 @@ func (d *Deps) publishFlow(w http.ResponseWriter, r *http.Request, p *auth.Princ
 		return
 	}
 	draft := f.Definition
-	if q.refused(q.authorizeDefinitionKeys(draft)) || q.refused(q.checkSave(f.shown(), draft)) {
+	// against what runs: a flow never published runs nothing, so all its scripts are new here
+	if q.refused(q.authorizeDefinitionKeys(draft)) || q.refused(q.checkSave(f.running(), draft)) {
 		return
 	}
 	// the flow's tests, on the draft (docs/specs/flow-tests.md): a failure stops the publication,
@@ -128,8 +129,17 @@ func (d *Deps) publishFlow(w http.ResponseWriter, r *http.Request, p *auth.Princ
 	now := time.Now().UTC()
 	var version int64
 	raced := false
+	var pinRefused *auth.Refusal
 	err = pgx.BeginFunc(q.ctx, d.DB, func(tx pgx.Tx) error {
-		// first: the Git queue's order is the order its transactions commit in
+		// the Bayesian models the draft pins, as a save checks them, under their locks: taken
+		// before the Git queue's, as a followed file's application takes them (writePinned)
+		if ref, err := q.lockPins(tx, f.running(), draft); err != nil {
+			return err
+		} else if ref != nil {
+			pinRefused = ref
+			return errPinRefused
+		}
+		// then the Git queue's: its order is the order its transactions commit in
 		if err := gitQueueLocked(q.ctx, tx); err != nil {
 			return err
 		}
@@ -152,9 +162,13 @@ func (d *Deps) publishFlow(w http.ResponseWriter, r *http.Request, p *auth.Princ
 		// the schedule is turned off only as it was when it was judged: a change made meanwhile
 		// (its owner's, the scheduler's next slot) is kept
 		if off != nil {
-			if _, err := tx.Exec(q.ctx, `UPDATE flows SET run_schedule = NULL, run_scheduled_by = NULL, next_run_at = NULL
-				WHERE id = $1 AND run_schedule IS NOT DISTINCT FROM $2`, f.ID, schedule); err != nil {
+			tag, err := tx.Exec(q.ctx, `UPDATE flows SET run_schedule = NULL, run_scheduled_by = NULL, next_run_at = NULL
+				WHERE id = $1 AND run_schedule IS NOT DISTINCT FROM $2`, f.ID, schedule)
+			if err != nil {
 				return err
+			}
+			if tag.RowsAffected() == 0 {
+				off = nil // changed meanwhile: not turned off, not said to be
 			}
 		}
 		if _, err := tx.Exec(q.ctx, `UPDATE flow_versions SET published_at = $3, published_by = $4, publish_message = $5,
@@ -168,6 +182,10 @@ func (d *Deps) publishFlow(w http.ResponseWriter, r *http.Request, p *auth.Princ
 	})
 	if raced {
 		q.refuse(http.StatusConflict, "Someone else published this flow meanwhile: reopen it, check the draft and publish again")
+		return
+	}
+	if pinRefused != nil {
+		server.Refuse(w, pinRefused)
 		return
 	}
 	if err != nil {

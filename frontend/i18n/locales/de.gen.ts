@@ -2229,6 +2229,7 @@ export default {
     "versionImported": "importiert aus {file}",
     "versionImportedNoName": "aus einer Datei importiert",
     "versionPublishedAtUpgrade": "beim Upgrade veröffentlicht",
+    "versionCreatedByAssistant": "vom Assistenten erstellt",
     "devEngineLabel": "Engine (Entwicklung)",
     "prodEngineLabel": "Engine (Produktion)",
     "sameAsDevEngine": "wie Entwicklung",
@@ -5187,7 +5188,14 @@ export default {
     "download": "Herunterladen"
   },
   "adminGit": {
-    "confirmSkip": "Die Datei dieser Veröffentlichung wird nicht geschrieben; die nächsten Veröffentlichungen laufen weiter. Fortfahren?",
+    "confirmSkip": "Die Datei dieser Veröffentlichung wird nicht geschrieben; die nächsten Veröffentlichungen laufen weiter. Die Datei kommt erst an, wenn der Flow mit einer Änderung erneut veröffentlicht wird: Nutzen Sie danach «Jetzt alle veröffentlichten Flows schreiben», um den Ordner wieder abzugleichen. Fortfahren?",
+    "confirmSkipRemove": "Das Entfernen dieser Datei wird nicht ausgeführt; die nächsten Veröffentlichungen laufen weiter. Die Datei bleibt im Repository, bis Sie «Jetzt alle veröffentlichten Flows schreiben» nutzen, um den Ordner abzugleichen. Fortfahren?",
+    "confirmSkipAll": "Das Schreiben aller Flows wird nicht ausgeführt; die nächsten Veröffentlichungen laufen weiter. Nutzen Sie danach «Jetzt alle veröffentlichten Flows schreiben», um den Ordner abzugleichen. Fortfahren?",
+    "stuckKind": {
+      "write": "Schreiben der Datei",
+      "remove": "Entfernen der Datei",
+      "all": "Schreiben aller Flows"
+    },
     "skipped": "Commit übersprungen",
     "skip": "Diesen Commit überspringen",
     "stuckTitle": "Ein Commit schlägt immer wieder fehl und hält die nächsten auf",
@@ -5196,7 +5204,10 @@ export default {
     "confirm": {
       "enterFollow": "Flows, die hier schon mit Namen und Ordner einer Datei des Branches vorhanden sind, werden übernommen: Entwurf und veröffentlichte Version werden durch die des Branches ersetzt, und sie werden schreibgeschützt.",
       "leaveFollow": "Jeder Flow aus dem Branch wird zu einem normalen, bearbeitbaren Flow.",
-      "stopWrite": "Veröffentlichungen werden nicht mehr ins Repository geschrieben."
+      "stopWrite": "Veröffentlichungen werden nicht mehr ins Repository geschrieben.",
+      "startWrite": "Der Ordner des Branches wird den veröffentlichten Flows angeglichen: Jede Datei darin, die nicht von Tabularia stammt, wird entfernt.",
+      "moveWrite": "Das neue Repository, der neue Branch oder Ordner wird den veröffentlichten Flows angeglichen: Jede Datei darin, die nicht von Tabularia stammt, wird entfernt.",
+      "moveWriteDropped": "{count} noch wartende Commits werden nicht geschrieben: Das Repository hat sich geändert."
     },
     "navTitle": "Git",
     "title": "Git-Repository",
@@ -5219,6 +5230,7 @@ export default {
     "repoTitle": "Repository",
     "contents": "Was ins Repository kommt: die JSON-Datei der veröffentlichten Version jedes Flows, ohne Geheimnisse. Ein Commit pro Veröffentlichung, Autor ist, wer veröffentlicht.",
     "notContents": "Was nicht: Entwürfe, Daten und Verbindungen.",
+    "writeNote": "Die Dateien im Repository enthalten die veröffentlichten Flows ALLER Ordner, auch persönlicher oder eingeschränkter, mit den Ordnernamen in den Pfaden. Wer das Repository lesen kann, sieht sie alle: Die Berechtigungen der Ordner gelten dort nicht.",
     "enabled": "Jede Veröffentlichung ins Repository committen",
     "url": "Adresse des Repositorys",
     "httpsOnly": "Die Adresse muss mit https:// beginnen.",

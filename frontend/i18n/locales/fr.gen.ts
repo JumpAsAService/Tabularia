@@ -2229,6 +2229,7 @@ export default {
     "versionImported": "importée depuis {file}",
     "versionImportedNoName": "importée depuis un fichier",
     "versionPublishedAtUpgrade": "publiée lors de la mise à niveau",
+    "versionCreatedByAssistant": "créé par l'assistant",
     "devEngineLabel": "Moteur (développement)",
     "prodEngineLabel": "Moteur (production)",
     "sameAsDevEngine": "identique au développement",
@@ -5187,7 +5188,14 @@ export default {
     "download": "Télécharger"
   },
   "adminGit": {
-    "confirmSkip": "Le fichier de cette publication n'est pas écrit ; les publications suivantes continuent. Continuer ?",
+    "confirmSkip": "Le fichier de cette publication n'est pas écrit ; les publications suivantes continuent. Le fichier n'arrive pas tant que le flux n'est pas republié avec une modification : ensuite, utilisez « Écrire maintenant tous les flux publiés » pour réaligner le dossier. Continuer ?",
+    "confirmSkipRemove": "La suppression de ce fichier n'est pas faite ; les publications suivantes continuent. Le fichier reste dans le dépôt tant que vous n'utilisez pas « Écrire maintenant tous les flux publiés » pour réaligner le dossier. Continuer ?",
+    "confirmSkipAll": "L'écriture de tous les flux n'est pas faite ; les publications suivantes continuent. Ensuite, utilisez « Écrire maintenant tous les flux publiés » pour réaligner le dossier. Continuer ?",
+    "stuckKind": {
+      "write": "écriture du fichier",
+      "remove": "suppression du fichier",
+      "all": "écriture de tous les flux"
+    },
     "skipped": "Commit ignoré",
     "skip": "Ignorer ce commit",
     "stuckTitle": "Un commit échoue sans cesse et retient les suivants",
@@ -5196,7 +5204,10 @@ export default {
     "confirm": {
       "enterFollow": "Les flux déjà présents avec le nom et le dossier d'un fichier de la branche sont adoptés : leur brouillon et leur version publiée sont remplacés par ceux de la branche, et ils passent en lecture seule.",
       "leaveFollow": "Chaque flux venu de la branche devient un flux ordinaire, modifiable.",
-      "stopWrite": "Les publications ne sont plus écrites dans le dépôt."
+      "stopWrite": "Les publications ne sont plus écrites dans le dépôt.",
+      "startWrite": "Le dossier de la branche sera rendu identique aux flux publiés : tout fichier qu'il contient et qui ne vient pas de Tabularia sera supprimé.",
+      "moveWrite": "Le nouveau dépôt, la nouvelle branche ou le nouveau dossier sera rendu identique aux flux publiés : tout fichier qu'il contient et qui ne vient pas de Tabularia sera supprimé.",
+      "moveWriteDropped": "{count} commits encore en attente ne seront pas écrits : le dépôt a changé."
     },
     "navTitle": "Git",
     "title": "Dépôt Git",
@@ -5219,6 +5230,7 @@ export default {
     "repoTitle": "Dépôt",
     "contents": "Ce qui va dans le dépôt : le fichier JSON de la version publiée de chaque flux, sans secrets. Un commit par publication, avec pour auteur la personne qui publie.",
     "notContents": "Ce qui n'y va pas : les brouillons, les données et les connexions.",
+    "writeNote": "Les fichiers du dépôt contiennent les flux publiés de TOUS les dossiers, y compris personnels ou réservés, avec les noms des dossiers dans les chemins. Quiconque peut lire le dépôt les voit tous : les droits des dossiers n'y valent pas.",
     "enabled": "Enregistrer chaque publication dans le dépôt",
     "url": "Adresse du dépôt",
     "httpsOnly": "L'adresse doit commencer par https://.",

@@ -126,21 +126,50 @@ export function adminGitStuck(s: AdminGitState | null): AdminGitWaiting | null {
   return w && w.attempts > 0 ? w : null
 }
 
+export type AdminGitSaveEffect = 'enterFollow' | 'leaveFollow' | 'stopWrite' | 'startWrite' | 'moveWrite'
+
 /**
  * What saving the form changes in how flows are written or read, to say before it happens: the
- * keys of the consequences (adminGit.confirm.*), empty when neither the mode nor the switch changes.
+ * keys of the consequences (adminGit.confirm.*). «startWrite» and «moveWrite» are the saves after
+ * which the server writes every published flow by itself (the branch's folder is made equal to
+ * them, so files that do not come from Tabularia go): Git passes to writing from off, or the
+ * address, branch or folder change while writing. The server's rule: writeAll = willWrite &&
+ * (!wasWrite || moved) && !wasFollow.
  */
-export function adminGitSaveEffects(d: AdminGitDraft, s: AdminGitState | null): ('enterFollow' | 'leaveFollow' | 'stopWrite')[] {
+export function adminGitSaveEffects(d: AdminGitDraft, s: AdminGitState | null): AdminGitSaveEffect[] {
   if (!s) return []
   const wasFollow = adminGitFollowing(s)
   const wasWrite = s.enabled && !wasFollow
   const willFollow = d.enabled && d.mode === 'follow'
   const willWrite = d.enabled && d.mode !== 'follow'
-  const out: ('enterFollow' | 'leaveFollow' | 'stopWrite')[] = []
+  const out: AdminGitSaveEffect[] = []
   if (willFollow && !wasFollow) out.push('enterFollow')
   if (wasFollow && !willFollow) out.push('leaveFollow')
   if (wasWrite && !willWrite) out.push('stopWrite')
+  if (willWrite && !wasFollow) {
+    const b = adminGitBody({ ...d, url: d.url ?? '', branch: d.branch ?? '', folder: d.folder ?? '', username: d.username ?? '', token: '' })
+    const moved = b.url !== (s.url ?? '') || b.branch !== (s.branch || ADMIN_GIT_DEFAULTS.branch)
+      || b.folder !== (s.folder || ADMIN_GIT_DEFAULTS.folder)
+    if (!wasWrite) out.push('startWrite')
+    else if (moved) out.push('moveWrite')
+  }
   return out
+}
+
+/** The «Check» button works with an address and a token (typed or saved); in «Follow» a public repository needs no token. */
+export function adminGitCanCheck(d: AdminGitDraft, s: AdminGitState | null): boolean {
+  if (!(d.url ?? '').trim()) return false
+  return d.mode === 'follow' || !!s?.token_set || !!(d.token ?? '').trim()
+}
+
+/** The key of the words for a stuck entry's kind (write / remove / all); null for a kind it does not know. */
+export function adminGitStuckKindKey(kind: string): string | null {
+  return kind === 'write' || kind === 'remove' || kind === 'all' ? `adminGit.stuckKind.${kind}` : null
+}
+
+/** The key of the question before skipping a stuck entry: each kind loses something different. */
+export function adminGitSkipKey(kind: string): string {
+  return kind === 'remove' ? 'adminGit.confirmSkipRemove' : kind === 'all' ? 'adminGit.confirmSkipAll' : 'adminGit.confirmSkip'
 }
 
 /** True when the installation follows a branch (the saved mode, not the draft's). */

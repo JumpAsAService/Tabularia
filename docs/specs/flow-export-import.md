@@ -39,7 +39,7 @@ leave it to fix in the editor.
 {
   "format": "tabularia.flow",
   "format_version": 1,
-  "exported_from": {"app_version": "1.5.3"},
+  "exported_from": {"app_version": "1.5.3", "installation": "<installation id>"},
   "flow": {
     "name": "Margin by category",
     "description": "",
@@ -64,6 +64,9 @@ leave it to fix in the editor.
   one reference).
 - The datasource snapshots in source nodes (`bucket`, `parquetKey`, `rows`, `columns`) are
   written as they are; the import never keeps them (below).
+- `exported_from.installation` is the installation's id (the same one Git's `.tabularia-writer`
+  marker holds). It names nothing secret. Together with `flow_id` it identifies a flow across
+  installations.
 - The keys are written sorted and indented, and the file holds no time of export, so that two
   exports of the same flow are the same file and a diff shows only what changed (what Git will
   need). Numbers are written as the definition has them (a `1.0` stays `1.0`).
@@ -98,7 +101,10 @@ Two calls, so that nothing is written before the person has seen the matching.
 
 **How a reference is matched**, in this order, among the objects the person may use:
 
-1. the same id, when that object has the same kind and the same name (the same installation);
+1. the same id, when that object has the same kind and the same name **and the file comes from
+   this installation** (`exported_from.installation` is this installation's id; the installation
+   id is the one of the Git marker: `git.writerId`, else a print of the first Fernet key). A
+   file from another installation, or without that field, is never matched by id;
 2. the same name in a folder of the same path;
 3. the same name, when only one object of that kind has it (connections: of the same type);
 4. otherwise not matched: the window asks.

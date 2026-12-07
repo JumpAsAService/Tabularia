@@ -124,7 +124,11 @@ func (d *Deps) proxyModelReport(w http.ResponseWriter, r *http.Request, p *auth.
 	if f == nil || !q.ensure(f.ProjectID, perm.View) || q.refused(q.acc.EnsureCanOpen(q.ctx, f.Definition)) {
 		return
 	}
-	node := modelNode(f.Definition, nodeID)
+	// what production runs first, then the draft (a run of the editor's)
+	node := modelNode(f.running(), nodeID)
+	if node == nil {
+		node = modelNode(f.Definition, nodeID)
+	}
 	if node == nil {
 		q.refuse(http.StatusNotFound, "This flow has no model node with that id")
 		return

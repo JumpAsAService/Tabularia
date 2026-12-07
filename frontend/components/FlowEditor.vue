@@ -10,7 +10,7 @@ import { opMeta } from '~/composables/useOpIcons'
 import { Table2, BarChart3, FileChartColumn, ClipboardCheck, XCircle, Wand2, Users, Undo2, Redo2, Sparkles, SlidersHorizontal, ShieldAlert, FlaskConical, X, RotateCw, RefreshCw, MoreHorizontal, Plus, Minus, Maximize, Lock, LockOpen, GitBranch, LoaderCircle } from 'lucide-vue-next'
 import FlowAssistant from '~/components/FlowAssistant.vue'
 import FlowTestsPanel from '~/components/FlowTestsPanel.vue'
-import { importMissingResolved } from '~/composables/flowEditorRules'
+import { importMissingResolved, runsDraft } from '~/composables/flowEditorRules'
 import { publishRefusal, rowsAsArrays, ruleSummary, swapSources, MAX_TEST_ROWS } from '~/composables/flowTests'
 import { useAi, type AiStatus } from '~/composables/useAi'
 import { useApi, errMessage } from '~/composables/useApi'
@@ -3570,7 +3570,7 @@ async function executeOrchestration() {
   busy.value = true
   pollToken++
   try {
-    const { run_id } = await flowsApi.runNow(flowId.value!, 'development', true)
+    const { run_id } = await flowsApi.runNow(flowId.value!, 'development', runsDraft(!observerOnly.value, hasUnpublished.value, gitManaged.value))
     setStatus(t('flowEditor.orchestrationStarted'), 'busy')
     void following(() => pollOrchestration(run_id))
   } catch (e) {

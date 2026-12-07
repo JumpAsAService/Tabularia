@@ -2234,6 +2234,7 @@ export default {
     "versionImported": "importata da {file}",
     "versionImportedNoName": "importata da un file",
     "versionPublishedAtUpgrade": "pubblicata all'aggiornamento",
+    "versionCreatedByAssistant": "creato dall'assistente",
     "devEngineLabel": "Engine (sviluppo)",
     "prodEngineLabel": "Engine (produzione)",
     "sameAsDevEngine": "come sviluppo",
@@ -5215,7 +5216,14 @@ export default {
     "download": "Scarica"
   },
   "adminGit": {
-    "confirmSkip": "Il file di questa pubblicazione non viene scritto; le pubblicazioni successive proseguono. Continuare?",
+    "confirmSkip": "Il file di questa pubblicazione non viene scritto; le pubblicazioni successive proseguono. Il file non arriva finché il flusso non viene ripubblicato con una modifica: dopo, usa «Scrivi ora tutti i flussi pubblicati» per riallineare la cartella. Continuare?",
+    "confirmSkipRemove": "La rimozione di questo file non viene eseguita; le pubblicazioni successive proseguono. Il file resta nel repository finché non usi «Scrivi ora tutti i flussi pubblicati» per riallineare la cartella. Continuare?",
+    "confirmSkipAll": "La scrittura di tutti i flussi non viene eseguita; le pubblicazioni successive proseguono. Dopo, usa «Scrivi ora tutti i flussi pubblicati» per riallineare la cartella. Continuare?",
+    "stuckKind": {
+      "write": "scrittura del file",
+      "remove": "rimozione del file",
+      "all": "scrittura di tutti i flussi"
+    },
     "skipped": "Commit saltato",
     "skip": "Salta questo commit",
     "stuckTitle": "Un commit continua a fallire e trattiene i successivi",
@@ -5224,7 +5232,10 @@ export default {
     "confirm": {
       "enterFollow": "I flussi già presenti con il nome e la cartella di un file del ramo vengono adottati: bozza e versione pubblicata sono sostituite da quelle del ramo e diventano in sola lettura.",
       "leaveFollow": "Ogni flusso arrivato dal ramo diventa un flusso normale, modificabile.",
-      "stopWrite": "Le pubblicazioni non vengono più scritte nel repository."
+      "stopWrite": "Le pubblicazioni non vengono più scritte nel repository.",
+      "startWrite": "La cartella del ramo verrà resa uguale ai flussi pubblicati: ogni file al suo interno che non viene da Tabularia sarà rimosso.",
+      "moveWrite": "Il nuovo repository, ramo o cartella verrà reso uguale ai flussi pubblicati: ogni file al suo interno che non viene da Tabularia sarà rimosso.",
+      "moveWriteDropped": "{count} commit ancora in attesa non verranno scritti: il repository è cambiato."
     },
     "navTitle": "Git",
     "title": "Repository Git",
@@ -5247,6 +5258,7 @@ export default {
     "repoTitle": "Repository",
     "contents": "Cosa va nel repository: il file JSON della versione pubblicata di ogni flusso, senza segreti. Un commit per pubblicazione, con autore chi pubblica.",
     "notContents": "Cosa no: bozze, dati e connessioni.",
+    "writeNote": "I file nel repository contengono i flussi pubblicati di TUTTE le cartelle, anche personali o riservate, con i nomi delle cartelle nei percorsi. Chi può leggere il repository li vede tutti: i permessi delle cartelle lì non valgono.",
     "enabled": "Registra ogni pubblicazione nel repository",
     "url": "Indirizzo del repository",
     "httpsOnly": "L'indirizzo deve iniziare con https://.",

@@ -877,12 +877,21 @@ func (d *Deps) promoteFlowVersion(w http.ResponseWriter, r *http.Request, p *aut
 		return
 	}
 	before := f.Definition
-	off := q.guardSomeoneElsesSchedule(f, nil, false) // the draft only: judged when published
-	if q.refused(q.writePinned(before, target, func(tx pgx.Tx) error {
-		_, err := tx.Exec(q.ctx, `UPDATE flows SET definition = $2, updated_at = $3, run_schedule = $4, run_scheduled_by = $5,
-			next_run_at = $6 WHERE id = $1`, f.ID, target, time.Now().UTC(), f.RunSchedule, f.RunScheduledBy, f.NextRunAt)
+	// the draft only: a schedule is judged when the flow is published; its columns are not
+	// written back (changed meanwhile, they keep what they are)
+	ref, err := q.writePinned(before, target, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(q.ctx, `UPDATE flows SET definition = $2, updated_at = $3 WHERE id = $1 AND NOT git_managed`,
+			f.ID, target, time.Now().UTC())
+		if err == nil && tag.RowsAffected() == 0 {
+			return errSavedFromGit
+		}
 		return err
-	})) {
+	})
+	if errors.Is(err, errSavedFromGit) {
+		q.refuse(http.StatusConflict, "This flow now comes from Git: it is changed in the repository, not here")
+		return
+	}
+	if q.refused(ref, err) {
 		return
 	}
 	f, err = q.snapshotVersion(f.ID, fmt.Sprintf("promoted from v%d", ids[1]))
@@ -892,7 +901,6 @@ func (d *Deps) promoteFlowVersion(w http.ResponseWriter, r *http.Request, p *aut
 	}
 	q.audit(audit.Event{Action: "flow.promote", TargetType: strp("flow"), TargetID: &f.ID, TargetLabel: &f.Name,
 		Detail: pyjson.Object{{Key: "from_version", Value: ids[1]}}})
-	q.recordScheduleOff(f, off)
 	if f, err = q.reread(f.ID); err != nil {
 		q.fail(err)
 		return

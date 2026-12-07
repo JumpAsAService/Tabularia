@@ -37,7 +37,19 @@ version**, the one that runs:
 - The editor, the flows' list and Explore say when a draft has changes not published, or was
   never published. A flow never published does not run on a schedule.
 - Every publication is a version in the flow's history, with who published it, when, and the
-  message. An older version can be promoted back to the draft, and published again.
+  message. An older version can be promoted back to the draft, and published again. The periodic
+  clean-up of old versions never deletes a published one.
+- **Run** in the editor: whoever may edit the flow runs the draft. Someone who may only run it
+  runs the draft only when it equals the published version; otherwise the run is refused with a
+  clear sentence.
+- A scheduled run that finds an editor trial in progress **waits** for it to end; it is not
+  skipped. A flow group's cell does not count an editor trial as its own run.
+- Saving the schedule, or renaming or moving a flow, writes only those fields, not the draft.
+  A flow that came from Git while someone was saving it refuses that save (409).
+- Publishing a flow never published checks the rights on **all** its script and container nodes
+  and its pinned Bayesian models, as a save does. The dbt export, with or without the AI, uses
+  the published version.
+- The AI assistant does not open a flow that comes from Git to change it, and does not save it.
 
 More: [Draft and published version](flows.md#draft-and-published-version).
 
@@ -67,12 +79,22 @@ the repository's address, a branch, a token, and the folder Tabularia writes int
 - the file is the flow's [export file](flows.md#export-and-import-a-flow): readable JSON, its
   keys in a fixed order so that a diff shows only what changed, every object it uses named by
   kind, name and folder, **no secret** and no data;
-- renaming or moving a flow moves its file; moving it to the trash removes it;
+- renaming or moving a flow, or a folder that holds published flows, moves its file at once;
+  moving it to the trash removes it;
+- a branch that does not exist yet is made by the first commit **from the repository's default
+  branch** (an empty repository starts a new history), so a merge request from `dev` into `main`
+  can be opened;
+- the commit's committer is «Tabularia <tabularia@localhost>», or the one the chart sets with
+  `git.committerName` and `git.committerEmail` for servers that accept only known committers;
 - a publication never waits for Git: if the server does not answer, the commits wait in order
   and the panel says how many, since when, and why.
 
 Reviewers then read a flow's change as they read any other change: in the Git server, line by
 line, with comments.
+
+The repository holds the published flows of **all** folders, personal or restricted ones too,
+with the folders' names in the paths. Whoever reads the repository sees them all: the folders'
+permissions do not apply there.
 
 More: [Flows in Git](../integrations/git.md).
 
@@ -89,7 +111,10 @@ branch every minute, or at once when the Git server calls its webhook, and:
 - sends a flow whose file **left the branch** to the trash, from which an administrator can
   restore it;
 - shows those flows **read-only**: they change only with a commit. Their schedule, «Run now»,
-  Duplicate and Export work as for any flow.
+  Duplicate and Export work as for any flow;
+- keeps going when one file fails: the error stays on that file. A branch it cannot read or apply
+  is tried again after a growing wait, up to 30 minutes, or at once on a webhook, **Check now**
+  or a change of the map.
 
 When development's objects have other names than production's (a connection «Warehouse (test)»
 there, «Warehouse» here), the file waits, and the panel asks once which object stands for it.
@@ -125,6 +150,14 @@ More: [Following a branch](../integrations/git.md#following-a-branch).
 
 An **urgent fix** follows the same path, faster: a commit on `main` (or a merge request approved
 at once). Production cannot be changed by hand, so it never drifts from what the repository says.
+Make the same fix in development too (the same change in the editor and published, or the file
+imported there as a new version): otherwise the next publication of that flow in development
+undoes it, or makes a conflict in the merge request.
+
+A file removed from `main` by mistake sends its flow to the trash. To get it back with its
+schedule and history, **restore it from the trash first**, then **revert the commit**: the file
+returns and adopts the flow of the same name in the same folder. In the other order a new flow is
+made, and restoring the old one would leave two of one name.
 
 ## Moving a single flow
 
@@ -142,6 +175,9 @@ More: [Export and import a flow](flows.md#export-and-import-a-flow).
   datasource where the flow is written.
 - Tests run where the flow is published, in development; production trusts the review and does
   not run them again.
+- One installation writes a folder. A copy of the database started with the same encryption key
+  cannot be told apart from the original: switch Git off on the copy (or set a different
+  `git.writerId`) before starting it. The same copy would also start the schedules.
 - Everything here is optional and off until an administrator switches it on. An installation
   without Git works as it always did.
 

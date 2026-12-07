@@ -267,11 +267,21 @@ func (q *request) writeTestRows(f *flowRow, sources map[string]struct {
 			return nil, &auth.Refusal{Status: 422, Detail: fmt.Sprintf("The flow has no source node %q", node)}, nil
 		}
 	}
-	out := map[string]TestSource{}
-	for node, s := range sources {
+	for _, s := range sources {
 		if len(s.Rows) > testRowsMax {
 			return nil, &auth.Refusal{Status: 422, Detail: fmt.Sprintf("A test holds at most %d rows a source", testRowsMax)}, nil
 		}
+	}
+	out := map[string]TestSource{}
+	// a source that fails: the ones written before it leave the storage (copies of real rows)
+	failed := func() {
+		written := make([]TestSource, 0, len(out))
+		for _, w := range out {
+			written = append(written, w)
+		}
+		q.dropTestRows(written)
+	}
+	for node, s := range sources {
 		var nonce [6]byte
 		_, _ = rand.Read(nonce[:])
 		key := fmt.Sprintf("out/flow-tests/f%d-%s-%s.parquet", flowID, unsafeKeyPart.ReplaceAllString(node, "_"), hex.EncodeToString(nonce[:]))
@@ -279,9 +289,11 @@ func (q *request) writeTestRows(f *flowRow, sources map[string]struct {
 		resp, raw, err := q.d.Engine.JSON(q.ctx, http.MethodPost, "/files/rows-to-parquet", map[string]any{
 			"key": key, "bucket": q.d.Config.EngineBucket, "columns": s.Columns, "rows": s.Rows})
 		if err != nil {
+			failed()
 			return nil, nil, err
 		}
 		if resp.StatusCode >= 400 {
+			failed()
 			why, _ := scEngineDetail(raw)
 			return nil, &auth.Refusal{Status: 422, Detail: fmt.Sprintf("The test rows of %s: %s", node, why)}, nil
 		}
@@ -292,6 +304,7 @@ func (q *request) writeTestRows(f *flowRow, sources map[string]struct {
 			Columns []any  `json:"columns"`
 		}
 		if err := json.Unmarshal(raw, &written); err != nil {
+			failed()
 			return nil, nil, err
 		}
 		out[node] = TestSource{Bucket: written.Bucket, Key: written.Key, Rows: written.Rows, Columns: written.Columns}
@@ -345,6 +358,7 @@ func (d *Deps) createFlowTest(w http.ResponseWriter, r *http.Request, p *auth.Pr
 		created_by, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8) RETURNING `+flowTestColumns,
 		f.ID, name, strings.TrimSpace(*b.NodeID), string(srcJSON), string(rulesJSON), expected, p.User.ID, now))
 	if err != nil {
+		q.dropTestRows(testRowKeys(string(srcJSON)))
 		q.fail(err)
 		return
 	}
@@ -400,11 +414,14 @@ func (d *Deps) updateFlowTest(w http.ResponseWriter, r *http.Request, p *auth.Pr
 		raw, _ := json.Marshal(*b.Expectations)
 		t.Expectations = string(raw)
 	}
-	var replaced []TestSource
+	var replaced, fresh []TestSource
 	if len(b.Sources) > 0 {
 		written, ref, err := q.writeTestRows(f, b.Sources)
 		if q.refused(ref, err) {
 			return
+		}
+		for _, v := range written {
+			fresh = append(fresh, v)
 		}
 		held := map[string]TestSource{}
 		_ = json.Unmarshal([]byte(t.Sources), &held)
@@ -428,10 +445,12 @@ func (d *Deps) updateFlowTest(w http.ResponseWriter, r *http.Request, p *auth.Pr
 		expected = $6, updated_at = $7 WHERE id = $1 RETURNING `+flowTestColumns, t.ID, t.Name, t.NodeID, t.Sources, t.Expectations,
 		t.Expected, time.Now().UTC()))
 	if err != nil {
+		q.dropTestRows(fresh)
 		q.fail(err)
 		return
 	}
 	if t == nil {
+		q.dropTestRows(fresh)
 		server.Refuse(w, &auth.Refusal{Status: 404, Detail: "Test not found"}) // deleted meanwhile
 		return
 	}
@@ -673,6 +692,14 @@ func judge(rule TestRule, present map[string]bool, rows []map[string]any) RuleOu
 	if (rule.Kind == "accepted_values" || rule.Kind == "range" || rule.Kind == "not_null") && !present[rule.Column] {
 		ro.Found = fmt.Sprintf("no column %s", rule.Column)
 		return ro
+	}
+	if rule.Kind == "unique" {
+		for _, c := range rule.Columns {
+			if !present[c] {
+				ro.Found = fmt.Sprintf("no column %s", c)
+				return ro
+			}
+		}
 	}
 	switch rule.Kind {
 	case "row_count":

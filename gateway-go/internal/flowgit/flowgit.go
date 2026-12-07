@@ -11,6 +11,8 @@ import (
 	"io"
 	"os"
 	"path"
+	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -42,6 +44,24 @@ type Remote struct {
 	// folder would remove each other's files
 	Folder string
 	Writer string
+	// Also: other names the folder may hold for this installation (the prints of its other keys:
+	// a key rotated keeps its folder)
+	Also []string
+	// CommitterName and CommitterEmail: who commits (empty: Committer's), for a server whose
+	// rules accept only known committers
+	CommitterName  string
+	CommitterEmail string
+}
+
+func (r Remote) committer(at time.Time) object.Signature {
+	c := Committer(at)
+	if strings.TrimSpace(r.CommitterName) != "" {
+		c.Name = strings.TrimSpace(r.CommitterName)
+	}
+	if strings.TrimSpace(r.CommitterEmail) != "" {
+		c.Email = strings.TrimSpace(r.CommitterEmail)
+	}
+	return c
 }
 
 // WriterFile is the file that names the installation writing a folder.
@@ -84,22 +104,50 @@ func Committer(at time.Time) object.Signature {
 }
 
 // Check connects and reads the branch: its commit, or empty when the repository or the branch
-// has none yet (it is made by the first commit).
-func Check(ctx context.Context, r Remote) (head string, err error) {
+// has none yet (it is made by the first commit). from: when the branch is not there but the
+// repository has commits, the branch the first commit starts from (its default one).
+func Check(ctx context.Context, r Remote) (head, from string, err error) {
 	rem := git.NewRemote(memory.NewStorage(), &config.RemoteConfig{Name: "origin", URLs: []string{r.URL}})
 	refs, err := rem.ListContext(ctx, &git.ListOptions{Auth: r.auth(), CABundle: r.CABundle})
 	if err != nil {
 		if errors.Is(err, transport.ErrEmptyRemoteRepository) {
-			return "", nil
+			return "", "", nil
 		}
-		return "", Explain(err)
+		return "", "", Explain(err)
 	}
+	var headHash plumbing.Hash
+	branches := map[plumbing.ReferenceName]bool{}
+	var target plumbing.ReferenceName
 	for _, ref := range refs {
 		if ref.Name() == r.ref() {
-			return ref.Hash().String(), nil
+			return ref.Hash().String(), "", nil
+		}
+		if ref.Name().IsBranch() {
+			branches[ref.Name()] = true
+		}
+		if ref.Name() == plumbing.HEAD {
+			if ref.Type() == plumbing.SymbolicReference {
+				target = ref.Target()
+			} else {
+				headHash = ref.Hash()
+			}
 		}
 	}
-	return "", nil
+	if branches[target] {
+		from = target.Short()
+	}
+	if from == "" && !headHash.IsZero() {
+		for _, ref := range refs {
+			if ref.Name().IsBranch() && ref.Hash() == headHash {
+				from = ref.Name().Short()
+				break
+			}
+		}
+	}
+	if from == "" && len(branches) > 0 {
+		from = "HEAD"
+	}
+	return "", from, nil
 }
 
 // Apply makes one commit per change, in order, on the branch's tip, and pushes them together. A
@@ -120,7 +168,7 @@ func Apply(ctx context.Context, r Remote, changes []Change, now time.Time) ([]st
 		if f, err := wt.Filesystem.Open(marker); err == nil {
 			got, _ := io.ReadAll(f)
 			f.Close()
-			if strings.TrimSpace(string(got)) != r.Writer {
+			if name := strings.TrimSpace(string(got)); name != r.Writer && !slices.Contains(r.Also, name) {
 				return nil, fmt.Errorf("%w: the folder «%s» holds %s naming another one; choose another folder or branch, "+
 					"or, if it is this installation (its key changed), remove that file in the repository", ErrNotOurs, r.Folder, WriterFile)
 			}
@@ -143,6 +191,7 @@ func Apply(ctx context.Context, r Remote, changes []Change, now time.Time) ([]st
 		head = h.Hash().String()
 	}
 	made := false
+	committer := r.committer(now)
 	for i, c := range changes {
 		if err := apply(wt, c); err != nil {
 			return nil, fmt.Errorf("change %d (%s %s): %w", i+1, c.Kind, c.Path+c.Folder, err)
@@ -157,12 +206,11 @@ func Apply(ctx context.Context, r Remote, changes []Change, now time.Time) ([]st
 		}
 		author := c.Author
 		if author.Name == "" {
-			author = Committer(now)
+			author = committer
 		}
 		if author.When.IsZero() {
 			author.When = now
 		}
-		committer := Committer(now)
 		h, err := wt.Commit(c.Message, &git.CommitOptions{Author: &author, Committer: &committer, AllowEmptyCommits: false})
 		if err != nil {
 			return nil, err
@@ -172,22 +220,46 @@ func Apply(ctx context.Context, r Remote, changes []Change, now time.Time) ([]st
 	if !made {
 		return shas, nil
 	}
-	spec := config.RefSpec(fmt.Sprintf("%s:%s", r.ref(), r.ref()))
-	err = repo.PushContext(ctx, &git.PushOptions{RemoteName: "origin", RefSpecs: []config.RefSpec{spec}, Auth: r.auth(),
-		CABundle: r.CABundle})
-	if err != nil && !errors.Is(err, git.NoErrAlreadyUpToDate) {
-		if errors.Is(err, git.ErrNonFastForwardUpdate) || strings.Contains(err.Error(), "non-fast-forward") ||
-			strings.Contains(err.Error(), "fetch first") {
-			return nil, ErrMoved
-		}
-		return nil, Explain(err)
+	if err := push(ctx, repo, r); err != nil {
+		return nil, err
 	}
 	return shas, nil
 }
 
+// push sends the branch; ErrMoved when the server's branch is not where the clone found it.
+func push(ctx context.Context, repo *git.Repository, r Remote) error {
+	spec := config.RefSpec(fmt.Sprintf("%s:%s", r.ref(), r.ref()))
+	err := repo.PushContext(ctx, &git.PushOptions{RemoteName: "origin", RefSpecs: []config.RefSpec{spec}, Auth: r.auth(),
+		CABundle: r.CABundle})
+	if err == nil || errors.Is(err, git.NoErrAlreadyUpToDate) {
+		return nil
+	}
+	// a shallow clone does not hold the server's new tip: the library, looking for it in the
+	// history it has, reaches the missing parent of the commit it cloned (object not found)
+	if errors.Is(err, git.ErrNonFastForwardUpdate) || errors.Is(err, plumbing.ErrObjectNotFound) ||
+		strings.Contains(err.Error(), "non-fast-forward") || strings.Contains(err.Error(), "fetch first") ||
+		strings.Contains(err.Error(), "object not found") {
+		return ErrMoved
+	}
+	return Explain(err)
+}
+
+// RemoveStale removes the clones older than age left in the temporary directory (a process
+// killed while it wrote: done never ran).
+func RemoveStale(age time.Duration) {
+	dirs, _ := filepath.Glob(filepath.Join(os.TempDir(), "tabularia-git-*"))
+	for _, dir := range dirs {
+		if st, err := os.Stat(dir); err == nil && st.IsDir() && time.Since(st.ModTime()) > age {
+			_ = os.RemoveAll(dir)
+		}
+	}
+}
+
 // open clones the branch into a folder of its own under the temporary directory (on disk, not in
-// memory: a repository shared with other projects may be large), removed by done; a repository
-// with no commit, or without that branch, starts a new history on it. checkout: the files are
+// memory: a repository shared with other projects may be large), removed by done. A repository
+// with no commit starts a new history on the branch; a repository with commits but without that
+// branch, when committing, starts it from its default branch (a history of its own could never
+// be merged into the others); fresh is true only for a new history. checkout: the files are
 // written out too (to commit); without, only the objects are fetched (to read).
 func open(ctx context.Context, r Remote, checkout bool) (*git.Repository, bool, func(), error) {
 	dir, err := os.MkdirTemp("", "tabularia-git-*")
@@ -202,27 +274,56 @@ func open(ctx context.Context, r Remote, checkout bool) (*git.Repository, bool, 
 		return filesystem.NewStorage(dot, cache.NewObjectLRUDefault()), work
 	}
 	attempt := 0
-	clone := func(depth int) (*git.Repository, error) {
+	clone := func(ref plumbing.ReferenceName, depth int) (*git.Repository, error) {
 		attempt++
 		st, work := storage(fmt.Sprintf("r%d", attempt))
 		return git.CloneContext(ctx, st, work, &git.CloneOptions{
-			URL: r.URL, Auth: r.auth(), ReferenceName: r.ref(), SingleBranch: true, Tags: git.NoTags, Depth: depth,
+			URL: r.URL, Auth: r.auth(), ReferenceName: ref, SingleBranch: true, Tags: git.NoTags, Depth: depth,
 			NoCheckout: !checkout, CABundle: r.CABundle})
 	}
 	// only the tip: the history stays on the server; a server that cannot give a shallow clone
 	// gives the whole branch
-	repo, err := clone(1)
-	if err != nil && strings.Contains(err.Error(), "shallow") {
-		repo, err = clone(0)
+	tip := func(ref plumbing.ReferenceName) (*git.Repository, error) {
+		repo, err := clone(ref, 1)
+		if err != nil && strings.Contains(err.Error(), "shallow") {
+			repo, err = clone(ref, 0)
+		}
+		return repo, err
 	}
+	repo, err := tip(r.ref())
 	if err == nil {
 		return repo, false, done, nil
 	}
-	missing := errors.Is(err, transport.ErrEmptyRemoteRepository) || errors.Is(err, plumbing.ErrReferenceNotFound) ||
-		strings.Contains(err.Error(), "couldn't find remote ref")
+	empty := errors.Is(err, transport.ErrEmptyRemoteRepository)
+	missing := empty || errors.Is(err, plumbing.ErrReferenceNotFound) || strings.Contains(err.Error(), "couldn't find remote ref")
 	if !missing {
 		done()
 		return nil, false, func() {}, Explain(err)
+	}
+	if !empty && checkout {
+		repo, err := tip("") // the repository's default branch
+		if err != nil && !errors.Is(err, transport.ErrEmptyRemoteRepository) {
+			done()
+			return nil, false, func() {}, Explain(err)
+		}
+		if err == nil {
+			h, err := repo.Head()
+			if err == nil {
+				err = repo.Storer.SetReference(plumbing.NewHashReference(r.ref(), h.Hash()))
+			}
+			var wt *git.Worktree
+			if err == nil {
+				wt, err = repo.Worktree()
+			}
+			if err == nil {
+				err = wt.Checkout(&git.CheckoutOptions{Branch: r.ref()})
+			}
+			if err != nil {
+				done()
+				return nil, false, func() {}, err
+			}
+			return repo, false, done, nil
+		}
 	}
 	st, work := storage("new")
 	repo, err = git.Init(st, work)

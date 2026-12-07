@@ -289,8 +289,12 @@ class _Project:
     def _origin(self, flow: Flow) -> dict:
         """Which flow a model comes from: the data team, in front of a model, goes back to the
         flow in the app (id, exported version, folder, author)."""
-        last_one = self.session.exec(select(FlowVersion).where(FlowVersion.flow_id == flow.id)
-                                   .order_by(FlowVersion.version.desc()).limit(1)).first()
+        # the version that runs (the published one: docs/specs/flow-publish.md), the latest for a
+        # flow never published
+        which = select(FlowVersion).where(FlowVersion.flow_id == flow.id)
+        if flow.published_version is not None:
+            which = which.where(FlowVersion.version == flow.published_version)
+        last_one = self.session.exec(which.order_by(FlowVersion.version.desc()).limit(1)).first()
         folder = self.session.get(Project, flow.project_id)
         author = self.session.get(User, flow.owner_id) if flow.owner_id else None
         return {"flow": flow.name, "flow_id": flow.id, "flow_version": last_one.version if last_one else None,
@@ -454,7 +458,8 @@ class _Project:
         (datasource name, folder)."""
         if flow.id not in self._contexts:
             try:
-                definition = json.loads(flow.definition or "{}")
+                # what runs: the published version, the draft of a flow never published
+                definition = json.loads(flow.published_definition or flow.definition or "{}")
                 by_id = {n["id"]: n for n in definition.get("nodes") or []}
                 published: dict[tuple, str] = {}
                 duplicates: set[tuple] = set()      # published by two Outputs or more

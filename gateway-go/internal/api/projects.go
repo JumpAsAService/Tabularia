@@ -422,6 +422,13 @@ func updateProject(d *Deps) authedFunc {
 			}
 		}
 		d.Lineage.Renamed(ctx, d.DB, lineageNames)
+		// with Git on, the files of its published flows move with it (docs/specs/flow-git.md)
+		if pr.Name != before.Name || !sameID(pr.ParentID, before.ParentID) {
+			if err := d.req(w, r, p).gitFolderMoved(id, pr.Name); err != nil {
+				fail(d, w, "moving the folder's flows in Git", err)
+				return
+			}
+		}
 		var changed pyjson.Object
 		if pr.Name != before.Name {
 			changed = append(changed, pyjson.KV{Key: "name", Value: pyjson.Object{{Key: "from", Value: before.Name}, {Key: "to", Value: pr.Name}}})

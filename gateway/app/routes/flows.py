@@ -614,6 +614,9 @@ def update_flow(
     flow = _get_flow(session, flow_id)
     ensure_can(session, user, flow.project_id, Capability.EDIT)
     flow_access.ensure_can_open(session, user, flow.definition)
+    # as the Go gateway's (flows_body.go): a flow from the followed Git branch changes only there
+    if flow.git_managed:
+        raise HTTPException(status_code=409, detail="This flow comes from Git: change it in the repository, with a commit")
     if body.definition is not None:
         _authorize_definition_keys(session, user, body.definition)
         script_nodes.check_definition(session, user, flow.definition, body.definition)
@@ -635,7 +638,9 @@ def update_flow(
         if session.get(Project, body.project_id) is None:
             raise HTTPException(status_code=404, detail="Destination folder not found")
         ensure_can(session, user, body.project_id, Capability.EDIT)
-    schedule_off = _guard_someone_elses_schedule(flow, user, body.definition, moved)
+    # a draft runs nothing: only a move turns someone else's schedule off here; the definition is
+    # judged when it is published (docs/specs/flow-publish.md, as the Go gateway's)
+    schedule_off = _guard_someone_elses_schedule(flow, user, None, moved)
     if moved:
         flow.project_id = body.project_id
 

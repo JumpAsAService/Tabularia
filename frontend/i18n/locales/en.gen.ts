@@ -2234,6 +2234,7 @@ export default {
     "versionImported": "imported from {file}",
     "versionImportedNoName": "imported from a file",
     "versionPublishedAtUpgrade": "published at the upgrade",
+    "versionCreatedByAssistant": "created by the assistant",
     "devEngineLabel": "Engine (development)",
     "prodEngineLabel": "Engine (production)",
     "sameAsDevEngine": "same as development",
@@ -5215,7 +5216,14 @@ export default {
     "download": "Download"
   },
   "adminGit": {
-    "confirmSkip": "The file of this publication is not written; the next publications go on. Continue?",
+    "confirmSkip": "The file of this publication is not written; the next publications go on. The file does not arrive until the flow is published again with a change: afterwards use «Write every published flow now» to bring the folder back in line. Continue?",
+    "confirmSkipRemove": "The removal of this file is not done; the next publications go on. The file stays in the repository until you use «Write every published flow now» to bring the folder back in line. Continue?",
+    "confirmSkipAll": "The writing of every flow is not done; the next publications go on. Afterwards use «Write every published flow now» to bring the folder back in line. Continue?",
+    "stuckKind": {
+      "write": "writing the file",
+      "remove": "removing the file",
+      "all": "writing every flow"
+    },
     "skipped": "Commit skipped",
     "skip": "Skip this commit",
     "stuckTitle": "A commit keeps failing and holds back the next ones",
@@ -5224,7 +5232,10 @@ export default {
     "confirm": {
       "enterFollow": "Flows already here with the name and folder of a file on the branch are adopted: their draft and published version are replaced by the branch's, and they become read-only.",
       "leaveFollow": "Every flow from the branch becomes an ordinary, editable flow.",
-      "stopWrite": "Publications are no longer written to the repository."
+      "stopWrite": "Publications are no longer written to the repository.",
+      "startWrite": "The branch's folder will be made equal to the published flows: any file in it that does not come from Tabularia will be removed.",
+      "moveWrite": "The new repository, branch or folder will be made equal to the published flows: any file in it that does not come from Tabularia will be removed.",
+      "moveWriteDropped": "{count} commit(s) still waiting will not be written: the repository changed."
     },
     "navTitle": "Git",
     "title": "Git repository",
@@ -5247,6 +5258,7 @@ export default {
     "repoTitle": "Repository",
     "contents": "What goes in the repository: the JSON file of the published version of every flow, with no secrets. One commit per publication, authored by the person who publishes.",
     "notContents": "What does not: drafts, data and connections.",
+    "writeNote": "The files in the repository hold the published flows of ALL folders, personal or restricted ones too, with the folders' names in their paths. Whoever can read the repository sees them all: the folders' permissions do not apply there.",
     "enabled": "Commit every publication to the repository",
     "url": "Repository address",
     "httpsOnly": "The address must start with https://.",

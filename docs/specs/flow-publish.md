@@ -23,6 +23,13 @@ version with who published it, when and why.
 | What runs the published version | The schedule, the flow groups' cells, «Run now» of the flows' list, a flow run by another flow's Run-flow node: everything the orchestrator launches (`loadJobFlow`) |
 | What runs the draft | The editor's Run and its previews, the scripts' trials: what a person does while editing, as today. A flow with control nodes (scripts, containers, models, refreshes, flows it runs) is run by the orchestrator: the editor asks for its draft (`POST /flows/{id}/run-now?draft=1`, EDIT needed, the run marked `editor`) |
 | The assistant | Its plans run and schedule a flow's published version: a flow its confirmed plan creates is published by that plan (it has no tests yet; with Git on, its file is written at the next round); a flow that exists is never published by the assistant, so a plan that changes it cannot also run or schedule it, nor can a plan run or schedule a flow never published |
+| Versions clean-up | The periodic clean-up of old versions never deletes a published version |
+| Run from the editor | Whoever may edit runs the draft. Someone who has only the right to run runs the draft **only when it equals the published version**; otherwise the run is refused with a clear sentence |
+| A scheduled run and an editor trial | A scheduled run that finds an editor trial in progress **waits** for it to end (it is not skipped); a flow group's cell does not count an editor trial as its own run |
+| Partial writes | Saving the schedule, or renaming or moving a flow, writes only those fields, not the draft. A flow that arrived from Git while someone was saving it refuses that save (409) |
+| First publication | Publishing a flow never published checks the rights on **all** its script and container nodes and its pinned Bayesian models, as a save does |
+| dbt export | With the AI as without it, it uses the published version |
+| The assistant and Git | The assistant neither opens for editing nor saves a flow that comes from Git |
 | Who publishes | Whoever may edit the flow (EDIT on its folder) (the owner): no new right |
 | Existing flows | At the upgrade, each flow's current definition becomes its published version: nothing changes in what runs |
 | A flow never published | A new, duplicated or imported flow is a draft: it cannot be scheduled or run from the list until it is published; a flow group or a Run-flow node that reaches it fails with «the flow «name» has never been published» |

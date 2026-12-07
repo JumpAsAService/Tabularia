@@ -614,3 +614,19 @@ def test_a_flow_never_published_or_changed_in_the_plan_is_not_run_nor_scheduled(
     assert is_error and "would not run" in words
     is_error, words = call(c, world["write"], "plan_run_flow", draft_id=draft)
     assert is_error and "would not run" in words
+
+
+def test_a_flow_from_git_is_not_changed_by_the_assistant(app, world, session):
+    """docs/specs/flow-git-follow.md: a flow from the followed branch changes only with a commit
+    there; the assistant neither opens it to change it nor saves a plan made before it came."""
+    c = TestClient(app)
+    flow_id = _saved_flow(session, world)
+    draft = ok(c, world["write"], "flow_draft_open", flow_id=flow_id)["draft_id"]
+    ok(c, world["write"], "flow_change_step", draft_id=draft, node="op-1",
+       params={"column": "status", "operator": "eq", "value": "late"})
+    session.exec(update(Flow).where(Flow.id == flow_id).values(git_managed=True))
+    session.commit()
+    is_error, words = call(c, world["write"], "flow_draft_open", flow_id=flow_id)
+    assert is_error and "comes from Git" in words
+    is_error, words = call(c, world["write"], "plan_save_flow", draft_id=draft)
+    assert is_error and "comes from Git" in words

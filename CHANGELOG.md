@@ -15,6 +15,49 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   to a temporary folder instead of memory. The editor's Run of a flow with scripts, containers or
   models runs its draft; the assistant runs and schedules only published flows (a flow its plan
   creates is published by the confirmed plan); a flow's test rows leave the storage with the test.
+  - A branch that does not exist yet is made by the first commit from the repository's default
+    branch (a merge request `dev` into `main` can be opened); only an empty repository starts a
+    new history. A following installation reports a missing branch as an error.
+  - A push the server refuses as a whole is retried commit by commit, so the error stays on the
+    right commit, the one «Skip» skips. After a skip, «Write every published flow now» realigns the
+    folder. A protected branch refuses every commit: skipping does not help.
+  - The clone is shallow and on disk, in a temporary folder; a branch that moved is recognised and
+    the commits redone on its tip (up to 3 times); folders left by a killed process are removed.
+  - Renaming or moving a published flow, or a folder holding published flows, queues the move of
+    the file at once.
+  - The folder's marker holds the installation's id (`git.writerId`, else a print of the first
+    encryption key; with a rotated key any configured key's print is accepted). A copy of the
+    database started with the same key is not told apart: switch Git off on it first.
+  - The exported file carries `exported_from.installation`. An import matches by id only a file
+    from the same installation; following, a file's identity is (installation, flow id), so a
+    rebuilt development keeps the flows' schedules and history.
+  - `git.committerName` and `git.committerEmail` set the committer (default
+    «Tabularia <tabularia@localhost>»); the author stays whoever published.
+  - `http://` is refused for a saved URL too when `git.allowHttp` is switched off later.
+  - Changing the repository, branch or folder, or switching writing on, clears the shown error and
+    commit, drops the waiting commits and writes every published flow, after a confirmation that
+    says how many are dropped; a new token retries the queue at once. Written entries stay 90 days.
+  - The repository holds the published flows of all folders, personal ones too, with the folders'
+    names in the paths: folder permissions do not apply there.
+  - Following: the clock is the database's; an unreadable tip is retried after a growing wait up
+    to 30 minutes (at once on the webhook, «Sync now» or a change of the map); one file's error,
+    even an unexpected one, stays on that file; a reference to a flow another file of the same
+    commit is about to create waits for it; changing a map entry applies again the files that name
+    it; a file applied at once by another replica is applied again next round.
+  - The webhook accepts `X-Hub-Signature-256`, `X-Hub-Signature`, `X-Gitea-Signature` or
+    `X-Gitlab-Token`, a body up to 25 MB, and answers 401 to an unsigned request even when no
+    branch is followed.
+  - Documented how to recover a file removed by mistake (restore from the trash, then revert) and
+    that an emergency fix on `main` must also be made in development.
+  - Draft and published: the clean-up of old versions never deletes a published one; Run from the
+    editor runs the draft for whoever may edit, and for someone who may only run it only when the
+    draft equals the published version; a scheduled run waits for an editor trial in progress;
+    saving a schedule or renaming writes only those fields; a flow that came from Git while it
+    was saved refuses the save (409); publishing a flow never published checks the rights on all
+    its script and container nodes and pinned models; the dbt export with the AI uses the
+    published version. The assistant neither opens nor saves a flow from Git.
+  - Tests: the unique rule fails when one of its columns is gone; test rows already written are
+    removed from the storage when creating or changing a test fails halfway.
 - **An installation can follow a branch of the Git repository.** In **Administration → Git**,
   an installation (production) chooses «Follow a branch» instead of writing to one: the flows
   whose files are on that branch (`main`, say, where another installation's publications are

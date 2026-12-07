@@ -68,5 +68,16 @@ export function versionNoteParts(note: string): { key: string; params: Record<st
 
 /** The message of a publication the migration wrote itself; null for what a person typed. */
 export function publishMessageKey(message: string): string | null {
-  return message === 'published at the upgrade' ? 'flows.versionPublishedAtUpgrade' : null
+  if (message === 'published at the upgrade') return 'flows.versionPublishedAtUpgrade'
+  if (message === 'created by the assistant') return 'flows.versionCreatedByAssistant'
+  return null
+}
+
+/**
+ * Whether the editor's Run asks for the DRAFT (?draft=1): only for who may edit the flow and only when
+ * the draft differs from the published version. Otherwise the server runs the published version
+ * (RUN right is enough). A flow from Git is read-only here yet still runs as it is, so the right to edit is not asked of it.
+ */
+export function runsDraft(canEdit: boolean, hasUnpublishedChanges: boolean, gitManaged: boolean): boolean {
+  return (canEdit || gitManaged) && hasUnpublishedChanges
 }

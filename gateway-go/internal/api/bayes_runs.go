@@ -127,26 +127,46 @@ func scanBayesRun(scan func(...any) error) (*bayesRun, error) {
 }
 
 // bayesFlowOpens is the person's right to the flow's runs, the report's: VIEW on its folder and the flow opens for them. The
-// definition is returned for the node's label.
-func bayesFlowOpens(q *request, flowID int64) (string, bool, error) {
+// definitions are returned for the node's label: the published one first (what production runs),
+// then the draft (what the editor's Run runs).
+func bayesFlowOpens(q *request, flowID int64) (flowDefs, bool, error) {
 	var project int64
 	var definition string
-	err := q.d.DB.QueryRow(q.ctx, `SELECT project_id, definition FROM flows WHERE id = $1`, flowID).Scan(&project, &definition)
+	var published *string
+	err := q.d.DB.QueryRow(q.ctx, `SELECT project_id, definition, published_definition FROM flows WHERE id = $1`, flowID).Scan(&project,
+		&definition, &published)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return "", false, nil
+			return nil, false, nil
 		}
-		return "", false, err
+		return nil, false, err
 	}
 	ok, err := q.c.Has(q.ctx, project, perm.View)
 	if err != nil || !ok {
-		return "", false, err
+		return nil, false, err
 	}
 	ref, err := q.acc.EnsureCanOpen(q.ctx, definition)
 	if err != nil || ref != nil {
-		return "", false, err
+		return nil, false, err
 	}
-	return definition, true, nil
+	defs := flowDefs{definition}
+	if published != nil {
+		defs = flowDefs{*published, definition}
+	}
+	return defs, true, nil
+}
+
+// flowDefs are a flow's definitions, the one that runs first.
+type flowDefs []string
+
+// modelNode is the model node of that id in the first definition that has it.
+func (d flowDefs) modelNode(id any) pyjson.Object {
+	for _, def := range d {
+		if n := modelNode(def, id); n != nil {
+			return n
+		}
+	}
+	return nil
 }
 
 type bayesRunListed struct {
@@ -183,7 +203,7 @@ func listBayesModelRuns(d *Deps, w http.ResponseWriter, r *http.Request, p *auth
 		Runs   []bayesRunListed `json:"runs"`
 		Hidden int              `json:"hidden"`
 	}{Runs: []bayesRunListed{}}
-	definitions := map[int64]string{}
+	definitions := map[int64]flowDefs{}
 	opens := map[int64]bool{}
 	hidden := map[int64]bool{}
 	for _, u := range uses {
@@ -201,7 +221,7 @@ func listBayesModelRuns(d *Deps, w http.ResponseWriter, r *http.Request, p *auth
 			continue
 		}
 		item := bayesRunListed{FlowID: u.FlowID, FlowName: u.FlowName, NodeID: u.NodeID, PinnedVersion: u.Version}
-		if node := modelNode(definitions[u.FlowID], u.NodeID); node != nil {
+		if node := definitions[u.FlowID].modelNode(u.NodeID); node != nil {
 			item.NodeLabel, _ = pyjson.Obj(pyjson.Or(node.Value("data"), pyjson.Object{})).Value("label").(string)
 		}
 		run, err := latestBayesRun(q.ctx, d, u.FlowID, u.NodeID, m.ID)
@@ -278,7 +298,7 @@ func getBayesRunFacts(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.P
 		return
 	}
 	nodeID, hasNode := run.info.Get("node_id")
-	if !can || !hasNode || modelNode(definition, nodeID) == nil {
+	if !can || !hasNode || definition.modelNode(nodeID) == nil {
 		notFound()
 		return
 	}

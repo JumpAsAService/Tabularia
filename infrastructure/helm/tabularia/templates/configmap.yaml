@@ -163,6 +163,12 @@ GIT__ALLOW_HTTP: {{ include "tabularia.env" (.Values.git.allowHttp) }}
 {{- with .Values.git.writerId }}
 GIT__WRITER_ID: {{ include "tabularia.env" . }}
 {{- end }}
+{{- with .Values.git.committerName }}
+GIT__COMMITTER_NAME: {{ include "tabularia.env" . }}
+{{- end }}
+{{- with .Values.git.committerEmail }}
+GIT__COMMITTER_EMAIL: {{ include "tabularia.env" . }}
+{{- end }}
 {{- if .Values.git.caCert }}
 # the Git server's certificate authority, mounted by templates/gateway.yaml
 GIT__CA_FILE: "/etc/tabularia/git-ca/ca.crt"

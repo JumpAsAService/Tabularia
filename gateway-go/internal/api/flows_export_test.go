@@ -138,6 +138,7 @@ func exportedNode(t *testing.T, flow map[string]any, id string) map[string]any {
 }
 
 func TestOnTheSameInstallationEveryObjectIsFoundAndTheFlowComesBackAsANewOne(t *testing.T) {
+	t.Setenv("GIT__WRITER_ID", "test-writer") // the test world has no key to print: its files name it so
 	w := newExportWorld(t)
 	file, _ := w.export()
 	plan := w.plan(file)

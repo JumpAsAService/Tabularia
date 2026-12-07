@@ -360,7 +360,8 @@ repository of its own keeps it small. The webhook a followed branch may call is
 |---|---|
 | `git.caCert` | The authority (PEM) of a Git server with a company certificate |
 | `git.allowHttp` | Allow an `http://` repository: a trial server inside the cluster only |
-| `git.writerId` | How the installation names itself in the folder it writes (empty: a print of its key) |
+| `git.writerId` | How the installation names itself in the folder it writes (empty: a print of its key; set it on a copy of the database run with the same key) |
+| `git.committerName`, `git.committerEmail` | Who commits, for a server whose push rules accept only known committers (empty: Tabularia) |
 
 ## Storage and `/tmp`
 

@@ -370,7 +370,8 @@ func TestTheWebhookWakesTheLoopOnlyWhenSigned(t *testing.T) {
 		w.mux.ServeHTTP(rec, r)
 		return rec.Code
 	}
-	if code := post("X-Gitlab-Token", "x"); code != http.StatusNotFound {
+	// following nothing is not said to an unsigned request
+	if code := post("X-Gitlab-Token", "x"); code != http.StatusUnauthorized {
 		t.Fatalf("following nothing: %d", code)
 	}
 	w.followOn(t, gitBare(t))
@@ -404,7 +405,8 @@ func TestTheWebhookWakesTheLoopOnlyWhenSigned(t *testing.T) {
 		}
 	}
 	for _, c := range []struct{ header, value string }{
-		{"X-Hub-Signature-256", "sha256=" + sig}, {"X-Gitea-Signature", sig}, {"X-Gitlab-Token", got["secret"]},
+		{"X-Hub-Signature-256", "sha256=" + sig}, {"X-Hub-Signature", "sha256=" + sig}, {"X-Gitea-Signature", sig},
+		{"X-Gitlab-Token", got["secret"]},
 	} {
 		if _, err := w.db.Exec(w.ctx, `UPDATE git_settings SET follow_wake_at = NULL`); err != nil {
 			t.Fatal(err)

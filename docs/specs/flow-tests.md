@@ -23,6 +23,8 @@ duplicates rows, a column that becomes empty) is stopped before it reaches what 
 | When | «Run the tests» in the editor, any time; and before every publication: all of the flow's tests |
 | A failed test | The publication is **refused** with what failed; an **administrator** may publish all the same with a reason, recorded in the audit and on the version |
 | A flow with no test | Publishes as before |
+| The unique rule | It **fails** when one of its columns is no longer in the result |
+| A failed creation | When creating or changing a test fails halfway, the test rows already written are removed from the storage |
 | Test rows | Written once as a Parquet file of the engine's storage (`out/flow-tests/…`), with the columns and types of the source; kept with the test |
 | Who | Whoever may edit the flow makes, changes and deletes its tests; whoever may open it runs them |
 

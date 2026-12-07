@@ -11,9 +11,9 @@ import { errMessage } from '~/composables/useApi'
 import { useFormat } from '~/composables/useFormat'
 import { useAdminGit } from '~/composables/useAdminGit'
 import {
-  adminGitBody, adminGitCanRetry, adminGitDirty, adminGitDraftFrom, adminGitFacts, adminGitFileTone,
+  adminGitBody, adminGitCanCheck, adminGitCanRetry, adminGitDirty, adminGitDraftFrom, adminGitFacts, adminGitFileTone,
   adminGitFolderLabel, adminGitFollowFacts, adminGitFollowing, adminGitMapBody, adminGitNeedsHttps,
-  adminGitPolls, adminGitRefKey, adminGitSaveEffects, adminGitShortHash, adminGitStuck, adminGitWebhookUrl, type AdminGitCheck, type AdminGitFollow,
+  adminGitPolls, adminGitRefKey, adminGitSaveEffects, adminGitShortHash, adminGitSkipKey, adminGitStuck, adminGitStuckKindKey, adminGitWebhookUrl, type AdminGitCheck, type AdminGitFollow,
   type AdminGitMissing, type AdminGitState,
 } from '~/composables/adminGitForm'
 
@@ -40,14 +40,23 @@ const secretBusy = ref(false)
 const syncing = ref(false)
 const mapping = ref('') // the key of the reference being saved
 
+// A read that started before a write (save, retry, skip…) can arrive after it with the older state:
+// a write bumps the generation when it starts and when its answer is taken, and a read whose
+// generation is no longer the current one is dropped.
+let stateGeneration = 0
+function writeStarted() { stateGeneration++ }
+
 function take(s: AdminGitState) {
+  stateGeneration++
   state.value = s
   emit('state', s.enabled)
 }
 
 async function load(quiet = false) {
+  const generation = stateGeneration
   try {
     const s = await api.get()
+    if (generation !== stateGeneration) return
     // the form fills only the first time: the periodic update must not delete what is being written
     if (!state.value) draft.value = adminGitDraftFrom(s)
     take(s)
@@ -104,7 +113,7 @@ async function copy(text: string) {
 }
 
 async function newSecret() {
-  if (state.value?.webhook_secret_set && !(await confirmAction(t('adminGit.confirmNewSecret'), 'overwrite'))) return
+  if (state.value?.webhook_secret_set && !(await confirmAction(t('adminGit.confirmNewSecret'), 'rotate'))) return
   secretBusy.value = true
   try {
     secret.value = (await api.webhookSecret()).secret
@@ -119,6 +128,7 @@ async function newSecret() {
 async function syncNow() {
   syncing.value = true
   try {
+    writeStarted()
     take(await api.sync())
     await loadFollow(true)
   } catch (e) {
@@ -163,17 +173,25 @@ const dirty = computed(() => adminGitDirty(draft.value, state.value))
 const facts = computed(() => adminGitFacts(state.value))
 const retryable = computed(() => adminGitCanRetry(state.value))
 const stuck = computed(() => adminGitStuck(state.value))
+function stuckKind(kind: string): string {
+  const key = adminGitStuckKindKey(kind)
+  return key ? t(key) : kind
+}
 const needsHttps = computed(() => !!state.value && adminGitNeedsHttps(draft.value.url, state.value.allow_http))
-const canCheck = computed(() => !!draft.value.url.trim() && (!!state.value?.token_set || !!draft.value.token.trim()))
+const canCheck = computed(() => adminGitCanCheck(draft.value, state.value))
 
 async function save() {
   // what the change does to the flows is said before it is done
   const effects = adminGitSaveEffects(draft.value, state.value)
   if (effects.length) {
-    const ask = effects.map((k) => t(`adminGit.confirm.${k}`)).join(' ')
-    if (!(await confirmAction(ask, effects.includes('stopWrite') && effects.length === 1 ? 'disable' : effects.includes('enterFollow') ? 'overwrite' : 'confirm'))) return
+    const ask = effects.map((k) => (k === 'moveWrite' && (state.value?.waiting ?? 0) > 0
+      ? `${t('adminGit.confirm.moveWrite')} ${t('adminGit.confirm.moveWriteDropped', { count: state.value!.waiting })}`
+      : t(`adminGit.confirm.${k}`))).join(' ')
+    const writes = effects.includes('startWrite') || effects.includes('moveWrite')
+    if (!(await confirmAction(ask, effects.includes('stopWrite') && effects.length === 1 ? 'disable' : writes || effects.includes('enterFollow') ? 'replace' : 'confirm', writes ? { destructive: true } : {}))) return
   }
   saving.value = true
+  writeStarted()
   try {
     const s = await api.save(adminGitBody(draft.value))
     draft.value = adminGitDraftFrom(s)
@@ -200,8 +218,9 @@ async function runCheck() {
 }
 
 async function writeAll() {
-  if (!(await confirmAction(t('adminGit.confirmWriteAll'), 'overwrite'))) return
+  if (!(await confirmAction(t('adminGit.confirmWriteAll'), 'replace'))) return
   working.value = true
+  writeStarted()
   try {
     take(await api.writeAll())
     toast.success(t('adminGit.writeAllQueued'))
@@ -214,6 +233,7 @@ async function writeAll() {
 
 async function retry() {
   working.value = true
+  writeStarted()
   try {
     take(await api.retry())
   } catch (e) {
@@ -224,8 +244,9 @@ async function retry() {
 }
 
 async function skipStuck() {
-  if (!(await confirmAction(t('adminGit.confirmSkip'), 'confirm', { destructive: true }))) return
+  if (!(await confirmAction(t(adminGitSkipKey(stuck.value?.kind ?? '')), 'confirm', { destructive: true }))) return
   working.value = true
+  writeStarted()
   try {
     take(await api.skip())
     toast.success(t('adminGit.skipped'))
@@ -313,7 +334,7 @@ const tone = computed<'off' | 'ok' | 'error' | 'waiting'>(() => {
         <p v-else-if="facts.nextTry" class="last-error">{{ $t('adminGit.nextTry', { when: fmt.dateTime(facts.nextTry) }) }}</p>
         <div v-if="stuck" class="stuck" role="alert" data-testid="git-stuck">
           <p><TriangleAlert :size="14" aria-hidden="true" /> <strong>{{ $t('adminGit.stuckTitle') }}</strong></p>
-          <p class="small">{{ $t('adminGit.stuckWhat', { path: stuck.path, kind: stuck.kind, attempts: stuck.attempts }) }}</p>
+          <p class="small">{{ $t('adminGit.stuckWhat', { path: stuck.path, kind: stuckKind(stuck.kind), attempts: stuck.attempts }) }}</p>
           <p v-if="stuck.last_error && stuck.last_error !== facts.error" class="last-error"><code>{{ stuck.last_error }}</code></p>
           <div v-if="editable" class="actions">
             <button type="button" :disabled="working" @click="retry"><LoaderCircle v-if="working" :size="13" class="spin" /><RotateCcw v-else :size="13" /> {{ $t('adminGit.retry') }}</button>
@@ -461,6 +482,7 @@ const tone = computed<'off' | 'ok' | 'error' | 'waiting'>(() => {
       <template v-else>
         <p class="hint muted small">{{ $t('adminGit.contents') }}</p>
         <p class="hint muted small">{{ $t('adminGit.notContents') }}</p>
+        <p class="hint muted small" data-testid="git-write-note">{{ $t('adminGit.writeNote') }}</p>
       </template>
 
       <label class="tick">

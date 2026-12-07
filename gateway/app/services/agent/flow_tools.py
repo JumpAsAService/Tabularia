@@ -160,6 +160,12 @@ async def flow_draft_new(ctx: ToolContext, a: DraftNewArgs) -> dict:
     return await in_thread(ctx, work)
 
 
+def _from_git(name: str) -> str:
+    """Why a flow from the followed Git branch is not changed by the assistant."""
+    return (f"Flow «{name}» comes from Git (the branch this installation follows): it is changed in the "
+            "repository, with a commit, not here.")
+
+
 class DraftOpenArgs(BaseModel):
     flow_id: int
 
@@ -173,6 +179,8 @@ async def flow_draft_open(ctx: ToolContext, a: DraftOpenArgs) -> dict:
         flow = flows_routes.get_flow(a.flow_id, user=user, session=session)
         if not perm_service.has_capability(session, user, flow.project_id, Capability.EDIT):
             raise ToolError(f"The user can read flow {flow.id} but not change it (it needs EDIT on its folder).")
+        if flow.git_managed:
+            raise ToolError(_from_git(flow.name))
         d = _new_draft(session, ctx, flow_id=flow.id, base_hash=fingerprint(flow.definition), name=flow.name,
                        project_id=flow.project_id, engine=flow.engine,
                        definition=flow.definition or '{"nodes": [], "edges": []}')
@@ -364,6 +372,8 @@ async def plan_save_flow(ctx: ToolContext, a: PlanSaveArgs) -> dict:
             raise ToolError(f"Flow {snap['flow_id']} no longer exists.")
         if not perm_service.has_capability(session, user, flow.project_id, Capability.EDIT):
             raise ToolError(f"The user cannot change flow «{flow.name}» (it needs EDIT on its folder).")
+        if flow.git_managed:
+            raise ToolError(_from_git(flow.name))
         if fingerprint(flow.definition) != snap["base_hash"]:
             raise ToolError(f"Flow «{flow.name}» was changed in Tabularia after the draft was opened: open it again "
                             "with flow_draft_open and redo the changes on the current version.")
@@ -431,6 +441,8 @@ async def _apply_save_flow(ctx: ToolContext, a: dict, results: list[dict]) -> di
             flow = session.get(Flow, a["flow_id"])
             if flow is None:
                 raise ToolError(f"Flow {a['flow_id']} no longer exists: nothing saved.")
+            if flow.git_managed:
+                raise ToolError(_from_git(flow.name) + " Nothing saved.")
             if fingerprint(flow.definition) != a["base_hash"]:
                 raise ToolError(f"Flow «{flow.name}» was changed in Tabularia after the plan was made: nothing saved. "
                                 "Open it again and make a new plan.")

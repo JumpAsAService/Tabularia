@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/jackc/pgx/v5"
@@ -354,6 +355,16 @@ func putGitSettings(d *Deps) adminHandler {
 				if _, err := tx.Exec(ctx, `UPDATE flows SET git_path = NULL WHERE git_path IS NOT NULL`); err != nil {
 					return err
 				}
+				// the old place's error and commit say nothing of the new one
+				if _, err := tx.Exec(ctx, `UPDATE git_settings SET last_error = NULL, last_error_at = NULL, last_commit = NULL,
+					last_commit_at = NULL WHERE id = 1`); err != nil {
+					return err
+				}
+			} else if tokenChanged {
+				// a new token: what waits is tried at once, not after the wait the old one earned
+				if _, err := tx.Exec(ctx, `UPDATE git_outbox SET next_try_at = NULL WHERE done_at IS NULL`); err != nil {
+					return err
+				}
 			}
 			if writeAll {
 				return q.gitQueueAll(tx, in.Folder, "Tabularia: every published flow")
@@ -394,7 +405,13 @@ func tokenFollows(kept *gitSettings, in gitSettingsIn) string {
 
 // remoteOf is the repository the settings say, with the token decrypted.
 func remoteOf(d *Deps, s *gitSettings) (flowgit.Remote, error) {
-	rem := flowgit.Remote{URL: s.URL, Branch: s.Branch, Username: s.Username}
+	rem := flowgit.Remote{URL: s.URL, Branch: s.Branch, Username: s.Username,
+		CommitterName: os.Getenv("GIT__COMMITTER_NAME"), CommitterEmail: os.Getenv("GIT__COMMITTER_EMAIL")}
+	// kept from when plain http was allowed: the token is never sent in clear once it is not
+	if u, err := url.Parse(s.URL); err == nil && strings.EqualFold(u.Scheme, "http") && !gitAllowHTTP() {
+		return rem, errors.New("the repository's URL begins with http://, which this installation no longer allows (git.allowHttp): " +
+			"enter an https:// URL")
+	}
 	// a server with a private authority: its certificate, mounted by the chart (git.caBundle)
 	if file := strings.TrimSpace(os.Getenv("GIT__CA_FILE")); file != "" {
 		ca, err := os.ReadFile(file)
@@ -438,9 +455,13 @@ func checkGit(d *Deps) adminHandler {
 		}
 		s := *kept
 		s.URL, s.Branch, s.Username = in.URL, in.Branch, in.Username
-		rem, err := remoteOf(d, &s)
+		var rem flowgit.Remote
 		if in.Token != nil && strings.TrimSpace(*in.Token) != "" {
-			rem.Token, err = strings.TrimSpace(*in.Token), nil
+			s.TokenEncrypted = nil // the form's token: the kept one, unreadable or not, is not used
+			rem, err = remoteOf(d, &s)
+			rem.Token = strings.TrimSpace(*in.Token)
+		} else {
+			rem, err = remoteOf(d, &s)
 		}
 		if err != nil {
 			server.JSON(w, http.StatusOK, map[string]any{"ok": false, "detail": err.Error()})
@@ -448,10 +469,17 @@ func checkGit(d *Deps) adminHandler {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		defer cancel()
-		head, err := flowgit.Check(ctx, rem)
+		head, from, err := flowgit.Check(ctx, rem)
 		switch {
 		case err != nil:
 			server.JSON(w, http.StatusOK, map[string]any{"ok": false, "detail": scClip(err.Error(), 500)})
+		case head == "" && in.Mode == gitFollow:
+			server.JSON(w, http.StatusOK, map[string]any{"ok": false, "empty": true,
+				"detail": fmt.Sprintf("The repository answers, but it has no branch «%s» yet: there is nothing to follow", in.Branch)})
+		case head == "" && from != "":
+			server.JSON(w, http.StatusOK, map[string]any{"ok": true, "empty": true,
+				"detail": fmt.Sprintf("The repository answers; the branch «%s» is not there yet: the first commit makes it from «%s»",
+					in.Branch, from)})
 		case head == "":
 			server.JSON(w, http.StatusOK, map[string]any{"ok": true, "empty": true,
 				"detail": fmt.Sprintf("The repository answers; the branch «%s» has no commit yet: the first commit makes it", in.Branch)})
@@ -566,11 +594,20 @@ func gitName(name string) string {
 	if strings.HasPrefix(s, ".") {
 		s = "_" + s[1:]
 	}
+	// a file's name holds 255 bytes: room is left for « (id)» and the extension
+	for len(s) > gitNameMax {
+		_, size := utf8.DecodeLastRuneInString(s)
+		s = s[:len(s)-size]
+	}
 	if s == "" {
 		s = "_"
 	}
 	return s
 }
+
+const gitNameMax = 200
+
+const gitOutboxDays = 90
 
 // gitQueueLock is taken, for its transaction, by every transaction that queues an entry or
 // changes where flows' files are (a publication, a flow to the trash or back, the settings,
@@ -823,6 +860,46 @@ func publishCommitMessage(f *flowRow, version int64, message, forced string) str
 	return first + body + "\n"
 }
 
+// gitFolderMoved queues the move of the files of the published flows under a folder renamed or
+// moved; nothing when Git does not write.
+func (q *request) gitFolderMoved(folder int64, name string) error {
+	return pgx.BeginFunc(q.ctx, q.d.DB, func(tx pgx.Tx) error {
+		if err := gitQueueLocked(q.ctx, tx); err != nil {
+			return err
+		}
+		if s, err := readGit(q.ctx, tx); err != nil || !s.writes() {
+			return err
+		}
+		rows, err := tx.Query(q.ctx, `WITH RECURSIVE tree AS (SELECT id FROM projects WHERE id = $1
+			UNION ALL SELECT p.id FROM projects p JOIN tree t ON p.parent_id = t.id)
+			SELECT `+flowColumns+` FROM flows WHERE project_id IN (SELECT id FROM tree) AND published_definition IS NOT NULL
+			ORDER BY id`, folder)
+		if err != nil {
+			return err
+		}
+		var flows []*flowRow
+		for rows.Next() {
+			f, err := scanFlow(rows)
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			flows = append(flows, f)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, f := range flows {
+			if _, err := q.gitQueueWrite(tx, f, *f.PublishedDefinition, fmt.Sprintf("Move «%s» (its folder «%s» renamed or moved)\n\nFlow: %s",
+				f.Name, name, f.Name), true); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // gitRestoredTx queues, in the restore's transaction, the file of a flow back from the trash,
 // if it was published.
 func (q *request) gitRestoredTx(tx pgx.Tx, id int64) error {
@@ -847,7 +924,17 @@ type gitEntry struct {
 }
 
 func gitLoop(ctx context.Context, d *Deps) {
+	flowgit.RemoveStale(time.Hour) // clones of a process killed while it wrote
+	var pruned time.Time
 	for ctx.Err() == nil {
+		if time.Since(pruned) > time.Hour {
+			pruned = time.Now()
+			// what was written stays as a record for 90 days
+			if _, err := d.DB.Exec(ctx, `DELETE FROM git_outbox WHERE done_at IS NOT NULL AND done_at < $1`,
+				nowNaive().AddDate(0, 0, -gitOutboxDays)); err != nil && ctx.Err() == nil {
+				d.Log.Warn("git: pruning the written commits", "err", err)
+			}
+		}
 		if err := gitRound(ctx, d, time.Now().UTC()); err != nil && !errors.Is(err, context.Canceled) {
 			d.Log.Warn("git: the commits not written", "err", err)
 		}
@@ -926,10 +1013,14 @@ func gitRound(ctx context.Context, d *Deps, now time.Time) error {
 		return nil
 	}
 	changes := make([]flowgit.Change, 0, len(entries))
-	for _, e := range entries {
+	for i, e := range entries {
 		c, err := changeOf(e)
 		if err != nil {
-			return gitFailed(ctx, conn, entries[0], naive, err)
+			if i == 0 {
+				return gitFailed(ctx, conn, e, naive, err)
+			}
+			entries = entries[:i] // the ones before it are written; it waits first next time
+			break
 		}
 		changes = append(changes, c)
 	}
@@ -937,15 +1028,24 @@ func gitRound(ctx context.Context, d *Deps, now time.Time) error {
 	if err != nil {
 		return gitFailed(ctx, conn, entries[0], naive, err)
 	}
-	rem.Folder, rem.Writer = s.Folder, gitWriter(d)
-	var shas []string
-	for try := 1; ; try++ {
-		wctx, cancel := context.WithTimeout(ctx, gitTimeout)
-		shas, err = flowgit.Apply(wctx, rem, changes, now)
-		cancel()
-		if !errors.Is(err, flowgit.ErrMoved) || try >= gitTries {
-			break
+	rem.Folder, rem.Writer, rem.Also = s.Folder, gitWriter(d), gitWriterAlso(d)
+	write := func(changes []flowgit.Change) (shas []string, err error) {
+		for try := 1; ; try++ {
+			wctx, cancel := context.WithTimeout(ctx, gitTimeout)
+			shas, err = flowgit.Apply(wctx, rem, changes, now)
+			cancel()
+			if !errors.Is(err, flowgit.ErrMoved) || try >= gitTries {
+				return shas, err
+			}
 		}
+	}
+	shas, err := write(changes)
+	if err != nil && len(changes) > 1 && !errors.Is(err, flowgit.ErrMoved) && ctx.Err() == nil {
+		// the push as a whole is refused (a hook, a secret scanner): the first one alone says
+		// whether it is the one refused; when it is not, it is written and the next round
+		// tries the others, so the error stays on the commit it is about, the one skipped
+		entries, changes = entries[:1], changes[:1]
+		shas, err = write(changes)
 	}
 	if err != nil {
 		return gitFailed(ctx, conn, entries[0], naive, err)
@@ -1027,18 +1127,40 @@ func gitFailed(ctx context.Context, conn *pgxpool.Conn, first gitEntry, now time
 	return cause
 }
 
-// gitWriter is this installation as the folder it writes names it (flowgit.WriterFile): set by
-// GIT__WRITER_ID, or a print of the installation's key (two installations never share one).
+// gitWriter is this installation as the folder it writes names it (flowgit.WriterFile), and as
+// a flow's file says where it was exported (exported_from.installation): set by GIT__WRITER_ID,
+// or a print of the installation's first key (two installations with their own keys never share
+// one; a copy of the database run with the same key does: docs/integrations/git.md).
 func gitWriter(d *Deps) string {
 	if id := strings.TrimSpace(os.Getenv("GIT__WRITER_ID")); id != "" {
 		return id
 	}
-	key := strings.TrimSpace(strings.Split(d.Config.FernetKey, ",")[0])
-	if key == "" {
+	prints := keyPrints(d)
+	if len(prints) == 0 {
 		return ""
 	}
-	sum := sha256.Sum256([]byte("tabularia git writer\x00" + key))
-	return "tabularia-" + hex.EncodeToString(sum[:8])
+	return prints[0]
+}
+
+// gitWriterAlso are the other names this installation had: the prints of its other keys (the
+// key rotated, «new,old», the folder written with the old one is still its own).
+func gitWriterAlso(d *Deps) []string {
+	prints := keyPrints(d)
+	if strings.TrimSpace(os.Getenv("GIT__WRITER_ID")) == "" && len(prints) > 0 {
+		return prints[1:]
+	}
+	return prints
+}
+
+func keyPrints(d *Deps) []string {
+	var out []string
+	for _, key := range strings.Split(d.Config.FernetKey, ",") {
+		if key = strings.TrimSpace(key); key != "" {
+			sum := sha256.Sum256([]byte("tabularia git writer\x00" + key))
+			out = append(out, "tabularia-"+hex.EncodeToString(sum[:8]))
+		}
+	}
+	return out
 }
 
 // gitCatchUp queues the file of a flow the assistant created and published (Python, which writes
@@ -1074,6 +1196,9 @@ func gitCatchUp(ctx context.Context, d *Deps) error {
 		}
 		q := d.jobRequest(ctx, u)
 		err = pgx.BeginFunc(ctx, d.DB, func(tx pgx.Tx) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if err := gitQueueLocked(ctx, tx); err != nil {
 				return err
 			}
@@ -1086,7 +1211,14 @@ func gitCatchUp(ctx context.Context, d *Deps) error {
 			return err
 		})
 		if err != nil {
-			return err
+			if ctx.Err() != nil {
+				return err
+			}
+			// that flow's file is not written; the queue goes on, and the panel says why
+			why := scClip(fmt.Sprintf("the file of flow %d (created by the assistant) cannot be made: %v", x.id, err), 1000)
+			if _, err := d.DB.Exec(ctx, `UPDATE git_settings SET last_error = $1, last_error_at = $2 WHERE id = 1`, why, nowNaive()); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

@@ -52,7 +52,18 @@ test('the notes the gateway writes itself are translated', () => {
   assert.deepEqual(rules.versionNoteParts('imported from file'), { key: 'flows.versionImportedNoName', params: {} })
   assert.equal(rules.versionNoteParts('edited'), null)
   assert.equal(rules.publishMessageKey('published at the upgrade'), 'flows.versionPublishedAtUpgrade')
+  assert.equal(rules.publishMessageKey('created by the assistant'), 'flows.versionCreatedByAssistant')
   assert.equal(rules.publishMessageKey('fixed the join'), null)
+})
+
+test('the editor runs the draft only for who may edit and only when it differs from the published version', () => {
+  assert.equal(rules.runsDraft(true, true, false), true)
+  assert.equal(rules.runsDraft(true, false, false), false) // nothing unpublished: the published version is the same
+  assert.equal(rules.runsDraft(false, true, false), false) // no right to edit: the published version, RUN is enough
+  assert.equal(rules.runsDraft(false, false, false), false)
+  assert.equal(rules.runsDraft(false, true, true), true) // a flow from Git is read-only yet runs as its draft
+  assert.equal(rules.runsDraft(false, false, true), false)
+  assert.match(editor, /runsDraft\(!observerOnly\.value, hasUnpublished\.value, gitManaged\.value\)/)
 })
 
 test('Git administration: what a save changes is said first, the stuck commit is shown, the status is polled', () => {
@@ -64,7 +75,7 @@ test('Git administration: what a save changes is said first, the stuck commit is
   assert.deepEqual(git.adminGitSaveEffects(d({ enabled: false }), s({ mode: 'follow' })), ['leaveFollow'])
   assert.deepEqual(git.adminGitSaveEffects(d({ mode: 'follow' }), s({ enabled: false })), ['enterFollow'])
   assert.deepEqual(git.adminGitSaveEffects(d({ enabled: true }), s()), [])
-  assert.deepEqual(git.adminGitSaveEffects(d({ enabled: true }), s({ enabled: false })), [])
+  assert.deepEqual(git.adminGitSaveEffects(d({ enabled: true }), s({ enabled: false })), ['startWrite'])
   assert.deepEqual(git.adminGitSaveEffects(d(), null), [])
   const w = { id: 1, kind: 'flow', path: 'a.json', message: 'm', last_error: 'boom', attempts: 2 }
   assert.equal(git.adminGitStuck(s({ first_waiting: w })), w)
@@ -116,7 +127,7 @@ test('a save under way is not started twice, and the buttons wait for it', () =>
 })
 
 test('the editor runs the draft for the flows with control nodes', () => {
-  assert.match(editor, /flowsApi\.runNow\(flowId\.value!, 'development', true\)/)
+  assert.match(editor, /flowsApi\.runNow\(flowId\.value!, 'development', runsDraft\(/)
   assert.match(flowsApi, /draft \? '&draft=1' : ''/)
   assert.doesNotMatch(flowsPage, /runNow\([^)]*true/)
 })
@@ -169,7 +180,7 @@ for (const lang of ['en', 'it', 'de', 'es', 'fr']) {
     const src = read(`../i18n/locales/${lang}.gen.ts`)
     for (const k of ['gitReadOnly', 'gitSaveHint', 'gitManagedBranch', 'nothingToPublish', 'runningTests', 'forcedTag', 'forcedTitle', 'forcedReason',
       'saveDraftFailed', 'versionImported', 'versionImportedNoName', 'versionPublishedAtUpgrade', 'versionFromGit', 'fromGit', 'fromGitTitle',
-      'enterFollow', 'leaveFollow', 'stopWrite', 'confirmSkip', 'skipped', 'stuckTitle', 'stuckWhat', 'colCommit']) {
+      'enterFollow', 'leaveFollow', 'stopWrite', 'confirmSkip', 'skipped', 'stuckTitle', 'stuckWhat', 'colCommit', 'startWrite', 'moveWrite', 'moveWriteDropped', 'writeNote', 'confirmSkipRemove', 'confirmSkipAll', 'stuckKind', 'versionCreatedByAssistant']) {
       assert.match(src, new RegExp(`"${k}": `), `${lang} ${k}`)
     }
     assert.doesNotMatch(src, /"asNew": "[^"]*\{name\}/)

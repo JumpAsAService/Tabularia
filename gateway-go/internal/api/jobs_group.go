@@ -379,8 +379,12 @@ func (q *queue) flowCell(ctx context.Context, id, userID int64, trigger string, 
 		var liveID int64
 		var mode *string
 		var started time.Time
-		err = d.DB.QueryRow(ctx, `SELECT id, engine_mode, started_at FROM runs WHERE kind = 'orchestration' AND flow_id = $1
-			AND status = 'STARTED' LIMIT 1`, flowID).Scan(&liveID, &mode, &started)
+		var liveTrigger *string
+		err = d.DB.QueryRow(ctx, `SELECT id, engine_mode, started_at, trigger_type FROM runs WHERE kind = 'orchestration' AND flow_id = $1
+			AND status = 'STARTED' LIMIT 1`, flowID).Scan(&liveID, &mode, &started, &liveTrigger)
+		if err == nil && liveTrigger != nil && *liveTrigger == "editor" {
+			mode = nil // a trial of the draft is never the cell's run: the cell waits, then runs its own
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		}
