@@ -620,7 +620,7 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | DELETE | `/admin/workers/{kind}/scaling` | `give_back` | **Go** |
 | PUT | `/admin/workers/{kind}/scaling` | `scala` | **Go** |
 
-## Go only (119)
+## Go only (124)
 
 | Method | Path | Served by |
 |---|---|---|
@@ -631,7 +631,11 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | GET | `/admin/git` | **Go** |
 | PUT | `/admin/git` | **Go** |
 | POST | `/admin/git/check` | **Go** |
+| GET | `/admin/git/follow` | **Go** |
+| PUT | `/admin/git/map` | **Go** |
 | POST | `/admin/git/retry` | **Go** |
+| POST | `/admin/git/sync` | **Go** |
+| POST | `/admin/git/webhook-secret` | **Go** |
 | POST | `/admin/git/write-all` | **Go** |
 | GET | `/admin/models` | **Go** |
 | POST | `/admin/models/bayes/cache/empty` | **Go** |
@@ -686,6 +690,7 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | GET | `/flows/{flow_id}/tests` | **Go** |
 | POST | `/flows/{flow_id}/tests` | **Go** |
 | POST | `/flows/{flow_id}/tests/run` | **Go** |
+| POST | `/git/webhook` | **Go** |
 | GET | `/home` | **Go** |
 | PUT | `/home` | **Go** |
 | GET | `/home/favourites` | **Go** |

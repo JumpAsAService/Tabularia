@@ -451,7 +451,9 @@ func (q *request) flowFileWith(f *flowRow, cat *flowCatalog) (*flowFile, error) 
 		out = append(out, FlowFileRef{Ref: fmt.Sprintf("upload:%d", i+1), Kind: "upload", Filename: u.filename})
 	}
 	return &flowFile{Format: flowFileFormat, FormatVersion: flowFileVersion,
-		ExportedFrom: map[string]string{"app_version": q.d.Config.AppVersion},
+		// the flow's id here: an installation following the branch knows it renamed or moved
+		// (docs/specs/flow-git-follow.md)
+		ExportedFrom: map[string]string{"app_version": q.d.Config.AppVersion, "flow_id": strconv.FormatInt(f.ID, 10)},
 		Flow: flowFileFlow{Name: f.Name, Description: f.Description, Engine: f.Engine, ProductionEngine: f.ProductionEngine,
 			Definition: def},
 		References: out}, nil
@@ -486,25 +488,34 @@ func (q *request) readImport(w http.ResponseWriter, r *http.Request) (*importReq
 		}
 		return nil, nil, &auth.Refusal{Status: 422, Detail: "The request is not JSON"}
 	}
-	decoded, err := decodeFlowJSON(req.File)
+	file, ref := checkFlowFile(req.File)
+	if ref != nil {
+		return nil, nil, ref
+	}
+	return &req, file, nil
+}
+
+// checkFlowFile decodes a flow's file, refusing what is not one or is of a later format.
+func checkFlowFile(raw []byte) (map[string]any, *auth.Refusal) {
+	decoded, err := decodeFlowJSON(raw)
 	file, ok := decoded.(map[string]any)
 	if err != nil || !ok || file["format"] != flowFileFormat {
-		return nil, nil, &auth.Refusal{Status: 422, Detail: "This is not a Tabularia flow's file"}
+		return nil, &auth.Refusal{Status: 422, Detail: "This is not a Tabularia flow's file"}
 	}
 	version, _ := jsonID(file["format_version"])
 	if version < 1 || version > flowFileVersion {
-		return nil, nil, &auth.Refusal{Status: 422, Detail: fmt.Sprintf(
+		return nil, &auth.Refusal{Status: 422, Detail: fmt.Sprintf(
 			"This flow's file is of a later format (%v) than this Tabularia reads (%d): upgrade Tabularia to import it",
 			file["format_version"], flowFileVersion)}
 	}
 	flow, _ := file["flow"].(map[string]any)
 	if flow == nil {
-		return nil, nil, &auth.Refusal{Status: 422, Detail: "The file holds no flow"}
+		return nil, &auth.Refusal{Status: 422, Detail: "The file holds no flow"}
 	}
 	if _, ok := flow["definition"].(map[string]any); !ok {
-		return nil, nil, &auth.Refusal{Status: 422, Detail: "The file's flow has no definition"}
+		return nil, &auth.Refusal{Status: 422, Detail: "The file's flow has no definition"}
 	}
-	return &req, file, nil
+	return file, nil
 }
 
 // fileLabels are the file's references by ref.
@@ -545,6 +556,14 @@ func (q *request) plan(file map[string]any, def any) (*importPlan, map[string]pl
 	if err != nil {
 		return nil, nil, err
 	}
+	return q.planWith(cat, file, def, nil)
+}
+
+// planWith is plan in a given catalog; first, when given, says the object a reference stands
+// for before the usual matching (the followed branch's map: flow-git-follow.md), with how.
+func (q *request) planWith(cat *flowCatalog, file map[string]any, def any,
+	first func(label FlowFileRef, cands []catObj) (*catObj, string)) (*importPlan, map[string]planRef, error) {
+	var err error
 	labels := fileLabels(file)
 	refs, uploads := sitesOf(def)
 	byRef := map[string]planRef{}
@@ -568,7 +587,14 @@ func (q *request) plan(file map[string]any, def any) (*importPlan, map[string]pl
 			}
 		}
 		pr := planRef{FlowFileRef: label, Candidates: cands[ck]}
-		if m, how := match(label, cands[ck]); m != nil {
+		m, how := (*catObj)(nil), ""
+		if first != nil {
+			m, how = first(label, cands[ck])
+		}
+		if m == nil {
+			m, how = match(label, cands[ck])
+		}
+		if m != nil {
 			pr.Match, pr.How = m, how
 			if s.kind == "bayes_model" && label.Version != nil {
 				has, err := cat.bayesVersion(m.ID, *label.Version)
@@ -816,7 +842,7 @@ func (d *Deps) importFlow(w http.ResponseWriter, r *http.Request, p *auth.Princi
 			return
 		}
 		f := q.flow(*req.FlowID)
-		if f == nil || !q.ensure(f.ProjectID, perm.Edit) {
+		if f == nil || !q.ensure(f.ProjectID, perm.Edit) || q.gitManagedRefused(f) {
 			return
 		}
 		if f.ProjectID != project {

@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from typing import Optional
 
-from sqlalchemy import Column, Text
+from sqlalchemy import Column, Text, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
 
@@ -30,6 +30,16 @@ class GitSettings(SQLModel, table=True):
     last_commit_at: Optional[datetime] = None
     last_error: Optional[str] = Field(default=None, sa_column=Column(Text, nullable=True))
     last_error_at: Optional[datetime] = None
+    # write: the published flows are written to the branch; follow: the branch's flows are
+    # published here (docs/specs/flow-git-follow.md)
+    mode: str = Field(default="write", sa_column_kwargs={"server_default": "write"})
+    webhook_secret_encrypted: Optional[str] = Field(default=None, sa_column=Column(Text, nullable=True))
+    # the state of following: the tip last read, when, when the tip was last asked, and a round
+    # asked for by the webhook or «Check now»
+    follow_commit: Optional[str] = None
+    follow_read_at: Optional[datetime] = None
+    follow_checked_at: Optional[datetime] = None
+    follow_wake_at: Optional[datetime] = None
 
 
 class GitOutbox(SQLModel, table=True):
@@ -55,3 +65,42 @@ class GitOutbox(SQLModel, table=True):
     attempts: int = Field(default=0, sa_column_kwargs={"server_default": "0"})
     next_try_at: Optional[datetime] = None
     last_error: Optional[str] = Field(default=None, sa_column=Column(Text, nullable=True))
+
+
+class GitFollowFile(SQLModel, table=True):
+    """A flow's file at the tip of the branch the installation follows
+    (docs/specs/flow-git-follow.md): applied when applied_blob is its blob; otherwise waiting,
+    with the error that stops it and the references not matched."""
+
+    __tablename__ = "git_follow_files"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    path: str = Field(sa_column=Column(Text, nullable=False, unique=True))
+    blob: str
+    content: str = Field(sa_column=Column(Text, nullable=False))
+    # no foreign key, as git_outbox: the flow may go to the trash and come back
+    flow_id: Optional[int] = Field(default=None, index=True)
+    # the tip's commit the blob was read at, and that commit's first line (the version's message)
+    commit: Optional[str] = None
+    subject: Optional[str] = Field(default=None, sa_column=Column(Text, nullable=True))
+    applied_blob: Optional[str] = None
+    error: Optional[str] = Field(default=None, sa_column=Column(Text, nullable=True))
+    missing: Optional[str] = Field(default=None, sa_column=Column(Text, nullable=True))
+    updated_at: datetime = Field(default_factory=_now)
+    applied_at: Optional[datetime] = None
+
+
+class GitReferenceMap(SQLModel, table=True):
+    """Which object of this installation stands for one the followed files name
+    (docs/specs/flow-git-follow.md): by its kind, name and folder path (JSON) in the files."""
+
+    __tablename__ = "git_reference_map"
+    __table_args__ = (UniqueConstraint("kind", "name", "folder", name="uq_git_reference_map"),)
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    kind: str
+    name: str
+    folder: str = Field(default="[]", sa_column=Column(Text, nullable=False, server_default="[]"))
+    target_id: int
+    updated_at: datetime = Field(default_factory=_now)
+    updated_by: Optional[int] = Field(default=None, foreign_key="users.id")

@@ -14,7 +14,7 @@ const state = (o = {}) => ({
 })
 
 test('the form starts from the saved state, with defaults and an empty token', () => {
-  assert.deepEqual(m.adminGitDraftFrom(null), { enabled: false, url: '', branch: 'main', username: 'git', token: '', folder: 'tabularia' })
+  assert.deepEqual(m.adminGitDraftFrom(null), { mode: 'write', enabled: false, url: '', branch: 'main', username: 'git', token: '', folder: 'tabularia' })
   const d = m.adminGitDraftFrom(state({ branch: 'dev', username: '' }))
   assert.equal(d.branch, 'dev')
   assert.equal(d.username, 'git')
@@ -22,8 +22,8 @@ test('the form starts from the saved state, with defaults and an empty token', (
 })
 
 test('the body trims, falls back to defaults and sends the token only when typed', () => {
-  const d = { enabled: true, url: ' https://x/y.git ', branch: ' ', username: '', token: '', folder: ' f ' }
-  assert.deepEqual(m.adminGitBody(d), { enabled: true, url: 'https://x/y.git', branch: 'main', username: 'git', folder: 'f' })
+  const d = { mode: 'write', enabled: true, url: ' https://x/y.git ', branch: ' ', username: '', token: '', folder: ' f ' }
+  assert.deepEqual(m.adminGitBody(d), { mode: 'write', enabled: true, url: 'https://x/y.git', branch: 'main', username: 'git', folder: 'f' })
   assert.equal(m.adminGitBody({ ...d, token: ' tk ' }).token, 'tk')
   assert.ok(!('token' in m.adminGitBody(d)))
 })
@@ -59,4 +59,58 @@ test('facts: the error and the next try show only when there is something to ret
   const g = m.adminGitFacts(state({ waiting: 3, oldest_waiting_at: 'W', last_error: 'x', last_error_at: 'E', next_try_at: 'T' }))
   assert.deepEqual([g.waiting, g.waitingSince, g.error, g.errorAt, g.nextTry], [3, 'W', 'x', 'E', 'T'])
   assert.equal(m.adminGitFacts(null).hash, '')
+})
+
+test('the mode: write by default, follow when saved, and it makes the form dirty', () => {
+  assert.equal(m.adminGitDraftFrom(null).mode, 'write')
+  const s = state({ mode: 'follow' })
+  const d = m.adminGitDraftFrom(s)
+  assert.equal(d.mode, 'follow')
+  assert.equal(m.adminGitBody(d).mode, 'follow')
+  assert.equal(m.adminGitDirty(d, s), false)
+  assert.equal(m.adminGitDirty({ ...d, mode: 'write' }, s), true)
+  assert.equal(m.adminGitDirty(m.adminGitDraftFrom(state()), state()), false)
+  assert.equal(m.adminGitBody({ ...d, mode: 'bogus' }).mode, 'write')
+})
+
+test('following: only when on and in follow mode; it polls while files wait or a round failed', () => {
+  assert.equal(m.adminGitFollowing(state({ mode: 'follow' })), true)
+  assert.equal(m.adminGitFollowing(state({ mode: 'follow', enabled: false })), false)
+  assert.equal(m.adminGitFollowing(state({ mode: 'write' })), false)
+  assert.equal(m.adminGitFollowing(null), false)
+  assert.equal(m.adminGitPolls(state({ mode: 'follow', files_waiting: 1 })), true)
+  assert.equal(m.adminGitPolls(state({ mode: 'follow', waiting: 5 })), false)
+  assert.equal(m.adminGitPolls(state({ mode: 'follow', last_error: 'x' })), true)
+})
+
+test('follow facts: the commit, when it was read, the counts and the error', () => {
+  const f = m.adminGitFollowFacts(state({
+    mode: 'follow', follow_commit: 'abcdef0123456789', follow_read_at: 'R', follow_checked_at: 'C',
+    files_applied: 4, files_waiting: 2, last_error: 'boom', last_error_at: 'E',
+  }))
+  assert.deepEqual([f.hash, f.readAt, f.checkedAt, f.applied, f.waiting, f.error, f.errorAt], ['abcdef0123', 'R', 'C', 4, 2, 'boom', 'E'])
+  const g = m.adminGitFollowFacts(state({ mode: 'follow', follow_read_at: 'R' }))
+  assert.equal(g.hash, '')
+  assert.equal(g.readAt, null)
+  assert.equal(m.adminGitFollowFacts(null).applied, 0)
+})
+
+test('the webhook address is absolute whatever the API base looks like', () => {
+  assert.equal(m.adminGitWebhookUrl('/api', 'https://t.example.com'), 'https://t.example.com/api/git/webhook')
+  assert.equal(m.adminGitWebhookUrl('/api/', 'https://t.example.com'), 'https://t.example.com/api/git/webhook')
+  assert.equal(m.adminGitWebhookUrl('https://gw.example.com/v1', 'https://t.example.com'), 'https://gw.example.com/v1/git/webhook')
+})
+
+test('files and references: tone, folder label, map body and key', () => {
+  assert.deepEqual(m.adminGitFileTone('applied'), { key: 'applied', tone: 'ok' })
+  assert.deepEqual(m.adminGitFileTone('error'), { key: 'error', tone: 'bad' })
+  assert.deepEqual(m.adminGitFileTone('waiting'), { key: 'waiting', tone: 'wait' })
+  assert.deepEqual(m.adminGitFileTone('anything else'), { key: 'waiting', tone: 'wait' })
+  assert.equal(m.adminGitFolderLabel(['a', 'b']), 'a / b')
+  assert.equal(m.adminGitFolderLabel([]), '—')
+  assert.equal(m.adminGitFolderLabel(null), '—')
+  const ref = { kind: 'connection', name: 'dw', folder: ['x'] }
+  assert.deepEqual(m.adminGitMapBody(ref, 7), { kind: 'connection', name: 'dw', folder: ['x'], target_id: 7 })
+  assert.equal(m.adminGitMapBody(ref, null).target_id, null)
+  assert.notEqual(m.adminGitRefKey(ref), m.adminGitRefKey({ ...ref, folder: [] }))
 })

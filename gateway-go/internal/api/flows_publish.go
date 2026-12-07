@@ -55,7 +55,7 @@ func (d *Deps) publishFlow(w http.ResponseWriter, r *http.Request, p *auth.Princ
 	}
 	q := d.req(w, r, p)
 	f := q.flow(ids[0])
-	if f == nil || !q.ensure(f.ProjectID, perm.Edit) || q.refused(q.acc.EnsureCanOpen(q.ctx, f.Definition)) {
+	if f == nil || !q.ensure(f.ProjectID, perm.Edit) || q.refused(q.acc.EnsureCanOpen(q.ctx, f.Definition)) || q.gitManagedRefused(f) {
 		return
 	}
 	if f.PublishedDefinition != nil && *f.PublishedDefinition == f.Definition {

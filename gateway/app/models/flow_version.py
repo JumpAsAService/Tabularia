@@ -30,3 +30,5 @@ class FlowVersion(SQLModel, table=True):
     publish_message: Optional[str] = Field(default=None, sa_column=Column(Text, nullable=True))
     # the reason an administrator gave to publish it although its tests failed (flow-tests.md)
     publish_forced_reason: Optional[str] = Field(default=None, sa_column=Column(Text, nullable=True))
+    # the commit of the followed branch it came from (docs/specs/flow-git-follow.md)
+    git_commit: Optional[str] = None

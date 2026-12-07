@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-git/go-billy/v5"
 	"github.com/go-git/go-billy/v5/memfs"
@@ -90,7 +91,7 @@ func Check(ctx context.Context, r Remote) (head string, err error) {
 // change that changes nothing makes no commit: its commit is the tip it found. It answers each
 // change's commit. ErrMoved when the push is refused because the branch moved meanwhile.
 func Apply(ctx context.Context, r Remote, changes []Change, now time.Time) ([]string, error) {
-	repo, fresh, err := open(ctx, r)
+	repo, fresh, err := open(ctx, r, true)
 	if err != nil {
 		return nil, err
 	}
@@ -151,10 +152,11 @@ func Apply(ctx context.Context, r Remote, changes []Change, now time.Time) ([]st
 
 // open clones the branch into memory; a repository with no commit, or without that branch,
 // starts a new history on it.
-func open(ctx context.Context, r Remote) (*git.Repository, bool, error) {
+func open(ctx context.Context, r Remote, checkout bool) (*git.Repository, bool, error) {
 	clone := func(depth int) (*git.Repository, error) {
 		return git.CloneContext(ctx, memory.NewStorage(), memfs.New(), &git.CloneOptions{
-			URL: r.URL, Auth: r.auth(), ReferenceName: r.ref(), SingleBranch: true, Tags: git.NoTags, Depth: depth})
+			URL: r.URL, Auth: r.auth(), ReferenceName: r.ref(), SingleBranch: true, Tags: git.NoTags, Depth: depth,
+			NoCheckout: !checkout})
 	}
 	// only the tip: the history stays on the server, not in memory; a server that cannot give
 	// a shallow clone gives the whole branch
@@ -279,7 +281,7 @@ func walk(fs billy.Filesystem, dir string, out *[]string) error {
 
 // Read is the content of a file at the branch's tip (for the tests and the panel).
 func Read(ctx context.Context, r Remote, p string) ([]byte, error) {
-	repo, fresh, err := open(ctx, r)
+	repo, fresh, err := open(ctx, r, true)
 	if err != nil || fresh {
 		return nil, err
 	}
@@ -306,4 +308,85 @@ func Explain(err error) error {
 		return fmt.Errorf("the server has no such repository, or the token cannot see it: %w", err)
 	}
 	return err
+}
+
+// File is a flow's file at the branch's tip: its Git hash and its content, or why its content
+// cannot be read (too large, not text).
+type File struct {
+	Blob    string
+	Content []byte
+	Problem string
+}
+
+// Snapshot is what the branch holds under a folder at its tip (docs/specs/flow-git-follow.md).
+type Snapshot struct {
+	Commit  string
+	Subject string // the tip commit's first line
+	Files   map[string]File
+}
+
+// maxFollowedFile is the largest file read (an export file is at most 5 MB).
+const maxFollowedFile = 5 << 20
+
+// ErrNoFolder says the folder is not on the branch: never «no file» (that would send every flow
+// that came from it to the trash).
+var ErrNoFolder = errors.New("the folder is not on the branch")
+
+// Files reads the files ending in suffix under folder at the branch's tip, without writing the
+// branch's files out. A branch with no commit, or without the folder, is an error.
+func Files(ctx context.Context, r Remote, folder, suffix string) (*Snapshot, error) {
+	repo, fresh, err := open(ctx, r, false)
+	if err != nil {
+		return nil, err
+	}
+	if fresh {
+		return nil, fmt.Errorf("the branch «%s» has no commit", r.Branch)
+	}
+	head, err := repo.Head()
+	if err != nil {
+		return nil, err
+	}
+	commit, err := repo.CommitObject(head.Hash())
+	if err != nil {
+		return nil, err
+	}
+	snap := &Snapshot{Commit: commit.Hash.String(), Files: map[string]File{}}
+	snap.Subject, _, _ = strings.Cut(strings.TrimSpace(commit.Message), "\n")
+	tree, err := commit.Tree()
+	if err != nil {
+		return nil, err
+	}
+	folder = strings.Trim(folder, "/")
+	if folder != "" {
+		if tree, err = tree.Tree(folder); err != nil {
+			if errors.Is(err, object.ErrDirectoryNotFound) {
+				return nil, ErrNoFolder
+			}
+			return nil, err
+		}
+	}
+	err = tree.Files().ForEach(func(f *object.File) error {
+		if !strings.HasSuffix(f.Name, suffix) || !f.Mode.IsFile() {
+			return nil
+		}
+		p := f.Name
+		if folder != "" {
+			p = folder + "/" + f.Name
+		}
+		if f.Size > maxFollowedFile {
+			snap.Files[p] = File{Blob: f.Hash.String(), Problem: "The file is larger than 5 MB: it is not a flow's file"}
+			return nil
+		}
+		body, err := f.Contents()
+		if err != nil {
+			return err
+		}
+		if !utf8.ValidString(body) || strings.ContainsRune(body, 0) {
+			snap.Files[p] = File{Blob: f.Hash.String(), Problem: "The file is not UTF-8 text: it is not a flow's file"}
+			return nil
+		}
+		snap.Files[p] = File{Blob: f.Hash.String(), Content: []byte(body)}
+		return nil
+	})
+	return snap, err
 }

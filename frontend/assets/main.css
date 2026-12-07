@@ -765,6 +765,25 @@ optgroup { font-style: normal; color: var(--muted); }
 .also-open span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .also-open-why { color: var(--muted); }
 @media (max-width: 900px) { .also-open-why { display: none; } }
+/* A flow that comes from Git: a band along the top of its canvas, in its grid area. The nodes
+   underneath stay clickable (the flow still runs a preview); only saving is absent. */
+.git-band {
+  grid-area: canvas;
+  align-self: start;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 7px 16px;
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--panel));
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.35;
+  pointer-events: none;
+}
+.git-band svg { flex: none; color: var(--accent); }
 
 .app {
   display: grid;

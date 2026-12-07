@@ -7,7 +7,7 @@ import { Controls, ControlButton } from '@vue-flow/controls'
 import { MiniMap } from '@vue-flow/minimap'
 import { opMeta } from '~/composables/useOpIcons'
 
-import { Table2, BarChart3, FileChartColumn, ClipboardCheck, XCircle, Wand2, Users, Undo2, Redo2, Sparkles, SlidersHorizontal, ShieldAlert, FlaskConical, X, RotateCw, RefreshCw, MoreHorizontal, Plus, Minus, Maximize, Lock, LockOpen } from 'lucide-vue-next'
+import { Table2, BarChart3, FileChartColumn, ClipboardCheck, XCircle, Wand2, Users, Undo2, Redo2, Sparkles, SlidersHorizontal, ShieldAlert, FlaskConical, X, RotateCw, RefreshCw, MoreHorizontal, Plus, Minus, Maximize, Lock, LockOpen, GitBranch } from 'lucide-vue-next'
 import FlowAssistant from '~/components/FlowAssistant.vue'
 import FlowTestsPanel from '~/components/FlowTestsPanel.vue'
 import { publishRefusal, rowsAsArrays, ruleSummary, swapSources, MAX_TEST_ROWS } from '~/composables/flowTests'
@@ -793,7 +793,7 @@ const newFlowHasWork = computed(() =>
   (getEdges.value.length > 0 ||
     getNodes.value.some((n) => n.type !== 'source' || n.data?.datasourceId != null || !!n.data?.parquetKey)))
 const dirty = computed(() =>
-  !observerOnly.value &&
+  !observerOnly.value && !gitManaged.value &&
   (newFlowHasWork.value ||
     (savedSnap.value !== null &&
       (currentSnap.value !== savedSnap.value || flowName.value.trim() !== savedName.value))))
@@ -860,9 +860,12 @@ const loadBlocked = ref('')
 
 // Draft and published version: what the server says after a load or a save (a save answers with
 // the flow, so «changes not published» follows every save without another call)
+// A flow from Git is changed in the repository: here it opens, runs a preview, and does not save.
+const gitManaged = ref(false)
 const publishedVersion = ref<number | null>(null)
 const hasUnpublished = ref(true)
-function adoptPublishState(f: { published_version?: number | null; has_unpublished_changes?: boolean }) {
+function adoptPublishState(f: { published_version?: number | null; has_unpublished_changes?: boolean; git_managed?: boolean }) {
+  gitManaged.value = !!f.git_managed
   publishedVersion.value = f.published_version ?? null
   hasUnpublished.value = f.has_unpublished_changes ?? true
 }
@@ -870,6 +873,7 @@ function adoptPublishState(f: { published_version?: number | null; has_unpublish
 // Returns whether the draft is saved (the publication waits for it).
 async function saveFlow(): Promise<boolean> {
   if (deniedToObserver()) return false
+  if (gitManaged.value) return false
   if (loadBlocked.value) {
     setStatus(t('flowEditor.cannotSaveUnopened', { error: loadBlocked.value }), 'error')
     return false
@@ -1858,7 +1862,7 @@ useKeyGroups(() => {
     [k.chord(k.mod, k.enter), t('canvasKeys.sqlPreview')],
   ]
   const rest: [string, string][] = [
-    ...(observerOnly.value ? [] : [[k.chord(k.mod, 'S'), t('canvasKeys.save')] as [string, string]]),
+    ...(observerOnly.value || gitManaged.value ? [] : [[k.chord(k.mod, 'S'), t('canvasKeys.save')] as [string, string]]),
     ['← → · ↑ ↓', t('canvasKeys.dividers')],
   ]
   return [
@@ -2261,7 +2265,7 @@ function onKeydown(e: KeyboardEvent) {
   // browser's «Save page»)
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
     e.preventDefault()
-    if (runDialogOpen.value || observerOnly.value) return
+    if (runDialogOpen.value || observerOnly.value || gitManaged.value) return
     // a field of the node's panel records its value on «change», which fires when it loses
     // the focus: saved at once, the flow kept the value from before the one just typed (and
     // nothing said it was not saved). The field gives its value, then takes the focus back.
@@ -3797,11 +3801,16 @@ async function pollTask(id: string) {
       :published-version="publishedVersion"
       :has-unpublished="hasUnpublished"
       :can-publish="canPublish"
+      :git-managed="gitManaged"
       :publishing="publishing"
       @publish="startPublish"
       @update:flow-name="flowName = $event"
       @update:project-id="projectId = $event"
     />
+    <p v-if="gitManaged" class="git-band" role="status" data-testid="git-band">
+      <GitBranch :size="14" aria-hidden="true" />
+      <span>{{ $t('flowEditor.gitManaged') }}</span>
+    </p>
     <p v-if="alsoOpenBy.length" class="also-open" role="status">
       <Users :size="14" aria-hidden="true" />
       <span>{{ $t('presence.alsoOpenBy', { who: alsoOpenLabel }) }}</span>

@@ -46,6 +46,8 @@ function versionNote(note: string): string {
   if (note === 'created' || note === 'creazione') return t('flows.versionCreated')
   if (note === 'edited' || note === 'modifica') return t('flows.versionEdited')
   if (note === 'baseline') return t('flows.versionBaseline')
+  const fromGit = /^from Git (\S+)$/.exec(note)
+  if (fromGit) return t('flows.versionFromGit', { hash: fromGit[1] })
   const promoted = /^(?:promoted from|promossa dalla) v(\d+)$/.exec(note)
   if (promoted) return t('flows.versionPromoted', { n: promoted[1] })
   const copy = /^copy of '(.*)'$/s.exec(note)
@@ -419,7 +421,7 @@ async function saveSchedule(cron: string, productionEngine?: string, notify?: { 
               <Play v-else :size="13" />
             </button>
             <button class="mini" :class="{ active: !!f.run_schedule }" :disabled="neverPublished(f)" :title="neverPublished(f) ? $t('flowPublish.publishFirst') : $t('flows.scheduleRunTitle')" :aria-label="$t('flows.scheduleRunTitle')" @click="scheduleFor = f"><CalendarClock :size="13" /></button>
-            <button class="mini danger" :title="$t('flows.deleteFlowTitle')" @click="deleteFlow(f)"><Trash2 :size="13" /></button>
+            <button v-if="!f.git_managed" class="mini danger" :title="$t('flows.deleteFlowTitle')" @click="deleteFlow(f)"><Trash2 :size="13" /></button>
           </div>
         </div>
 
@@ -460,12 +462,12 @@ async function saveSchedule(cron: string, productionEngine?: string, notify?: { 
                 <span class="vnote muted">
                   {{ versionNote(v.note) }}
                   <template v-if="v.published_at">
-                    <br /><span class="vpub">{{ $t('flowPublish.publishedBy', { who: v.published_by_name ?? '—', when: fmtDate(v.published_at) }) }}<template v-if="v.publish_message"> · «{{ v.publish_message }}»</template></span>
+                    <br /><span class="vpub">{{ v.git_commit ? $t('flowPublish.publishedFromGit', { when: fmtDate(v.published_at) }) : $t('flowPublish.publishedBy', { who: v.published_by_name ?? '—', when: fmtDate(v.published_at) }) }}<template v-if="v.publish_message"> · «{{ v.publish_message }}»</template></span>
                   </template>
                 </span>
                 <span class="vby muted"><User :size="11" /> {{ v.created_by_name ?? '—' }}</span>
                 <span class="vdate muted">{{ fmtDate(v.created_at) }}</span>
-                <button v-if="!v.is_current" class="mini promote" :title="$t('flows.promoteTitle')" :aria-label="$t('flows.promoteTitle')" @click="promote(f.id, v.version)">
+                <button v-if="!v.is_current && !f.git_managed" class="mini promote" :title="$t('flows.promoteTitle')" :aria-label="$t('flows.promoteTitle')" @click="promote(f.id, v.version)">
                   <ArrowUpFromLine :size="12" /> {{ $t('flows.promoteButton') }}
                 </button>
               </div>

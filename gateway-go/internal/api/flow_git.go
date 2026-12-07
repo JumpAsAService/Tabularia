@@ -70,7 +70,26 @@ type gitSettings struct {
 	LastCommitAt   *time.Time
 	LastError      *string
 	LastErrorAt    *time.Time
+	UpdatedBy      *int64
+	// write | follow (docs/specs/flow-git-follow.md)
+	Mode                   string
+	WebhookSecretEncrypted *string
+	FollowCommit           *string
+	FollowReadAt           *time.Time
+	FollowCheckedAt        *time.Time
+	FollowWakeAt           *time.Time
 }
+
+// writes says the published flows are written to the branch (the third step).
+func (s *gitSettings) writes() bool { return s.Enabled && s.Mode != gitFollow }
+
+// follows says the branch's flows are published here (the fourth step).
+func (s *gitSettings) follows() bool { return s.Enabled && s.Mode == gitFollow }
+
+const (
+	gitWrite  = "write"
+	gitFollow = "follow"
+)
 
 // readGitForUpdate is readGit holding the row until the transaction ends.
 func readGitForUpdate(ctx context.Context, tx pgx.Tx) (*gitSettings, error) {
@@ -82,10 +101,12 @@ func readGitForUpdate(ctx context.Context, tx pgx.Tx) (*gitSettings, error) {
 
 // readGit is the settings' row; an installation that never configured Git has none: off.
 func readGit(ctx context.Context, q pgxQuerier) (*gitSettings, error) {
-	s := &gitSettings{Branch: "main", Username: "git", Folder: gitDefaultFo}
+	s := &gitSettings{Branch: "main", Username: "git", Folder: gitDefaultFo, Mode: gitWrite}
 	err := q.QueryRow(ctx, `SELECT enabled, url, branch, username, token_encrypted, folder, updated_at, last_commit,
-		last_commit_at, last_error, last_error_at FROM git_settings WHERE id = 1`).Scan(&s.Enabled, &s.URL, &s.Branch,
-		&s.Username, &s.TokenEncrypted, &s.Folder, &s.UpdatedAt, &s.LastCommit, &s.LastCommitAt, &s.LastError, &s.LastErrorAt)
+		last_commit_at, last_error, last_error_at, updated_by, mode, webhook_secret_encrypted, follow_commit, follow_read_at,
+		follow_checked_at, follow_wake_at FROM git_settings WHERE id = 1`).Scan(&s.Enabled, &s.URL, &s.Branch,
+		&s.Username, &s.TokenEncrypted, &s.Folder, &s.UpdatedAt, &s.LastCommit, &s.LastCommitAt, &s.LastError, &s.LastErrorAt,
+		&s.UpdatedBy, &s.Mode, &s.WebhookSecretEncrypted, &s.FollowCommit, &s.FollowReadAt, &s.FollowCheckedAt, &s.FollowWakeAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s, nil
 	}
@@ -113,6 +134,14 @@ type GitSettingsOut struct {
 	OldestWaitingAt *time.Time `json:"oldest_waiting_at"`
 	NextTryAt       *time.Time `json:"next_try_at"`
 	AllowHTTP       bool       `json:"allow_http"`
+	// following a branch (docs/specs/flow-git-follow.md)
+	Mode             string     `json:"mode"`
+	WebhookSecretSet bool       `json:"webhook_secret_set"`
+	FollowCommit     *string    `json:"follow_commit"`
+	FollowReadAt     *time.Time `json:"follow_read_at"`
+	FollowCheckedAt  *time.Time `json:"follow_checked_at"`
+	FilesApplied     int64      `json:"files_applied"`
+	FilesWaiting     int64      `json:"files_waiting"`
 }
 
 func gitAllowHTTP() bool {
@@ -127,10 +156,16 @@ func gitOut(ctx context.Context, d *Deps) (*GitSettingsOut, error) {
 	out := &GitSettingsOut{Enabled: s.Enabled, URL: s.URL, Branch: s.Branch, Username: s.Username,
 		TokenSet: s.TokenEncrypted != nil && *s.TokenEncrypted != "", Folder: s.Folder, UpdatedAt: utcp(s.UpdatedAt),
 		LastCommit: s.LastCommit, LastCommitAt: utcp(s.LastCommitAt), LastError: s.LastError, LastErrorAt: utcp(s.LastErrorAt),
-		AllowHTTP: gitAllowHTTP()}
+		AllowHTTP: gitAllowHTTP(), Mode: s.Mode, WebhookSecretSet: s.WebhookSecretEncrypted != nil && *s.WebhookSecretEncrypted != "",
+		FollowCommit: s.FollowCommit, FollowReadAt: utcp(s.FollowReadAt), FollowCheckedAt: utcp(s.FollowCheckedAt)}
 	err = d.DB.QueryRow(ctx, `SELECT count(*), min(created_at), min(next_try_at) FROM git_outbox WHERE done_at IS NULL`).
 		Scan(&out.Waiting, &out.OldestWaitingAt, &out.NextTryAt)
+	if err != nil {
+		return nil, err
+	}
 	out.OldestWaitingAt, out.NextTryAt = utcp(out.OldestWaitingAt), utcp(out.NextTryAt)
+	err = d.DB.QueryRow(ctx, `SELECT count(*) FILTER (WHERE applied_blob = blob), count(*) FILTER (WHERE applied_blob IS DISTINCT FROM blob)
+		FROM git_follow_files`).Scan(&out.FilesApplied, &out.FilesWaiting)
 	return out, err
 }
 
@@ -161,6 +196,7 @@ type gitSettingsIn struct {
 	Username string  `json:"username"`
 	Token    *string `json:"token"`
 	Folder   string  `json:"folder"`
+	Mode     string  `json:"mode"`
 }
 
 var gitRefPart = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
@@ -177,6 +213,13 @@ func checkGitIn(in *gitSettingsIn) string {
 	}
 	if in.Folder == "" {
 		in.Folder = gitDefaultFo
+	}
+	switch in.Mode = strings.TrimSpace(in.Mode); in.Mode {
+	case "":
+		in.Mode = gitWrite
+	case gitWrite, gitFollow:
+	default:
+		return "The mode is «write» or «follow»"
 	}
 	if in.URL == "" {
 		if in.Enabled {
@@ -248,19 +291,31 @@ func putGitSettings(d *Deps) adminHandler {
 			token, tokenChanged = &enc, true
 		}
 		// another place, or switched on: what waits is for the old one; every flow is written anew
-		moved := before.URL != in.URL || before.Branch != in.Branch || before.Folder != in.Folder
-		writeAll := in.Enabled && (!before.Enabled || moved)
+		moved := before.URL != in.URL || before.Branch != in.Branch || before.Folder != in.Folder || before.Mode != in.Mode
+		writes := in.Enabled && in.Mode == gitWrite
+		// not when it followed a branch: «every flow» would make the branch it followed hold this
+		// installation's flows; the button does it when meant
+		writeAll := writes && (!before.writes() || moved) && !before.follows()
+		// following starts again from nothing when it starts, moves or stops: the flows it made
+		// become ordinary (or are adopted again by the new place's files)
+		followAgain := before.follows() != (in.Enabled && in.Mode == gitFollow) || before.follows() && moved
 		q := d.req(w, r, p)
 		err = pgx.BeginFunc(ctx, d.DB, func(tx pgx.Tx) error {
 			if err := gitQueueLocked(ctx, tx); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `INSERT INTO git_settings (id, enabled, url, branch, username, token_encrypted, folder, updated_at, updated_by)
-				VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8)
+			if _, err := tx.Exec(ctx, `INSERT INTO git_settings (id, enabled, url, branch, username, token_encrypted, folder, updated_at,
+				updated_by, mode)
+				VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9)
 				ON CONFLICT (id) DO UPDATE SET enabled = $1, url = $2, branch = $3, username = $4, token_encrypted = $5,
-				folder = $6, updated_at = $7, updated_by = $8`,
-				in.Enabled, in.URL, in.Branch, in.Username, token, in.Folder, nowNaive(), p.User.ID); err != nil {
+				folder = $6, updated_at = $7, updated_by = $8, mode = $9`,
+				in.Enabled, in.URL, in.Branch, in.Username, token, in.Folder, nowNaive(), p.User.ID, in.Mode); err != nil {
 				return err
+			}
+			if followAgain {
+				if err := gitFollowReset(ctx, tx); err != nil {
+					return err
+				}
 			}
 			if moved {
 				if _, err := tx.Exec(ctx, `UPDATE git_outbox SET done_at = $1, last_error = 'not written: the repository changed'
@@ -279,7 +334,8 @@ func putGitSettings(d *Deps) adminHandler {
 		}
 		audit.Record(ctx, d.DB, d.Log, audit.Event{Actor: &p.User, Action: "git.settings", TargetType: strp("git"),
 			Detail: pyjson.Object{{Key: "enabled", Value: in.Enabled}, {Key: "url", Value: in.URL}, {Key: "branch", Value: in.Branch},
-				{Key: "folder", Value: in.Folder}, {Key: "token_changed", Value: tokenChanged}, {Key: "write_all", Value: writeAll}}})
+				{Key: "folder", Value: in.Folder}, {Key: "mode", Value: in.Mode}, {Key: "token_changed", Value: tokenChanged},
+				{Key: "write_all", Value: writeAll}}})
 		out, err := gitOut(ctx, d)
 		if err != nil {
 			adminFail(d, w, "git: reading the settings", err)
@@ -378,6 +434,10 @@ func gitWriteAll(d *Deps) adminHandler {
 		}
 		if !s.Enabled {
 			adminDetail(w, http.StatusConflict, "Git is off: switch it on first")
+			return
+		}
+		if !s.writes() {
+			adminDetail(w, http.StatusConflict, "This installation follows a branch: it writes nothing to it")
 			return
 		}
 		q := d.req(w, r, p)
@@ -503,7 +563,7 @@ func (q *request) gitFile(cat *flowCatalog, f *flowRow, published string) ([]byt
 // changed (a flow renamed or moved, published again with no change). Says whether it queued.
 func (q *request) gitQueueWrite(tx pgx.Tx, f *flowRow, published, message string, onlyIfMoved bool) (bool, error) {
 	s, err := readGit(q.ctx, tx)
-	if err != nil || !s.Enabled {
+	if err != nil || !s.writes() {
 		return false, err
 	}
 	cat, err := q.gitCatalog()
@@ -569,7 +629,7 @@ func (q *request) gitQueueRemove(tx pgx.Tx, f *flowRow, message string) error {
 		return err
 	}
 	s, err := readGit(q.ctx, tx)
-	if err != nil || !s.Enabled {
+	if err != nil || !s.writes() {
 		return err
 	}
 	_, err = tx.Exec(q.ctx, `INSERT INTO git_outbox (kind, flow_id, path, message, author_name, author_email, created_at)
@@ -739,6 +799,9 @@ func gitRound(ctx context.Context, d *Deps, now time.Time) error {
 		return err
 	}
 	naive := time.Date(now.Year(), now.Month(), now.Day(), now.Hour(), now.Minute(), now.Second(), 0, time.UTC)
+	if s.follows() {
+		return followRound(ctx, d, conn, s, naive)
+	}
 	rows, err := conn.Query(ctx, `SELECT id, kind, path, old_path, content, message, author_name, author_email, created_at,
 		attempts, next_try_at FROM git_outbox WHERE done_at IS NULL ORDER BY id LIMIT $1`, gitBatch)
 	if err != nil {
@@ -795,7 +858,7 @@ func gitRound(ctx context.Context, d *Deps, now time.Time) error {
 		// the settings changed while the commits were written (another repository, branch or
 		// folder): what waited was dropped for it, and «every flow» waits for the new place
 		cur, err := readGitForUpdate(ctx, tx)
-		if err != nil || !cur.Enabled || cur.URL != s.URL || cur.Branch != s.Branch || cur.Folder != s.Folder {
+		if err != nil || !cur.writes() || cur.URL != s.URL || cur.Branch != s.Branch || cur.Folder != s.Folder {
 			return err
 		}
 		for i, e := range entries {

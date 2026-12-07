@@ -13,7 +13,7 @@ var goOnlyRoutes = []struct {
 	// a step's row count and «Cancel» on a slow preview (api/proxy.go)
 	// a flow as a JSON file, and back (api/flows_export.go)
 	{after: "/flows/{flow_id}/email-test", route: pyRoute{path: "/flows/{flow_id}/export", methods: []string{"GET"}, regex: `^/flows/(?P<flow_id>[^/]+)/export$`}},
-	{after: "/admin/git/retry", route: pyRoute{path: "/projects/{project_id}/flows/import/plan", methods: []string{"POST"}, regex: `^/projects/(?P<project_id>[^/]+)/flows/import/plan$`}},
+	{after: "/git/webhook", route: pyRoute{path: "/projects/{project_id}/flows/import/plan", methods: []string{"POST"}, regex: `^/projects/(?P<project_id>[^/]+)/flows/import/plan$`}},
 	{after: "/flows/{flow_id}/export", route: pyRoute{path: "/flows/{flow_id}/publish", methods: []string{"POST"}, regex: `^/flows/(?P<flow_id>[^/]+)/publish$`}},
 	{after: "/flows/{flow_id}/publish", route: pyRoute{path: "/flows/{flow_id}/tests", methods: []string{"GET", "POST"}, regex: `^/flows/(?P<flow_id>[^/]+)/tests$`}},
 	{after: "/flows/{flow_id}/tests", route: pyRoute{path: "/flows/{flow_id}/tests/run", methods: []string{"POST"}, regex: `^/flows/(?P<flow_id>[^/]+)/tests/run$`}},
@@ -23,6 +23,12 @@ var goOnlyRoutes = []struct {
 	{after: "/admin/git", route: pyRoute{path: "/admin/git/check", methods: []string{"POST"}, regex: `^/admin/git/check$`}},
 	{after: "/admin/git/check", route: pyRoute{path: "/admin/git/write-all", methods: []string{"POST"}, regex: `^/admin/git/write\-all$`}},
 	{after: "/admin/git/write-all", route: pyRoute{path: "/admin/git/retry", methods: []string{"POST"}, regex: `^/admin/git/retry$`}},
+	// an installation follows a branch (api/flow_git_follow.go)
+	{after: "/admin/git/retry", route: pyRoute{path: "/admin/git/follow", methods: []string{"GET"}, regex: `^/admin/git/follow$`}},
+	{after: "/admin/git/follow", route: pyRoute{path: "/admin/git/map", methods: []string{"PUT"}, regex: `^/admin/git/map$`}},
+	{after: "/admin/git/map", route: pyRoute{path: "/admin/git/sync", methods: []string{"POST"}, regex: `^/admin/git/sync$`}},
+	{after: "/admin/git/sync", route: pyRoute{path: "/admin/git/webhook-secret", methods: []string{"POST"}, regex: `^/admin/git/webhook\-secret$`}},
+	{after: "/admin/git/webhook-secret", route: pyRoute{path: "/git/webhook", methods: []string{"POST"}, regex: `^/git/webhook$`}},
 	{after: "/projects/{project_id}/flows/import/plan", route: pyRoute{path: "/projects/{project_id}/flows/import", methods: []string{"POST"}, regex: `^/projects/(?P<project_id>[^/]+)/flows/import$`}},
 	{after: "/tasks/cache-status", route: pyRoute{path: "/tasks/count", methods: []string{"POST"}, regex: `^/tasks/count$`}},
 	{after: "/tasks/count", route: pyRoute{path: "/tasks/preview/cancel", methods: []string{"POST"}, regex: `^/tasks/preview/cancel$`}},

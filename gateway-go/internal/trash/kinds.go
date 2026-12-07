@@ -156,7 +156,7 @@ func init() {
 		// who is in its editor, and the assistant's work area on it: rows of the moment that go by
 		// their age (the scheduler's round, the housekeeping after a day unused); and its commits
 		// in Git, a record of what was written (its deletion queues one more: its file removed)
-		Left:      []string{"flow_presence.flow_id", "agent_drafts.flow_id", "git_outbox.flow_id"},
+		Left:      []string{"flow_presence.flow_id", "agent_drafts.flow_id", "git_outbox.flow_id", "git_follow_files.flow_id"},
 		Schedules: []Schedule{{Spec: "run_schedule", Next: "next_run_at"}}})
 	register(&Kind{Name: "flow_group", Label: "flow group", Table: "flow_groups", Suffix: "flow_group_id", Runs: "flow_group_id",
 		Kept: []string{"flow_groups", "runs"}, Cut: []string{"runs.parent_run_id"},

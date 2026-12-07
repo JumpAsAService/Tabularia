@@ -5,6 +5,10 @@ An administrator can connect Tabularia to **a Git repository**. From then on, ev
 commit** of that flow's file in the repository: what runs is versioned where engineers keep
 everything else, reviewed with the tools they already use, and diffed line by line.
 
+An installation may instead **follow a branch** of the repository: the flows on that branch
+are published there by themselves, and only a commit changes them. Development writes, someone
+reviews a merge request, production follows `main` ([below](#following-a-branch)).
+
 Git is **optional** and off until it is configured. An installation without Git works exactly
 as before.
 
@@ -67,13 +71,82 @@ when they will be tried again (after 15 seconds, then longer each time, up to ev
   again.
 - A test installation with its own Git server inside the cluster may allow `http://` with
   `GIT__ALLOW_HTTP=true` on the gateway and the orchestrator.
-- The repository is a record: what is changed in it by hand is not read back by this
-  installation. An installation that **follows a branch** (production taking the flows merged
-  into `main`) is the next step ([spec](../specs/flow-git.md#the-fourth-step-next-an-installation-follows-a-branch)).
+- The repository is a record: what is changed in it by hand is not read back by the
+  installation that writes it. Another installation can follow it (below).
 - The commits are written with a library built into Tabularia: the images need no `git` program.
+
+## Following a branch
+
+An installation that follows a branch takes its flows from it: it is the other end of the same
+repository. The usual arrangement:
+
+| Installation | Mode | Branch |
+|---|---|---|
+| Development | **Write my published flows** | `dev` |
+| Production | **Follow a branch** | `main` |
+
+A publication in development becomes a commit on `dev`; a **merge request** from `dev` into
+`main`, reviewed in the Git server, is the promotion; once it is merged, production publishes the
+flows it changed. An installation either writes or follows, never both.
+
+### Setting it up
+
+1. In **Administration → Git** of the installation that follows, choose **Follow a branch**, and
+   fill in the same repository, the branch to follow (`main`), a token that may **read** it, and
+   the same folder the writing installation uses.
+2. **Check the connection**, switch Git **on** and **Save**. The branch is read at once, then
+   every minute.
+3. For changes to arrive at once rather than within the minute, add a **webhook** in the Git
+   server: **Generate a secret** in the panel (it is shown once: copy it then), and give the
+   server the address the panel shows (`<the installation's address><API prefix>/git/webhook`,
+   `/api/git/webhook` on a standard installation), the secret, content type JSON, and the
+   **push** events. Most Git servers sign the request with the secret; servers that send it as a
+   token instead are accepted too. The request is only a signal: the installation reads the
+   branch itself.
+
+The flows already in the installation with the name and folder of a file on the branch are
+**adopted**: they become the branch's, with their schedules and history. The others are made,
+with the folders they need.
+
+### What happens to the flows
+
+- A file that appears or changes on the branch is **published**: the file's definition becomes
+  the flow's draft and its published version, a version noted «from Git» with the commit. Name,
+  description and engines come from the file too.
+- A flow renamed or moved where it is written stays the **same flow** here, with its schedule and
+  runs: the file carries the id the flow had there.
+- A file that **leaves the branch** sends its flow to the **trash**, from which an administrator
+  can restore it as an ordinary flow. The whole **folder** missing from the branch is taken for a
+  mistake, not for «no flow»: the panel says so, and nothing is applied or sent to the trash until
+  it is back.
+- The flows from the branch are **read-only**: saving, publishing, renaming, moving and deleting
+  them is refused with a sentence naming the branch. An emergency is fixed with a commit on the
+  branch. Their **schedule**, «Run now», Duplicate (the copy is an ordinary flow) and Export stay.
+- The tests do not run here: they ran where the flow was published, and the merge request is
+  the review.
+- Leaving «Follow» (Git off, or «Write») makes every flow from the branch an ordinary one again;
+  nothing is deleted.
+
+### Objects that differ
+
+A flow's file names the objects it uses by kind, name and folder. Each is matched here as an
+[import](../capabilities/flows.md#export-and-import-a-flow) matches it: the same name in the same
+folder, or the only one of that name. When development's names differ from production's (a
+connection «Warehouse (test)» there, «Warehouse» here), the file **waits**: the panel lists it
+under **References to match**, with a choice of this installation's objects of that kind.
+Choosing one writes it in the **map** (which object stands for which), and the file is applied
+within seconds; the map serves every later file, and changing an entry applies again the flows
+that use it. A reference the file holds without a name (an object deleted where the flow was
+written) is never matched by its number: it is listed to match too. A flow that reads an
+uploaded file is not applied: the file does not travel in Git, so make it a datasource where the
+flow is written.
+
+The panel lists every file on the branch with its flow and whether it is applied, waiting, or
+what stops it; the commit followed and when it was read; and **Check now**.
 
 ## Related
 
 - [Draft and published version](../capabilities/flows.md#draft-and-published-version)
 - [Tests of a flow](../capabilities/flows.md#tests-of-a-flow)
 - [Export and import a flow](../capabilities/flows.md#export-and-import-a-flow)
+- [Spec: an installation follows a branch](../specs/flow-git-follow.md)

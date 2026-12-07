@@ -240,7 +240,7 @@ func (d *Deps) updateFlow(w http.ResponseWriter, r *http.Request, p *auth.Princi
 	}
 	q := d.req(w, r, p)
 	f := q.flow(int32IDs([]any{flowID})[0])
-	if f == nil || !q.ensure(f.ProjectID, perm.Edit) || q.refused(q.acc.EnsureCanOpen(q.ctx, f.Definition)) {
+	if f == nil || !q.ensure(f.ProjectID, perm.Edit) || q.refused(q.acc.EnsureCanOpen(q.ctx, f.Definition)) || q.gitManagedRefused(f) {
 		return
 	}
 	name, description, definition := anyStr(body.Get("name")), anyStr(body.Get("description")), anyStr(body.Get("definition"))

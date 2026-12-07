@@ -608,3 +608,27 @@ def test_0054_git_is_off_and_no_flow_has_a_file_until_an_administrator_configure
             False, "", "main", "git", "tabularia", None)
         c.execute(text("INSERT INTO git_outbox (kind, created_at) VALUES ('all', now())"))
         assert c.execute(text("SELECT attempts, message, done_at FROM git_outbox")).one() == (0, "", None)
+
+
+def test_0055_an_installation_follows_no_branch_and_no_flow_comes_from_git_until_configured(temporary_database):
+    """docs/specs/flow-git-follow.md: the upgrade adds the mode (write, as the third step had it),
+    the flows' and versions' marks, the files followed and the map, and changes nothing that was:
+    a Git settings row written before keeps its values and becomes «write»; no flow comes from
+    Git; no file is followed."""
+    with temporary_database.begin() as c:
+        command.upgrade(m._config(c), "0054")
+        c.execute(text("INSERT INTO users (id, email, full_name, is_active, is_superuser, is_observer, created_at) "
+                       "VALUES (1, 'leo@example.com', '', true, false, false, now())"))
+        c.execute(text("INSERT INTO projects (id, name, description, owner_id, created_at) VALUES (10, 'F', '', 1, now())"))
+        c.execute(text("INSERT INTO flows (id, name, description, project_id, owner_id, definition, engine, created_at, updated_at) "
+                       "VALUES (1, 'f', '', 10, 1, '{}', 'duckdb', now(), now())"))
+        c.execute(text("INSERT INTO flow_versions (flow_id, version, definition, note, created_at) VALUES (1, 1, '{}', 'created', now())"))
+        c.execute(text("INSERT INTO git_settings (id, enabled, url, updated_at) VALUES (1, true, 'https://git.example/r.git', now())"))
+        command.upgrade(m._config(c), "0055")
+        assert c.execute(text("SELECT enabled, url, mode, webhook_secret_encrypted, follow_commit FROM git_settings")).one() == (
+            True, "https://git.example/r.git", "write", None, None)
+        assert c.execute(text("SELECT git_managed FROM flows")).scalar() is False
+        assert c.execute(text("SELECT git_commit FROM flow_versions")).scalar() is None
+        assert c.execute(text("SELECT count(*) FROM git_follow_files")).scalar() == 0
+        c.execute(text("INSERT INTO git_reference_map (kind, name, target_id, updated_at) VALUES ('connection', 'W', 3, now())"))
+        assert c.execute(text("SELECT folder FROM git_reference_map")).scalar() == "[]"

@@ -8,6 +8,15 @@ exposes at `/system/info` and in the app's settings menu.
 Development on `main` for the next release. 1.5 is the current line; the long-term support
 line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 
+- **An installation can follow a branch of the Git repository.** In **Administration → Git**,
+  an installation (production) chooses «Follow a branch» instead of writing to one: the flows
+  whose files are on that branch (`main`, say, where another installation's publications are
+  merged after review) are published there by themselves, within a minute or at once when the
+  Git server calls the webhook; a file that leaves the branch sends its flow to the trash. Those
+  flows are read-only: they change only with a commit, so promotion is a merge request. A file
+  that names a connection or a datasource the installation does not have waits, and the panel
+  lets an administrator say what stands for it; flows already there of the same name are adopted.
+  Off until configured (migration 0055). ([flows in Git](docs/integrations/git.md#following-a-branch))
 - **Flows can be written to a Git repository.** An administrator connects the installation to a
   Git repository (any server over HTTPS, with a token) in **Administration → Git**; from then on
   every publication of a flow becomes a commit of its file (the export file of the published

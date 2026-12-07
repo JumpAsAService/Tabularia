@@ -69,11 +69,13 @@ type flowRow struct {
 	PublishedDefinition *string
 	PublishedVersion    *int64
 	PublishedAt         *time.Time
+	// it comes from the branch this installation follows: read-only (docs/specs/flow-git-follow.md)
+	GitManaged bool
 }
 
 const flowColumns = `id, name, description, project_id, owner_id, definition, engine, production_engine, run_schedule,
 	run_scheduled_by, next_run_at, notify_emails, notify_connection_id, created_at, updated_at, published_definition,
-	published_version, published_at`
+	published_version, published_at, git_managed`
 
 func scanFlow(row pgx.Row) (*flowRow, error) { return scanFlowWith(row) }
 
@@ -82,7 +84,7 @@ func scanFlowWith(row pgx.Row, extra ...any) (*flowRow, error) {
 	var f flowRow
 	err := row.Scan(append([]any{&f.ID, &f.Name, &f.Description, &f.ProjectID, &f.OwnerID, &f.Definition, &f.Engine, &f.ProductionEngine,
 		&f.RunSchedule, &f.RunScheduledBy, &f.NextRunAt, &f.NotifyEmails, &f.NotifyConnectionID, &f.CreatedAt, &f.UpdatedAt,
-		&f.PublishedDefinition, &f.PublishedVersion, &f.PublishedAt}, extra...)...)
+		&f.PublishedDefinition, &f.PublishedVersion, &f.PublishedAt, &f.GitManaged}, extra...)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -130,6 +132,9 @@ type FlowOut struct {
 	PublishedVersion      *int64  `json:"published_version"`
 	PublishedAt           *string `json:"published_at"`
 	HasUnpublishedChanges bool    `json:"has_unpublished_changes"`
+	// it comes from the branch this installation follows, and only a commit there changes it
+	// (docs/specs/flow-git-follow.md)
+	GitManaged bool `json:"git_managed"`
 }
 
 // FlowDetail is FlowOut with the definition.
@@ -145,7 +150,7 @@ func (f *flowRow) out() FlowOut {
 		Engine: f.Engine, ProductionEngine: f.ProductionEngine, RunSchedule: f.RunSchedule, NextRunAt: isoPtr(f.NextRunAt),
 		NotifyEmails: f.NotifyEmails, NotifyConnectionID: f.NotifyConnectionID, CreatedAt: iso(f.CreatedAt), UpdatedAt: iso(f.UpdatedAt),
 		PublishedVersion: f.PublishedVersion, PublishedAt: isoPtr(f.PublishedAt),
-		HasUnpublishedChanges: f.PublishedDefinition == nil || *f.PublishedDefinition != f.Definition}
+		HasUnpublishedChanges: f.PublishedDefinition == nil || *f.PublishedDefinition != f.Definition, GitManaged: f.GitManaged}
 }
 
 // running is the definition the orchestrator runs: the published one ("" when never published).
@@ -362,42 +367,14 @@ func (d *Deps) deleteFlow(w http.ResponseWriter, r *http.Request, p *auth.Princi
 	// a deletion that has begun ends, whatever becomes of the request: keeping a long history
 	// takes longer than a proxy may wait, and a deletion cut short would never get through
 	q.ctx = context.WithoutCancel(q.ctx)
+	if q.gitManagedRefused(f) {
+		return
+	}
 	err := pgx.BeginFunc(q.ctx, d.DB, func(tx pgx.Tx) error {
 		if err := gitQueueLocked(q.ctx, tx); err != nil { // the removal of its file in Git, in order
 			return err
 		}
-		keep, err := d.trashOpen(q.ctx, tx, &p.User, "flow", f.ID, f.Name, &f.ProjectID)
-		if err != nil {
-			return err
-		}
-		if _, err := keep.Cut(q.ctx, "datasources", "flow_id", `flow_id = $1`, f.ID); err != nil {
-			return err
-		}
-		// runs this flow's runs started for other objects stay, no longer attached
-		if _, err := keep.Cut(q.ctx, "runs", "parent_run_id", `parent_run_id IN (SELECT id FROM runs WHERE flow_id = $1)`, f.ID); err != nil {
-			return err
-		}
-		// its tests come back with it (their key to the flow would delete them with it)
-		for _, table := range []string{"runs", "flow_versions", "flow_tests", "dbt_ai_texts"} {
-			if _, err := keep.Delete(q.ctx, table, `flow_id = $1`, f.ID); err != nil {
-				return err
-			}
-		}
-		// ai_chats.forget_flow: the flow editor's conversations about it
-		if _, err := keep.Delete(q.ctx, "ai_chat_turns", `chat_id IN (SELECT id FROM ai_chats WHERE kind = 'flow' AND flow_id = $1)`, f.ID); err != nil {
-			return err
-		}
-		if _, err := keep.Delete(q.ctx, "ai_chats", `kind = 'flow' AND flow_id = $1`, f.ID); err != nil {
-			return err
-		}
-		// with Git on, its file leaves the repository (docs/specs/flow-git.md)
-		if err := q.gitQueueRemove(tx, f, fmt.Sprintf("Remove «%s»: moved to the trash\n", f.Name)); err != nil {
-			return err
-		}
-		if _, err := keep.Delete(q.ctx, "flows", `id = $1`, f.ID); err != nil {
-			return err
-		}
-		return keep.Close(q.ctx)
+		return q.trashFlowTx(tx, &p.User, f)
 	})
 	if err != nil {
 		q.fail(err)
@@ -405,6 +382,48 @@ func (d *Deps) deleteFlow(w http.ResponseWriter, r *http.Request, p *auth.Princi
 	}
 	q.audit(audit.Event{Action: "flow.delete", TargetType: strp("flow"), TargetID: &f.ID, TargetLabel: &f.Name})
 	returnsNone(w)
+}
+
+// trashFlowTx moves a flow to the trash in the caller's transaction (which holds gitQueueLock):
+// its runs, versions, tests and conversations with it; by: who moved it (nil: the followed
+// branch, docs/specs/flow-git-follow.md).
+func (q *request) trashFlowTx(tx pgx.Tx, by *auth.User, f *flowRow) error {
+	keep, err := q.d.trashOpen(q.ctx, tx, by, "flow", f.ID, f.Name, &f.ProjectID)
+	if err != nil {
+		return err
+	}
+	if _, err := keep.Cut(q.ctx, "datasources", "flow_id", `flow_id = $1`, f.ID); err != nil {
+		return err
+	}
+	// runs this flow's runs started for other objects stay, no longer attached
+	if _, err := keep.Cut(q.ctx, "runs", "parent_run_id", `parent_run_id IN (SELECT id FROM runs WHERE flow_id = $1)`, f.ID); err != nil {
+		return err
+	}
+	// its tests come back with it (their key to the flow would delete them with it)
+	for _, table := range []string{"runs", "flow_versions", "flow_tests", "dbt_ai_texts"} {
+		if _, err := keep.Delete(q.ctx, table, `flow_id = $1`, f.ID); err != nil {
+			return err
+		}
+	}
+	// ai_chats.forget_flow: the flow editor's conversations about it
+	if _, err := keep.Delete(q.ctx, "ai_chat_turns", `chat_id IN (SELECT id FROM ai_chats WHERE kind = 'flow' AND flow_id = $1)`, f.ID); err != nil {
+		return err
+	}
+	if _, err := keep.Delete(q.ctx, "ai_chats", `kind = 'flow' AND flow_id = $1`, f.ID); err != nil {
+		return err
+	}
+	// with Git on, its file leaves the repository (docs/specs/flow-git.md)
+	if err := q.gitQueueRemove(tx, f, fmt.Sprintf("Remove «%s»: moved to the trash\n", f.Name)); err != nil {
+		return err
+	}
+	// restored, it is an ordinary flow: its file has left the branch
+	if _, err := tx.Exec(q.ctx, `UPDATE flows SET git_managed = false WHERE id = $1`, f.ID); err != nil {
+		return err
+	}
+	if _, err := keep.Delete(q.ctx, "flows", `id = $1`, f.ID); err != nil {
+		return err
+	}
+	return keep.Close(q.ctx)
 }
 
 // validateEngine is _validate_engine: in the catalog and not disabled by the
@@ -527,17 +546,21 @@ func (q *request) checkSave(before, after string) (*auth.Refusal, error) {
 // insertFlow writes a new flow and returns it as read back; a refusal when it pins a Bayesian model
 // it may not (writePinned: every pin of a new flow is new).
 func (q *request) insertFlow(f *flowRow) (*flowRow, *auth.Refusal, error) {
-	now := time.Now().UTC()
 	var out *flowRow
 	ref, err := q.writePinned("", f.Definition, func(tx pgx.Tx) error {
 		var err error
-		out, err = scanFlow(tx.QueryRow(q.ctx, `INSERT INTO flows (name, description, project_id, owner_id, definition, engine,
-		production_engine, run_schedule, run_scheduled_by, next_run_at, notify_emails, notify_connection_id, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, NULL, NULL, NULL, NULL, $8, $8) RETURNING `+flowColumns,
-			f.Name, f.Description, f.ProjectID, f.OwnerID, f.Definition, f.Engine, f.ProductionEngine, now))
+		out, err = q.insertFlowTx(tx, f)
 		return err
 	})
 	return out, ref, err
+}
+
+// insertFlowTx is insertFlow's row, in the caller's transaction (which took the pins' locks).
+func (q *request) insertFlowTx(tx pgx.Tx, f *flowRow) (*flowRow, error) {
+	return scanFlow(tx.QueryRow(q.ctx, `INSERT INTO flows (name, description, project_id, owner_id, definition, engine,
+		production_engine, run_schedule, run_scheduled_by, next_run_at, notify_emails, notify_connection_id, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, NULL, NULL, NULL, NULL, $8, $8) RETURNING `+flowColumns,
+		f.Name, f.Description, f.ProjectID, f.OwnerID, f.Definition, f.Engine, f.ProductionEngine, time.Now().UTC()))
 }
 
 // errPinRefused rolls back a write of a definition whose pins lockPins refused.
@@ -667,26 +690,32 @@ func pinLabels(definition string) map[string]string {
 func (q *request) snapshotVersion(flowID int64, note string) (*flowRow, error) {
 	var out *flowRow
 	err := pgx.BeginFunc(q.ctx, q.d.DB, func(tx pgx.Tx) error {
-		f, err := scanFlow(tx.QueryRow(q.ctx, `SELECT `+flowColumns+` FROM flows WHERE id = $1 FOR UPDATE`, flowID))
-		if err != nil || f == nil {
-			return err
-		}
-		out = f
-		var last int64
-		var lastDef string
-		err = tx.QueryRow(q.ctx, `SELECT version, definition FROM flow_versions WHERE flow_id = $1 ORDER BY version DESC LIMIT 1`,
-			flowID).Scan(&last, &lastDef)
-		if err == nil && lastDef == f.Definition {
-			return nil
-		}
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		_, err = tx.Exec(q.ctx, `INSERT INTO flow_versions (flow_id, version, definition, note, created_at, created_by)
-			VALUES ($1, $2, $3, $4, $5, $6)`, flowID, last+1, f.Definition, note, time.Now().UTC(), q.p.User.ID)
+		var err error
+		out, err = q.snapshotVersionTx(tx, flowID, note)
 		return err
 	})
 	return out, err
+}
+
+// snapshotVersionTx is snapshotVersion in the caller's transaction.
+func (q *request) snapshotVersionTx(tx pgx.Tx, flowID int64, note string) (*flowRow, error) {
+	f, err := scanFlow(tx.QueryRow(q.ctx, `SELECT `+flowColumns+` FROM flows WHERE id = $1 FOR UPDATE`, flowID))
+	if err != nil || f == nil {
+		return f, err
+	}
+	var last int64
+	var lastDef string
+	err = tx.QueryRow(q.ctx, `SELECT version, definition FROM flow_versions WHERE flow_id = $1 ORDER BY version DESC LIMIT 1`,
+		flowID).Scan(&last, &lastDef)
+	if err == nil && lastDef == f.Definition {
+		return f, nil
+	}
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
+	_, err = tx.Exec(q.ctx, `INSERT INTO flow_versions (flow_id, version, definition, note, created_at, created_by)
+		VALUES ($1, $2, $3, $4, $5, $6)`, flowID, last+1, f.Definition, note, time.Now().UTC(), q.p.User.ID)
+	return f, err
 }
 
 // duplicateFlow is POST /flows/{flow_id}/duplicate (duplicate_flow): a copy in its
@@ -755,6 +784,8 @@ type FlowVersionOut struct {
 	PublishedByName *string `json:"published_by_name"`
 	PublishMessage  *string `json:"publish_message"`
 	IsPublished     bool    `json:"is_published"`
+	// the commit of the followed branch it came from (docs/specs/flow-git-follow.md)
+	GitCommit *string `json:"git_commit"`
 }
 
 // listFlowVersions is GET /flows/{flow_id}/versions: the history, the newest first.
@@ -769,7 +800,7 @@ func (d *Deps) listFlowVersions(w http.ResponseWriter, r *http.Request, p *auth.
 		return
 	}
 	rows, err := d.DB.Query(q.ctx, `SELECT v.version, v.note, v.created_at, v.created_by, coalesce(nullif(u.full_name, ''), u.email),
-		v.published_at, coalesce(nullif(pu.full_name, ''), pu.email), v.publish_message
+		v.published_at, coalesce(nullif(pu.full_name, ''), pu.email), v.publish_message, v.git_commit
 		FROM flow_versions v LEFT JOIN users u ON u.id = v.created_by LEFT JOIN users pu ON pu.id = v.published_by
 		WHERE v.flow_id = $1 ORDER BY v.version DESC`, f.ID)
 	if err != nil {
@@ -782,7 +813,7 @@ func (d *Deps) listFlowVersions(w http.ResponseWriter, r *http.Request, p *auth.
 		var at time.Time
 		var publishedAt *time.Time
 		if err := rows.Scan(&v.Version, &v.Note, &at, &v.CreatedBy, &v.CreatedByName, &publishedAt, &v.PublishedByName,
-			&v.PublishMessage); err != nil {
+			&v.PublishMessage, &v.GitCommit); err != nil {
 			rows.Close()
 			q.fail(err)
 			return
@@ -811,7 +842,7 @@ func (d *Deps) promoteFlowVersion(w http.ResponseWriter, r *http.Request, p *aut
 	}
 	q := d.req(w, r, p)
 	f := q.flow(ids[0])
-	if f == nil || !q.ensure(f.ProjectID, perm.Edit) {
+	if f == nil || !q.ensure(f.ProjectID, perm.Edit) || q.gitManagedRefused(f) {
 		return
 	}
 	var target string

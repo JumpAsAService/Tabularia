@@ -26,7 +26,7 @@ test('the editor has the Publish button, enabled for a saved flow that the perso
   assert.match(toolbar, /data-testid="publish-button"/)
   assert.match(toolbar, /!canPublish/)
   assert.match(toolbar, /flowPublish\.button/)
-  assert.match(toolbar, /v-if="!readOnly" data-testid="publish-button"/)
+  assert.match(toolbar, /v-if="!readOnly && !gitManaged" data-testid="publish-button"/)
   assert.match(editor, /@publish="startPublish"/)
   assert.match(editor, /const canPublish = computed\(\(\) => !observerOnly\.value && flowId\.value !== null\)/)
 })

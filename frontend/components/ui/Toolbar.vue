@@ -43,6 +43,8 @@ const props = defineProps<{
   hasUnpublished?: boolean
   // «Publish» is for whoever may edit; it waits for a flow that was never saved to be saved
   canPublish?: boolean
+  // the flow comes from Git: nothing to save or publish here (it is changed in the repository)
+  gitManaged?: boolean
   publishing?: boolean
 }>()
 
@@ -118,8 +120,8 @@ const statusIcon = computed(() => {
       :aria-label="$t('toolbar.flowNamePlaceholder')"
       @input="emit('update:flowName', ($event.target as HTMLInputElement).value)"
     />
-    <span v-if="dirty" class="unsaved" :title="$t('toolbar.unsavedTitle')"><span class="dot" aria-hidden="true" />{{ $t('toolbar.unsaved') }}</span>
-    <span class="pubstate" :class="publishState" data-testid="publish-state">
+    <span v-if="dirty && !gitManaged" class="unsaved" :title="$t('toolbar.unsavedTitle')"><span class="dot" aria-hidden="true" />{{ $t('toolbar.unsaved') }}</span>
+    <span v-if="!gitManaged" class="pubstate" :class="publishState" data-testid="publish-state">
       <span class="dot" aria-hidden="true" />{{ publishLabel }}
       <HelpMark path="capabilities/flows#draft-and-published-version" :label="$t('flowPublish.helpLabel')">{{ $t('flowPublish.help') }}</HelpMark>
     </span>
@@ -132,8 +134,8 @@ const statusIcon = computed(() => {
       :aria-label="$t('toolbar.folderPlaceholder')"
       @update:model-value="emit('update:projectId', $event)"
     />
-    <button v-if="!readOnly" :disabled="busy" :title="`${$t('toolbar.saveFlowTitle')} (Ctrl+S)`" @click="emit('save')"><Save :size="15" /> {{ $t('toolbar.save') }}</button>
-    <button v-if="!readOnly" data-testid="publish-button" :disabled="busy || publishing || !canPublish" :title="canPublish ? $t('flowPublish.buttonTitle') : $t('flowPublish.saveFirst')" @click="emit('publish')"><Send :size="15" /> {{ $t('flowPublish.button') }}</button>
+    <button v-if="!readOnly && !gitManaged" :disabled="busy" :title="`${$t('toolbar.saveFlowTitle')} (Ctrl+S)`" @click="emit('save')"><Save :size="15" /> {{ $t('toolbar.save') }}</button>
+    <button v-if="!readOnly && !gitManaged" data-testid="publish-button" :disabled="busy || publishing || !canPublish" :title="canPublish ? $t('flowPublish.buttonTitle') : $t('flowPublish.saveFirst')" @click="emit('publish')"><Send :size="15" /> {{ $t('flowPublish.button') }}</button>
 
     <span class="sep" />
 

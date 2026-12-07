@@ -307,6 +307,14 @@ publication's message and the person who published as its author. Moving a flow 
 removes its file; renaming it moves the file at its next publication. Git is optional and off
 until it is configured: see [Flows in Git](../integrations/git.md).
 
+An installation may instead **follow a branch** of that repository (production following `main`,
+where development's publications arrive through merge requests): the flows on the branch are
+published there by themselves, and the editor opens them **read-only**, with a band saying they
+come from Git. Their schedule, «Run now», Duplicate and Export work as for any flow; saving,
+publishing, renaming, moving and deleting them is refused, since only a commit on the branch
+changes them. Their versions say the commit they came from. See
+[Following a branch](../integrations/git.md#following-a-branch).
+
 ### Someone else has it open
 
 When another person has the same flow open, the editor says so above the canvas:

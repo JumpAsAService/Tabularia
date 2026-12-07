@@ -134,7 +134,7 @@ func TestABranchThatMovedIsSaid(t *testing.T) {
 		t.Fatal(err)
 	}
 	// a stale clone: made before someone else's commit
-	stale, _, err := open(ctx, r)
+	stale, _, err := open(ctx, r, true)
 	if err != nil {
 		t.Fatal(err)
 	}

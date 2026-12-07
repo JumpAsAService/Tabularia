@@ -26,6 +26,8 @@ export interface FlowSummary {
   published_at?: string | null
   // the draft differs from what runs (always true for a flow never published)
   has_unpublished_changes?: boolean
+  // the flow comes from the Git branch the installation follows: read-only here
+  git_managed?: boolean
 }
 
 export interface FlowDetail extends FlowSummary {
@@ -106,6 +108,7 @@ export interface FlowVersionInfo {
   published_by_name?: string | null
   publish_message?: string | null
   is_published?: boolean // the version that runs now
+  git_commit?: string | null // the commit a version came from (flows followed from Git)
 }
 
 // ── Flow file: export as JSON, import with the matching of its references ─────────
