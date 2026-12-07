@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Six guarantees as a list: each row is a short text and one fragment of the interface,
+// Seven guarantees as a list: each row is a short text and one fragment of the interface,
 // the fragment alternating sides down the list.
 const t = useCopy()
 const c = t.governance.cells
@@ -21,6 +21,17 @@ const sqlRefusal = 'sql: the query can read only the input of the node (`self` o
           <span class="f-rule"><span>amount ≥ 0</span><span class="f-sev">error</span></span>
           <span class="f-rule"><span>customer_id not null</span><span class="f-sev">error</span></span>
           <span class="f-rule"><span>rows ≥ 1000</span><span class="f-sev f-sev--warn">warning</span></span>
+        </div>
+      </li>
+      <li class="row" data-rise>
+        <div class="row__text">
+          <h3>{{ c.git.name }}</h3><p>{{ c.git.line }}</p>
+          <p><NuxtLink class="link-arrow" to="/docs/capabilities/flows-to-production">{{ c.git.link }}</NuxtLink></p>
+        </div>
+        <div class="row__ui" data-ui aria-hidden="true">
+          <span class="f-audit"><span class="f-chip f-chip--on">v12</span><span>Published · «Exclude cancelled orders»</span><span class="f-sev">tests 4/4</span></span>
+          <span class="f-audit"><span class="f-time tnum">51cd3ef</span><span class="f-chip f-chip--soft">dev → main</span><span>merge request approved</span></span>
+          <span class="f-audit"><span class="f-time">Production</span><span class="f-chip f-chip--soft">from Git</span><span>read-only, published by itself</span></span>
         </div>
       </li>
       <li class="row" data-rise>

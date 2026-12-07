@@ -174,6 +174,7 @@ export default {
     lead: 'Sessions that can be closed, secrets encrypted at rest, and about a hundred settings an administrator changes from the panel, most of them without a restart.',
     cells: {
       contract: { name: 'Data contracts', line: 'Columns, types and rules checked before publishing. An error blocks the publish; the last good data keeps serving.' },
+      git: { name: 'Reviewed before production', line: 'A draft you save, tests that run before every publication, each publication a commit in your Git repository. Production follows a reviewed branch: its flows change only through a merge.', link: 'From a draft to production' },
       sso: { name: 'Single sign-on', line: 'Any OIDC provider (Keycloak, Entra ID, Okta, Auth0…), verified against Keycloak; local sign-in stays as break-glass.' },
       rbac: { name: 'Inherited permissions', line: 'Users, groups and nested projects with view, edit, manage and connect.' },
       audit: { name: 'An audit log that answers', line: 'Who signed in, who ran what, which data was downloaded. Append-only, and it can be forwarded to Splunk.' },

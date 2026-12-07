@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 300" width="960" height="300" role="img" aria-labelledby="t d">
+  <title id="t">From a draft to production</title>
+  <desc id="d">Development publishes a flow: its tests run, then its file is committed on the dev branch. A merge request into main is reviewed in the Git server. Production follows main and publishes the flow there, read-only.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#8f9bb8"/>
+    </marker>
+  </defs>
+  <style>
+    .card { fill: #141824; }
+    .box { fill: #1d2232; stroke: #3a4258; stroke-width: 1.2; }
+    .git { fill: #1a2030; stroke: #5b6dff; stroke-width: 1.2; stroke-dasharray: 5 4; }
+    .h { font: 600 15px system-ui, -apple-system, "Segoe UI", sans-serif; fill: #eef1f8; }
+    .p { font: 13px system-ui, -apple-system, "Segoe UI", sans-serif; fill: #b9c1d6; }
+    .s { font: 600 11px system-ui, -apple-system, "Segoe UI", sans-serif; fill: #8f9bb8; letter-spacing: .08em; }
+    .ln { stroke: #8f9bb8; stroke-width: 1.6; fill: none; }
+    .br { fill: #252c40; stroke: #5b6dff; stroke-width: 1.2; }
+    .bt { font: 600 13px ui-monospace, "SF Mono", Menlo, monospace; fill: #c9d1ff; }
+    .ok { fill: #2a3a2f; stroke: #4fbf7a; stroke-width: 1.2; }
+    .okt { font: 600 12px system-ui, -apple-system, "Segoe UI", sans-serif; fill: #9fe3b8; }
+  </style>
+  <rect class="card" x="0" y="0" width="960" height="300" rx="14"/>
+
+  <text class="s" x="40" y="40">DEVELOPMENT</text>
+  <rect class="box" x="30" y="54" width="250" height="210" rx="10"/>
+  <text class="h" x="50" y="86">Edit the draft</text>
+  <text class="p" x="50" y="108">Save, run on real data</text>
+  <text class="h" x="50" y="146">Publish</text>
+  <text class="p" x="50" y="168">with a message</text>
+  <rect class="ok" x="50" y="184" width="150" height="28" rx="14"/>
+  <text class="okt" x="68" y="203">✓ tests pass first</text>
+  <text class="p" x="50" y="240">→ one commit per publication</text>
+
+  <text class="s" x="355" y="40">GIT REPOSITORY</text>
+  <rect class="git" x="340" y="54" width="290" height="210" rx="10"/>
+  <rect class="br" x="365" y="80" width="64" height="30" rx="15"/>
+  <text class="bt" x="382" y="100">dev</text>
+  <rect class="br" x="540" y="80" width="68" height="30" rx="15"/>
+  <text class="bt" x="554" y="100">main</text>
+  <path class="ln" d="M432 95 H534" marker-end="url(#a)"/>
+  <text class="h" x="365" y="150">Merge request</text>
+  <text class="p" x="365" y="172">the flow's file, line by line:</text>
+  <text class="p" x="365" y="192">review, comment, approve</text>
+  <text class="p" x="365" y="232">no data, no secret in the files</text>
+
+  <text class="s" x="705" y="40">PRODUCTION</text>
+  <rect class="box" x="690" y="54" width="240" height="210" rx="10"/>
+  <text class="h" x="710" y="86">Follows main</text>
+  <text class="p" x="710" y="108">every minute, or at once</text>
+  <text class="p" x="710" y="126">with the webhook</text>
+  <text class="h" x="710" y="166">Published by itself</text>
+  <text class="p" x="710" y="188">the commit on the version</text>
+  <text class="h" x="710" y="226">Read-only</text>
+  <text class="p" x="710" y="248">changed only by a commit</text>
+
+  <path class="ln" d="M282 160 H336" marker-end="url(#a)"/>
+  <path class="ln" d="M632 160 H686" marker-end="url(#a)"/>
+</svg>
