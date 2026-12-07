@@ -36,7 +36,7 @@ func init() {
 			// for how long a deletion can be taken back: what the dialog of a deletion tells everybody
 			{Method: http.MethodGet, Pattern: "/trash/days", Handler: server.Authed(d.Auth, "/trash/days",
 				func(w http.ResponseWriter, _ *http.Request, _ *auth.Principal) {
-					server.JSON(w, http.StatusOK, map[string]any{"days": d.trashDays()})
+					server.JSON(w, http.StatusOK, trashDaysOut{Days: d.trashDays()})
 				})},
 			{Method: http.MethodPost, Pattern: "/trash/{item_id}/restore", Handler: adminRole(d, "/trash/{item_id}/restore", true, restoreTrash(d))},
 			{Method: http.MethodDelete, Pattern: "/trash/{item_id}", Handler: adminRole(d, "/trash/{item_id}", true, purgeTrash(d))},
@@ -235,7 +235,7 @@ func listTrash(d *Deps) adminHandler {
 		for _, l := range list {
 			items = append(items, trashOutOf(l, email))
 		}
-		server.JSON(w, http.StatusOK, map[string]any{"days": d.trashDays(), "items": items})
+		server.JSON(w, http.StatusOK, trashListOut{Days: d.trashDays(), Items: items})
 	}
 }
 
@@ -248,6 +248,11 @@ func trashItemID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	return id, true
 }
 
+// trashRestoreIn is the body of a restore (named so that the reference draws its schema from it).
+type trashRestoreIn struct {
+	Name *string `json:"name"`
+}
+
 // POST /trash/{item_id}/restore, with {"name": …} or nothing: the object back as it was.
 func restoreTrash(d *Deps) adminHandler {
 	return func(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
@@ -256,9 +261,7 @@ func restoreTrash(d *Deps) adminHandler {
 		if !ok {
 			return
 		}
-		var in struct {
-			Name *string `json:"name"`
-		}
+		var in trashRestoreIn
 		if err := decodeJSON(r, &in); err != nil && !errors.Is(err, io.EOF) {
 			adminDetail(w, http.StatusUnprocessableEntity, "The request is not valid JSON")
 			return
@@ -328,8 +331,8 @@ func restoreTrash(d *Deps) adminHandler {
 			d.Log.Error("trash: what the restored object still misses", "kind", back.Kind, "id", back.ObjectID, "err", err)
 			missing = []trashMissing{}
 		}
-		server.JSON(w, http.StatusOK, map[string]any{"kind": back.Kind, "object_id": back.ObjectID, "name": back.Name,
-			"project_id": back.ProjectID, "missing": missing})
+		server.JSON(w, http.StatusOK, trashRestoredOut{Kind: back.Kind, ObjectID: back.ObjectID, Name: back.Name,
+			ProjectID: back.ProjectID, Missing: missing})
 	}
 }
 

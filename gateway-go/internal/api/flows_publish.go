@@ -43,10 +43,7 @@ func (d *Deps) publishFlow(w http.ResponseWriter, r *http.Request, p *auth.Princ
 	if !ok {
 		return
 	}
-	var body struct {
-		Message     string `json:"message"`
-		ForceReason string `json:"force_reason"`
-	}
+	var body publishBody
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
 		server.Refuse(w, &auth.Refusal{Status: 422, Detail: "The request is not JSON"})
 		return
@@ -205,6 +202,12 @@ func (d *Deps) publishFlow(w http.ResponseWriter, r *http.Request, p *auth.Princ
 		return
 	}
 	server.JSON(w, http.StatusOK, f.detail())
+}
+
+// publishBody is the body of a publication (named so that the reference draws its schema from it).
+type publishBody struct {
+	Message     string `json:"message"`
+	ForceReason string `json:"force_reason"`
 }
 
 // publishRefused is the answer to a publication whose tests failed: what failed, and whether the

@@ -430,6 +430,15 @@ func remoteOf(d *Deps, s *gitSettings) (flowgit.Remote, error) {
 	return rem, nil
 }
 
+// gitCheckOut is the answer of «Check the connection»: always a 200, ok says how it went (its keys
+// in the order a map would write them, so the JSON is what it was).
+type gitCheckOut struct {
+	Detail string `json:"detail"`
+	Empty  bool   `json:"empty,omitempty"`
+	Head   string `json:"head,omitempty"`
+	OK     bool   `json:"ok"`
+}
+
 // checkGit is POST /admin/git/check: the form's values (a token left empty: the kept one),
 // connected to and the branch read.
 func checkGit(d *Deps) adminHandler {
@@ -464,7 +473,7 @@ func checkGit(d *Deps) adminHandler {
 			rem, err = remoteOf(d, &s)
 		}
 		if err != nil {
-			server.JSON(w, http.StatusOK, map[string]any{"ok": false, "detail": err.Error()})
+			server.JSON(w, http.StatusOK, gitCheckOut{OK: false, Detail: err.Error()})
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
@@ -472,20 +481,20 @@ func checkGit(d *Deps) adminHandler {
 		head, from, err := flowgit.Check(ctx, rem)
 		switch {
 		case err != nil:
-			server.JSON(w, http.StatusOK, map[string]any{"ok": false, "detail": scClip(err.Error(), 500)})
+			server.JSON(w, http.StatusOK, gitCheckOut{OK: false, Detail: scClip(err.Error(), 500)})
 		case head == "" && in.Mode == gitFollow:
-			server.JSON(w, http.StatusOK, map[string]any{"ok": false, "empty": true,
-				"detail": fmt.Sprintf("The repository answers, but it has no branch «%s» yet: there is nothing to follow", in.Branch)})
+			server.JSON(w, http.StatusOK, gitCheckOut{OK: false, Empty: true,
+				Detail: fmt.Sprintf("The repository answers, but it has no branch «%s» yet: there is nothing to follow", in.Branch)})
 		case head == "" && from != "":
-			server.JSON(w, http.StatusOK, map[string]any{"ok": true, "empty": true,
-				"detail": fmt.Sprintf("The repository answers; the branch «%s» is not there yet: the first commit makes it from «%s»",
+			server.JSON(w, http.StatusOK, gitCheckOut{OK: true, Empty: true,
+				Detail: fmt.Sprintf("The repository answers; the branch «%s» is not there yet: the first commit makes it from «%s»",
 					in.Branch, from)})
 		case head == "":
-			server.JSON(w, http.StatusOK, map[string]any{"ok": true, "empty": true,
-				"detail": fmt.Sprintf("The repository answers; the branch «%s» has no commit yet: the first commit makes it", in.Branch)})
+			server.JSON(w, http.StatusOK, gitCheckOut{OK: true, Empty: true,
+				Detail: fmt.Sprintf("The repository answers; the branch «%s» has no commit yet: the first commit makes it", in.Branch)})
 		default:
-			server.JSON(w, http.StatusOK, map[string]any{"ok": true, "head": head,
-				"detail": fmt.Sprintf("The branch «%s» is at %s", in.Branch, head[:min(len(head), 10)])})
+			server.JSON(w, http.StatusOK, gitCheckOut{OK: true, Head: head,
+				Detail: fmt.Sprintf("The branch «%s» is at %s", in.Branch, head[:min(len(head), 10)])})
 		}
 	}
 }

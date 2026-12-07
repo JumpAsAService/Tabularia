@@ -186,12 +186,24 @@ type mgLicenceAct struct {
 	log   *slog.Logger
 }
 
+// mgBuildBodyMax is the most a build's body may hold: a licence's hash, a flag and a few sizes.
+const mgBuildBodyMax = 1 << 16
+
 // mgDecodeBuild reads the body of Enable or Build again; an empty one is an empty request.
 func mgDecodeBuild(w http.ResponseWriter, r *http.Request) (mgBuildIn, bool) {
 	var in mgBuildIn
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<16))
-	if err != nil || len(bytes.TrimSpace(body)) == 0 {
-		return in, err == nil
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, mgBuildBodyMax))
+	if err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			detail(w, http.StatusRequestEntityTooLarge, "The request is larger than 64 KiB")
+		} else {
+			detail(w, http.StatusBadRequest, "The request could not be read")
+		}
+		return in, false
+	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		return in, true
 	}
 	if json.Unmarshal(body, &in) != nil {
 		detail(w, http.StatusUnprocessableEntity, "The request is not valid JSON, or not of the expected shape")
@@ -278,7 +290,7 @@ type mgLicenceOut struct {
 	// SizesInUse: the sizes the version in use was built with (its `# tabularia:weights` line), the ones the box
 	// ticks for Build again, so that a click does not download sizes nobody chose; empty without a version in use
 	// (a group never built ticks every size)
-	SizesInUse []string `json:"sizes_in_use"`
+	SizesInUse []string `json:"sizes_in_use" openapi:"nullable"`
 }
 
 // mgLicenceView is the licence part of a group's answer; nil for a group without weights.

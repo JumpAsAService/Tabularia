@@ -212,5 +212,5 @@ func podUsage(d *Deps, w http.ResponseWriter, r *http.Request, a *dataapis.API) 
 		fail(d, w, "data apis: the usage", err)
 		return
 	}
-	server.JSON(w, http.StatusOK, map[string]int{"kept": kept, "left_out": len(in.Minutes) - kept})
+	server.JSON(w, http.StatusOK, dataAPIUsageKept{Kept: kept, LeftOut: len(in.Minutes) - kept})
 }

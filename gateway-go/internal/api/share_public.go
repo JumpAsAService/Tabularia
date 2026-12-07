@@ -160,7 +160,7 @@ func (s *sharedLink) viewing(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	if id == "" {
-		server.JSON(w, http.StatusUnauthorized, map[string]any{"detail": "Enter the link's password", "code": "session"})
+		server.JSON(w, http.StatusUnauthorized, shareRefusal{Detail: "Enter the link's password", Code: "session"})
 		return false
 	}
 	return true
@@ -198,14 +198,14 @@ func shareFrame(d *Deps) http.HandlerFunc {
 			return
 		}
 		if s == nil {
-			server.JSON(w, http.StatusOK, map[string]any{"available": false, "embeddable": false, "frame_ancestors": "'none'"})
+			server.JSON(w, http.StatusOK, shareFrameOut{FrameAncestors: "'none'"})
 			return
 		}
 		if dest := r.URL.Query().Get("dest"); s.link.Embeddable && dest != "iframe" {
 			auditShare(r.Context(), d, nil, "share_link.refused_frame", "failure", s.link, pyjson.Object{{Key: "dest", Value: pystr.Cut(dest, 20)}})
 		}
-		server.JSON(w, http.StatusOK, map[string]any{"available": true, "embeddable": s.link.Embeddable,
-			"frame_ancestors": sharelinks.FrameAncestors(s.link)})
+		server.JSON(w, http.StatusOK, shareFrameOut{Available: true, Embeddable: s.link.Embeddable,
+			FrameAncestors: sharelinks.FrameAncestors(s.link)})
 	}
 }
 
@@ -223,6 +223,11 @@ func decoyHash() string {
 
 func throttleKey(l *sharelinks.Link) string { return " link:" + strconv.FormatInt(l.ID, 10) }
 
+// sharePasswordIn is the body of POST /share/{token}/session and /password.
+type sharePasswordIn struct {
+	Password string `json:"password"`
+}
+
 // POST /share/{token}/session
 func shareSession(d *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -236,9 +241,7 @@ func shareSession(d *Deps) http.HandlerFunc {
 			fail500(d, w, "share link", err)
 			return
 		}
-		var in struct {
-			Password string `json:"password"`
-		}
+		var in sharePasswordIn
 		_ = json.Unmarshal(rawOf(r), &in)
 		if s == nil {
 			if in.Password != "" {
@@ -258,7 +261,7 @@ func shareSession(d *Deps) http.HandlerFunc {
 				return
 			}
 			auditShare(ctx, d, nil, "share_link.open", "", s.link, pyjson.Object{{Key: "mode", Value: "embed"}})
-			server.JSON(w, http.StatusOK, map[string]any{"session": secret, "expires_at": until})
+			server.JSON(w, http.StatusOK, shareSessionOut{Session: secret, ExpiresAt: &until})
 			return
 		}
 		key := throttleKey(s.link)
@@ -270,8 +273,8 @@ func shareSession(d *Deps) http.HandlerFunc {
 		if wait > 0 {
 			seconds := loginthrottle.Seconds(wait)
 			w.Header().Set("Retry-After", strconv.Itoa(seconds))
-			server.JSON(w, http.StatusTooManyRequests, map[string]any{"detail": fmt.Sprintf("Too many attempts: try again in %d seconds", seconds),
-				"code": "throttled", "retry_after": seconds})
+			server.JSON(w, http.StatusTooManyRequests, shareRefusal{Detail: fmt.Sprintf("Too many attempts: try again in %d seconds", seconds),
+				Code: "throttled", RetryAfter: seconds})
 			return
 		}
 		if s.link.PasswordHash == nil || in.Password == "" || !passwords.Verify(in.Password, *s.link.PasswordHash) {
@@ -288,7 +291,7 @@ func shareSession(d *Deps) http.HandlerFunc {
 			if locked {
 				auditShare(ctx, d, nil, "share_link.locked", "failure", s.link, pyjson.Object{{Key: "failures", Value: int64(sharelinks.LockAfter)}})
 			}
-			server.JSON(w, http.StatusUnauthorized, map[string]any{"detail": "Wrong password", "code": "wrong_password"})
+			server.JSON(w, http.StatusUnauthorized, shareRefusal{Detail: "Wrong password", Code: "wrong_password"})
 			return
 		}
 		if err := loginthrottle.RecordSuccess(ctx, d.DB, &ip, key); err != nil {
@@ -302,17 +305,19 @@ func shareSession(d *Deps) http.HandlerFunc {
 				return
 			}
 			s.setCookie(w, r, secret, until)
-			server.JSON(w, http.StatusOK, map[string]any{"change_password": true, "rules": passwordRulesOut()})
+			yes := true
+			server.JSON(w, http.StatusOK, shareSessionOut{ChangePassword: &yes, Rules: passwordRulesOut()})
 			return
 		}
 		if !s.openView(w, r, "password") {
 			return
 		}
-		server.JSON(w, http.StatusOK, map[string]any{"change_password": false})
+		no := false
+		server.JSON(w, http.StatusOK, shareSessionOut{ChangePassword: &no})
 	}
 }
 
-func passwordRulesOut() map[string]int { return map[string]int{"min_length": 12, "max_bytes": 72} }
+func passwordRulesOut() *sharePasswordRules { return &sharePasswordRules{MinLength: 12, MaxBytes: 72} }
 
 // openView opens a view session with its cookie, counts and audits the opening.
 func (s *sharedLink) openView(w http.ResponseWriter, r *http.Request, mode string) bool {
@@ -352,23 +357,21 @@ func sharePassword(d *Deps) http.HandlerFunc {
 			return
 		}
 		if sid == "" {
-			server.JSON(w, http.StatusUnauthorized, map[string]any{"detail": "Enter the temporary password again", "code": "session"})
+			server.JSON(w, http.StatusUnauthorized, shareRefusal{Detail: "Enter the temporary password again", Code: "session"})
 			return
 		}
-		var in struct {
-			Password string `json:"password"`
-		}
+		var in sharePasswordIn
 		if err := json.Unmarshal(rawOf(r), &in); err != nil {
 			detail(w, http.StatusUnprocessableEntity, "The request is not valid JSON")
 			return
 		}
 		if problem := gatewaymodels.PasswordProblem(in.Password); problem != "" {
-			server.JSON(w, http.StatusUnprocessableEntity, map[string]any{"detail": sentence(problem), "code": "weak_password"})
+			server.JSON(w, http.StatusUnprocessableEntity, shareRefusal{Detail: sentence(problem), Code: "weak_password"})
 			return
 		}
 		if passwords.Verify(in.Password, *s.link.PasswordHash) {
-			server.JSON(w, http.StatusUnprocessableEntity, map[string]any{"detail": "Choose a password different from the temporary one",
-				"code": "same_password"})
+			server.JSON(w, http.StatusUnprocessableEntity, shareRefusal{Detail: "Choose a password different from the temporary one",
+				Code: "same_password"})
 			return
 		}
 		hash, err := passwords.Hash(in.Password)
@@ -385,8 +388,8 @@ func sharePassword(d *Deps) http.HandlerFunc {
 			return
 		}
 		if !won {
-			server.JSON(w, http.StatusConflict, map[string]any{"detail": "The password of this link has already been chosen: ask whoever sent it",
-				"code": "already_chosen"})
+			server.JSON(w, http.StatusConflict, shareRefusal{Detail: "The password of this link has already been chosen: ask whoever sent it",
+				Code: "already_chosen"})
 			return
 		}
 		auditShare(ctx, d, nil, "share_link.password_set", "", s.link, nil)
@@ -442,9 +445,9 @@ func shareAbout(d *Deps) http.HandlerFunc {
 			fail500(d, w, "share link", err)
 			return
 		}
-		server.JSON(w, http.StatusOK, map[string]any{"kind": s.link.Kind, "name": s.item.Name, "description": s.item.Description,
-			"label": s.link.Label, "embeddable": s.link.Embeddable, "downloads": s.link.Downloads, "params": s.link.Params,
-			"has_comment": reports.HasComment(def), "expires_at": s.link.ExpiresAt, "content": projection(def)})
+		server.JSON(w, http.StatusOK, shareAboutOut{Kind: s.link.Kind, Name: s.item.Name, Description: s.item.Description,
+			Label: s.link.Label, Embeddable: s.link.Embeddable, Downloads: s.link.Downloads, Params: s.link.Params,
+			HasComment: reports.HasComment(def), ExpiresAt: s.link.ExpiresAt, Content: projection(def)})
 	}
 }
 
@@ -570,8 +573,8 @@ func shareRender(d *Deps) http.HandlerFunc {
 			s.h.writeErr(w, r2, rawOf(r), err)
 			return
 		}
-		server.JSON(w, http.StatusOK, map[string]any{"task_id": sharelinks.ExportHandle(d.Auth.Secret, s.link.ID, pystr.Str(started.TaskID)),
-			"filename": started.Filename})
+		server.JSON(w, http.StatusOK, shareRenderOut{TaskID: sharelinks.ExportHandle(d.Auth.Secret, s.link.ID, pystr.Str(started.TaskID)),
+			Filename: pystr.Str(started.Filename)})
 	}
 }
 

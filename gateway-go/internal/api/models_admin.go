@@ -361,7 +361,7 @@ type mgGroupOut struct {
 	ID             string         `json:"id"`
 	Language       string         `json:"language"`
 	Base           string         `json:"base"`
-	Models         []string       `json:"models"`
+	Models         []string       `json:"models" openapi:"nullable"`
 	Packages       int            `json:"packages"` // the recipe's, pinned
 	Enabled        bool           `json:"enabled"`
 	State          string         `json:"state"`
@@ -476,6 +476,23 @@ func mgGroupOr404(w http.ResponseWriter, r *http.Request) (modelgroups.Group, bo
 	return g, ok
 }
 
+// mgPaletteEntry is a group as the palette lists it (named so that the reference draws its schema from it).
+type mgPaletteEntry struct {
+	ID                string `json:"id"`
+	Enabled           bool   `json:"enabled"`
+	Usable            bool   `json:"usable"`
+	Ready             bool   `json:"ready"`
+	MaxTimeoutSeconds int64  `json:"max_timeout_seconds"`
+	MaxRows           int64  `json:"max_rows"`
+	// Sizes: the sizes of the weights the version in use holds (what the node's form offers); null for a
+	// group without weights. LicencePending: it waits for an administrator to accept the licence
+	Sizes          []string `json:"sizes" openapi:"nullable"`
+	LicencePending bool     `json:"licence_pending"`
+	// Licence: the name of the weights' licence and its text at the pinned revision of each size (the form's line);
+	// null for a group without weights
+	Licence *mgPaletteLicence `json:"licence"`
+}
+
 // mgPalette is GET /models/groups: what the flow editor's palette reads. Whoever may edit a
 // flow asks (an administrator, or someone with EDIT on a folder).
 func mgPalette(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.Principal) {
@@ -506,29 +523,14 @@ func mgPalette(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.Principa
 			reason = "not_configured" // no bucket: a model Job could not read its input
 		}
 	}
-	type entry struct {
-		ID                string `json:"id"`
-		Enabled           bool   `json:"enabled"`
-		Usable            bool   `json:"usable"`
-		Ready             bool   `json:"ready"`
-		MaxTimeoutSeconds int64  `json:"max_timeout_seconds"`
-		MaxRows           int64  `json:"max_rows"`
-		// Sizes: the sizes of the weights the version in use holds (what the node's form offers); null for a
-		// group without weights. LicencePending: it waits for an administrator to accept the licence
-		Sizes          []string `json:"sizes"`
-		LicencePending bool     `json:"licence_pending"`
-		// Licence: the name of the weights' licence and its text at the pinned revision of each size (the form's line);
-		// null for a group without weights
-		Licence *mgPaletteLicence `json:"licence"`
-	}
-	groups := []entry{}
+	groups := []mgPaletteEntry{}
 	for _, g := range modelgroups.Groups() {
 		s, err := mgLoad(ctx, d.DB, g, false, 5)
 		if err != nil {
 			fail(d, w, "models: a group", err)
 			return
 		}
-		e := entry{ID: g.ID, Enabled: s.Enabled && reason == "", Ready: s.current() != nil, MaxTimeoutSeconds: mgDefaultSeconds(g), MaxRows: g.Recipe.MaxRows}
+		e := mgPaletteEntry{ID: g.ID, Enabled: s.Enabled && reason == "", Ready: s.current() != nil, MaxTimeoutSeconds: mgDefaultSeconds(g), MaxRows: g.Recipe.MaxRows}
 		if s.EnvID != 0 {
 			e.MaxTimeoutSeconds, e.MaxRows = s.maxSeconds(), s.maxRows()
 		}

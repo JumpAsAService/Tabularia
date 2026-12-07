@@ -63,7 +63,7 @@ func shortcutsOnce(v any) (any, error) {
 
 // flowShortcutsOut is the answer of both routes: null while never chosen.
 type flowShortcutsOut struct {
-	Shortcuts []string `json:"shortcuts"`
+	Shortcuts []string `json:"shortcuts" openapi:"nullable"`
 }
 
 type rowQuerier interface {

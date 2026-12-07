@@ -81,12 +81,9 @@ func streamEnv(d *Deps) streams.Env {
 // streamRefusal answers a batch refused: its status, why (for a 409), the sentence, and the
 // offsets recorded for the consumer, so that the pod always knows where its datasource is.
 func streamRefusal(w http.ResponseWriter, ref *streams.Refusal) {
-	body := map[string]any{"detail": ref.Detail}
-	if ref.Code != "" {
-		body["code"] = ref.Code
-	}
+	body := streamRefused{Detail: ref.Detail, Code: ref.Code}
 	if ref.Offsets != nil {
-		body["offsets"] = ref.Offsets
+		body.Offsets = &ref.Offsets // an empty list is still said: the datasource has no offsets yet
 	}
 	server.JSON(w, ref.Status, body)
 }
@@ -128,7 +125,7 @@ func streamConfig(d *Deps, w http.ResponseWriter, r *http.Request, c *streams.Co
 	cfg, err := streams.ConfigOf(r.Context(), d.DB, c.ID)
 	switch {
 	case errors.Is(err, streams.ErrNotKafka), errors.Is(err, streams.ErrColumns):
-		server.JSON(w, http.StatusConflict, map[string]any{"detail": err.Error()})
+		server.JSON(w, http.StatusConflict, streamRefused{Detail: err.Error()})
 	case err != nil:
 		fail(d, w, "stream consumers: the configuration", err)
 	case cfg == nil:

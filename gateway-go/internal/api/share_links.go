@@ -511,6 +511,11 @@ func managedLink(w http.ResponseWriter, r *http.Request, d *Deps, p *auth.Princi
 	return l
 }
 
+// shareLinkPasswordIn is the body of POST /share-links/{link_id}/password.
+type shareLinkPasswordIn struct {
+	Password string `json:"password"`
+}
+
 // POST /share-links/{link_id}/password: a new temporary password; the open sessions close.
 func resetShareLinkPassword(d *Deps) func(http.ResponseWriter, *http.Request, *auth.Principal) {
 	return func(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
@@ -522,9 +527,7 @@ func resetShareLinkPassword(d *Deps) func(http.ResponseWriter, *http.Request, *a
 		if l == nil {
 			return
 		}
-		var in struct {
-			Password string `json:"password"`
-		}
+		var in shareLinkPasswordIn
 		if err := decodeJSON(r, &in); err != nil {
 			detail(w, http.StatusUnprocessableEntity, "The request is not valid JSON")
 			return

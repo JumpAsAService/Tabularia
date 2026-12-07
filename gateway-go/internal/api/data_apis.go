@@ -488,8 +488,8 @@ func checkDataAPIDefinition(ctx context.Context, d *Deps, c *perm.Checker, def d
 // runtimeAdminOnly is the 403 of a save that would change the runtime: only an administrator
 // sets it, from the administration (a page that sends it back as it is, is fine).
 func runtimeAdminOnly(w http.ResponseWriter) {
-	server.JSON(w, http.StatusForbidden, map[string]string{"code": "runtime_admin_only",
-		"detail": "The runtime (replicas, CPU, memory) is set by an administrator, in Administration → Data APIs"})
+	server.JSON(w, http.StatusForbidden, dataAPICodedRefusal{Code: "runtime_admin_only",
+		Detail: "The runtime (replicas, CPU, memory) is set by an administrator, in Administration → Data APIs"})
 }
 
 // runtimeLimits are the bounds of a runtime, as the pages check them before the gateway does.
@@ -552,7 +552,7 @@ func answerRefusal(d *Deps, w http.ResponseWriter, what string, ref *dataAPIRefu
 	}
 	if ref != nil {
 		if ref.code != "" {
-			server.JSON(w, ref.status, map[string]string{"code": ref.code, "detail": ref.text})
+			server.JSON(w, ref.status, dataAPICodedRefusal{Code: ref.code, Detail: ref.text})
 			return true
 		}
 		detail(w, ref.status, ref.text)

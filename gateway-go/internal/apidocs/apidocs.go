@@ -1,6 +1,8 @@
 // Package apidocs is the API's documentation: GET /openapi.json (FastAPI's schema of the Python
 // gateway, openapi.json, written by gen_openapi.py in the gateway's image) and core/api_docs.py's
 // pages, /docs and /redoc, with pinned, hash-checked scripts and a Content-Security-Policy.
+// The routes only the Go gateway has are joined to that schema (extend.go): the api package
+// describes them, and their schemas are drawn from the Go types.
 package apidocs
 
 import (
@@ -34,10 +36,18 @@ type Docs struct {
 	schema   []byte
 }
 
-// New builds the schema once: the placeholders filled, the root path in `servers` as
+// New builds the schema once (the Python one with `extra`, the Go-only routes, joined): the placeholders filled, the root path in `servers` as
 // FastAPI's openapi() puts it (a key added at the end).
-func New(name, version, rootPath string) *Docs {
-	s := strings.Replace(schema, "@@APP_NAME@@", jsonInner(name), 1)
+func New(name, version, rootPath string, extra ...Extra) *Docs {
+	s := schema
+	if len(extra) > 0 {
+		// the Go-only routes join the Python schema; were they to fail to (the tests see to it
+		// that they do not), the Python schema alone is still a reference
+		if text, _, err := Build(schema, extra[0]); err == nil {
+			s = text
+		}
+	}
+	s = strings.Replace(s, "@@APP_NAME@@", jsonInner(name), 1)
 	s = strings.Replace(s, "@@APP_VERSION@@", jsonInner(version), 1)
 	root := strings.TrimRight(rootPath, "/")
 	if root != "" {

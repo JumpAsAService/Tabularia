@@ -480,14 +480,17 @@ func (d *Deps) deleteFlowTest(w http.ResponseWriter, r *http.Request, p *auth.Pr
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// runTestsBody says which test to run; none: all the flow's.
+type runTestsBody struct {
+	TestID *int64 `json:"test_id"`
+}
+
 func (d *Deps) runFlowTests(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
 	ids, ok := pathInts(w, r, "flow_id")
 	if !ok {
 		return
 	}
-	var body struct {
-		TestID *int64 `json:"test_id"`
-	}
+	var body runTestsBody
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
 		server.Refuse(w, &auth.Refusal{Status: 422, Detail: "The request is not JSON"})
 		return

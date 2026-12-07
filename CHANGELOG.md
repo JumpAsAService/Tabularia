@@ -8,6 +8,14 @@ exposes at `/system/info` and in the app's settings menu.
 Development on `main` for the next release. 1.5 is the current line; the long-term support
 line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 
+- **The API reference covers every route.** `/api/docs` and `/openapi.json` now describe the
+  125 operations the Go gateway serves on its own (publication, flow tests, a flow's JSON file,
+  Git, sharing, data APIs, streams, the trash, models), and the routes whose behaviour changed
+  (Run now runs the published version, `draft=1`). Their schemas are drawn from the code; tests
+  check every recorded answer against the reference, every route's authentication, and that the
+  older part stays as it was. A body sent to a route without an account is limited to 8 MB, and a
+  model build's body over 64 KiB is refused instead of answered with an empty 200.
+
 - **Flows in Git, ready for production.** A Git server with a company certificate is trusted
   through the chart's `git.caCert`; the folder an installation writes names it
   (`.tabularia-writer`), so that another installation does not overwrite its files (a copy of the

@@ -166,6 +166,14 @@ type bayesInput struct {
 	TemplateVersion *int64          `json:"template_version"`
 }
 
+// The fields each route reads of bayesInput: any other one is refused (openapi_bayes.go draws a
+// body type per route, and a test keeps them equal to these lists).
+var (
+	bayesCheckFields  = []string{"graph"}
+	bayesCreateFields = []string{"name", "description", "graph", "template_id", "template_version"}
+	bayesUpdateFields = []string{"name", "description", "project_id", "graph", "base_version"}
+)
+
 func (in *bayesInput) hasGraph() bool {
 	g := bytes.TrimSpace(in.Graph)
 	return len(g) > 0 && !bytes.Equal(g, []byte("null"))
@@ -509,7 +517,7 @@ func checkBayesModel(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.Pr
 		detail(w, http.StatusForbidden, bmNotAvailable)
 		return
 	}
-	in, ok := bayesBody(w, r, "graph")
+	in, ok := bayesBody(w, r, bayesCheckFields...)
 	if !ok {
 		return
 	}
@@ -562,7 +570,7 @@ func createBayesModel(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.P
 	if !bayesFolderEdit(d, w, ctx, c, ids[0], "Folder not found") {
 		return
 	}
-	in, ok := bayesBody(w, r, "name", "description", "graph", "template_id", "template_version")
+	in, ok := bayesBody(w, r, bayesCreateFields...)
 	if !ok {
 		return
 	}
@@ -607,7 +615,7 @@ func updateBayesModel(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.P
 	if !ok || !scEnsure(d, w, ctx, c, m.ProjectID, perm.Edit) {
 		return
 	}
-	in, ok := bayesBody(w, r, "name", "description", "project_id", "graph", "base_version")
+	in, ok := bayesBody(w, r, bayesUpdateFields...)
 	if !ok {
 		return
 	}

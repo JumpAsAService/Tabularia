@@ -2,8 +2,8 @@
 
 For whoever connects another system to Tabularia: a scheduler such as Airflow, a
 CI job, a department script. Everything the interface does goes through this
-API; the complete, always-current reference is the OpenAPI page the gateway
-serves itself, at `https://<your host>/api/docs` (`http://localhost:8000/docs` in
+API; the complete, always-current reference (every route, the ones the interface
+alone uses too) is the OpenAPI page the gateway serves itself, at `https://<your host>/api/docs` (`http://localhost:8000/docs` in
 development). This guide covers the part an integration needs and promises to
 keep stable. The other integrations are listed in [Integrations](integrations/README.md).
 
@@ -35,7 +35,9 @@ Every token has:
 
 - **An access level.** *Read only* refuses every request that changes something
   (any method other than GET/HEAD/OPTIONS) with `403`; the POSTs that only read,
-  `POST /tasks/export` (with `POST /tasks/exports`), `POST /tasks/preview`,
+  `POST /tasks/export` (with `POST /tasks/exports`), `POST /tasks/preview`
+  (with `/tasks/count`, `/tasks/profile`, `/tasks/preview/cancel`, `/tasks/stat-report`,
+  `/tasks/model-report` and `/tasks/exports/{id}/cancel`),
   `POST /reports/{id}/render`, `POST /dashboards/{id}/data` and
   `POST /dashboards/{id}/render`, are allowed. *Read and write* can do whatever its
   account can do. A token never adds permissions: it
@@ -110,7 +112,7 @@ announced in `CHANGELOG.md` one minor release in advance.
 | Who am I | `GET /auth/me` | the account behind the token |
 | Folders | `GET /projects` | those you can see |
 | Flows | `GET /flows`, `GET /flows/{id}` | |
-| Run a flow | `POST /flows/{id}/run-now` | `202` with `{"run_id": …}`; `409` if it is already running. `?mode=production` uses the flow's production engine, as a schedule would |
+| Run a flow | `POST /flows/{id}/run-now` | `202` with `{"run_id": …}`; it runs the flow's published version, and `409` if the flow was never published or is already running. `?mode=production` uses the flow's production engine, as a schedule would |
 | A run | `GET /runs/{id}` | `status`: `PENDING`, `STARTED`, `SUCCESS`, `FAILURE`; `error` when it failed |
 | Runs | `GET /runs?q=…&status=…&limit=…&offset=…` | a page: `{"items": […], "total": n}` |
 | Datasources | `GET /datasources` | each with `bucket` and `key`, which the export needs; `GET /datasources/{id}/runs` for its refreshes |

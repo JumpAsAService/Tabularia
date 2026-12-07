@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -426,6 +428,14 @@ func TestBayesModelRoutes(t *testing.T) {
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &checked); err != nil || !checked.OK || checked.Program != created.Version.Program || len(checked.Mapping) == 0 {
 		t.Errorf("check: %v %s", err, rec.Body)
+	}
+	// the reference's type for this answer names the keys the handler writes
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &keys); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := sortedMapKeys(keys), bayesDocFields(reflect.TypeOf(bayesCheckOut{})); !slices.Equal(got, want) {
+		t.Errorf("a valid check writes %v, bayesCheckOut says %v", got, want)
 	}
 	rec = w.call(checkBayesModel, w.viewer, bayesCall{method: "POST", path: "/x", body: `{"graph": {"format_version": 1, "bogus": 1}}`})
 	w.want(rec, 200)

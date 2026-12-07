@@ -24,6 +24,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/auth"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/clientip"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/config"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/secret"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/settings"
 )
 
@@ -148,7 +149,11 @@ func newTrashWorldWith(t *testing.T, days int64) *trashWorld {
 	cfg.PanelEnv = map[string]any{"trash.retention_days": days}
 	panel := settings.New(cfg, false, log)
 	w := &trashWorld{t: t, ctx: ctx, db: db, mux: http.NewServeMux(), tokens: map[int64]string{}}
-	w.d = &Deps{DB: db, Log: log, Config: cfg, Panel: panel,
+	fernet, err := secret.NewFernet(providersTestFernetKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.d = &Deps{DB: db, Log: log, Config: cfg, Panel: panel, Fernet: fernet,
 		Auth: &auth.Authenticator{DB: db, Secret: []byte(trashSecret), Algorithm: "HS256", Settings: panel,
 			ClientIP: clientip.New(nil), Log: log}}
 	for _, r := range Routes(w.d) {
@@ -240,6 +245,7 @@ func (w *trashWorld) call(u *auth.User, method, path string, body any) *httptest
 	r.RemoteAddr = "192.0.2.10:5555"
 	rec := httptest.NewRecorder()
 	w.mux.ServeHTTP(rec, r)
+	contractRecord(w.t, method, path, rec)
 	return rec
 }
 

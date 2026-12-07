@@ -156,7 +156,7 @@ func kafkaConnection(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.Pr
 
 // kafkaFailed answers what the brokers did not do: 502, with the code the interface words.
 func kafkaFailed(w http.ResponseWriter, f *kafkaconn.Failure) {
-	server.JSON(w, http.StatusBadGateway, map[string]any{"detail": map[string]any{"code": f.Code, "message": f.Detail}})
+	server.JSON(w, http.StatusBadGateway, kafkaFailureOut{Detail: kafkaFailureDetail{Code: f.Code, Message: f.Detail}})
 }
 
 // kafkaBody reads a JSON body into v; an empty body leaves v as it is.
@@ -168,12 +168,22 @@ func kafkaBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
+// kafkaTopicsIn and kafkaSampleIn are the bodies of the two routes (named so that the reference
+// draws its schemas from them).
+type kafkaTopicsIn struct {
+	Internal bool `json:"internal"`
+}
+
+type kafkaSampleIn struct {
+	Topic string `json:"topic"`
+	From  string `json:"from"`
+	Count int    `json:"count"`
+}
+
 // POST /connections/{conn_id}/kafka/topics, {"internal": false}: the topics, by name.
 func kafkaTopics(d *Deps) authedFunc {
 	return func(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
-		var in struct {
-			Internal bool `json:"internal"`
-		}
+		var in kafkaTopicsIn
 		if !kafkaBody(w, r, &in) {
 			return
 		}
@@ -186,7 +196,7 @@ func kafkaTopics(d *Deps) authedFunc {
 			kafkaFailed(w, f)
 			return
 		}
-		server.JSON(w, http.StatusOK, map[string]any{"topics": list})
+		server.JSON(w, http.StatusOK, kafkaTopicsOut{Topics: list})
 	}
 }
 
@@ -194,11 +204,7 @@ func kafkaTopics(d *Deps) authedFunc {
 // messages of a topic, and the columns they propose. No group, nothing committed.
 func kafkaSample(d *Deps) authedFunc {
 	return func(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
-		in := struct {
-			Topic string `json:"topic"`
-			From  string `json:"from"`
-			Count int    `json:"count"`
-		}{From: "oldest", Count: 20}
+		in := kafkaSampleIn{From: "oldest", Count: 20}
 		if !kafkaBody(w, r, &in) {
 			return
 		}

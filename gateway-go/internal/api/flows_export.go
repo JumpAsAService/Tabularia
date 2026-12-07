@@ -104,7 +104,7 @@ type flowFile struct {
 	FormatVersion int               `json:"format_version"`
 	ExportedFrom  map[string]string `json:"exported_from"`
 	Flow          flowFileFlow      `json:"flow"`
-	References    []FlowFileRef     `json:"references"`
+	References    []FlowFileRef     `json:"references" openapi:"nullable"`
 }
 
 // refSite is one place of the definition that holds an id.
@@ -195,7 +195,7 @@ func decodeFlowJSON(raw []byte) (any, error) {
 type catObj struct {
 	ID      int64    `json:"id"`
 	Name    string   `json:"name"`
-	Folder  []string `json:"folder"`
+	Folder  []string `json:"folder" openapi:"nullable"`
 	project *int64
 	typ     string
 }
@@ -559,7 +559,7 @@ type planRef struct {
 	Match      *catObj  `json:"match"`
 	How        string   `json:"how,omitempty"`
 	Note       string   `json:"note,omitempty"`
-	Candidates []catObj `json:"candidates"`
+	Candidates []catObj `json:"candidates" openapi:"nullable"`
 }
 
 type importPlan struct {

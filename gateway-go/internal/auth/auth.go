@@ -258,6 +258,9 @@ var readingPosts = map[string]bool{
 	"/dashboards/{dashboard_id}/render": true,
 }
 
+// ReadingPost says whether a POST to the route only reads: a read-only token may make it.
+func ReadingPost(route string) bool { return readingPosts[route] }
+
 var readOnly = map[string]string{
 	"en": "Read-only token: this request changes data",
 	"it": "Token di sola lettura: questa richiesta modifica dati",

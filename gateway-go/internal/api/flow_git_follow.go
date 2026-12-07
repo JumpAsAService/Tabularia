@@ -530,7 +530,7 @@ func (q *request) stopFile(r *followRow, why string, missing []FollowMissing) (b
 type FollowMissing struct {
 	Kind   string   `json:"kind"`
 	Name   string   `json:"name"`
-	Folder []string `json:"folder"`
+	Folder []string `json:"folder" openapi:"nullable"`
 	Type   string   `json:"type,omitempty"`
 	Note   string   `json:"note,omitempty"`
 }
@@ -945,18 +945,18 @@ type FollowFileOut struct {
 // FollowMissingOut is a reference to match, the files that need it and what may stand for it.
 type FollowMissingOut struct {
 	FollowMissing
-	Files      []string `json:"files"`
-	Candidates []catObj `json:"candidates"`
+	Files      []string `json:"files" openapi:"nullable"`
+	Candidates []catObj `json:"candidates" openapi:"nullable"`
 }
 
 // FollowMapOut is an entry of the map.
 type FollowMapOut struct {
 	Kind         string   `json:"kind"`
 	Name         string   `json:"name"`
-	Folder       []string `json:"folder"`
+	Folder       []string `json:"folder" openapi:"nullable"`
 	TargetID     int64    `json:"target_id"`
 	TargetName   *string  `json:"target_name"`
-	TargetFolder []string `json:"target_folder"`
+	TargetFolder []string `json:"target_folder" openapi:"nullable"`
 }
 
 type FollowOut struct {
@@ -1082,16 +1082,19 @@ func getGitFollow(d *Deps) adminHandler {
 	}
 }
 
+// gitMapIn is the body of PUT /admin/git/map (named so that the reference draws its schema from it).
+type gitMapIn struct {
+	Kind     string   `json:"kind"`
+	Name     string   `json:"name"`
+	Folder   []string `json:"folder"`
+	TargetID *int64   `json:"target_id"`
+}
+
 // putGitMap is PUT /admin/git/map {kind, name, folder, target_id}: which object stands for one
 // the files name; target_id null removes the entry. The loop tries the files again at once.
 func putGitMap(d *Deps) adminHandler {
 	return func(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
-		var in struct {
-			Kind     string   `json:"kind"`
-			Name     string   `json:"name"`
-			Folder   []string `json:"folder"`
-			TargetID *int64   `json:"target_id"`
-		}
+		var in gitMapIn
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
 			adminDetail(w, http.StatusUnprocessableEntity, "The request is not valid JSON")
 			return
@@ -1211,6 +1214,11 @@ func gitSync(d *Deps) adminHandler {
 	}
 }
 
+// gitWebhookSecretOut is the secret a new webhook secret is: shown this once.
+type gitWebhookSecretOut struct {
+	Secret string `json:"secret"`
+}
+
 // gitWebhookSecret is POST /admin/git/webhook-secret: a new secret, answered this once.
 func gitWebhookSecret(d *Deps) adminHandler {
 	return func(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
@@ -1232,7 +1240,7 @@ func gitWebhookSecret(d *Deps) adminHandler {
 			return
 		}
 		audit.Record(ctx, d.DB, d.Log, audit.Event{Actor: &p.User, Action: "git.webhook_secret", TargetType: strp("git")})
-		server.JSON(w, http.StatusOK, map[string]string{"secret": secret})
+		server.JSON(w, http.StatusOK, gitWebhookSecretOut{Secret: secret})
 	}
 }
 

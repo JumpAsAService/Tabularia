@@ -5,7 +5,8 @@ package server
 // Starlette would compile it, and takes its place in the FastAPI table right after the
 // route `after` (its first entry: a FastAPI route, or a Go-only one placed before it), so the order the routes are tried in stays FastAPI's for
 // all the others. The list is explicit: a Go route that is in neither table is still an
-// error (api's TestEveryPythonRouteHasItsGoHandler).
+// error (api's TestEveryPythonRouteHasItsGoHandler). A route added here needs its entry in
+// the API reference too (api/openapi_*.go): TestEveryGoOnlyRouteIsDocumentedAndNothingElse.
 var goOnlyRoutes = []struct {
 	after string
 	route pyRoute

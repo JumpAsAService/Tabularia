@@ -11,7 +11,7 @@ import (
 // core/api_docs.py (/docs, /redoc), FastAPI's /openapi.json and main.py root (GET /).
 func init() {
 	register("api_docs", func(d *Deps) []server.Route {
-		docs := apidocs.New(d.Config.AppName, d.Config.AppVersion, scriptcfg.Get().App.RootPath)
+		docs := apidocs.New(d.Config.AppName, d.Config.AppVersion, scriptcfg.Get().App.RootPath, OpenAPIExtra())
 		name := d.Config.AppName
 		return []server.Route{
 			{Method: http.MethodGet, Pattern: "/docs", Handler: http.HandlerFunc(docs.Swagger)},

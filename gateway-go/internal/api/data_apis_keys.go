@@ -187,7 +187,7 @@ func createDataAPIKey(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.P
 		fail(d, w, "data apis: the key", err)
 		return
 	}
-	server.JSON(w, http.StatusCreated, map[string]any{"key": ko, "secret": secret})
+	server.JSON(w, http.StatusCreated, dataAPIKeyCreatedOut{Key: ko, Secret: secret})
 }
 
 // dataAPIKeyOfPath is the key of the path, among the data API's (404 otherwise).
@@ -349,5 +349,5 @@ func renewDataAPIKey(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.Pr
 		fail(d, w, "data apis: the key", err)
 		return
 	}
-	server.JSON(w, http.StatusCreated, map[string]any{"key": ko, "secret": secret, "replaced": ro})
+	server.JSON(w, http.StatusCreated, dataAPIKeyRenewedOut{Key: ko, Secret: secret, Replaced: ro})
 }
