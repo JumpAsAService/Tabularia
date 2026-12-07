@@ -363,6 +363,9 @@ func (d *Deps) deleteFlow(w http.ResponseWriter, r *http.Request, p *auth.Princi
 	// takes longer than a proxy may wait, and a deletion cut short would never get through
 	q.ctx = context.WithoutCancel(q.ctx)
 	err := pgx.BeginFunc(q.ctx, d.DB, func(tx pgx.Tx) error {
+		if err := gitQueueLocked(q.ctx, tx); err != nil { // the removal of its file in Git, in order
+			return err
+		}
 		keep, err := d.trashOpen(q.ctx, tx, &p.User, "flow", f.ID, f.Name, &f.ProjectID)
 		if err != nil {
 			return err
@@ -385,6 +388,10 @@ func (d *Deps) deleteFlow(w http.ResponseWriter, r *http.Request, p *auth.Princi
 			return err
 		}
 		if _, err := keep.Delete(q.ctx, "ai_chats", `kind = 'flow' AND flow_id = $1`, f.ID); err != nil {
+			return err
+		}
+		// with Git on, its file leaves the repository (docs/specs/flow-git.md)
+		if err := q.gitQueueRemove(tx, f, fmt.Sprintf("Remove «%s»: moved to the trash\n", f.Name)); err != nil {
 			return err
 		}
 		if _, err := keep.Delete(q.ctx, "flows", `id = $1`, f.ID); err != nil {

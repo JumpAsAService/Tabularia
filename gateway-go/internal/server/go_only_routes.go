@@ -13,11 +13,16 @@ var goOnlyRoutes = []struct {
 	// a step's row count and «Cancel» on a slow preview (api/proxy.go)
 	// a flow as a JSON file, and back (api/flows_export.go)
 	{after: "/flows/{flow_id}/email-test", route: pyRoute{path: "/flows/{flow_id}/export", methods: []string{"GET"}, regex: `^/flows/(?P<flow_id>[^/]+)/export$`}},
-	{after: "/flow-tests/{test_id}", route: pyRoute{path: "/projects/{project_id}/flows/import/plan", methods: []string{"POST"}, regex: `^/projects/(?P<project_id>[^/]+)/flows/import/plan$`}},
+	{after: "/admin/git/retry", route: pyRoute{path: "/projects/{project_id}/flows/import/plan", methods: []string{"POST"}, regex: `^/projects/(?P<project_id>[^/]+)/flows/import/plan$`}},
 	{after: "/flows/{flow_id}/export", route: pyRoute{path: "/flows/{flow_id}/publish", methods: []string{"POST"}, regex: `^/flows/(?P<flow_id>[^/]+)/publish$`}},
 	{after: "/flows/{flow_id}/publish", route: pyRoute{path: "/flows/{flow_id}/tests", methods: []string{"GET", "POST"}, regex: `^/flows/(?P<flow_id>[^/]+)/tests$`}},
 	{after: "/flows/{flow_id}/tests", route: pyRoute{path: "/flows/{flow_id}/tests/run", methods: []string{"POST"}, regex: `^/flows/(?P<flow_id>[^/]+)/tests/run$`}},
 	{after: "/flows/{flow_id}/tests/run", route: pyRoute{path: "/flow-tests/{test_id}", methods: []string{"PATCH", "DELETE"}, regex: `^/flow\-tests/(?P<test_id>[^/]+)$`}},
+	// flows written to Git (api/flow_git.go)
+	{after: "/flow-tests/{test_id}", route: pyRoute{path: "/admin/git", methods: []string{"GET", "PUT"}, regex: `^/admin/git$`}},
+	{after: "/admin/git", route: pyRoute{path: "/admin/git/check", methods: []string{"POST"}, regex: `^/admin/git/check$`}},
+	{after: "/admin/git/check", route: pyRoute{path: "/admin/git/write-all", methods: []string{"POST"}, regex: `^/admin/git/write\-all$`}},
+	{after: "/admin/git/write-all", route: pyRoute{path: "/admin/git/retry", methods: []string{"POST"}, regex: `^/admin/git/retry$`}},
 	{after: "/projects/{project_id}/flows/import/plan", route: pyRoute{path: "/projects/{project_id}/flows/import", methods: []string{"POST"}, regex: `^/projects/(?P<project_id>[^/]+)/flows/import$`}},
 	{after: "/tasks/cache-status", route: pyRoute{path: "/tasks/count", methods: []string{"POST"}, regex: `^/tasks/count$`}},
 	{after: "/tasks/count", route: pyRoute{path: "/tasks/preview/cancel", methods: []string{"POST"}, regex: `^/tasks/preview/cancel$`}},

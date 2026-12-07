@@ -620,7 +620,7 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | DELETE | `/admin/workers/{kind}/scaling` | `give_back` | **Go** |
 | PUT | `/admin/workers/{kind}/scaling` | `scala` | **Go** |
 
-## Go only (114)
+## Go only (119)
 
 | Method | Path | Served by |
 |---|---|---|
@@ -628,6 +628,11 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | DELETE | `/admin/data-apis/{api_id}` | **Go** |
 | POST | `/admin/data-apis/{api_id}/pause` | **Go** |
 | PUT | `/admin/data-apis/{api_id}/runtime` | **Go** |
+| GET | `/admin/git` | **Go** |
+| PUT | `/admin/git` | **Go** |
+| POST | `/admin/git/check` | **Go** |
+| POST | `/admin/git/retry` | **Go** |
+| POST | `/admin/git/write-all` | **Go** |
 | GET | `/admin/models` | **Go** |
 | POST | `/admin/models/bayes/cache/empty` | **Go** |
 | GET | `/admin/models/bayes/compile` | **Go** |

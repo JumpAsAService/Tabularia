@@ -9,7 +9,7 @@ import { useFormat } from '~/composables/useFormat'
 import {
   CheckCircle2, Cpu, Eye, Plus, Search, Shield, ShieldCheck, Trash2, TriangleAlert,
   User as UserIcon, Users as UsersIcon, X, XCircle, Sparkles, Bot, Webhook as WebhookIcon,
-  SlidersHorizontal, Radar, Server, KeyRound, Code2, Boxes, DatabaseBackup, Link2, Braces, Sigma,
+  SlidersHorizontal, Radar, Server, KeyRound, Code2, Boxes, DatabaseBackup, Link2, Braces, Sigma, GitBranch,
 } from 'lucide-vue-next'
 // explicit imports: in the container new components are not scanned
 import ServiceAccountsSection from '~/components/admin/ServiceAccountsSection.vue'
@@ -27,6 +27,8 @@ import TrashSection from '~/components/admin/TrashSection.vue'
 import { useTrash } from '~/composables/useTrash'
 import DataApisSection from '~/components/admin/DataApisSection.vue'
 import ModelsSection from '~/components/admin/ModelsSection.vue'
+import GitSection from '~/components/admin/GitSection.vue'
+import { useAdminGit } from '~/composables/useAdminGit'
 import { useDataApis } from '~/composables/useDataApis'
 import { useModelsAdmin } from '~/composables/useModelsAdmin'
 import PasswordDialog from '~/components/ui/PasswordDialog.vue'
@@ -54,6 +56,7 @@ const integr = useIntegrations()
 const settingsApi = useEngineSettings()
 const panelApi = usePanelSettings()
 const siemApi = useSiem()
+const gitApi = useAdminGit()
 const backupsApi = useBackups()
 const workersApi = useWorkers()
 const scriptingApi = useScripting()
@@ -71,7 +74,7 @@ const { t } = useI18n()
 const { confirmAction } = useConfirm()
 const fmtx = useFormat()
 
-type Section = 'users' | 'groups' | 'service' | 'webhooks' | 'banners' | 'privacy' | 'engines' | 'settings' | 'workers' | 'scripting' | 'registries' | 'siem' | 'backups' | 'ai' | 'share' | 'trash' | 'dataapis' | 'models'
+type Section = 'users' | 'groups' | 'service' | 'webhooks' | 'banners' | 'privacy' | 'engines' | 'settings' | 'workers' | 'scripting' | 'registries' | 'siem' | 'backups' | 'ai' | 'share' | 'trash' | 'dataapis' | 'models' | 'git'
 const section = ref<Section>('users')
 // the Settings section with changes not saved: asked before going to another section
 const settingsToSave = ref(false)
@@ -130,6 +133,8 @@ const scriptingOff = ref(false)
 const registriesOff = ref(false)
 // forwarding the audit to the SIEM: on or not
 const siemOn = ref(false)
+// the repository the published flows are committed to: on or not
+const gitOn = ref(false)
 // the database backups in the object storage
 const nBackup = ref(0)
 // on Docker Compose the backups are greyed out like the other features of a cluster
@@ -163,6 +168,7 @@ const sections = computed(() => [
   { id: 'dataapis' as Section, label: t('dataApiAdmin.navTitle'), icon: Braces, badge: nDataApis.value, off: dataApisOff.value },
   // the groups of statistical models enabled; the section itself says «requires Kubernetes» on Compose
   { id: 'models' as Section, label: t('modelsAdmin.navTitle'), icon: Sigma, badge: nModelGroups.value },
+  { id: 'git' as Section, label: t('adminGit.navTitle'), icon: GitBranch, badge: gitOn.value ? 1 : 0 },
   { id: 'siem' as Section, label: t('siem.navTitle'), icon: Radar, badge: siemOn.value ? 1 : 0 },
   // how many models are ENABLED: zero = the assistant cannot be used by anyone
   { id: 'ai' as Section, label: t('adminPanel.aiTitle'), icon: Sparkles, badge: nAiModels.value },
@@ -209,6 +215,7 @@ async function loadAll() {
         + (eng.status === 'fulfilled' ? eng.value.items.filter((v) => v.value !== null && isSettingsCategory(v.category)).length : 0)
     }),
     siemApi.get().then((x) => { siemOn.value = x.enabled }),
+    gitApi.get().then((x) => { gitOn.value = x.enabled }),
     backupsApi.get().then((bk) => {
       nBackup.value = bk.items.length
       backupsOff.value = bk.disabled_reason === 'kubernetes'
@@ -804,6 +811,9 @@ async function toggleEngine(m: EnginePolicy) {
               </table>
             </div>
           </div>
+        </template>
+        <template v-else-if="section === 'git'">
+          <GitSection :can-write="canWrite" @state="gitOn = $event" />
         </template>
         <template v-else-if="section === 'siem'">
           <SiemSection @state="siemOn = $event" />

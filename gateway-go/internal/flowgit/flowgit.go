@@ -1,0 +1,309 @@
+// Package flowgit writes the published flows to the installation's Git repository
+// (docs/specs/flow-git.md): plain Git over HTTPS with a token, through go-git (pure Go: the
+// image needs no git program). It knows nothing of the catalog: it is handed the repository and
+// the changes, in order, and answers the commit of each.
+package flowgit
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/go-git/go-billy/v5"
+	"github.com/go-git/go-billy/v5/memfs"
+	git "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/config"
+	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/object"
+	"github.com/go-git/go-git/v5/plumbing/transport"
+	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
+	"github.com/go-git/go-git/v5/storage/memory"
+)
+
+// Remote is the repository and the branch the flows are written to.
+type Remote struct {
+	URL      string
+	Branch   string
+	Username string
+	Token    string
+}
+
+func (r Remote) auth() transport.AuthMethod {
+	if r.Token == "" || !strings.HasPrefix(r.URL, "http") {
+		return nil
+	}
+	user := r.Username
+	if user == "" {
+		user = "git"
+	}
+	return &githttp.BasicAuth{Username: user, Password: r.Token}
+}
+
+func (r Remote) ref() plumbing.ReferenceName { return plumbing.NewBranchReferenceName(r.Branch) }
+
+// Change is one commit to make.
+type Change struct {
+	Kind    string // write | remove | all
+	Path    string // write, remove: the file
+	OldPath string // write: where the flow's file was before (removed in the same commit)
+	Content []byte // write: the file
+	Folder  string // all: Tabularia's folder, made to hold exactly Files
+	Files   map[string][]byte
+	Message string
+	Author  object.Signature
+}
+
+// ErrMoved says the branch moved while the commits were made: start again from its new tip.
+var ErrMoved = errors.New("the branch moved on the server while the commits were made")
+
+// Committer is who commits: Tabularia, on behalf of the author.
+func Committer(at time.Time) object.Signature {
+	return object.Signature{Name: "Tabularia", Email: "tabularia@localhost", When: at}
+}
+
+// Check connects and reads the branch: its commit, or empty when the repository or the branch
+// has none yet (it is made by the first commit).
+func Check(ctx context.Context, r Remote) (head string, err error) {
+	rem := git.NewRemote(memory.NewStorage(), &config.RemoteConfig{Name: "origin", URLs: []string{r.URL}})
+	refs, err := rem.ListContext(ctx, &git.ListOptions{Auth: r.auth()})
+	if err != nil {
+		if errors.Is(err, transport.ErrEmptyRemoteRepository) {
+			return "", nil
+		}
+		return "", Explain(err)
+	}
+	for _, ref := range refs {
+		if ref.Name() == r.ref() {
+			return ref.Hash().String(), nil
+		}
+	}
+	return "", nil
+}
+
+// Apply makes one commit per change, in order, on the branch's tip, and pushes them together. A
+// change that changes nothing makes no commit: its commit is the tip it found. It answers each
+// change's commit. ErrMoved when the push is refused because the branch moved meanwhile.
+func Apply(ctx context.Context, r Remote, changes []Change, now time.Time) ([]string, error) {
+	repo, fresh, err := open(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	wt, err := repo.Worktree()
+	if err != nil {
+		return nil, err
+	}
+	shas := make([]string, len(changes))
+	head := ""
+	if !fresh {
+		h, err := repo.Head()
+		if err != nil {
+			return nil, err
+		}
+		head = h.Hash().String()
+	}
+	made := false
+	for i, c := range changes {
+		if err := apply(wt, c); err != nil {
+			return nil, fmt.Errorf("change %d (%s %s): %w", i+1, c.Kind, c.Path+c.Folder, err)
+		}
+		st, err := wt.Status()
+		if err != nil {
+			return nil, err
+		}
+		if st.IsClean() {
+			shas[i] = head
+			continue
+		}
+		author := c.Author
+		if author.Name == "" {
+			author = Committer(now)
+		}
+		if author.When.IsZero() {
+			author.When = now
+		}
+		committer := Committer(now)
+		h, err := wt.Commit(c.Message, &git.CommitOptions{Author: &author, Committer: &committer, AllowEmptyCommits: false})
+		if err != nil {
+			return nil, err
+		}
+		head, shas[i], made = h.String(), h.String(), true
+	}
+	if !made {
+		return shas, nil
+	}
+	spec := config.RefSpec(fmt.Sprintf("%s:%s", r.ref(), r.ref()))
+	err = repo.PushContext(ctx, &git.PushOptions{RemoteName: "origin", RefSpecs: []config.RefSpec{spec}, Auth: r.auth()})
+	if err != nil && !errors.Is(err, git.NoErrAlreadyUpToDate) {
+		if errors.Is(err, git.ErrNonFastForwardUpdate) || strings.Contains(err.Error(), "non-fast-forward") ||
+			strings.Contains(err.Error(), "fetch first") {
+			return nil, ErrMoved
+		}
+		return nil, Explain(err)
+	}
+	return shas, nil
+}
+
+// open clones the branch into memory; a repository with no commit, or without that branch,
+// starts a new history on it.
+func open(ctx context.Context, r Remote) (*git.Repository, bool, error) {
+	clone := func(depth int) (*git.Repository, error) {
+		return git.CloneContext(ctx, memory.NewStorage(), memfs.New(), &git.CloneOptions{
+			URL: r.URL, Auth: r.auth(), ReferenceName: r.ref(), SingleBranch: true, Tags: git.NoTags, Depth: depth})
+	}
+	// only the tip: the history stays on the server, not in memory; a server that cannot give
+	// a shallow clone gives the whole branch
+	repo, err := clone(1)
+	if err != nil && strings.Contains(err.Error(), "shallow") {
+		repo, err = clone(0)
+	}
+	if err == nil {
+		return repo, false, nil
+	}
+	missing := errors.Is(err, transport.ErrEmptyRemoteRepository) || errors.Is(err, plumbing.ErrReferenceNotFound) ||
+		strings.Contains(err.Error(), "couldn't find remote ref")
+	if !missing {
+		return nil, false, Explain(err)
+	}
+	repo, err = git.Init(memory.NewStorage(), memfs.New())
+	if err != nil {
+		return nil, false, err
+	}
+	if _, err := repo.CreateRemote(&config.RemoteConfig{Name: "origin", URLs: []string{r.URL}}); err != nil {
+		return nil, false, err
+	}
+	// the new history is on the branch asked, whatever the library's default name is
+	if err := repo.Storer.SetReference(plumbing.NewSymbolicReference(plumbing.HEAD, r.ref())); err != nil {
+		return nil, false, err
+	}
+	return repo, true, nil
+}
+
+func apply(wt *git.Worktree, c Change) error {
+	fs := wt.Filesystem
+	switch c.Kind {
+	case "write":
+		if c.OldPath != "" && c.OldPath != c.Path {
+			if err := remove(wt, c.OldPath); err != nil {
+				return err
+			}
+		}
+		return write(wt, c.Path, c.Content)
+	case "remove":
+		return remove(wt, c.Path)
+	case "all":
+		folder := strings.Trim(c.Folder, "/")
+		var present []string
+		if err := walk(fs, folder, &present); err != nil {
+			return err
+		}
+		for _, p := range present {
+			if _, keep := c.Files[p]; !keep {
+				if err := remove(wt, p); err != nil {
+					return err
+				}
+			}
+		}
+		paths := make([]string, 0, len(c.Files))
+		for p := range c.Files {
+			paths = append(paths, p)
+		}
+		sort.Strings(paths)
+		for _, p := range paths {
+			if err := write(wt, p, c.Files[p]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return fmt.Errorf("no such change: %q", c.Kind)
+}
+
+func write(wt *git.Worktree, p string, content []byte) error {
+	fs := wt.Filesystem
+	if err := fs.MkdirAll(path.Dir(p), 0o755); err != nil {
+		return err
+	}
+	f, err := fs.OpenFile(p, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(content); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	_, err = wt.Add(p)
+	return err
+}
+
+func remove(wt *git.Worktree, p string) error {
+	if _, err := wt.Filesystem.Stat(p); err != nil {
+		if os.IsNotExist(err) {
+			return nil // already gone
+		}
+		return err
+	}
+	_, err := wt.Remove(p)
+	return err
+}
+
+// walk lists the files under a folder of the worktree.
+func walk(fs billy.Filesystem, dir string, out *[]string) error {
+	entries, err := fs.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	for _, e := range entries {
+		p := path.Join(dir, e.Name())
+		if e.IsDir() {
+			if err := walk(fs, p, out); err != nil {
+				return err
+			}
+			continue
+		}
+		*out = append(*out, p)
+	}
+	return nil
+}
+
+// Read is the content of a file at the branch's tip (for the tests and the panel).
+func Read(ctx context.Context, r Remote, p string) ([]byte, error) {
+	repo, fresh, err := open(ctx, r)
+	if err != nil || fresh {
+		return nil, err
+	}
+	f, err := repo.Worktree()
+	if err != nil {
+		return nil, err
+	}
+	file, err := f.Filesystem.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return io.ReadAll(file)
+}
+
+// Explain turns what the server or the network answered into a sentence for the panel.
+func Explain(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, transport.ErrAuthenticationRequired), errors.Is(err, transport.ErrAuthorizationFailed):
+		return fmt.Errorf("the server refused the user name or the token: %w", err)
+	case errors.Is(err, transport.ErrRepositoryNotFound):
+		return fmt.Errorf("the server has no such repository, or the token cannot see it: %w", err)
+	}
+	return err
+}

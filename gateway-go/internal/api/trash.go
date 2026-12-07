@@ -271,13 +271,22 @@ func restoreTrash(d *Deps) adminHandler {
 		// a restore that has begun ends, whatever becomes of the request: a long history takes
 		// longer to put back than a proxy may wait, and half a restore is none
 		ctx = context.WithoutCancel(ctx)
+		q := d.req(w, r, p)
+		q.ctx = ctx
 		err := pgx.BeginFunc(ctx, d.DB, func(tx pgx.Tx) error {
+			// first: a flow's file in Git is queued in this transaction, in order
+			if err := gitQueueLocked(ctx, tx); err != nil {
+				return err
+			}
 			var err error
 			if back, refusal, err = trash.Restore(ctx, tx, id, o); err != nil {
 				return err
 			}
 			if refusal == nil {
 				refusal, err = d.trashRestored(ctx, tx, back)
+			}
+			if err == nil && refusal == nil && back.Kind == "flow" {
+				err = q.gitRestoredTx(tx, back.ObjectID)
 			}
 			if err != nil {
 				return err

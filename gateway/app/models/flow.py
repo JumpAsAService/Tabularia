@@ -49,5 +49,7 @@ class Flow(SQLModel, table=True):
     published_version: Optional[int] = None
     published_at: Optional[datetime] = None
     published_by: Optional[int] = Field(default=None, foreign_key="users.id")
+    # where its file was last written in the installation's Git repository (docs/specs/flow-git.md)
+    git_path: Optional[str] = None
     created_at: datetime = Field(default_factory=_now)
     updated_at: datetime = Field(default_factory=_now)

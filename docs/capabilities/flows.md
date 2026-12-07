@@ -299,6 +299,14 @@ keep a copy, or to send it to a colleague.
 The file's keys are written in a fixed order, so two exports of the same flow are the same file
 and a comparison shows only what changed.
 
+### Flows in Git
+
+When an administrator has connected the installation to a Git repository, every publication
+becomes a commit of the flow's file (the same file as the export) in that repository, with the
+publication's message and the person who published as its author. Moving a flow to the trash
+removes its file; renaming it moves the file at its next publication. Git is optional and off
+until it is configured: see [Flows in Git](../integrations/git.md).
+
 ### Someone else has it open
 
 When another person has the same flow open, the editor says so above the canvas:

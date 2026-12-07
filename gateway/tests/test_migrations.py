@@ -587,3 +587,24 @@ def test_0052_every_flow_runs_what_it_ran_and_its_latest_version_is_marked_publi
         marked = c.execute(text("SELECT flow_id, version, publish_message FROM flow_versions WHERE published_at IS NOT NULL")).all()
         assert marked == [(1, 2, "published at the upgrade")]
 
+
+def test_0054_git_is_off_and_no_flow_has_a_file_until_an_administrator_configures_it(temporary_database):
+    """docs/specs/flow-git.md: the upgrade adds the Git settings, the queue of commits and the
+    flows' path, and switches nothing on: no settings row, nothing queued, no path; a settings
+    row written with only its id takes the defaults (off, main, git, tabularia)."""
+    with temporary_database.begin() as c:
+        command.upgrade(m._config(c), "0053")
+        c.execute(text("INSERT INTO users (id, email, full_name, is_active, is_superuser, is_observer, created_at) "
+                       "VALUES (1, 'leo@example.com', '', true, false, false, now())"))
+        c.execute(text("INSERT INTO projects (id, name, description, owner_id, created_at) VALUES (10, 'F', '', 1, now())"))
+        c.execute(text("INSERT INTO flows (id, name, description, project_id, owner_id, definition, engine, created_at, updated_at) "
+                       "VALUES (1, 'f', '', 10, 1, '{}', 'duckdb', now(), now())"))
+        command.upgrade(m._config(c), "0054")
+        assert c.execute(text("SELECT count(*) FROM git_settings")).scalar() == 0
+        assert c.execute(text("SELECT count(*) FROM git_outbox")).scalar() == 0
+        assert c.execute(text("SELECT git_path FROM flows")).scalar() is None
+        c.execute(text("INSERT INTO git_settings (id, updated_at) VALUES (1, now())"))
+        assert c.execute(text("SELECT enabled, url, branch, username, folder, token_encrypted FROM git_settings")).one() == (
+            False, "", "main", "git", "tabularia", None)
+        c.execute(text("INSERT INTO git_outbox (kind, created_at) VALUES ('all', now())"))
+        assert c.execute(text("SELECT attempts, message, done_at FROM git_outbox")).one() == (0, "", None)

@@ -59,7 +59,20 @@ func (d *Deps) publishFlow(w http.ResponseWriter, r *http.Request, p *auth.Princ
 		return
 	}
 	if f.PublishedDefinition != nil && *f.PublishedDefinition == f.Definition {
-		server.JSON(w, http.StatusOK, f.detail()) // already what runs: nothing to do
+		// already what runs: nothing to publish. With Git on, a flow renamed or moved since moves
+		// its file (docs/specs/flow-git.md)
+		err := pgx.BeginFunc(q.ctx, d.DB, func(tx pgx.Tx) error {
+			if err := gitQueueLocked(q.ctx, tx); err != nil {
+				return err
+			}
+			_, err := q.gitQueueWrite(tx, f, f.Definition, fmt.Sprintf("Move «%s»\n\nFlow: %s", f.Name, f.Name), true)
+			return err
+		})
+		if err != nil {
+			q.fail(err)
+			return
+		}
+		server.JSON(w, http.StatusOK, f.detail())
 		return
 	}
 	draft := f.Definition
@@ -112,6 +125,10 @@ func (d *Deps) publishFlow(w http.ResponseWriter, r *http.Request, p *auth.Princ
 	now := time.Now().UTC()
 	var version int64
 	err = pgx.BeginFunc(q.ctx, d.DB, func(tx pgx.Tx) error {
+		// first: the Git queue's order is the order its transactions commit in
+		if err := gitQueueLocked(q.ctx, tx); err != nil {
+			return err
+		}
 		if err := tx.QueryRow(q.ctx, `SELECT version FROM flow_versions WHERE flow_id = $1 AND definition = $2
 			ORDER BY version DESC LIMIT 1`, f.ID, draft).Scan(&version); err != nil {
 			return err
@@ -121,9 +138,13 @@ func (d *Deps) publishFlow(w http.ResponseWriter, r *http.Request, p *auth.Princ
 			f.ID, draft, version, now, p.User.ID, f.RunSchedule, f.RunScheduledBy, f.NextRunAt); err != nil {
 			return err
 		}
-		_, err := tx.Exec(q.ctx, `UPDATE flow_versions SET published_at = $3, published_by = $4, publish_message = $5,
+		if _, err := tx.Exec(q.ctx, `UPDATE flow_versions SET published_at = $3, published_by = $4, publish_message = $5,
 			publish_forced_reason = $6 WHERE flow_id = $1 AND version = $2`, f.ID, version, now, p.User.ID, nilIfBlank(message),
-			nilIfBlank(forced))
+			nilIfBlank(forced)); err != nil {
+			return err
+		}
+		// with Git on, the publication's commit waits in the same transaction (docs/specs/flow-git.md)
+		_, err := q.gitQueueWrite(tx, f, draft, publishCommitMessage(f, version, message, forced), false)
 		return err
 	})
 	if err != nil {

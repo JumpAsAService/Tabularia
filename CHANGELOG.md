@@ -8,6 +8,14 @@ exposes at `/system/info` and in the app's settings menu.
 Development on `main` for the next release. 1.5 is the current line; the long-term support
 line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 
+- **Flows can be written to a Git repository.** An administrator connects the installation to a
+  Git repository (any server over HTTPS, with a token) in **Administration → Git**; from then on
+  every publication of a flow becomes a commit of its file (the export file of the published
+  version: no secret), with the publication's message and its author. Moving a flow to the trash
+  removes its file, a rename moves it at the next publication, and «Write every published flow
+  now» makes the folder hold exactly the published flows. A publication never waits for Git: its
+  commit is queued with it and written by the orchestrator, retried when the server does not
+  answer. Off until configured (migration 0054). ([flows in Git](docs/integrations/git.md))
 - **A flow can carry tests, run before every publication.** A test holds a few rows standing in
   for the flow's sources (taken from them) and what one node's result must be on them: a number
   of rows, a column never empty, columns unique, accepted values, a range, or the exact expected
