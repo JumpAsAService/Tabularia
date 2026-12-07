@@ -43,12 +43,13 @@ function applies(a: RowAction, r: RowFacts): boolean {
     case 'editConnection': return r.kind === 'connection'
     // pinned to the person's home page (the Favourites widget): the objects, not folders nor connections
     // (nor the Bayesian models: the home page's favourites do not know them yet)
-    case 'favourite': return r.kind !== 'folder' && r.kind !== 'connection' && r.kind !== 'bayes'
+    case 'favourite': return r.kind !== 'folder' && r.kind !== 'connection' && r.kind !== 'bayes' && r.kind !== 'stream'
     case 'rename': return r.kind !== 'connection' && !r.gitManaged
-    case 'duplicate': return r.kind !== 'folder'
+    // (nor a stream consumer: it is not copied, and keeps to its folder)
+    case 'duplicate': return r.kind !== 'folder' && r.kind !== 'stream'
     // the flow as a JSON file, to import it elsewhere
     case 'exportJson': return r.kind === 'flow'
-    case 'move': return !(r.kind === 'folder' && r.fixedFolder) && !r.gitManaged
+    case 'move': return !(r.kind === 'folder' && r.fixedFolder) && !r.gitManaged && r.kind !== 'stream'
     case 'delete': return !(r.kind === 'folder' && r.fixedFolder) && !r.gitManaged
   }
 }
@@ -191,6 +192,7 @@ export function objectTarget(kind: string, id: number): string {
     case 'report': return `/report?id=${id}`
     case 'dashboard': return `/dashboard?id=${id}`
     case 'dataapi': return `/data-api?id=${id}`
+    case 'stream': return `/stream-consumer?id=${id}`
   }
   return '/'
 }

@@ -13,7 +13,7 @@ import { Controls } from '@vue-flow/controls'
 import {
   Share2, Workflow, Database, Plug, CloudUpload, HardDriveDownload, Search,
   AlertTriangle, Clock, ExternalLink, X, Crosshair, Server, FileCode2, DatabaseSearch, NotebookPen, Rows3,
-  Container as ContainerIcon, Mail, Braces,
+  Container as ContainerIcon, Mail, Braces, RadioReceiver,
 } from 'lucide-vue-next'
 import { useApi, errMessage, type LineageGraph, type LineageNode, type LineageEdge } from '~/composables/useApi'
 import { useSearch, type SearchHit } from '~/composables/useSearch'
@@ -43,7 +43,7 @@ const selected = ref<LineageNode | null>(null) // node open in the detail panel
 
 // filters by node kind (all on by default)
 const ALL_TYPES = [
-  'flow', 'datasource', 'connection', 'script', 'sql_script', 'notebook', 'flow_group', 'data_api', 'container',
+  'flow', 'datasource', 'connection', 'script', 'sql_script', 'notebook', 'flow_group', 'data_api', 'stream_consumer', 'container',
   'db_sink', 's3_sink', 'sftp_sink', 'email_sink',
 ] as const
 const enabledTypes = ref<Set<string>>(new Set(ALL_TYPES))
@@ -63,6 +63,7 @@ const NODE_META = computed<Record<string, { label: string; icon: any; color: str
   notebook: { label: t('lineage.nodeNotebook'), icon: NotebookPen, color: '#fb923c' },
   flow_group: { label: t('lineage.nodeFlowGroup'), icon: Rows3, color: '#818cf8' },
   data_api: { label: t('lineage.nodeDataApi'), icon: Braces, color: '#e879f9' },
+  stream_consumer: { label: t('lineage.nodeStreamConsumer'), icon: RadioReceiver, color: '#22d3ee' },
   container: { label: t('lineage.nodeContainer'), icon: ContainerIcon, color: '#94a3b8' },
   db_sink: { label: t('lineage.nodeDbSink'), icon: HardDriveDownload, color: '#fbbf24' },
   s3_sink: { label: t('lineage.nodeS3Sink'), icon: CloudUpload, color: '#38bdf8' },
@@ -301,10 +302,12 @@ function openNode(n: LineageNode) {
   else if (n.type === 'notebook') navigateTo(`/notebook?id=${id}`)
   else if (n.type === 'flow_group') navigateTo(`/flow-group?id=${id}`)
   else if (n.type === 'data_api') navigateTo(`/data-api?id=${id}`)
+  else if (n.type === 'stream_consumer') navigateTo(`/stream-consumer?id=${id}`)
 }
-const OPENABLE = new Set(['flow', 'datasource', 'script', 'sql_script', 'notebook', 'flow_group', 'data_api'])
+const OPENABLE = new Set(['flow', 'datasource', 'script', 'sql_script', 'notebook', 'flow_group', 'data_api', 'stream_consumer'])
+// a stream consumer is opened, not recentred on: the graph's centres are the search's kinds
 const canRecenter = (n: LineageNode | null) =>
-  !!n && (OPENABLE.has(n.type) || n.type === 'connection') && !n.restricted
+  !!n && ((OPENABLE.has(n.type) && n.type !== 'stream_consumer') || n.type === 'connection') && !n.restricted
 const canOpen = (n: LineageNode | null) => !!n && OPENABLE.has(n.type) && !n.restricted
 
 function fmtDate(iso?: string | null) {
@@ -551,6 +554,10 @@ function nodeIcon(t: string) {
                 <dt>{{ $t('lineage.dataApiPath') }}</dt><dd class="mono">{{ selected.meta?.path ?? '—' }}</dd>
                 <dt>{{ $t('lineage.dataApiState') }}</dt><dd>{{ selected.meta?.state ? $t(`dataApi.state_${selected.meta.state}`) : '—' }}</dd>
                 <dt>{{ $t('lineage.version') }}</dt><dd>v{{ selected.meta?.version ?? '—' }}</dd>
+              </template>
+              <template v-else-if="selected.type === 'stream_consumer'">
+                <dt>{{ $t('lineage.streamTopic') }}</dt><dd class="mono">{{ selected.meta?.topic ?? '—' }}</dd>
+                <dt>{{ $t('lineage.streamState') }}</dt><dd>{{ selected.meta?.state ? $t(`streamConsumer.state_${selected.meta.state}`) : '—' }}</dd>
               </template>
               <template v-else-if="selected.type === 'flow_group'">
                 <dt>{{ $t('lineage.cells') }}</dt><dd>{{ selected.meta?.cells ?? '—' }}</dd>

@@ -38,13 +38,15 @@ type Consumer struct {
 	ID, ProjectID int64
 	Name, State   string
 	DatasourceID  *int64
+	// the datasource of the messages it sets aside (docs/specs/stream-rejects.md)
+	RejectsDatasourceID *int64
 }
 
 // Get is the consumer `id`, nil when there is none.
 func Get(ctx context.Context, q Querier, id int64) (*Consumer, error) {
 	var c Consumer
-	err := q.QueryRow(ctx, `SELECT id, project_id, name, state, datasource_id FROM stream_consumers WHERE id = $1`, id).
-		Scan(&c.ID, &c.ProjectID, &c.Name, &c.State, &c.DatasourceID)
+	err := q.QueryRow(ctx, `SELECT id, project_id, name, state, datasource_id, rejects_datasource_id FROM stream_consumers WHERE id = $1`, id).
+		Scan(&c.ID, &c.ProjectID, &c.Name, &c.State, &c.DatasourceID, &c.RejectsDatasourceID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

@@ -29,6 +29,9 @@ func init() {
 		return []server.Route{
 			{Method: http.MethodPost, Pattern: "/internal/stream-consumers/{consumer_id}/batches", Handler: streamPod(d, streamBegin)},
 			{Method: http.MethodPost, Pattern: "/internal/stream-consumers/{consumer_id}/batches/{batch}/commit", Handler: streamPod(d, streamCommit)},
+			// a batch with messages set aside (docs/specs/stream-rejects.md): a route a gateway of
+			// before does not have, so that it never commits the rows without them
+			{Method: http.MethodPost, Pattern: "/internal/stream-consumers/{consumer_id}/batches/{batch}/commit-with-rejected", Handler: streamPod(d, streamCommit)},
 			{Method: http.MethodGet, Pattern: "/internal/stream-consumers/{consumer_id}/config", Handler: streamPod(d, streamConfig)},
 			{Method: http.MethodPost, Pattern: "/internal/stream-consumers/{consumer_id}/report", Handler: streamPod(d, streamReport)},
 		}

@@ -3,15 +3,15 @@
 A Kafka connection names the brokers of a Kafka cluster that lives **outside Tabularia**, and
 how to reach them: in clear, with TLS, with SASL (a user and a password), or both. Tabularia
 only **reads** topics, never writes to them. The consumers that turn a topic's messages into the
-rows of a datasource use these connections; until then a Kafka connection can be tested, its
-topics listed and a sample of a topic read.
+rows of a datasource use these connections ([consumers of a stream](../capabilities/streams.md));
+a Kafka connection can also be tested, its topics listed and a sample of a topic read.
 
 ## At a glance
 
 | | |
 |---|---|
 | Where | A folder in Explore, **New → New connection**, type **Kafka** |
-| Used by | The consumers of a stream (coming); never a datasource, a node or a SQL script: a Kafka connection is not a database |
+| Used by | The [consumers of a stream](../capabilities/streams.md); never a datasource, a node or a SQL script: a Kafka connection is not a database |
 | Authentication | None, or SASL with **PLAIN**, **SCRAM-SHA-256** or **SCRAM-SHA-512** |
 | Encryption | TLS, verified against the system's authorities or your own |
 | Permissions | CONNECT on the connection's folder |
@@ -67,5 +67,5 @@ not call loopback, link-local or the clouds' metadata addresses. Where the chart
 
 ## Not yet
 
-- The schema registry for Avro topics comes with the consumers that read them.
+- The schema registry for Avro topics comes with the consumers that read Avro.
 - A client certificate (mutual TLS), Kerberos and OAUTHBEARER are not offered.

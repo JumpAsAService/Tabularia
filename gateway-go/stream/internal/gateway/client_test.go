@@ -28,7 +28,7 @@ func TestABatchIsBegunUploadedAndCommittedWithThePodsToken(t *testing.T) {
 		case r.Method == http.MethodPut:
 			uploaded, length = body, r.ContentLength
 		case strings.HasSuffix(r.URL.Path, "/batches"):
-			_ = json.NewEncoder(w).Encode(Begun{Batch: "20261201T020000Z-0000000a", UploadURL: "http://" + r.Host + "/put/the-part?signed", ExpiresIn: 900})
+			_ = json.NewEncoder(w).Encode(Begun{Batch: "20261201T020000Z-0000000a", UploadURL: "http://" + r.Host + "/put/the-part?signed", RejectsUploadURL: "http://" + r.Host + "/put/the-rejects?signed", ExpiresIn: 900})
 		default:
 			_ = json.NewEncoder(w).Encode(Committed{Rows: 300, Parts: 3, Offsets: map[int32]int64{0: 100, 1: 40}})
 		}
@@ -50,6 +50,9 @@ func TestABatchIsBegunUploadedAndCommittedWithThePodsToken(t *testing.T) {
 	if string(uploaded) != "PAR1 the rows PAR1" || length != 18 {
 		t.Errorf("uploaded %q with a length of %d", uploaded, length)
 	}
+	if begun.RejectsUploadURL != "http://"+strings.TrimPrefix(srv.URL, "http://")+"/put/the-rejects?signed" {
+		t.Errorf("the link for the messages set aside: %q", begun.RejectsUploadURL)
+	}
 	done, ref, err := c.Commit(ctx, begun.Batch, Commit{Rows: 100, From: map[int32]int64{0: 0, 1: 0}, To: map[int32]int64{0: 60, 1: 40}})
 	if err != nil || ref != nil || done.Rows != 300 || done.Offsets[0] != 100 || done.Offsets[1] != 40 {
 		t.Fatalf("commit: %+v %+v %v", done, ref, err)
@@ -57,7 +60,7 @@ func TestABatchIsBegunUploadedAndCommittedWithThePodsToken(t *testing.T) {
 	want := []string{
 		"POST /internal/stream-consumers/7/batches Bearer tsp_secret ",
 		"PUT /put/the-part  PAR1 the rows PAR1", // the link is the storage's: the pod's token does not go there
-		`POST /internal/stream-consumers/7/batches/20261201T020000Z-0000000a/commit Bearer tsp_secret {"rows":100,"from":{"0":0,"1":0},"to":{"0":60,"1":40}}`,
+		`POST /internal/stream-consumers/7/batches/20261201T020000Z-0000000a/commit Bearer tsp_secret {"rows":100,"rejected":0,"from":{"0":0,"1":0},"to":{"0":60,"1":40}}`,
 	}
 	if strings.Join(asked, "\n") != strings.Join(want, "\n") {
 		t.Errorf("asked:\n%s", strings.Join(asked, "\n"))
@@ -178,5 +181,41 @@ func TestAFailedUploadDoesNotSayItsSignedLink(t *testing.T) {
 	err := New("http://gateway.test", 7, "tsp_x").Upload(context.Background(), link, path)
 	if err == nil || strings.Contains(err.Error(), "Signature") || strings.Contains(err.Error(), "deadbeef") || strings.Contains(err.Error(), "Credential") {
 		t.Fatalf("%v", err)
+	}
+}
+
+func TestTheMessagesSetAsideAreCountedInTheCommitAndItsAnswer(t *testing.T) {
+	var sent, path string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		sent, path = string(body), r.URL.Path
+		_, _ = w.Write([]byte(`{"rows": 10, "rejected": 4, "parts": 2, "offsets": {"0": 9}}`))
+	}))
+	defer srv.Close()
+	done, ref, err := New(srv.URL, 7, "tsp_secret").Commit(context.Background(), "b1", Commit{Rejected: 3, From: map[int32]int64{0: 6}, To: map[int32]int64{0: 9}})
+	if err != nil || ref != nil || done.Rejected != 4 || done.Rows != 10 {
+		t.Fatalf("%+v %+v %v", done, ref, err)
+	}
+	if sent != `{"rows":0,"rejected":3,"from":{"0":6},"to":{"0":9}}` || path != "/internal/stream-consumers/7/batches/b1/commit-with-rejected" {
+		t.Errorf("sent %s to %s", sent, path)
+	}
+	// a gateway of before does not know that route: tried again, never a refusal for good
+	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(404)
+		_, _ = w.Write([]byte(`{"detail": "Not Found"}`))
+	}))
+	defer old.Close()
+	if _, ref, err := New(old.URL, 7, "t").Commit(context.Background(), "b1", Commit{Rejected: 1, From: map[int32]int64{0: 0}, To: map[int32]int64{0: 1}}); ref != nil || err == nil {
+		t.Fatalf("a gateway of before: %+v %v", ref, err)
+	}
+	// a full datasource is a refusal with its code
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(409)
+		_, _ = w.Write([]byte(`{"code": "full", "detail": "merging", "offsets": {"0": 6}}`))
+	}))
+	defer srv2.Close()
+	_, ref, err = New(srv2.URL, 7, "t").Commit(context.Background(), "b1", Commit{Rows: 1})
+	if err != nil || ref == nil || ref.Status != 409 || ref.Code != Full {
+		t.Fatalf("%+v %v", ref, err)
 	}
 }

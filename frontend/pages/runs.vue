@@ -18,11 +18,27 @@ import ContainerRunDetail from '~/components/containers/ContainerRunDetail.vue'
 import ModelRunDetail from '~/components/models/ModelRunDetail.vue'
 import { usePagedList } from '~/composables/usePagedList'
 import { groupRuns, runOpens, ingestMode, type IngestMode } from '~/composables/runGroups'
+import StreamEventsView from '~/components/streams/StreamEventsView.vue'
 
 const { t, te } = useI18n()
 const fmtx = useFormat()
 const runsApi = useRuns()
 const status = ref<'FAILURE' | 'SUCCESS' | ''>('FAILURE') // the errors by default
+// the page's two views: the runs, and the stream consumers' starts, stops and failures (in the
+// address, so a link opens on it)
+type View = 'runs' | 'streams'
+const route = useRoute()
+const view = ref<View>(route.query.view === 'streams' ? 'streams' : 'runs')
+function setView(v: View) {
+  view.value = v
+  navigateTo({ query: { ...route.query, view: v === 'runs' ? undefined : v } }, { replace: true })
+}
+watch(() => route.query.view, (v) => { view.value = v === 'streams' ? 'streams' : 'runs' })
+const streamTotal = ref(0)
+const VIEWS = computed<{ value: View; label: string }[]>(() => [
+  { value: 'runs', label: t('runs.viewRuns') },
+  { value: 'streams', label: t('runs.viewStreams') },
+])
 const expanded = ref<number | null>(null)
 
 const { q, items, total, offset, pageSize, loading, error, load, next, prev } = usePagedList<RunInfo>(
@@ -89,9 +105,19 @@ const STATUSES = computed<{ value: 'FAILURE' | 'SUCCESS' | ''; label: string }[]
 <template>
   <AppShell>
     <div class="page-head">
-      <h1><History :size="18" /> {{ $t('runs.title') }} <span class="muted count">{{ total }}</span></h1>
+      <h1><History :size="18" /> {{ $t('runs.title') }} <span class="muted count">{{ view === 'runs' ? total : streamTotal }}</span></h1>
       <div class="head-actions">
-        <div v-roving.main class="segmented" role="radiogroup" :aria-label="$t('appKeys.statusFilter')">
+        <div v-roving.main class="segmented" role="radiogroup" :aria-label="$t('runs.viewLabel')" data-view>
+          <button
+            v-for="v in VIEWS"
+            :key="v.value"
+            role="radio"
+            :class="{ on: view === v.value }"
+            :aria-checked="view === v.value"
+            @click="setView(v.value)"
+          >{{ v.label }}</button>
+        </div>
+        <div v-if="view === 'runs'" v-roving.main class="segmented" role="radiogroup" :aria-label="$t('appKeys.statusFilter')">
           <button
             v-for="s in STATUSES"
             :key="s.value || 'all'"
@@ -101,14 +127,17 @@ const STATUSES = computed<{ value: 'FAILURE' | 'SUCCESS' | ''; label: string }[]
             @click="status = s.value"
           >{{ s.label }}</button>
         </div>
-        <span class="searchbox">
+        <span v-if="view === 'runs'" class="searchbox">
           <Search :size="14" />
           <input v-model="q" type="text" :placeholder="$t('runs.searchPlaceholder')" :aria-label="$t('runs.searchPlaceholder')" />
         </span>
-        <button class="mini" :title="$t('runs.refresh')" :aria-label="$t('runs.refresh')" @click="load()"><RefreshCw :size="14" /></button>
+        <button v-if="view === 'runs'" class="mini" :title="$t('runs.refresh')" :aria-label="$t('runs.refresh')" @click="load()"><RefreshCw :size="14" /></button>
       </div>
     </div>
 
+    <StreamEventsView v-if="view === 'streams'" @total="streamTotal = $event" />
+
+    <template v-else>
     <p v-if="error" class="err">{{ error }}</p>
     <SkeletonRows v-else-if="loading" :rows="5" />
     <p v-else-if="!items.length" class="muted">
@@ -188,6 +217,7 @@ const STATUSES = computed<{ value: 'FAILURE' | 'SUCCESS' | ''; label: string }[]
     </div>
 
     <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="loading" @prev="prev" @next="next" />
+    </template>
   </AppShell>
 </template>
 

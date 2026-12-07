@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/config"
@@ -81,9 +82,21 @@ func (r *streamReconciler) loop(ctx context.Context) {
 	if !streamsOnKubeOnly(r.d) || r.cfg().Namespace == "" {
 		return
 	}
+	var pruned time.Time
 	for ctx.Err() == nil {
 		if err := r.round(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			r.warn(fmt.Sprintf("stream consumers: the cluster not reconciled (%v), again in %ds", err, int(streamEvery/time.Second)))
+		}
+		// the newest small parts of their datasources, merged in the background
+		r.merges(ctx)
+		// the Runs page's events of the consumers, kept streams.EventDays days
+		if time.Since(pruned) > time.Hour {
+			pruned = time.Now()
+			if n, err := streams.PruneEvents(ctx, r.d.DB, time.Now()); err != nil && !errors.Is(err, context.Canceled) {
+				r.warn(fmt.Sprintf("stream consumers: the old events not removed (%v)", err))
+			} else if n > 0 {
+				r.d.Log.Info("stream consumers: old events removed", "events", n)
+			}
 		}
 		if !jobs.Sleep(ctx, streamEvery) {
 			break
@@ -224,6 +237,10 @@ func (r *streamReconciler) round(ctx context.Context) error {
 			id, string(raw), time.Now().UTC()); err != nil {
 			r.warn(fmt.Sprintf("stream consumers: the status of consumer %d not kept (%v)", id, err))
 		}
+		ready := status.Pod != nil && status.Pod.Ready
+		if err := streams.NoteHealth(ctx, r.d.DB, id, streams.SourceCluster, status.Error, ready, time.Now().UTC()); err != nil {
+			r.warn(fmt.Sprintf("stream consumers: the events of consumer %d not kept (%v)", id, err))
+		}
 	}
 	return nil
 }
@@ -300,5 +317,117 @@ func (r *streamReconciler) applyOrDelete(ctx context.Context, have map[string][]
 		return r.cluster.Delete(ctx, kind, name)
 	}
 	_, err := r.cluster.Apply(ctx, kind, name, obj)
+	return err
+}
+
+// merging are the datasources this process is merging now; mergeSlots how many merges may run
+// at once (each holds a connection while the engine works); mergeAfter, after a failed merge of
+// a datasource, when it is tried again (a wait that doubles, from a minute to an hour).
+var (
+	merging    sync.Map
+	mergeSlots = make(chan struct{}, 2)
+	mergeAfter struct {
+		sync.Mutex
+		next map[int64]time.Time
+		wait map[int64]time.Duration
+	}
+)
+
+// merges starts, in the background, a merge of the newest small parts of each datasource in
+// parts of a consumer that is on (docs/specs/stream-compaction.md): one at a time for a
+// datasource, across the gateway's replicas too (an advisory lock), at most two at once, never
+// waited for by the round. A merge that fails is a failure of the consumer (source «merge») on
+// the Runs page, and is tried again after a growing wait.
+func (r *streamReconciler) merges(ctx context.Context) {
+	rows, err := r.d.DB.Query(ctx, `SELECT c.id, c.settings, d.id FROM stream_consumers c
+		JOIN datasources d ON d.id IN (c.datasource_id, c.rejects_datasource_id)
+		WHERE c.state = $1 AND d.key LIKE '%.parts.json' ORDER BY d.id`, streams.Active)
+	if err != nil {
+		r.warn(fmt.Sprintf("stream consumers: the merges not started (%v)", err))
+		return
+	}
+	type merge struct {
+		consumer, ds int64
+		settings     streams.Settings
+	}
+	var todo []merge
+	for rows.Next() {
+		var m merge
+		var settings string
+		if err := rows.Scan(&m.consumer, &settings, &m.ds); err != nil {
+			rows.Close()
+			r.warn(fmt.Sprintf("stream consumers: the merges not started (%v)", err))
+			return
+		}
+		m.settings = streams.ParseSettings(settings)
+		todo = append(todo, m)
+	}
+	rows.Close()
+	now := time.Now()
+	for _, m := range todo {
+		mergeAfter.Lock()
+		due := mergeAfter.next[m.ds]
+		mergeAfter.Unlock()
+		if now.Before(due) {
+			continue
+		}
+		select {
+		case mergeSlots <- struct{}{}:
+		default:
+			return // both slots taken: the next round
+		}
+		if _, busy := merging.LoadOrStore(m.ds, true); busy {
+			<-mergeSlots
+			continue
+		}
+		go func(m merge) {
+			defer func() { merging.Delete(m.ds); <-mergeSlots }()
+			bg := context.WithoutCancel(ctx)
+			err := r.mergeOne(bg, m.ds, m.settings)
+			failing := ""
+			if err != nil {
+				failing = fmt.Sprintf("The small parts of the datasource %d could not be merged: %v", m.ds, err)
+				r.warn("stream consumers: " + failing)
+			}
+			mergeAfter.Lock()
+			if mergeAfter.next == nil {
+				mergeAfter.next, mergeAfter.wait = map[int64]time.Time{}, map[int64]time.Duration{}
+			}
+			if err != nil {
+				w := min(max(2*mergeAfter.wait[m.ds], time.Minute), time.Hour)
+				mergeAfter.wait[m.ds], mergeAfter.next[m.ds] = w, time.Now().Add(w)
+			} else {
+				delete(mergeAfter.wait, m.ds)
+				delete(mergeAfter.next, m.ds)
+			}
+			mergeAfter.Unlock()
+			if herr := streams.NoteHealth(bg, r.d.DB, m.consumer, streams.SourceMerge, failing, err == nil, time.Now().UTC()); herr != nil {
+				r.warn(fmt.Sprintf("stream consumers: the events of consumer %d not kept (%v)", m.consumer, herr))
+			}
+		}(m)
+	}
+}
+
+// mergeOne merges a datasource's parts on one connection, the one that holds its advisory lock:
+// a merge never asks the pool for another.
+func (r *streamReconciler) mergeOne(ctx context.Context, ds int64, s streams.Settings) error {
+	conn, err := r.d.DB.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+	var mine bool
+	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1, $2)`, int32(streams.MergeLock), int32(ds)).Scan(&mine); err != nil || !mine {
+		return err
+	}
+	defer func() {
+		_, _ = conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1, $2)`, int32(streams.MergeLock), int32(ds))
+	}()
+	env := streamEnv(r.d)
+	env.DB = conn
+	changed, err := streams.Merge(ctx, env, ds, s)
+	if changed {
+		r.d.Log.Info("stream consumers: small parts merged", "datasource", ds)
+	}
 	return err
 }

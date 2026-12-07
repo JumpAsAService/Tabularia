@@ -434,7 +434,7 @@ export function useApi() {
 
 // ── Lineage cross-flow ───────────────────────────────────────────────────────
 export type LineageNodeType =
-  | 'flow' | 'datasource' | 'connection' | 'script' | 'sql_script' | 'notebook' | 'flow_group' | 'container' | 'data_api'
+  | 'flow' | 'datasource' | 'connection' | 'script' | 'sql_script' | 'notebook' | 'flow_group' | 'container' | 'data_api' | 'stream_consumer'
   | 'db_sink' | 's3_sink' | 'sftp_sink' | 'email_sink'
 export type LineageEdgeKind = 'read' | 'publish' | 'ingest' | 'write' | 'refresh' | 'orchestrate'
 export interface LineageNode {

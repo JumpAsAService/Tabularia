@@ -122,3 +122,27 @@ func TestABatchGivenUpAndTheFilesOfAKilledPodLeaveNothing(t *testing.T) {
 		t.Errorf("after the cleaning: %v", left)
 	}
 }
+
+func TestTheFileOfMessagesSetAsideIsGivenUpAndCleanedLikeTheBatchs(t *testing.T) {
+	dir := t.TempDir()
+	w, err := CreateRejects(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Append(rows.Message{Partition: 0, Offset: 1, Value: []byte("x")}, &rows.Mismatch{Reason: "it is not JSON"}); err != nil {
+		t.Fatal(err)
+	}
+	w.Drop()
+	if left, _ := filepath.Glob(filepath.Join(dir, "*")); len(left) != 0 {
+		t.Fatalf("left behind: %v", left)
+	}
+	if _, err := CreateRejects(dir); err != nil { // a killed pod's
+		t.Fatal(err)
+	}
+	if err := Clean(dir); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "*")); len(left) != 0 {
+		t.Fatalf("a killed pod's file stays: %v", left)
+	}
+}

@@ -8,6 +8,27 @@ exposes at `/system/info` and in the app's settings menu.
 Development on `main` for the next release. 1.5 is the current line; the long-term support
 line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 
+- **Consumers of a stream have their page.** A folder's **New → Stream consumer** makes one in a
+  form: the Kafka connection and the topic, a sample of its messages read to propose the columns,
+  corrected in a table, the batch and where to start. Its page shows what its pod is doing, the
+  lag of every partition, the last batch, where it has read up to, and starts and stops it. The
+  Runs page lists, beside the runs, the consumers' starts, stops, failures and recoveries
+  (database revision 0056, `stream_events`: a failure is written when the consumer turns from
+  well to failing, not at every report; kept 90 days, and in the trash with the consumer). The
+  lineage draws a consumer between its connection and its datasources. Guide:
+  [Consumers of a stream](docs/capabilities/streams.md).
+  - **A message that does not fit no longer stops the consumer.** It is set aside, whole, with
+    where it was and why, in a second datasource made with the consumer (`<name> – rejected`; a
+    consumer made before gets it at its next start), in the same commit as the batch: nothing
+    lost, nothing twice ([spec](docs/specs/stream-rejects.md)). Revision 0056 adds
+    `stream_consumers.rejects_datasource_id` and `stream_status.rejected`.
+  - **A consumer merges its own small files.** A batch a minute reached the ceiling of a
+    datasource's parts (64) in an hour, and the consumer stopped there. Now its newest small
+    files (under 128 MB) are merged into one in the background when they are 12, both numbers in
+    its form; batches never wait for it but for the swap of the list. At the ceiling all the same
+    the consumer waits for a merge instead of stopping (`409 full`). The engine's `append-part`
+    answers the ceiling with 409, no longer 422 ([spec](docs/specs/stream-compaction.md)).
+
 - **The API reference covers every route.** `/api/docs` and `/openapi.json` now describe the
   125 operations the Go gateway serves on its own (publication, flow tests, a flow's JSON file,
   Git, sharing, data APIs, streams, the trash, models), and the routes whose behaviour changed

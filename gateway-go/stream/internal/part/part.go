@@ -116,5 +116,5 @@ func Clean(dir string) error {
 			return fmt.Errorf("a batch file left behind could not be removed: %w", err)
 		}
 	}
-	return nil
+	return cleanRejects(dir)
 }

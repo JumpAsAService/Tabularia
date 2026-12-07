@@ -23,6 +23,7 @@ import (
 // Why a batch is refused with a 409.
 const (
 	Busy    = "busy"    // a compaction of the datasource is running: the same commit again, later
+	Full    = "full"    // the datasource has too many parts and the gateway is merging them: as Busy
 	Paused  = "paused"  // the consumer is not on
 	Expired = "expired" // the batch waited too long: begin another for the same file
 	Stale   = "stale"   // the batch did not start at the recorded offsets
@@ -32,21 +33,27 @@ const (
 type Begun struct {
 	Batch     string `json:"batch"`
 	UploadURL string `json:"upload_url"`
-	ExpiresIn int    `json:"expires_in"`
+	// RejectsUploadURL is where the messages set aside go. It is missing from a gateway that
+	// does not know of them, or for a consumer without its second datasource: the pod then
+	// cannot set a message aside and stops on it, as it did before.
+	RejectsUploadURL string `json:"rejects_upload_url"`
+	ExpiresIn        int    `json:"expires_in"`
 }
 
 // Commit is what the pod says of the batch it uploaded.
 type Commit struct {
-	Rows int64           `json:"rows"`
-	From map[int32]int64 `json:"from"`
-	To   map[int32]int64 `json:"to"`
+	Rows     int64           `json:"rows"`     // may be 0 when Rejected is not
+	Rejected int64           `json:"rejected"` // the messages set aside, in the second file
+	From     map[int32]int64 `json:"from"`
+	To       map[int32]int64 `json:"to"`
 }
 
 // Committed is a batch that is in the datasource.
 type Committed struct {
-	Rows    int64           `json:"rows"`
-	Parts   int64           `json:"parts"`
-	Offsets map[int32]int64 `json:"offsets"`
+	Rows     int64           `json:"rows"`
+	Rejected int64           `json:"rejected"`
+	Parts    int64           `json:"parts"`
+	Offsets  map[int32]int64 `json:"offsets"`
 }
 
 // Refusal is a batch refused by the gateway.
@@ -170,9 +177,19 @@ func (c *Client) Upload(ctx context.Context, link, path string) error {
 }
 
 // Commit commits the batch.
+// A batch with messages set aside is committed at a route of its own: a gateway of before (one
+// replica of it, during an upgrade) does not know it and answers 404 «Not Found», which is tried
+// again, instead of committing the rows and losing the messages set aside without a word.
 func (c *Client) Commit(ctx context.Context, batch string, in Commit) (*Committed, *Refusal, error) {
 	var done Committed
-	ref, err := c.post(ctx, "/batches/"+batch+"/commit", in, &done)
+	path := "/batches/" + batch + "/commit"
+	if in.Rejected > 0 {
+		path = "/batches/" + batch + "/commit-with-rejected"
+	}
+	ref, err := c.post(ctx, path, in, &done)
+	if ref != nil && in.Rejected > 0 && ref.Status == http.StatusNotFound && ref.Detail == "Not Found" {
+		return nil, nil, fmt.Errorf("the gateway does not commit messages set aside yet (an upgrade under way)")
+	}
 	if ref != nil || err != nil {
 		return nil, ref, err
 	}
@@ -257,6 +274,7 @@ type Report struct {
 	Lag         map[int32]int64 `json:"lag"`
 	Batches     int64           `json:"batches"`
 	Rows        int64           `json:"rows"`
+	Rejected    int64           `json:"rejected"`
 	LastBatchAt *time.Time      `json:"last_batch_at"`
 	Pod         string          `json:"pod"`
 	Version     string          `json:"version"`

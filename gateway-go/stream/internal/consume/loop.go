@@ -50,17 +50,19 @@ type Settings struct {
 
 // State is what the loop is doing, for whoever reports it.
 type State struct {
-	Doing   string // reading | committing | waiting | stopped
-	Waiting string // what it waits for, when it does
-	Error   string // the last thing that went wrong
-	Offsets map[int32]int64
-	Batches int64
-	Rows    int64
-	LastAt  time.Time
+	Doing    string // reading | committing | waiting | stopped
+	Waiting  string // what it waits for, when it does
+	Error    string // the last thing that went wrong
+	Offsets  map[int32]int64
+	Batches  int64
+	Rows     int64
+	Rejected int64 // the messages set aside, since the pod started
+	LastAt   time.Time
 }
 
-// Stopped is the loop ended by a message it has no place for: everything before it is in the
-// datasource, and the consumer waits for someone to look.
+// Stopped is the loop ended by a message it has no place for: only when the gateway has nowhere
+// to set a message that does not fit aside. Everything before it is in the datasource, and the
+// consumer waits for someone to look.
 type Stopped struct{ Mismatch *rows.Mismatch }
 
 func (s *Stopped) Error() string { return s.Mismatch.Error() }
@@ -85,6 +87,9 @@ type Loop struct {
 	// read from the source and not yet in a batch: a batch closed by its rows leaves the rest
 	// of what was fetched for the next one
 	pending []rows.Message
+	// the last batch begun had no link for the messages set aside: a message that does not fit
+	// stops the consumer, as before them
+	noRejects bool
 }
 
 const (
@@ -215,48 +220,78 @@ func (l *Loop) readFrom(ctx context.Context, recorded map[int32]int64) error {
 		if err != nil {
 			return err
 		}
+		var aside *part.Rejects // the messages that do not fit; made with the first one
+		drop := func() {
+			w.Drop()
+			if aside != nil {
+				aside.Drop()
+			}
+		}
+		// the messages of the batch, kept and set aside, count against its size
+		count := func() int64 {
+			if aside == nil {
+				return w.Rows()
+			}
+			return w.Rows() + aside.Count()
+		}
 		from, to := maps.Clone(at), maps.Clone(at)
 		var began time.Time
 		var misfit *rows.Mismatch
 		for misfit == nil && ctx.Err() == nil {
-			if w.Rows() >= l.Settings.BatchRows || (w.Rows() > 0 && l.now().Sub(began) >= l.Settings.BatchSeconds) {
+			if count() >= l.Settings.BatchRows || (count() > 0 && l.now().Sub(began) >= l.Settings.BatchSeconds) {
 				break
 			}
-			if w.Rows() == 0 && l.now().Sub(looked) >= recheck {
+			if count() == 0 && l.now().Sub(looked) >= recheck {
 				looked = l.now()
 				if changed, err := l.Source.Changed(ctx); err == nil && changed {
-					w.Drop()
+					drop()
 					return &reassign{recorded: at}
 				}
 			}
 			if len(l.pending) == 0 {
 				if err := l.retry(ctx, "the broker", func() (err error) { l.pending, err = l.Source.Poll(ctx); return }); err != nil {
-					w.Drop()
+					drop()
 					return err
 				}
 			}
-			for len(l.pending) > 0 && w.Rows() < l.Settings.BatchRows {
+			for len(l.pending) > 0 && count() < l.Settings.BatchRows {
 				m := l.pending[0]
 				if m.Offset < to[m.Partition] {
 					l.pending = l.pending[1:]
 					continue // read already: a source may hand a message over twice, a batch holds it once
 				}
-				if w.Rows() == 0 {
+				if count() == 0 {
 					began = l.now()
 				}
 				if err := w.Append(m); err != nil {
-					if !errors.As(err, &misfit) {
-						w.Drop()
+					var bad *rows.Mismatch
+					if !errors.As(err, &bad) {
+						drop()
 						return err
 					}
-					break // everything before it is committed; it is not skipped
+					if l.noRejects {
+						// a gateway with nowhere to put it: everything before it is committed, and
+						// it is not skipped
+						misfit = bad
+						break
+					}
+					if aside == nil {
+						if aside, err = part.CreateRejects(l.Settings.Dir); err != nil {
+							drop()
+							return err
+						}
+					}
+					if err := aside.Append(m, bad); err != nil {
+						drop()
+						return err
+					}
 				}
 				to[m.Partition] = m.Offset + 1
 				l.pending = l.pending[1:]
 			}
 		}
-		if ctx.Err() != nil || w.Rows() == 0 {
-			w.Drop()
+		if ctx.Err() != nil || count() == 0 {
+			drop()
 			if misfit != nil {
 				l.say(func(s *State) { s.Doing, s.Error = "stopped", misfit.Error() })
 				return &Stopped{Mismatch: misfit}
@@ -266,13 +301,33 @@ func (l *Loop) readFrom(ctx context.Context, recorded map[int32]int64) error {
 			}
 			continue
 		}
-		rowsIn := w.Rows()
-		path, _, err := w.Close()
-		if err != nil {
-			return err
+		rowsIn, setAside := w.Rows(), int64(0)
+		rowsPath, rejectsPath := "", ""
+		if rowsIn > 0 {
+			if rowsPath, _, err = w.Close(); err != nil {
+				if aside != nil {
+					aside.Drop()
+				}
+				return err
+			}
+		} else {
+			w.Drop() // a batch of messages set aside only has no file of rows
 		}
-		err = l.commit(ctx, path, rowsIn, from, to)
-		_ = os.Remove(path)
+		if aside != nil {
+			setAside = aside.Count()
+			if rejectsPath, _, err = aside.Close(); err != nil {
+				if rowsPath != "" {
+					_ = os.Remove(rowsPath)
+				}
+				return err
+			}
+		}
+		err = l.commit(ctx, files{rows: rowsPath, rejects: rejectsPath}, rowsIn, setAside, from, to)
+		for _, f := range []string{rowsPath, rejectsPath} {
+			if f != "" {
+				_ = os.Remove(f)
+			}
+		}
 		if err != nil {
 			return err
 		}
@@ -281,6 +336,7 @@ func (l *Loop) readFrom(ctx context.Context, recorded map[int32]int64) error {
 			s.Doing, s.Waiting, s.Error, s.Offsets = "reading", "", "", maps.Clone(at)
 			s.Batches++
 			s.Rows += rowsIn
+			s.Rejected += setAside
 			s.LastAt = l.now()
 		})
 		// for the tools that show a group's lag; nothing depends on it. Said even by a pod that is
@@ -316,15 +372,19 @@ func reached(recorded, to map[int32]int64) bool {
 	return len(to) > 0
 }
 
-// commit puts the batch's file in the datasource: begun, uploaded, committed, each tried for as
-// long as it takes. It returns nil when the batch is in, *staleBatch when the datasource is
-// elsewhere, *Refused when the gateway will never take it.
-func (l *Loop) commit(ctx context.Context, path string, rowsIn int64, from, to map[int32]int64) error {
-	in := gateway.Commit{Rows: rowsIn}
+// files are the batch's two files on the pod's disk; a path is empty when its file has no rows.
+type files struct{ rows, rejects string }
+
+// commit puts the batch's files in the datasources: begun, uploaded, committed, each tried for
+// as long as it takes. It returns nil when the batch is in, *staleBatch when the datasource is
+// elsewhere (or this gateway cannot take what was set aside: see noRejects), *Refused when the
+// gateway will never take it.
+func (l *Loop) commit(ctx context.Context, f files, rowsIn, setAside int64, from, to map[int32]int64) error {
+	in := gateway.Commit{Rows: rowsIn, Rejected: setAside}
 	in.From, in.To = moved(from, to)
 	l.say(func(s *State) { s.Doing, s.Waiting = "committing", "" })
 	// a batch that cannot be begun, uploaded or committed in time is begun again, for the same
-	// file: the keys of the one before are swept by the gateway
+	// files: the keys of the one before are swept by the gateway
 	return l.retry(ctx, "the gateway", func() error {
 		begun, ref, err := l.Gateway.Begin(ctx)
 		if err != nil {
@@ -333,8 +393,23 @@ func (l *Loop) commit(ctx context.Context, path string, rowsIn int64, from, to m
 		if ref != nil {
 			return l.refused(ref, in.To)
 		}
-		if err := l.Gateway.Upload(ctx, begun.UploadURL, path); err != nil {
-			return fmt.Errorf("the batch was not uploaded: %w", err)
+		l.noRejects = begun.RejectsUploadURL == ""
+		if setAside > 0 && l.noRejects {
+			// an old gateway, or a consumer without its second datasource: the batch is not
+			// taken, and the same messages are read again from where it began, now stopping at
+			// the first one that does not fit, as a pod without this did. Not for a gateway that
+			// has the new protocol: there a consumer always has the datasource
+			return &staleBatch{recorded: from}
+		}
+		if rowsIn > 0 {
+			if err := l.Gateway.Upload(ctx, begun.UploadURL, f.rows); err != nil {
+				return fmt.Errorf("the batch was not uploaded: %w", err)
+			}
+		}
+		if setAside > 0 {
+			if err := l.Gateway.Upload(ctx, begun.RejectsUploadURL, f.rejects); err != nil {
+				return fmt.Errorf("the messages set aside were not uploaded: %w", err)
+			}
 		}
 		wait := firstWait
 		for {
@@ -345,13 +420,16 @@ func (l *Loop) commit(ctx context.Context, path string, rowsIn int64, from, to m
 			if done != nil {
 				return nil
 			}
-			if ref.Status != 409 || (ref.Code != gateway.Busy && ref.Code != gateway.Paused) || reached(ref.Offsets, in.To) {
+			if ref.Status != 409 || (ref.Code != gateway.Busy && ref.Code != gateway.Full && ref.Code != gateway.Paused) || reached(ref.Offsets, in.To) {
 				return l.refused(ref, in.To)
 			}
-			// a compaction of the datasource, or a consumer just turned off: the same batch and
-			// the same file again, and nothing more is read meanwhile
+			// a compaction or a merge of the datasource, or a consumer just turned off: the same
+			// batch and the same files again, and nothing more is read meanwhile
 			what := "a compaction of the datasource"
-			if ref.Code == gateway.Paused {
+			switch ref.Code {
+			case gateway.Full:
+				what = "the merge of the datasource's parts"
+			case gateway.Paused:
 				what = "the consumer to be turned on"
 			}
 			l.say(func(s *State) { s.Doing, s.Waiting, s.Error = "waiting", what, "" })

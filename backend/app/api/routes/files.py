@@ -242,6 +242,76 @@ def append_part(request: AppendPartRequest):
         return parts_write.append_part(get_storage_service(), bucket, request.key, request.part_key, request.manifest_key)
     except SourceNotFoundError as e:
         raise HTTPException(404, str(e)) from e
+    except parts.TooManyPartsError as e:
+        # not for good: the consumer waits while its small parts are merged
+        # (docs/specs/stream-compaction.md)
+        raise HTTPException(409, str(e)) from e
+    except (EngineError, ValueError) as e:
+        raise HTTPException(422, str(e)) from e
+
+
+class MergeTailRequest(BaseModel):
+    key: str
+    part_key: str
+    below_bytes: int = Field(gt=0)
+    at_least: int = Field(ge=2, le=1024)
+    bucket: Optional[str] = None
+
+
+@router.post("/merge-tail")
+def merge_tail(request: MergeTailRequest):
+    """The newest small parts of a datasource merged into one file at `part_key`, the datasource
+    left as it is (docs/specs/stream-compaction.md): `replace-parts` then puts the file in their
+    place. Synchronous. INTERNAL, for the gateway, only in the engine's bucket."""
+    from app.engine import parts, parts_write
+    from app.engine.exceptions import EngineError, SourceNotFoundError
+    from app.utils import get_storage_service
+
+    if not request.key.startswith("datasets/") or not _PART_OF_A_LIST.fullmatch(request.part_key):
+        raise HTTPException(422, "key and part_key are not a datasource's list and the part of a list")
+    bucket = _own_bucket(request.bucket)
+    try:
+        return parts_write.merge_tail(get_storage_service(), bucket, request.key, request.part_key,
+                                      request.below_bytes, request.at_least)
+    except SourceNotFoundError as e:
+        raise HTTPException(404, str(e)) from e
+    except (EngineError, ValueError) as e:
+        raise HTTPException(422, str(e)) from e
+
+
+class ReplacedPart(BaseModel):
+    key: str
+    rows: int = Field(ge=0)
+    bytes: int = Field(ge=0)
+
+
+class ReplacePartsRequest(BaseModel):
+    key: str
+    replaced: list[str] = Field(min_length=2)
+    part: ReplacedPart
+    manifest_key: str
+    bucket: Optional[str] = None
+
+
+@router.post("/replace-parts")
+def replace_parts(request: ReplacePartsRequest):
+    """A datasource's list written again with a run of its parts replaced by the file
+    `merge-tail` wrote (docs/specs/stream-compaction.md): only the list is read and written.
+    409 when the parts are no longer a run of the list. INTERNAL, for the gateway."""
+    from app.engine import parts, parts_write
+    from app.engine.exceptions import EngineError, SourceNotFoundError
+    from app.utils import get_storage_service
+
+    if not parts.is_manifest(request.manifest_key) or not request.key.startswith("datasets/"):
+        raise HTTPException(422, "key and manifest_key are not a datasource's list and the next one")
+    bucket = _own_bucket(request.bucket)
+    try:
+        return parts_write.replace_parts(get_storage_service(), bucket, request.key, request.replaced,
+                                         request.part.model_dump(), request.manifest_key)
+    except parts_write.PartsMovedError as e:
+        raise HTTPException(409, str(e)) from e
+    except SourceNotFoundError as e:
+        raise HTTPException(404, str(e)) from e
     except (EngineError, ValueError) as e:
         raise HTTPException(422, str(e)) from e
 

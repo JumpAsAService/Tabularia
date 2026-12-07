@@ -131,6 +131,16 @@ func TestAMessageThatDoesNotFitIsRefusedWholeNamingTheColumn(t *testing.T) {
 	}
 }
 
+func TestAMismatchNamesTheColumnWhenThereIsOne(t *testing.T) {
+	for value, column := range map[string]string{`not json`: "", `[1]`: "", `{"id": "7"}`: "id", `{"amount": "x"}`: "amount"} {
+		_, err := one(t, value)
+		var m *Mismatch
+		if !errors.As(err, &m) || m.Column != column {
+			t.Errorf("%s: %v, wanted the column %q", value, err, column)
+		}
+	}
+}
+
 func TestAKeyThatIsNotTextIsANull(t *testing.T) {
 	dec, _ := NewDecoder([]Column{{Name: "id", Type: Integer}})
 	b := array.NewRecordBuilder(memory.NewGoAllocator(), dec.Schema)

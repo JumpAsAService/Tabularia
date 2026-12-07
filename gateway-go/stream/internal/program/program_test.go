@@ -97,6 +97,8 @@ type catalog struct {
 	cfg      gateway.Config
 	recorded map[int32]int64
 	rows     int64
+	rejected int64
+	rejects  bool // begins with a link for the messages set aside, as the gateway that knows of them
 	reports  []gateway.Report
 	configs  int
 	begins   int
@@ -159,7 +161,11 @@ func (c *catalog) Begin(context.Context) (*gateway.Begun, *gateway.Refusal, erro
 	}
 	c.begins++
 	c.n++
-	return &gateway.Begun{Batch: fmt.Sprintf("b%d", c.n), UploadURL: "https://storage.test/put"}, nil, nil
+	b := &gateway.Begun{Batch: fmt.Sprintf("b%d", c.n), UploadURL: "https://storage.test/put"}
+	if c.rejects {
+		b.RejectsUploadURL = "https://storage.test/put-rejected"
+	}
+	return b, nil, nil
 }
 
 func (c *catalog) Upload(_ context.Context, _ string, path string) error {
@@ -192,7 +198,8 @@ func (c *catalog) Commit(ctx context.Context, _ string, in gateway.Commit) (*gat
 		c.recorded[p] = o
 	}
 	c.rows += in.Rows
-	return &gateway.Committed{Rows: c.rows, Offsets: clone(c.recorded)}, nil, nil
+	c.rejected += in.Rejected
+	return &gateway.Committed{Rows: c.rows, Rejected: c.rejected, Offsets: clone(c.recorded)}, nil, nil
 }
 
 func clone(m map[int32]int64) map[int32]int64 {
@@ -363,7 +370,9 @@ func TestAConsumerThatIsOffIsNotRead(t *testing.T) {
 	})
 }
 
-func TestAMessageThatDoesNotFitStopsTheReadingNotThePod(t *testing.T) {
+// A gateway that does not know of the messages set aside (no link in its begin): the pod stops
+// at the message, as it did before.
+func TestAMessageThatDoesNotFitStopsTheReadingNotThePodWithAGatewayWithoutALinkForIt(t *testing.T) {
 	c := newCatalog(idColumn)
 	tp := &topic{partitions: map[int32][]string{}}
 	tp.add(0, `{"id": 1}`, `{"id": 2}`, `{"id": 3}`, `{"id": "four"}`, `{"id": 5}`)
@@ -403,6 +412,27 @@ func TestAMessageThatDoesNotFitStopsTheReadingNotThePod(t *testing.T) {
 		c.with(func(c *catalog) { done = c.rows == 5 })
 		return done && c.lastReport().Stopped == nil
 	})
+}
+
+func TestAMessageThatDoesNotFitIsSetAsideAndSaidInTheReportWithoutStopping(t *testing.T) {
+	c := newCatalog(idColumn)
+	c.rejects = true
+	tp := &topic{partitions: map[int32][]string{}}
+	tp.add(0, `{"id": 1}`, `{"id": 2}`, `{"id": 3}`, `{"id": "four"}`, `{"id": 5}`)
+	_, ended, _ := pod(t, c, tp)
+	eventually(t, "read past the message", func() bool {
+		var done bool
+		c.with(func(c *catalog) { done = c.rows == 4 && c.rejected == 1 && c.recorded[0] == 5 })
+		return done && c.lastReport().Rejected == 1
+	})
+	if r := c.lastReport(); r.Doing == "stopped" || r.Stopped != nil || r.Rows != 4 {
+		t.Fatalf("%+v", r)
+	}
+	select {
+	case err := <-ended:
+		t.Fatalf("the pod ended: %v", err)
+	default:
+	}
 }
 
 func TestAPodStoppedWhileItWaitsSaysWhereItStopped(t *testing.T) {

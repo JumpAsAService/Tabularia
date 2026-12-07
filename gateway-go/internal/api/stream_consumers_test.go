@@ -43,10 +43,13 @@ func TestAConsumerIsMadeWithTheDatasourceItFeeds(t *testing.T) {
 	conn := w.kafka("Kafka", w.folder)
 	rec, got := w.doing(w.editor, http.MethodPost, fmt.Sprintf("/projects/%d/stream-consumers", w.folder),
 		streamBody(conn, map[string]any{"datasource_name": "Orders stream", "settings": map[string]any{"batch_rows": 500, "batch_seconds": 10, "start": "latest"}}))
-	w.leaves(rec, got, http.StatusCreated, left{added: map[string]int{"stream_consumers": 1, "datasources": 1, "audit_logs": 1}})
+	w.leaves(rec, got, http.StatusCreated, left{added: map[string]int{"stream_consumers": 1, "datasources": 2, "audit_logs": 1}})
 	out := streamOut(t, rec.Body.Bytes())
 	id := int64(out["id"].(float64))
 	ds := out["datasource"].(map[string]any)
+	if rj, _ := out["rejects_datasource"].(map[string]any); rj == nil || rj["name"] != "Orders stream – rejected" {
+		t.Fatalf("the rejected messages' datasource: %v", out["rejects_datasource"])
+	}
 	if out["state"] != "draft" || ds["name"] != "Orders stream" || out["has_read"] != false || out["can_edit"] != true ||
 		out["on_kubernetes"] != true || out["format"] != "json" {
 		t.Fatalf("%s", rec.Body)
@@ -198,7 +201,7 @@ func TestAConsumerIsStartedAndStopped(t *testing.T) {
 	w.refused(rec, got, http.StatusConflict, "Only a consumer that is on can be stopped")
 	rec, got = w.doing(runner, http.MethodPost, one+"/start", nil)
 	w.leaves(rec, got, http.StatusOK, left{changed: map[string]int{"stream_consumers.state": 1, "stream_consumers.updated_at": 1},
-		cut: map[string]int{"stream_consumers.pod_token_hash": 1}, added: map[string]int{"audit_logs": 1}})
+		cut: map[string]int{"stream_consumers.pod_token_hash": 1}, added: map[string]int{"audit_logs": 1, "stream_events": 1}})
 	if n := w.count(`SELECT count(*) FROM stream_consumers WHERE id = $1 AND state = 'active' AND pod_token_hash IS NULL`, id); n != 1 {
 		t.Fatal("started, its pod's token not forgotten")
 	}
@@ -207,7 +210,10 @@ func TestAConsumerIsStartedAndStopped(t *testing.T) {
 	w.leaves(rec, got, http.StatusOK, left{})
 	rec, got = w.doing(runner, http.MethodPost, one+"/stop", nil)
 	w.leaves(rec, got, http.StatusOK, left{changed: map[string]int{"stream_consumers.state": 1, "stream_consumers.updated_at": 1},
-		added: map[string]int{"audit_logs": 1}})
+		added: map[string]int{"audit_logs": 1, "stream_events": 1}})
+	if n := w.count(`SELECT count(*) FROM stream_events WHERE consumer_id = $1 AND actor_id = $2 AND kind IN ('start', 'stop')`, id, runner.ID); n != 2 {
+		t.Fatalf("the start and the stop, with who: %d", n)
+	}
 	// columns broken by hand, or a connection no longer Kafka: said, not started
 	w.exec(`UPDATE stream_consumers SET columns = '[]' WHERE id = $1`, id)
 	rec, got = w.doing(runner, http.MethodPost, one+"/start", nil)
@@ -237,8 +243,9 @@ func TestDeletingAConsumerTakesItsOffsetsAndStatusAndLeavesItsDatasource(t *test
 		w.mk("stream_offsets", row{"consumer_id": id, "partition": 0, "next_offset": 40})
 		w.mk("stream_offsets", row{"consumer_id": id, "partition": 1, "next_offset": 38})
 		w.mk("stream_status", row{"consumer_id": id, "batches": 3, "rows": 78, "report": `{"doing": "reading"}`, "last_batch": "{}", "cluster": "{}"})
+		w.mk("stream_events", row{"consumer_id": id, "kind": "failure", "source": "pod", "detail": "the broker is gone"})
 		rec, got := w.doing(w.editor, http.MethodDelete, fmt.Sprintf("/stream-consumers/%d", id), nil)
-		w.leaves(rec, got, http.StatusNoContent, left{removed: map[string]int{"stream_consumers": 1, "stream_offsets": 2, "stream_status": 1},
+		w.leaves(rec, got, http.StatusNoContent, left{removed: map[string]int{"stream_consumers": 1, "stream_offsets": 2, "stream_status": 1, "stream_events": 1},
 			added: map[string]int{"audit_logs": 1}})
 		if n := w.count(`SELECT count(*) FROM datasources WHERE id = $1`, ds); n != 1 {
 			t.Fatal("the datasource left with its consumer")
@@ -248,7 +255,8 @@ func TestDeletingAConsumerTakesItsOffsetsAndStatusAndLeavesItsDatasource(t *test
 			cut: map[string]int{"stream_consumers.pod_token_hash": 1}, added: map[string]int{"audit_logs": 2}})
 		if w.on() {
 			if n := w.count(`SELECT (SELECT count(*) FROM stream_consumers WHERE id = $1 AND state = 'paused' AND pod_token_hash IS NULL)
-				+ (SELECT count(*) FROM stream_offsets WHERE consumer_id = $1) + (SELECT count(*) FROM stream_status WHERE consumer_id = $1 AND rows = 78)`, id); n != 4 {
+				+ (SELECT count(*) FROM stream_offsets WHERE consumer_id = $1) + (SELECT count(*) FROM stream_status WHERE consumer_id = $1 AND rows = 78)
+				+ (SELECT count(*) FROM stream_events WHERE consumer_id = $1)`, id); n != 5 {
 				t.Fatalf("restored: %d", n)
 			}
 		}
@@ -261,13 +269,16 @@ func TestWhatAConsumerHoldsIsNotDeletedUnderIt(t *testing.T) {
 		rec := w.call(w.editor, http.MethodPost, fmt.Sprintf("/projects/%d/stream-consumers", w.folder), streamBody(conn, nil))
 		out := streamOut(t, rec.Body.Bytes())
 		ds := int64(out["datasource"].(map[string]any)["id"].(float64))
+		rejects := int64(out["rejects_datasource"].(map[string]any)["id"].(float64))
 		rec, got := w.doing(w.editor, http.MethodDelete, fmt.Sprintf("/datasources/%d", ds), nil)
+		w.refused(rec, got, http.StatusConflict, "The datasource is fed by the consumer 'Orders': delete it first")
+		rec, got = w.doing(w.editor, http.MethodDelete, fmt.Sprintf("/datasources/%d", rejects), nil)
 		w.refused(rec, got, http.StatusConflict, "The datasource is fed by the consumer 'Orders': delete it first")
 		rec, got = w.doing(w.editor, http.MethodDelete, fmt.Sprintf("/connections/%d", conn), nil)
 		w.refused(rec, got, http.StatusConflict, "Consumers of a stream read through the connection ('Orders')")
 		// its datasource and its connection elsewhere: the consumer alone keeps the folder
 		elsewhere := w.mk("projects", row{"name": "Elsewhere"})
-		w.exec(`UPDATE datasources SET project_id = $1 WHERE id = $2`, elsewhere, ds)
+		w.exec(`UPDATE datasources SET project_id = $1 WHERE id IN ($2, $3)`, elsewhere, ds, rejects)
 		w.exec(`UPDATE connections SET project_id = $1 WHERE id = $2`, elsewhere, conn)
 		rec, got = w.doing(w.admin, http.MethodDelete, fmt.Sprintf("/projects/%d", w.folder), nil)
 		w.refused(rec, got, http.StatusConflict, "The folder contains consumers of a stream")
@@ -300,4 +311,28 @@ func TestWhatAPersonMayNotReadIsNotNamed(t *testing.T) {
 	w.mk("permissions", row{"project_id": other, "user_id": w.editor.ID, "capability": "manage"})
 	rec, got := w.doing(w.editor, http.MethodDelete, fmt.Sprintf("/connections/%d", conn), nil)
 	w.refused(rec, got, http.StatusConflict, "Consumers of a stream read through the connection ('Orders' and 1 you cannot see)")
+}
+
+// docs/specs/stream-rejects.md: a consumer made before the messages set aside gets their
+// datasource at its next start, named as it would have been, or with a number when taken.
+func TestAConsumerMadeBeforeGetsItsRejectedMessagesAtItsStart(t *testing.T) {
+	w := newTrashWorld(t)
+	conn := w.kafka("Kafka", w.folder)
+	rec := w.call(w.editor, http.MethodPost, fmt.Sprintf("/projects/%d/stream-consumers", w.folder), streamBody(conn, nil))
+	out := streamOut(t, rec.Body.Bytes())
+	id := int64(out["id"].(float64))
+	rejects := int64(out["rejects_datasource"].(map[string]any)["id"].(float64))
+	// as before the migration: no datasource of its own, and its name taken by another one
+	w.exec(`UPDATE stream_consumers SET rejects_datasource_id = NULL WHERE id = $1`, id)
+	rec = w.call(w.editor, http.MethodGet, fmt.Sprintf("/stream-consumers/%d", id), nil)
+	if !strings.Contains(rec.Body.String(), `"rejects_datasource":null`) {
+		t.Fatalf("%s", rec.Body)
+	}
+	rec, got := w.doing(w.editor, http.MethodPost, fmt.Sprintf("/stream-consumers/%d/start", id), nil)
+	w.leaves(rec, got, http.StatusOK, left{changed: map[string]int{"stream_consumers.state": 1, "stream_consumers.updated_at": 1,
+		"stream_consumers.rejects_datasource_id": 1}, added: map[string]int{"audit_logs": 1, "stream_events": 1, "datasources": 1}})
+	made := streamOut(t, rec.Body.Bytes())["rejects_datasource"].(map[string]any)
+	if int64(made["id"].(float64)) == rejects || made["name"] != "Orders – rejected (2)" {
+		t.Fatalf("%v", made)
+	}
 }

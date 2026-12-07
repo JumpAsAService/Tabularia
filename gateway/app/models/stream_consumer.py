@@ -15,11 +15,13 @@ database and the models stay one and the same. The times are naive UTC, as the r
 - `StreamStatus`: what is known of a consumer now: the totals, the last batch, what its pod
   last reported of itself (its lag, its last error) and what the orchestrator last saw of
   the pod in the cluster.
+- `StreamEvent`: what happened to a consumer, for the Runs page: started and stopped (by whom),
+  failed and recovered (the pod's report or its pod in the cluster). Not its batches.
 """
 from datetime import datetime, timezone
 from typing import Optional
 
-from sqlalchemy import BigInteger, Column, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Column, Index, Text, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
 
@@ -48,6 +50,9 @@ class StreamConsumer(SQLModel, table=True):
     state: str = Field(default="draft", max_length=16, sa_column_kwargs={"server_default": "draft"})  # draft | active | paused
     # the datasource it feeds, made with it; it cannot be deleted while the consumer exists
     datasource_id: Optional[int] = Field(default=None, foreign_key="datasources.id", index=True, ondelete="RESTRICT")
+    # the datasource of the messages it set aside (docs/specs/stream-rejects.md), made with it;
+    # it cannot be deleted while the consumer exists
+    rejects_datasource_id: Optional[int] = Field(default=None, foreign_key="datasources.id", index=True, ondelete="RESTRICT")
     # sha-256 of the pod's token, set when the consumer is turned on
     pod_token_hash: Optional[str] = Field(default=None, max_length=64)
     created_at: datetime = Field(default_factory=_now)
@@ -70,9 +75,25 @@ class StreamStatus(SQLModel, table=True):
     consumer_id: int = Field(foreign_key="stream_consumers.id", primary_key=True, ondelete="CASCADE")
     batches: int = Field(default=0, sa_column=Column(BigInteger, nullable=False, server_default="0"))
     rows: int = Field(default=0, sa_column=Column(BigInteger, nullable=False, server_default="0"))
+    # the messages set aside, in all (docs/specs/stream-rejects.md)
+    rejected: int = Field(default=0, sa_column=Column(BigInteger, nullable=False, server_default="0"))
     last_batch_at: Optional[datetime] = None
     last_batch: str = Field(default="{}", sa_column=Column(Text, nullable=False, server_default="{}"))  # JSON
     report: str = Field(default="{}", sa_column=Column(Text, nullable=False, server_default="{}"))  # JSON, the pod's
     reported_at: Optional[datetime] = None
     cluster: str = Field(default="{}", sa_column=Column(Text, nullable=False, server_default="{}"))  # JSON, the orchestrator's
     checked_at: Optional[datetime] = None
+
+
+class StreamEvent(SQLModel, table=True):
+    __tablename__ = "stream_events"
+    __table_args__ = (Index("ix_stream_events_consumer_at", "consumer_id", "at"),)
+    id: Optional[int] = Field(default=None, primary_key=True)
+    consumer_id: int = Field(foreign_key="stream_consumers.id", ondelete="CASCADE")
+    kind: str = Field(max_length=16)  # start | stop | failure | recovery
+    # where a failure or a recovery was seen: pod (its report) | cluster (the orchestrator's look)
+    source: str = Field(default="", max_length=16, sa_column_kwargs={"server_default": ""})
+    # who started or stopped it; null for what the pod or the cluster said
+    actor_id: Optional[int] = Field(default=None, foreign_key="users.id", ondelete="SET NULL")
+    detail: str = Field(default="", sa_column=Column(Text, nullable=False, server_default=""))
+    at: datetime = Field(default_factory=_now, index=True)

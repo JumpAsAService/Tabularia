@@ -38,6 +38,10 @@ type world struct {
 	appendBody   string
 	rowsAdded    int64
 	total, parts int64
+	// a merge (docs/specs/stream-compaction.md): merge-tail's answer, replace-parts' status
+	mergeAnswer   string
+	replaceStatus int
+	echo          func(partKey string) string // when set, the merge's answer, for the part asked
 }
 
 func newWorld(t *testing.T) *world {
@@ -56,7 +60,7 @@ func newWorld(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = tx.Rollback(ctx) })
-	w := &world{t: t, ctx: ctx, tx: tx, appendStatus: http.StatusOK, rowsAdded: 100}
+	w := &world{t: t, ctx: ctx, tx: tx, appendStatus: http.StatusOK, rowsAdded: 100, replaceStatus: http.StatusOK}
 	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		w.asked = append(w.asked, r.Method+" "+r.URL.Path+" "+string(b))
@@ -78,6 +82,21 @@ func newWorld(t *testing.T) *world {
 			key, _ := json.Marshal(body["manifest_key"])
 			_, _ = fmt.Fprintf(rw, `{"appended": true, "key": %s, "rows": %d, "rows_added": %d, "parts": %d, "cursor": null, "dropped": [],
 				"columns": [{"name": "id", "dtype": "Int64"}, {"name": "città", "dtype": "String"}]}`, key, w.total, w.rowsAdded, w.parts)
+		case "/files/merge-tail":
+			if w.echo != nil {
+				key, _ := body["part_key"].(string)
+				_, _ = rw.Write([]byte(w.echo(key)))
+				return
+			}
+			_, _ = rw.Write([]byte(w.mergeAnswer))
+		case "/files/replace-parts":
+			if w.replaceStatus != http.StatusOK {
+				rw.WriteHeader(w.replaceStatus)
+				_, _ = rw.Write([]byte(`{"detail": "The parts merged are no longer a run of the datasource's list"}`))
+				return
+			}
+			key, _ := json.Marshal(body["manifest_key"])
+			_, _ = fmt.Fprintf(rw, `{"key": %s, "rows": 300, "parts": 2}`, key)
 		default:
 			rw.WriteHeader(http.StatusNotFound)
 		}

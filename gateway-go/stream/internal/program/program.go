@@ -337,7 +337,7 @@ func (p *Program) report(ctx context.Context, cfg *gateway.Config, topic Topic) 
 }
 
 func (p *Program) reportOf(s consume.State, lag map[int32]int64) gateway.Report {
-	r := gateway.Report{Doing: s.Doing, Waiting: s.Waiting, Error: s.Error, Lag: lag, Batches: s.Batches, Rows: s.Rows,
+	r := gateway.Report{Doing: s.Doing, Waiting: s.Waiting, Error: s.Error, Lag: lag, Batches: s.Batches, Rows: s.Rows, Rejected: s.Rejected,
 		Pod: p.Env.PodName, Version: p.Version}
 	if !s.LastAt.IsZero() {
 		t := s.LastAt.UTC()

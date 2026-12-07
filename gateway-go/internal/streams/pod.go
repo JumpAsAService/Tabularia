@@ -28,6 +28,10 @@ type Settings struct {
 	BatchSeconds int64
 	Start        string
 	StartAt      *time.Time
+	// the newest small parts are merged when there are MergeParts of them, each under
+	// MergeBelowMB (docs/specs/stream-compaction.md): the gateway's, not the pod's
+	MergeParts   int64
+	MergeBelowMB int64
 }
 
 // The bounds and defaults of a consumer's settings.
@@ -37,6 +41,11 @@ const (
 	DefaultBatchSeconds = 60
 	MinBatchSeconds     = 5
 	MaxBatchSeconds     = 3600
+	DefaultMergeParts   = 12
+	MinMergeParts       = 2
+	MaxMergeParts       = 60
+	DefaultMergeBelowMB = 128
+	MaxMergeBelowMB     = 1024
 )
 
 // Where a partition with no recorded offset starts.
@@ -48,7 +57,8 @@ const (
 
 // ParseSettings reads the stored settings.
 func ParseSettings(raw string) Settings {
-	s := Settings{BatchRows: DefaultBatchRows, BatchSeconds: DefaultBatchSeconds, Start: StartEarliest}
+	s := Settings{BatchRows: DefaultBatchRows, BatchSeconds: DefaultBatchSeconds, Start: StartEarliest,
+		MergeParts: DefaultMergeParts, MergeBelowMB: DefaultMergeBelowMB}
 	var m map[string]any
 	if json.Unmarshal([]byte(raw), &m) != nil {
 		return s
@@ -65,6 +75,12 @@ func ParseSettings(raw string) Settings {
 	}
 	if n, ok := whole("batch_seconds", MinBatchSeconds, MaxBatchSeconds); ok {
 		s.BatchSeconds = n
+	}
+	if n, ok := whole("merge_parts", MinMergeParts, MaxMergeParts); ok {
+		s.MergeParts = n
+	}
+	if n, ok := whole("merge_below_mb", 1, MaxMergeBelowMB); ok {
+		s.MergeBelowMB = n
 	}
 	switch v, _ := m["start"].(string); v {
 	case StartLatest:
@@ -212,6 +228,7 @@ type Report struct {
 	Lag         map[int32]int64 `json:"lag"`
 	Batches     int64           `json:"batches"`
 	Rows        int64           `json:"rows"`
+	Rejected    int64           `json:"rejected"` // the messages set aside since it started
 	LastBatchAt *time.Time      `json:"last_batch_at"`
 	Pod         string          `json:"pod"`
 	Version     string          `json:"version"`
@@ -231,8 +248,8 @@ func (r *Report) Check() string {
 	if len(r.Lag) > ReportMaxPartitions {
 		return fmt.Sprintf("a report holds the lag of at most %d partitions", ReportMaxPartitions)
 	}
-	if r.Batches < 0 || r.Rows < 0 {
-		return "batches and rows are not negative"
+	if r.Batches < 0 || r.Rows < 0 || r.Rejected < 0 {
+		return "batches, rows and rejected are not negative"
 	}
 	for _, s := range []*string{&r.Waiting, &r.Error, &r.Pod, &r.Version, &r.Revision} {
 		*s = cutText(*s)
@@ -284,6 +301,13 @@ func SaveReport(ctx context.Context, q Querier, id int64, r Report, now time.Tim
 		ON CONFLICT (consumer_id) DO UPDATE SET report = EXCLUDED.report, reported_at = EXCLUDED.reported_at`,
 		id, string(raw), now.UTC()); err != nil {
 		return nil, err
+	}
+	// only a consumer that is on fails: the last report of a pod being stopped, or a consumer's
+	// that cannot read with its configuration (said on its page), is no failure of a run
+	if polled.State == Active && polled.Revision != "" {
+		if err := NoteHealth(ctx, q, id, SourcePod, r.Failing(), r.Working(), now); err != nil {
+			return nil, err
+		}
 	}
 	return polled, nil
 }

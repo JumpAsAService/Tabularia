@@ -42,12 +42,16 @@ type SettingsIn struct {
 	BatchSeconds int64   `json:"batch_seconds"`
 	Start        string  `json:"start"`
 	StartAt      *string `json:"start_at"`
+	// docs/specs/stream-compaction.md; 0 (or left out) is the default
+	MergeParts   int64 `json:"merge_parts" doc:"the newest small parts are merged when there are this many (2 to 60, default 12)"`
+	MergeBelowMB int64 `json:"merge_below_mb" doc:"a part under this many MB is small (1 to 1024, default 128)"`
 }
 
 // SettingsOf are the stored settings as the page shows them, every value filled.
 func SettingsOf(raw string) SettingsIn {
 	s := ParseSettings(raw)
-	out := SettingsIn{BatchRows: s.BatchRows, BatchSeconds: s.BatchSeconds, Start: s.Start}
+	out := SettingsIn{BatchRows: s.BatchRows, BatchSeconds: s.BatchSeconds, Start: s.Start, MergeParts: s.MergeParts,
+		MergeBelowMB: s.MergeBelowMB}
 	if s.StartAt != nil {
 		at := s.StartAt.Format(time.RFC3339Nano) // as CheckSettings stores it: the same sent back is the same
 		out.StartAt = &at
@@ -64,7 +68,20 @@ func CheckSettings(in SettingsIn) (string, string) {
 	if in.BatchSeconds < MinBatchSeconds || in.BatchSeconds > MaxBatchSeconds {
 		return "", fmt.Sprintf("A batch closes after %d to %d seconds", MinBatchSeconds, MaxBatchSeconds)
 	}
-	stored := map[string]any{"batch_rows": in.BatchRows, "batch_seconds": in.BatchSeconds, "start": in.Start}
+	if in.MergeParts == 0 {
+		in.MergeParts = DefaultMergeParts
+	}
+	if in.MergeBelowMB == 0 {
+		in.MergeBelowMB = DefaultMergeBelowMB
+	}
+	if in.MergeParts < MinMergeParts || in.MergeParts > MaxMergeParts {
+		return "", fmt.Sprintf("The newest small parts are merged when there are %d to %d of them", MinMergeParts, MaxMergeParts)
+	}
+	if in.MergeBelowMB < 1 || in.MergeBelowMB > MaxMergeBelowMB {
+		return "", fmt.Sprintf("A small part is under 1 to %d MB", MaxMergeBelowMB)
+	}
+	stored := map[string]any{"batch_rows": in.BatchRows, "batch_seconds": in.BatchSeconds, "start": in.Start,
+		"merge_parts": in.MergeParts, "merge_below_mb": in.MergeBelowMB}
 	switch in.Start {
 	case StartEarliest, StartLatest:
 	case StartTime:
@@ -177,6 +194,7 @@ func CheckColumns(cols []Column) string {
 type Object struct {
 	ID, ProjectID, CreatorID, ConnectionID int64
 	DatasourceID                           *int64
+	RejectsDatasourceID                    *int64 // docs/specs/stream-rejects.md
 	Name, Description, Topic, Format       string
 	State                                  string
 	Columns                                []Column
@@ -184,13 +202,14 @@ type Object struct {
 	CreatedAt, UpdatedAt                   time.Time
 }
 
-const objectColumns = `id, project_id, creator_id, connection_id, datasource_id, name, description, topic, format, state,
-	columns, settings, created_at, updated_at`
+const objectColumns = `id, project_id, creator_id, connection_id, datasource_id, rejects_datasource_id, name, description, topic,
+	format, state, columns, settings, created_at, updated_at`
 
 func scanObject(row pgx.Row) (*Object, error) {
 	var o Object
 	var cols string
-	if err := row.Scan(&o.ID, &o.ProjectID, &o.CreatorID, &o.ConnectionID, &o.DatasourceID, &o.Name, &o.Description, &o.Topic,
+	if err := row.Scan(&o.ID, &o.ProjectID, &o.CreatorID, &o.ConnectionID, &o.DatasourceID, &o.RejectsDatasourceID, &o.Name,
+		&o.Description, &o.Topic,
 		&o.Format, &o.State, &cols, &o.Settings, &o.CreatedAt, &o.UpdatedAt); err != nil {
 		return nil, err
 	}
@@ -247,7 +266,7 @@ func In(ctx context.Context, q Querier, projects []int64) ([]*Object, error) {
 func HasRead(ctx context.Context, q Querier, o *Object) (bool, error) {
 	var read bool
 	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM stream_offsets WHERE consumer_id = $1)
-		OR EXISTS (SELECT 1 FROM datasources WHERE id = $2 AND key <> '')`, o.ID, o.DatasourceID).Scan(&read)
+		OR EXISTS (SELECT 1 FROM datasources WHERE id IN ($2, $3) AND key <> '')`, o.ID, o.DatasourceID, o.RejectsDatasourceID).Scan(&read)
 	return read, err
 }
 
@@ -283,10 +302,20 @@ func Insert(ctx context.Context, tx pgx.Tx, n NewConsumer, now time.Time) (*Obje
 	case !errors.Is(err, pgx.ErrNoRows):
 		return nil, err
 	}
-	var dsID int64
-	if err := tx.QueryRow(ctx, `INSERT INTO datasources (name, description, project_id, owner_id, bucket, key, columns, sort_keys,
-		column_descriptions, kind, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, '', '[]', '[]', '{}', 'stream', $6, $6) RETURNING id`,
-		n.DatasourceName, "Fed by the consumer of a stream «"+n.Name+"»", n.ProjectID, n.Creator, n.Bucket, now).Scan(&dsID); err != nil {
+	rejectsName := RejectsName(n.DatasourceName)
+	switch err := tx.QueryRow(ctx, `SELECT 1 FROM datasources WHERE project_id = $1 AND name = $2 LIMIT 1`, n.ProjectID, rejectsName).Scan(&one); {
+	case err == nil:
+		return nil, &ErrNameTaken{What: "datasource", Name: rejectsName}
+	case !errors.Is(err, pgx.ErrNoRows):
+		return nil, err
+	}
+	dsID, err := insertStreamDatasource(ctx, tx, n.DatasourceName, "Fed by the consumer of a stream «"+n.Name+"»", n.ProjectID, n.Creator, n.Bucket, now)
+	if err != nil {
+		return nil, err
+	}
+	rejectsID, err := insertStreamDatasource(ctx, tx, rejectsName, "The messages the consumer of a stream «"+n.Name+"» set aside",
+		n.ProjectID, n.Creator, n.Bucket, now)
+	if err != nil {
 		return nil, err
 	}
 	cols, err := json.Marshal(n.Columns)
@@ -295,12 +324,65 @@ func Insert(ctx context.Context, tx pgx.Tx, n NewConsumer, now time.Time) (*Obje
 	}
 	var id int64
 	if err := tx.QueryRow(ctx, `INSERT INTO stream_consumers (name, description, project_id, creator_id, connection_id, topic, format,
-		columns, settings, runtime, state, datasource_id, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, '{}', $10, $11, $12, $12) RETURNING id`,
-		n.Name, n.Description, n.ProjectID, n.Creator, n.ConnectionID, n.Topic, n.Format, string(cols), n.Settings, Draft, dsID, now).Scan(&id); err != nil {
+		columns, settings, runtime, state, datasource_id, rejects_datasource_id, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, '{}', $10, $11, $12, $13, $13) RETURNING id`,
+		n.Name, n.Description, n.ProjectID, n.Creator, n.ConnectionID, n.Topic, n.Format, string(cols), n.Settings, Draft, dsID,
+		rejectsID, now).Scan(&id); err != nil {
 		return nil, err
 	}
 	return Load(ctx, tx, id)
+}
+
+// RejectsName is the name of the datasource of the messages a consumer sets aside.
+func RejectsName(datasource string) string {
+	name := datasource + " – rejected"
+	if r := []rune(name); len(r) > MaxName {
+		name = string([]rune(datasource)[:MaxName-len([]rune(" – rejected"))]) + " – rejected"
+	}
+	return name
+}
+
+func insertStreamDatasource(ctx context.Context, tx pgx.Tx, name, description string, project, owner int64, bucket string,
+	now time.Time) (int64, error) {
+	var id int64
+	err := tx.QueryRow(ctx, `INSERT INTO datasources (name, description, project_id, owner_id, bucket, key, columns, sort_keys,
+		column_descriptions, kind, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, '', '[]', '[]', '{}', 'stream', $6, $6) RETURNING id`,
+		name, description, project, owner, bucket, now).Scan(&id)
+	return id, err
+}
+
+// EnsureRejects makes the datasource of the rejected messages of a consumer made before them
+// (docs/specs/stream-rejects.md), at its start, in the transaction given: named as it would have
+// been, or with a number when the name is taken. Nothing when it has one.
+func EnsureRejects(ctx context.Context, tx pgx.Tx, o *Object, bucket string, now time.Time) error {
+	if o.RejectsDatasourceID != nil || o.DatasourceID == nil {
+		return nil
+	}
+	var dsName string
+	var owner int64
+	if err := tx.QueryRow(ctx, `SELECT name, owner_id FROM datasources WHERE id = $1`, *o.DatasourceID).Scan(&dsName, &owner); err != nil {
+		return err
+	}
+	base := RejectsName(dsName)
+	name := base
+	for i := 2; ; i++ {
+		var one int
+		err := tx.QueryRow(ctx, `SELECT 1 FROM datasources WHERE project_id = $1 AND name = $2 LIMIT 1`, o.ProjectID, name).Scan(&one)
+		if errors.Is(err, pgx.ErrNoRows) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		name = fmt.Sprintf("%s (%d)", base, i)
+	}
+	id, err := insertStreamDatasource(ctx, tx, name, "The messages the consumer of a stream «"+o.Name+"» set aside", o.ProjectID, owner, bucket, now)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE stream_consumers SET rejects_datasource_id = $2 WHERE id = $1`, o.ID, id)
+	o.RejectsDatasourceID = &id
+	return err
 }
 
 // Change is what an edit sets: nil leaves a field as it is.
@@ -364,6 +446,7 @@ func SetState(ctx context.Context, q Querier, id int64, state string, now time.T
 type Status struct {
 	Batches     int64            `json:"batches"`
 	Rows        int64            `json:"rows"`
+	Rejected    int64            `json:"rejected" doc:"the messages set aside, in all"`
 	LastBatchAt *time.Time       `json:"last_batch_at"`
 	LastBatch   json.RawMessage  `json:"last_batch,omitempty"`
 	ReportedAt  *time.Time       `json:"reported_at"`
@@ -380,7 +463,7 @@ func StatusOf(ctx context.Context, q Querier, ids []int64, whole bool) (map[int6
 	if len(ids) == 0 {
 		return out, nil
 	}
-	rows, err := q.Query(ctx, `SELECT consumer_id, batches, rows, last_batch_at, last_batch, reported_at, report
+	rows, err := q.Query(ctx, `SELECT consumer_id, batches, rows, rejected, last_batch_at, last_batch, reported_at, report
 		FROM stream_status WHERE consumer_id = ANY($1)`, ids)
 	if err != nil {
 		return nil, err
@@ -390,7 +473,7 @@ func StatusOf(ctx context.Context, q Querier, ids []int64, whole bool) (map[int6
 		var id int64
 		var s Status
 		var last, report string
-		if err := rows.Scan(&id, &s.Batches, &s.Rows, &s.LastBatchAt, &last, &s.ReportedAt, &report); err != nil {
+		if err := rows.Scan(&id, &s.Batches, &s.Rows, &s.Rejected, &s.LastBatchAt, &last, &s.ReportedAt, &report); err != nil {
 			return nil, err
 		}
 		s.Report = rawOr(report, `{}`)
@@ -432,7 +515,8 @@ type Named struct {
 
 // FeedersOf are the consumers that feed a datasource.
 func FeedersOf(ctx context.Context, q Querier, datasourceID int64) ([]Named, error) {
-	return named(ctx, q, `SELECT name, project_id FROM stream_consumers WHERE datasource_id = $1 ORDER BY name`, datasourceID)
+	return named(ctx, q, `SELECT name, project_id FROM stream_consumers WHERE datasource_id = $1 OR rejects_datasource_id = $1
+		ORDER BY name`, datasourceID)
 }
 
 // ReadersOf are the consumers that read through a connection.

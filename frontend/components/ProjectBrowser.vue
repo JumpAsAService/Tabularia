@@ -51,6 +51,7 @@ import {
   Dices,
   NotebookPen,
   Braces,
+  RadioReceiver,
   FileChartColumn,
   LayoutDashboard,
   FolderKey,
@@ -84,6 +85,7 @@ import { useSqlScripts, type SqlScript } from '~/composables/useSqlScripts'
 import { useBayesModels, bayesFamilyKey, type BayesModelListed } from '~/composables/useBayesModels'
 import { useNotebooks, type Notebook } from '~/composables/useNotebooks'
 import { useDataApis, type DataApi } from '~/composables/useDataApis'
+import { useStreamConsumers, type StreamConsumer } from '~/composables/useStreamConsumers'
 import { starterReport, useReports, type Report } from '~/composables/useReports'
 import { starterDashboard, useDashboards, type Dashboard } from '~/composables/useDashboards'
 import ContractBadge from '~/components/ui/ContractBadge.vue'
@@ -124,6 +126,7 @@ const sqlApi = useSqlScripts()
 const bayesApi = useBayesModels()
 const notebooksApi = useNotebooks()
 const dataApisApi = useDataApis()
+const streamsApi = useStreamConsumers()
 const reportsApi = useReports()
 const dashboardsApi = useDashboards()
 const appInfo = useAppInfo()
@@ -167,6 +170,7 @@ const sqlScripts = ref<SqlScript[]>([])
 const bayesModels = ref<BayesModelListed[]>([])
 const notebooks = ref<Notebook[]>([])
 const dataApis = ref<DataApi[]>([])
+const streamConsumers = ref<StreamConsumer[]>([])
 const reports = ref<Report[]>([])
 const dashboards = ref<Dashboard[]>([])
 const connections = ref<ConnectionInfo[]>([])
@@ -259,7 +263,7 @@ watch(() => route.query.folder, () => {
 })
 
 // ── Unified row: one kind of row for six kinds of resource ────────────
-type Kind = 'folder' | 'flow' | 'group' | 'datasource' | 'view' | 'script' | 'sql' | 'bayes' | 'notebook' | 'report' | 'dashboard' | 'dataapi' | 'connection'
+type Kind = 'folder' | 'flow' | 'group' | 'datasource' | 'view' | 'script' | 'sql' | 'bayes' | 'notebook' | 'report' | 'dashboard' | 'dataapi' | 'stream' | 'connection'
 interface Row {
   kind: Kind
   id: number
@@ -288,6 +292,7 @@ const KIND_ICON: Record<Kind, any> = {
   report: FileChartColumn,
   dashboard: LayoutDashboard,
   dataapi: Braces,
+  stream: RadioReceiver,
   connection: Plug,
 }
 
@@ -357,6 +362,10 @@ const rows = computed<Row[]>(() => {
     const meta = [t(`dataApi.state_${a.state}`), `/data/${a.slug}/`, `v${a.current_version}`, fmtDate(a.updated_at)].filter(Boolean).join(' · ')
     out.push({ kind: 'dataapi', id: a.id, name: a.name, meta, to: `/data-api?id=${a.id}`, raw: a })
   }
+  for (const x of streamConsumers.value) {
+    const meta = [t(`streamConsumer.state_${x.state}`), x.topic, fmtDate(x.updated_at)].filter(Boolean).join(' · ')
+    out.push({ kind: 'stream', id: x.id, name: x.name, meta, to: `/stream-consumer?id=${x.id}`, raw: x })
+  }
   for (const c of connections.value) {
     out.push({
       kind: 'connection', id: c.id, name: c.name,
@@ -390,7 +399,7 @@ const state = computed(() => listState({
   treeLoaded: treeLoaded.value, folderLoading: loading.value, total: rows.value.length, visible: visibleRows.value.length,
 }))
 const segments = computed(() =>
-  (['folder', 'flow', 'group', 'datasource', 'view', 'script', 'sql', 'bayes', 'notebook', 'report', 'dashboard', 'dataapi', 'connection'] as Kind[])
+  (['folder', 'flow', 'group', 'datasource', 'view', 'script', 'sql', 'bayes', 'notebook', 'report', 'dashboard', 'dataapi', 'stream', 'connection'] as Kind[])
     .filter((k) => counts.value[k])
     .map((k) => ({ kind: k, n: counts.value[k] })),
 )
@@ -428,6 +437,7 @@ async function loadFolder(id: number | null) {
   reports.value = []
   dashboards.value = []
   dataApis.value = []
+  streamConsumers.value = []
   connections.value = []
   permissions.value = []
   canManage.value = false
@@ -442,7 +452,7 @@ async function loadFolder(id: number | null) {
 
   loading.value = true
   // all at once: each list is independent, and a refusal empties only its own
-  const [fl, ds, gr, sv, sc, sq, by, nb, rp, db, da, cn, pm] = await Promise.all([
+  const [fl, ds, gr, sv, sc, sq, by, nb, rp, db, da, sm, cn, pm] = await Promise.all([
     settle(flowsApi.listByProject(id)),
     settle(dsApi.listByProject(id)),
     settle(groupsApi.listByProject(id)),
@@ -457,6 +467,8 @@ async function loadFolder(id: number | null) {
     settle(dashboardsApi.listByProject(id)),
     // none where the installation has no data APIs
     settle(dataApisApi.listByProject(id)),
+    // the consumers of a stream: listed everywhere (made as drafts where there is no Kubernetes)
+    settle(streamsApi.listByProject(id)),
     // connections require CONNECT: the refusal is information, not an error
     settle(connApi.listByProject(id)),
     // if the permissions can be read, we have MANAGE
@@ -482,6 +494,7 @@ async function loadFolder(id: number | null) {
   if (rp.ok) reports.value = rp.value
   if (db.ok) dashboards.value = db.value
   if (da.ok) dataApis.value = da.value
+  if (sm.ok) streamConsumers.value = sm.value
   if (cn.ok) {
     connections.value = cn.value
     canConnect.value = true
@@ -728,7 +741,7 @@ async function moveRow(row: Row, target: number | null) {
 const renaming = ref<string | null>(null)
 const renameDraft = ref('')
 const renameBusy = ref(false)
-const RENAMABLE = new Set<Kind>(['folder', 'flow', 'group', 'datasource', 'view', 'script', 'sql', 'bayes', 'notebook', 'report', 'dashboard', 'dataapi'])
+const RENAMABLE = new Set<Kind>(['folder', 'flow', 'group', 'datasource', 'view', 'script', 'sql', 'bayes', 'notebook', 'report', 'dashboard', 'dataapi', 'stream'])
 
 function startRename(row: Row) {
   renaming.value = rowKey(row)
@@ -790,6 +803,9 @@ async function commitRename(row: Row) {
     } else if (row.kind === 'dataapi') {
       await dataApisApi.update(row.id, { name })
       dataApis.value = rename(dataApis.value)
+    } else if (row.kind === 'stream') {
+      await streamsApi.update(row.id, { name })
+      streamConsumers.value = rename(streamConsumers.value)
     } else if (row.kind === 'folder') {
       await api.update(row.id, { name })
       projects.value = projects.value.map((p) => (p.id === row.id ? { ...p, name } : p))
@@ -1058,6 +1074,7 @@ const CONFIRM_KEY: Record<Kind, string> = {
   report: 'projectBrowser.confirmDeleteReport',
   dashboard: 'projectBrowser.confirmDeleteDashboard',
   dataapi: 'projectBrowser.confirmDeleteDataApi',
+  stream: 'projectBrowser.confirmDeleteStreamConsumer',
   connection: 'projectBrowser.confirmDeleteConnection',
 }
 type Deps = 'loading' | 'failed' | 'untracked' | Partial<Record<DependentType, number>>
@@ -1177,6 +1194,11 @@ async function deleteRow(row: Row) {
     rowMotion()
     dataApis.value = dataApis.value.filter((x) => x.id !== row.id)
     toast.success(t('projectBrowser.dataApiDeleted', { name: row.name }))
+  } else if (row.kind === 'stream') {
+    await streamsApi.remove(row.id)
+    rowMotion()
+    streamConsumers.value = streamConsumers.value.filter((x) => x.id !== row.id)
+    toast.success(t('projectBrowser.streamConsumerDeleted', { name: row.name }))
   } else if (row.kind === 'connection') {
     await connApi.remove(row.id)
     rowMotion()
@@ -1244,6 +1266,12 @@ const dataApiHere = computed(() => dataApisOn.value && (isSuper.value || (curren
 function createDataApi() {
   closeNew()
   if (target.value != null) navigateTo(`/data-api?project=${target.value}`)
+}
+
+// «New → Stream consumer»: a Kafka topic read into a datasource; its form is the consumer's page
+function createStreamConsumer() {
+  closeNew()
+  if (target.value != null) navigateTo(`/stream-consumer?project=${target.value}`)
 }
 
 // «New → Report»: made here with a starting page (the name as title, «Page X of Y» in the
@@ -1866,6 +1894,9 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
               </button>
               <button v-if="dataApiHere" class="menu-item" @click="createDataApi">
                 <span class="mi-top"><Braces :size="14" /> {{ $t('projectBrowser.newDataApiButton') }}</span>
+              </button>
+              <button class="menu-item" @click="createStreamConsumer">
+                <span class="mi-top"><RadioReceiver :size="14" /> {{ $t('projectBrowser.newStreamConsumerButton') }}</span>
               </button>
               <div class="menu-sep" />
               <div class="menu-label">{{ $t('projectBrowser.importGroup') }}</div>

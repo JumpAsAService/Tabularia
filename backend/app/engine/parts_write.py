@@ -851,3 +851,109 @@ def compact(storage, bucket: str, key: str, file_key: str, sort_keys=(),
         "sorted_by": keys,
         "dropped": [key, *manifest.keys],
     }
+
+
+# ── a stream's small parts merged (docs/specs/stream-compaction.md) ───────────────────────
+class PartsMovedError(EngineError):
+    """The parts a merge replaces are no longer a run of the datasource's list."""
+
+
+def tail_to_merge(manifest: parts.Manifest, below_bytes: int, at_least: int, ceiling: int) -> list[parts.Part]:
+    """The parts a merge takes: the trailing run of parts each under `below_bytes`, when there
+    are at least `at_least` of them; near the ceiling (within `at_least` of it) the last
+    `at_least` parts whatever their size, so that there is always a way on. [] when nothing."""
+    listed = list(manifest.parts)
+    at_least = max(2, at_least)
+    run: list[parts.Part] = []
+    for part in reversed(listed):
+        if part.bytes >= below_bytes:
+            break
+        run.append(part)
+    run.reverse()
+    if len(run) >= at_least:
+        return run
+    # a ceiling lower than `at_least` (Administration → Settings) still leaves a way on
+    last = max(2, min(at_least, ceiling))
+    if len(listed) >= last and len(listed) > ceiling - at_least:
+        return listed[-last:]
+    return []
+
+
+@parts.said_when_a_part_is_gone
+def merge_tail(storage, bucket: str, key: str, part_key: str, below_bytes: int, at_least: int) -> dict[str, Any]:
+    """The newest small parts of the datasource at `bucket/key` (a list of parts) merged into
+    ONE file at `bucket/part_key`, in their order, with their rows and types; the datasource is
+    not touched: `replace_parts` puts the file in their place, in the datasource's line. The
+    answer: `merged` False when there is nothing to merge; otherwise the keys `replaced`, the
+    new `part` ({key, rows, bytes}) and the `columns`."""
+    if not parts.is_manifest(key):
+        return {"merged": False}
+    if parts.is_manifest(part_key) or not part_key.endswith(".parquet"):
+        raise ValueError(f"not a part's key: {part_key}")
+    if not part_key.startswith(key.rsplit("/", 1)[0] + "/"):
+        raise ValueError(f"the merged part is not in the datasource's folder: {part_key}")
+    manifest = parts.load(storage, bucket, key)
+    chosen = tail_to_merge(manifest, below_bytes, at_least, parts.max_parts())
+    if not chosen:
+        return {"merged": False}
+    keys = [part.key for part in chosen]
+    if part_key in manifest.keys:
+        raise ValueError(f"the merged part's key is one of the parts: {part_key}")
+    expected = sum(part.rows for part in chosen)
+    names = [column["name"] for column in manifest.columns]
+    row_group = max(1, min(get_settings().ingest.parquet_row_group_rows, ROW_GROUP_ROWS))
+    _, held, _ = _footer(storage, bucket, keys[-1], key)
+    folder = tempfile.mkdtemp(prefix="merge-")
+    try:
+        out = os.path.join(folder, "merged.parquet")
+        with _duckdb_over(storage, bucket, keys, folder, key) as (con, files):
+            con.execute("SET preserve_insertion_order = true")
+            con.execute(
+                f"COPY (SELECT *{_kept_as_they_are(held)} FROM read_parquet({files})) TO {_lit(out)} "
+                f"(FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE {row_group})"
+            )
+        written = pq.read_metadata(out).num_rows
+        if written != expected:
+            raise CompactionError(f"The merge wrote {written} rows and its parts hold {expected}: nothing was changed.")
+        schema = pl.scan_parquet(out).collect_schema()
+        if list(schema.names()) != names:
+            raise CompactionError("The merge wrote other columns than this datasource has: nothing was changed.")
+        retyped = [name for name, dtype in schema.items() if name in held and held[name] != dtype]
+        if retyped:
+            raise CompactionError(f"The merge cannot keep the type of {', '.join(retyped)}: nothing was changed.")
+        size = os.path.getsize(out)
+        storage.upload_file(out, bucket, part_key)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    logger.info("merged %d parts of %s (%d rows) → %s", len(keys), key, written, part_key)
+    return {"merged": True, "replaced": keys, "part": {"key": part_key, "rows": written, "bytes": size},
+            "columns": _columns(schema)}
+
+
+def replace_parts(storage, bucket: str, key: str, replaced: list[str], part: dict[str, Any],
+                  manifest_key: str) -> dict[str, Any]:
+    """The list of the datasource at `bucket/key` written again at `bucket/manifest_key` with
+    the run of parts `replaced` taken out and `part` in its place: only the list is read and
+    written. PartsMovedError when `replaced` is not a run of the list now (a compaction, or
+    another merge, changed it): nothing is written."""
+    if not parts.is_manifest(manifest_key) or manifest_key == key:
+        raise ValueError(f"not a new manifest's key: {manifest_key}")
+    if part.get("key") != part_key_of(manifest_key):
+        raise ValueError(f"not the part of {manifest_key}: {part.get('key')}")
+    if not parts.is_manifest(key) or len(replaced) < 2:
+        raise PartsMovedError("The datasource is no longer the list of parts the merge read: nothing was changed.")
+    manifest = parts.load(storage, bucket, key)
+    keys = manifest.keys
+    try:
+        at = keys.index(replaced[0])
+    except ValueError:
+        raise PartsMovedError("The parts merged are no longer the datasource's: nothing was changed.") from None
+    if keys[at:at + len(replaced)] != list(replaced):
+        raise PartsMovedError("The parts merged are no longer a run of the datasource's list: nothing was changed.")
+    rows = sum(p.rows for p in manifest.parts[at:at + len(replaced)])
+    if int(part.get("rows", -1)) != rows:
+        raise PartsMovedError(f"The merged part holds {part.get('rows')} rows and the parts it replaces {rows}: nothing was changed.")
+    listed = [*manifest.parts[:at], parts.Part(part["key"], rows, int(part["bytes"])), *manifest.parts[at + len(replaced):]]
+    written = parts.write(storage, bucket, manifest_key, listed, list(manifest.columns), manifest.cursor)
+    logger.info("replaced %d parts of %s by %s → %s", len(replaced), key, part["key"], manifest_key)
+    return {"key": manifest_key, "rows": written.rows, "parts": len(listed)}

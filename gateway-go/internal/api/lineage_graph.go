@@ -742,6 +742,43 @@ func buildLineage(ctx context.Context, q perm.Querier, c *perm.Checker, userID i
 		}
 	}
 
+	// consumers of a stream: their Kafka connection (the topic is theirs) → them → the datasource
+	// they feed (docs/specs/stream-consumers.md, «Piece 6»)
+	rows, err = q.Query(ctx, `SELECT id, name, project_id, topic, state, connection_id, datasource_id, rejects_datasource_id FROM stream_consumers
+		WHERE project_id = ANY($1) ORDER BY name, id`, readable)
+	if err != nil {
+		return nil, err
+	}
+	type lgStream struct {
+		id, project, conn  int64
+		name, topic, state string
+		ds, rejects        *int64
+	}
+	var consumers []lgStream
+	for rows.Next() {
+		var x lgStream
+		if err := rows.Scan(&x.id, &x.name, &x.project, &x.topic, &x.state, &x.conn, &x.ds, &x.rejects); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		consumers = append(consumers, x)
+	}
+	rows.Close()
+	for _, x := range consumers {
+		sid := fmt.Sprintf("stream:%d", x.id)
+		g.add(sid, pyjson.Object{{Key: "type", Value: "stream_consumer"}, {Key: "label", Value: x.name}, {Key: "project_id", Value: x.project},
+			{Key: "meta", Value: pyjson.Object{{Key: "topic", Value: x.topic}, {Key: "state", Value: x.state}}}})
+		if connByID[x.conn] != nil {
+			g.edge(fmt.Sprintf("conn:%d", x.conn), sid, edgeRead)
+		}
+		for _, ds := range []*int64{x.ds, x.rejects} {
+			if ds != nil {
+				source, _ := dsRef(*ds)
+				g.edge(sid, source, edgeIngest)
+			}
+		}
+	}
+
 	// flow groups
 	rows, err = q.Query(ctx, `SELECT id, name, project_id, coalesce(definition, ''), run_schedule FROM flow_groups WHERE project_id = ANY($1)`, readable)
 	if err != nil {

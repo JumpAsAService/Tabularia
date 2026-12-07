@@ -634,3 +634,34 @@ def test_0055_an_installation_follows_no_branch_and_no_flow_comes_from_git_until
         assert c.execute(text("SELECT count(*) FROM git_follow_files")).scalar() == 0
         c.execute(text("INSERT INTO git_reference_map (kind, name, target_id, updated_at) VALUES ('connection', 'W', 3, now())"))
         assert c.execute(text("SELECT folder FROM git_reference_map")).scalar() == "[]"
+
+
+def test_0056_a_consumer_s_events_go_with_it_and_outlive_who_started_it(temporary_database):
+    """docs/specs/stream-consumers.md, «Piece 6», and stream-rejects.md: the upgrade adds the
+    events of the consumers, the datasource of their rejected messages and their count; an event goes with its consumer, and stays, without a name, when the person who
+    started it is deleted."""
+    with temporary_database.begin() as c:
+        command.upgrade(m._config(c), "0055")
+        c.execute(text("INSERT INTO users (id, email, full_name, is_active, is_superuser, is_observer, created_at) "
+                       "VALUES (1, 'leo@example.com', '', true, false, false, now()), "
+                       "(2, 'ann@example.com', '', true, false, false, now())"))
+        c.execute(text("INSERT INTO projects (id, name, description, owner_id, created_at) VALUES (10, 'F', '', 1, now())"))
+        c.execute(text("INSERT INTO connections (id, name, description, project_id, owner_id, db_type, host, username, "
+                       "password_encrypted, database, db_schema, extra, created_at, updated_at) VALUES (5, 'k', '', 10, 1, "
+                       "'kafka', 'broker:9092', '', '', '', '', '{}', now(), now())"))
+        c.execute(text("INSERT INTO stream_consumers (id, name, project_id, creator_id, connection_id, topic, state, created_at, "
+                       "updated_at) VALUES (7, 'orders', 10, 1, 5, 'orders', 'active', now(), now())"))
+        c.execute(text("INSERT INTO stream_status (consumer_id, rows) VALUES (7, 40)"))
+        command.upgrade(m._config(c), "0056")
+        assert c.execute(text("SELECT count(*) FROM stream_events")).scalar() == 0
+        # a consumer made before has no datasource of rejected messages yet, and has set none aside
+        assert c.execute(text("SELECT rejects_datasource_id FROM stream_consumers")).scalar() is None
+        assert c.execute(text("SELECT rows, rejected FROM stream_status")).one() == (40, 0)
+        c.execute(text("INSERT INTO stream_events (consumer_id, kind, actor_id, at) VALUES (7, 'start', 2, now())"))
+        c.execute(text("INSERT INTO stream_events (consumer_id, kind, source, detail, at) "
+                       "VALUES (7, 'failure', 'pod', 'the broker is gone', now())"))
+        assert c.execute(text("SELECT source, detail FROM stream_events WHERE kind = 'start'")).one() == ("", "")
+        c.execute(text("DELETE FROM users WHERE id = 2"))
+        assert c.execute(text("SELECT actor_id FROM stream_events WHERE kind = 'start'")).scalar() is None
+        c.execute(text("DELETE FROM stream_consumers WHERE id = 7"))
+        assert c.execute(text("SELECT count(*) FROM stream_events")).scalar() == 0

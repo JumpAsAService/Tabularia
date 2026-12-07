@@ -65,6 +65,7 @@ type Message struct {
 type Mismatch struct {
 	Partition int32
 	Offset    int64
+	Column    string // the column whose value did not fit; empty when the message is not a JSON object
 	Reason    string
 }
 
@@ -119,7 +120,7 @@ func NewDecoder(cols []Column) (*Decoder, error) {
 
 // Append adds the message to the builder as one row, or returns the *Mismatch and adds nothing.
 func (d *Decoder) Append(b *array.RecordBuilder, m Message) error {
-	refused := func(format string, args ...any) error {
+	refused := func(format string, args ...any) *Mismatch {
 		return &Mismatch{Partition: m.Partition, Offset: m.Offset, Reason: fmt.Sprintf(format, args...)}
 	}
 	dec := json.NewDecoder(bytes.NewReader(m.Value))
@@ -144,7 +145,9 @@ func (d *Decoder) Append(b *array.RecordBuilder, m Message) error {
 		}
 		v, why := convert(c.Type, raw)
 		if why != "" {
-			return refused("the column %s (%s) %s", c.Name, c.Type, why)
+			mm := refused("the column %s (%s) %s", c.Name, c.Type, why)
+			mm.Column = c.Name
+			return mm
 		}
 		values[i] = v
 	}

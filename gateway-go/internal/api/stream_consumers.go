@@ -64,25 +64,28 @@ type streamNamed struct {
 }
 
 type streamConsumerOut struct {
-	ID           int64              `json:"id"`
-	Name         string             `json:"name"`
-	Description  string             `json:"description"`
-	ProjectID    int64              `json:"project_id"`
-	State        string             `json:"state"`
-	Topic        string             `json:"topic"`
-	Format       string             `json:"format"`
-	Columns      []streams.Column   `json:"columns"`
-	Settings     streams.SettingsIn `json:"settings"`
-	Connection   streamNamed        `json:"connection"`
-	Datasource   *streamNamed       `json:"datasource"`
-	Creator      *dataAPIPerson     `json:"creator"`
-	CreatedAt    *string            `json:"created_at"`
-	UpdatedAt    *string            `json:"updated_at"`
-	HasRead      bool               `json:"has_read"`
-	Status       *streams.Status    `json:"status"`
-	CanEdit      bool               `json:"can_edit"`
-	CanRun       bool               `json:"can_run"`
-	OnKubernetes bool               `json:"on_kubernetes"`
+	ID          int64              `json:"id"`
+	Name        string             `json:"name"`
+	Description string             `json:"description"`
+	ProjectID   int64              `json:"project_id"`
+	State       string             `json:"state"`
+	Topic       string             `json:"topic"`
+	Format      string             `json:"format"`
+	Columns     []streams.Column   `json:"columns"`
+	Settings    streams.SettingsIn `json:"settings"`
+	Connection  streamNamed        `json:"connection"`
+	Datasource  *streamNamed       `json:"datasource"`
+	// the datasource of the messages it sets aside (docs/specs/stream-rejects.md); null for a
+	// consumer made before them, until its next start
+	RejectsDatasource *streamNamed    `json:"rejects_datasource"`
+	Creator           *dataAPIPerson  `json:"creator"`
+	CreatedAt         *string         `json:"created_at"`
+	UpdatedAt         *string         `json:"updated_at"`
+	HasRead           bool            `json:"has_read"`
+	Status            *streams.Status `json:"status"`
+	CanEdit           bool            `json:"can_edit"`
+	CanRun            bool            `json:"can_run"`
+	OnKubernetes      bool            `json:"on_kubernetes"`
 }
 
 // streamOuts builds the answers, reading each person and right once.
@@ -158,6 +161,12 @@ func (o *streamOuts) of(s *streams.Object, status *streams.Status) (streamConsum
 	if s.DatasourceID != nil {
 		out.Datasource = &streamNamed{ID: *s.DatasourceID}
 		if out.Datasource.Name, err = o.named("datasources", *s.DatasourceID); err != nil {
+			return out, err
+		}
+	}
+	if s.RejectsDatasourceID != nil {
+		out.RejectsDatasource = &streamNamed{ID: *s.RejectsDatasourceID}
+		if out.RejectsDatasource.Name, err = o.named("datasources", *s.RejectsDatasourceID); err != nil {
 			return out, err
 		}
 	}
@@ -681,7 +690,7 @@ func deleteStreamConsumer(d *Deps, w http.ResponseWriter, r *http.Request, p *au
 		if err != nil {
 			return err
 		}
-		for _, table := range []string{"stream_status", "stream_offsets"} {
+		for _, table := range []string{"stream_events", "stream_status", "stream_offsets"} {
 			if _, err := keep.Delete(ctx, table, `consumer_id = $1`, s.ID); err != nil {
 				return err
 			}
@@ -731,7 +740,21 @@ func startStreamConsumer(d *Deps, w http.ResponseWriter, r *http.Request, p *aut
 		detail(w, http.StatusConflict, "The consumer cannot start: its connection is not a Kafka connection")
 		return
 	}
-	changed, err := streams.SetState(ctx, d.DB, s.ID, streams.Active, time.Now().UTC())
+	// a consumer made before the messages set aside gets their datasource now
+	// (docs/specs/stream-rejects.md), with its start
+	var changed bool
+	err := pgx.BeginFunc(ctx, d.DB, func(tx pgx.Tx) error {
+		locked, err := streams.LoadForUpdate(ctx, tx, s.ID)
+		if err != nil || locked == nil {
+			return err
+		}
+		now := time.Now().UTC()
+		if err := streams.EnsureRejects(ctx, tx, locked, d.Config.EngineBucket, now); err != nil {
+			return err
+		}
+		changed, err = streams.SetState(ctx, tx, s.ID, streams.Active, now)
+		return err
+	})
 	if err != nil {
 		fail(d, w, "stream consumers: starting it", err)
 		return
@@ -741,6 +764,7 @@ func startStreamConsumer(d *Deps, w http.ResponseWriter, r *http.Request, p *aut
 		return
 	}
 	auditStream(ctx, d, &p.User, "stream_consumer.start", s, pyjson.Object{{Key: "from", Value: s.State}})
+	streamEvent(ctx, d, s.ID, streams.EventStart, &p.User.ID)
 	sendStreamConsumer(d, w, r, p, s.ID, http.StatusOK)
 }
 
@@ -765,7 +789,16 @@ func stopStreamConsumer(d *Deps, w http.ResponseWriter, r *http.Request, p *auth
 		return
 	}
 	auditStream(ctx, d, &p.User, "stream_consumer.stop", s, nil)
+	streamEvent(ctx, d, s.ID, streams.EventStop, &p.User.ID)
 	sendStreamConsumer(d, w, r, p, s.ID, http.StatusOK)
+}
+
+// streamEvent writes a start or a stop for the Runs page; one not written is logged, not
+// refused: the consumer started or stopped all the same.
+func streamEvent(ctx context.Context, d *Deps, id int64, kind string, actor *int64) {
+	if err := streams.AddEvent(context.WithoutCancel(ctx), d.DB, id, kind, "", actor, "", time.Now().UTC()); err != nil {
+		d.Log.Warn("stream consumers: the event not kept", "consumer", id, "kind", kind, "error", err)
+	}
 }
 
 // streamAfterRace answers a start or a stop another request overtook: the consumer as it is now,

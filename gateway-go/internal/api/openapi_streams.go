@@ -80,8 +80,19 @@ func init() {
 			Body:        streams.CommitInput{},
 			Responses: []apidocs.Resp{apidocs.OK(streams.Committed{}), podRefusal,
 				{Code: 404, Description: "No such consumer or batch", Body: streamRefused{}},
-				{Code: 409, Description: "`code` says why, `offsets` where the datasource stands: `busy` (a compaction of the datasource is running: try again with the same file), `paused` (the consumer is not on), `expired` (the batch waited too long: begin another), `stale` (it did not start at the recorded offsets: start again from them)", Body: streamRefused{}},
+				{Code: 409, Description: "`code` says why, `offsets` where the datasource stands: `busy` (a compaction of the datasource is running: try again with the same file), `full` (the datasource holds as many parts as it may and its small parts are being merged: try again with the same file), `paused` (the consumer is not on), `expired` (the batch waited too long: begin another), `stale` (it did not start at the recorded offsets: start again from them)", Body: streamRefused{}},
 				{Code: 422, Description: "The body is not a commit, or the file is not what the commit says", Body: streamRefused{}}},
+		},
+		apidocs.Op{
+			Method: "POST", Path: "/internal/stream-consumers/{consumer_id}/batches/{batch}/commit-with-rejected", NoPathValidation: true, Tag: tag,
+			Summary: "Commit Stream Batch With Rejected Messages", Auth: apidocs.AuthPod,
+			Description: "The commit of a batch that set messages aside (`rejected` > 0): the same as the commit, at a route a gateway of before does not have, " +
+				"so that during an upgrade it answers 404 and the pod tries again, instead of committing the rows without the messages set aside. " + streamPodAuth,
+			Body: streams.CommitInput{},
+			Responses: []apidocs.Resp{apidocs.OK(streams.Committed{}), podRefusal,
+				{Code: 404, Description: "No such consumer or batch", Body: streamRefused{}},
+				{Code: 409, Description: "As the commit's", Body: streamRefused{}},
+				{Code: 422, Description: "The body is not a commit, or a file is not what the commit says", Body: streamRefused{}}},
 		},
 		apidocs.Op{
 			Method: "GET", Path: "/internal/stream-consumers/{consumer_id}/config", NoPathValidation: true, Tag: tag, Summary: "Read Stream Consumer Configuration", Auth: apidocs.AuthPod,
@@ -110,7 +121,7 @@ func init() {
 		},
 		apidocs.Op{
 			Method: "POST", Path: "/projects/{project_id}/stream-consumers", Tag: tag, Summary: "Create Stream Consumer",
-			Description: "Makes a consumer, a draft, and the datasource it feeds. Needs EDIT on the folder and CONNECT on the Kafka connection. " +
+			Description: "Makes a consumer, a draft, the datasource it feeds and the datasource of the messages it sets aside (`<the datasource's name> – rejected`). Needs EDIT on the folder and CONNECT on the Kafka connection. " +
 				"`name`, `connection_id`, `topic` and `columns` are needed; the format is `json`, the description empty and the datasource named as the consumer unless said. " +
 				"A field that is not one of these is refused.",
 			Body: streamConsumerCreateIn{}, BodyRequired: []string{"name", "connection_id", "topic", "columns"},
@@ -138,7 +149,7 @@ func init() {
 		},
 		apidocs.Op{
 			Method: "DELETE", Path: "/stream-consumers/{consumer_id}", Tag: tag, Summary: "Delete Stream Consumer",
-			Description: "Puts the consumer, its offsets and its status in the trash. The datasource it fed stays.",
+			Description: "Puts the consumer, its offsets, its status and its events in the trash. The datasource it fed stays.",
 			Responses:   []apidocs.Resp{apidocs.NoContent(), apidocs.Err(403, "No EDIT on the folder"), apidocs.Err(404, "No such consumer")},
 		},
 		apidocs.Op{
@@ -152,6 +163,23 @@ func init() {
 			Description: "Turns a consumer that is on off (paused). Needs RUN on the folder.",
 			Responses: []apidocs.Resp{apidocs.OK(streamConsumerOut{}), apidocs.Err(403, "No RUN on the folder"), apidocs.Err(404, "No such consumer"),
 				apidocs.Err(409, "The consumer is not on")},
+		},
+		apidocs.Op{
+			Method: "GET", Path: "/stream-consumers/{consumer_id}/events", Tag: tag, Summary: "List Stream Consumer Events",
+			Description: "A consumer's starts and stops (with who), and its failures and recoveries (seen in its pod's report or in the cluster), the newest first. " +
+				"A failure is written when the pod or the cluster turns from well to failing, a recovery when it is at work again. Kept 90 days.",
+			Query:     []apidocs.Param{{Name: "limit", Type: "integer", Description: "1 to 200 (default 50)"}},
+			Responses: []apidocs.Resp{apidocs.OK([]StreamEventOut{}), apidocs.Err(404, "No such consumer, or one the person may not see")},
+		},
+		apidocs.Op{
+			Method: "GET", Path: "/stream-events", Tag: tag, Summary: "Search Stream Events",
+			Description: "The events of the consumers in the folders the person may read (all of them for an administrator), the newest first: the Runs page's. " +
+				"Not their batches: a batch is not a run.",
+			Query: []apidocs.Param{
+				{Name: "kind", Description: "one kind of event; all when left out", Enum: []any{"start", "stop", "failure", "recovery"}},
+				{Name: "q", Description: "searched in the failures' reasons and the consumers' names and topics"},
+				{Name: "limit", Type: "integer", Description: "1 to 200 (default 50)"}, {Name: "offset", Type: "integer", Description: "from 0 (default)"}},
+			Responses: []apidocs.Resp{apidocs.OK(StreamEventsPage{}), apidocs.Invalid()},
 		},
 
 		apidocs.Op{

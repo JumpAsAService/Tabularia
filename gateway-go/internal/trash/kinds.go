@@ -112,9 +112,10 @@ func init() {
 	// docs/specs/trash-datasources.md
 	register(&Kind{Name: "datasource", Label: "datasource", Table: "datasources", Suffix: "datasource_id",
 		// notebook_reads leaves by its key; the contract and its history by the handler
-		Kept:      []string{"datasources", "notebook_reads", "data_contracts", "data_contract_versions", "data_contract_results"},
-		Cut:       []string{"runs.datasource_id"},
-		Refuses:   []string{"saved_views.datasource_id", "data_api_resources.datasource_id", "stream_consumers.datasource_id"},
+		Kept: []string{"datasources", "notebook_reads", "data_contracts", "data_contract_versions", "data_contract_results"},
+		Cut:  []string{"runs.datasource_id"},
+		Refuses: []string{"saved_views.datasource_id", "data_api_resources.datasource_id", "stream_consumers.datasource_id",
+			"stream_consumers.rejects_datasource_id"},
 		Schedules: []Schedule{{Spec: "refresh_schedule", Next: "next_refresh_at"}}})
 
 	// docs/specs/trash-folders.md
@@ -139,11 +140,11 @@ func init() {
 		Moment: []string{"data_api_status", "data_api_pods"},
 		Taken:  map[string]string{"slug": "Its address is another data API's now: it cannot be restored while that one has it"}})
 
-	// docs/specs/stream-consumers.md, «Piece 4»: its offsets and its status leave and come back
+	// docs/specs/stream-consumers.md, «Piece 4»: its offsets, its status and its events (piece 6) leave and come back
 	// with it; its datasource stays. It comes back paused, with no pod token: the orchestrator
 	// makes a token with a pod, when somebody starts it again
 	register(&Kind{Name: "stream_consumer", Label: "consumer of a stream", Table: "stream_consumers", Suffix: "consumer_id",
-		Kept: []string{"stream_consumers", "stream_offsets", "stream_status"},
+		Kept: []string{"stream_consumers", "stream_offsets", "stream_status", "stream_events"},
 		Tidy: []string{`UPDATE stream_consumers SET state = CASE WHEN state = 'active' THEN 'paused' ELSE state END,
 			pod_token_hash = NULL WHERE id = $1`}})
 
