@@ -278,6 +278,19 @@ async function exportOpenLineage(f: FlowSummary) {
   }
 }
 
+// the flow as a JSON file, to import it in another folder or installation
+async function exportFlowJson(f: FlowSummary) {
+  exportMenuFlow.value = null
+  exporting.value = f.id
+  try {
+    await flowsApi.exportFlowFile(f.id, f.name)
+  } catch (e) {
+    toast.error(errMessage(e))
+  } finally {
+    exporting.value = null
+  }
+}
+
 // the dbt export has its options: its dialog opens (administrators only)
 const dbtFlow = ref<FlowSummary | null>(null)
 function openDbtExport(f: FlowSummary) {
@@ -474,6 +487,9 @@ async function saveSchedule(cron: string, productionEngine?: string, notify?: { 
         </button>
         <button class="export-opt" @click="exportOpenLineage(exportMenuFlow)">
           <strong>OpenLineage</strong><span>{{ $t('flows.exportOpenLineage') }}</span>
+        </button>
+        <button class="export-opt" @click="exportFlowJson(exportMenuFlow)">
+          <strong>{{ $t('flowImport.exportTitle') }}</strong><span>{{ $t('flowImport.exportHint') }}</span>
         </button>
         <button class="export-cancel" @click="exportMenuFlow = null">{{ $t('flows.exportDbtCancel') }}</button>
       </div>

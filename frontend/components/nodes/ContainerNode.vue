@@ -7,6 +7,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Handle, Position } from '@vue-flow/core'
 import { Container } from 'lucide-vue-next'
+import ImportMissing from '~/components/nodes/ImportMissing.vue'
 import { useRegistriesEditor } from '~/composables/useRegistries'
 
 const props = defineProps<{ id: string; data: any }>()
@@ -34,6 +35,7 @@ const registryName = computed(() => registry.value?.name ?? props.data?.registry
       <span v-if="registryName" class="registry">{{ registryName }}</span>
     </div>
     <div class="node-body muted"><code>{{ summary }}</code></div>
+    <ImportMissing :missing="data.importMissing" compact />
     <Handle id="out" type="source" :position="Position.Right" class="h-right-top" />
     <Handle id="seq-out" type="source" :position="Position.Right" class="handle-seq h-right-bottom" />
   </div>

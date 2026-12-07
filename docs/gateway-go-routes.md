@@ -620,7 +620,7 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | DELETE | `/admin/workers/{kind}/scaling` | `give_back` | **Go** |
 | PUT | `/admin/workers/{kind}/scaling` | `scala` | **Go** |
 
-## Go only (105)
+## Go only (108)
 
 | Method | Path | Served by |
 |---|---|---|
@@ -717,6 +717,9 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | PATCH | `/stream-consumers/{consumer_id}` | **Go** |
 | POST | `/stream-consumers/{consumer_id}/start` | **Go** |
 | POST | `/stream-consumers/{consumer_id}/stop` | **Go** |
+| GET | `/flows/{flow_id}/export` | **Go** |
+| POST | `/projects/{project_id}/flows/import` | **Go** |
+| POST | `/projects/{project_id}/flows/import/plan` | **Go** |
 | POST | `/tasks/count` | **Go** |
 | POST | `/tasks/exports/{task_id}/cancel` | **Go** |
 | POST | `/tasks/model-report` | **Go** |

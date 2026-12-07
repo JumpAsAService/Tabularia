@@ -227,6 +227,34 @@ duplicate is created in the same folder as «name (1)», without the schedule; i
 nodes still write where the original writes, so give them a new name and path before
 running it.
 
+### Export and import a flow
+
+A flow can be **downloaded as a JSON file** and **imported** into a folder, on the same
+installation or on another one: to move it from a test installation to the production one, to
+keep a copy, or to send it to a colleague.
+
+- **Export**: in **Flows**, the **Export** button offers **Flow (JSON)**; in **Explore**, a
+  flow's row menu has **Export as JSON**. The file `<name>.tabularia-flow.json` holds the flow's
+  name, description, engines and every node's settings, and names each object the flow uses (a
+  datasource, a connection, a folder, a saved script, a scripting environment, a registry, a
+  Bayesian model and its version, another flow) by its kind, its name and its folder. It holds
+  **no secret**: a connection travels by name and type only. It does not hold the flow's
+  schedule, its notifications, its versions or its runs, nor the data of an uploaded file.
+- **Import**: in **Explore**, a folder's **New** menu has **Import a flow…**. After you pick the
+  file, a window shows what each object of the flow was matched to in this installation: the
+  same object when the file comes from here, otherwise the object of the same name in a folder
+  of the same path, or the only one of that name. A missing one you match by hand to an object
+  you may use, or leave **to fix**. When the folder holds a flow of the same name you choose a
+  **new flow** («name (2)») or a **new version** of that flow. Nothing is written before you
+  confirm.
+- **To fix**: a node whose object was left to fix, or that read an uploaded file, opens in the
+  editor with a warning saying what it misses («Upload the file prices.xlsx again», «the
+  datasource orders is not in this installation: choose one»); choosing the object in its panel
+  removes it. The flow runs once nothing is left to fix.
+
+The file's keys are written in a fixed order, so two exports of the same flow are the same file
+and a comparison shows only what changed.
+
 ### Someone else has it open
 
 When another person has the same flow open, the editor says so above the canvas:

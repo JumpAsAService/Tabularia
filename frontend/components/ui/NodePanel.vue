@@ -12,6 +12,7 @@ import { useNodeStats } from '~/composables/useNodeStats'
 import { useFormat } from '~/composables/useFormat'
 import { useFolderPaths } from '~/composables/useFolderPaths'
 import { usePlaceholderPreview, type PreviewRequest, type TemplateTarget } from '~/composables/usePlaceholders'
+import ImportMissing from '~/components/nodes/ImportMissing.vue'
 import HelpMark from '~/components/ui/HelpMark.vue'
 import TemplatePreview from '~/components/ui/TemplatePreview.vue'
 import PlaceholderCheat from '~/components/ui/PlaceholderCheat.vue'
@@ -274,6 +275,7 @@ function pickDatasource(id: number | null) {
 
 <template>
   <div class="nodepanel">
+    <ImportMissing v-if="node?.data?.importMissing" :missing="node.data.importMissing" />
     <div v-if="!node" class="muted">{{ $t('nodePanel.noNodeSelected') }}</div>
 
     <template v-else-if="node.type === 'comment'">

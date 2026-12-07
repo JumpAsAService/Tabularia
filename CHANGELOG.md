@@ -8,6 +8,16 @@ exposes at `/system/info` and in the app's settings menu.
 Development on `main` for the next release. 1.5 is the current line; the long-term support
 line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 
+- **A flow can be exported as a JSON file and imported.** In **Flows** (Export → Flow (JSON)) and
+  in a flow's row menu in **Explore**, a flow downloads as `<name>.tabularia-flow.json`: its
+  settings and every object it uses named by kind, name and folder, with no secret, no schedule
+  and no uploaded data. **Import a flow…**, in a folder's New menu, matches each of those objects
+  in this installation (the same one, else the same name in the same folder, else the only one
+  of that name) and shows the matching before anything is written: a missing object is matched
+  by hand or left to fix, and the node then says what it misses in the editor. A flow of the
+  same name can be replaced by a new version or kept beside a new flow. The file is the first
+  piece of keeping flows in Git. ([flows](docs/capabilities/flows.md#export-and-import-a-flow))
+
 ## 1.5.3 «Augustus» — 2026-12-07
 
 Datasources that refresh only their new rows, delete and insert by key, the trash and Kafka

@@ -1,5 +1,5 @@
 // Saved flows (the editor's DAGs) inside the projects. Through the authenticated gateway.
-import { pagedQuery, type Page } from '~/composables/useApi'
+import { fileNameFromDisposition, pagedQuery, type Page } from '~/composables/useApi'
 
 export interface FlowSummary {
   id: number
@@ -44,6 +44,57 @@ export interface FlowVersionInfo {
   is_current: boolean
 }
 
+// ── Flow file: export as JSON, import with the matching of its references ─────────
+export type FlowRefKind = 'datasource' | 'flow' | 'connection' | 'folder' | 'environment' | 'registry' | 'saved_script' | 'bayes_model'
+
+export interface FlowImportCandidate {
+  id: number
+  name: string
+  folder: string[]
+}
+
+export interface FlowImportReference {
+  ref: string // «datasource:12»: what the file calls it
+  kind: FlowRefKind
+  id?: number
+  name?: string
+  folder?: string[]
+  type?: string
+  version?: number
+  // what the plan found here: null when nothing matches
+  match: FlowImportCandidate | null
+  how: 'same' | 'path' | 'name' | 'id' | ''
+  note?: string
+  candidates: FlowImportCandidate[]
+}
+
+export interface FlowImportPlan {
+  name: string
+  existing_flow_id: number | null
+  references: FlowImportReference[]
+  uploads: string[] // the uploaded files the flow will ask for again
+}
+
+export interface FlowImportBody {
+  file: unknown
+  file_name: string
+  mode: 'new' | 'version'
+  flow_id?: number
+  // ref -> chosen id; null = leave to fix; a ref not here takes the plan's match
+  matches: Record<string, number | null>
+}
+
+/** What a node of an imported flow still lacks (node.data.importMissing). */
+export interface ImportMissing {
+  kind: string // a FlowRefKind, or «upload»
+  name?: string
+  folder?: string[]
+  note?: string
+  filename?: string // kind «upload»
+}
+
+const FLOW_FILE_SUFFIX = '.tabularia-flow.json'
+
 export function useFlows() {
   const { apiFetch } = useApiClient()
 
@@ -84,6 +135,32 @@ export function useFlows() {
     versions: (id: number) => apiFetch<FlowVersionInfo[]>(`/flows/${id}/versions`),
     promote: (id: number, version: number) =>
       apiFetch<FlowDetail>(`/flows/${id}/versions/${version}/promote`, { method: 'POST' }),
+
+    // the flow as a JSON file (no secret in it): downloaded under the name the server gives
+    exportFlowFile: async (id: number, fallbackName = 'flow'): Promise<string> => {
+      let disposition: string | null = null
+      const blob = await apiFetch<Blob>(`/flows/${id}/export`, {
+        responseType: 'blob',
+        onResponse: ({ response }: { response: Response }) => { disposition = response.headers.get('content-disposition') },
+      })
+      const filename = fileNameFromDisposition(disposition)
+        ?? `${fallbackName.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'flow'}${FLOW_FILE_SUFFIX}`
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = filename
+      a.click()
+      URL.revokeObjectURL(url)
+      return filename
+    },
+
+    // the matching of a file's references with this installation; writes nothing
+    planFlowImport: (projectId: number, file: unknown) =>
+      apiFetch<FlowImportPlan>(`/projects/${projectId}/flows/import/plan`, { method: 'POST', body: { file } }),
+
+    // creates the flow (or a new version of one) once the person has confirmed the matching
+    importFlow: (projectId: number, body: FlowImportBody) =>
+      apiFetch<FlowDetail>(`/projects/${projectId}/flows/import`, { method: 'POST', body }),
 
     // sets/disables the scheduled run (5-field cron; '' = disable)
     // production_engine: omitted = unchanged; '' = as development

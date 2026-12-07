@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Handle, Position } from '@vue-flow/core'
 import { FileText, FlaskConical, Filter, FileSpreadsheet } from 'lucide-vue-next'
+import ImportMissing from '~/components/nodes/ImportMissing.vue'
 import { useI18n } from 'vue-i18n'
 import { computed, inject, type ComputedRef } from 'vue'
 import ContractBadge from '~/components/ui/ContractBadge.vue'
@@ -38,6 +39,7 @@ const contract = computed(() => (props.data?.datasourceId != null ? contracts?.v
       </template>
       <span v-else class="muted">{{ $t('sourceNode.noData') }}</span>
     </div>
+    <ImportMissing :missing="data.importMissing" compact />
     <Handle type="source" :position="Position.Right" />
   </div>
 </template>

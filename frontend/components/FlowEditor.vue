@@ -1348,6 +1348,7 @@ async function loadFile(sid: string, file: File, sheet?: string, uploaded?: (res
     updateNodeData(sid, {
       datasetId: res.dataset_id,
       datasourceId: null, // the upload detaches the datasource chosen earlier, if any
+      importMissing: undefined, // a file asked for again by an imported flow is now here
       parquetKey: res.parquet_key,
       filename: file.name,
       sheet: res.sheet ?? null,
@@ -1995,8 +1996,14 @@ function dropOnCanvas(ev: DragEvent) {
   }
 }
 
+// What replaces an imported flow's missing reference: choosing one of these in the panel
+// clears the node's «to fix» warning (importMissing)
+const IMPORT_REF_KEYS = ['datasourceId', 'connectionId', 'mirrorConnectionId', 'flowId', 'environmentId', 'registryId', 'scriptId', 'bayesModelId']
 function patchSelected(patch: Record<string, any>) {
   if (!selectedId.value) return
+  if (findNode(selectedId.value)?.data?.importMissing && IMPORT_REF_KEYS.some((k) => patch[k] != null)) {
+    patch = { ...patch, importMissing: undefined }
+  }
   updateNodeData(selectedId.value, patch)
   const step = findNode(selectedId.value)
   if (STEP_TYPES.has(step?.type ?? '')) {

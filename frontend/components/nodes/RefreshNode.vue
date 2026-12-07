@@ -5,6 +5,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Handle, Position } from '@vue-flow/core'
 import { RefreshCw } from 'lucide-vue-next'
+import ImportMissing from '~/components/nodes/ImportMissing.vue'
 
 const props = defineProps<{ id: string; data: any }>()
 const { t } = useI18n()
@@ -20,6 +21,7 @@ const summary = computed(() => props.data?.dsName?.trim() || t('refreshNode.choo
       {{ t('refreshNode.title') }}
     </div>
     <div class="node-body muted">{{ summary }}</div>
+    <ImportMissing :missing="data.importMissing" compact />
     <Handle id="seq-out" type="source" :position="Position.Right" class="handle-seq" />
   </div>
 </template>

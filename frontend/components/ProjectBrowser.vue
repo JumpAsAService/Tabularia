@@ -59,10 +59,12 @@ import {
   Ellipsis,
   Star,
   StarOff,
+  FileJson,
+  Upload,
 } from 'lucide-vue-next'
 import { useHomeFavourites } from '~/composables/useHomeFavourites'
 import { errMessage, useApi } from '~/composables/useApi'
-import { useFlows, type FlowSummary } from '~/composables/useFlows'
+import { useFlows, type FlowImportPlan, type FlowSummary } from '~/composables/useFlows'
 import { useRuns, type RunInfo } from '~/composables/useRuns'
 import RunProgressText from '~/components/ui/RunProgressText.vue'
 import { usePopover } from '~/composables/usePopover'
@@ -86,6 +88,7 @@ import { starterDashboard, useDashboards, type Dashboard } from '~/composables/u
 import ContractBadge from '~/components/ui/ContractBadge.vue'
 import ConnIcon from '~/components/ui/ConnIcon.vue'
 import ContractDialog from '~/components/ui/ContractDialog.vue'
+import FlowImportDialog from '~/components/FlowImportDialog.vue'
 import { listState, rowActions, primaryAction, keyCommand, stepRow, dependentsOf, lineageType, DEPENDENT_TYPES, type DependentType, type RowAction, type RowFacts } from '~/composables/exploreList'
 import TrashList from '~/components/trash/TrashList.vue'
 import { useTrashDays } from '~/composables/useTrash'
@@ -927,12 +930,13 @@ const ACTION_LABEL: Record<RowAction, string> = {
   favourite: 'home.pin',
   rename: 'projectBrowser.renameTitle',
   duplicate: 'projectBrowser.duplicateTitle',
+  exportJson: 'flowImport.menuExport',
   move: 'projectBrowser.moveToFolderTitle',
   delete: 'projectBrowser.deleteTitle',
 }
 const ACTION_ICON: Record<RowAction, any> = {
   history: History, refresh: RefreshCw, contract: ScrollText, editConnection: Pencil,
-  rename: PencilLine, duplicate: Copy, move: FolderInput, delete: Trash2, favourite: Star,
+  rename: PencilLine, duplicate: Copy, exportJson: FileJson, move: FolderInput, delete: Trash2, favourite: Star,
 }
 // the objects pinned to the home page: the row's menu says «Add to» or «Remove from»
 const homeFavs = useHomeFavourites()
@@ -992,8 +996,46 @@ function runAction(id: string, r: Row) {
       break
     case 'rename': startRename(r); break
     case 'duplicate': duplicateRow(r); break
+    case 'exportJson': exportFlowJson(r); break
     case 'move': moving.value = rowKey(r); break
     case 'delete': removeRow(r); break
+  }
+}
+
+// ── A flow as a JSON file: out of a row's menu, in through the folder's «New» menu ─────────
+async function exportFlowJson(r: Row) {
+  try {
+    await flowsApi.exportFlowFile(r.id, r.name)
+  } catch (e) {
+    toast.error(errMessage(e))
+  }
+}
+
+// the file picker, then the matching window (the plan writes nothing: the import does, once confirmed)
+const importInput = ref<HTMLInputElement | null>(null)
+const importing = ref<{ file: unknown; fileName: string; plan: FlowImportPlan; projectId: number } | null>(null)
+function pickFlowFile() {
+  closeNew()
+  importInput.value?.click()
+}
+async function onFlowFilePicked(e: Event) {
+  const input = e.target as HTMLInputElement
+  const f = input.files?.[0]
+  input.value = '' // the same file can be picked again
+  const projectId = target.value
+  if (!f || projectId == null) return
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(await f.text())
+  } catch {
+    toast.error(t('flowImport.notJson', { name: f.name }))
+    return
+  }
+  try {
+    const plan = await flowsApi.planFlowImport(projectId, parsed)
+    importing.value = { file: parsed, fileName: f.name, plan, projectId }
+  } catch (err) {
+    toast.error(errMessage(err))
   }
 }
 
@@ -1776,6 +1818,9 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
               <button class="menu-item" @click="engineStep = true">
                 <span class="mi-top"><Workflow :size="14" /> {{ $t('projectBrowser.newFlowButton') }}</span>
               </button>
+              <button class="menu-item" @click="pickFlowFile">
+                <span class="mi-top"><Upload :size="14" /> {{ $t('flowImport.menuImport') }}</span>
+              </button>
               <button class="menu-item" @click="createFlowGroup">
                 <span class="mi-top"><Rows3 :size="14" /> {{ $t('projectBrowser.newFlowGroupButton') }}</span>
               </button>
@@ -1892,6 +1937,7 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
           <!-- an observer reads only; an administrator is one by definition too, and may create -->
           <template v-if="currentId !== null && target !== null && !(user?.is_observer && !user?.is_superuser)">
             <button @click="newFlowHere"><Workflow :size="14" /> {{ $t('projectBrowser.newFlowButton') }}</button>
+            <button @click="pickFlowFile"><Upload :size="14" /> {{ $t('flowImport.menuImport') }}</button>
             <button @click="openDbDsDialog"><Database :size="14" /> {{ $t('projectBrowser.fromDatabaseButton') }}</button>
             <button @click="createView"><Bookmark :size="14" /> {{ $t('projectBrowser.newViewButton') }}</button>
           </template>
@@ -2161,6 +2207,16 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
       @close="dsOpen = null"
       @contract="(d) => { dsOpen = null; contractFor = d }"
       @new-flow="newFlowFrom"
+    />
+    <input ref="importInput" type="file" accept=".json,application/json" class="sr-only-file" hidden @change="onFlowFilePicked" />
+    <FlowImportDialog
+      v-if="importing"
+      :plan="importing.plan"
+      :file="importing.file"
+      :file-name="importing.fileName"
+      :project-id="importing.projectId"
+      @close="importing = null"
+      @imported="(id: number) => { importing = null; navigateTo(`/editor?flow=${id}`) }"
     />
     <ContractDialog :open="contractFor !== null" :datasource="contractFor" @close="contractFor = null" @changed="loadFolder(currentId)" />
     <DbDatasourceDialog

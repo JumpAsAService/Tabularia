@@ -6,6 +6,7 @@ import { useI18n } from 'vue-i18n'
 import { Handle, Position } from '@vue-flow/core'
 import { useNodeStats } from '~/composables/useNodeStats'
 import { Database, HardDriveDownload, CloudUpload, Mail, RefreshCw, Server } from 'lucide-vue-next'
+import ImportMissing from '~/components/nodes/ImportMissing.vue'
 
 const props = defineProps<{ id: string; data: any }>()
 const { t } = useI18n()
@@ -82,6 +83,7 @@ const summary = computed(() => {
       {{ title }}
     </div>
     <div class="node-body muted">{{ summary }}</div>
+    <ImportMissing :missing="data.importMissing" compact />
     <div v-if="stats" class="node-stats" :title="stats.title">
       <span v-if="stats.rows">{{ stats.rows }}</span>
       <span v-if="stats.rows" class="dot" aria-hidden="true">·</span>

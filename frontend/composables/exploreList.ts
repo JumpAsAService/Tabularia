@@ -19,9 +19,9 @@ export function listState(o: { treeLoaded: boolean; folderLoading: boolean; tota
  * belongs to the kind, then what every object has, Delete last and apart. The menu («⋯»,
  * right click, Shift+F10) shows them all; the row itself keeps at most its kind's main one.
  */
-export type RowAction = 'history' | 'refresh' | 'contract' | 'editConnection' | 'favourite' | 'rename' | 'duplicate' | 'move' | 'delete'
-export const ROW_ACTION_ORDER: readonly RowAction[] = ['history', 'refresh', 'contract', 'editConnection', 'favourite', 'rename', 'duplicate', 'move', 'delete']
-const GROUP_OF: Record<RowAction, number> = { history: 0, refresh: 0, contract: 0, editConnection: 0, favourite: 0, rename: 1, duplicate: 1, move: 1, delete: 2 }
+export type RowAction = 'history' | 'refresh' | 'contract' | 'editConnection' | 'favourite' | 'rename' | 'duplicate' | 'exportJson' | 'move' | 'delete'
+export const ROW_ACTION_ORDER: readonly RowAction[] = ['history', 'refresh', 'contract', 'editConnection', 'favourite', 'rename', 'duplicate', 'exportJson', 'move', 'delete']
+const GROUP_OF: Record<RowAction, number> = { history: 0, refresh: 0, contract: 0, editConnection: 0, favourite: 0, rename: 1, duplicate: 1, exportJson: 1, move: 1, delete: 2 }
 
 export interface RowFacts {
   kind: string
@@ -44,6 +44,8 @@ function applies(a: RowAction, r: RowFacts): boolean {
     case 'favourite': return r.kind !== 'folder' && r.kind !== 'connection' && r.kind !== 'bayes'
     case 'rename': return r.kind !== 'connection'
     case 'duplicate': return r.kind !== 'folder'
+    // the flow as a JSON file, to import it elsewhere
+    case 'exportJson': return r.kind === 'flow'
     case 'move': return !(r.kind === 'folder' && r.fixedFolder)
     case 'delete': return !(r.kind === 'folder' && r.fixedFolder)
   }
