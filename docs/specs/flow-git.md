@@ -90,9 +90,10 @@ removing stale files, a push refused and retried on the new tip, an unreachable 
 the entries waiting with their error), the settings never answering the token. Live on kind with
 a Git server in the cluster: publish, see the commit; Chrome and Firefox for the panel.
 
-## The fourth step (next): an installation follows a branch
+## The fourth step: an installation follows a branch
 
-Recorded here so that this step does not close the way to it; decided by the owner the same night:
+Its own spec: [flow-git-follow.md](flow-git-follow.md). Recorded here as it was decided the same
+night, so that this step did not close the way to it:
 an installation may **follow a branch** (production follows `main`); a flow whose file appears or
 changes on that branch is imported and published there, through the import's matching (by name
 and folder) and the tests; **promotion is a merge request** in the Git server, reviewed there;
