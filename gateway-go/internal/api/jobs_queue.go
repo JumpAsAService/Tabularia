@@ -363,7 +363,11 @@ func (q *queue) runFlow(ctx context.Context, id int64) error {
 	}
 	var flow *jobFlow
 	if run.FlowID != nil && *run.FlowID != 0 {
-		if flow, err = loadJobFlow(ctx, q.d.DB, *run.FlowID); err != nil {
+		load := loadJobFlow
+		if run.TriggerType == "editor" {
+			load = loadDraftJobFlow // the editor's Run: the saved draft (flows_body.go runFlowNow)
+		}
+		if flow, err = load(ctx, q.d.DB, *run.FlowID); err != nil {
 			return err
 		}
 	}

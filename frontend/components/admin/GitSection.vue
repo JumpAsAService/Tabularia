@@ -13,7 +13,7 @@ import { useAdminGit } from '~/composables/useAdminGit'
 import {
   adminGitBody, adminGitCanRetry, adminGitDirty, adminGitDraftFrom, adminGitFacts, adminGitFileTone,
   adminGitFolderLabel, adminGitFollowFacts, adminGitFollowing, adminGitMapBody, adminGitNeedsHttps,
-  adminGitPolls, adminGitRefKey, adminGitWebhookUrl, type AdminGitCheck, type AdminGitFollow,
+  adminGitPolls, adminGitRefKey, adminGitSaveEffects, adminGitShortHash, adminGitStuck, adminGitWebhookUrl, type AdminGitCheck, type AdminGitFollow,
   type AdminGitMissing, type AdminGitState,
 } from '~/composables/adminGitForm'
 
@@ -68,7 +68,17 @@ onMounted(() => {
   load()
   timer = setInterval(tick, 10_000)
 })
-onBeforeUnmount(() => clearInterval(timer))
+// the checks a moment after a change of the map: kept so that leaving the section cancels them
+const later = new Set<ReturnType<typeof setTimeout>>()
+function afterAWhile(fn: () => void, ms: number) {
+  const id = setTimeout(() => { later.delete(id); fn() }, ms)
+  later.add(id)
+}
+onBeforeUnmount(() => {
+  clearInterval(timer)
+  for (const id of later) clearTimeout(id)
+  later.clear()
+})
 
 const following = computed(() => adminGitFollowing(state.value))
 const followFacts = computed(() => adminGitFollowFacts(state.value))
@@ -126,7 +136,7 @@ async function pick(ref_: AdminGitMissing, ev: Event) {
     await api.map(adminGitMapBody(ref_, id))
     await loadFollow(true)
     // the loop tries again within seconds: the files' state is read again soon
-    setTimeout(() => { loadFollow(true); load(true) }, 6_000)
+    afterAWhile(() => { loadFollow(true); load(true) }, 6_000)
   } catch (e) {
     toast.error(errMessage(e))
     el.value = ''
@@ -140,7 +150,7 @@ async function unmap(m: AdminGitFollow['map'][number]) {
   try {
     await api.map(adminGitMapBody(m, null))
     await loadFollow(true)
-    setTimeout(() => { loadFollow(true); load(true) }, 6_000)
+    afterAWhile(() => { loadFollow(true); load(true) }, 6_000)
   } catch (e) {
     toast.error(errMessage(e))
   } finally {
@@ -152,10 +162,17 @@ const editable = computed(() => props.canWrite)
 const dirty = computed(() => adminGitDirty(draft.value, state.value))
 const facts = computed(() => adminGitFacts(state.value))
 const retryable = computed(() => adminGitCanRetry(state.value))
+const stuck = computed(() => adminGitStuck(state.value))
 const needsHttps = computed(() => !!state.value && adminGitNeedsHttps(draft.value.url, state.value.allow_http))
 const canCheck = computed(() => !!draft.value.url.trim() && (!!state.value?.token_set || !!draft.value.token.trim()))
 
 async function save() {
+  // what the change does to the flows is said before it is done
+  const effects = adminGitSaveEffects(draft.value, state.value)
+  if (effects.length) {
+    const ask = effects.map((k) => t(`adminGit.confirm.${k}`)).join(' ')
+    if (!(await confirmAction(ask, effects.includes('stopWrite') && effects.length === 1 ? 'disable' : effects.includes('enterFollow') ? 'overwrite' : 'confirm'))) return
+  }
   saving.value = true
   try {
     const s = await api.save(adminGitBody(draft.value))
@@ -199,6 +216,19 @@ async function retry() {
   working.value = true
   try {
     take(await api.retry())
+  } catch (e) {
+    toast.error(errMessage(e))
+  } finally {
+    working.value = false
+  }
+}
+
+async function skipStuck() {
+  if (!(await confirmAction(t('adminGit.confirmSkip'), 'confirm', { destructive: true }))) return
+  working.value = true
+  try {
+    take(await api.skip())
+    toast.success(t('adminGit.skipped'))
   } catch (e) {
     toast.error(errMessage(e))
   } finally {
@@ -281,8 +311,17 @@ const tone = computed<'off' | 'ok' | 'error' | 'waiting'>(() => {
           <span v-if="facts.nextTry">{{ $t('adminGit.nextTry', { when: fmt.dateTime(facts.nextTry) }) }}</span>
         </p>
         <p v-else-if="facts.nextTry" class="last-error">{{ $t('adminGit.nextTry', { when: fmt.dateTime(facts.nextTry) }) }}</p>
-        <div v-if="editable && (retryable || state.enabled)" class="actions">
-          <button v-if="retryable" type="button" :disabled="working" @click="retry">
+        <div v-if="stuck" class="stuck" role="alert" data-testid="git-stuck">
+          <p><TriangleAlert :size="14" aria-hidden="true" /> <strong>{{ $t('adminGit.stuckTitle') }}</strong></p>
+          <p class="small">{{ $t('adminGit.stuckWhat', { path: stuck.path, kind: stuck.kind, attempts: stuck.attempts }) }}</p>
+          <p v-if="stuck.last_error && stuck.last_error !== facts.error" class="last-error"><code>{{ stuck.last_error }}</code></p>
+          <div v-if="editable" class="actions">
+            <button type="button" :disabled="working" @click="retry"><LoaderCircle v-if="working" :size="13" class="spin" /><RotateCcw v-else :size="13" /> {{ $t('adminGit.retry') }}</button>
+            <button type="button" class="danger" :disabled="working" data-testid="git-skip" @click="skipStuck"><XCircle :size="13" aria-hidden="true" /> {{ $t('adminGit.skip') }}</button>
+          </div>
+        </div>
+        <div v-if="editable && ((retryable && !stuck) || state.enabled)" class="actions">
+          <button v-if="retryable && !stuck" type="button" :disabled="working" @click="retry">
             <LoaderCircle v-if="working" :size="13" class="spin" /><RotateCcw v-else :size="13" /> {{ $t('adminGit.retry') }}
           </button>
           <button v-if="state.enabled" type="button" :disabled="working || dirty" :title="dirty ? $t('adminGit.saveFirst') : ''" @click="writeAll">
@@ -374,13 +413,17 @@ const tone = computed<'off' | 'ok' | 'error' | 'waiting'>(() => {
           <table class="files">
             <caption class="sr-only">{{ $t('adminGit.filesTitle') }}</caption>
             <thead>
-              <tr><th scope="col">{{ $t('adminGit.colPath') }}</th><th scope="col">{{ $t('adminGit.colFlow') }}</th><th scope="col">{{ $t('adminGit.colState') }}</th></tr>
+              <tr><th scope="col">{{ $t('adminGit.colPath') }}</th><th scope="col">{{ $t('adminGit.colFlow') }}</th><th scope="col">{{ $t('adminGit.colCommit') }}</th><th scope="col">{{ $t('adminGit.colState') }}</th></tr>
             </thead>
             <tbody>
               <tr v-for="f in follow.files" :key="f.path">
                 <td><code>{{ f.path }}</code></td>
                 <td>
                   <NuxtLink v-if="f.flow_id !== null" :to="`/editor?flow=${f.flow_id}`">{{ f.flow_name || `#${f.flow_id}` }}</NuxtLink>
+                  <span v-else class="muted">—</span>
+                </td>
+                <td>
+                  <code v-if="f.commit">{{ adminGitShortHash(f.commit) }}</code>
                   <span v-else class="muted">—</span>
                 </td>
                 <td>
@@ -509,6 +552,8 @@ const tone = computed<'off' | 'ok' | 'error' | 'waiting'>(() => {
 .tick { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
 .notice { margin: 0; display: flex; gap: 6px; align-items: flex-start; font-size: 12.5px; color: var(--danger); }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.stuck { border: 1px solid var(--danger); border-radius: var(--radius); padding: 8px 12px 10px; display: flex; flex-direction: column; gap: 6px; }
+.stuck p { margin: 0; display: flex; align-items: center; gap: 6px; }
 .outcome { margin: 0; display: flex; gap: 8px; align-items: flex-start; font-size: 13px; overflow-wrap: anywhere; }
 .outcome.ok svg { color: var(--accent-2); }
 .outcome.ko svg { color: var(--danger); }

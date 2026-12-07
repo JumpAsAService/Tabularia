@@ -14,6 +14,7 @@ import {
 } from 'lucide-vue-next'
 import { errMessage, useApi } from '~/composables/useApi'
 import { FIRST_PAUSE_MS, nextPause } from '~/composables/waits'
+import { publishMessageKey, versionNoteParts } from '~/composables/flowEditorRules'
 import { knownError } from '~/composables/knownErrors'
 import { skeletonPad } from '~/composables/useSkeleton'
 import { useConnections } from '~/composables/useConnections'
@@ -52,7 +53,14 @@ function versionNote(note: string): string {
   if (promoted) return t('flows.versionPromoted', { n: promoted[1] })
   const copy = /^copy of '(.*)'$/s.exec(note)
   if (copy) return t('flows.versionCopy', { name: copy[1] })
+  const parts = versionNoteParts(note)
+  if (parts) return t(parts.key, parts.params)
   return note
+}
+/** What a publication's message says: the migration's own is translated, a person's is shown as typed. */
+function publishMessageText(message: string): string {
+  const key = publishMessageKey(message)
+  return key ? t(key) : message
 }
 const fmtx = useFormat()
 // the dbt export is for administrators (by group too): the project carries data and
@@ -90,12 +98,13 @@ function engineTag(e: EngineOpt): string {
 }
 
 // PRODUCTION engine (scheduled runs / run-in-production): '' = as development
-async function setProductionEngine(f: FlowSummary, value: string) {
+async function setProductionEngine(f: FlowSummary, value: string, select?: HTMLSelectElement) {
   try {
     const updated = await flowsApi.update(f.id, { production_engine: value })
     items.value = items.value.map((x) => (x.id === updated.id ? { ...x, ...updated } : x))
     toast.success(t('flows.prodEngineSaved', { engine: updated.production_engine ? engineLabel(updated.production_engine) : t('flows.sameAsDevEngine') }))
   } catch (e) {
+    if (select) select.value = f.production_engine ?? '' // the choice was not saved: the picker shows what is
     toast.error(errMessage(e))
   }
 }
@@ -247,7 +256,9 @@ function toggle(f: FlowSummary) {
 async function promote(id: number, version: number) {
   if (!(await confirmAction(t('flows.confirmPromote', { version })))) return
   try {
-    await flowsApi.promote(id, version)
+    const updated = await flowsApi.promote(id, version)
+    // the row reads the new state (changes not published, the draft's name…) without a reload
+    items.value = items.value.map((x) => (x.id === updated.id ? { ...x, ...updated } : x))
     toast.success(t('flows.promoteSuccess', { version }))
     await fetchDetail(id)
   } catch (e) {
@@ -416,11 +427,12 @@ async function saveSchedule(cron: string, productionEngine?: string, notify?: { 
               <LoaderCircle v-if="exporting === f.id" :size="13" class="spin" />
               <Download v-else :size="13" />
             </button>
-            <button class="mini" :title="neverPublished(f) ? $t('flowPublish.publishFirst') : $t('flows.runProdTitle')" :disabled="runningProd === f.id || neverPublished(f)" @click="runProduction(f)">
+            <button class="mini" :title="neverPublished(f) ? $t('flowPublish.publishFirst') : $t('flows.runProdTitle')" :aria-label="$t('flows.runProdTitle')" :aria-describedby="neverPublished(f) ? `why-${f.id}` : undefined" :disabled="runningProd === f.id || neverPublished(f)" @click="runProduction(f)">
               <LoaderCircle v-if="runningProd === f.id" :size="13" class="spin" />
               <Play v-else :size="13" />
             </button>
-            <button class="mini" :class="{ active: !!f.run_schedule }" :disabled="neverPublished(f)" :title="neverPublished(f) ? $t('flowPublish.publishFirst') : $t('flows.scheduleRunTitle')" :aria-label="$t('flows.scheduleRunTitle')" @click="scheduleFor = f"><CalendarClock :size="13" /></button>
+            <button class="mini" :class="{ active: !!f.run_schedule }" :disabled="neverPublished(f)" :title="neverPublished(f) ? $t('flowPublish.publishFirst') : $t('flows.scheduleRunTitle')" :aria-label="$t('flows.scheduleRunTitle')" :aria-describedby="neverPublished(f) ? `why-${f.id}` : undefined" @click="scheduleFor = f"><CalendarClock :size="13" /></button>
+            <span v-if="neverPublished(f)" :id="`why-${f.id}`" class="sr-only">{{ $t('flowPublish.publishFirst') }}</span>
             <button v-if="!f.git_managed" class="mini danger" :title="$t('flows.deleteFlowTitle')" @click="deleteFlow(f)"><Trash2 :size="13" /></button>
           </div>
         </div>
@@ -436,7 +448,7 @@ async function saveSchedule(cron: string, productionEngine?: string, notify?: { 
               <div class="metric"><span class="mlabel">{{ $t('flows.devEngineLabel') }}</span><span>{{ engineLabel(f.engine) }}</span></div>
               <div class="metric" :title="$t('flows.prodEngineHint')">
                 <span class="mlabel">{{ $t('flows.prodEngineLabel') }}</span>
-                <select class="prod-engine" :value="f.production_engine ?? ''" @change="setProductionEngine(f, ($event.target as HTMLSelectElement).value)">
+                <select class="prod-engine" :value="f.production_engine ?? ''" :disabled="f.git_managed" :aria-label="$t('flows.prodEngineLabel')" @change="setProductionEngine(f, ($event.target as HTMLSelectElement).value, $event.target as HTMLSelectElement)">
                   <option value="">{{ $t('flows.sameAsDevEngine') }} ({{ engineLabel(f.engine) }})</option>
                   <option v-for="e in availableEngines" :key="e.id" :value="e.id">{{ e.label }}</option>
                 </select>
@@ -459,10 +471,11 @@ async function saveSchedule(cron: string, productionEngine?: string, notify?: { 
                 <span v-if="v.is_current" class="tag">{{ $t('flows.currentTag') }}</span>
                 <span v-if="v.is_published" class="tag tag-running">{{ $t('flowPublish.running') }}</span>
                 <span v-else-if="v.published_at" class="tag tag-published">{{ $t('flowPublish.publishedTag') }}</span>
+                <span v-if="v.publish_forced_reason" class="tag tag-forced" :title="$t('flowPublish.forcedTitle', { reason: v.publish_forced_reason })">{{ $t('flowPublish.forcedTag') }}</span>
                 <span class="vnote muted">
                   {{ versionNote(v.note) }}
                   <template v-if="v.published_at">
-                    <br /><span class="vpub">{{ v.git_commit ? $t('flowPublish.publishedFromGit', { when: fmtDate(v.published_at) }) : $t('flowPublish.publishedBy', { who: v.published_by_name ?? '—', when: fmtDate(v.published_at) }) }}<template v-if="v.publish_message"> · «{{ v.publish_message }}»</template></span>
+                    <br /><span class="vpub">{{ v.git_commit ? $t('flowPublish.publishedFromGit', { when: fmtDate(v.published_at) }) : $t('flowPublish.publishedBy', { who: v.published_by_name ?? '—', when: fmtDate(v.published_at) }) }}<template v-if="v.publish_message"> · «{{ publishMessageText(v.publish_message) }}»</template><template v-if="v.publish_forced_reason"> · {{ $t('flowPublish.forcedReason', { reason: v.publish_forced_reason }) }}</template></span>
                   </template>
                 </span>
                 <span class="vby muted"><User :size="11" /> {{ v.created_by_name ?? '—' }}</span>
@@ -549,6 +562,7 @@ async function saveSchedule(cron: string, productionEngine?: string, notify?: { 
 .pub-mark { font-size: 11px; white-space: nowrap; border-radius: 20px; padding: 1px 7px; border: 1px solid var(--border); color: var(--muted); }
 .pub-mark.changes { color: var(--warning); border-color: var(--warning); }
 .tag-running { color: var(--accent-2); border-color: var(--accent-2); }
+.tag-forced { color: var(--warning); border-color: var(--warning); }
 .vpub { font-size: 11.5px; }
 .sched-badge { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--accent-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .when { text-align: right; font-size: 12.5px; white-space: nowrap; }

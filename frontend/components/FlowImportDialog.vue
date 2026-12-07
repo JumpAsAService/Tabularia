@@ -26,7 +26,7 @@ const path = (folder?: string[]) => (folder ?? []).join(' › ')
 const where = (c: { name: string; folder: string[] }) => (c.folder?.length ? `${c.name} (${path(c.folder)})` : c.name)
 
 // a new flow, or (when the name is taken) a new version of the existing one
-const mode = ref<'new' | 'version'>('new')
+const mode = ref<'new' | 'version'>('new') // a flow from Git takes no version from a file: only «new» is offered then
 // ref -> the chosen id, or «to fix»
 const choice = reactive<Record<string, number | string>>({})
 for (const r of props.plan.references) choice[r.ref] = r.match ? r.match.id : FIX
@@ -57,8 +57,8 @@ async function doImport() {
     const flow = await flowsApi.importFlow(props.projectId, {
       file: props.file,
       file_name: props.fileName,
-      mode: mode.value,
-      ...(mode.value === 'version' && props.plan.existing_flow_id != null ? { flow_id: props.plan.existing_flow_id } : {}),
+      mode: props.plan.existing_flow_git_managed ? 'new' : mode.value,
+      ...(mode.value === 'version' && !props.plan.existing_flow_git_managed && props.plan.existing_flow_id != null ? { flow_id: props.plan.existing_flow_id } : {}),
       matches,
     })
     toast.success(t(mode.value === 'version' ? 'flowImport.doneVersion' : 'flowImport.done', { name: flow.name }))
@@ -80,12 +80,13 @@ async function doImport() {
         <legend>{{ $t('flowImport.nameTaken') }}</legend>
         <label class="fi-choice">
           <input v-model="mode" type="radio" value="new" name="fi-mode" />
-          <span>{{ $t('flowImport.asNew', { name: nameShown + ' (2)' }) }}</span>
+          <span>{{ $t('flowImport.asNew') }}</span>
         </label>
-        <label class="fi-choice">
-          <input v-model="mode" type="radio" value="version" name="fi-mode" />
+        <label class="fi-choice" :class="{ off: plan.existing_flow_git_managed }">
+          <input v-model="mode" type="radio" value="version" name="fi-mode" :disabled="plan.existing_flow_git_managed" :aria-describedby="plan.existing_flow_git_managed ? 'fi-git-why' : undefined" />
           <span>{{ $t('flowImport.asVersion', { name: nameShown }) }}</span>
         </label>
+        <small v-if="plan.existing_flow_git_managed" id="fi-git-why" class="muted" data-testid="fi-git-why">{{ $t('flowImport.versionFromGit') }}</small>
       </fieldset>
 
       <section v-if="plan.references.length">
@@ -144,6 +145,7 @@ async function doImport() {
 .fi-group { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 12px 10px; margin: 0; display: flex; flex-direction: column; gap: 6px; }
 .fi-group legend { font-size: 12px; color: var(--muted); padding: 0 4px; }
 .fi-choice { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+.fi-choice.off { cursor: not-allowed; opacity: 0.6; }
 .fi-h { margin: 0; font-size: 13px; display: flex; align-items: center; gap: 6px; }
 .fi-hint { margin: 2px 0 6px; font-size: 12px; }
 .fi-table { width: 100%; border-collapse: collapse; font-size: 13px; }

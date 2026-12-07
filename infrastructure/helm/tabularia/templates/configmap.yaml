@@ -158,6 +158,16 @@ OIDC__CA_FILE: "/etc/tabularia/oidc-ca/ca.crt"
 {{- end }}
 {{- end }}
 
+# Flows in Git (git.*, docs/integrations/git.md)
+GIT__ALLOW_HTTP: {{ include "tabularia.env" (.Values.git.allowHttp) }}
+{{- with .Values.git.writerId }}
+GIT__WRITER_ID: {{ include "tabularia.env" . }}
+{{- end }}
+{{- if .Values.git.caCert }}
+# the Git server's certificate authority, mounted by templates/gateway.yaml
+GIT__CA_FILE: "/etc/tabularia/git-ca/ca.crt"
+{{- end }}
+
 # Administration → Container registries (containers.enabled)
 CONTAINERS__ENABLED: {{ include "tabularia.env" (.Values.containers.enabled) }}
 {{- if .Values.externalServices.clickhouse.enabled }}

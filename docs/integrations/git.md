@@ -64,13 +64,29 @@ commits wait: **Administration → Git** shows how many wait and since when, the
 when they will be tried again (after 15 seconds, then longer each time, up to every 10 minutes).
 **Try again** tries at once.
 
+A commit the server refuses for good (a hook, a protected branch, a scanner that takes a value in
+a flow for a secret) holds the ones behind it. The panel shows it with its error; **Skip this
+commit** leaves that publication's file unwritten and lets the others go on (the flow's next
+publication writes its file again). The audit log records it.
+
 ## Good to know
 
 - The URL must begin with `https://` and hold no user name, token, query or fragment. A kept token
   is sent only to the server it was entered for: changing the URL to another server asks for it
   again.
-- A test installation with its own Git server inside the cluster may allow `http://` with
-  `GIT__ALLOW_HTTP=true` on the gateway and the orchestrator.
+- A Git server with a company certificate: give its authority (PEM) in the chart's
+  `git.caCert`; the gateway and the orchestrator trust it besides the public ones.
+- A test installation with its own Git server inside the cluster may allow `http://` with the
+  chart's `git.allowHttp: true` (`GIT__ALLOW_HTTP` on the gateway and the orchestrator).
+- **One installation writes a folder.** The first commit writes `.tabularia-writer` in the
+  folder, naming the installation (a print of its encryption key, or the chart's `git.writerId`).
+  Another installation, a copy of the database restored elsewhere for instance, is refused there:
+  the two would remove each other's files. Choose another folder or branch for it; if it is the
+  same installation after its key changed, set `git.writerId` or remove that file in the
+  repository.
+- **A branch of its own.** Every commit is made on the branch's tip, cloned (only the tip) into a
+  temporary folder: a repository or a branch for the flows alone keeps that small and quick. A
+  branch other tools commit to often makes Tabularia start again more often.
 - The repository is a record: what is changed in it by hand is not read back by the
   installation that writes it. Another installation can follow it (below).
 - The commits are written with a library built into Tabularia: the images need no `git` program.
@@ -114,7 +130,8 @@ with the folders they need.
   the flow's draft and its published version, a version noted «from Git» with the commit. Name,
   description and engines come from the file too.
 - A flow renamed or moved where it is written stays the **same flow** here, with its schedule and
-  runs: the file carries the id the flow had there.
+  runs: the file carries the id the flow had there. A flow moved to the trash and restored where
+  it is written comes back here as a new flow (its old one is in the trash).
 - A file that **leaves the branch** sends its flow to the **trash**, from which an administrator
   can restore it as an ordinary flow. The whole **folder** missing from the branch is taken for a
   mistake, not for «no flow»: the panel says so, and nothing is applied or sent to the trash until

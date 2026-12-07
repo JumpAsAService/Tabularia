@@ -28,6 +28,17 @@ export interface AdminGitState {
   oldest_waiting_at: string | null
   next_try_at: string | null
   allow_http: boolean
+  // the first entry of the write queue (the one that blocks the others when it keeps failing)
+  first_waiting?: AdminGitWaiting | null
+}
+
+export interface AdminGitWaiting {
+  id: number
+  kind: string
+  path: string
+  message: string
+  last_error: string | null
+  attempts: number
 }
 
 export interface AdminGitDraft {
@@ -101,10 +112,35 @@ export function adminGitShortHash(h: string | null | undefined): string {
   return (h ?? '').slice(0, 10)
 }
 
-/** True when the status is worth looking at again soon: commits are waiting. */
+/** True when the status is worth looking at again at every visible tick: while following (the counters,
+ *  the commit and the last check change by themselves), and in «Write» while commits wait. */
 export function adminGitPolls(s: AdminGitState | null): boolean {
-  if (adminGitFollowing(s)) return (s?.files_waiting ?? 0) > 0 || !!s?.last_error
-  return !!s && s.waiting > 0
+  if (adminGitFollowing(s)) return true
+  return !!s && s.enabled && s.waiting > 0
+}
+
+/** The write queue's first entry when it has already failed: the one holding the others back. */
+export function adminGitStuck(s: AdminGitState | null): AdminGitWaiting | null {
+  if (!s || !s.enabled || s.mode === 'follow') return null
+  const w = s.first_waiting
+  return w && w.attempts > 0 ? w : null
+}
+
+/**
+ * What saving the form changes in how flows are written or read, to say before it happens: the
+ * keys of the consequences (adminGit.confirm.*), empty when neither the mode nor the switch changes.
+ */
+export function adminGitSaveEffects(d: AdminGitDraft, s: AdminGitState | null): ('enterFollow' | 'leaveFollow' | 'stopWrite')[] {
+  if (!s) return []
+  const wasFollow = adminGitFollowing(s)
+  const wasWrite = s.enabled && !wasFollow
+  const willFollow = d.enabled && d.mode === 'follow'
+  const willWrite = d.enabled && d.mode !== 'follow'
+  const out: ('enterFollow' | 'leaveFollow' | 'stopWrite')[] = []
+  if (willFollow && !wasFollow) out.push('enterFollow')
+  if (wasFollow && !willFollow) out.push('leaveFollow')
+  if (wasWrite && !willWrite) out.push('stopWrite')
+  return out
 }
 
 /** True when the installation follows a branch (the saved mode, not the draft's). */
@@ -141,6 +177,7 @@ export type AdminGitFileStatus = 'applied' | 'waiting' | 'error'
 
 export interface AdminGitFile {
   path: string
+  commit?: string | null // the commit the file was last applied from
   flow_id: number | null
   flow_name: string | null
   state: AdminGitFileStatus

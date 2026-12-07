@@ -422,7 +422,11 @@ async def _apply_save_flow(ctx: ToolContext, a: dict, results: list[dict]) -> di
             flow = flows_routes.create_flow(a["project_id"], FlowCreate(name=a["name"], definition=a["definition"],
                                                                         engine=a["engine"]),
                                             ctx.request, user=user, session=session)
-            verb = "created"
+            # a flow this plan makes is published by the plan the person confirmed: it has no
+            # tests yet, and nothing ran before it (docs/specs/flow-publish.md). With Git on, the
+            # orchestrator writes its file at its next round (flow_git.go, gitCatchUp)
+            _publish_new(session, user, flow)
+            verb = "created and published"
         else:
             flow = session.get(Flow, a["flow_id"])
             if flow is None:
@@ -468,6 +472,7 @@ def _check_target(session, user, target: dict, capability: Capability, what: str
         if flow is None or not perm_service.has_capability(session, user, flow.project_id, Capability.VIEW):
             raise ToolError(f"No flow {target['flow_id']} is available to this user.")
         target = {**target, "name": flow.name, "project_id": flow.project_id, "definition": flow.definition,
+                  "published_definition": flow.published_definition, "published_version": flow.published_version,
                   "schedule": flow.run_schedule, "scheduled_by": flow.run_scheduled_by}
     if not perm_service.has_capability(session, user, target["project_id"], capability):
         raise ToolError(f"The user cannot {what} «{target['name']}» (it needs {capability.value.upper()} on its folder).")
@@ -480,6 +485,41 @@ def _runnable(target: dict) -> None:
     if not _has_runnable_nodes(target["definition"]):
         raise ToolError(f"Flow «{target['name']}» has nothing to run: it needs an Output (or a refresh, run-flow, "
                         "script or container node).")
+
+
+def _publish_new(session, user, flow: Flow) -> None:
+    from app.models import FlowVersion
+
+    version = session.exec(select(FlowVersion).where(FlowVersion.flow_id == flow.id)
+                           .order_by(FlowVersion.version.desc())).first()
+    if version is None or version.definition != flow.definition:
+        return
+    at = datetime.now(timezone.utc).replace(tzinfo=None)
+    flow.published_definition, flow.published_version, flow.published_at, flow.published_by = (
+        flow.definition, version.version, at, user.id)
+    version.published_at, version.published_by, version.publish_message = at, user.id, "created by the assistant"
+    session.add(flow)
+    session.add(version)
+    session.commit()
+
+
+def _published(ctx: ToolContext, target: dict, what: str) -> None:
+    """What runs and what a schedule runs is a flow's PUBLISHED version (docs/specs/flow-publish.md),
+    and publishing (with the flow's tests) is done in the editor, not by the assistant: a flow saved
+    by this plan, never published, or changed by this plan cannot be run or scheduled by it."""
+    name = target["name"]
+    if target["draft_id"] is not None:
+        if target.get("flow_id") is None:
+            return  # a flow this plan creates: published when the plan is confirmed (_publish_new)
+        raise ToolError(f"This plan changes «{name}», and what runs is its published version: the change would not run. "
+                        f"Have the plan confirmed, publish the flow in the editor, then {what} it.")
+    if target.get("published_definition") is None:
+        raise ToolError(f"«{name}» has never been published: a flow runs only once it is published, in the editor, where "
+                        f"its tests run first. Ask the user to publish it, then {what} it.")
+    if plans.planned(ctx, "save_flow", flow_id=target["flow_id"]) is not None:
+        raise ToolError(f"This plan changes «{name}», and what runs is its published version: the change would not run. "
+                        f"Have the plan confirmed, publish the flow in the editor, then {what} it.")
+    target["definition"] = target["published_definition"]
 
 
 def _flow_of(a: dict, results: list[dict]) -> int:
@@ -505,10 +545,13 @@ async def plan_run_flow(ctx: ToolContext, a: PlanRunArgs) -> dict:
     """Add to the plan: run a flow once, now — its Outputs write, send and publish what they say. Nothing runs until the plan is confirmed; then get_run follows the run."""
     target = _target(ctx, a.flow_id, a.draft_id)
     target = await in_thread(ctx, lambda session, user: _check_target(session, user, target, Capability.RUN, "run"))
+    _published(ctx, target, "run")
     _runnable(target)
     engine = "its production engine, every record" if a.mode == "production" else "its development engine"
     action = {"kind": "run_flow", "flow_id": target["flow_id"], "draft_id": target["draft_id"], "name": target["name"],
-              "mode": a.mode, "words": f"Run the flow «{target['name']}» now, on {engine}."}
+              "mode": a.mode, "words": (f"Run the published version (v{target['published_version']}) of the flow "
+                                        f"«{target['name']}» now, on {engine}." if target.get("published_version")
+                                        else f"Run the flow «{target['name']}» now, on {engine}.")}
     return plans.add_action(ctx, action, key=f"run_flow:{target['flow_id'] or 'd%s' % target['draft_id']}")
 
 
@@ -517,8 +560,14 @@ async def _apply_run_flow(ctx: ToolContext, a: dict, results: list[dict]) -> dic
     from app.routes import flows as flows_routes
 
     flow_id = _flow_of(a, results)
-    res = await in_thread(ctx, lambda session, user: flows_routes.run_flow_now(
-        flow_id, ctx.request, mode=a.get("mode") or "development", user=user, session=session))
+
+    def run(session, user):
+        flow = session.get(Flow, flow_id)
+        if flow is not None and flow.published_definition is None:
+            raise ToolError(f"«{flow.name}» has never been published: nothing run.")
+        return flows_routes.run_flow_now(flow_id, ctx.request, mode=a.get("mode") or "development", user=user, session=session)
+
+    res = await in_thread(ctx, run)
     return {"object": {"kind": "run", "id": res["run_id"], "flow_id": flow_id}, "link": flow_link(flow_id),
             "words": f"Run {res['run_id']} of «{a['name']}» started."}
 
@@ -549,6 +598,7 @@ async def _plan_flow_schedule(ctx: ToolContext, a: Any) -> dict:
     target = await in_thread(ctx, check)
     tz = get_settings().app.timezone
     if cron:
+        _published(ctx, target, "schedule")
         _runnable(target)
         nxt = next_fire(cron, datetime.now(timezone.utc))
         words = f"Schedule the flow «{target['name']}»: cron `{cron}` in {tz} (next run {nxt:%Y-%m-%d %H:%M} UTC)"

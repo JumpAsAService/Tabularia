@@ -1,5 +1,6 @@
 // Saved flows (the editor's DAGs) inside the projects. Through the authenticated gateway.
 import { fileNameFromDisposition, pagedQuery, type Page } from '~/composables/useApi'
+import { unwrapBlobError } from '~/composables/flowEditorRules'
 
 export interface FlowSummary {
   id: number
@@ -28,6 +29,8 @@ export interface FlowSummary {
   has_unpublished_changes?: boolean
   // the flow comes from the Git branch the installation follows: read-only here
   git_managed?: boolean
+  // the branch it follows, only for a flow from Git
+  git_branch?: string | null
 }
 
 export interface FlowDetail extends FlowSummary {
@@ -109,6 +112,7 @@ export interface FlowVersionInfo {
   publish_message?: string | null
   is_published?: boolean // the version that runs now
   git_commit?: string | null // the commit a version came from (flows followed from Git)
+  publish_forced_reason?: string | null // set when it was published although a test failed
 }
 
 // ── Flow file: export as JSON, import with the matching of its references ─────────
@@ -138,6 +142,8 @@ export interface FlowImportReference {
 export interface FlowImportPlan {
   name: string
   existing_flow_id: number | null
+  // that flow comes from Git: it takes no new version from a file
+  existing_flow_git_managed?: boolean
   references: FlowImportReference[]
   uploads: string[] // the uploaded files the flow will ask for again
 }
@@ -227,10 +233,15 @@ export function useFlows() {
     // the flow as a JSON file (no secret in it): downloaded under the name the server gives
     exportFlowFile: async (id: number, fallbackName = 'flow'): Promise<string> => {
       let disposition: string | null = null
-      const blob = await apiFetch<Blob>(`/flows/${id}/export`, {
-        responseType: 'blob',
-        onResponse: ({ response }: { response: Response }) => { disposition = response.headers.get('content-disposition') },
-      })
+      let blob: Blob
+      try {
+        blob = await apiFetch<Blob>(`/flows/${id}/export`, {
+          responseType: 'blob',
+          onResponse: ({ response }: { response: Response }) => { disposition = response.headers.get('content-disposition') },
+        })
+      } catch (e) {
+        throw await unwrapBlobError(e) // the reason arrives as a Blob: read it for `errMessage`
+      }
       const filename = fileNameFromDisposition(disposition)
         ?? `${fallbackName.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'flow'}${FLOW_FILE_SUFFIX}`
       const url = URL.createObjectURL(blob)
@@ -270,8 +281,9 @@ export function useFlows() {
 
     // runs the orchestration at once (refresh → output → runflow) in the background. mode
     // 'production' = with the production engine, as the scheduler would
-    runNow: (id: number, mode: 'development' | 'production' = 'development') =>
-      apiFetch<{ status: string; flow_id: number; run_id: number }>(`/flows/${id}/run-now?mode=${mode}`, {
+    // draft: runs the saved DRAFT (the editor's Run) instead of the published version
+    runNow: (id: number, mode: 'development' | 'production' = 'development', draft = false) =>
+      apiFetch<{ status: string; flow_id: number; run_id: number }>(`/flows/${id}/run-now?mode=${mode}${draft ? '&draft=1' : ''}`, {
         method: 'POST',
       }),
   }

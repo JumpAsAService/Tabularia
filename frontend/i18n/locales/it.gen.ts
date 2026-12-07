@@ -2,6 +2,11 @@
 // The base locale (it.ts) holds nav/settings/login; these are the rest.
 export default {
   "flowPublish": {
+    "nothingToPublish": "Niente da pubblicare: la bozza è la versione pubblicata",
+    "runningTests": "Esecuzione dei test…",
+    "forcedTag": "forzata",
+    "forcedTitle": "Pubblicata anche se un test falliva: {reason}",
+    "forcedReason": "forzata: {reason}",
     "statePublished": "Pubblicata · v{n}",
     "stateChanges": "Modifiche non pubblicate",
     "stateNever": "Mai pubblicata",
@@ -28,6 +33,7 @@ export default {
     "publishedFromGit": "Pubblicata da Git il {when}"
   },
   "flowTests": {
+    "saveDraftFailed": "Il flusso non è stato salvato, quindi nemmeno il test.",
     "tab": "Test",
     "title": "Test del flusso",
     "helpLabel": "Aiuto: test di un flusso",
@@ -111,9 +117,10 @@ export default {
     "resultTooBig": "Il risultato ha più di {n} righe: usa un nodo più stretto o meno righe"
   },
   "flowImport": {
+    "versionFromGit": "Arriva da Git: non prende nuove versioni da un file.",
     "title": "Importa un flusso",
     "nameTaken": "Esiste già un flusso con questo nome in questa cartella",
-    "asNew": "Nuovo flusso «{name}»",
+    "asNew": "Nuovo flusso (il nome prende un numero)",
     "asVersion": "Nuova versione di «{name}»",
     "referencesTitle": "Riferimenti del file",
     "referencesHint": "Il file nomina oggetti che potrebbero non esistere qui: scegli a cosa collegarli, oppure lasciali da sistemare e li sceglierai nell'editor.",
@@ -2127,6 +2134,9 @@ export default {
     "loadingEditor": "Caricamento editor…"
   },
   "flowEditor": {
+    "gitReadOnly": "Questo flusso arriva da Git: qui non si può modificare.",
+    "gitSaveHint": "Questo flusso arriva da Git: si cambia nel repository.",
+    "gitManagedBranch": "Questo flusso arriva da Git (ramo «{branch}»): si cambia nel repository, con un commit. Qui è in sola lettura.",
     "miniMapLabel": "Panoramica del flusso: trascina per spostare la vista, scorri per lo zoom",
     "gitManaged": "Questo flusso arriva da Git: si cambia nel repository, con un commit. Qui è in sola lettura.",
     "leaveTitle": "Modifiche non salvate",
@@ -2221,6 +2231,9 @@ export default {
     "inputOfStep": "Ingresso di questo passo — non ancora impostato. Imposta il passo nel pannello a destra per vederne il risultato.",
   },
   "flows": {
+    "versionImported": "importata da {file}",
+    "versionImportedNoName": "importata da un file",
+    "versionPublishedAtUpgrade": "pubblicata all'aggiornamento",
     "devEngineLabel": "Engine (sviluppo)",
     "prodEngineLabel": "Engine (produzione)",
     "sameAsDevEngine": "come sviluppo",
@@ -2626,6 +2639,8 @@ export default {
     "sortHint": "Le righe si ordinano per la prima colonna; le successive decidono tra valori uguali.",
   },
   "projectBrowser": {
+    "fromGit": "da Git",
+    "fromGitTitle": "Questo flusso arriva da Git: si rinomina, sposta ed elimina nel repository",
     "newViewButton": "Vista",
     "kind_dataapi": "API dati",
     "kind_bayes": "Modelli bayesiani",
@@ -5200,6 +5215,17 @@ export default {
     "download": "Scarica"
   },
   "adminGit": {
+    "confirmSkip": "Il file di questa pubblicazione non viene scritto; le pubblicazioni successive proseguono. Continuare?",
+    "skipped": "Commit saltato",
+    "skip": "Salta questo commit",
+    "stuckTitle": "Un commit continua a fallire e trattiene i successivi",
+    "stuckWhat": "{path} ({kind}): {attempts} tentativi finora.",
+    "colCommit": "Commit",
+    "confirm": {
+      "enterFollow": "I flussi già presenti con il nome e la cartella di un file del ramo vengono adottati: bozza e versione pubblicata sono sostituite da quelle del ramo e diventano in sola lettura.",
+      "leaveFollow": "Ogni flusso arrivato dal ramo diventa un flusso normale, modificabile.",
+      "stopWrite": "Le pubblicazioni non vengono più scritte nel repository."
+    },
     "navTitle": "Git",
     "title": "Repository Git",
     "helpLabel": "Aiuto: repository Git",

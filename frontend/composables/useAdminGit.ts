@@ -10,6 +10,8 @@ export function useAdminGit() {
     check: (body: AdminGitBody) => apiFetch<AdminGitCheck>('/admin/git/check', { method: 'POST', body }),
     writeAll: () => apiFetch<AdminGitState>('/admin/git/write-all', { method: 'POST' }),
     retry: () => apiFetch<AdminGitState>('/admin/git/retry', { method: 'POST' }),
+    // drops the write queue's first entry (the one that keeps failing); answers like `get`
+    skip: () => apiFetch<AdminGitState>('/admin/git/skip', { method: 'POST' }),
     // «Follow» mode: a round now, a new webhook secret (shown once), the files and the references
     sync: () => apiFetch<AdminGitState>('/admin/git/sync', { method: 'POST' }),
     webhookSecret: () => apiFetch<{ secret: string }>('/admin/git/webhook-secret', { method: 'POST' }),

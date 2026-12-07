@@ -47,11 +47,28 @@ func TestEveryKindOfExpectationPassesAndFailsAsItSays(t *testing.T) {
 		{TestRule{Kind: "range", Column: "amount", Min: 0}, false, "1 outside"},
 		{TestRule{Kind: "range", Column: "amount", Min: -5, Max: 25}, true, "0 outside"},
 		{TestRule{Kind: "range", Column: "day", Min: "2026-12-01", Max: "2026-12-02"}, false, "1 outside"},
+		// a column the result no longer has fails, it is not skipped
+		{TestRule{Kind: "accepted_values", Column: "zone", Values: []any{"n"}}, false, "no column zone"},
+		{TestRule{Kind: "range", Column: "zone", Min: 0}, false, "no column zone"},
+		{TestRule{Kind: "not_null", Column: "zone"}, false, "no column zone"},
 	} {
-		got := judge(c.rule, rows)
+		got := judge(c.rule, map[string]bool{"id": true, "region": true, "amount": true, "day": true}, rows)
 		if got.Passed != c.passed || got.Found != c.found {
 			t.Errorf("%+v: %v %q", c.rule, got.Passed, got.Found)
 		}
+	}
+	// NaN (the preview writes it as a text) is never in a range nor accepted; a text is compared
+	// as text
+	odd := rowsOf(t, `[{"ratio": "NaN", "code": "01"}]`)
+	cols := map[string]bool{"ratio": true, "code": true}
+	if got := judge(TestRule{Kind: "range", Column: "ratio", Min: 0, Max: 100}, cols, odd); got.Passed {
+		t.Error("NaN is within a range")
+	}
+	if got := judge(TestRule{Kind: "accepted_values", Column: "code", Values: []any{json.Number("1")}}, cols, odd); got.Passed {
+		t.Error("the text 01 is accepted as the number 1")
+	}
+	if got := judge(TestRule{Kind: "accepted_values", Column: "code", Values: []any{"01"}}, cols, odd); !got.Passed {
+		t.Error("the text 01 is not accepted as itself")
 	}
 	if ref := checkRules([]TestRule{{Kind: "guess"}}); ref == nil || !strings.Contains(ref.Detail, "not a kind") {
 		t.Errorf("an unknown kind: %v", ref)

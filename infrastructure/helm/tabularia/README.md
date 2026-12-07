@@ -347,6 +347,21 @@ ignores those variables: its Service passes the bucket's port (`proxy.ports`, 44
 untouched. No `allowCIDRs` for the bucket any more; it reads the database with its
 password alone, none of the other secrets.
 
+## Flows in Git
+
+Flows can be written to a Git repository, or taken from a branch of one, from **Administration →
+Git** ([Flows in Git](../../../docs/integrations/git.md)): nothing to install, the Git client is in
+the image. The gateway and the orchestrator reach the Git server over HTTPS (no NetworkPolicy of
+this chart stands in the way); the orchestrator clones the branch's tip into `/tmp`, so a
+repository of its own keeps it small. The webhook a followed branch may call is
+`<apiPrefix>/git/webhook` on the Ingress. Three values:
+
+| Value | What |
+|---|---|
+| `git.caCert` | The authority (PEM) of a Git server with a company certificate |
+| `git.allowHttp` | Allow an `http://` repository: a trial server inside the cluster only |
+| `git.writerId` | How the installation names itself in the folder it writes (empty: a print of its key) |
+
 ## Storage and `/tmp`
 
 The images have a read-only root filesystem, so every scratch write goes to the

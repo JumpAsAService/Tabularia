@@ -17,13 +17,15 @@ import (
 	"unicode/utf8"
 
 	"github.com/go-git/go-billy/v5"
-	"github.com/go-git/go-billy/v5/memfs"
+	"github.com/go-git/go-billy/v5/osfs"
 	git "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/cache"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
+	"github.com/go-git/go-git/v5/storage/filesystem"
 	"github.com/go-git/go-git/v5/storage/memory"
 )
 
@@ -33,7 +35,20 @@ type Remote struct {
 	Branch   string
 	Username string
 	Token    string
+	// CABundle is an authority to trust beside the system's (a server with a private CA)
+	CABundle []byte
+	// Folder and Writer: the installation that writes the folder (Apply). The folder holds a file
+	// naming it; another installation's commits there are refused: two installations writing one
+	// folder would remove each other's files
+	Folder string
+	Writer string
 }
+
+// WriterFile is the file that names the installation writing a folder.
+const WriterFile = ".tabularia-writer"
+
+// ErrNotOurs says the folder is written by another installation.
+var ErrNotOurs = errors.New("the folder is written by another Tabularia installation")
 
 func (r Remote) auth() transport.AuthMethod {
 	if r.Token == "" || !strings.HasPrefix(r.URL, "http") {
@@ -72,7 +87,7 @@ func Committer(at time.Time) object.Signature {
 // has none yet (it is made by the first commit).
 func Check(ctx context.Context, r Remote) (head string, err error) {
 	rem := git.NewRemote(memory.NewStorage(), &config.RemoteConfig{Name: "origin", URLs: []string{r.URL}})
-	refs, err := rem.ListContext(ctx, &git.ListOptions{Auth: r.auth()})
+	refs, err := rem.ListContext(ctx, &git.ListOptions{Auth: r.auth(), CABundle: r.CABundle})
 	if err != nil {
 		if errors.Is(err, transport.ErrEmptyRemoteRepository) {
 			return "", nil
@@ -91,13 +106,32 @@ func Check(ctx context.Context, r Remote) (head string, err error) {
 // change that changes nothing makes no commit: its commit is the tip it found. It answers each
 // change's commit. ErrMoved when the push is refused because the branch moved meanwhile.
 func Apply(ctx context.Context, r Remote, changes []Change, now time.Time) ([]string, error) {
-	repo, fresh, err := open(ctx, r, true)
+	repo, fresh, done, err := open(ctx, r, true)
 	if err != nil {
 		return nil, err
 	}
+	defer done()
 	wt, err := repo.Worktree()
 	if err != nil {
 		return nil, err
+	}
+	if r.Writer != "" {
+		marker := path.Join(strings.Trim(r.Folder, "/"), WriterFile)
+		if f, err := wt.Filesystem.Open(marker); err == nil {
+			got, _ := io.ReadAll(f)
+			f.Close()
+			if strings.TrimSpace(string(got)) != r.Writer {
+				return nil, fmt.Errorf("%w: the folder «%s» holds %s naming another one; choose another folder or branch, "+
+					"or, if it is this installation (its key changed), remove that file in the repository", ErrNotOurs, r.Folder, WriterFile)
+			}
+		} else if os.IsNotExist(err) {
+			// written with the first commit: the folder is this installation's from then on
+			if err := write(wt, marker, []byte(r.Writer+"\n")); err != nil {
+				return nil, err
+			}
+		} else {
+			return nil, err
+		}
 	}
 	shas := make([]string, len(changes))
 	head := ""
@@ -139,7 +173,8 @@ func Apply(ctx context.Context, r Remote, changes []Change, now time.Time) ([]st
 		return shas, nil
 	}
 	spec := config.RefSpec(fmt.Sprintf("%s:%s", r.ref(), r.ref()))
-	err = repo.PushContext(ctx, &git.PushOptions{RemoteName: "origin", RefSpecs: []config.RefSpec{spec}, Auth: r.auth()})
+	err = repo.PushContext(ctx, &git.PushOptions{RemoteName: "origin", RefSpecs: []config.RefSpec{spec}, Auth: r.auth(),
+		CABundle: r.CABundle})
 	if err != nil && !errors.Is(err, git.NoErrAlreadyUpToDate) {
 		if errors.Is(err, git.ErrNonFastForwardUpdate) || strings.Contains(err.Error(), "non-fast-forward") ||
 			strings.Contains(err.Error(), "fetch first") {
@@ -150,40 +185,61 @@ func Apply(ctx context.Context, r Remote, changes []Change, now time.Time) ([]st
 	return shas, nil
 }
 
-// open clones the branch into memory; a repository with no commit, or without that branch,
-// starts a new history on it.
-func open(ctx context.Context, r Remote, checkout bool) (*git.Repository, bool, error) {
-	clone := func(depth int) (*git.Repository, error) {
-		return git.CloneContext(ctx, memory.NewStorage(), memfs.New(), &git.CloneOptions{
-			URL: r.URL, Auth: r.auth(), ReferenceName: r.ref(), SingleBranch: true, Tags: git.NoTags, Depth: depth,
-			NoCheckout: !checkout})
+// open clones the branch into a folder of its own under the temporary directory (on disk, not in
+// memory: a repository shared with other projects may be large), removed by done; a repository
+// with no commit, or without that branch, starts a new history on it. checkout: the files are
+// written out too (to commit); without, only the objects are fetched (to read).
+func open(ctx context.Context, r Remote, checkout bool) (*git.Repository, bool, func(), error) {
+	dir, err := os.MkdirTemp("", "tabularia-git-*")
+	if err != nil {
+		return nil, false, func() {}, err
 	}
-	// only the tip: the history stays on the server, not in memory; a server that cannot give
-	// a shallow clone gives the whole branch
+	done := func() { _ = os.RemoveAll(dir) }
+	storage := func(sub string) (*filesystem.Storage, billy.Filesystem) {
+		_ = os.RemoveAll(path.Join(dir, sub))
+		work := osfs.New(path.Join(dir, sub))
+		dot, _ := work.Chroot(".git")
+		return filesystem.NewStorage(dot, cache.NewObjectLRUDefault()), work
+	}
+	attempt := 0
+	clone := func(depth int) (*git.Repository, error) {
+		attempt++
+		st, work := storage(fmt.Sprintf("r%d", attempt))
+		return git.CloneContext(ctx, st, work, &git.CloneOptions{
+			URL: r.URL, Auth: r.auth(), ReferenceName: r.ref(), SingleBranch: true, Tags: git.NoTags, Depth: depth,
+			NoCheckout: !checkout, CABundle: r.CABundle})
+	}
+	// only the tip: the history stays on the server; a server that cannot give a shallow clone
+	// gives the whole branch
 	repo, err := clone(1)
 	if err != nil && strings.Contains(err.Error(), "shallow") {
 		repo, err = clone(0)
 	}
 	if err == nil {
-		return repo, false, nil
+		return repo, false, done, nil
 	}
 	missing := errors.Is(err, transport.ErrEmptyRemoteRepository) || errors.Is(err, plumbing.ErrReferenceNotFound) ||
 		strings.Contains(err.Error(), "couldn't find remote ref")
 	if !missing {
-		return nil, false, Explain(err)
+		done()
+		return nil, false, func() {}, Explain(err)
 	}
-	repo, err = git.Init(memory.NewStorage(), memfs.New())
+	st, work := storage("new")
+	repo, err = git.Init(st, work)
 	if err != nil {
-		return nil, false, err
+		done()
+		return nil, false, func() {}, err
 	}
 	if _, err := repo.CreateRemote(&config.RemoteConfig{Name: "origin", URLs: []string{r.URL}}); err != nil {
-		return nil, false, err
+		done()
+		return nil, false, func() {}, err
 	}
 	// the new history is on the branch asked, whatever the library's default name is
 	if err := repo.Storer.SetReference(plumbing.NewSymbolicReference(plumbing.HEAD, r.ref())); err != nil {
-		return nil, false, err
+		done()
+		return nil, false, func() {}, err
 	}
-	return repo, true, nil
+	return repo, true, done, nil
 }
 
 func apply(wt *git.Worktree, c Change) error {
@@ -205,6 +261,9 @@ func apply(wt *git.Worktree, c Change) error {
 			return err
 		}
 		for _, p := range present {
+			if gopathBase(p) == WriterFile {
+				continue // the folder's writer stays
+			}
 			if _, keep := c.Files[p]; !keep {
 				if err := remove(wt, p); err != nil {
 					return err
@@ -281,9 +340,13 @@ func walk(fs billy.Filesystem, dir string, out *[]string) error {
 
 // Read is the content of a file at the branch's tip (for the tests and the panel).
 func Read(ctx context.Context, r Remote, p string) ([]byte, error) {
-	repo, fresh, err := open(ctx, r, true)
-	if err != nil || fresh {
+	repo, fresh, done, err := open(ctx, r, true)
+	if err != nil {
 		return nil, err
+	}
+	defer done()
+	if fresh {
+		return nil, nil
 	}
 	f, err := repo.Worktree()
 	if err != nil {
@@ -335,10 +398,11 @@ var ErrNoFolder = errors.New("the folder is not on the branch")
 // Files reads the files ending in suffix under folder at the branch's tip, without writing the
 // branch's files out. A branch with no commit, or without the folder, is an error.
 func Files(ctx context.Context, r Remote, folder, suffix string) (*Snapshot, error) {
-	repo, fresh, err := open(ctx, r, false)
+	repo, fresh, done, err := open(ctx, r, false)
 	if err != nil {
 		return nil, err
 	}
+	defer done()
 	if fresh {
 		return nil, fmt.Errorf("the branch «%s» has no commit", r.Branch)
 	}
@@ -352,6 +416,7 @@ func Files(ctx context.Context, r Remote, folder, suffix string) (*Snapshot, err
 	}
 	snap := &Snapshot{Commit: commit.Hash.String(), Files: map[string]File{}}
 	snap.Subject, _, _ = strings.Cut(strings.TrimSpace(commit.Message), "\n")
+	snap.Subject = strings.ToValidUTF8(strings.ReplaceAll(snap.Subject, "\x00", ""), "?")
 	tree, err := commit.Tree()
 	if err != nil {
 		return nil, err
@@ -390,3 +455,5 @@ func Files(ctx context.Context, r Remote, folder, suffix string) (*Snapshot, err
 	})
 	return snap, err
 }
+
+func gopathBase(p string) string { return path.Base(p) }

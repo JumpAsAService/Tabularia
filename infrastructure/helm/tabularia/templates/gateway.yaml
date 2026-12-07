@@ -55,6 +55,9 @@ spec:
         {{- if and $.Values.oidc.enabled $.Values.oidc.caCert }}
         checksum/oidc-ca: {{ $.Values.oidc.caCert | sha256sum }}
         {{- end }}
+        {{- with $.Values.git.caCert }}
+        checksum/git-ca: {{ . | sha256sum }}
+        {{- end }}
         {{- include "tabularia.secretChecksum" $ | nindent 8 }}
         {{- with .cfg.podAnnotations }}
         {{- toYaml . | nindent 8 }}
@@ -200,10 +203,21 @@ spec:
               mountPath: /etc/tabularia/oidc-ca
               readOnly: true
             {{- end }}
+            {{- if $.Values.git.caCert }}
+            - name: git-ca
+              mountPath: /etc/tabularia/git-ca
+              readOnly: true
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir:
             sizeLimit: {{ .cfg.tmpSizeLimit }}
+        {{- if $.Values.git.caCert }}
+        - name: git-ca
+          configMap:
+            name: {{ include "tabularia.fullname" $ }}-git-ca
+            items: [{ key: ca.crt, path: ca.crt }]
+        {{- end }}
         {{- with include "tabularia.oidcCa" $ }}
         {{- $ca := splitList "|" . }}
         - name: oidc-ca

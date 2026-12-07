@@ -567,8 +567,8 @@ def test_0047_adds_the_bayes_binaries_and_settings_and_leaves_what_was_there(tem
 
 def test_0052_every_flow_runs_what_it_ran_and_its_latest_version_is_marked_published(temporary_database):
     """docs/specs/flow-publish.md: at the upgrade, each flow's definition becomes its published
-    version (nothing changes in what runs) and its latest version is marked published; no draft
-    is changed."""
+    version (nothing changes in what runs) and its latest version is marked published (made first
+    for a flow with none); no draft is changed."""
     with temporary_database.begin() as c:
         command.upgrade(m._config(c), "0051")
         c.execute(text("INSERT INTO users (id, email, full_name, is_active, is_superuser, is_observer, created_at) "
@@ -583,9 +583,11 @@ def test_0052_every_flow_runs_what_it_ran_and_its_latest_version_is_marked_publi
         command.upgrade(m._config(c), "0052")
         flows = c.execute(text("SELECT id, definition, published_definition, published_version, published_at IS NOT NULL "
                                "FROM flows ORDER BY id")).all()
-        assert flows == [(1, '{"nodes": [1]}', '{"nodes": [1]}', 2, True), (2, '{"nodes": [2]}', '{"nodes": [2]}', None, True)]
-        marked = c.execute(text("SELECT flow_id, version, publish_message FROM flow_versions WHERE published_at IS NOT NULL")).all()
-        assert marked == [(1, 2, "published at the upgrade")]
+        # a flow with no version gets its definition as version 1, so that what is published has a number
+        assert flows == [(1, '{"nodes": [1]}', '{"nodes": [1]}', 2, True), (2, '{"nodes": [2]}', '{"nodes": [2]}', 1, True)]
+        marked = c.execute(text("SELECT flow_id, version, publish_message FROM flow_versions WHERE published_at IS NOT NULL "
+                                "ORDER BY flow_id")).all()
+        assert marked == [(1, 2, "published at the upgrade"), (2, 1, "published at the upgrade")]
 
 
 def test_0054_git_is_off_and_no_flow_has_a_file_until_an_administrator_configures_it(temporary_database):

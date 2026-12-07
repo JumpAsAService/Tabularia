@@ -226,7 +226,7 @@ func (q *request) groupObjects(g *groupDef) (map[string]map[int64]*groupObject, 
 	}
 	out := map[string]map[int64]*groupObject{}
 	queries := map[string]string{
-		"flow":    `SELECT id, name, project_id, definition, '', 0, '' FROM flows WHERE id = ANY($1)`,
+		"flow":    `SELECT id, name, project_id, coalesce(published_definition, definition), '', 0, '' FROM flows WHERE id = ANY($1)`,
 		"refresh": `SELECT id, name, project_id, '', kind, 0, '' FROM datasources WHERE id = ANY($1)`,
 		"compact": `SELECT id, name, project_id, '', kind, 0, '' FROM datasources WHERE id = ANY($1)`,
 		"sync":    `SELECT id, name, project_id, '', kind, 0, '' FROM datasources WHERE id = ANY($1)`,

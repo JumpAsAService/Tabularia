@@ -31,6 +31,16 @@ def upgrade() -> None:
     op.add_column('flow_versions', sa.Column('published_at', sa.DateTime(), nullable=True))
     op.add_column('flow_versions', sa.Column('published_by', sa.Integer(), sa.ForeignKey('users.id'), nullable=True))
     op.add_column('flow_versions', sa.Column('publish_message', sa.Text(), nullable=True))
+    # a flow whose definition is not its latest version (none at all, or saved without one) gets
+    # it as a version first: the published version always has a number
+    op.execute("""
+        INSERT INTO flow_versions (flow_id, version, definition, note, created_at, created_by)
+        SELECT f.id, coalesce((SELECT max(v.version) FROM flow_versions v WHERE v.flow_id = f.id), 0) + 1, f.definition,
+            'edited', now() AT TIME ZONE 'utc', NULL
+        FROM flows f
+        WHERE f.definition IS DISTINCT FROM (SELECT v.definition FROM flow_versions v WHERE v.flow_id = f.id
+            ORDER BY v.version DESC LIMIT 1)
+    """)
     # every flow there is: what runs today is its published version
     op.execute("""
         UPDATE flows SET published_definition = definition, published_at = now() AT TIME ZONE 'utc',

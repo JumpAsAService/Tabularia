@@ -6,6 +6,8 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,6 +51,7 @@ func init() {
 			{Method: http.MethodPost, Pattern: "/admin/git/check", Handler: adminRole(d, "/admin/git/check", true, checkGit(d))},
 			{Method: http.MethodPost, Pattern: "/admin/git/write-all", Handler: adminRole(d, "/admin/git/write-all", true, gitWriteAll(d))},
 			{Method: http.MethodPost, Pattern: "/admin/git/retry", Handler: adminRole(d, "/admin/git/retry", true, gitRetry(d))},
+			{Method: http.MethodPost, Pattern: "/admin/git/skip", Handler: adminRole(d, "/admin/git/skip", true, gitSkip(d))},
 		}
 	})
 	RegisterJob("flow_git_loop", func(d *Deps) jobs.Job {
@@ -142,6 +145,18 @@ type GitSettingsOut struct {
 	FollowCheckedAt  *time.Time `json:"follow_checked_at"`
 	FilesApplied     int64      `json:"files_applied"`
 	FilesWaiting     int64      `json:"files_waiting"`
+	// the commit the queue waits on (the others wait behind it)
+	FirstWaiting *GitWaitingOut `json:"first_waiting"`
+}
+
+// GitWaitingOut is the first commit waiting.
+type GitWaitingOut struct {
+	ID        int64   `json:"id"`
+	Kind      string  `json:"kind"`
+	Path      *string `json:"path"`
+	Message   string  `json:"message"`
+	LastError *string `json:"last_error"`
+	Attempts  int64   `json:"attempts"`
 }
 
 func gitAllowHTTP() bool {
@@ -166,6 +181,19 @@ func gitOut(ctx context.Context, d *Deps) (*GitSettingsOut, error) {
 	out.OldestWaitingAt, out.NextTryAt = utcp(out.OldestWaitingAt), utcp(out.NextTryAt)
 	err = d.DB.QueryRow(ctx, `SELECT count(*) FILTER (WHERE applied_blob = blob), count(*) FILTER (WHERE applied_blob IS DISTINCT FROM blob)
 		FROM git_follow_files`).Scan(&out.FilesApplied, &out.FilesWaiting)
+	if err != nil {
+		return nil, err
+	}
+	var first GitWaitingOut
+	err = d.DB.QueryRow(ctx, `SELECT id, kind, path, message, last_error, attempts FROM git_outbox WHERE done_at IS NULL
+		ORDER BY id LIMIT 1`).Scan(&first.ID, &first.Kind, &first.Path, &first.Message, &first.LastError, &first.Attempts)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return out, nil
+	}
+	if err == nil {
+		first.Message = scClip(first.Message, 300)
+		out.FirstWaiting = &first
+	}
 	return out, err
 }
 
@@ -318,8 +346,12 @@ func putGitSettings(d *Deps) adminHandler {
 				}
 			}
 			if moved {
-				if _, err := tx.Exec(ctx, `UPDATE git_outbox SET done_at = $1, last_error = 'not written: the repository changed'
-					WHERE done_at IS NULL`, nowNaive()); err != nil {
+				if _, err := tx.Exec(ctx, `UPDATE git_outbox SET done_at = $1, last_error = 'not written: the repository changed',
+					content = NULL WHERE done_at IS NULL`, nowNaive()); err != nil {
+					return err
+				}
+				// the paths were the old place's: the new one's are given by «every flow»
+				if _, err := tx.Exec(ctx, `UPDATE flows SET git_path = NULL WHERE git_path IS NOT NULL`); err != nil {
 					return err
 				}
 			}
@@ -363,6 +395,14 @@ func tokenFollows(kept *gitSettings, in gitSettingsIn) string {
 // remoteOf is the repository the settings say, with the token decrypted.
 func remoteOf(d *Deps, s *gitSettings) (flowgit.Remote, error) {
 	rem := flowgit.Remote{URL: s.URL, Branch: s.Branch, Username: s.Username}
+	// a server with a private authority: its certificate, mounted by the chart (git.caBundle)
+	if file := strings.TrimSpace(os.Getenv("GIT__CA_FILE")); file != "" {
+		ca, err := os.ReadFile(file)
+		if err != nil {
+			return rem, fmt.Errorf("the Git server's authority (GIT__CA_FILE) cannot be read: %w", err)
+		}
+		rem.CABundle = ca
+	}
 	if s.TokenEncrypted != nil && *s.TokenEncrypted != "" {
 		tok, err := d.Fernet.Decrypt(*s.TokenEncrypted)
 		if err != nil {
@@ -468,6 +508,40 @@ func gitRetry(d *Deps) adminHandler {
 			return
 		}
 		out, err := gitOut(r.Context(), d)
+		if err != nil {
+			adminFail(d, w, "git: reading the settings", err)
+			return
+		}
+		server.JSON(w, http.StatusOK, out)
+	}
+}
+
+// gitSkip is POST /admin/git/skip: the first commit waiting is not written (the server refuses
+// it for good: a hook, a protected branch, a secret scanner); the ones behind it go on.
+func gitSkip(d *Deps) adminHandler {
+	return func(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+		ctx := r.Context()
+		var id int64
+		var path *string
+		err := pgx.BeginFunc(ctx, d.DB, func(tx pgx.Tx) error {
+			if err := gitQueueLocked(ctx, tx); err != nil {
+				return err
+			}
+			return tx.QueryRow(ctx, `UPDATE git_outbox SET done_at = $1, last_error = 'not written: skipped by an administrator',
+				content = NULL, next_try_at = NULL WHERE id = (SELECT min(id) FROM git_outbox WHERE done_at IS NULL)
+				RETURNING id, path`, nowNaive()).Scan(&id, &path)
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			adminDetail(w, http.StatusConflict, "No commit is waiting")
+			return
+		}
+		if err != nil {
+			adminFail(d, w, "git: skipping", err)
+			return
+		}
+		audit.Record(ctx, d.DB, d.Log, audit.Event{Actor: &p.User, Action: "git.skip", TargetType: strp("git"),
+			Detail: pyjson.Object{{Key: "entry", Value: id}, {Key: "path", Value: optAny(path)}}})
+		out, err := gitOut(ctx, d)
 		if err != nil {
 			adminFail(d, w, "git: reading the settings", err)
 			return
@@ -677,6 +751,11 @@ func (q *request) gitQueueAll(tx pgx.Tx, folder string, message string) error {
 			x.at, taken[x.withID] = x.withID, true
 		}
 	}
+	for _, x := range all { // then the ones that keep the plain name they have: two flows never swap files
+		if x.at == "" && x.had != nil && *x.had == x.plain && !taken[x.plain] {
+			x.at, taken[x.plain] = x.plain, true
+		}
+	}
 	for _, x := range all {
 		if x.at != "" {
 			continue
@@ -794,15 +873,28 @@ func gitRound(ctx context.Context, d *Deps, now time.Time) error {
 		return nil
 	}
 	defer func() { _, _ = conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, int64(gitLock)) }()
-	s, err := readGit(ctx, conn)
-	if err != nil || !s.Enabled {
-		return err
-	}
 	naive := time.Date(now.Year(), now.Month(), now.Day(), now.Hour(), now.Minute(), now.Second(), 0, time.UTC)
-	if s.follows() {
+	if s, err := readGit(ctx, conn); err != nil || !s.Enabled {
+		return err
+	} else if s.follows() {
 		return followRound(ctx, d, conn, s, naive)
 	}
-	rows, err := conn.Query(ctx, `SELECT id, kind, path, old_path, content, message, author_name, author_email, created_at,
+	// a flow the assistant published (it has no route to the queue) is written now
+	if err := gitCatchUp(ctx, d); err != nil {
+		return err
+	}
+	// the settings and the queue as one moment: entries queued for a new place are never pushed
+	// to the old one
+	snap, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return err
+	}
+	defer snap.Rollback(context.WithoutCancel(ctx)) //nolint:errcheck
+	s, err := readGit(ctx, snap)
+	if err != nil || !s.writes() {
+		return err
+	}
+	rows, err := snap.Query(ctx, `SELECT id, kind, path, old_path, content, message, author_name, author_email, created_at,
 		attempts, next_try_at FROM git_outbox WHERE done_at IS NULL ORDER BY id LIMIT $1`, gitBatch)
 	if err != nil {
 		return err
@@ -826,6 +918,9 @@ func gitRound(ctx context.Context, d *Deps, now time.Time) error {
 	if err := rows.Err(); err != nil || len(entries) == 0 {
 		return err
 	}
+	if err := snap.Commit(ctx); err != nil { // read: the connection writes again below
+		return err
+	}
 	// in order: the first one waiting holds the others back
 	if firstNext != nil && firstNext.After(naive) {
 		return nil
@@ -842,6 +937,7 @@ func gitRound(ctx context.Context, d *Deps, now time.Time) error {
 	if err != nil {
 		return gitFailed(ctx, conn, entries[0], naive, err)
 	}
+	rem.Folder, rem.Writer = s.Folder, gitWriter(d)
 	var shas []string
 	for try := 1; ; try++ {
 		wctx, cancel := context.WithTimeout(ctx, gitTimeout)
@@ -854,6 +950,8 @@ func gitRound(ctx context.Context, d *Deps, now time.Time) error {
 	if err != nil {
 		return gitFailed(ctx, conn, entries[0], naive, err)
 	}
+	// pushed: recorded even when the orchestrator is stopping (else they would be made again)
+	ctx = context.WithoutCancel(ctx)
 	return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
 		// the settings changed while the commits were written (another repository, branch or
 		// folder): what waited was dropped for it, and «every flow» waits for the new place
@@ -927,4 +1025,69 @@ func gitFailed(ctx context.Context, conn *pgxpool.Conn, first gitEntry, now time
 		return err
 	}
 	return cause
+}
+
+// gitWriter is this installation as the folder it writes names it (flowgit.WriterFile): set by
+// GIT__WRITER_ID, or a print of the installation's key (two installations never share one).
+func gitWriter(d *Deps) string {
+	if id := strings.TrimSpace(os.Getenv("GIT__WRITER_ID")); id != "" {
+		return id
+	}
+	key := strings.TrimSpace(strings.Split(d.Config.FernetKey, ",")[0])
+	if key == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("tabularia git writer\x00" + key))
+	return "tabularia-" + hex.EncodeToString(sum[:8])
+}
+
+// gitCatchUp queues the file of a flow the assistant created and published (Python, which writes
+// no queue entry: services/agent/flow_tools.py _publish_new), as a publication would have.
+func gitCatchUp(ctx context.Context, d *Deps) error {
+	rows, err := d.DB.Query(ctx, `SELECT f.id, f.published_by FROM flows f JOIN flow_versions v ON v.flow_id = f.id
+		AND v.version = f.published_version WHERE f.git_path IS NULL AND NOT f.git_managed AND f.published_definition IS NOT NULL
+		AND v.publish_message = 'created by the assistant' ORDER BY f.id LIMIT 20`)
+	if err != nil {
+		return err
+	}
+	type due struct {
+		id int64
+		by *int64
+	}
+	var all []due
+	for rows.Next() {
+		var x due
+		if err := rows.Scan(&x.id, &x.by); err != nil {
+			rows.Close()
+			return err
+		}
+		all = append(all, x)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, x := range all {
+		u, err := loadUserOpt(ctx, d.DB, x.by)
+		if err != nil {
+			return err
+		}
+		q := d.jobRequest(ctx, u)
+		err = pgx.BeginFunc(ctx, d.DB, func(tx pgx.Tx) error {
+			if err := gitQueueLocked(ctx, tx); err != nil {
+				return err
+			}
+			f, err := scanFlow(tx.QueryRow(ctx, `SELECT `+flowColumns+` FROM flows WHERE id = $1 AND git_path IS NULL FOR UPDATE`, x.id))
+			if err != nil || f == nil || f.PublishedDefinition == nil {
+				return err
+			}
+			_, err = q.gitQueueWrite(tx, f, *f.PublishedDefinition, fmt.Sprintf("Publish «%s» (created by the assistant)\n\nFlow: %s",
+				f.Name, f.Name), false)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }

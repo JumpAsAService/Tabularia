@@ -544,10 +544,12 @@ type planRef struct {
 }
 
 type importPlan struct {
-	Name           string    `json:"name"`
-	ExistingFlowID *int64    `json:"existing_flow_id"`
-	References     []planRef `json:"references"`
-	Uploads        []string  `json:"uploads"`
+	Name           string `json:"name"`
+	ExistingFlowID *int64 `json:"existing_flow_id"`
+	// that flow comes from Git: a new version of it is refused (docs/specs/flow-git-follow.md)
+	ExistingFlowGitManaged bool      `json:"existing_flow_git_managed"`
+	References             []planRef `json:"references"`
+	Uploads                []string  `json:"uploads"`
 }
 
 // plan matches every reference of the definition in this installation.
@@ -646,6 +648,13 @@ func (d *Deps) planFlowImport(w http.ResponseWriter, r *http.Request, p *auth.Pr
 	if plan.ExistingFlowID, err = q.sameNameFlow(ids[0], plan.Name); err != nil {
 		q.fail(err)
 		return
+	}
+	if plan.ExistingFlowID != nil {
+		if err := d.DB.QueryRow(q.ctx, `SELECT git_managed FROM flows WHERE id = $1`, *plan.ExistingFlowID).
+			Scan(&plan.ExistingFlowGitManaged); err != nil {
+			q.fail(err)
+			return
+		}
 	}
 	server.JSON(w, http.StatusOK, plan)
 }

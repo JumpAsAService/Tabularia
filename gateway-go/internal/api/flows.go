@@ -135,6 +135,8 @@ type FlowOut struct {
 	// it comes from the branch this installation follows, and only a commit there changes it
 	// (docs/specs/flow-git-follow.md)
 	GitManaged bool `json:"git_managed"`
+	// the branch it follows, said with it (the editor's band), when it comes from Git
+	GitBranch *string `json:"git_branch"`
 }
 
 // FlowDetail is FlowOut with the definition.
@@ -268,7 +270,7 @@ func (q *request) withLocks(flows []*flowRow, items []FlowOut) ([]FlowOut, error
 		}
 	}
 	for i, f := range flows {
-		why, err := q.acc.Blocked(q.ctx, f.shown())
+		why, err := q.acc.Blocked(q.ctx, f.Definition) // what the editor opens (getFlow)
 		if err != nil {
 			return nil, err
 		}
@@ -349,7 +351,14 @@ func (d *Deps) getFlow(w http.ResponseWriter, r *http.Request, p *auth.Principal
 	if q.refused(q.acc.EnsureCanOpen(q.ctx, f.Definition)) {
 		return
 	}
-	server.JSON(w, http.StatusOK, f.detail())
+	out := f.detail()
+	branch := []FlowOut{out.FlowOut}
+	if err := q.withGitBranch(branch); err != nil {
+		q.fail(err)
+		return
+	}
+	out.FlowOut = branch[0]
+	server.JSON(w, http.StatusOK, out)
 }
 
 // deleteFlow is DELETE /flows/{flow_id} (delete_flow): the run history dies with the flow,
@@ -397,6 +406,11 @@ func (q *request) trashFlowTx(tx pgx.Tx, by *auth.User, f *flowRow) error {
 	}
 	// runs this flow's runs started for other objects stay, no longer attached
 	if _, err := keep.Cut(q.ctx, "runs", "parent_run_id", `parent_run_id IN (SELECT id FROM runs WHERE flow_id = $1)`, f.ID); err != nil {
+		return err
+	}
+	// its tests' rows (real rows of its sources) leave the storage when the item does: for the
+	// trash's days, then the grace of always; a restore takes them out of the queue
+	if err := q.queueTestRows(tx, f.ID, keep.On()); err != nil {
 		return err
 	}
 	// its tests come back with it (their key to the flow would delete them with it)
@@ -786,6 +800,8 @@ type FlowVersionOut struct {
 	IsPublished     bool    `json:"is_published"`
 	// the commit of the followed branch it came from (docs/specs/flow-git-follow.md)
 	GitCommit *string `json:"git_commit"`
+	// the reason an administrator gave to publish it although its tests failed (flow-tests.md)
+	PublishForcedReason *string `json:"publish_forced_reason"`
 }
 
 // listFlowVersions is GET /flows/{flow_id}/versions: the history, the newest first.
@@ -800,7 +816,7 @@ func (d *Deps) listFlowVersions(w http.ResponseWriter, r *http.Request, p *auth.
 		return
 	}
 	rows, err := d.DB.Query(q.ctx, `SELECT v.version, v.note, v.created_at, v.created_by, coalesce(nullif(u.full_name, ''), u.email),
-		v.published_at, coalesce(nullif(pu.full_name, ''), pu.email), v.publish_message, v.git_commit
+		v.published_at, coalesce(nullif(pu.full_name, ''), pu.email), v.publish_message, v.git_commit, v.publish_forced_reason
 		FROM flow_versions v LEFT JOIN users u ON u.id = v.created_by LEFT JOIN users pu ON pu.id = v.published_by
 		WHERE v.flow_id = $1 ORDER BY v.version DESC`, f.ID)
 	if err != nil {
@@ -813,7 +829,7 @@ func (d *Deps) listFlowVersions(w http.ResponseWriter, r *http.Request, p *auth.
 		var at time.Time
 		var publishedAt *time.Time
 		if err := rows.Scan(&v.Version, &v.Note, &at, &v.CreatedBy, &v.CreatedByName, &publishedAt, &v.PublishedByName,
-			&v.PublishMessage, &v.GitCommit); err != nil {
+			&v.PublishMessage, &v.GitCommit, &v.PublishForcedReason); err != nil {
 			rows.Close()
 			q.fail(err)
 			return

@@ -3,6 +3,7 @@ import BrandMark from '~/components/ui/BrandMark.vue'
 import HelpMark from '~/components/ui/HelpMark.vue'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { keyNames, platformIsMac } from '~/composables/appKeys'
 import {
   Upload,
   Plus,
@@ -45,8 +46,18 @@ const props = defineProps<{
   canPublish?: boolean
   // the flow comes from Git: nothing to save or publish here (it is changed in the repository)
   gitManaged?: boolean
+  // a save is under way: Save and Publish wait for it (a second click would save twice)
+  saving?: boolean
+  // the draft IS the published version: there is nothing to publish
+  nothingToPublish?: boolean
   publishing?: boolean
 }>()
+
+// the keys of this keyboard: ⌘S on a Mac, Ctrl+S elsewhere
+const keys = keyNames(platformIsMac())
+const saveTitle = computed(() => `${t('toolbar.saveFlowTitle')} (${keys.chord(keys.mod, 'S')})`)
+// why Publish is off (null: it is on); read by assistive technology too, not only in the tooltip
+const publishWhy = computed(() => (!props.canPublish ? t('flowPublish.saveFirst') : props.nothingToPublish ? t('flowPublish.nothingToPublish') : null))
 
 const ENGINE_LABELS: Record<string, string> = { polars: 'Polars', duckdb: 'DuckDB', chdb: 'chDB', clickhouse: 'ClickHouse' }
 const labelOf = (id?: string | null) => (id ? ENGINE_LABELS[id] ?? id : 'Polars')
@@ -118,6 +129,7 @@ const statusIcon = computed(() => {
       :value="flowName"
       :placeholder="$t('toolbar.flowNamePlaceholder')"
       :aria-label="$t('toolbar.flowNamePlaceholder')"
+      :readonly="gitManaged"
       @input="emit('update:flowName', ($event.target as HTMLInputElement).value)"
     />
     <span v-if="dirty && !gitManaged" class="unsaved" :title="$t('toolbar.unsavedTitle')"><span class="dot" aria-hidden="true" />{{ $t('toolbar.unsaved') }}</span>
@@ -134,12 +146,13 @@ const statusIcon = computed(() => {
       :aria-label="$t('toolbar.folderPlaceholder')"
       @update:model-value="emit('update:projectId', $event)"
     />
-    <button v-if="!readOnly && !gitManaged" :disabled="busy" :title="`${$t('toolbar.saveFlowTitle')} (Ctrl+S)`" @click="emit('save')"><Save :size="15" /> {{ $t('toolbar.save') }}</button>
-    <button v-if="!readOnly && !gitManaged" data-testid="publish-button" :disabled="busy || publishing || !canPublish" :title="canPublish ? $t('flowPublish.buttonTitle') : $t('flowPublish.saveFirst')" @click="emit('publish')"><Send :size="15" /> {{ $t('flowPublish.button') }}</button>
+    <button v-if="!readOnly && !gitManaged" :disabled="busy || saving" :title="saveTitle" :aria-keyshortcuts="keys.mac ? 'Meta+S' : 'Control+S'" @click="emit('save')"><Save :size="15" /> {{ $t('toolbar.save') }}</button>
+    <button v-if="!readOnly && !gitManaged" data-testid="publish-button" :disabled="busy || saving || publishing || !!publishWhy" :title="publishWhy ?? $t('flowPublish.buttonTitle')" :aria-describedby="publishWhy ? 'publish-why' : undefined" @click="emit('publish')"><Send :size="15" /> {{ $t('flowPublish.button') }}</button>
+    <span v-if="!readOnly && !gitManaged && publishWhy" id="publish-why" class="sr-only">{{ publishWhy }}</span>
 
     <span class="sep" />
 
-    <template v-if="!readOnly">
+    <template v-if="!readOnly && !gitManaged">
       <button type="button" @click="fileInput?.click()"><Upload :size="15" /> {{ $t('toolbar.uploadFile') }}</button>
       <input
         ref="fileInput"
@@ -152,8 +165,8 @@ const statusIcon = computed(() => {
       />
     </template>
 
-    <button v-if="!readOnly" @click="emit('add-source')"><Plus :size="15" /> {{ $t('toolbar.source') }}</button>
-    <button @click="emit('add-op')"><Plus :size="15" /> {{ $t('toolbar.operation') }}</button>
+    <button v-if="!readOnly && !gitManaged" @click="emit('add-source')"><Plus :size="15" /> {{ $t('toolbar.source') }}</button>
+    <button v-if="!gitManaged" @click="emit('add-op')"><Plus :size="15" /> {{ $t('toolbar.operation') }}</button>
     <button v-if="!readOnly" class="primary" :disabled="!canRun || busy" @click="emit('run')"><Play :size="15" /> {{ $t('toolbar.run') }}</button>
 
     <span class="status muted" :class="statusKind">

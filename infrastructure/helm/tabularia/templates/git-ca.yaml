@@ -1,0 +1,13 @@
+{{- if .Values.git.caCert }}
+# The certificate authority that signed the Git server's certificate (git.caCert): the gateway
+# and the orchestrator trust it besides the public ones (GIT__CA_FILE, see templates/gateway.yaml).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "tabularia.fullname" . }}-git-ca
+  labels:
+    {{- include "tabularia.labels" . | nindent 4 }}
+data:
+  ca.crt: |
+{{ .Values.git.caCert | trim | indent 4 }}
+{{- end }}

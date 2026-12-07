@@ -24,7 +24,7 @@ test('publishFlow posts the message to the gateway and the types carry the new f
 
 test('the editor has the Publish button, enabled for a saved flow that the person may edit', () => {
   assert.match(toolbar, /data-testid="publish-button"/)
-  assert.match(toolbar, /!canPublish/)
+  assert.match(toolbar, /!props\.canPublish/)
   assert.match(toolbar, /flowPublish\.button/)
   assert.match(toolbar, /v-if="!readOnly && !gitManaged" data-testid="publish-button"/)
   assert.match(editor, /@publish="startPublish"/)
@@ -33,7 +33,7 @@ test('the editor has the Publish button, enabled for a saved flow that the perso
 
 test('publishing saves first, stops if the save fails, then asks for the message', () => {
   assert.match(editor, /if \(dirty\.value && !\(await saveFlow\(\)\)\) return/)
-  assert.match(editor, /async function saveFlow\(\): Promise<boolean>/)
+  assert.match(editor, /function saveFlow\(\): Promise<boolean>/)
   assert.match(editor, /<Modal :open="publishOpen"/)
   assert.match(editor, /flowPublish\.messageLabel/)
   assert.match(editor, /maxlength="500"/)
@@ -64,7 +64,7 @@ test('Run and Schedule of a flow never published are disabled with the reason', 
   assert.match(flowsPage, /const neverPublished = \(f: FlowSummary\) => f\.published_version === null/)
   assert.match(flowsPage, /:disabled="runningProd === f\.id \|\| neverPublished\(f\)"/)
   assert.match(flowsPage, /:disabled="neverPublished\(f\)"/)
-  assert.equal((flowsPage.match(/flowPublish\.publishFirst/g) ?? []).length, 2)
+  assert.equal((flowsPage.match(/flowPublish\.publishFirst/g) ?? []).length, 3) // two tooltips and the hidden text they point to
   // a 409 from the server still reaches the person
   assert.match(flowsPage, /toast\.error\(errMessage\(e\)\)/)
 })

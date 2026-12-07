@@ -94,7 +94,8 @@ func followRound(ctx context.Context, d *Deps, conn *pgxpool.Conn, s *gitSetting
 	if !due {
 		return nil
 	}
-	if _, err := conn.Exec(ctx, `UPDATE git_settings SET follow_checked_at = $1 WHERE id = 1`, now); err != nil {
+	// the database's clock, as the webhook's wake is (the pods' clocks may differ)
+	if _, err := conn.Exec(ctx, `UPDATE git_settings SET follow_checked_at = timezone('utc', clock_timestamp()) WHERE id = 1`); err != nil {
 		return err
 	}
 	rem, err := remoteOf(d, s)
@@ -226,12 +227,29 @@ func followSync(ctx context.Context, d *Deps, s *gitSettings, snap *flowgit.Snap
 		if err := rows.Err(); err != nil {
 			return err
 		}
+		// the flows whose file is gone, or whose path now holds another flow's file (it came from
+		// another flow where it was written): by the id they had there, so that a file that
+		// moved finds its flow; what no file finds goes to the trash
+		var leaving []*followRow
+		replaced := map[string]bool{}
 		byOrigin := map[string]*followRow{}
 		for p, r := range known {
-			if _, still := snap.Files[p]; !still && r.flowID != nil {
-				if o := fileOrigin(r.content); o != "" {
-					byOrigin[o] = r
+			f, still := snap.Files[p]
+			switch {
+			case !still:
+				leaving = append(leaving, r)
+			case r.blob != f.Blob && r.flowID != nil:
+				was, is := fileOrigin(r.content), fileOrigin(string(f.Content))
+				if was == "" || is == "" || was == is {
+					continue
 				}
+				replaced[p] = true
+				leaving = append(leaving, r)
+			default:
+				continue
+			}
+			if o := fileOrigin(r.content); o != "" && r.flowID != nil {
+				byOrigin[o] = r
 			}
 		}
 		paths := make([]string, 0, len(snap.Files))
@@ -243,7 +261,8 @@ func followSync(ctx context.Context, d *Deps, s *gitSettings, snap *flowgit.Snap
 		for _, p := range paths {
 			f := snap.Files[p]
 			problem := nilIfBlank(f.Problem)
-			if r, ok := known[p]; ok {
+			r, ok := known[p]
+			if ok && !replaced[p] {
 				if r.blob != f.Blob {
 					if _, err := tx.Exec(ctx, `UPDATE git_follow_files SET blob = $2, content = $3, updated_at = $4, commit = $5,
 						subject = $6, error = $7, missing = NULL WHERE id = $1`,
@@ -257,17 +276,24 @@ func followSync(ctx context.Context, d *Deps, s *gitSettings, snap *flowgit.Snap
 			if v := byOrigin[fileOrigin(string(f.Content))]; v != nil && !taken[*v.flowID] {
 				flowID, taken[*v.flowID] = v.flowID, true
 			}
+			if ok { // the path holds another flow's file now: it starts again, with that flow
+				if _, err := tx.Exec(ctx, `UPDATE git_follow_files SET blob = $2, content = $3, updated_at = $4, commit = $5,
+					subject = $6, error = $7, missing = NULL, flow_id = $8, applied_blob = NULL, applied_at = NULL WHERE id = $1`,
+					r.id, f.Blob, string(f.Content), now, snap.Commit, snap.Subject, problem, flowID); err != nil {
+					return err
+				}
+				continue
+			}
 			if _, err := tx.Exec(ctx, `INSERT INTO git_follow_files (path, blob, content, flow_id, updated_at, commit, subject, error)
 				VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, p, f.Blob, string(f.Content), flowID, now, snap.Commit, snap.Subject, problem); err != nil {
 				return err
 			}
 		}
-		for p, r := range known {
-			if _, still := snap.Files[p]; still {
-				continue
-			}
-			if _, err := tx.Exec(ctx, `DELETE FROM git_follow_files WHERE id = $1`, r.id); err != nil {
-				return err
+		for _, r := range leaving {
+			if !replaced[r.path] {
+				if _, err := tx.Exec(ctx, `DELETE FROM git_follow_files WHERE id = $1`, r.id); err != nil {
+					return err
+				}
 			}
 			if r.flowID == nil || taken[*r.flowID] {
 				continue
@@ -282,7 +308,7 @@ func followSync(ctx context.Context, d *Deps, s *gitSettings, snap *flowgit.Snap
 			if err := q.trashFlowTx(tx, nil, f); err != nil {
 				return err
 			}
-			gone = append(gone, trashed{f, p})
+			gone = append(gone, trashed{f, r.path})
 		}
 		_, err = tx.Exec(ctx, `UPDATE git_settings SET follow_commit = $1, follow_read_at = $2 WHERE id = 1`, snap.Commit, now)
 		return err
@@ -332,10 +358,19 @@ func followApply(ctx context.Context, d *Deps, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	mapped, err := q.gitReferenceMap()
+	if err != nil {
+		return err
+	}
 	for pass := 0; pass < gitFollowPasses && len(waiting) > 0; pass++ {
+		// read again at each pass: a flow the previous pass made is a candidate now
+		cat, err := q.gitCatalog()
+		if err != nil {
+			return err
+		}
 		var next []*followRow
 		for _, r := range waiting {
-			applied, err := q.followApplyFile(s, r, now)
+			applied, err := q.followApplyFile(s, r, now, cat, mapped)
 			if err != nil {
 				return err
 			}
@@ -396,7 +431,7 @@ var errFollowStale = errors.New("the followed file or the settings changed meanw
 // made the draft and the published version, in one transaction that checks the settings and the
 // file are still the ones read. false with the reason kept on the file when it cannot be applied;
 // an error only for what is not the file's (the database).
-func (q *request) followApplyFile(s *gitSettings, r *followRow, now time.Time) (bool, error) {
+func (q *request) followApplyFile(s *gitSettings, r *followRow, now time.Time, cat *flowCatalog, mapped map[string]int64) (bool, error) {
 	ctx := q.ctx
 	stop := func(why string, missing []FollowMissing) (bool, error) {
 		var m any
@@ -431,14 +466,6 @@ func (q *request) followApplyFile(s *gitSettings, r *followRow, now time.Time) (
 	if len(folders) == 0 {
 		return stop("A flow's file is in a folder under the repository's folder: this one is at its top", nil)
 	}
-	cat, err := q.gitCatalog()
-	if err != nil {
-		return false, err
-	}
-	mapped, err := q.gitReferenceMap()
-	if err != nil {
-		return false, err
-	}
 	// a reference the file names without a name (an object gone where it was written, or a file
 	// written by hand) is never matched by its number: ids of two installations say nothing of
 	// each other. Only the map may say what stands for it, by the reference itself
@@ -452,9 +479,24 @@ func (q *request) followApplyFile(s *gitSettings, r *followRow, now time.Time) (
 			}
 		}
 		if label.Name == nil {
-			return &catObj{ID: -1}, "unnamed"
+			return &catObj{ID: -1}, "unmatched"
 		}
-		return nil, ""
+		// by its name in a folder of the same path, or the only one of its name: never by its id,
+		// which says nothing of an object of another installation
+		var named []*catObj
+		for i := range cands {
+			if cands[i].Name != *label.Name {
+				continue
+			}
+			if sameFolder(cands[i].Folder, label.Folder) {
+				return &cands[i], "path"
+			}
+			named = append(named, &cands[i])
+		}
+		if len(named) == 1 {
+			return named[0], "name"
+		}
+		return &catObj{ID: -1}, "unmatched"
 	}
 	plan, byRef, err := q.planWith(cat, file, def, first)
 	if err != nil {
@@ -467,12 +509,12 @@ func (q *request) followApplyFile(s *gitSettings, r *followRow, now time.Time) (
 	var missing []FollowMissing
 	chosen := map[string]*catObj{}
 	for key, pr := range byRef {
-		if pr.Match != nil && pr.How != "unnamed" {
+		if pr.Match != nil && pr.How != "unmatched" {
 			chosen[key] = pr.Match
 		}
 	}
 	for _, pr := range plan.References {
-		if pr.Match == nil || pr.How == "unnamed" {
+		if pr.Match == nil || pr.How == "unmatched" {
 			m := FollowMissing{Kind: pr.Kind, Name: derefOr(pr.Name, pr.Ref), Folder: pr.Folder, Type: pr.Type, Note: pr.Note}
 			if m.Folder == nil {
 				m.Folder = []string{}
@@ -955,7 +997,7 @@ func putGitMap(d *Deps) adminHandler {
 			adminFail(d, w, "git: the map", err)
 			return
 		}
-		if _, err := d.DB.Exec(ctx, `UPDATE git_settings SET follow_wake_at = $1 WHERE id = 1`, nowNaive()); err != nil {
+		if _, err := d.DB.Exec(ctx, `UPDATE git_settings SET follow_wake_at = timezone('utc', clock_timestamp()) WHERE id = 1`); err != nil {
 			adminFail(d, w, "git: the map", err)
 			return
 		}
@@ -976,7 +1018,7 @@ func gitSync(d *Deps) adminHandler {
 			adminDetail(w, http.StatusConflict, "This installation follows no branch")
 			return
 		}
-		if _, err := d.DB.Exec(r.Context(), `UPDATE git_settings SET follow_wake_at = $1 WHERE id = 1`, nowNaive()); err != nil {
+		if _, err := d.DB.Exec(r.Context(), `UPDATE git_settings SET follow_wake_at = timezone('utc', clock_timestamp()) WHERE id = 1`); err != nil {
 			adminFail(d, w, "git: waking the loop", err)
 			return
 		}
@@ -1038,7 +1080,7 @@ func gitWebhook(d *Deps) http.HandlerFunc {
 			adminDetail(w, http.StatusUnauthorized, "The request is not signed with this installation's secret")
 			return
 		}
-		if _, err := d.DB.Exec(ctx, `UPDATE git_settings SET follow_wake_at = $1 WHERE id = 1`, nowNaive()); err != nil {
+		if _, err := d.DB.Exec(ctx, `UPDATE git_settings SET follow_wake_at = timezone('utc', clock_timestamp()) WHERE id = 1`); err != nil {
 			adminFail(d, w, "git: waking the loop", err)
 			return
 		}

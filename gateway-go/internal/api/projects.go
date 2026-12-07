@@ -342,6 +342,24 @@ func updateProject(d *Deps) authedFunc {
 		}
 		before := *pr
 		name, description, parent := optStr(body, "name"), optStr(body, "description"), optInt(body, "parent_id")
+		// a folder holding flows that come from the followed Git branch keeps its name and place:
+		// they are the files' path there (docs/specs/flow-git-follow.md)
+		renamed := name != nil && pyd.Strip(*name) != pr.Name
+		moved := parent != nil && (pr.ParentID == nil || *parent != *pr.ParentID)
+		if renamed || moved {
+			var fromGit bool
+			if err := d.DB.QueryRow(ctx, `WITH RECURSIVE tree AS (SELECT id FROM projects WHERE id = $1
+				UNION ALL SELECT p.id FROM projects p JOIN tree t ON p.parent_id = t.id)
+				SELECT EXISTS (SELECT 1 FROM flows WHERE git_managed AND project_id IN (SELECT id FROM tree))`, id).Scan(&fromGit); err != nil {
+				fail(d, w, "reading the folder's flows", err)
+				return
+			}
+			if fromGit {
+				detail(w, http.StatusConflict, "This folder holds flows that come from Git: its name and place are those of their files "+
+					"in the repository, change them there")
+				return
+			}
+		}
 		// the folder path is part of the names its flows and datasources have in an external
 		// lineage catalog: renaming or moving it renames them all there
 		var lineageNames openlineage.Names

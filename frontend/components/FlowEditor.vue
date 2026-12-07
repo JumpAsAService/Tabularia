@@ -7,9 +7,10 @@ import { Controls, ControlButton } from '@vue-flow/controls'
 import { MiniMap } from '@vue-flow/minimap'
 import { opMeta } from '~/composables/useOpIcons'
 
-import { Table2, BarChart3, FileChartColumn, ClipboardCheck, XCircle, Wand2, Users, Undo2, Redo2, Sparkles, SlidersHorizontal, ShieldAlert, FlaskConical, X, RotateCw, RefreshCw, MoreHorizontal, Plus, Minus, Maximize, Lock, LockOpen, GitBranch } from 'lucide-vue-next'
+import { Table2, BarChart3, FileChartColumn, ClipboardCheck, XCircle, Wand2, Users, Undo2, Redo2, Sparkles, SlidersHorizontal, ShieldAlert, FlaskConical, X, RotateCw, RefreshCw, MoreHorizontal, Plus, Minus, Maximize, Lock, LockOpen, GitBranch, LoaderCircle } from 'lucide-vue-next'
 import FlowAssistant from '~/components/FlowAssistant.vue'
 import FlowTestsPanel from '~/components/FlowTestsPanel.vue'
+import { importMissingResolved } from '~/composables/flowEditorRules'
 import { publishRefusal, rowsAsArrays, ruleSummary, swapSources, MAX_TEST_ROWS } from '~/composables/flowTests'
 import { useAi, type AiStatus } from '~/composables/useAi'
 import { useApi, errMessage } from '~/composables/useApi'
@@ -171,6 +172,12 @@ const TRANSFORMATION = (kind: string) => kind.startsWith('op:') && kind !== 'op:
 function deniedToObserver(): boolean {
   if (!observerOnly.value) return false
   setStatus(t('flowEditor.readOnlyNodes'), 'error')
+  return true
+}
+// A flow from Git is changed in the repository: nothing is added, removed or linked here.
+function deniedToGit(): boolean {
+  if (!gitManaged.value) return false
+  setStatus(t('flowEditor.gitReadOnly'), 'error')
   return true
 }
 
@@ -862,16 +869,30 @@ const loadBlocked = ref('')
 // the flow, so «changes not published» follows every save without another call)
 // A flow from Git is changed in the repository: here it opens, runs a preview, and does not save.
 const gitManaged = ref(false)
+const gitBranch = ref<string | null>(null) // the branch it follows
 const publishedVersion = ref<number | null>(null)
 const hasUnpublished = ref(true)
-function adoptPublishState(f: { published_version?: number | null; has_unpublished_changes?: boolean; git_managed?: boolean }) {
+function adoptPublishState(f: { published_version?: number | null; has_unpublished_changes?: boolean; git_managed?: boolean; git_branch?: string | null }) {
   gitManaged.value = !!f.git_managed
+  gitBranch.value = f.git_managed ? (f.git_branch ?? null) : null
   publishedVersion.value = f.published_version ?? null
   hasUnpublished.value = f.has_unpublished_changes ?? true
 }
 
-// Returns whether the draft is saved (the publication waits for it).
-async function saveFlow(): Promise<boolean> {
+// Returns whether the draft is saved (the publication waits for it). A save under way is not started
+// twice: a second click (or Ctrl+S) gets the same answer, so a new flow is not created two times.
+const saving = ref(false)
+let savingNow: Promise<boolean> | null = null
+function saveFlow(): Promise<boolean> {
+  if (savingNow) return savingNow
+  saving.value = true
+  savingNow = saveFlowNow().finally(() => {
+    saving.value = false
+    savingNow = null
+  })
+  return savingNow
+}
+async function saveFlowNow(): Promise<boolean> {
   if (deniedToObserver()) return false
   if (gitManaged.value) return false
   if (loadBlocked.value) {
@@ -913,6 +934,15 @@ async function saveFlow(): Promise<boolean> {
 }
 
 // ── Tests of the flow (the «Tests» tab) ─────────────────────────────────────
+// The tests run on the SAVED draft, while their rows and expected result are taken from the canvas:
+// what the canvas holds is saved first, and nothing goes on when that fails. A flow from Git is not saved.
+async function saveBeforeTests(): Promise<boolean> {
+  if (gitManaged.value || observerOnly.value) return true
+  history.flush()
+  if (flowId.value === null) return false
+  if (dirty.value) return await saveFlow()
+  return true
+}
 // The nodes a test may check (every step of the canvas, not its comments) and the sources it brings
 // rows for (those with data: a source with no file has no row to take).
 const testNodes = computed(() =>
@@ -968,10 +998,13 @@ const publishRefused = ref<PublishRefusal | null>(null)
 const testsRefresh = ref(0)
 const forceReason = ref('')
 const canPublish = computed(() => !observerOnly.value && flowId.value !== null)
+// nothing to publish: the draft is the published version (the server would answer 200 all the same)
+const nothingToPublish = computed(() => publishedVersion.value !== null && !hasUnpublished.value && !dirty.value)
 async function startPublish() {
-  if (!canPublish.value) return
+  if (!canPublish.value || nothingToPublish.value || saving.value) return
   history.flush()
   if (dirty.value && !(await saveFlow())) return // not saved: saveFlow said why, nothing is published
+  if (publishedVersion.value !== null && !hasUnpublished.value) { setStatus(t('flowPublish.nothingToPublish'), 'info'); return }
   publishMessage.value = ''
   publishRefused.value = null
   forceReason.value = ''
@@ -1080,7 +1113,7 @@ function fitReadable(duration = 0) {
 // user may change flows. What it builds comes back as a whole canvas, applied here
 // as one Undo step; the nodes it touched glow for a moment.
 const aiStatus = ref<AiStatus | null>(null)
-const aiReady = computed(() => !!aiStatus.value?.enabled && !!aiStatus.value.models.length && !observerOnly.value)
+const aiReady = computed(() => !!aiStatus.value?.enabled && !!aiStatus.value.models.length && !observerOnly.value && !gitManaged.value)
 const rightTab = ref<'node' | 'assistant'>('node')
 // the node the user is pointing the assistant at: not the empty source a new flow starts with
 const assistantSelection = computed(() => {
@@ -1271,6 +1304,7 @@ function invalidateStats(fromId?: string, columnsToo = false) {
 }
 
 function removeEdgeById(id: string) {
+  if (deniedToGit()) return
   const edge = getEdges.value.find((e) => e.id === id)
   if (!edge) return
   const isSeq = (edge.targetHandle as string) === 'seq-in'
@@ -1285,6 +1319,7 @@ function removeEdgeById(id: string) {
 provide('flowEdgeRemove', removeEdgeById)
 
 onConnect((conn: Connection) => {
+  if (deniedToGit()) return
   const seqSource = (conn.sourceHandle as string) === 'seq-out'
   const seqTarget = (conn.targetHandle as string) === 'seq-in'
   // the SEQUENCE edges connect only seq-out (right) → seq-in (left): a source/data entry has
@@ -1416,6 +1451,7 @@ function targetSourceId(): string {
 
 async function onUpload(file: File) {
   if (deniedToObserver()) return
+  if (deniedToGit()) return
   const sid = targetSourceId()
   await loadFile(sid, file, undefined, (res) => {
     // a workbook with several sheets: which ones, while the first one converts
@@ -1517,6 +1553,7 @@ async function pollConversion(sid: string, taskId: string, parquetKey: string) {
 
 function addSource(): string {
   if (deniedToObserver()) return ''
+  if (deniedToGit()) return ''
   const id = `src-${++sourceCounter}`
   addNodes({
     id,
@@ -1537,6 +1574,7 @@ function addSource(): string {
 // Before, the three ways gave three outcomes, and always a branch (critique of 2026-11-10).
 // Everything happens in one go: ONE step of the history undoes the whole insertion.
 function addStep(parentId: string, opType: string, params: Record<string, any>, opts: StepOptions & { reveal?: boolean; step?: { type: string; data: Record<string, any> } } = {}): string | null {
+  if (deniedToGit()) return null
   finishSlide() // a slide still going: the plan is made on where the nodes end up
   // a step node (a model, a prediction) is the same step with a node of its own kind: its ids are the control nodes'
   const id = opts.step ? `ctl-${outputCounter + 1}` : `op-${opCounter + 1}`
@@ -1967,6 +2005,7 @@ function dropOnCanvas(ev: DragEvent) {
   endDropHint()
   const kind = ev.dataTransfer?.getData('application/tabularia')
   if (!kind || loadBlocked.value) return // a flow that cannot be opened takes nothing under its notice
+  if (deniedToGit()) return
   if (!TRANSFORMATION(kind) && deniedToObserver()) return
   const position = screenToFlowCoordinate({ x: ev.clientX, y: ev.clientY })
   fitView_ = false // the node goes where it was dropped: a new flow's pending fit must not move the view
@@ -2105,10 +2144,11 @@ function dropOnCanvas(ev: DragEvent) {
 
 // What replaces an imported flow's missing reference: choosing one of these in the panel
 // clears the node's «to fix» warning (importMissing)
-const IMPORT_REF_KEYS = ['datasourceId', 'connectionId', 'mirrorConnectionId', 'flowId', 'environmentId', 'registryId', 'scriptId', 'bayesModelId']
+// (a node can lack several: the warning goes away when all the empty ones are filled)
 function patchSelected(patch: Record<string, any>) {
   if (!selectedId.value) return
-  if (findNode(selectedId.value)?.data?.importMissing && IMPORT_REF_KEYS.some((k) => patch[k] != null)) {
+  const current = findNode(selectedId.value)?.data
+  if (current?.importMissing && importMissingResolved(current, patch)) {
     patch = { ...patch, importMissing: undefined }
   }
   updateNodeData(selectedId.value, patch)
@@ -2142,6 +2182,7 @@ function deleteSelected() {
 
 function deleteNodes(ids: string[]) {
   if (!ids.length) return
+  if (deniedToGit()) return
   finishSlide()
   // the preview and the columns of the nodes going away must no longer write anything
   previewSeq++
@@ -2203,6 +2244,7 @@ function newNodeId(n: ClipNode): string {
 
 function pasteClip(clip: FlowClip) {
   if (loadBlocked.value) return
+  if (deniedToGit()) return
   const step = 40 * ++pasteCount
   // an observer pastes what they could add by hand too: the transformations
   const allowed = (n: ClipNode) => !observerOnly.value || n.type === 'operation'
@@ -2265,7 +2307,11 @@ function onKeydown(e: KeyboardEvent) {
   // browser's «Save page»)
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
     e.preventDefault()
-    if (runDialogOpen.value || observerOnly.value || gitManaged.value) return
+    if (runDialogOpen.value || observerOnly.value) return
+    if (gitManaged.value) {
+      setStatus(t('flowEditor.gitSaveHint'), 'info')
+      return
+    }
     // a field of the node's panel records its value on «change», which fires when it loses
     // the focus: saved at once, the flow kept the value from before the one just typed (and
     // nothing said it was not saved). The field gives its value, then takes the focus back.
@@ -3518,10 +3564,13 @@ async function executeRun(publish: PublishSpec | null) {
 // server-side orchestration (flows with control nodes): the gateway does refresh →
 // output → runflow. It returns at once, the flow's history is polled.
 async function executeOrchestration() {
+  // the editor runs the DRAFT: what the canvas holds is saved first (a flow from Git has nothing to save)
+  history.flush()
+  if (dirty.value && !(await saveFlow())) return
   busy.value = true
   pollToken++
   try {
-    const { run_id } = await flowsApi.runNow(flowId.value!)
+    const { run_id } = await flowsApi.runNow(flowId.value!, 'development', true)
     setStatus(t('flowEditor.orchestrationStarted'), 'busy')
     void following(() => pollOrchestration(run_id))
   } catch (e) {
@@ -3801,7 +3850,9 @@ async function pollTask(id: string) {
       :published-version="publishedVersion"
       :has-unpublished="hasUnpublished"
       :can-publish="canPublish"
+      :nothing-to-publish="nothingToPublish"
       :git-managed="gitManaged"
+      :saving="saving"
       :publishing="publishing"
       @publish="startPublish"
       @update:flow-name="flowName = $event"
@@ -3809,7 +3860,7 @@ async function pollTask(id: string) {
     />
     <p v-if="gitManaged" class="git-band" role="status" data-testid="git-band">
       <GitBranch :size="14" aria-hidden="true" />
-      <span>{{ $t('flowEditor.gitManaged') }}</span>
+      <span>{{ gitBranch ? $t('flowEditor.gitManagedBranch', { branch: gitBranch }) : $t('flowEditor.gitManaged') }}</span>
     </p>
     <p v-if="alsoOpenBy.length" class="also-open" role="status">
       <Users :size="14" aria-hidden="true" />
@@ -3819,7 +3870,7 @@ async function pollTask(id: string) {
 
     <div class="sidebar" data-tour="editor-palette">
       <OpSidebar
-        :operations="operations" :read-only="observerOnly" :scripting="scriptingAvailable" :containers="containersAvailable"
+        :operations="operations" :read-only="observerOnly || gitManaged" :scripting="scriptingAvailable" :containers="containersAvailable"
         :scripting-off="scriptingEditor.state.value?.disabled_reason === 'kubernetes'"
         :containers-off="registriesEditor.state.value?.disabled_reason === 'kubernetes'"
         :mlflow-connections="connectionsList.filter((c) => c.db_type === 'mlflow').length"
@@ -3997,7 +4048,7 @@ async function pollTask(id: string) {
         :script-trials="scriptTrials"
         :flow-dirty="dirty"
         :has-data-out="selectedHasDataOut"
-        :read-only="observerOnly"
+        :read-only="observerOnly || gitManaged"
         @script-run="runScriptNode"
         @script-check="(id: string) => runScriptNode(id, 'prior_predictive')"
         @update="patchSelected"
@@ -4243,6 +4294,7 @@ async function pollTask(id: string) {
           :read-source="readTestSource"
           :read-result="readTestResult"
           :refresh-key="testsRefresh"
+          :before-run="saveBeforeTests"
         />
         <ChartPanel v-else :columns="preview?.columns ?? []" :query="chartQuery" />
       </div>
@@ -4284,6 +4336,7 @@ async function pollTask(id: string) {
         </label>
         <p v-else class="publish-refused-note">{{ $t('flowTests.cannotForce') }}</p>
       </div>
+      <p v-if="publishing" class="publish-running" role="status" data-testid="publish-running"><LoaderCircle :size="14" class="spin" aria-hidden="true" /> {{ $t('flowPublish.runningTests') }}</p>
       <template #footer>
         <button @click="publishOpen = false">{{ $t('flowPublish.cancel') }}</button>
         <button
@@ -4309,6 +4362,7 @@ async function pollTask(id: string) {
 </template>
 
 <style scoped>
+.publish-running { display: flex; align-items: center; gap: 6px; margin: 10px 0 0; font-size: 12.5px; color: var(--muted); }
 .publish-field { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-size: 12.5px; }
 .publish-field textarea, .publish-field input { width: 100%; resize: vertical; }
 .publish-message { font-family: inherit; } /* a sentence, not code: the global textarea is monospace for SQL */

@@ -17,7 +17,7 @@ from datetime import timedelta
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlmodel import select
+from sqlmodel import select, update
 
 from app.core.config import get_settings
 from app.core.security import hash_password
@@ -346,7 +346,12 @@ def _saved_flow(session, w):
         {"id": "e1", "source": "src-1", "target": "op-1", "targetHandle": "left"},
         {"id": "e2", "source": "op-1", "target": "out-1", "targetHandle": "left"},
     ]}
-    return make_flow(session, name="Orders", project_id=w["sales"], definition=json.dumps(definition), owner_id=w["anna"]).id
+    flow = make_flow(session, name="Orders", project_id=w["sales"], definition=json.dumps(definition), owner_id=w["anna"])
+    # published: what runs and what a schedule runs is the published version (flow-publish.md)
+    flow.published_definition, flow.published_version = flow.definition, 1
+    session.add(flow)
+    session.commit()
+    return flow.id
 
 
 def test_a_saved_flow_is_changed_with_its_difference_in_the_plan(app, world, session):
@@ -584,3 +589,28 @@ def test_a_changed_output_shows_what_it_wrote_and_what_it_will_write(app, world,
     line = next(x for x in plan["actions"][0]["changes"] if x.startswith("~ out-1"))
     assert "output to datasource «open orders»" in line and "DELETE FROM public.customers" in line
     assert "DELETE FROM public.customers" in plan["actions"][0]["words"]
+
+
+def test_a_flow_never_published_or_changed_in_the_plan_is_not_run_nor_scheduled(app, world, session):
+    """docs/specs/flow-publish.md: what runs is a flow's published version, and the assistant does
+    not publish a flow that exists already (its tests run in the editor): such a flow, never
+    published or changed in the same plan, is not run nor scheduled by the plan."""
+    c = TestClient(app)
+    flow_id = _saved_flow(session, world)
+    session.exec(update(Flow).where(Flow.id == flow_id).values(published_definition=None, published_version=None))
+    session.commit()
+    is_error, words = call(c, world["write"], "plan_run_flow", flow_id=flow_id)
+    assert is_error and "never been published" in words
+    is_error, words = call(c, world["write"], "plan_schedule", kind="flow", id=flow_id, cron="0 7 * * *")
+    assert is_error and "never been published" in words
+    # published, then changed by the plan: the change would not run
+    session.exec(update(Flow).where(Flow.id == flow_id).values(published_definition=Flow.definition, published_version=1))
+    session.commit()
+    draft = ok(c, world["write"], "flow_draft_open", flow_id=flow_id)["draft_id"]
+    ok(c, world["write"], "flow_change_step", draft_id=draft, node="op-1",
+       params={"column": "status", "operator": "eq", "value": "late"})
+    ok(c, world["write"], "plan_save_flow", draft_id=draft)
+    is_error, words = call(c, world["write"], "plan_run_flow", flow_id=flow_id)
+    assert is_error and "would not run" in words
+    is_error, words = call(c, world["write"], "plan_run_flow", draft_id=draft)
+    assert is_error and "would not run" in words

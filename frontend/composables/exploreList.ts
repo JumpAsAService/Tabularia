@@ -31,6 +31,8 @@ export interface RowFacts {
   fixedFolder?: boolean
   /** a datasource imported from a database (its snapshot can be refreshed) */
   dbDatasource?: boolean
+  /** a flow that comes from Git: it is renamed, moved and deleted in the repository */
+  gitManaged?: boolean
 }
 
 function applies(a: RowAction, r: RowFacts): boolean {
@@ -42,12 +44,12 @@ function applies(a: RowAction, r: RowFacts): boolean {
     // pinned to the person's home page (the Favourites widget): the objects, not folders nor connections
     // (nor the Bayesian models: the home page's favourites do not know them yet)
     case 'favourite': return r.kind !== 'folder' && r.kind !== 'connection' && r.kind !== 'bayes'
-    case 'rename': return r.kind !== 'connection'
+    case 'rename': return r.kind !== 'connection' && !r.gitManaged
     case 'duplicate': return r.kind !== 'folder'
     // the flow as a JSON file, to import it elsewhere
     case 'exportJson': return r.kind === 'flow'
-    case 'move': return !(r.kind === 'folder' && r.fixedFolder)
-    case 'delete': return !(r.kind === 'folder' && r.fixedFolder)
+    case 'move': return !(r.kind === 'folder' && r.fixedFolder) && !r.gitManaged
+    case 'delete': return !(r.kind === 'folder' && r.fixedFolder) && !r.gitManaged
   }
 }
 

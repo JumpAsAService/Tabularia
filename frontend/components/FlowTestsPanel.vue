@@ -32,6 +32,8 @@ const props = defineProps<{
   readResult: (nodeId: string, test: FlowTestOut, limit: number) => Promise<TestExpected>
   /** changes when the tests ran elsewhere (a publication runs them all): the list is read again */
   refreshKey?: number
+  /** the tests run on the SAVED draft: saves what the canvas has first; false = it could not, so nothing goes on */
+  beforeRun?: () => Promise<boolean>
 }>()
 
 const { t } = useI18n()
@@ -74,6 +76,7 @@ async function run(testId?: number) {
   if (props.flowId === null || running.value !== null) return
   running.value = testId ?? 'all'
   try {
+    if (props.beforeRun && !(await props.beforeRun())) return // the draft is not saved: the tests would run on an older one
     const out = await flowsApi.runTests(props.flowId, testId)
     adopt(out)
     const failed = out.filter((o) => !o.passed).length
@@ -101,13 +104,13 @@ const editing = computed(() => (form.value?.id != null ? tests.value.find((x) =>
 function newTest() {
   const pick = props.selectedId && props.nodes.some((n) => n.id === props.selectedId) ? props.selectedId : props.nodes[props.nodes.length - 1]?.id ?? ''
   formError.value = ''
-  form.value = { id: null, name: '', nodeId: pick, rules: [], expectedMode: 'keep', retake: true }
+  form.value = { id: null, name: '', nodeId: pick, rules: [], expectedMode: 'clear', retake: true }
 }
 function editTest(x: FlowTestOut) {
   formError.value = ''
   form.value = {
     id: x.id, name: x.name, nodeId: x.node_id, rules: x.expectations.map(ruleToDraft),
-    expectedMode: 'keep', retake: false,
+    expectedMode: x.expected ? 'keep' : 'clear', retake: false,
   }
 }
 function addRule() { form.value?.rules.push(emptyDraft('row_count')) }
@@ -136,6 +139,8 @@ async function save() {
   if (isNew && !props.sources.length) { formError.value = t('flowTests.noSources'); return }
   saving.value = true
   try {
+    // the rows and the expected result are taken from the canvas, the test runs on the saved draft: saved first
+    if (props.beforeRun && !(await props.beforeRun())) { formError.value = t('flowTests.saveDraftFailed'); return }
     let saved: FlowTestOut
     if (isNew || f.retake) {
       const sources = await readSources()
@@ -154,7 +159,7 @@ async function save() {
       } catch (e) {
         toast.error(t('flowTests.expectedFailed', { error: errMessage(e) }))
       }
-    } else if (f.expectedMode === 'clear') {
+    } else if (f.expectedMode === 'clear' && saved.expected) {
       saved = await flowsApi.updateTest(saved.id, { clear_expected: true })
     }
     const at = tests.value.findIndex((x) => x.id === saved.id)

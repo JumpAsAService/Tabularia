@@ -268,7 +268,7 @@ def test_a_plan_made_in_the_chat_waits_for_the_persons_click(app, world, session
     # the next turn knows: the plan's state is in its context
     script = Script("It is created.")
     done_of(turn(anna, monkeypatch, script, "is it done?", chat_id))
-    assert f"plan {plan['id']}: applied" in script.instructions[0] and f"Flow «{flow.name}» created." in script.instructions[0]
+    assert f"plan {plan['id']}: applied" in script.instructions[0] and f"Flow «{flow.name}» created and published." in script.instructions[0]
 
 
 def test_the_next_turn_changes_the_same_plan(app, world, session, monkeypatch):

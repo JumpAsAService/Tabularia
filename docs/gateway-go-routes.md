@@ -620,7 +620,7 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | DELETE | `/admin/workers/{kind}/scaling` | `give_back` | **Go** |
 | PUT | `/admin/workers/{kind}/scaling` | `scala` | **Go** |
 
-## Go only (124)
+## Go only (125)
 
 | Method | Path | Served by |
 |---|---|---|
@@ -634,6 +634,7 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | GET | `/admin/git/follow` | **Go** |
 | PUT | `/admin/git/map` | **Go** |
 | POST | `/admin/git/retry` | **Go** |
+| POST | `/admin/git/skip` | **Go** |
 | POST | `/admin/git/sync` | **Go** |
 | POST | `/admin/git/webhook-secret` | **Go** |
 | POST | `/admin/git/write-all` | **Go** |

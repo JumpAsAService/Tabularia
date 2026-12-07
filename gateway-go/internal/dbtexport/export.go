@@ -136,7 +136,9 @@ type Connection struct {
 	Username, Database, DBSchema, Extra, Secret string
 }
 
-const flowColumns = `id, name, description, project_id, owner_id, definition, engine, production_engine`
+// the definition is what runs: the published version, or the draft of a flow never published
+// (docs/specs/flow-publish.md), as the exported flow itself is (api/flows_dbt.go)
+const flowColumns = `id, name, description, project_id, owner_id, coalesce(published_definition, definition), engine, production_engine`
 
 func scanFlow(row pgx.Row) (*Flow, error) {
 	var f Flow
@@ -602,7 +604,9 @@ func (p *Project) layout() pyjson.Object {
 func (p *Project) origin(f *Flow) pyjson.Object {
 	var version *int64
 	var created *time.Time
-	err := p.row(`SELECT version, created_at FROM flow_versions WHERE flow_id = $1 ORDER BY version DESC LIMIT 1`, f.ID).Scan(&version, &created)
+	// the version that runs (the published one), or the latest of a flow never published
+	err := p.row(`SELECT v.version, v.created_at FROM flow_versions v JOIN flows f ON f.id = v.flow_id WHERE v.flow_id = $1
+		AND (f.published_version IS NULL OR v.version = f.published_version) ORDER BY v.version DESC LIMIT 1`, f.ID).Scan(&version, &created)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		pyval.Throw(err)
 	}

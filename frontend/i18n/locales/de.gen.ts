@@ -2,6 +2,11 @@
 // The base locale (de.ts) holds nav/settings/login; these are the rest.
 export default {
   "flowPublish": {
+    "nothingToPublish": "Nichts zu veröffentlichen: Der Entwurf ist die veröffentlichte Version",
+    "runningTests": "Tests werden ausgeführt…",
+    "forcedTag": "erzwungen",
+    "forcedTitle": "Veröffentlicht, obwohl ein Test fehlschlug: {reason}",
+    "forcedReason": "erzwungen: {reason}",
     "statePublished": "Veröffentlicht · v{n}",
     "stateChanges": "Nicht veröffentlichte Änderungen",
     "stateNever": "Nie veröffentlicht",
@@ -28,6 +33,7 @@ export default {
     "publishedFromGit": "Aus Git veröffentlicht am {when}"
   },
   "flowTests": {
+    "saveDraftFailed": "Der Flow konnte nicht gespeichert werden, daher wurde auch der Test nicht gespeichert.",
     "tab": "Tests",
     "title": "Tests des Flows",
     "helpLabel": "Hilfe: Tests eines Flows",
@@ -111,9 +117,10 @@ export default {
     "resultTooBig": "Das Ergebnis hat mehr als {n} Zeilen: Nimm einen engeren Knoten oder weniger Zeilen"
   },
   "flowImport": {
+    "versionFromGit": "Er kommt aus Git: Aus einer Datei bekommt er keine neue Version.",
     "title": "Flow importieren",
     "nameTaken": "In diesem Ordner gibt es schon einen Flow mit diesem Namen",
-    "asNew": "Neuer Flow «{name}»",
+    "asNew": "Neuer Flow (der Name bekommt eine Nummer)",
     "asVersion": "Neue Version von «{name}»",
     "referencesTitle": "Verweise der Datei",
     "referencesHint": "Die Datei nennt Objekte, die es hier vielleicht nicht gibt: Wählen Sie, womit sie verknüpft werden, oder lassen Sie sie offen und wählen Sie im Editor.",
@@ -2122,6 +2129,9 @@ export default {
     "loadingEditor": "Editor wird geladen…"
   },
   "flowEditor": {
+    "gitReadOnly": "Dieser Flow kommt aus Git: Er kann hier nicht geändert werden.",
+    "gitSaveHint": "Dieser Flow kommt aus Git: Änderungen gehören ins Repository.",
+    "gitManagedBranch": "Dieser Flow kommt aus Git (Branch «{branch}»): Änderungen gehören ins Repository, per Commit. Hier ist er schreibgeschützt.",
     "miniMapLabel": "Flussübersicht: ziehen, um die Ansicht zu verschieben, scrollen zum Zoomen",
     "gitManaged": "Dieser Flow kommt aus Git: Änderungen gehören ins Repository, per Commit. Hier ist er schreibgeschützt.",
     "leaveTitle": "Nicht gespeicherte Änderungen",
@@ -2216,6 +2226,9 @@ export default {
     "inputOfStep": "Eingabe dieses Schritts — noch nicht eingerichtet. Richten Sie den Schritt im Bereich rechts ein, um sein Ergebnis zu sehen.",
   },
   "flows": {
+    "versionImported": "importiert aus {file}",
+    "versionImportedNoName": "aus einer Datei importiert",
+    "versionPublishedAtUpgrade": "beim Upgrade veröffentlicht",
     "devEngineLabel": "Engine (Entwicklung)",
     "prodEngineLabel": "Engine (Produktion)",
     "sameAsDevEngine": "wie Entwicklung",
@@ -2598,6 +2611,8 @@ export default {
     "sortHint": "Die Zeilen werden nach der ersten Spalte sortiert; die weiteren entscheiden bei gleichen Werten.",
   },
   "projectBrowser": {
+    "fromGit": "aus Git",
+    "fromGitTitle": "Dieser Flow kommt aus Git: Umbenennen, Verschieben und Löschen geschieht im Repository",
     "newViewButton": "Ansicht",
     "kind_dataapi": "Daten-APIs",
     "kind_bayes": "Bayes-Modelle",
@@ -5172,6 +5187,17 @@ export default {
     "download": "Herunterladen"
   },
   "adminGit": {
+    "confirmSkip": "Die Datei dieser Veröffentlichung wird nicht geschrieben; die nächsten Veröffentlichungen laufen weiter. Fortfahren?",
+    "skipped": "Commit übersprungen",
+    "skip": "Diesen Commit überspringen",
+    "stuckTitle": "Ein Commit schlägt immer wieder fehl und hält die nächsten auf",
+    "stuckWhat": "{path} ({kind}): bisher {attempts} Versuche.",
+    "colCommit": "Commit",
+    "confirm": {
+      "enterFollow": "Flows, die hier schon mit Namen und Ordner einer Datei des Branches vorhanden sind, werden übernommen: Entwurf und veröffentlichte Version werden durch die des Branches ersetzt, und sie werden schreibgeschützt.",
+      "leaveFollow": "Jeder Flow aus dem Branch wird zu einem normalen, bearbeitbaren Flow.",
+      "stopWrite": "Veröffentlichungen werden nicht mehr ins Repository geschrieben."
+    },
     "navTitle": "Git",
     "title": "Git-Repository",
     "helpLabel": "Hilfe: Git-Repository",

@@ -134,7 +134,8 @@ func TestABranchThatMovedIsSaid(t *testing.T) {
 		t.Fatal(err)
 	}
 	// a stale clone: made before someone else's commit
-	stale, _, err := open(ctx, r, true)
+	stale, _, done, err := open(ctx, r, true)
+	defer done()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,5 +172,30 @@ func TestAnUnreachableRepositoryIsSaid(t *testing.T) {
 	r := Remote{URL: "file://" + filepath.Join(t.TempDir(), "nothing.git"), Branch: "main"}
 	if _, err := Check(context.Background(), r); err == nil {
 		t.Fatal("a repository that is not there answers")
+	}
+}
+
+func TestTwoInstallationsDoNotWriteOneFolder(t *testing.T) {
+	ctx := context.Background()
+	r := bare(t)
+	r.Folder, r.Writer = "tabularia", "dev-one"
+	if _, err := Apply(ctx, r, []Change{{Kind: "write", Path: "tabularia/F/a.json", Content: []byte("1"), Message: "one"}}, at); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Read(ctx, r, "tabularia/"+WriterFile); err != nil || strings.TrimSpace(string(got)) != "dev-one" {
+		t.Fatalf("the writer's file: %q %v", got, err)
+	}
+	// «every flow» keeps the writer's file
+	if _, err := Apply(ctx, r, []Change{{Kind: "all", Folder: "tabularia", Files: map[string][]byte{"tabularia/F/b.json": []byte("2")},
+		Message: "all"}}, at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Read(ctx, r, "tabularia/"+WriterFile); err != nil {
+		t.Fatal("«every flow» removed the writer's file")
+	}
+	other := r
+	other.Writer = "staging"
+	if _, err := Apply(ctx, other, []Change{{Kind: "write", Path: "tabularia/F/a.json", Content: []byte("x"), Message: "theirs"}}, at); !errors.Is(err, ErrNotOurs) {
+		t.Fatalf("another installation wrote the folder: %v", err)
 	}
 }

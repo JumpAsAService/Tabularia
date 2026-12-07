@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"regexp"
 	"sort"
@@ -399,6 +400,7 @@ func (d *Deps) updateFlowTest(w http.ResponseWriter, r *http.Request, p *auth.Pr
 		raw, _ := json.Marshal(*b.Expectations)
 		t.Expectations = string(raw)
 	}
+	var replaced []TestSource
 	if len(b.Sources) > 0 {
 		written, ref, err := q.writeTestRows(f, b.Sources)
 		if q.refused(ref, err) {
@@ -407,6 +409,9 @@ func (d *Deps) updateFlowTest(w http.ResponseWriter, r *http.Request, p *auth.Pr
 		held := map[string]TestSource{}
 		_ = json.Unmarshal([]byte(t.Sources), &held)
 		for k, v := range written {
+			if old, had := held[k]; had && old.Key != "" && old.Key != v.Key {
+				replaced = append(replaced, old)
+			}
 			held[k] = v
 		}
 		raw, _ := json.Marshal(held)
@@ -430,6 +435,7 @@ func (d *Deps) updateFlowTest(w http.ResponseWriter, r *http.Request, p *auth.Pr
 		server.Refuse(w, &auth.Refusal{Status: 404, Detail: "Test not found"}) // deleted meanwhile
 		return
 	}
+	q.dropTestRows(replaced)
 	q.audit(audit.Event{Action: "flow.test.update", TargetType: strp("flow"), TargetID: &f.ID, TargetLabel: &f.Name,
 		Detail: pyjson.Object{{Key: "test_id", Value: t.ID}, {Key: "name", Value: t.Name}}})
 	server.JSON(w, http.StatusOK, t.out())
@@ -449,6 +455,7 @@ func (d *Deps) deleteFlowTest(w http.ResponseWriter, r *http.Request, p *auth.Pr
 		q.fail(err)
 		return
 	}
+	q.dropTestRows(testRowKeys(t.Sources))
 	q.audit(audit.Event{Action: "flow.test.delete", TargetType: strp("flow"), TargetID: &f.ID, TargetLabel: &f.Name,
 		Detail: pyjson.Object{{Key: "test_id", Value: t.ID}, {Key: "name", Value: t.Name}}})
 	w.WriteHeader(http.StatusNoContent)
@@ -474,6 +481,10 @@ func (d *Deps) runFlowTests(w http.ResponseWriter, r *http.Request, p *auth.Prin
 	outcomes, err := q.runTests(f, f.Definition, body.TestID)
 	if err != nil {
 		q.fail(err)
+		return
+	}
+	if body.TestID != nil && len(outcomes) == 0 {
+		server.Refuse(w, &auth.Refusal{Status: http.StatusNotFound, Detail: "Test not found"}) // not this flow's
 		return
 	}
 	server.JSON(w, http.StatusOK, outcomes)
@@ -577,8 +588,12 @@ func (q *request) runTest(t *flowTestRow, definition, engine string) TestOutcome
 	rules := []TestRule{}
 	_ = json.Unmarshal([]byte(t.Expectations), &rules)
 	o.Passed = true
+	present := map[string]bool{}
+	for _, c := range result.Columns {
+		present[c.Name] = true
+	}
 	for _, rule := range rules {
-		ro := judge(rule, result.Rows)
+		ro := judge(rule, present, result.Rows)
 		o.Passed = o.Passed && ro.Passed
 		o.Rules = append(o.Rules, ro)
 	}
@@ -633,11 +648,32 @@ func compare(a, b any) int {
 	return strings.Compare(fmt.Sprint(a), fmt.Sprint(b))
 }
 
-func same(a, b any) bool { return compare(a, b) == 0 }
+// accepted says whether a result's value is an accepted one: a text is compared as text («01» is
+// not 1), a number as a number; NaN is never accepted.
+func accepted(v, a any) bool {
+	if text, ok := v.(string); ok {
+		return !isNaN(text) && text == fmt.Sprint(a)
+	}
+	if isNaN(v) {
+		return false
+	}
+	return compare(v, a) == 0
+}
+
+// isNaN says whether a value is not a number the preview wrote as one (NaN, written as a text).
+func isNaN(v any) bool {
+	f, ok := number(v)
+	return ok && math.IsNaN(f)
+}
 
 // judge is one rule on the rows.
-func judge(rule TestRule, rows []map[string]any) RuleOutcome {
+func judge(rule TestRule, present map[string]bool, rows []map[string]any) RuleOutcome {
 	ro := RuleOutcome{Rule: rule}
+	// a column the result no longer has fails the rule (renamed or dropped: what a test is for)
+	if (rule.Kind == "accepted_values" || rule.Kind == "range" || rule.Kind == "not_null") && !present[rule.Column] {
+		ro.Found = fmt.Sprintf("no column %s", rule.Column)
+		return ro
+	}
 	switch rule.Kind {
 	case "row_count":
 		n := int64(len(rows))
@@ -674,7 +710,7 @@ func judge(rule TestRule, rows []map[string]any) RuleOutcome {
 			}
 			ok := false
 			for _, a := range rule.Values {
-				if same(v, a) {
+				if accepted(v, a) {
 					ok = true
 					break
 				}
@@ -694,7 +730,7 @@ func judge(rule TestRule, rows []map[string]any) RuleOutcome {
 			if v == nil {
 				continue
 			}
-			if (rule.Min != nil && compare(v, rule.Min) < 0) || (rule.Max != nil && compare(v, rule.Max) > 0) {
+			if isNaN(v) || (rule.Min != nil && compare(v, rule.Min) < 0) || (rule.Max != nil && compare(v, rule.Max) > 0) {
 				outside++
 			}
 		}
@@ -723,6 +759,12 @@ func sameRows(e TestExpected, columns []string, rows []map[string]any) RuleOutco
 					parts[i] = strconv.FormatFloat(f, 'g', -1, 64)
 					continue
 				}
+			}
+			switch v.(type) {
+			case []any, map[string]any:
+				b, _ := json.Marshal(canonical(v)) // nested values: their numbers written one way
+				parts[i] = "json:" + string(b)
+				continue
 			}
 			parts[i] = fmt.Sprintf("%T:%v", v, v) // "1" and 1, "true" and true differ
 		}
@@ -783,4 +825,99 @@ func sameColumnNames(a, b []string) bool {
 		seen[c]--
 	}
 	return true
+}
+
+// canonical is a nested value with its numbers as float64, so that 1e+06 and 1000000 are one.
+func canonical(v any) any {
+	switch x := v.(type) {
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = canonical(e)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			out[k] = canonical(e)
+		}
+		return out
+	case json.Number:
+		if f, err := x.Float64(); err == nil {
+			return f
+		}
+	case int64:
+		return float64(x)
+	}
+	return v
+}
+
+// flowTestsReason is how the queue of the files to delete names the test rows of a flow in the
+// trash.
+func flowTestsReason(flow int64) string { return "flow " + strconv.FormatInt(flow, 10) + " tests" }
+
+// testRowKeys are the files of a test's rows.
+func testRowKeys(sources string) []TestSource {
+	held := map[string]TestSource{}
+	_ = json.Unmarshal([]byte(sources), &held)
+	out := make([]TestSource, 0, len(held))
+	for _, s := range held {
+		if s.Key != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// queueTestRows queues the files of a flow's tests' rows, in the transaction that moves the flow
+// to the trash: for the trash's days (inTrash) and the grace of always.
+func (q *request) queueTestRows(tx pgx.Tx, flowID int64, inTrash bool) error {
+	rows, err := tx.Query(q.ctx, `SELECT sources FROM flow_tests WHERE flow_id = $1`, flowID)
+	if err != nil {
+		return err
+	}
+	var all []TestSource
+	for rows.Next() {
+		var sources string
+		if err := rows.Scan(&sources); err != nil {
+			rows.Close()
+			return err
+		}
+		all = append(all, testRowKeys(sources)...)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	grace := q.d.blobGrace()
+	if inTrash {
+		grace += time.Duration(q.d.trashDays()) * 24 * time.Hour
+	}
+	for _, s := range all {
+		if _, err := tx.Exec(q.ctx, `INSERT INTO pending_blob_deletions (bucket, key, reason, delete_after, created_at, with_parts)
+			VALUES ($1, $2, $3, $4, $5, false)`, s.Bucket, s.Key, flowTestsReason(flowID), now.Add(grace), now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// dropTestRows queues the files no test points at any more (a test's rows replaced, a test
+// deleted).
+func (q *request) dropTestRows(gone []TestSource) {
+	if len(gone) == 0 {
+		return
+	}
+	err := pgx.BeginFunc(q.ctx, q.d.DB, func(tx pgx.Tx) error {
+		for _, s := range gone {
+			if err := q.dropObject(tx, s.Bucket, s.Key, "flow test rows replaced or deleted"); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		q.d.Log.Warn("flow tests: the old rows not queued for deletion", "err", err)
+	}
 }

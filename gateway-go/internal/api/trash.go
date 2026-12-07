@@ -63,6 +63,11 @@ func (d *Deps) trashRestored(ctx context.Context, tx pgx.Tx, back *trash.Listed)
 	if back.Kind == "data_api" {
 		return d.dataAPIRestored(ctx, tx, back)
 	}
+	if back.Kind == "flow" {
+		// its tests' rows stay in the storage
+		_, err := tx.Exec(ctx, `DELETE FROM pending_blob_deletions WHERE reason = $1`, flowTestsReason(back.ObjectID))
+		return nil, err
+	}
 	if back.Kind != "datasource" {
 		return nil, nil
 	}
@@ -145,11 +150,17 @@ func trashUserRules() (gone map[string]string, emptied map[string][]string) {
 // trashPurged is what «delete now» does beyond the item, in its transaction: a datasource's
 // file, due at the end of the item's days, becomes due after the grace of always from now.
 func (d *Deps) trashPurged(ctx context.Context, tx pgx.Tx, gone *trash.Listed, now time.Time) error {
-	if gone.Kind != "datasource" {
+	reason := ""
+	switch gone.Kind {
+	case "datasource":
+		reason = trashFileReason(gone.ObjectID)
+	case "flow":
+		reason = flowTestsReason(gone.ObjectID)
+	default:
 		return nil
 	}
 	_, err := tx.Exec(ctx, `UPDATE pending_blob_deletions SET delete_after = $2 WHERE reason = $1 AND delete_after > $2`,
-		trashFileReason(gone.ObjectID), now.UTC().Add(d.blobGrace()))
+		reason, now.UTC().Add(d.blobGrace()))
 	return err
 }
 

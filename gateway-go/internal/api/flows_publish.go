@@ -26,6 +26,9 @@ const neverPublished = "This flow has never been published: open it in the edito
 
 const publishMessageMax = 500
 
+// errPublishRaced rolls back a publication another one overtook.
+var errPublishRaced = errors.New("published meanwhile by someone else")
+
 func init() {
 	register("flows_publish", func(d *Deps) []server.Route {
 		return []server.Route{{Method: http.MethodPost, Pattern: "/flows/{flow_id}/publish",
@@ -120,10 +123,11 @@ func (d *Deps) publishFlow(w http.ResponseWriter, r *http.Request, p *auth.Princ
 	// someone else's schedule: what runs now reads or writes more than what ran
 	before := *f
 	before.Definition = f.running()
+	schedule := f.RunSchedule
 	off := q.guardSomeoneElsesSchedule(&before, &draft, false)
-	f.RunSchedule, f.RunScheduledBy, f.NextRunAt = before.RunSchedule, before.RunScheduledBy, before.NextRunAt
 	now := time.Now().UTC()
 	var version int64
+	raced := false
 	err = pgx.BeginFunc(q.ctx, d.DB, func(tx pgx.Tx) error {
 		// first: the Git queue's order is the order its transactions commit in
 		if err := gitQueueLocked(q.ctx, tx); err != nil {
@@ -133,10 +137,25 @@ func (d *Deps) publishFlow(w http.ResponseWriter, r *http.Request, p *auth.Princ
 			ORDER BY version DESC LIMIT 1`, f.ID, draft).Scan(&version); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(q.ctx, `UPDATE flows SET published_definition = $2, published_version = $3, published_at = $4,
-			published_by = $5, run_schedule = $6, run_scheduled_by = $7, next_run_at = $8 WHERE id = $1`,
-			f.ID, draft, version, now, p.User.ID, f.RunSchedule, f.RunScheduledBy, f.NextRunAt); err != nil {
+		// what was published when the tests began is still what is published: two publications
+		// that cross do not undo each other (the second one is asked again)
+		tag, err := tx.Exec(q.ctx, `UPDATE flows SET published_definition = $2, published_version = $3, published_at = $4,
+			published_by = $5 WHERE id = $1 AND published_version IS NOT DISTINCT FROM $6`,
+			f.ID, draft, version, now, p.User.ID, f.PublishedVersion)
+		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() == 0 {
+			raced = true
+			return errPublishRaced
+		}
+		// the schedule is turned off only as it was when it was judged: a change made meanwhile
+		// (its owner's, the scheduler's next slot) is kept
+		if off != nil {
+			if _, err := tx.Exec(q.ctx, `UPDATE flows SET run_schedule = NULL, run_scheduled_by = NULL, next_run_at = NULL
+				WHERE id = $1 AND run_schedule IS NOT DISTINCT FROM $2`, f.ID, schedule); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(q.ctx, `UPDATE flow_versions SET published_at = $3, published_by = $4, publish_message = $5,
 			publish_forced_reason = $6 WHERE flow_id = $1 AND version = $2`, f.ID, version, now, p.User.ID, nilIfBlank(message),
@@ -144,9 +163,13 @@ func (d *Deps) publishFlow(w http.ResponseWriter, r *http.Request, p *auth.Princ
 			return err
 		}
 		// with Git on, the publication's commit waits in the same transaction (docs/specs/flow-git.md)
-		_, err := q.gitQueueWrite(tx, f, draft, publishCommitMessage(f, version, message, forced), false)
+		_, err = q.gitQueueWrite(tx, f, draft, publishCommitMessage(f, version, message, forced), false)
 		return err
 	})
+	if raced {
+		q.refuse(http.StatusConflict, "Someone else published this flow meanwhile: reopen it, check the draft and publish again")
+		return
+	}
 	if err != nil {
 		q.fail(err)
 		return

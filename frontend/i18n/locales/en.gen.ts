@@ -2,6 +2,11 @@
 // The base locale (en.ts) holds nav/settings/login; these are the rest.
 export default {
   "flowPublish": {
+    "nothingToPublish": "Nothing to publish: the draft is the published version",
+    "runningTests": "Running the tests…",
+    "forcedTag": "forced",
+    "forcedTitle": "Published although a test failed: {reason}",
+    "forcedReason": "forced: {reason}",
     "statePublished": "Published · v{n}",
     "stateChanges": "Unpublished changes",
     "stateNever": "Never published",
@@ -28,6 +33,7 @@ export default {
     "publishedFromGit": "Published from Git on {when}"
   },
   "flowTests": {
+    "saveDraftFailed": "The flow could not be saved, so the test was not saved either.",
     "tab": "Tests",
     "title": "Tests of the flow",
     "helpLabel": "Help: tests of a flow",
@@ -111,9 +117,10 @@ export default {
     "resultTooBig": "The result has more than {n} rows: use a narrower node or fewer rows"
   },
   "flowImport": {
+    "versionFromGit": "It comes from Git: it takes no new version from a file.",
     "title": "Import a flow",
     "nameTaken": "A flow with this name already exists in this folder",
-    "asNew": "New flow «{name}»",
+    "asNew": "New flow (the name gets a number)",
     "asVersion": "New version of «{name}»",
     "referencesTitle": "The file's references",
     "referencesHint": "The file names objects that may not exist here: choose what to bind them to, or leave them to fix and choose in the editor.",
@@ -2127,6 +2134,9 @@ export default {
     "loadingEditor": "Loading editor…"
   },
   "flowEditor": {
+    "gitReadOnly": "This flow comes from Git: it cannot be changed here.",
+    "gitSaveHint": "This flow comes from Git: change it in the repository.",
+    "gitManagedBranch": "This flow comes from Git (branch «{branch}»): change it in the repository, with a commit. Here it is read-only.",
     "miniMapLabel": "Flow overview: drag to move the view, scroll to zoom",
     "gitManaged": "This flow comes from Git: change it in the repository, with a commit. Here it is read-only.",
     "leaveTitle": "Unsaved changes",
@@ -2221,6 +2231,9 @@ export default {
     "inputOfStep": "Input of this step — not configured yet. Set the step in the panel on the right to see its result.",
   },
   "flows": {
+    "versionImported": "imported from {file}",
+    "versionImportedNoName": "imported from a file",
+    "versionPublishedAtUpgrade": "published at the upgrade",
     "devEngineLabel": "Engine (development)",
     "prodEngineLabel": "Engine (production)",
     "sameAsDevEngine": "same as development",
@@ -2626,6 +2639,8 @@ export default {
     "sortHint": "Rows are sorted by the first column; the next ones decide between equal values.",
   },
   "projectBrowser": {
+    "fromGit": "from Git",
+    "fromGitTitle": "This flow comes from Git: it is renamed, moved and deleted in the repository",
     "newViewButton": "View",
     "kind_dataapi": "Data APIs",
     "kind_bayes": "Bayesian models",
@@ -5200,6 +5215,17 @@ export default {
     "download": "Download"
   },
   "adminGit": {
+    "confirmSkip": "The file of this publication is not written; the next publications go on. Continue?",
+    "skipped": "Commit skipped",
+    "skip": "Skip this commit",
+    "stuckTitle": "A commit keeps failing and holds back the next ones",
+    "stuckWhat": "{path} ({kind}): {attempts} attempts so far.",
+    "colCommit": "Commit",
+    "confirm": {
+      "enterFollow": "Flows already here with the name and folder of a file on the branch are adopted: their draft and published version are replaced by the branch's, and they become read-only.",
+      "leaveFollow": "Every flow from the branch becomes an ordinary, editable flow.",
+      "stopWrite": "Publications are no longer written to the repository."
+    },
     "navTitle": "Git",
     "title": "Git repository",
     "helpLabel": "Help: Git repository",

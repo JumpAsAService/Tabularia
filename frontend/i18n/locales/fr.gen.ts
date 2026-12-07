@@ -2,6 +2,11 @@
 // The base locale (fr.ts) holds nav/settings/login; these are the rest.
 export default {
   "flowPublish": {
+    "nothingToPublish": "Rien à publier : le brouillon est la version publiée",
+    "runningTests": "Exécution des tests…",
+    "forcedTag": "forcée",
+    "forcedTitle": "Publiée bien qu'un test échoue : {reason}",
+    "forcedReason": "forcée : {reason}",
     "statePublished": "Publié · v{n}",
     "stateChanges": "Modifications non publiées",
     "stateNever": "Jamais publié",
@@ -28,6 +33,7 @@ export default {
     "publishedFromGit": "Publiée depuis Git le {when}"
   },
   "flowTests": {
+    "saveDraftFailed": "Le flux n'a pas pu être enregistré, le test ne l'a donc pas été non plus.",
     "tab": "Tests",
     "title": "Tests du flux",
     "helpLabel": "Aide : tests d'un flux",
@@ -111,9 +117,10 @@ export default {
     "resultTooBig": "Le résultat a plus de {n} lignes : prenez un nœud plus étroit ou moins de lignes"
   },
   "flowImport": {
+    "versionFromGit": "Il vient de Git : il ne reçoit pas de nouvelle version depuis un fichier.",
     "title": "Importer un flux",
     "nameTaken": "Un flux de ce nom existe déjà dans ce dossier",
-    "asNew": "Nouveau flux «{name}»",
+    "asNew": "Nouveau flux (le nom reçoit un numéro)",
     "asVersion": "Nouvelle version de «{name}»",
     "referencesTitle": "Références du fichier",
     "referencesHint": "Le fichier nomme des objets qui n'existent peut-être pas ici : choisissez à quoi les lier, ou laissez-les à corriger et choisissez dans l'éditeur.",
@@ -2122,6 +2129,9 @@ export default {
     "loadingEditor": "Chargement de l'éditeur…"
   },
   "flowEditor": {
+    "gitReadOnly": "Ce flux vient de Git : on ne peut pas le modifier ici.",
+    "gitSaveHint": "Ce flux vient de Git : on le modifie dans le dépôt.",
+    "gitManagedBranch": "Ce flux vient de Git (branche «{branch}») : on le modifie dans le dépôt, par un commit. Ici il est en lecture seule.",
     "miniMapLabel": "Vue d'ensemble du flux : faites glisser pour déplacer la vue, faites défiler pour zoomer",
     "gitManaged": "Ce flux vient de Git : on le modifie dans le dépôt, par un commit. Ici il est en lecture seule.",
     "leaveTitle": "Modifications non enregistrées",
@@ -2216,6 +2226,9 @@ export default {
     "inputOfStep": "Entrée de cette étape — pas encore configurée. Configurez l'étape dans le panneau de droite pour voir son résultat.",
   },
   "flows": {
+    "versionImported": "importée depuis {file}",
+    "versionImportedNoName": "importée depuis un fichier",
+    "versionPublishedAtUpgrade": "publiée lors de la mise à niveau",
     "devEngineLabel": "Moteur (développement)",
     "prodEngineLabel": "Moteur (production)",
     "sameAsDevEngine": "identique au développement",
@@ -2598,6 +2611,8 @@ export default {
     "sortHint": "Les lignes sont triées sur la première colonne ; les suivantes départagent les valeurs égales.",
   },
   "projectBrowser": {
+    "fromGit": "de Git",
+    "fromGitTitle": "Ce flux vient de Git : on le renomme, le déplace et le supprime dans le dépôt",
     "newViewButton": "Vue",
     "kind_dataapi": "API de données",
     "kind_bayes": "Modèles bayésiens",
@@ -5172,6 +5187,17 @@ export default {
     "download": "Télécharger"
   },
   "adminGit": {
+    "confirmSkip": "Le fichier de cette publication n'est pas écrit ; les publications suivantes continuent. Continuer ?",
+    "skipped": "Commit ignoré",
+    "skip": "Ignorer ce commit",
+    "stuckTitle": "Un commit échoue sans cesse et retient les suivants",
+    "stuckWhat": "{path} ({kind}) : {attempts} tentatives jusqu'ici.",
+    "colCommit": "Commit",
+    "confirm": {
+      "enterFollow": "Les flux déjà présents avec le nom et le dossier d'un fichier de la branche sont adoptés : leur brouillon et leur version publiée sont remplacés par ceux de la branche, et ils passent en lecture seule.",
+      "leaveFollow": "Chaque flux venu de la branche devient un flux ordinaire, modifiable.",
+      "stopWrite": "Les publications ne sont plus écrites dans le dépôt."
+    },
     "navTitle": "Git",
     "title": "Dépôt Git",
     "helpLabel": "Aide : dépôt Git",

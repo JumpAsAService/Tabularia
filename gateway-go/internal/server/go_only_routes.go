@@ -24,7 +24,8 @@ var goOnlyRoutes = []struct {
 	{after: "/admin/git/check", route: pyRoute{path: "/admin/git/write-all", methods: []string{"POST"}, regex: `^/admin/git/write\-all$`}},
 	{after: "/admin/git/write-all", route: pyRoute{path: "/admin/git/retry", methods: []string{"POST"}, regex: `^/admin/git/retry$`}},
 	// an installation follows a branch (api/flow_git_follow.go)
-	{after: "/admin/git/retry", route: pyRoute{path: "/admin/git/follow", methods: []string{"GET"}, regex: `^/admin/git/follow$`}},
+	{after: "/admin/git/retry", route: pyRoute{path: "/admin/git/skip", methods: []string{"POST"}, regex: `^/admin/git/skip$`}},
+	{after: "/admin/git/skip", route: pyRoute{path: "/admin/git/follow", methods: []string{"GET"}, regex: `^/admin/git/follow$`}},
 	{after: "/admin/git/follow", route: pyRoute{path: "/admin/git/map", methods: []string{"PUT"}, regex: `^/admin/git/map$`}},
 	{after: "/admin/git/map", route: pyRoute{path: "/admin/git/sync", methods: []string{"POST"}, regex: `^/admin/git/sync$`}},
 	{after: "/admin/git/sync", route: pyRoute{path: "/admin/git/webhook-secret", methods: []string{"POST"}, regex: `^/admin/git/webhook\-secret$`}},

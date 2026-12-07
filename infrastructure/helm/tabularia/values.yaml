@@ -1117,6 +1117,20 @@ scripts:
     # edit a notebook could act as whoever opens it). The pages say so while it is on.
     allowSameOrigin: false
 
+# Flows in Git (docs/integrations/git.md): configured in Administration → Git; these are
+# the few things the installation itself must say. Off until an administrator switches it on.
+git:
+  # the certificate authority (PEM) of a Git server with a company certificate: the gateway
+  # and the orchestrator trust it besides the public ones (GIT__CA_FILE)
+  caCert: ""
+  # allow an http:// repository (a Git server inside the cluster, for a trial): never for one
+  # reached over a network you do not trust (GIT__ALLOW_HTTP)
+  allowHttp: false
+  # how this installation names itself in the folder it writes (<folder>/.tabularia-writer):
+  # empty = a print of its encryption key. Set it to keep the same name after the key changes
+  # (GIT__WRITER_ID)
+  writerId: ""
+
 # Administration → Container registries: the registries the images of the Container
 # node come from, with their credentials, how to trust their certificate (a company
 # authority, or plain HTTP for an internal one) and the repositories allowed. Off by

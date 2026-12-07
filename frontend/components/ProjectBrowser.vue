@@ -61,6 +61,7 @@ import {
   StarOff,
   FileJson,
   Upload,
+  GitBranch,
 } from 'lucide-vue-next'
 import { useHomeFavourites } from '~/composables/useHomeFavourites'
 import { errMessage, useApi } from '~/composables/useApi'
@@ -921,6 +922,7 @@ const rowFacts = (r: Row): RowFacts => ({
   locked: !!r.locked,
   fixedFolder: r.kind === 'folder' && personalFixed(r.raw),
   dbDatasource: r.kind === 'datasource' && r.raw.kind === 'database',
+  gitManaged: r.kind === 'flow' && !!r.raw.git_managed,
 })
 const ACTION_LABEL: Record<RowAction, string> = {
   history: 'projectBrowser.runHistoryTitle',
@@ -1510,6 +1512,7 @@ function onKey(e: KeyboardEvent) {
       return
     case 'rename':
       if (!row || row.locked || !RENAMABLE.has(row.kind)) return
+      if (!rowActions(rowFacts(row)).some((a) => a.id === 'rename')) return // a flow from Git is renamed in the repository
       e.preventDefault()
       startRename(row)
       return
@@ -1818,7 +1821,7 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
               <button class="menu-item" @click="engineStep = true">
                 <span class="mi-top"><Workflow :size="14" /> {{ $t('projectBrowser.newFlowButton') }}</span>
               </button>
-              <button class="menu-item" @click="pickFlowFile">
+              <button v-if="currentId !== null && target !== null && !(user?.is_observer && !user?.is_superuser)" class="menu-item" @click="pickFlowFile">
                 <span class="mi-top"><Upload :size="14" /> {{ $t('flowImport.menuImport') }}</span>
               </button>
               <button class="menu-item" @click="createFlowGroup">
@@ -2002,6 +2005,7 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
                 <span v-if="r.kind === 'datasource' && r.raw.kind === 'database'" class="tag">db</span>
                 <span v-if="r.kind === 'flow' && r.raw.published_version === null" class="tag pub-tag" :title="$t('flowPublish.neverTitle')">{{ $t('flowPublish.neverShort') }}</span>
                 <span v-else-if="r.kind === 'flow' && r.raw.has_unpublished_changes" class="tag pub-tag changes" :title="$t('flowPublish.unpublishedTitle')">{{ $t('flowPublish.unpublishedShort') }}</span>
+                <span v-if="r.kind === 'flow' && r.raw.git_managed" class="tag git-tag" data-testid="git-tag" :title="$t('projectBrowser.fromGitTitle')"><GitBranch :size="11" aria-hidden="true" /> {{ $t('projectBrowser.fromGit') }}</span>
                 <ContractBadge v-if="r.kind === 'datasource'" :contract="r.raw.contract" :size="15" />
                 <!-- on a phone the meta's column is gone: the meta goes under the name -->
                 <span v-if="r.meta || r.progressRun" class="rmeta-sub muted">
@@ -2396,6 +2400,7 @@ table.rows tr > td:last-child { border-radius: 0 min(8px, var(--radius)) min(8px
 /* the row that opens something: taken whole, it answers the click and the focus */
 table.rows tr.openable { cursor: pointer; }
 .pub-tag.changes { color: var(--warning); border-color: var(--warning); }
+.git-tag { display: inline-flex; align-items: center; gap: 3px; }
 table.rows tr.blocked { opacity: 0.45; cursor: not-allowed; }
 table.rows tr.blocked:hover td { background: none; }
 .lock { margin-left: 6px; vertical-align: -1px; color: var(--muted); }

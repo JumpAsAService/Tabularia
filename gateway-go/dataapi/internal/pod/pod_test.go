@@ -128,7 +128,7 @@ func newFixture(t *testing.T) *fixture {
 		f.keys[name] = secret
 		k.Hash, k.Hint = dataapiwire.Hash(secret), secret[4:12]
 		if k.ExpiresAt.IsZero() {
-			k.ExpiresAt = f.now.Add(30 * 24 * time.Hour)
+			k.ExpiresAt = f.now.Add(10 * 365 * 24 * time.Hour) // far: a test that runs on the real clock (run_test.go) must not see it expire
 		}
 		if k.RatePerMinute == 0 {
 			k.RatePerMinute = 100_000

@@ -153,6 +153,14 @@ func canReadKey(ctx context.Context, q perm.Querier, user *auth.User, key string
 		key, user.ID, allowed); err != nil || ok {
 		return ok, err
 	}
+	// a flow's test rows: whoever may see the flow reads them, as its editor's Tests panel does
+	// (docs/specs/flow-tests.md)
+	if len(allowed) > 0 && strings.HasPrefix(key, "out/flow-tests/") {
+		if ok, err := exists(`SELECT 1 FROM flow_tests t JOIN flows f ON f.id = t.flow_id WHERE f.project_id = ANY($1)
+				AND strpos(t.sources, $2) > 0 LIMIT 1`, allowed, key); err != nil || ok {
+			return ok, err
+		}
+	}
 	// `Flow.definition.contains(key)`: a LIKE without escaping, as SQLAlchemy writes it
 	if len(allowed) > 0 {
 		return exists(`SELECT 1 FROM flows WHERE project_id = ANY($1) AND (definition LIKE '%' || $2 || '%'

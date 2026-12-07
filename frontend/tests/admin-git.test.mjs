@@ -79,7 +79,7 @@ test('following: only when on and in follow mode; it polls while files wait or a
   assert.equal(m.adminGitFollowing(state({ mode: 'write' })), false)
   assert.equal(m.adminGitFollowing(null), false)
   assert.equal(m.adminGitPolls(state({ mode: 'follow', files_waiting: 1 })), true)
-  assert.equal(m.adminGitPolls(state({ mode: 'follow', waiting: 5 })), false)
+  assert.equal(m.adminGitPolls(state({ mode: 'follow', waiting: 5 })), true) // following: every visible tick
   assert.equal(m.adminGitPolls(state({ mode: 'follow', last_error: 'x' })), true)
 })
 

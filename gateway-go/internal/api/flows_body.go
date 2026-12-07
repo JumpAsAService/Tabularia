@@ -165,7 +165,26 @@ func (q *request) withOwnerNames(flows []*flowRow) ([]FlowOut, error) {
 			items[i].LastRunStatus, items[i].LastRunAt = strp(l.status), iso(l.at)
 		}
 	}
-	return items, nil
+	return items, q.withGitBranch(items)
+}
+
+// withGitBranch says the followed branch on the flows that come from it.
+func (q *request) withGitBranch(items []FlowOut) error {
+	var branch *string
+	for i := range items {
+		if !items[i].GitManaged {
+			continue
+		}
+		if branch == nil {
+			s, err := readGit(q.ctx, q.d.DB)
+			if err != nil {
+				return err
+			}
+			branch = &s.Branch
+		}
+		items[i].GitBranch = branch
+	}
+	return nil
 }
 
 // checkFlowName is _check_flow_name: no control character.
@@ -768,14 +787,29 @@ func (d *Deps) runFlowNow(w http.ResponseWriter, r *http.Request, p *auth.Princi
 		resp.Write(w)
 		return
 	}
+	// ?draft=1: the editor's Run of a flow with control nodes runs the saved draft, as every other
+	// Run of the editor does (docs/specs/flow-publish.md); it needs EDIT, as saving does
+	draft := r.URL.Query().Get("draft") == "1" || r.URL.Query().Get("draft") == "true"
 	q := d.req(w, r, p)
 	f := q.flow(int32IDs([]any{flowID})[0])
 	if f == nil || !q.ensure(f.ProjectID, perm.Run) || q.refused(q.acc.EnsureCanOpen(q.ctx, f.Definition)) {
 		return
 	}
-	if f.PublishedDefinition == nil {
-		q.refuse(http.StatusConflict, neverPublished)
-		return
+	trigger := "manual"
+	if draft {
+		if !q.ensure(f.ProjectID, perm.Edit) {
+			return
+		}
+		trigger = "editor"
+	} else {
+		if f.PublishedDefinition == nil {
+			q.refuse(http.StatusConflict, neverPublished)
+			return
+		}
+		// what runs is the published version: it is the one whose images and scripts are judged
+		if q.refused(q.acc.EnsureCanOpen(q.ctx, *f.PublishedDefinition)) {
+			return
+		}
 	}
 	var runID int64
 	running := false
@@ -794,8 +828,8 @@ func (d *Deps) runFlowNow(w http.ResponseWriter, r *http.Request, p *auth.Princi
 		}
 		return tx.QueryRow(q.ctx, `INSERT INTO runs (kind, flow_id, task_id, status, launched_by, trigger_type, engine_mode, input_key,
 			output_bucket, output_key, publish_description, publish_overwrite, publish_sort_keys, started_at)
-			VALUES ('orchestration', $1, '', 'PENDING', $2, 'manual', $3, '', '', '', '', false, '[]', $4) RETURNING id`,
-			f.ID, p.User.ID, mode, time.Now().UTC()).Scan(&runID)
+			VALUES ('orchestration', $1, '', 'PENDING', $2, $5, $3, '', '', '', '', false, '[]', $4) RETURNING id`,
+			f.ID, p.User.ID, mode, time.Now().UTC(), trigger).Scan(&runID)
 	})
 	if err != nil {
 		q.fail(err)
