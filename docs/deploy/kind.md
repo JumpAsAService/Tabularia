@@ -18,7 +18,8 @@ use there:
   and run through it;
 - images of your own run as steps of a flow (the Container node), from that registry;
 - if you like, the sample data of the Docker Compose stack, to play with (step 13), the
-  statistical models and a tracking server for them (step 14).
+  statistical models and a tracking server for them (step 14), and a Git server of the
+  cluster's own, to take flows from a draft to production through Git (step 15).
 
 It is meant for people who know a terminal and want to try Tabularia as it will run in
 production, or test a change of the chart before a customer does. To simply try
@@ -1033,6 +1034,198 @@ the server fails its test until you delete it in Explore. The image stays in the
 registry (the one of step 6 does not delete images); it is harmless, and goes with the
 registry when you remove the cluster.
 
+## 15. Optional: flows in Git, with a Git server in the cluster (Gitea)
+
+A flow has a draft and a published version, and the published versions can go through a Git
+repository: a development installation writes every publication to a branch, the team reviews
+it in a merge request, and production follows the branch it merges into
+([From a draft to production](../capabilities/flows-to-production.md), and the details in
+[Flows in Git](../integrations/git.md)). This step puts a small Git server, Gitea, in the
+cluster to try it without an account anywhere.
+
+In a company the two roles are two installations, each with its own database. Here one
+installation plays both, one after the other: first it **writes** the branch `dev`, then a
+merge request takes `dev` into `main`, then it **follows** `main`, and a commit made on `main`
+in Gitea changes the flow in Tabularia within seconds.
+
+**The server.** Gitea runs in the dependencies' namespace, as a Deployment of its own, with
+its data (a SQLite database and the repositories) on a volume. It is the image that runs as
+a user, pinned to the version this was tried with (Gitea 1.24.6). Its administrator is
+`flows`, with a password made now (and kept, as in step 1). It may call web hooks only on
+the cluster's own addresses (`*.svc`):
+
+```bash
+export GITEA_PASSWORD="$(openssl rand -hex 16)"
+printf 'export GITEA_PASSWORD=%s\n' "$GITEA_PASSWORD" >> "$WORK/env"
+kubectl apply -f - <<'EOF'
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: gitea-data, namespace: tabularia-deps }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 1Gi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: gitea, namespace: tabularia-deps }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: gitea } }
+  template:
+    metadata: { labels: { app: gitea } }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: gitea
+          image: gitea/gitea:1.24.6-rootless
+          ports: [{ containerPort: 3000 }]
+          env:
+            - { name: GITEA__security__INSTALL_LOCK, value: "true" }
+            - { name: GITEA__database__DB_TYPE, value: sqlite3 }
+            - { name: GITEA__server__ROOT_URL, value: "http://localhost:3000/" }
+            - { name: GITEA__server__DISABLE_SSH, value: "true" }
+            - { name: GITEA__service__DISABLE_REGISTRATION, value: "true" }
+            - { name: GITEA__webhook__ALLOWED_HOST_LIST, value: "*.svc" }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 384Mi }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/gitea }
+            - { name: data, mountPath: /etc/gitea, subPath: conf }
+      volumes:
+        - { name: data, persistentVolumeClaim: { claimName: gitea-data } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: gitea, namespace: tabularia-deps }
+spec:
+  selector: { app: gitea }
+  ports: [{ port: 3000, targetPort: 3000 }]
+EOF
+kubectl rollout status deployment/gitea --namespace tabularia-deps
+```
+
+**The user, its token and the repository.** The administrator is made with Gitea's own
+command. Tabularia gets a token that may only read and write repositories, kept in
+`$WORK/env`. In a second terminal, open Gitea from your computer (it keeps running until you
+press Ctrl+C):
+
+```bash
+kubectl exec --namespace tabularia-deps deploy/gitea -- gitea admin user create --username flows \
+  --password "$GITEA_PASSWORD" --email flows@example.com --admin --must-change-password=false
+export GITEA_TOKEN="$(kubectl exec --namespace tabularia-deps deploy/gitea -- \
+  gitea admin user generate-access-token --username flows --token-name tabularia --scopes write:repository --raw)"
+printf 'export GITEA_TOKEN=%s\n' "$GITEA_TOKEN" >> "$WORK/env"
+```
+
+```bash
+kubectl port-forward --namespace tabularia-deps service/gitea 3000:3000
+```
+
+Back in the first terminal, the repository `flows`, private, with a first commit on `main`
+(a README): a branch made later starts from it, so the two share a history and a merge
+request between them can be opened:
+
+```bash
+curl -s -X POST http://localhost:3000/api/v1/user/repos -u "flows:$GITEA_PASSWORD" \
+  -H 'Content-Type: application/json' \
+  -d '{"name": "flows", "private": true, "auto_init": true, "default_branch": "main"}' | grep -o '"full_name":"flows/flows"'
+```
+
+It prints `"full_name":"flows/flows"`. Open **http://localhost:3000** in the browser (on
+Windows, in the browser of Windows) and sign in as `flows` with `$GITEA_PASSWORD`
+(`echo "$GITEA_PASSWORD"`): the repository holds its README.
+
+**Tabularia may reach a server over plain HTTP.** Gitea answers over HTTP inside the
+cluster, and Tabularia refuses an `http://` repository unless the chart allows it (the token
+would travel in clear: here it never leaves the cluster). One more file of settings, and the
+`helm upgrade` takes it after the others (with `$WORK/clickhouse.yaml` between them if you did
+step 12):
+
+```bash
+cat > "$WORK/git.yaml" <<'EOF'
+git:
+  allowHttp: true
+EOF
+helm upgrade tabularia infrastructure/helm/tabularia --namespace tabularia \
+  --values "$WORK/values.yaml" --values "$WORK/git.yaml"
+kubectl rollout status deployment/tabularia-tabularia-gateway --namespace tabularia
+kubectl rollout status deployment/tabularia-tabularia-orchestrator --namespace tabularia
+```
+
+**Development writes `dev`.** In **Administration → Git**, choose **Write my published flows
+to a branch**, turn on **Commit every publication to the repository**, and fill in:
+
+| Field | Value |
+|---|---|
+| Repository address | `http://gitea.tabularia-deps.svc:3000/flows/flows.git` |
+| Branch | `dev` |
+| Folder | `tabularia` |
+| User name | `flows` |
+| Token | the value of `$GITEA_TOKEN` (`echo "$GITEA_TOKEN"`) |
+
+Press **Check the connection**: it says that the branch «dev» is not there yet and that the
+first commit makes it from «main». **Save**, and confirm: Tabularia writes every published
+flow in one commit, and the panel shows it as the latest commit within seconds. In Gitea, the
+branch `dev` now holds the folder `tabularia`, one JSON file per published flow, and the file
+`.tabularia-writer` that names this installation. Change a flow and **Publish** it: one more
+commit, with your name as its author and the publication's message.
+
+**Review.** In Gitea, open **New Pull Request** from `dev` into `main`, look at the files,
+**Create Pull Request**, then **Create merge commit**. This is the step a team does before anything reaches production.
+
+**Production follows `main`.** In **Administration → Git**, choose **Follow a branch**, set
+the branch to `main`, **Save** and confirm. Within a minute the panel counts the files applied
+(**Files applied**), and the flows are marked **from Git**: in Explore they cannot be renamed,
+moved or deleted, and the editor opens them read only, with the branch they follow.
+
+**The web hook**, so that a commit arrives in seconds instead of within the minute. In the
+panel press **Generate a secret**; it is shown once. Read it into the terminal (paste it, then
+Enter; it is not shown), and add the hook to the repository:
+
+```bash
+read -rs WEBHOOK_SECRET
+curl -s -o /dev/null -w '%{http_code}\n' -X POST http://localhost:3000/api/v1/repos/flows/flows/hooks \
+  -H "Authorization: token $GITEA_TOKEN" -H 'Content-Type: application/json' \
+  -d "{\"type\": \"gitea\", \"active\": true, \"events\": [\"push\"], \"config\": {\"content_type\": \"json\",
+       \"url\": \"http://tabularia-tabularia-gateway.tabularia.svc:8000/git/webhook\", \"secret\": \"$WEBHOOK_SECRET\"}}"
+unset WEBHOOK_SECRET
+```
+
+It prints `201`. The hook calls the gateway's service directly, inside the cluster.
+
+**A change made in Git.** In Gitea, on `main`, open one flow's file under `tabularia/`, press
+the pencil, change its `"description"`, and commit directly to `main`. Within a few seconds
+the flow in Tabularia has the new description, and its versions show one more, published
+«from Git» with the commit. Rename or move the file in Gitea and the same flow follows it;
+delete it and the flow goes to the trash.
+
+**Remove it.** First turn Git off in **Administration → Git** (turn off the switch and save):
+the flows that came from Git become ordinary flows again. Then:
+
+```bash
+kubectl delete service/gitea deployment/gitea persistentvolumeclaim/gitea-data --namespace tabularia-deps
+helm upgrade tabularia infrastructure/helm/tabularia --namespace tabularia --values "$WORK/values.yaml"
+```
+
+The `helm upgrade` without `$WORK/git.yaml` takes back the permission for plain HTTP. The
+volume holds the repository: deleting it deletes it.
+
+> [!WARNING]
+> This server is for trying the feature: plain HTTP, SQLite, one replica. A company's
+> installations use its GitLab or GitHub over HTTPS (with `git.caCert` for a certificate of its
+> own authority), a token limited to the one repository, a protected `main`, and two
+> installations: one that writes, one that follows.
+
 ## What this cluster shows
 
 | Here | In a company's cluster |
@@ -1047,6 +1240,7 @@ registry when you remove the cluster.
 | PostgreSQL, Valkey and MinIO in `tabularia-deps` | managed services, or the company's own charts; the cloud bucket of step 7 is already what a company uses |
 | the ingress on `localhost:8080` | the company's ingress, with TLS and a host name |
 | the notebooks on `notebooks.localhost:8080` | a host name of their own next to the interface's (`notebooks.example.com`), with its certificate |
+| Gitea in `tabularia-deps` over plain HTTP, one installation that writes and then follows (step 15) | the company's GitLab or GitHub over HTTPS, a development installation that writes and a production one that follows |
 
 PostgreSQL here keeps its data on a volume of the node it runs on (kind's local storage):
 draining that node (`kubectl drain`) stops it, and Tabularia with it, until the node is
@@ -1123,6 +1317,13 @@ restarts, remove it and run the guide again.
   `s3Endpoint` is the bucket's address as the ClickHouse service sees it.
 - **A variable is empty in a new terminal**: run `source "$WORK/env"` (and set `WORK`
   first if it is empty too).
+- **Saving the Git settings says the URL must begin with `https://`**: the chart does not allow
+  plain HTTP yet. Run the `helm upgrade` of step 15 with `$WORK/git.yaml`.
+- **A commit in Gitea arrives only after a minute**: the web hook is not delivered. In Gitea,
+  the repository's **Settings → Webhooks** lists the deliveries and their answers: *401* is a
+  secret that is not the panel's (make a new one in the panel and give it to the hook again);
+  *webhook can only call allowed HTTP servers* is the hook's address outside `*.svc`. The
+  minute's reading goes on meanwhile.
 - **The sample Job's pod is in `ErrImageNeverPull`**: the image is not on that node.
   Run the `kind load` of step 13 again, with the cluster's name, then delete the Job and
   apply the file again. It waits in `Init` while the databases start: `kubectl logs

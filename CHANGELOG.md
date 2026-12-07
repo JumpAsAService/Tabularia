@@ -10,8 +10,9 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 
 - **Flows in Git, ready for production.** A Git server with a company certificate is trusted
   through the chart's `git.caCert`; the folder an installation writes names it
-  (`.tabularia-writer`), so that a copy of the database restored elsewhere does not overwrite its
-  files; a commit the server refuses for good can be skipped from the panel; the branch is cloned
+  (`.tabularia-writer`), so that another installation does not overwrite its files (a copy of the
+  database started with the same key is not told apart: switch Git off on it, or give it its own
+  `git.writerId`); a commit the server refuses for good can be skipped from the panel; the branch is cloned
   to a temporary folder instead of memory. The editor's Run of a flow with scripts, containers or
   models runs its draft; the assistant runs and schedules only published flows (a flow its plan
   creates is published by the confirmed plan); a flow's test rows leave the storage with the test.
@@ -58,6 +59,8 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
     published version. The assistant neither opens nor saves a flow from Git.
   - Tests: the unique rule fails when one of its columns is gone; test rows already written are
     removed from the storage when creating or changing a test fails halfway.
+  - The kind guide has an optional step 15: a Git server in the cluster (Gitea), development
+    writing a branch, a merge request, and production following `main` with a web hook.
 - **An installation can follow a branch of the Git repository.** In **Administration → Git**,
   an installation (production) chooses «Follow a branch» instead of writing to one: the flows
   whose files are on that branch (`main`, say, where another installation's publications are

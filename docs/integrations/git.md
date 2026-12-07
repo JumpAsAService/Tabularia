@@ -10,7 +10,8 @@ are published there by themselves, and only a commit changes them. Development w
 reviews a merge request, production follows `main` ([below](#following-a-branch)).
 
 Git is **optional** and off until it is configured. An installation without Git works exactly
-as before.
+as before. To try it on one computer, with a Git server in the cluster, see
+[step 15 of the kind guide](../deploy/kind.md#15-optional-flows-in-git-with-a-git-server-in-the-cluster-gitea).
 
 ## At a glance
 
