@@ -272,10 +272,13 @@ func init() {
 			Description: "The Git server says the followed branch moved: the branch is read at the next round. It takes no session and no API token. " +
 				"The request is signed with the secret of `POST /admin/git/webhook-secret`: an HMAC-SHA256 of the body, in hex, in `X-Hub-Signature-256` " +
 				"(`sha256=…`), `X-Hub-Signature` (`sha256=…`) or `X-Gitea-Signature`; or the secret itself in `X-Gitlab-Token`. " +
-				"The body is read only to check the signature (at most 25 MB). An installation that follows no branch answers as to an unsigned request.",
+				"The body is read only to check the signature (at most 25 MB). An installation that follows no branch answers as to an unsigned request. " +
+				"A burst of calls reads the branch once: a call wakes the next round, but the branch is not read again sooner than 10 seconds after the last reading. " +
+				"At most 4 calls are checked at once; the others are answered 429 with `Retry-After`, and lose nothing, since the branch is read every minute anyway.",
 			Body: apidocs.Raw{"type": "object", "description": "The Git server's own payload: not read, only signed."}, BodyOptional: true,
 			Responses: errs(apidocs.NoContent(), apidocs.Err(400, "The body could not be read"),
-				apidocs.Err(401, "The request is not signed with this installation's secret"), apidocs.Err(413, "The request is larger than 25 MB")),
+				apidocs.Err(401, "The request is not signed with this installation's secret"), apidocs.Err(413, "The request is larger than 25 MB"),
+				apidocs.Err(429, "Too many requests at once; `Retry-After` says when to try again")),
 		},
 
 		apidocs.Op{

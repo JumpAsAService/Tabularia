@@ -49,15 +49,20 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   - The repository holds the published flows of all folders, personal ones too, with the folders'
     names in the paths: folder permissions do not apply there.
   - Following: the clock is the database's; an unreadable tip is retried after a growing wait up
-    to 30 minutes (at once on the webhook, «Sync now» or a change of the map); one file's error,
+    to 30 minutes (sooner on the webhook, «Sync now» or a change of the map, at most once a
+    minute); one file's error,
     even an unexpected one, stays on that file; a reference to a flow another file of the same
     commit is about to create waits for it; changing a map entry applies again the files that name
     it; a file applied at once by another replica is applied again next round.
   - The webhook accepts `X-Hub-Signature-256`, `X-Hub-Signature`, `X-Gitea-Signature` or
     `X-Gitlab-Token`, a body up to 25 MB, and answers 401 to an unsigned request even when no
     branch is followed.
+    A burst of calls is one reading of the branch (none sooner than 10 seconds after the last),
+    and at most 4 calls are checked at once: the others get 429 with `Retry-After`.
   - Documented how to recover a file removed by mistake (restore from the trash, then revert) and
     that an emergency fix on `main` must also be made in development.
+  - A test's rows keep the types of nested columns (lists, arrays, structs): they were written
+    as their text, so a step that reads a list met a text in a test.
   - Draft and published: the clean-up of old versions never deletes a published one; Run from the
     editor runs the draft for whoever may edit, and for someone who may only run it only when the
     draft equals the published version; a scheduled run waits for an editor trial in progress;

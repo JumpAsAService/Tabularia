@@ -19,6 +19,7 @@ import (
 	"net/http"
 	gopath "path"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -40,6 +41,12 @@ const (
 	gitFollowEvery  = time.Minute
 	gitFollowPasses = 5 // a flow that names another flow of the same commit finds it on a later pass
 	gitWebhookMax   = 25 << 20
+	// a wake reads the branch at most this often: a burst of pushes (every branch of the
+	// repository sends one) is one read, the wakes in between are taken by it
+	gitWakeGap = 10 * time.Second
+	// the webhooks checked at once; the others are answered 429 (the branch is read every minute
+	// anyway, so a refused call loses nothing)
+	gitWebhookSlots = 4
 	gitActorLabel   = "Git"
 )
 
@@ -95,9 +102,7 @@ func followRound(ctx context.Context, d *Deps, conn *pgxpool.Conn, s *gitSetting
 	if err := conn.QueryRow(ctx, `SELECT timezone('utc', clock_timestamp())`).Scan(&dbNow); err != nil {
 		return err
 	}
-	due := s.FollowCheckedAt == nil || !dbNow.Before(s.FollowCheckedAt.Add(gitFollowEvery)) ||
-		s.FollowWakeAt != nil && !s.FollowWakeAt.Before(*s.FollowCheckedAt)
-	if !due {
+	if !followDue(s, dbNow) {
 		return nil
 	}
 	// the database's clock, as the webhook's wake is (the pods' clocks may differ)
@@ -138,9 +143,21 @@ func followRound(ctx context.Context, d *Deps, conn *pgxpool.Conn, s *gitSetting
 	return err
 }
 
+// followDue says whether it is time to read the branch: a minute after the last reading, or
+// after a wake that came since, but not sooner than gitWakeGap after it.
+func followDue(s *gitSettings, dbNow time.Time) bool {
+	if s.FollowCheckedAt == nil || !dbNow.Before(s.FollowCheckedAt.Add(gitFollowEvery)) {
+		return true
+	}
+	return s.FollowWakeAt != nil && !s.FollowWakeAt.Before(*s.FollowCheckedAt) &&
+		!dbNow.Before(s.FollowCheckedAt.Add(gitWakeGap))
+}
+
 // followTried is the branch's tip this process could not take in, and when: the same tip is not
 // cloned again every minute (a large repository, a folder missing), but after a wait that grows
-// to half an hour, or at once when someone asks (a wake: the webhook, «Sync now», the map).
+// to half an hour, or sooner when someone asks (a wake: the webhook, «Sync now», the map) but
+// not more than once a minute: the webhooks of a busy repository's other branches do not clone
+// the same tip again and again.
 var followTried struct {
 	sync.Mutex
 	key string
@@ -158,7 +175,7 @@ func followRetryDue(s *gitSettings, head string, now time.Time) bool {
 	if followTried.key != followKey(s, head) {
 		return true
 	}
-	if s.FollowWakeAt != nil && s.FollowWakeAt.After(followTried.at) {
+	if s.FollowWakeAt != nil && s.FollowWakeAt.After(followTried.at) && !now.Before(followTried.at.Add(gitFollowEvery)) {
 		return true
 	}
 	wait := gitFollowEvery << min(followTried.n, 5)
@@ -1250,6 +1267,14 @@ func gitWebhookSecret(d *Deps) adminHandler {
 func gitWebhook(d *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
+		select {
+		case gitWebhookBusy <- struct{}{}:
+			defer func() { <-gitWebhookBusy }()
+		default:
+			w.Header().Set("Retry-After", strconv.Itoa(int(gitWakeGap/time.Second)))
+			adminDetail(w, http.StatusTooManyRequests, "Too many requests at once: the branch is read every minute anyway")
+			return
+		}
 		refused := func() {
 			adminDetail(w, http.StatusUnauthorized, "The request is not signed with this installation's secret")
 		}
@@ -1288,6 +1313,10 @@ func gitWebhook(d *Deps) http.HandlerFunc {
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
+
+// gitWebhookBusy holds a place for each webhook being checked: reading and signing a body of up
+// to 25 MB is work an unsigned caller must not be able to multiply.
+var gitWebhookBusy = make(chan struct{}, gitWebhookSlots)
 
 // webhookSigned checks the signature the Git servers send: an HMAC-SHA256 of the body, want
 // (X-Hub-Signature-256 «sha256=…»; X-Hub-Signature «sha256=…» of some servers; X-Gitea-Signature),

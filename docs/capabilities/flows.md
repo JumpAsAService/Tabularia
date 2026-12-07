@@ -246,7 +246,8 @@ its nodes must be on them. They run in a few seconds, on the draft, from the edi
 panel, and **before every publication**.
 
 - **Making a test**: give it a name, choose the node it checks (usually an Output), and the
-  editor takes the first rows of each source (up to 200 a source) as its test rows. The sources'
+  editor takes the first rows of each source (up to 200 a source) as its test rows, with the
+  source's column types, lists and structs included. The sources'
   filters still apply to them; the editor's development sample does not. Then add its
   expectations, or take the node's current result as the **expected result**.
 - **Expectations**: the number of rows (equal, at least, at most); a column never empty; columns

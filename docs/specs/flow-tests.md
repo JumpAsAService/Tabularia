@@ -41,7 +41,11 @@ a publication an administrator forced.
 
 `POST /files/rows-to-parquet` `{bucket, key, columns: [{name, dtype}], rows: [[…]]}`: at most
 200 rows and 1 MB, written as one Parquet file with the columns' types (Polars dtypes as the
-previews say them). Used to write the test rows.
+previews say them). Used to write the test rows. Nested types (lists, arrays, structs, and these
+inside each other) are read from their text too, by a parser that evaluates nothing; their values
+come as the preview's JSON (a list, an object, dates as ISO texts) and are converted to the
+column's type, so a flow's steps meet the same types as on the source. A type the parser does not
+read (a category, an object) is written as text.
 
 ## The gateway
 

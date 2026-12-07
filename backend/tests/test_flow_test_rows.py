@@ -15,7 +15,8 @@ def test_the_types_are_read_from_their_text():
     assert fixtures.dtype_of("Datetime(time_unit='ms', time_zone='Europe/Rome')") == pl.Datetime("ms", "Europe/Rome")
     assert fixtures.dtype_of("Decimal(precision=10, scale=2)") == pl.Decimal(10, 2)
     # what it does not know is text, and nothing is evaluated
-    assert fixtures.dtype_of("List(String)") == pl.String
+    assert fixtures.dtype_of("List(Categorical)") == pl.String  # a type it does not read: text
+    assert fixtures.dtype_of("List(Int64") == pl.String
     assert fixtures.dtype_of("__import__('os').system('true')") == pl.String
 
 
@@ -71,3 +72,42 @@ def test_a_zoned_time_keeps_its_instant():
     instant, wall = df.row(0)
     assert instant.hour == 9 and wall.hour == 8
     assert str(instant.tzinfo) == "Europe/Rome" and str(wall.tzinfo) == "Europe/Rome"
+
+
+def test_nested_types_are_read_from_their_text():
+    df = pl.DataFrame(
+        {"l": [[1]], "s": [{"a": 1, "b": "x", "d": dt.date(2024, 1, 2)}], "ar": [[1, 2]],
+         "ld": [[dt.datetime(2024, 1, 1, 10)]], "q": [{"it's": [Decimal("1.50")]}]},
+        schema_overrides={"ar": pl.Array(pl.Int64, 2), "q": pl.Struct({"it's": pl.List(pl.Decimal(10, 2))})})
+    for dtype in df.schema.values():
+        assert fixtures.dtype_of(str(dtype)) == dtype, str(dtype)
+    assert fixtures.dtype_of("Array(Float64, shape=(2, 3))") == pl.Array(pl.Float64, (2, 3))
+    # deeper than any preview: text, and no recursion without end
+    assert fixtures.dtype_of("List(" * 40 + "Int64" + ")" * 40) == pl.String
+
+
+def test_nested_values_come_back_of_their_types_not_as_text():
+    columns = [{"name": "tags", "dtype": "List(String)"},
+               {"name": "at", "dtype": "List(Datetime(time_unit='us', time_zone='Europe/Rome'))"},
+               {"name": "price", "dtype": "Struct({'amount': Decimal(precision=10, scale=2), 'on': Date})"},
+               {"name": "pair", "dtype": "Array(Int64, shape=(2,))"}]
+    rows = [[["a", "b"], ["2024-01-01T10:00:00+01:00"], {"amount": 12.34, "on": "2024-01-02"}, [1, 2]],
+            [[], ["2024-06-01T10:00:00"], {"amount": "5.10"}, None],
+            [None, None, None, None]]
+    df = fixtures.frame(columns, rows)
+    assert df.schema["tags"] == pl.List(pl.String)
+    assert df.schema["pair"] == pl.Array(pl.Int64, 2)
+    assert df.schema["at"] == pl.List(pl.Datetime("us", "Europe/Rome"))
+    got = df.to_dicts()
+    assert got[0]["tags"] == ["a", "b"] and got[1]["tags"] == [] and got[2]["tags"] is None
+    assert got[0]["at"][0].isoformat() == "2024-01-01T10:00:00+01:00"
+    assert got[1]["at"][0].isoformat() == "2024-06-01T10:00:00+02:00"  # a wall time of the zone
+    assert got[0]["price"] == {"amount": Decimal("12.34"), "on": dt.date(2024, 1, 2)}
+    assert got[1]["price"] == {"amount": Decimal("5.10"), "on": None}
+    assert got[0]["pair"] == [1, 2] and got[1]["pair"] is None
+
+
+@pytest.mark.parametrize("value", [["x"], [1.5], "not a list", {"a": 1}])
+def test_a_nested_value_not_of_its_type_is_refused(value):
+    with pytest.raises(fixtures.FixtureError, match="column l"):
+        fixtures.frame([{"name": "l", "dtype": "List(Int64)"}], [[value]])

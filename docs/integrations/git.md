@@ -158,7 +158,10 @@ flows it changed. An installation either writes or follows, never both.
    `X-Hub-Signature` (`sha256=…`, some servers) or `X-Gitea-Signature`, or the secret itself in
    `X-Gitlab-Token`. The body may be up to 25 MB. A request that is not signed gets 401, even when
    the installation follows no branch (it does not say). The request is only a signal: the
-   installation reads the branch itself.
+   installation reads the branch itself, no sooner than 10 seconds after its last reading, so a
+   burst of pushes (the server calls for every branch of the repository) is one reading. At most
+   4 requests are checked at once; the others get 429, and lose nothing: the branch is read every
+   minute anyway.
 
 The flows already in the installation with the name and folder of a file on the branch are
 **adopted**: they become the branch's, with their schedules and history. The others are made,
@@ -166,8 +169,8 @@ with the folders they need. A branch that does not exist is an error here («not
 
 The time to read the branch again is decided by the database's clock. A tip that cannot be read
 or applied (a missing folder, a huge repository) is not cloned again every minute but after a
-growing wait, up to 30 minutes, or at once when the webhook, **Check now** or a change of the map
-asks.
+growing wait, up to 30 minutes, or sooner when the webhook, **Check now** or a change of the map
+asks, but not more than once a minute.
 
 ### What happens to the flows
 
