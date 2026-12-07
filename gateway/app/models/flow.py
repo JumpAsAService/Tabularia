@@ -43,5 +43,11 @@ class Flow(SQLModel, table=True):
     notify_emails: Optional[str] = None
     notify_connection_id: Optional[int] = Field(default=None, foreign_key="connections.id")
 
+    # The PUBLISHED version: what the schedule, the flow groups and «Run now» run; `definition` is
+    # the draft the editor saves (docs/specs/flow-publish.md). None: never published.
+    published_definition: Optional[str] = Field(default=None, sa_column=Column(Text, nullable=True))
+    published_version: Optional[int] = None
+    published_at: Optional[datetime] = None
+    published_by: Optional[int] = Field(default=None, foreign_key="users.id")
     created_at: datetime = Field(default_factory=_now)
     updated_at: datetime = Field(default_factory=_now)

@@ -8,6 +8,22 @@ exposes at `/system/info` and in the app's settings menu.
 Development on `main` for the next release. 1.5 is the current line; the long-term support
 line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 
+- **A flow can carry tests, run before every publication.** A test holds a few rows standing in
+  for the flow's sources (taken from them) and what one node's result must be on them: a number
+  of rows, a column never empty, columns unique, accepted values, a range, or the exact expected
+  result. The editor's Tests panel runs them on the draft in seconds; a publication runs them
+  all first, and a failure refuses it, unless an administrator publishes all the same with a
+  reason kept on the version and in the audit (migration 0053).
+  ([tests of a flow](docs/capabilities/flows.md#tests-of-a-flow))
+- **A flow has a draft and a published version.** Saving a flow no longer changes what runs:
+  **Publish**, in the editor, makes the draft the version its schedule, the flow groups, Run now
+  and the flows that run it use, with a message and its author recorded on the version. The
+  editor's Run and previews run the draft. The editor, the flows' list and Explore say whether a
+  flow's draft has changes not published, or was never published; a flow never published is
+  not scheduled nor run from the list. Whoever may edit a flow may publish it. At the upgrade
+  every flow's current definition becomes its published version (migration 0052), so nothing
+  changes in what runs. ([draft and published version](docs/capabilities/flows.md#draft-and-published-version))
+
 - **A flow can be exported as a JSON file and imported.** In **Flows** (Export → Flow (JSON)) and
   in a flow's row menu in **Explore**, a flow downloads as `<name>.tabularia-flow.json`: its
   settings and every object it uses named by kind, name and folder, with no secret, no schedule

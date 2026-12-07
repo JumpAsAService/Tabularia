@@ -149,7 +149,7 @@ func init() {
 
 	// docs/specs/trash-runs.md
 	register(&Kind{Name: "flow", Label: "flow", Table: "flows", Suffix: "flow_id", Runs: "flow_id",
-		Kept: []string{"flows", "flow_versions", "runs", "dbt_ai_texts", "ai_chats", "ai_chat_turns"},
+		Kept: []string{"flows", "flow_versions", "flow_tests", "runs", "dbt_ai_texts", "ai_chats", "ai_chat_turns"},
 		Cut:  []string{"datasources.flow_id", "runs.parent_run_id"},
 		// a chat's turns go with the chat (one whose person was deleted meanwhile does not come back)
 		Follows: []string{"ai_chat_turns.chat_id"},

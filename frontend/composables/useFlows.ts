@@ -21,11 +21,70 @@ export interface FlowSummary {
   last_run_at: string | null
   // why this person cannot open it (a container registry they have no access to); null: it opens
   locked_reason?: string | null
+  // the published version (the one the schedule, the groups and «Run now» run); null: never published
+  published_version?: number | null
+  published_at?: string | null
+  // the draft differs from what runs (always true for a flow never published)
+  has_unpublished_changes?: boolean
 }
 
 export interface FlowDetail extends FlowSummary {
   definition: string // the canvas's serialized JSON: { nodes, edges }
 }
+
+// ── Tests of a flow: test rows for the sources, and what the checked node's result must be ──
+export type TestRuleKind = 'row_count' | 'not_null' | 'unique' | 'accepted_values' | 'range'
+export interface TestRule {
+  kind: TestRuleKind
+  column?: string
+  columns?: string[]
+  values?: string[]
+  min?: number | string | null
+  max?: number | string | null
+}
+export interface TestColumn { name: string; dtype: string }
+export interface TestExpected { columns: string[]; rows: any[][] }
+export interface TestRuleOutcome { rule: TestRule | { kind: string }; passed: boolean; found?: string }
+export interface TestOutcome {
+  test_id: number
+  name: string
+  passed: boolean
+  error?: string
+  rows: number
+  rules: TestRuleOutcome[]
+  expected?: TestRuleOutcome
+  at: string
+}
+export interface FlowTestOut {
+  id: number
+  flow_id: number
+  name: string
+  node_id: string
+  sources: Record<string, { bucket: string; key: string; rows: number; columns: TestColumn[] }>
+  expectations: TestRule[]
+  expected: TestExpected | null
+  last_outcome: TestOutcome | null
+  last_run_at: string | null
+  updated_at: string | null
+}
+export interface TestSourceRows { columns: TestColumn[]; rows: any[][] }
+export interface FlowTestBody {
+  name: string
+  node_id: string
+  sources: Record<string, TestSourceRows>
+  expectations: TestRule[]
+  expected?: TestExpected
+}
+export interface FlowTestPatch {
+  name?: string
+  node_id?: string
+  sources?: Record<string, TestSourceRows>
+  expectations?: TestRule[]
+  expected?: TestExpected
+  clear_expected?: boolean
+}
+/** The publication's refusal: the tests that failed, and whether this person may publish all the same. */
+export interface PublishRefusal { detail: string; tests: TestOutcome[]; can_force: boolean }
 
 export interface FlowStats {
   run_count: number
@@ -42,6 +101,11 @@ export interface FlowVersionInfo {
   created_by: number | null
   created_by_name: string | null
   is_current: boolean
+  // set on the versions that were published
+  published_at?: string | null
+  published_by_name?: string | null
+  publish_message?: string | null
+  is_published?: boolean // the version that runs now
 }
 
 // ── Flow file: export as JSON, import with the matching of its references ─────────
@@ -131,10 +195,31 @@ export function useFlows() {
     // run statistics (number of runs, successes/failures, last, average time)
     stats: (id: number) => apiFetch<FlowStats>(`/flows/${id}/stats`),
 
-    // the definition's version history + promotion of an old version
+    // the definition's version history + restoring an old version into the draft
     versions: (id: number) => apiFetch<FlowVersionInfo[]>(`/flows/${id}/versions`),
     promote: (id: number, version: number) =>
       apiFetch<FlowDetail>(`/flows/${id}/versions/${version}/promote`, { method: 'POST' }),
+
+    // makes the saved draft the published version (what the schedule and «Run now» run)
+    // a failing test answers 409 (see publishRefusal); an administrator passes `forceReason` to publish all the same
+    publishFlow: (id: number, message = '', forceReason = '') =>
+      apiFetch<FlowDetail>(`/flows/${id}/publish`, {
+        method: 'POST',
+        body: forceReason.trim()
+          ? { message: message.trim(), force_reason: forceReason.trim() }
+          : { message: message.trim() },
+      }),
+
+    // the tests of a flow
+    listTests: (id: number) => apiFetch<FlowTestOut[]>(`/flows/${id}/tests`),
+    createTest: (id: number, body: FlowTestBody) =>
+      apiFetch<FlowTestOut>(`/flows/${id}/tests`, { method: 'POST', body }),
+    updateTest: (testId: number, body: FlowTestPatch) =>
+      apiFetch<FlowTestOut>(`/flow-tests/${testId}`, { method: 'PATCH', body }),
+    deleteTest: (testId: number) => apiFetch<void>(`/flow-tests/${testId}`, { method: 'DELETE' }),
+    // every test of the flow, or one
+    runTests: (id: number, testId?: number) =>
+      apiFetch<TestOutcome[]>(`/flows/${id}/tests/run`, { method: 'POST', body: testId === undefined ? {} : { test_id: testId } }),
 
     // the flow as a JSON file (no secret in it): downloaded under the name the server gives
     exportFlowFile: async (id: number, fallbackName = 'flow'): Promise<string> => {

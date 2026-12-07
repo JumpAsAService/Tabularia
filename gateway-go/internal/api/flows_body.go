@@ -296,7 +296,9 @@ func (d *Deps) updateFlow(w http.ResponseWriter, r *http.Request, p *auth.Princi
 		}
 	}
 	before := f.Definition
-	off := q.guardSomeoneElsesSchedule(f, definition, moved)
+	// a draft runs nothing: only a move (another folder's rights) can turn someone else's schedule
+	// off here; the definition is judged when it is published (flows_publish.go)
+	off := q.guardSomeoneElsesSchedule(f, nil, moved)
 	if moved {
 		f.ProjectID = *projectID
 	}
@@ -642,7 +644,11 @@ func (d *Deps) setFlowSchedule(w http.ResponseWriter, r *http.Request, p *auth.P
 	if spec == "" {
 		f.RunSchedule, f.RunScheduledBy, f.NextRunAt = nil, nil, nil
 	} else {
-		runnable, err := hasRunnableNodes(f.Definition)
+		if f.PublishedDefinition == nil {
+			q.refuse(http.StatusConflict, neverPublished)
+			return
+		}
+		runnable, err := hasRunnableNodes(f.running())
 		if err != nil {
 			q.fail(err)
 			return
@@ -765,6 +771,10 @@ func (d *Deps) runFlowNow(w http.ResponseWriter, r *http.Request, p *auth.Princi
 	q := d.req(w, r, p)
 	f := q.flow(int32IDs([]any{flowID})[0])
 	if f == nil || !q.ensure(f.ProjectID, perm.Run) || q.refused(q.acc.EnsureCanOpen(q.ctx, f.Definition)) {
+		return
+	}
+	if f.PublishedDefinition == nil {
+		q.refuse(http.StatusConflict, neverPublished)
 		return
 	}
 	var runID int64

@@ -385,8 +385,9 @@ func TestThePinsOfASavedFlowAreChecked(t *testing.T) {
 		"Bayesian model «S»: choose a model you may see")
 }
 
-// Someone else's new pin switches the schedule's author off (the reach widens); a change of the
-// node's settings does not.
+// Someone else's new pin switches the schedule's author off (the reach widens) when it is
+// published (docs/specs/flow-publish.md: a saved draft runs nothing); a change of the node's
+// settings does not.
 func TestSomeoneElsesNewPinSwitchesTheScheduleOff(t *testing.T) {
 	w := newPinWorld(t)
 	m := w.create("Sales", w.folder, w.editor).ID
@@ -405,14 +406,31 @@ func TestSomeoneElsesNewPinSwitchesTheScheduleOff(t *testing.T) {
 		}
 		return on
 	}
+	publish := func() {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(`{}`))
+		r.SetPathValue("flow_id", bmID(f))
+		w.d.publishFlow(rec, r, &auth.Principal{User: *w.editor})
+		w.want(rec, http.StatusOK)
+	}
+	publish() // a flow is scheduled once it is published
 	schedule()
 	w.want(w.patchFlow(w.editor, f, map[string]any{"definition": pinDefinition(pinNode{"b", "Sales, relabelled", m, 1})})(), http.StatusOK)
 	if !scheduled() {
 		t.Error("a new label switched the schedule off")
 	}
+	publish()
+	if !scheduled() {
+		t.Error("publishing a new label switched the schedule off")
+	}
 	other := w.create("Costs", w.folder, w.editor).ID
 	w.want(w.patchFlow(w.editor, f, map[string]any{"definition": pinDefinition(pinNode{"b", "Costs", other, 1})})(), http.StatusOK)
+	if !scheduled() {
+		t.Error("a saved draft switched the schedule off: it runs nothing")
+	}
+	publish()
 	if scheduled() {
-		t.Error("someone else's new pin left the schedule on")
+		t.Error("someone else's new pin, published, left the schedule on")
 	}
 }

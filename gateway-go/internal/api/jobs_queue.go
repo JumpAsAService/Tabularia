@@ -435,6 +435,9 @@ func (q *queue) orchestrate(ctx context.Context, user *auth.User, flow *jobFlow,
 		q.d.Log.Warn("orchestrate: cycle or excessive depth", "flow", flow.ID, "depth", depth)
 		return []string{fmt.Sprintf("flow %d: cycle or excessive depth", flow.ID)}, nil
 	}
+	if flow.Unpublished {
+		return []string{fmt.Sprintf("the flow «%s» has never been published: open it in the editor and publish it", flow.Name)}, nil
+	}
 	next := map[int64]bool{flow.ID: true}
 	for k := range seen {
 		next[k] = true

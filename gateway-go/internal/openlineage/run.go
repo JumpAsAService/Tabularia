@@ -476,7 +476,7 @@ func (b *Builder) flowOf(ctx context.Context, id *int64) (*Flow, error) {
 // GetFlow is session.get(Flow, id).
 func (b *Builder) GetFlow(ctx context.Context, id int64) (*Flow, error) {
 	var f Flow
-	err := b.Q.QueryRow(ctx, `SELECT id, project_id, name, description, definition FROM flows WHERE id = $1`, id).
+	err := b.Q.QueryRow(ctx, `SELECT id, project_id, name, description, coalesce(published_definition, definition) FROM flows WHERE id = $1`, id).
 		Scan(&f.ID, &f.ProjectID, &f.Name, &f.Description, &f.Definition)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil

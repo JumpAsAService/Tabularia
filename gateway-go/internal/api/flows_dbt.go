@@ -64,7 +64,7 @@ func (q *request) flowForDbt(id int64) *dbtexport.Flow {
 		return nil
 	}
 	return &dbtexport.Flow{ID: f.ID, Name: f.Name, Description: f.Description, ProjectID: f.ProjectID, OwnerID: f.OwnerID,
-		Definition: f.Definition, Engine: f.Engine, ProductionEngine: f.ProductionEngine}
+		Definition: f.shown(), Engine: f.Engine, ProductionEngine: f.ProductionEngine}
 }
 
 // exportFlowDbt is GET /flows/{flow_id}/export/dbt: the project with the default values.

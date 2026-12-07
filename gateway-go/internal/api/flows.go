@@ -64,15 +64,25 @@ type flowRow struct {
 	NotifyConnectionID *int64
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+	// the published version: what the orchestrator runs; Definition is the draft the editor
+	// saves (docs/specs/flow-publish.md). nil: never published
+	PublishedDefinition *string
+	PublishedVersion    *int64
+	PublishedAt         *time.Time
 }
 
 const flowColumns = `id, name, description, project_id, owner_id, definition, engine, production_engine, run_schedule,
-	run_scheduled_by, next_run_at, notify_emails, notify_connection_id, created_at, updated_at`
+	run_scheduled_by, next_run_at, notify_emails, notify_connection_id, created_at, updated_at, published_definition,
+	published_version, published_at`
 
-func scanFlow(row pgx.Row) (*flowRow, error) {
+func scanFlow(row pgx.Row) (*flowRow, error) { return scanFlowWith(row) }
+
+// scanFlowWith is scanFlow for a query that selects more columns after flowColumns.
+func scanFlowWith(row pgx.Row, extra ...any) (*flowRow, error) {
 	var f flowRow
-	err := row.Scan(&f.ID, &f.Name, &f.Description, &f.ProjectID, &f.OwnerID, &f.Definition, &f.Engine, &f.ProductionEngine,
-		&f.RunSchedule, &f.RunScheduledBy, &f.NextRunAt, &f.NotifyEmails, &f.NotifyConnectionID, &f.CreatedAt, &f.UpdatedAt)
+	err := row.Scan(append([]any{&f.ID, &f.Name, &f.Description, &f.ProjectID, &f.OwnerID, &f.Definition, &f.Engine, &f.ProductionEngine,
+		&f.RunSchedule, &f.RunScheduledBy, &f.NextRunAt, &f.NotifyEmails, &f.NotifyConnectionID, &f.CreatedAt, &f.UpdatedAt,
+		&f.PublishedDefinition, &f.PublishedVersion, &f.PublishedAt}, extra...)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -115,6 +125,11 @@ type FlowOut struct {
 	LastRunStatus      *string `json:"last_run_status"`
 	LastRunAt          *string `json:"last_run_at"`
 	LockedReason       *string `json:"locked_reason"`
+	// the published version (docs/specs/flow-publish.md): its number and time, and whether
+	// the draft differs from it (always, for a flow never published)
+	PublishedVersion      *int64  `json:"published_version"`
+	PublishedAt           *string `json:"published_at"`
+	HasUnpublishedChanges bool    `json:"has_unpublished_changes"`
 }
 
 // FlowDetail is FlowOut with the definition.
@@ -128,7 +143,26 @@ func iso(t time.Time) *string { return isoPtr(&t) }
 func (f *flowRow) out() FlowOut {
 	return FlowOut{ID: f.ID, Name: f.Name, Description: f.Description, ProjectID: f.ProjectID, OwnerID: f.OwnerID,
 		Engine: f.Engine, ProductionEngine: f.ProductionEngine, RunSchedule: f.RunSchedule, NextRunAt: isoPtr(f.NextRunAt),
-		NotifyEmails: f.NotifyEmails, NotifyConnectionID: f.NotifyConnectionID, CreatedAt: iso(f.CreatedAt), UpdatedAt: iso(f.UpdatedAt)}
+		NotifyEmails: f.NotifyEmails, NotifyConnectionID: f.NotifyConnectionID, CreatedAt: iso(f.CreatedAt), UpdatedAt: iso(f.UpdatedAt),
+		PublishedVersion: f.PublishedVersion, PublishedAt: isoPtr(f.PublishedAt),
+		HasUnpublishedChanges: f.PublishedDefinition == nil || *f.PublishedDefinition != f.Definition}
+}
+
+// running is the definition the orchestrator runs: the published one ("" when never published).
+func (f *flowRow) running() string {
+	if f.PublishedDefinition == nil {
+		return ""
+	}
+	return *f.PublishedDefinition
+}
+
+// shown is the definition the views of what runs show (lineage, locks, the dbt export): the
+// published one, or the draft of a flow never published.
+func (f *flowRow) shown() string {
+	if f.PublishedDefinition == nil {
+		return f.Definition
+	}
+	return *f.PublishedDefinition
 }
 
 func (f *flowRow) detail() FlowDetail { return FlowDetail{f.out(), f.Definition} }
@@ -229,7 +263,7 @@ func (q *request) withLocks(flows []*flowRow, items []FlowOut) ([]FlowOut, error
 		}
 	}
 	for i, f := range flows {
-		why, err := q.acc.Blocked(q.ctx, f.Definition)
+		why, err := q.acc.Blocked(q.ctx, f.shown())
 		if err != nil {
 			return nil, err
 		}
@@ -340,7 +374,8 @@ func (d *Deps) deleteFlow(w http.ResponseWriter, r *http.Request, p *auth.Princi
 		if _, err := keep.Cut(q.ctx, "runs", "parent_run_id", `parent_run_id IN (SELECT id FROM runs WHERE flow_id = $1)`, f.ID); err != nil {
 			return err
 		}
-		for _, table := range []string{"runs", "flow_versions", "dbt_ai_texts"} {
+		// its tests come back with it (their key to the flow would delete them with it)
+		for _, table := range []string{"runs", "flow_versions", "flow_tests", "dbt_ai_texts"} {
 			if _, err := keep.Delete(q.ctx, table, `flow_id = $1`, f.ID); err != nil {
 				return err
 			}
@@ -708,6 +743,11 @@ type FlowVersionOut struct {
 	CreatedBy     *int64  `json:"created_by"`
 	CreatedByName *string `json:"created_by_name"`
 	IsCurrent     bool    `json:"is_current"`
+	// set on a version that was published (docs/specs/flow-publish.md)
+	PublishedAt     *string `json:"published_at"`
+	PublishedByName *string `json:"published_by_name"`
+	PublishMessage  *string `json:"publish_message"`
+	IsPublished     bool    `json:"is_published"`
 }
 
 // listFlowVersions is GET /flows/{flow_id}/versions: the history, the newest first.
@@ -721,8 +761,10 @@ func (d *Deps) listFlowVersions(w http.ResponseWriter, r *http.Request, p *auth.
 	if f == nil || !q.ensure(f.ProjectID, perm.View) || q.refused(q.acc.EnsureCanOpen(q.ctx, f.Definition)) {
 		return
 	}
-	rows, err := d.DB.Query(q.ctx, `SELECT v.version, v.note, v.created_at, v.created_by, coalesce(nullif(u.full_name, ''), u.email)
-		FROM flow_versions v LEFT JOIN users u ON u.id = v.created_by WHERE v.flow_id = $1 ORDER BY v.version DESC`, f.ID)
+	rows, err := d.DB.Query(q.ctx, `SELECT v.version, v.note, v.created_at, v.created_by, coalesce(nullif(u.full_name, ''), u.email),
+		v.published_at, coalesce(nullif(pu.full_name, ''), pu.email), v.publish_message
+		FROM flow_versions v LEFT JOIN users u ON u.id = v.created_by LEFT JOIN users pu ON pu.id = v.published_by
+		WHERE v.flow_id = $1 ORDER BY v.version DESC`, f.ID)
 	if err != nil {
 		q.fail(err)
 		return
@@ -731,12 +773,15 @@ func (d *Deps) listFlowVersions(w http.ResponseWriter, r *http.Request, p *auth.
 	for rows.Next() {
 		var v FlowVersionOut
 		var at time.Time
-		if err := rows.Scan(&v.Version, &v.Note, &at, &v.CreatedBy, &v.CreatedByName); err != nil {
+		var publishedAt *time.Time
+		if err := rows.Scan(&v.Version, &v.Note, &at, &v.CreatedBy, &v.CreatedByName, &publishedAt, &v.PublishedByName,
+			&v.PublishMessage); err != nil {
 			rows.Close()
 			q.fail(err)
 			return
 		}
-		v.CreatedAt = iso(at)
+		v.CreatedAt, v.PublishedAt = iso(at), isoPtr(publishedAt)
+		v.IsPublished = f.PublishedVersion != nil && *f.PublishedVersion == v.Version
 		out = append(out, v)
 	}
 	rows.Close()
@@ -778,7 +823,7 @@ func (d *Deps) promoteFlowVersion(w http.ResponseWriter, r *http.Request, p *aut
 		return
 	}
 	before := f.Definition
-	off := q.guardSomeoneElsesSchedule(f, &target, false)
+	off := q.guardSomeoneElsesSchedule(f, nil, false) // the draft only: judged when published
 	if q.refused(q.writePinned(before, target, func(tx pgx.Tx) error {
 		_, err := tx.Exec(q.ctx, `UPDATE flows SET definition = $2, updated_at = $3, run_schedule = $4, run_scheduled_by = $5,
 			next_run_at = $6 WHERE id = $1`, f.ID, target, time.Now().UTC(), f.RunSchedule, f.RunScheduledBy, f.NextRunAt)

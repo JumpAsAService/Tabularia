@@ -174,7 +174,7 @@ func flowOpenLineage(d *Deps, emit bool) authedFunc {
 		}
 		b := &openlineage.Builder{S: s, Q: d.DB}
 		events, err := b.JobEventsForFlow(q.ctx, &openlineage.Flow{ID: f.ID, ProjectID: f.ProjectID, Name: f.Name,
-			Description: f.Description, Definition: f.Definition})
+			Description: f.Description, Definition: f.shown()})
 		if err != nil && !emit {
 			q.fail(err)
 			return

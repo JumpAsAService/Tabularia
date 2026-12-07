@@ -620,7 +620,7 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | DELETE | `/admin/workers/{kind}/scaling` | `give_back` | **Go** |
 | PUT | `/admin/workers/{kind}/scaling` | `scala` | **Go** |
 
-## Go only (108)
+## Go only (114)
 
 | Method | Path | Served by |
 |---|---|---|
@@ -674,6 +674,13 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | GET | `/data-apis/{api_id}/versions/{version}` | **Go** |
 | POST | `/data-apis/{api_id}/versions/{version}/restore` | **Go** |
 | GET | `/explore/recent` | **Go** |
+| DELETE | `/flow-tests/{test_id}` | **Go** |
+| PATCH | `/flow-tests/{test_id}` | **Go** |
+| GET | `/flows/{flow_id}/export` | **Go** |
+| POST | `/flows/{flow_id}/publish` | **Go** |
+| GET | `/flows/{flow_id}/tests` | **Go** |
+| POST | `/flows/{flow_id}/tests` | **Go** |
+| POST | `/flows/{flow_id}/tests/run` | **Go** |
 | GET | `/home` | **Go** |
 | PUT | `/home` | **Go** |
 | GET | `/home/favourites` | **Go** |
@@ -695,6 +702,8 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | POST | `/projects/{project_id}/bayes-models` | **Go** |
 | GET | `/projects/{project_id}/data-apis` | **Go** |
 | POST | `/projects/{project_id}/data-apis` | **Go** |
+| POST | `/projects/{project_id}/flows/import` | **Go** |
+| POST | `/projects/{project_id}/flows/import/plan` | **Go** |
 | GET | `/projects/{project_id}/stream-consumers` | **Go** |
 | POST | `/projects/{project_id}/stream-consumers` | **Go** |
 | GET | `/share-links` | **Go** |
@@ -717,9 +726,6 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | PATCH | `/stream-consumers/{consumer_id}` | **Go** |
 | POST | `/stream-consumers/{consumer_id}/start` | **Go** |
 | POST | `/stream-consumers/{consumer_id}/stop` | **Go** |
-| GET | `/flows/{flow_id}/export` | **Go** |
-| POST | `/projects/{project_id}/flows/import` | **Go** |
-| POST | `/projects/{project_id}/flows/import/plan` | **Go** |
 | POST | `/tasks/count` | **Go** |
 | POST | `/tasks/exports/{task_id}/cancel` | **Go** |
 | POST | `/tasks/model-report` | **Go** |

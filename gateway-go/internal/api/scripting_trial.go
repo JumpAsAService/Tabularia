@@ -45,7 +45,7 @@ func (d *Deps) trialNode(w http.ResponseWriter, r *http.Request, p *auth.Princip
 	}
 	nodeID := r.PathValue("node_id")
 	q := d.req(w, r, p)
-	flow, err := loadJobFlow(q.ctx, d.DB, ids[0])
+	flow, err := loadDraftJobFlow(q.ctx, d.DB, ids[0])
 	if err != nil {
 		q.fail(err)
 		return
@@ -358,7 +358,7 @@ func (d *Deps) trialRun(ctx context.Context, runID int64, user *auth.User, nodeI
 	if err != nil || current == nil {
 		return err
 	}
-	flow, err := loadJobFlow(ctx, d.DB, *run.FlowID)
+	flow, err := loadDraftJobFlow(ctx, d.DB, *run.FlowID)
 	if err != nil || flow == nil {
 		return err
 	}

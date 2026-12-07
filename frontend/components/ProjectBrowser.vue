@@ -2000,6 +2000,8 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
                   {{ r.raw.personal_of === user?.id ? $t('projectBrowser.myFolderTag') : $t('projectBrowser.personalTag') }}
                 </span>
                 <span v-if="r.kind === 'datasource' && r.raw.kind === 'database'" class="tag">db</span>
+                <span v-if="r.kind === 'flow' && r.raw.published_version === null" class="tag pub-tag" :title="$t('flowPublish.neverTitle')">{{ $t('flowPublish.neverShort') }}</span>
+                <span v-else-if="r.kind === 'flow' && r.raw.has_unpublished_changes" class="tag pub-tag changes" :title="$t('flowPublish.unpublishedTitle')">{{ $t('flowPublish.unpublishedShort') }}</span>
                 <ContractBadge v-if="r.kind === 'datasource'" :contract="r.raw.contract" :size="15" />
                 <!-- on a phone the meta's column is gone: the meta goes under the name -->
                 <span v-if="r.meta || r.progressRun" class="rmeta-sub muted">
@@ -2393,6 +2395,7 @@ table.rows tr > td:first-child { border-radius: min(8px, var(--radius)) 0 0 min(
 table.rows tr > td:last-child { border-radius: 0 min(8px, var(--radius)) min(8px, var(--radius)) 0; }
 /* the row that opens something: taken whole, it answers the click and the focus */
 table.rows tr.openable { cursor: pointer; }
+.pub-tag.changes { color: var(--warning); border-color: var(--warning); }
 table.rows tr.blocked { opacity: 0.45; cursor: not-allowed; }
 table.rows tr.blocked:hover td { background: none; }
 .lock { margin-left: 6px; vertical-align: -1px; color: var(--muted); }

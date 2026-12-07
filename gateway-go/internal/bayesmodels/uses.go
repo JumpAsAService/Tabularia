@@ -77,13 +77,19 @@ func field(o pyjson.Object, k string) any {
 // Using lists the flow nodes that pin the model, by flow id then node id. The flows are read
 // whose definition holds the key (the LIKE prefilter of savedscripts.Using), then each node.
 func Using(ctx context.Context, q perm.Querier, modelID int64) ([]Use, error) {
+	// the draft and, when it differs, the published version: a model the version that runs pins
+	// is in use as much as one the draft pins (docs/specs/flow-publish.md)
 	rows, err := q.Query(ctx, `SELECT id, name, project_id, definition FROM flows
-		WHERE definition LIKE '%' || '"`+KeyModel+`"' || '%' ORDER BY id`)
+		WHERE definition LIKE '%' || '"`+KeyModel+`"' || '%'
+		UNION ALL SELECT id, name, project_id, published_definition FROM flows
+		WHERE published_definition IS DISTINCT FROM definition AND published_definition LIKE '%' || '"`+KeyModel+`"' || '%'
+		ORDER BY 1`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []Use{}
+	seen := map[Use]bool{}
 	for rows.Next() {
 		var id, project int64
 		var name, def string
@@ -91,8 +97,10 @@ func Using(ctx context.Context, q perm.Querier, modelID int64) ([]Use, error) {
 			return nil, err
 		}
 		for _, u := range Pinned(def) {
-			if u.ModelID == modelID {
-				out = append(out, Use{FlowID: id, FlowName: name, FlowProjectID: project, NodeID: u.NodeID, Version: u.Version})
+			use := Use{FlowID: id, FlowName: name, FlowProjectID: project, NodeID: u.NodeID, Version: u.Version}
+			if u.ModelID == modelID && !seen[use] {
+				seen[use] = true
+				out = append(out, use)
 			}
 		}
 	}
@@ -111,19 +119,21 @@ func Using(ctx context.Context, q perm.Querier, modelID int64) ([]Use, error) {
 // UseCounts is how many flows pin each model, in one read of the flows that hold the key (a flow
 // with two nodes of one model counts once, as in the detail's `uses`). Models no flow pins are absent.
 func UseCounts(ctx context.Context, q perm.Querier) (map[int64]int, error) {
-	rows, err := q.Query(ctx, `SELECT definition FROM flows WHERE definition LIKE '%' || '"`+KeyModel+`"' || '%'`)
+	rows, err := q.Query(ctx, `SELECT definition, coalesce(published_definition, '') FROM flows
+		WHERE definition LIKE '%' || '"`+KeyModel+`"' || '%' OR published_definition LIKE '%' || '"`+KeyModel+`"' || '%'`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := map[int64]int{}
 	for rows.Next() {
-		var def string
-		if err := rows.Scan(&def); err != nil {
+		var def, published string
+		if err := rows.Scan(&def, &published); err != nil {
 			return nil, err
 		}
+		// a flow counts once, whether its draft or its published version pins the model
 		in := map[int64]bool{}
-		for _, u := range Pinned(def) {
+		for _, u := range append(Pinned(def), Pinned(published)...) {
 			in[u.ModelID] = true
 		}
 		for id := range in {

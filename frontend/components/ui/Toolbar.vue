@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import BrandMark from '~/components/ui/BrandMark.vue'
+import HelpMark from '~/components/ui/HelpMark.vue'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -7,6 +8,7 @@ import {
   Plus,
   Play,
   Save,
+  Send,
   CheckCircle2,
   XCircle,
   LoaderCircle,
@@ -35,6 +37,13 @@ const props = defineProps<{
   readOnly?: boolean
   // changes not saved yet (the editor decides)
   dirty?: boolean
+  // the published version (what the schedule runs); null = never published. has-unpublished:
+  // the draft differs from it (always so for a flow never published)
+  publishedVersion?: number | null
+  hasUnpublished?: boolean
+  // «Publish» is for whoever may edit; it waits for a flow that was never saved to be saved
+  canPublish?: boolean
+  publishing?: boolean
 }>()
 
 const ENGINE_LABELS: Record<string, string> = { polars: 'Polars', duckdb: 'DuckDB', chdb: 'chDB', clickhouse: 'ClickHouse' }
@@ -48,12 +57,19 @@ const engineTitle = computed(() =>
     ? t('toolbar.engineTitleProd', { engine: engineLabel.value, prod: labelOf(props.productionEngine) })
     : t('toolbar.engineTitle', { engine: engineLabel.value }),
 )
+// the compact state beside the name: published (v12) / changes not published / never published
+const publishState = computed<'published' | 'changes' | 'never'>(() =>
+  props.publishedVersion == null ? 'never' : props.hasUnpublished ? 'changes' : 'published')
+const publishLabel = computed(() =>
+  publishState.value === 'published' ? t('flowPublish.statePublished', { n: props.publishedVersion })
+    : publishState.value === 'changes' ? t('flowPublish.stateChanges') : t('flowPublish.stateNever'))
 const emit = defineEmits<{
   (e: 'upload', file: File): void
   (e: 'add-op'): void
   (e: 'add-source'): void
   (e: 'run'): void
   (e: 'save'): void
+  (e: 'publish'): void
   (e: 'update:flowName', name: string): void
   (e: 'logout'): void
   (e: 'update:projectId', id: number | null): void
@@ -103,6 +119,10 @@ const statusIcon = computed(() => {
       @input="emit('update:flowName', ($event.target as HTMLInputElement).value)"
     />
     <span v-if="dirty" class="unsaved" :title="$t('toolbar.unsavedTitle')"><span class="dot" aria-hidden="true" />{{ $t('toolbar.unsaved') }}</span>
+    <span class="pubstate" :class="publishState" data-testid="publish-state">
+      <span class="dot" aria-hidden="true" />{{ publishLabel }}
+      <HelpMark path="capabilities/flows#draft-and-published-version" :label="$t('flowPublish.helpLabel')">{{ $t('flowPublish.help') }}</HelpMark>
+    </span>
     <Select
       v-if="projects?.length && projectId === null"
       class="projsel"
@@ -113,6 +133,7 @@ const statusIcon = computed(() => {
       @update:model-value="emit('update:projectId', $event)"
     />
     <button v-if="!readOnly" :disabled="busy" :title="`${$t('toolbar.saveFlowTitle')} (Ctrl+S)`" @click="emit('save')"><Save :size="15" /> {{ $t('toolbar.save') }}</button>
+    <button v-if="!readOnly" data-testid="publish-button" :disabled="busy || publishing || !canPublish" :title="canPublish ? $t('flowPublish.buttonTitle') : $t('flowPublish.saveFirst')" @click="emit('publish')"><Send :size="15" /> {{ $t('flowPublish.button') }}</button>
 
     <span class="sep" />
 
@@ -155,6 +176,10 @@ const statusIcon = computed(() => {
 <style scoped>
 /* unsaved changes: a dot and a word, next to the flow's name */
 .unsaved { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--warning); white-space: nowrap; }
+.pubstate { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.pubstate .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.pubstate.published { color: var(--accent-2); }
+.pubstate.changes { color: var(--warning); }
 .unsaved .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .toolbar-inner {
   display: flex;

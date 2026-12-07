@@ -7,8 +7,10 @@ import { Controls, ControlButton } from '@vue-flow/controls'
 import { MiniMap } from '@vue-flow/minimap'
 import { opMeta } from '~/composables/useOpIcons'
 
-import { Table2, BarChart3, FileChartColumn, Wand2, Users, Undo2, Redo2, Sparkles, SlidersHorizontal, ShieldAlert, FlaskConical, X, RotateCw, RefreshCw, MoreHorizontal, Plus, Minus, Maximize, Lock, LockOpen } from 'lucide-vue-next'
+import { Table2, BarChart3, FileChartColumn, ClipboardCheck, XCircle, Wand2, Users, Undo2, Redo2, Sparkles, SlidersHorizontal, ShieldAlert, FlaskConical, X, RotateCw, RefreshCw, MoreHorizontal, Plus, Minus, Maximize, Lock, LockOpen } from 'lucide-vue-next'
 import FlowAssistant from '~/components/FlowAssistant.vue'
+import FlowTestsPanel from '~/components/FlowTestsPanel.vue'
+import { publishRefusal, rowsAsArrays, ruleSummary, swapSources, MAX_TEST_ROWS } from '~/composables/flowTests'
 import { useAi, type AiStatus } from '~/composables/useAi'
 import { useApi, errMessage } from '~/composables/useApi'
 import { removedByDeleteKey, focusNodeOf, focusOnCanvas } from '~/composables/nodeKeys'
@@ -59,7 +61,7 @@ import FlowShortcutsDialog from '~/components/ui/FlowShortcutsDialog.vue'
 import { flowShortcutsShown } from '~/composables/flowShortcuts'
 import SheetPickerDialog from '~/components/ui/SheetPickerDialog.vue'
 import { buildClip, instantiateClip, readClip, writeClip, type ClipNode, type FlowClip } from '~/composables/useFlowClipboard'
-import { useFlows } from '~/composables/useFlows'
+import { useFlows, type PublishRefusal, type FlowTestOut, type TestSourceRows, type TestExpected } from '~/composables/useFlows'
 import { useProjects } from '~/composables/useProjects'
 import { useRuns, type PublishSpec, type DestinationSpec, type MirrorSpec } from '~/composables/useRuns'
 import { useDatasources, type DatasourceInfo } from '~/composables/useDatasources'
@@ -150,7 +152,7 @@ let sourceCounter = 0
 let outputCounter = 0
 let commentCounter = 0
 
-const viewTab = ref<'table' | 'chart' | 'report'>('table') // view under the canvas (Report: a statistics node's)
+const viewTab = ref<'table' | 'chart' | 'report' | 'tests'>('table') // view under the canvas (Report: a statistics node's)
 
 // ── Observer in the editor ────────────────────────────────────────────────
 // An observer comes in, adds TRANSFORMATION nodes and looks at their preview. They do
@@ -705,6 +707,7 @@ async function loadFlow(id: number) {
   projectId.value = f.project_id
   flowEngine.value = f.engine || 'polars'
   flowProductionEngine.value = f.production_engine ?? null
+  adoptPublishState(f)
   savedName.value = f.name
   adoptReference = true
   fitView_ = true
@@ -855,25 +858,35 @@ function redo() {
 // this person has no access to): an empty canvas is never saved over it
 const loadBlocked = ref('')
 
-async function saveFlow() {
-  if (deniedToObserver()) return
+// Draft and published version: what the server says after a load or a save (a save answers with
+// the flow, so «changes not published» follows every save without another call)
+const publishedVersion = ref<number | null>(null)
+const hasUnpublished = ref(true)
+function adoptPublishState(f: { published_version?: number | null; has_unpublished_changes?: boolean }) {
+  publishedVersion.value = f.published_version ?? null
+  hasUnpublished.value = f.has_unpublished_changes ?? true
+}
+
+// Returns whether the draft is saved (the publication waits for it).
+async function saveFlow(): Promise<boolean> {
+  if (deniedToObserver()) return false
   if (loadBlocked.value) {
     setStatus(t('flowEditor.cannotSaveUnopened', { error: loadBlocked.value }), 'error')
-    return
+    return false
   }
   if (projectId.value === null) {
     setStatus(t('flowEditor.chooseProjectToSave'), 'error')
-    return
+    return false
   }
   if (!flowName.value.trim()) {
     setStatus(t('flowEditor.nameFlowPrompt'), 'error')
-    return
+    return false
   }
   history.flush() // a change still «hot» is part of what is saved
   const definition = serializeCanvas()
   try {
     if (flowId.value !== null) {
-      await flowsApi.update(flowId.value, { name: flowName.value.trim(), definition: definition })
+      adoptPublishState(await flowsApi.update(flowId.value, { name: flowName.value.trim(), definition: definition }))
     } else {
       const f = await flowsApi.create(projectId.value, {
         name: flowName.value.trim(),
@@ -881,14 +894,104 @@ async function saveFlow() {
         engine: flowEngine.value,
       })
       flowId.value = f.id
+      adoptPublishState(f)
       router.replace({ query: { flow: String(f.id) } }) // the URL now points at the saved flow
     }
     savedSnap.value = currentSnap.value = definition
     savedName.value = flowName.value.trim()
     setStatus(t('flowEditor.flowSaved', { name: flowName.value.trim() }), 'ok')
     loadScriptOutputs() // a saved change of code makes the scripts' outputs stale
+    return true
   } catch (e) {
     setStatus(t('flowEditor.saveFailed', { error: errMessage(e) }), 'error')
+    return false
+  }
+}
+
+// ── Tests of the flow (the «Tests» tab) ─────────────────────────────────────
+// The nodes a test may check (every step of the canvas, not its comments) and the sources it brings
+// rows for (those with data: a source with no file has no row to take).
+const testNodes = computed(() =>
+  getNodes.value.filter((n) => n.type !== 'comment' && !n.parentNode).map((n) => ({ id: n.id, label: nodeName(n.id) })))
+const testSources = computed(() =>
+  getNodes.value.filter((n) => n.type === 'source' && n.data?.parquetKey).map((n) => ({ id: n.id, label: nodeName(n.id) })))
+/** The first rows of a source node, read as its preview reads them, with the columns' types. */
+async function readTestSource(nodeId: string, limit: number): Promise<TestSourceRows> {
+  const node = findNode(nodeId)
+  if (!node?.data?.parquetKey) throw new Error(t('flowTests.sourceNoData', { name: nodeName(nodeId) }))
+  const res = await apiPreview({
+    bucket: node.data.bucket ?? bucket,
+    input_key: node.data.parquetKey,
+    operations: [],
+    limit: Math.min(limit, MAX_TEST_ROWS),
+  }, 'cols')
+  return {
+    columns: res.columns.map((c) => ({ name: c.name, dtype: c.dtype })),
+    rows: rowsAsArrays(res.columns, res.rows, MAX_TEST_ROWS),
+  }
+}
+/** The node's result over the test's rows (its sources' files swapped for them), as the expected result. */
+async function readTestResult(nodeId: string, test: FlowTestOut, limit: number): Promise<TestExpected> {
+  // as the gateway runs a test: the sources' filters apply (the test rows are taken before them),
+  // the editor's sample does not
+  const unsampled = getNodes.value.map((n) => (n.type === 'source' ? { ...n, data: { ...n.data, sample: { mode: 'off' } } } : n))
+  const { sourceNode, operations } = resolveChain(unsampled, getEdges.value, nodeId, scriptSources.value)
+  if (!sourceNode?.data?.parquetKey) throw new Error(t('flowTests.sourceNoData', { name: nodeName(nodeId) }))
+  const byKey: Record<string, { bucket: string; key: string }> = {}
+  for (const n of getNodes.value) {
+    const s = test.sources[n.id]
+    if (n.type === 'source' && n.data?.parquetKey && s) byKey[n.data.parquetKey as string] = { bucket: s.bucket, key: s.key }
+  }
+  const own = byKey[sourceNode.data.parquetKey as string]
+  if (!own) throw new Error(t('flowTests.noTestRows', { name: nodeName(sourceNode.id) }))
+  const res = await apiPreview({
+    bucket: own.bucket,
+    input_key: own.key,
+    operations: swapSources(operations, byKey),
+    limit: MAX_TEST_ROWS,
+  }, 'cols')
+  if (res.truncated || res.row_count > limit) throw new Error(t('flowTests.resultTooBig', { n: limit }))
+  return { columns: res.columns.map((c) => c.name), rows: rowsAsArrays(res.columns, res.rows, limit) }
+}
+
+// «Publish»: the draft (saved first when it has unsaved changes) becomes what the schedule runs.
+const publishOpen = ref(false)
+const publishing = ref(false)
+const publishMessage = ref('')
+// the tests that stopped the publication (409), and the reason an administrator gives to publish all the same
+const publishRefused = ref<PublishRefusal | null>(null)
+// a publication runs every test: the Tests panel reads their outcomes again after one
+const testsRefresh = ref(0)
+const forceReason = ref('')
+const canPublish = computed(() => !observerOnly.value && flowId.value !== null)
+async function startPublish() {
+  if (!canPublish.value) return
+  history.flush()
+  if (dirty.value && !(await saveFlow())) return // not saved: saveFlow said why, nothing is published
+  publishMessage.value = ''
+  publishRefused.value = null
+  forceReason.value = ''
+  publishOpen.value = true
+}
+async function confirmPublish(force = false) {
+  if (flowId.value === null || publishing.value) return
+  if (force && !forceReason.value.trim()) return
+  publishing.value = true
+  try {
+    const f = await flowsApi.publishFlow(flowId.value, publishMessage.value, force ? forceReason.value : '')
+    testsRefresh.value++
+    adoptPublishState(f)
+    publishOpen.value = false
+    toast.success(t('flowPublish.published', { n: f.published_version ?? '' }))
+  } catch (e) {
+    const refusal = publishRefusal(e)
+    if (refusal) {
+      publishRefused.value = refusal // the window stays open and says what failed
+      testsRefresh.value++
+    }
+    else toast.error(errMessage(e))
+  } finally {
+    publishing.value = false
   }
 }
 
@@ -3691,6 +3794,11 @@ async function pollTask(id: string) {
       @save="saveFlow"
       @logout="leave"
       :dirty="dirty"
+      :published-version="publishedVersion"
+      :has-unpublished="hasUnpublished"
+      :can-publish="canPublish"
+      :publishing="publishing"
+      @publish="startPublish"
       @update:flow-name="flowName = $event"
       @update:project-id="projectId = $event"
     />
@@ -3948,6 +4056,14 @@ async function pollTask(id: string) {
           :aria-label="$t('statReport.tab')"
           @click="viewTab = 'report'"
         ><FileChartColumn :size="13" aria-hidden="true" /><span class="vt-label">{{ $t('statReport.tab') }}</span></button>
+        <button
+          role="tab"
+          :class="{ active: viewTab === 'tests' }"
+          :aria-selected="viewTab === 'tests'"
+          :aria-label="$t('flowTests.tab')"
+          data-testid="tests-tab"
+          @click="viewTab = 'tests'"
+        ><ClipboardCheck :size="13" aria-hidden="true" /><span class="vt-label">{{ $t('flowTests.tab') }}</span></button>
       </div>
         <!-- what the rows on screen are: whose (always first, where it stays), how many of how
              many, what the step removed; while a node computes, its name, the seconds, and
@@ -4108,6 +4224,17 @@ async function pollTask(id: string) {
           @run="modelReportNodeId && runModelReport(modelReportNodeId)"
           @view="(v: StatModelView) => modelReportNodeId && (reportViews[modelReportNodeId] = v)"
         />
+        <FlowTestsPanel
+          v-else-if="viewTab === 'tests'"
+          :flow-id="flowId"
+          :nodes="testNodes"
+          :sources="testSources"
+          :selected-id="selectedId"
+          :read-only="observerOnly"
+          :read-source="readTestSource"
+          :read-result="readTestResult"
+          :refresh-key="testsRefresh"
+        />
         <ChartPanel v-else :columns="preview?.columns ?? []" :query="chartQuery" />
       </div>
     </div>
@@ -4120,6 +4247,47 @@ async function pollTask(id: string) {
       @save="saveShortcuts"
       @close="shortcutsOpen = false"
     />
+    <Modal :open="publishOpen" :title="$t('flowPublish.dialogTitle')" :width="440" @close="publishOpen = false">
+      <p class="leave-body">{{ $t('flowPublish.dialogBody', { name: flowName.trim() || '—' }) }}</p>
+      <label class="publish-field">
+        <span>{{ $t('flowPublish.messageLabel') }}</span>
+        <textarea v-model="publishMessage" class="publish-message" rows="3" maxlength="500" :placeholder="$t('flowPublish.messagePlaceholder')" @keydown.ctrl.enter.prevent="confirmPublish(false)" @keydown.meta.enter.prevent="confirmPublish(false)" />
+      </label>
+      <div v-if="publishRefused" class="publish-refused" data-testid="publish-refused" role="alert">
+        <p class="publish-refused-head"><XCircle :size="14" aria-hidden="true" /> {{ $t('flowTests.publishRefused') }}</p>
+        <ul class="publish-refused-list">
+          <li v-for="o in publishRefused.tests.filter((x) => !x.passed)" :key="o.test_id">
+            <strong>{{ o.name }}</strong>
+            <span v-if="o.error" class="pr-found"> — {{ o.error }}</span>
+            <ul>
+              <li v-for="(r, i) in o.rules.filter((x) => !x.passed)" :key="i">
+                {{ ruleSummary(r.rule as any, t) }}<span v-if="r.found" class="pr-found"> — {{ $t('flowTests.found', { found: r.found }) }}</span>
+              </li>
+              <li v-if="o.expected && !o.expected.passed">
+                {{ $t('flowTests.sameAsExpected') }}<span v-if="o.expected.found" class="pr-found"> — {{ $t('flowTests.found', { found: o.expected.found }) }}</span>
+              </li>
+            </ul>
+          </li>
+        </ul>
+        <label v-if="publishRefused.can_force" class="publish-field">
+          <span>{{ $t('flowTests.forceReason') }}</span>
+          <input v-model="forceReason" type="text" maxlength="500" data-testid="publish-force-reason" :placeholder="$t('flowTests.forceReasonPlaceholder')" @keydown.enter.prevent="confirmPublish(true)" />
+        </label>
+        <p v-else class="publish-refused-note">{{ $t('flowTests.cannotForce') }}</p>
+      </div>
+      <template #footer>
+        <button @click="publishOpen = false">{{ $t('flowPublish.cancel') }}</button>
+        <button
+          v-if="publishRefused?.can_force"
+          class="danger"
+          data-testid="publish-force"
+          :disabled="publishing || !forceReason.trim()"
+          @click="confirmPublish(true)"
+        >{{ $t('flowTests.publishAnyway') }}</button>
+        <button v-else-if="!publishRefused" class="primary" :disabled="publishing" @click="confirmPublish(false)">{{ $t('flowPublish.confirm') }}</button>
+        <button v-else class="primary" :disabled="publishing" @click="confirmPublish(false)">{{ $t('flowTests.tryAgain') }}</button>
+      </template>
+    </Modal>
     <Modal :open="leaveOpen" :title="$t('flowEditor.leaveTitle')" :width="440" @close="answerLeaving(false)">
       <p class="leave-body">{{ $t('flowEditor.leaveBody', { name: flowName.trim() || '—' }) }}</p>
       <template #footer>
@@ -4132,6 +4300,15 @@ async function pollTask(id: string) {
 </template>
 
 <style scoped>
+.publish-field { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-size: 12.5px; }
+.publish-field textarea, .publish-field input { width: 100%; resize: vertical; }
+.publish-message { font-family: inherit; } /* a sentence, not code: the global textarea is monospace for SQL */
+.publish-refused { margin-top: 12px; border: 1px solid color-mix(in srgb, var(--danger) 55%, var(--border)); border-radius: var(--radius); padding: 8px 12px 10px; font-size: 12.5px; }
+.publish-refused-head { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; color: var(--danger); font-weight: 600; }
+.publish-refused-list, .publish-refused-list ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; }
+.publish-refused-list { max-height: 180px; overflow: auto; }
+.publish-refused-note { margin: 8px 0 0; color: var(--muted); }
+.pr-found { color: var(--muted); }
 .not-open {
   position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column; align-items: center;
   justify-content: center; gap: 10px; padding: 24px; text-align: center; background: var(--bg);

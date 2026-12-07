@@ -230,7 +230,7 @@ func buildLineage(ctx context.Context, q perm.Querier, c *perm.Checker, userID i
 	readable := perm.Sorted(readableSet)
 
 	var flows []lgFlow
-	rows, err := q.Query(ctx, `SELECT id, name, project_id, engine, run_schedule, coalesce(definition, '') FROM flows WHERE project_id = ANY($1)`, readable)
+	rows, err := q.Query(ctx, `SELECT id, name, project_id, engine, run_schedule, coalesce(published_definition, definition, '') FROM flows WHERE project_id = ANY($1)`, readable)
 	if err != nil {
 		return nil, err
 	}

@@ -25,12 +25,30 @@ type jobFlow struct {
 	Name, Definition string
 	Engine           string
 	ProductionEngine *string
+	// never published: the orchestrator runs nothing of it (docs/specs/flow-publish.md)
+	Unpublished bool
 }
 
+// loadJobFlow is a flow as the orchestrator runs it: its PUBLISHED version
+// (docs/specs/flow-publish.md); Unpublished when it was never published.
 func loadJobFlow(ctx context.Context, q perm.Querier, id int64) (*jobFlow, error) {
+	return loadFlowAs(ctx, q, id, "published_definition")
+}
+
+// loadDraftJobFlow is a flow as its editor runs it: the draft (the scripts' trials).
+func loadDraftJobFlow(ctx context.Context, q perm.Querier, id int64) (*jobFlow, error) {
+	return loadFlowAs(ctx, q, id, "definition")
+}
+
+func loadFlowAs(ctx context.Context, q perm.Querier, id int64, column string) (*jobFlow, error) {
 	var f jobFlow
-	err := q.QueryRow(ctx, `SELECT id, project_id, name, definition, engine, production_engine FROM flows WHERE id = $1`, id).
-		Scan(&f.ID, &f.ProjectID, &f.Name, &f.Definition, &f.Engine, &f.ProductionEngine)
+	var definition *string
+	err := q.QueryRow(ctx, `SELECT id, project_id, name, `+column+`, engine, production_engine FROM flows WHERE id = $1`, id).
+		Scan(&f.ID, &f.ProjectID, &f.Name, &definition, &f.Engine, &f.ProductionEngine)
+	if definition != nil {
+		f.Definition = *definition
+	}
+	f.Unpublished = definition == nil
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

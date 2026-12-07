@@ -155,7 +155,8 @@ func canReadKey(ctx context.Context, q perm.Querier, user *auth.User, key string
 	}
 	// `Flow.definition.contains(key)`: a LIKE without escaping, as SQLAlchemy writes it
 	if len(allowed) > 0 {
-		return exists(`SELECT 1 FROM flows WHERE project_id = ANY($1) AND definition LIKE '%' || $2 || '%' LIMIT 1`, allowed, key)
+		return exists(`SELECT 1 FROM flows WHERE project_id = ANY($1) AND (definition LIKE '%' || $2 || '%'
+			OR published_definition LIKE '%' || $2 || '%') LIMIT 1`, allowed, key)
 	}
 	return false, nil
 }

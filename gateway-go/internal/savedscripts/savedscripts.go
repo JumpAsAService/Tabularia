@@ -535,20 +535,22 @@ type Scheduled struct {
 
 // Using is using: (the flows, the flow groups) that run the script, in the database's order.
 func Using(ctx context.Context, q perm.Querier, scriptID int64) ([]Scheduled, []Scheduled, error) {
-	rows, err := q.Query(ctx, `SELECT id, name, definition, run_schedule, run_scheduled_by FROM flows
-		WHERE definition LIKE '%' || '"scriptId"' || '%'`)
+	// the draft and the published version: a script the version that runs uses is in use
+	// (docs/specs/flow-publish.md)
+	rows, err := q.Query(ctx, `SELECT id, name, definition, coalesce(published_definition, ''), run_schedule, run_scheduled_by
+		FROM flows WHERE definition LIKE '%' || '"scriptId"' || '%' OR published_definition LIKE '%' || '"scriptId"' || '%'`)
 	if err != nil {
 		return nil, nil, err
 	}
 	var flows []Scheduled
 	for rows.Next() {
 		var f Scheduled
-		var def string
-		if err := rows.Scan(&f.ID, &f.Name, &def, &f.RunSchedule, &f.RunScheduledBy); err != nil {
+		var def, published string
+		if err := rows.Scan(&f.ID, &f.Name, &def, &published, &f.RunSchedule, &f.RunScheduledBy); err != nil {
 			rows.Close()
 			return nil, nil, err
 		}
-		for _, n := range scriptnodes.ScriptNodes(def) {
+		for _, n := range append(scriptnodes.ScriptNodes(def), scriptnodes.ScriptNodes(published)...) {
 			if id, ok := scriptnodes.SavedScriptID(n); ok && id == scriptID {
 				flows = append(flows, f)
 				break

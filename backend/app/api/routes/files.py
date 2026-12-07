@@ -246,6 +246,44 @@ def append_part(request: AppendPartRequest):
         raise HTTPException(422, str(e)) from e
 
 
+class RowsToParquetRequest(BaseModel):
+    key: str
+    bucket: Optional[str] = None  # default: the engine's configured bucket
+    columns: list[dict[str, str]]
+    rows: list[list]
+
+
+_TEST_ROWS = re.compile(r"out/flow-tests/[A-Za-z0-9._-]+\.parquet")
+
+
+@router.post("/rows-to-parquet")
+def rows_to_parquet(request: RowsToParquetRequest):
+    """A few rows written as one Parquet file of their columns' types: the test rows of a flow
+    (docs/specs/flow-tests.md). INTERNAL, for the gateway; at most 200 rows, only under
+    `out/flow-tests/`, only in the engine's bucket. Answers the rows and columns written."""
+    from app.engine import fixtures
+    from app.utils import get_storage_service
+
+    if not _TEST_ROWS.fullmatch(request.key):
+        raise HTTPException(422, "Test rows are written only under out/flow-tests/")
+    bucket = _own_bucket(request.bucket)
+    try:
+        df = fixtures.frame(request.columns, request.rows)
+    except fixtures.FixtureError as e:
+        raise HTTPException(422, str(e)) from e
+    fd, path = tempfile.mkstemp(suffix=".parquet")
+    os.close(fd)
+    try:
+        df.write_parquet(path)
+        storage = get_storage_service()
+        storage.create_bucket(bucket)
+        storage.upload_file(path, bucket, request.key)
+    finally:
+        os.remove(path)
+    return {"bucket": bucket, "key": request.key, "rows": df.height,
+            "columns": [{"name": n, "dtype": str(t)} for n, t in df.schema.items()]}
+
+
 @router.delete("/object", status_code=204)
 def delete_object(bucket: str, key: str, with_parts: bool = False):
     """Deletes an object from the storage (idempotent, as S3).

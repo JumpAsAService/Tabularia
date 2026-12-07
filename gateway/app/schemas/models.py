@@ -447,6 +447,11 @@ class FlowOut(BaseModel):
     # why the person asking cannot open it (it runs images of a container registry
     # they have no access to): the lists show it, greyed out; None = it opens
     locked_reason: Optional[str] = None
+    # the published version (docs/specs/flow-publish.md): its number and time, and whether the
+    # draft differs from it (always, for a flow never published)
+    published_version: Optional[int] = None
+    published_at: Optional[UtcDateTime] = None
+    has_unpublished_changes: bool = False
 
 
 class FlowDetail(FlowOut):
@@ -490,6 +495,11 @@ class FlowVersionOut(BaseModel):
     created_by: Optional[int]
     created_by_name: Optional[str] = None  # name/email of whoever released the version
     is_current: bool
+    # set on a version that was published (docs/specs/flow-publish.md)
+    published_at: Optional[UtcDateTime] = None
+    published_by_name: Optional[str] = None
+    publish_message: Optional[str] = None
+    is_published: bool = False
 
 
 class FlowStatsOut(BaseModel):

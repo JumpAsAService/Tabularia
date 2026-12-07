@@ -563,3 +563,27 @@ def test_0047_adds_the_bayes_binaries_and_settings_and_leaves_what_was_there(tem
     with pytest.raises(Exception, match="uq_bayes_binary_cache_key"):
         with temporary_database.begin() as c:
             c.execute(text(row), {"k": "a" * 64, "p": "d" * 64, "d": "sha256:" + "e" * 64})
+
+
+def test_0052_every_flow_runs_what_it_ran_and_its_latest_version_is_marked_published(temporary_database):
+    """docs/specs/flow-publish.md: at the upgrade, each flow's definition becomes its published
+    version (nothing changes in what runs) and its latest version is marked published; no draft
+    is changed."""
+    with temporary_database.begin() as c:
+        command.upgrade(m._config(c), "0051")
+        c.execute(text("INSERT INTO users (id, email, full_name, is_active, is_superuser, is_observer, created_at) "
+                       "VALUES (1, 'leo@example.com', '', true, false, false, now())"))
+        c.execute(text("INSERT INTO projects (id, name, description, owner_id, created_at) VALUES (10, 'F', '', 1, now())"))
+        for fid, definition in ((1, '{"nodes": [1]}'), (2, '{"nodes": [2]}')):
+            c.execute(text("INSERT INTO flows (id, name, description, project_id, owner_id, definition, engine, created_at, updated_at) "
+                           "VALUES (:i, :n, '', 10, 1, :d, 'duckdb', now(), now())"), {"i": fid, "n": f"flow {fid}", "d": definition})
+        for fid, version, definition in ((1, 1, '{"nodes": []}'), (1, 2, '{"nodes": [1]}')):
+            c.execute(text("INSERT INTO flow_versions (flow_id, version, definition, note, created_at) "
+                           "VALUES (:f, :v, :d, 'edited', now())"), {"f": fid, "v": version, "d": definition})
+        command.upgrade(m._config(c), "0052")
+        flows = c.execute(text("SELECT id, definition, published_definition, published_version, published_at IS NOT NULL "
+                               "FROM flows ORDER BY id")).all()
+        assert flows == [(1, '{"nodes": [1]}', '{"nodes": [1]}', 2, True), (2, '{"nodes": [2]}', '{"nodes": [2]}', None, True)]
+        marked = c.execute(text("SELECT flow_id, version, publish_message FROM flow_versions WHERE published_at IS NOT NULL")).all()
+        assert marked == [(1, 2, "published at the upgrade")]
+

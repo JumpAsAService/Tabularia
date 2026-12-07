@@ -100,6 +100,13 @@ async function setProductionEngine(f: FlowSummary, value: string) {
 
 // runs the DAG at once with the production engine (as the scheduler would)
 const runningProd = ref<number | null>(null)
+// a flow never published runs nothing from here: the gateway answers 409 anyway
+const neverPublished = (f: FlowSummary) => f.published_version === null
+function publishMark(f: FlowSummary): 'never' | 'changes' | null {
+  if (f.published_version === null) return 'never'
+  return f.has_unpublished_changes ? 'changes' : null
+}
+
 async function runProduction(f: FlowSummary) {
   runningProd.value = f.id
   try {
@@ -387,6 +394,11 @@ async function saveSchedule(cron: string, productionEngine?: string, notify?: { 
               {{ f.name }}
               <Lock v-if="f.locked_reason" :size="12" class="lock" :aria-label="$t('projectBrowser.lockedFlow')" />
             </span>
+            <span
+              v-if="publishMark(f)"
+              class="pub-mark" :class="publishMark(f)"
+              :title="$t(publishMark(f) === 'never' ? 'flowPublish.neverTitle' : 'flowPublish.unpublishedTitle')"
+            >{{ $t(publishMark(f) === 'never' ? 'flowPublish.neverShort' : 'flowPublish.unpublishedShort') }}</span>
             <span class="folder muted"><Folder :size="12" /> {{ folderName[f.project_id] ?? `#${f.project_id}` }}</span>
             <span
               v-if="f.run_schedule"
@@ -402,11 +414,11 @@ async function saveSchedule(cron: string, productionEngine?: string, notify?: { 
               <LoaderCircle v-if="exporting === f.id" :size="13" class="spin" />
               <Download v-else :size="13" />
             </button>
-            <button class="mini" :title="$t('flows.runProdTitle')" :disabled="runningProd === f.id" @click="runProduction(f)">
+            <button class="mini" :title="neverPublished(f) ? $t('flowPublish.publishFirst') : $t('flows.runProdTitle')" :disabled="runningProd === f.id || neverPublished(f)" @click="runProduction(f)">
               <LoaderCircle v-if="runningProd === f.id" :size="13" class="spin" />
               <Play v-else :size="13" />
             </button>
-            <button class="mini" :class="{ active: !!f.run_schedule }" :title="$t('flows.scheduleRunTitle')" :aria-label="$t('flows.scheduleRunTitle')" @click="scheduleFor = f"><CalendarClock :size="13" /></button>
+            <button class="mini" :class="{ active: !!f.run_schedule }" :disabled="neverPublished(f)" :title="neverPublished(f) ? $t('flowPublish.publishFirst') : $t('flows.scheduleRunTitle')" :aria-label="$t('flows.scheduleRunTitle')" @click="scheduleFor = f"><CalendarClock :size="13" /></button>
             <button class="mini danger" :title="$t('flows.deleteFlowTitle')" @click="deleteFlow(f)"><Trash2 :size="13" /></button>
           </div>
         </div>
@@ -443,10 +455,17 @@ async function saveSchedule(cron: string, productionEngine?: string, notify?: { 
               <div v-for="v in detail[f.id].versions" :key="v.version" class="ver">
                 <span class="vnum">v{{ v.version }}</span>
                 <span v-if="v.is_current" class="tag">{{ $t('flows.currentTag') }}</span>
-                <span class="vnote muted">{{ versionNote(v.note) }}</span>
+                <span v-if="v.is_published" class="tag tag-running">{{ $t('flowPublish.running') }}</span>
+                <span v-else-if="v.published_at" class="tag tag-published">{{ $t('flowPublish.publishedTag') }}</span>
+                <span class="vnote muted">
+                  {{ versionNote(v.note) }}
+                  <template v-if="v.published_at">
+                    <br /><span class="vpub">{{ $t('flowPublish.publishedBy', { who: v.published_by_name ?? '—', when: fmtDate(v.published_at) }) }}<template v-if="v.publish_message"> · «{{ v.publish_message }}»</template></span>
+                  </template>
+                </span>
                 <span class="vby muted"><User :size="11" /> {{ v.created_by_name ?? '—' }}</span>
                 <span class="vdate muted">{{ fmtDate(v.created_at) }}</span>
-                <button v-if="!v.is_current" class="mini promote" :title="$t('flows.promoteTitle')" @click="promote(f.id, v.version)">
+                <button v-if="!v.is_current" class="mini promote" :title="$t('flows.promoteTitle')" :aria-label="$t('flows.promoteTitle')" @click="promote(f.id, v.version)">
                   <ArrowUpFromLine :size="12" /> {{ $t('flows.promoteButton') }}
                 </button>
               </div>
@@ -525,6 +544,10 @@ async function saveSchedule(cron: string, productionEngine?: string, notify?: { 
 .rstat.run { color: var(--accent); }
 .rstat.none { color: var(--muted); opacity: 0.5; }
 .folder { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; white-space: nowrap; }
+.pub-mark { font-size: 11px; white-space: nowrap; border-radius: 20px; padding: 1px 7px; border: 1px solid var(--border); color: var(--muted); }
+.pub-mark.changes { color: var(--warning); border-color: var(--warning); }
+.tag-running { color: var(--accent-2); border-color: var(--accent-2); }
+.vpub { font-size: 11.5px; }
 .sched-badge { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--accent-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .when { text-align: right; font-size: 12.5px; white-space: nowrap; }
 .flow-actions { display: flex; align-items: center; gap: 4px; padding-right: 10px; }

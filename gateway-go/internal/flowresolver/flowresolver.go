@@ -629,6 +629,18 @@ func ResolveOutputRequest(definition, node any, resolveDS DsResolver, defaultBuc
 	return
 }
 
+// ResolveChain is the source and the operations up to ANY node of the definition (a step or an
+// Output): what a preview of that node computes. The tests of a flow run it on their test rows
+// (docs/specs/flow-tests.md). An *Error when the chain has no resolvable source.
+func ResolveChain(definition, nodeID any, resolveDS DsResolver, mode Mode) (src *Source, ops []any, err error) {
+	err = guard(func() {
+		nodes, edges := definitionParts(definition)
+		r := newResolver(nodes, edges, resolveDS, mode, nil)
+		src, ops = r.chain(nodeID)
+	})
+	return
+}
+
 // ScriptInputEdge is script_input_edge: the node feeding a Script (or Container) node's input,
 // nil when it has none.
 func ScriptInputEdge(definition any, nodeID any) (id any, err error) {

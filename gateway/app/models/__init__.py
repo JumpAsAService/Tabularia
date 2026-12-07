@@ -7,6 +7,7 @@ from app.models.project import Project
 from app.models.permission import Permission, Capability
 from app.models.flow import Flow
 from app.models.flow_version import FlowVersion
+from app.models.flow_test import FlowTest
 from app.models.connection import Connection
 from app.models.datasource import Datasource
 from app.models.run import Run
@@ -51,7 +52,8 @@ from app.models.bayes_binary import BayesBinary, BayesSettings
 
 __all__ = [
     "User", "Group", "UserGroupLink", "UserSession", "ApiToken", "Webhook", "WebhookDelivery", "Project", "Permission", "Capability",
-    "Flow", "FlowVersion", "Connection", "Datasource", "Run", "Upload", "PendingBlobDeletion",
+    "Flow", "FlowVersion",
+    "FlowTest", "Connection", "Datasource", "Run", "Upload", "PendingBlobDeletion",
     "AuditLog", "Banner", "DisabledEngine", "EngineSetting", "WorkerScaling", "SiemDestination", "DatabaseBackup", "GatewaySetting", "SettingsRollout", "ScriptStorage", "ScriptEnvironment", "ScriptEnvironmentVersion",
     "ScriptEnvironmentVariable", "ScriptEnvironmentGroup", "ContainerRegistry", "ContainerRegistryAccess",
     "ContainerRegistryVariable", "SavedScript", "SavedScriptVersion", "SavedView", "SqlScript", "SqlScriptVersion", "Report", "ReportVersion", "ReportView", "Dashboard", "DashboardVersion", "DashboardView", "Notebook", "NotebookVersion", "NotebookSession", "NotebookVisitor", "NotebookTicket", "NotebookRead", "FlowGroup", "AiModel", "AiPrompt", "AiProvider", "AiChat", "AiChatTurn", "AiSpend", "AiComment", "AiCommentThread", "AgentDraft", "AgentPlan", "PrivacyNotice",

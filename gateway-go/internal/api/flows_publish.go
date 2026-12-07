@@ -1,0 +1,161 @@
+package api
+
+// A flow's draft and its published version (docs/specs/flow-publish.md): saving changes the
+// draft; publishing makes the draft what the schedule, the flow groups and «Run now» run.
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/audit"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/auth"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/server"
+)
+
+// neverPublished is what a schedule or a run of a flow never published is refused with.
+const neverPublished = "This flow has never been published: open it in the editor and publish it first"
+
+const publishMessageMax = 500
+
+func init() {
+	register("flows_publish", func(d *Deps) []server.Route {
+		return []server.Route{{Method: http.MethodPost, Pattern: "/flows/{flow_id}/publish",
+			Handler: server.Authed(d.Auth, "/flows/{flow_id}/publish", d.publishFlow)}}
+	})
+}
+
+// publishFlow is POST /flows/{flow_id}/publish {message}: the draft becomes the published
+// version. EDIT on the folder (the owner: no right of its own), and the checks of a save.
+func (d *Deps) publishFlow(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	ids, ok := pathInts(w, r, "flow_id")
+	if !ok {
+		return
+	}
+	var body struct {
+		Message     string `json:"message"`
+		ForceReason string `json:"force_reason"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		server.Refuse(w, &auth.Refusal{Status: 422, Detail: "The request is not JSON"})
+		return
+	}
+	message := strings.TrimSpace(body.Message)
+	if len([]rune(message)) > publishMessageMax {
+		server.Refuse(w, &auth.Refusal{Status: 422, Detail: "The message is longer than 500 characters"})
+		return
+	}
+	q := d.req(w, r, p)
+	f := q.flow(ids[0])
+	if f == nil || !q.ensure(f.ProjectID, perm.Edit) || q.refused(q.acc.EnsureCanOpen(q.ctx, f.Definition)) {
+		return
+	}
+	if f.PublishedDefinition != nil && *f.PublishedDefinition == f.Definition {
+		server.JSON(w, http.StatusOK, f.detail()) // already what runs: nothing to do
+		return
+	}
+	draft := f.Definition
+	if q.refused(q.authorizeDefinitionKeys(draft)) || q.refused(q.checkSave(f.shown(), draft)) {
+		return
+	}
+	// the flow's tests, on the draft (docs/specs/flow-tests.md): a failure stops the publication,
+	// unless an administrator publishes all the same with a reason
+	outcomes, err := q.runTests(f, draft, nil)
+	if err != nil {
+		q.fail(err)
+		return
+	}
+	failed := 0
+	for _, o := range outcomes {
+		if !o.Passed {
+			failed++
+		}
+	}
+	forced := strings.TrimSpace(body.ForceReason)
+	if len([]rune(forced)) > publishMessageMax {
+		server.Refuse(w, &auth.Refusal{Status: 422, Detail: "The reason is longer than 500 characters"})
+		return
+	}
+	if failed > 0 {
+		admin, err := q.c.IsAdmin(q.ctx)
+		if err != nil {
+			q.fail(err)
+			return
+		}
+		if forced == "" || !admin {
+			server.JSON(w, http.StatusConflict, publishRefused{
+				Detail: fmt.Sprintf("%d of the flow's %d tests failed: the draft is not published", failed, len(outcomes)),
+				Tests:  outcomes, CanForce: admin})
+			return
+		}
+	} else {
+		forced = ""
+	}
+	// the draft is a version (the latest one when it was saved last)
+	if _, err := q.snapshotVersion(f.ID, "edited"); err != nil {
+		q.fail(err)
+		return
+	}
+	// someone else's schedule: what runs now reads or writes more than what ran
+	before := *f
+	before.Definition = f.running()
+	off := q.guardSomeoneElsesSchedule(&before, &draft, false)
+	f.RunSchedule, f.RunScheduledBy, f.NextRunAt = before.RunSchedule, before.RunScheduledBy, before.NextRunAt
+	now := time.Now().UTC()
+	var version int64
+	err = pgx.BeginFunc(q.ctx, d.DB, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(q.ctx, `SELECT version FROM flow_versions WHERE flow_id = $1 AND definition = $2
+			ORDER BY version DESC LIMIT 1`, f.ID, draft).Scan(&version); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(q.ctx, `UPDATE flows SET published_definition = $2, published_version = $3, published_at = $4,
+			published_by = $5, run_schedule = $6, run_scheduled_by = $7, next_run_at = $8 WHERE id = $1`,
+			f.ID, draft, version, now, p.User.ID, f.RunSchedule, f.RunScheduledBy, f.NextRunAt); err != nil {
+			return err
+		}
+		_, err := tx.Exec(q.ctx, `UPDATE flow_versions SET published_at = $3, published_by = $4, publish_message = $5,
+			publish_forced_reason = $6 WHERE flow_id = $1 AND version = $2`, f.ID, version, now, p.User.ID, nilIfBlank(message),
+			nilIfBlank(forced))
+		return err
+	})
+	if err != nil {
+		q.fail(err)
+		return
+	}
+	detail := pyjson.Object{{Key: "version", Value: version}, {Key: "message", Value: message},
+		{Key: "tests", Value: int64(len(outcomes))}}
+	if forced != "" {
+		detail = append(detail, pyjson.KV{Key: "forced", Value: true}, pyjson.KV{Key: "forced_reason", Value: forced},
+			pyjson.KV{Key: "tests_failed", Value: int64(failed)})
+	}
+	q.audit(audit.Event{Action: "flow.publish", TargetType: strp("flow"), TargetID: &f.ID, TargetLabel: &f.Name, Detail: detail})
+	q.recordScheduleOff(f, off)
+	if f, err = q.reread(f.ID); err != nil {
+		q.fail(err)
+		return
+	}
+	server.JSON(w, http.StatusOK, f.detail())
+}
+
+// publishRefused is the answer to a publication whose tests failed: what failed, and whether the
+// person may publish all the same (an administrator, with a reason).
+type publishRefused struct {
+	Detail   string        `json:"detail"`
+	Tests    []TestOutcome `json:"tests"`
+	CanForce bool          `json:"can_force"`
+}
+
+func nilIfBlank(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}

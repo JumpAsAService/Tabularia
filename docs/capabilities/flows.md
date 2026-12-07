@@ -214,11 +214,55 @@ Scheduled runs and **Run in production** (the run button on the flow's card in t
 **Flows** tab, «Run now with the production engine») use the flow's production engine,
 never the development sample. See [Scheduling](scheduling.md).
 
+### Draft and published version
+
+A flow has a **draft** and a **published version**. **Save** changes the draft; **Publish**, in
+the editor's top bar, makes the draft the version that everything else runs: the flow's
+schedule, the flow groups, **Run now** in the flows' list and a flow run by another flow. The
+editor's own **Run** and its previews run the draft, so you can try a change before anyone
+depends on it.
+
+- Beside the flow's name the editor says where it stands: **Published · v12**, **Changes not
+  published** or **Never published**. The flows' list and Explore mark the last two.
+- Publishing asks for an optional message, saves the draft first if it has unsaved changes, and
+  records who published which version and why: the versions list marks the version that runs
+  and every version that was published.
+- Whoever may edit the flow may publish it.
+- A flow never published (a new, duplicated or imported one) cannot be scheduled nor run from the
+  list until it is published; a flow group or another flow that runs it stops with «the flow …
+  has never been published».
+- An object the published version uses (a Bayesian model, a saved script, a scripting
+  environment, an uploaded file) is in use even when the draft no longer uses it.
+- When someone else publishes a version that reads or writes more than the one before, the
+  schedule set by another person is turned off, as an edit did before.
+
+At the upgrade to the version that brought it, every flow's current definition became its
+published version: what runs did not change.
+
+### Tests of a flow
+
+A flow can carry **tests**: a few rows standing in for its sources, and what the result of one of
+its nodes must be on them. They run in a few seconds, on the draft, from the editor's **Tests**
+panel, and **before every publication**.
+
+- **Making a test**: give it a name, choose the node it checks (usually an Output), and the
+  editor takes the first rows of each source (up to 200 a source) as its test rows. The sources'
+  filters still apply to them; the editor's development sample does not. Then add its
+  expectations, or take the node's current result as the **expected result**.
+- **Expectations**: the number of rows (equal, at least, at most); a column never empty; columns
+  unique together; a column's accepted values; a column's range (at least, at most; numbers, and
+  dates as their ISO text). The **expected result** must be the same rows, in any order.
+- **When a test fails**, the publication is refused and the window says which test and which
+  expectation failed. An **administrator** may publish all the same, writing why: the reason is
+  kept on the version and in the audit.
+- Whoever may edit the flow makes, changes and deletes its tests; whoever may open it runs them.
+  The tests go to the trash with their flow and come back with it.
+
 ### Versions, copies and names
 
 Every save that changes the canvas records a version, with who saved it. In the
 **Flows** tab, a flow's card lists its **Versions**; **Promote** makes an old one the
-current definition again, recorded as a new version («promoted from vN»). The latest
+draft again, recorded as a new version («promoted from vN»); publish it to make it run. The latest
 `ORCHESTRATOR__VERSIONS_KEPT` versions are kept per flow (50 by default); the current
 one always stays.
 

@@ -449,7 +449,11 @@ func scEnvVariables(ctx context.Context, q perm.Querier, envID int64) ([]scVaria
 // flowsUsingEnvironment is flows_using: the flows with a Script node on the environment,
 // each name once, sorted.
 func flowsUsingEnvironment(ctx context.Context, q perm.Querier, envID int64) ([]string, error) {
-	rows, err := q.Query(ctx, `SELECT name, definition FROM flows WHERE definition LIKE '%' || '"script"' || '%'`)
+	// the draft and, when it differs, the published version (docs/specs/flow-publish.md); each name
+	// once below
+	rows, err := q.Query(ctx, `SELECT name, definition FROM flows WHERE definition LIKE '%' || '"script"' || '%'
+		UNION ALL SELECT name, published_definition FROM flows
+		WHERE published_definition IS DISTINCT FROM definition AND published_definition LIKE '%' || '"script"' || '%'`)
 	if err != nil {
 		return nil, err
 	}

@@ -418,7 +418,7 @@ func (b *Builder) flowsTouching(ctx context.Context, list []*Datasource) ([]*Flo
 		ids[hashKey(d.ID)] = true
 		written[hashKey(d.ProjectID)+"\x00"+d.Name] = true
 	}
-	rows, err := b.Q.Query(ctx, `SELECT id, project_id, name, description, definition FROM flows`)
+	rows, err := b.Q.Query(ctx, `SELECT id, project_id, name, description, coalesce(published_definition, definition) FROM flows`)
 	if err != nil {
 		return nil, err
 	}

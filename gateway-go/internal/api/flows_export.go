@@ -408,11 +408,16 @@ func (d *Deps) exportFlow(w http.ResponseWriter, r *http.Request, p *auth.Princi
 // flowFileOf is the file of a flow: its definition as it is, and a label for every object it
 // names (an object the person cannot see goes by kind and id only).
 func (q *request) flowFileOf(f *flowRow) (*flowFile, error) {
-	def, err := decodeFlowJSON([]byte(orEmptyObject(f.Definition)))
+	cat, err := q.flowCatalog()
 	if err != nil {
 		return nil, err
 	}
-	cat, err := q.flowCatalog()
+	return q.flowFileWith(f, cat)
+}
+
+// flowFileWith is flowFileOf with the catalog given (Git's names every object, whoever writes).
+func (q *request) flowFileWith(f *flowRow, cat *flowCatalog) (*flowFile, error) {
+	def, err := decodeFlowJSON([]byte(orEmptyObject(f.Definition)))
 	if err != nil {
 		return nil, err
 	}
@@ -823,7 +828,7 @@ func (d *Deps) importFlow(w http.ResponseWriter, r *http.Request, p *auth.Princi
 			return
 		}
 		before := f.Definition
-		off := q.guardSomeoneElsesSchedule(f, &definition, false)
+		off := q.guardSomeoneElsesSchedule(f, nil, false) // the draft only: judged when published
 		if q.refused(q.writePinned(before, definition, func(tx pgx.Tx) error {
 			_, err := tx.Exec(q.ctx, `UPDATE flows SET definition = $2, updated_at = $3, run_schedule = $4, run_scheduled_by = $5,
 				next_run_at = $6 WHERE id = $1`, f.ID, definition, time.Now().UTC(), f.RunSchedule, f.RunScheduledBy, f.NextRunAt)
