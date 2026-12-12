@@ -1,0 +1,258 @@
+"""The check of a model against the schemas of its tables: what the gateway cannot see.
+
+The gateway has checked the shape (aliases, joins forming a tree, unique names); here every
+column a join, an attribute or a formula names is looked for in the schema of its table,
+and every formula is read and checked (formulas.py). The answer is a list of problems, each
+with the path of the element in the model's JSON (`measures[2].expression`), the element in
+words and the message; a formula's problem says where in the text it is when it can.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from app.reports import expressions as ex
+from app.semantic import formulas, sqltext
+from app.semantic.model import Model, ModelError, Schema
+
+_FAMILY = {sqltext.INT: "number", sqltext.FLOAT: "number", sqltext.TEXT: "text", sqltext.DATE: "date",
+           sqltext.DATETIME: "date", sqltext.BOOL: "condition"}
+
+
+@dataclass
+class Problem:
+    path: str
+    item: str
+    message: str
+    pos: int | None = None
+    length: int | None = None
+
+    def to_json(self) -> dict:
+        out = {"path": self.path, "item": self.item, "message": self.message}
+        if self.pos is not None:
+            out["pos"], out["length"] = self.pos, self.length or 0
+        return out
+
+
+@dataclass
+class Checked:
+    problems: list[Problem] = field(default_factory=list)
+
+    def add(self, path: str, item: str, message: str, pos: int | None = None, length: int | None = None) -> None:
+        self.problems.append(Problem(path, item, message, pos, length))
+
+
+def fields_of_tables(model: Model, schemas: dict[str, Schema | None], aliases: list[str]) -> dict[str, str]:
+    """`alias.column` → type name, for the tables `aliases`."""
+    out: dict[str, str] = {}
+    for alias in aliases:
+        s = schemas.get(alias)
+        if s is not None:
+            out.update({f"{alias}.{c}": t for c, t in s.columns.items()})
+    return out
+
+
+def split_field(name: str) -> tuple[str, str] | None:
+    alias, dot, column = name.partition(".")
+    return (alias, column) if dot and alias and column else None
+
+
+def check_fields(model: Model, schemas: dict[str, Schema | None], names: set[str], allowed: list[str] | None) -> str | None:
+    """The first field of `names` that is not a column of the tables `allowed` (None: any table of
+    the model), as the sentence that says why; None when they all are."""
+    for name in sorted(names):
+        parts = split_field(name)
+        if parts is None:
+            return f"[{name}] names no column: write a column as [table.column]"
+        alias, column = parts
+        if model.table(alias) is None:
+            return f"there is no table «{alias}» in the model, for [{name}]"
+        if allowed is not None and alias not in allowed:
+            return (f"[{name}]: the table «{alias}» is not on the join path of this attribute's table "
+                    f"({' → '.join(reversed(allowed))}): a calculated attribute reads its own table and those it joins from")
+        s = schemas.get(alias)
+        if s is None:
+            return f"the columns of table «{alias}» are not known"
+        if column not in s.columns:
+            close = [c for c in s.columns if c.lower() == column.lower()]
+            hint = f": did you mean [{alias}.{close[0]}]?" if close else ""
+            return f"there is no column «{column}» in table «{alias}»{hint}"
+        if s.kind(column) is None:
+            return f"[{name}] is of type {s.columns[column]}, which a model cannot use"
+    return None
+
+
+def check_model(model: Model, schemas: dict[str, Schema | None], permissions: list[Schema | None] | None = None) -> list[Problem]:
+    """Every problem of the model, sorted by path."""
+    c = Checked()
+    tables = model.all_tables()
+    if model.facts is None:
+        c.add("facts", "The model", "A model needs its facts to be asked: the table that holds what is measured")
+    for t in tables:
+        if schemas.get(t.alias) is None:
+            path = "facts" if model.facts is not None and t is model.facts else f"tables[{model.tables.index(t)}]"
+            c.add(path, f"table «{t.alias}»", "The columns of this table are not known: is its datasource readable?")
+
+    # a name with a backslash cannot be written for every engine (sqlglot does not double it for ClickHouse)
+    named = [("table", model.facts.alias, "facts.alias")] if model.facts is not None else []
+    named += [("table", t.alias, f"tables[{i}].alias") for i, t in enumerate(model.tables)]
+    named += [("attribute", a.name, f"attributes[{i}].name") for i, a in enumerate(model.attributes)]
+    named += [("measure", m.name, f"measures[{i}].name") for i, m in enumerate(model.measures)]
+    for kind, name, path in named:
+        if "\\" in name:
+            c.add(path, f"{kind} «{name}»", "A name cannot hold a backslash (\\): the engines do not write it alike")
+
+    # joins: the key columns are there and of one kind
+    for i, t in enumerate(model.tables):
+        if t.join is None:
+            continue
+        item = f"table «{t.alias}»"
+        src, dst = schemas.get(t.join.from_), schemas.get(t.alias)
+        if model.table(t.join.from_) is None:
+            c.add(f"tables[{i}].join.from", item, f"There is no table «{t.join.from_}» in the model to join from")
+            continue
+        for j, (left, right) in enumerate(t.join.on):
+            path = f"tables[{i}].join.on[{j}]"
+            kinds = []
+            for table, col, schema in ((t.join.from_, left, src), (t.alias, right, dst)):
+                if schema is None:
+                    break
+                if col not in schema.columns:
+                    c.add(path, item, f"There is no column «{col}» in table «{table}»")
+                    break
+                if schema.kind(col) is None:
+                    c.add(path, item, f"The column «{col}» of table «{table}» is of type {schema.columns[col]}, which a key cannot be")
+                    break
+                kinds.append(_FAMILY[schema.kind(col)])
+            if len(kinds) == 2 and kinds[0] != kinds[1]:
+                c.add(path, item, f"The key «{left}» of «{t.join.from_}» is a {kinds[0]} and «{right}» of «{t.alias}» is a "
+                                  f"{kinds[1]}: they would never be equal; convert one of them first")
+
+    # attributes
+    for i, a in enumerate(model.attributes):
+        path, item = f"attributes[{i}]", f"attribute «{a.name}»"
+        if model.table(a.table) is None:
+            continue  # the gateway says it
+        schema = schemas.get(a.table)
+        kind = None
+        if bool(a.column) == bool(a.expression):
+            c.add(path, item, "An attribute has a column or an expression, and only one of them"
+                  if a.column else "An attribute needs a column or an expression")
+            continue
+        if a.column:
+            if schema is not None:
+                if a.column not in schema.columns:
+                    c.add(f"{path}.column", item, f"There is no column «{a.column}» in table «{a.table}»")
+                elif schema.kind(a.column) is None:
+                    c.add(f"{path}.column", item, f"The column «{a.column}» is of type {schema.columns[a.column]}, which a model cannot use")
+                else:
+                    kind = schema.kind(a.column)
+        elif a.expression:
+            kind = _check_attribute_expression(c, model, schemas, a, path, item)
+        if a.dates:
+            if kind is not None and kind not in (sqltext.DATE, sqltext.DATETIME):
+                c.add(f"{path}.dates", item, "Date levels need a date or a date-time attribute")
+            if model.table(a.name) is not None:
+                c.add(f"{path}.name", item, f"The name «{a.name}» is also a table's alias, and its date levels would be named "
+                                            f"like the columns of that table")
+        try:
+            model.path(a.table)
+        except ModelError as e:
+            c.add(f"{path}.table", item, str(e))
+
+    # measures
+    all_fields = fields_of_tables(model, schemas, [t.alias for t in tables])
+    for i, m in enumerate(model.measures):
+        path, item = f"measures[{i}].expression", f"measure «{m.name}»"
+        try:
+            _check_measure(model, schemas, all_fields, m)
+        except formulas.FormulaError as e:
+            c.add(path, item, e.message, e.pos, e.length)
+
+    # hierarchies
+    for i, (hname, levels) in enumerate(model.hierarchies):
+        for j, lv in enumerate(levels):
+            try:
+                model.level(lv)
+            except ModelError as e:
+                c.add(f"hierarchies[{i}].levels[{j}]", f"hierarchy «{hname}»", str(e))
+
+    # row rules: the attribute, and the permissions' two columns
+    for i, r in enumerate(model.row_rules):
+        item = f"row rule on «{r.attribute}»"
+        if model.attribute(r.attribute) is None:
+            c.add(f"row_rules[{i}].attribute", item, f"There is no attribute «{r.attribute}» in the model")
+        perm = permissions[i] if permissions and i < len(permissions) else None
+        if perm is not None:
+            for key, col in (("who", r.who), ("value", r.value)):
+                if col not in perm.columns:
+                    c.add(f"row_rules[{i}].permissions.{key}", item, f"There is no column «{col}» in the permissions datasource")
+    return sorted(c.problems, key=lambda p: p.path)
+
+
+def _check_attribute_expression(c: Checked, model: Model, schemas: dict[str, Schema | None], a, path: str, item: str) -> str | None:
+    """A calculated attribute: one row, no aggregate, the fields of its table's join path.
+    Returns the kind of what it gives (None when it could not be told)."""
+    try:
+        node = formulas.parse(a.expression)
+        formulas.scan(node, aggregates=False)
+        route = model.path(a.table)
+        problem = check_fields(model, schemas, ex.fields_of(node), route)
+        if problem:
+            raise formulas.FormulaError(problem)
+        fields = fields_of_tables(model, schemas, route)
+        t = formulas.type_of(node, fields, aggregates=False)
+        _translatable(node, fields)
+    except formulas.FormulaError as e:
+        c.add(f"{path}.expression", item, e.message, e.pos, e.length)
+        return None
+    except ModelError:
+        return None  # a circle of joins: said at the attribute's table
+    return {ex.NUM: sqltext.FLOAT, ex.TEXT: sqltext.TEXT, ex.DATE: sqltext.DATE, ex.DATETIME: sqltext.DATETIME,
+            ex.BOOL: sqltext.BOOL}.get(t)
+
+
+def _translatable(node: ex.Node, fields: dict[str, str], now=None) -> None:
+    """The text of a row's formula can be written for the engines: what the report translator cannot
+    write exactly (or a model does not have) is said here, with the reason, and not at the first question."""
+    from datetime import datetime
+
+    cols = {}
+    for name, dtype in fields.items():
+        kind = sqltext.kind_of_dtype(dtype)
+        if kind is not None:
+            cols[name] = sqltext.rsql.Col(sqltext.rsql.quote(name), kind)
+    try:
+        sqltext.translator(cols, now or datetime(2000, 1, 1))(node)
+    except sqltext.Untranslatable as e:
+        raise formulas.FormulaError(f"this formula cannot be written for the engines: {e}") from None
+    except ex.EvalError as e:
+        raise formulas.FormulaError(str(e)) from None
+
+
+def _check_measure(model: Model, schemas: dict[str, Schema | None], all_fields: dict[str, str], measure) -> None:
+    node = formulas.parse(measure.expression)
+    formulas.scan(node, aggregates=True)
+    expanded, changed = formulas.expand(node, model, (measure.name,))
+    try:
+        if not formulas.has_aggregate(expanded):
+            raise formulas.FormulaError("A measure is an aggregate: it needs SUM, AVG, MIN, MAX, COUNT, COUNTDISTINCT, SUMIF or COUNTIF", *formulas._at(node))
+        problem = check_fields(model, schemas, formulas.aggregate_fields(expanded), None)
+        if problem:
+            raise formulas.FormulaError(problem)
+        formulas.type_of(expanded, all_fields, aggregates=True)
+        _translatable_measure(expanded, all_fields)
+    except formulas.FormulaError as e:
+        if changed:  # the positions belong to the text of another measure
+            raise formulas.FormulaError(e.message) from None
+        raise
+
+
+def _translatable_measure(expanded: ex.Node, fields: dict[str, str]) -> None:
+    """What a measure compiles to: the aggregates' arguments are rows' formulas, the arithmetic around
+    them a formula of the groups' columns. Both are written once here, to find what cannot be."""
+    from app.semantic import compile as semcompile
+
+    try:
+        semcompile.measure_plan(expanded, fields)
+    except sqltext.Untranslatable as e:
+        raise formulas.FormulaError(f"this formula cannot be written for the engines: {e}") from None

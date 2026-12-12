@@ -13,7 +13,8 @@ dangerous is refused:
     (`s3()`, `file()`, `url()`, `remote()`, `mysql()`, …);
   · the SCALAR functions that read data outside the row: dictionaries (`dictGet…`),
     `joinGet`, the models (`catboostEvaluate`, `evalMLMethod`), the server's metadata;
-  · several expressions in one (`;`).
+  · several expressions in one (a `;` outside a text literal: a `;` inside a quoted text, `REPLACE(s, ';', ',')`, is
+    only text, and the parser below would not see it as another statement either).
 When the expression cannot be read it is refused: what the parser does not understand
 cannot be checked. The earlier fallback, a search for words, missed what it did not list:
 `(PIVOT read_parquet('s3a://…') …)` is unreadable to sqlglot and read any object of the
@@ -45,12 +46,27 @@ def _function_name(f) -> str:
     return f.sql_name() if hasattr(f, "sql_name") else type(f).__name__
 
 
+def has_statement_separator(expr: str, dialect: str = "clickhouse") -> bool:
+    """True when the text has a `;` that is a token (outside every quoted text and comment), or when it cannot be
+    split into tokens at all (an unbalanced quote or comment: what the tokenizer cannot read is not checkable).
+    The tokens are the ENGINE's dialect's, so that a quote that one dialect escapes with a backslash and another does
+    not is read as the engine reads it."""
+    from sqlglot.dialects.dialect import Dialect
+    from sqlglot.tokens import TokenType
+
+    try:
+        tokens = Dialect.get_or_raise(dialect).tokenize(expr)
+    except Exception:  # noqa: BLE001 — unreadable: not checkable, so not allowed
+        return True
+    return any(t.token_type == TokenType.SEMICOLON for t in tokens)
+
+
 def forbidden_expression(expr: str, dialect: str = "clickhouse") -> bool:
     """True when the compute expression is NOT a plain scalar expression."""
     import sqlglot
     from sqlglot import exp
 
-    if ";" in expr:
+    if has_statement_separator(expr, dialect):
         return True
     try:
         trees = sqlglot.parse(f"SELECT ({expr}) AS _x", read=dialect)

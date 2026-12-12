@@ -1,0 +1,313 @@
+"""What the routes and the worker's task do: read the tables' schemas, check, compile, ask.
+
+The data stay on the engine: the chain is run as a preview is (`Engine.preview`), and what comes
+to Python is the groups of the answer (at most `limit`), the few rows of the permissions of ONE
+asker (at most MAX_PERMISSION_VALUES distinct values) and, for the key check, one row of counts
+per table.
+
+`engines` is a function from a name to the engine that runs the chain (the tests give their own).
+"""
+from __future__ import annotations
+
+import logging
+from datetime import datetime
+from typing import Any, Callable
+
+from app.engine.base import DataSource
+from app.semantic import check as semcheck
+from app.semantic import compile as semcompile
+from app.semantic import model as semmodel
+from app.semantic import sqltext
+from app.semantic.compile import Plan, RuleValues
+from app.semantic.model import Model, ModelError, NoRowsVisible, Schema
+
+logger = logging.getLogger(__name__)
+
+MAX_PERMISSION_VALUES = 10_000
+NO_ROWS = "No rows are visible to you in this model"
+
+Engines = Callable[[str], Any]
+
+
+def default_engines(name: str):
+    from app.engine import get_engine
+
+    return get_engine(name)
+
+
+# ── the tables ───────────────────────────────────────────────────────────────
+def _source(entry: Any, what: str) -> dict:
+    src = (entry or {}).get("source") if isinstance(entry, dict) else None
+    if not isinstance(src, dict) or not src.get("bucket") or not src.get("key"):
+        raise ModelError(f"{what} has no source to read")
+    return {"bucket": src["bucket"], "key": src["key"]}
+
+
+def read_schema(engine_impl: Any, source: dict) -> Schema:
+    """The columns of a table, from the engine: a preview of one row of the table itself."""
+    result = engine_impl.preview(DataSource(**source), [], limit=1, use_cache=False)
+    return Schema({c.name: c.dtype for c in result.columns})
+
+
+def resolve_schemas(tables: dict, engine_impl: Any) -> dict[str, Schema | None]:
+    """alias → Schema: as the caller sent it (`columns`), or read from the table."""
+    out = semmodel.schemas_from(tables)
+    for alias, schema in list(out.items()):
+        if schema is None:
+            out[alias] = read_schema(engine_impl, _source(tables[alias], f"table «{alias}»"))
+    return out
+
+
+def _tables(payload: dict, model: Model) -> dict:
+    tables = payload.get("tables")
+    if not isinstance(tables, dict):
+        raise ModelError("«tables» says, for each alias of the model, the source it is read from")
+    missing = [t.alias for t in model.all_tables() if t.alias not in tables]
+    if missing:
+        raise ModelError(f"the table «{missing[0]}» of the model has no source in «tables»")
+    return tables
+
+
+def sources_of(tables: dict) -> dict[str, dict]:
+    return {alias: _source(t, f"table «{alias}»") for alias, t in tables.items() if isinstance(t, dict) and t.get("source")}
+
+
+# ── the asker and the row rules ──────────────────────────────────────────────
+def identities(asker: Any) -> list[str]:
+    """The names the permissions' `who` column can say the asker by: their login, their e-mail and each
+    of their groups, compared without case and without the spaces around them. A login and a group
+    of one name are one name here: the permissions are for whoever bears it."""
+    if not isinstance(asker, dict):
+        raise ModelError("A model with row rules is asked by someone: say who, as {login, email, groups}")
+    out: list[str] = []
+    for v in [asker.get("login"), asker.get("email"), *(asker.get("groups") or [])]:
+        if isinstance(v, str) and v.strip() and v.strip().lower() not in out:
+            out.append(v.strip().lower())
+    if not out:
+        raise ModelError("A model with row rules is asked by someone: the asker has no login, e-mail or group")
+    return out
+
+
+def read_rule(engine_impl: Any, engine: str, rule: semmodel.RowRule, source: dict, who: list[str]) -> RuleValues:
+    """The values of the rule that this asker's names are given, from the permissions datasource: the
+    rows of the asker only, their distinct values (as text). `*` among them is every value."""
+    if rule.who == rule.value:
+        raise ModelError("The permissions' «who» and «value» are one column")
+    ops = [
+        {"type": "select", "params": {"columns": [rule.who, rule.value]}},
+        {"type": "rename", "params": {"mapping": {rule.who: "__tab_who", rule.value: "__tab_val"}}},
+        {"type": "cast", "params": {"columns": {"__tab_who": "str", "__tab_val": "str"}}},
+        {"type": "compute", "params": {"columns": [
+            {"name": "__tab_key", "expr": sqltext.for_engine('lower(trim("__tab_who"))', engine)}]}},
+        {"type": "filter", "params": {"column": "__tab_key", "operator": "in", "value": who}},
+        {"type": "drop_nulls", "params": {"subset": ["__tab_val"]}},
+        {"type": "group_by", "params": {"by": ["__tab_val"], "aggregations": [
+            {"column": "__tab_val", "func": "count", "alias": "__tab_n"}]}},
+        {"type": "limit", "params": {"n": MAX_PERMISSION_VALUES + 1}},
+    ]
+    result = engine_impl.preview(DataSource(**source), ops, limit=MAX_PERMISSION_VALUES, use_cache=False)
+    if result.truncated:
+        raise ModelError(f"The permissions give you more than {MAX_PERMISSION_VALUES} values for «{rule.value}»: "
+                         "they are meant to be few; give a group instead of each value")
+    values = [r["__tab_val"] for r in result.rows]
+    if any(str(v).strip() == "*" for v in values):
+        return RuleValues(star=True)
+    return RuleValues(values=sorted({v for v in values}, key=str))
+
+
+def resolve_rules(payload: dict, model: Model, engine_impl: Any, engine: str) -> list[RuleValues] | None:
+    if not model.row_rules:
+        return None
+    who = identities(payload.get("asker"))
+    permissions = payload.get("permissions") or []
+    out = []
+    for i, rule in enumerate(model.row_rules):
+        if i >= len(permissions) or not permissions[i]:
+            raise ModelError(f"The row rule on «{rule.attribute}» has no permissions source to read")
+        out.append(read_rule(engine_impl, engine, rule, _source(permissions[i], f"the permissions of the rule on «{rule.attribute}»"), who))
+    return out
+
+
+# ── compile / query / check ──────────────────────────────────────────────────
+def _read(payload: dict) -> tuple[Model, str]:
+    if not isinstance(payload, dict):
+        raise ModelError("the request must be an object")
+    return semmodel.parse(payload.get("model")), semcompile.check_engine(payload.get("engine"))
+
+
+def _flat(payload: dict) -> dict | None:
+    flat = payload.get("flat")
+    if flat is None:
+        return None
+    if not (isinstance(flat, dict) and flat.get("bucket") and flat.get("key") and isinstance(flat.get("columns"), list)):
+        raise ModelError("«flat» is the materialized table: {bucket, key, columns: [{name, dtype}]}")
+    return {"bucket": flat["bucket"], "key": flat["key"],
+            "columns": {c["name"]: str(c.get("dtype") or "") for c in flat["columns"] if isinstance(c, dict) and "name" in c}}
+
+
+def _now(payload: dict) -> datetime:
+    v = payload.get("now")
+    if v is None:
+        return datetime.now()
+    try:
+        if not isinstance(v, str):
+            raise ValueError(v)
+        return datetime.fromisoformat(v)
+    except ValueError:
+        raise ModelError("«now» is a date-time, as 2025-01-31T10:30:00") from None
+
+
+def compile_payload(payload: dict, engines: Engines = default_engines) -> dict:
+    """POST /semantic/compile: the chain of a question, or of the `flatten` form."""
+    model, engine = _read(payload)
+    engine_impl = engines(engine)
+    tables = _tables(payload, model) if not payload.get("flat") else payload.get("tables") or {}
+    flat = _flat(payload)
+    schemas = {} if flat else resolve_schemas(tables, engine_impl)
+    sources = {} if flat else sources_of(tables)
+    now = _now(payload)
+    form = payload.get("form")
+    if form not in ("question", "flatten"):
+        raise ModelError("«form» is question or flatten")
+    if form == "flatten":
+        if flat:
+            raise ModelError("The wide table is made from the model's own tables")
+        if payload.get("asker") is not None:
+            # the wide table is the model's own, for its run; it has no row rules, and what it holds is never shown
+            # to a person: a question is what a person is shown, and a question has the rules
+            raise ModelError("The wide table is for the model's run: a person is shown the answer to a question")
+        plan = semcompile.compile_flatten(model, schemas, sources, engine=engine, now=now)
+        return {"empty": False, "plan": plan.to_json()}
+    question = semcompile.read_question(payload.get("question"))
+    try:
+        rules = resolve_rules(payload, model, engine_impl, engine)
+        plan = semcompile.compile_question(model, schemas, sources, question, engine=engine, now=now, rules=rules, flat=flat)
+    except NoRowsVisible:
+        return {"empty": True, "plan": None, "columns": _empty_columns(model, question), "warnings": [_no_rows()]}
+    return {"empty": False, "plan": plan.to_json()}
+
+
+def _no_rows() -> dict:
+    return {"code": "no_rows_visible", "message": NO_ROWS}
+
+
+def _empty_columns(model: Model, question: semcompile.Question) -> list[dict]:
+    """The columns of an answer that has no rows to give: the names, and the formats; the kinds are not known
+    without reading the tables."""
+    cols = [{"name": n, "kind": "text", "format": ""} for n in question.attributes]
+    cols += [{"name": n, "kind": "float", "format": (model.measure(n).format if model.measure(n) else "")} for n in question.measures]
+    return cols
+
+
+def query_payload(payload: dict, engines: Engines = default_engines) -> dict:
+    """POST /semantic/query: compiles the question and runs it as a preview is run. The answer:
+    {columns: [{name, kind, format}], rows, truncated, warnings, tables} and, only when the request has
+    `explain: true`, `chain` (the operations, with the tables' sources and the rules' values in them: for
+    whoever may see the model's own tables, never for the person the rows are shown to)."""
+    if not isinstance(payload, dict) or payload.get("question") is None:
+        raise ModelError("A query is a question: {measures, attributes, filters, sort, limit}")
+    if payload.get("form") not in (None, "question"):
+        raise ModelError("A query answers a question; the wide table is compiled, not queried")
+    compiled = compile_payload({**payload, "form": "question"}, engines)
+    explain = payload.get("explain") is True
+    if compiled["empty"]:
+        out = {"columns": compiled["columns"], "rows": [], "truncated": False, "warnings": compiled["warnings"], "tables": []}
+        if explain:
+            out["chain"] = None
+        return out
+    plan = compiled["plan"]
+    engine = semcompile.check_engine(payload.get("engine"))
+    question = semcompile.read_question(payload["question"])
+    result = engines(engine).preview(DataSource(bucket=plan["bucket"], key=plan["input_key"]), plan["operations"],
+                                     limit=question.limit, use_cache=False)
+    out = {"columns": plan["columns"], "rows": result.rows, "truncated": bool(result.truncated),
+           "warnings": plan["warnings"], "tables": plan["tables"]}
+    if explain:
+        out["chain"] = plan["operations"]
+    return out
+
+
+# ── the keys ─────────────────────────────────────────────────────────────────
+def key_check(model: Model, sources: dict[str, dict], engine_impl: Any, engine: str) -> list[dict]:
+    """For each dimension: how many keys repeat in it (compound keys too). A key that repeats multiplies
+    the facts' rows in the join and inflates the sums: it is a warning, never a stop. One row of counts
+    comes back per table, whatever its size."""
+    out = []
+    for t in model.tables:
+        if t.join is None:
+            continue
+        if t.alias not in sources:
+            raise ModelError(f"The table «{t.alias}» has no source to read its keys from")
+        cols = [right for _, right in t.join.on]
+        ops = [
+            {"type": "drop_nulls", "params": {"subset": cols}},
+            {"type": "group_by", "params": {"by": cols, "aggregations": [{"column": cols[0], "func": "count", "alias": "__tab_n"}]}},
+            {"type": "filter", "params": {"column": "__tab_n", "operator": "gt", "value": 1}},
+            {"type": "compute", "params": {"columns": [{"name": "__tab_all", "expr": sqltext.for_engine("1", engine)}]}},
+            {"type": "group_by", "params": {"by": ["__tab_all"], "aggregations": [
+                {"column": "__tab_n", "func": "count", "alias": "keys"},
+                {"column": "__tab_n", "func": "max", "alias": "max_repeat"},
+                {"column": "__tab_n", "func": "sum", "alias": "rows"}]}},
+        ]
+        result = engine_impl.preview(DataSource(**sources[t.alias]), ops, limit=1, use_cache=False)
+        row = result.rows[0] if result.rows else {"keys": 0, "max_repeat": 0, "rows": 0}
+        out.append({"table": t.alias, "on": [list(p) for p in t.join.on], "repeated_keys": int(row["keys"]),
+                    "max_repeat": int(row["max_repeat"]), "rows": int(row["rows"])})
+    return out
+
+
+def key_warnings(keys: list[dict]) -> list[dict]:
+    out = []
+    for k in keys:
+        if k["repeated_keys"]:
+            cols = ", ".join(f"«{right}»" for _, right in k["on"])
+            out.append({"code": "key_repeats", "table": k["table"], "repeated_keys": k["repeated_keys"], "message":
+                        f"In table «{k['table']}» the key {cols} is not unique: {k['repeated_keys']} key(s) repeat, up to "
+                        f"{k['max_repeat']} times. Every fact row that finds one of them is counted once for each, and the sums are inflated."})
+    return out
+
+
+def _not_the_interruption(exc: BaseException) -> None:
+    """A request knocked down (superseded, timed out) is no problem of the model's: it goes on up, as it does in
+    the rest of the engine, to be answered as a request superseded."""
+    from app.engine.query_tag import was_interrupted
+
+    if was_interrupted(exc):
+        raise exc
+
+
+def check_payload(payload: dict, engines: Engines = default_engines) -> dict:
+    """POST /semantic/check: {problems: [{path, item, message, pos?, length?}], keys, warnings}. `keys` is
+    asked for with `keys: true` and read only when the model has no problem."""
+    try:
+        model, engine = _read(payload)
+    except ModelError as e:
+        return {"problems": [{"path": "", "item": "The model", "message": str(e)}], "keys": None, "warnings": []}
+    engine_impl = engines(engine)
+    tables = payload.get("tables") if isinstance(payload.get("tables"), dict) else {}
+    schemas: dict[str, Schema | None] = {}
+    for t in model.all_tables():
+        entry = tables.get(t.alias)
+        schemas[t.alias] = None
+        if not entry:
+            continue
+        try:
+            schemas.update(resolve_schemas({t.alias: entry}, engine_impl))
+        except Exception as e:  # noqa: BLE001 — a table that cannot be read is a problem of the model's, said in its place
+            _not_the_interruption(e)
+            logger.info("semantic check: table %s not read: %s", t.alias, e)
+    perm_schemas: list[Schema | None] = []
+    for i, entry in enumerate(payload.get("permissions") or []):
+        try:
+            perm_schemas.append(resolve_schemas({"p": entry}, engine_impl)["p"] if entry else None)
+        except Exception as e:  # noqa: BLE001
+            _not_the_interruption(e)
+            logger.info("semantic check: permissions %d not read: %s", i, e)
+            perm_schemas.append(None)
+    problems = semcheck.check_model(model, schemas, perm_schemas)
+    keys = None
+    warnings: list[dict] = []
+    if payload.get("keys") and not problems:
+        keys = key_check(model, sources_of(tables), engine_impl, engine)
+        warnings = key_warnings(keys)
+    return {"problems": [p.to_json() for p in problems], "keys": keys, "warnings": warnings}

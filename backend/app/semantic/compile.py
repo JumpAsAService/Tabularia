@@ -1,0 +1,633 @@
+"""A question to a model, compiled into a chain of the flows' own operations.
+
+The chain is what `/tasks/preview` runs and what the engines already agree on: `select` and
+`rename` (the tables' columns as `alias.column`), `join` (left, from the facts outwards),
+`compute` (calculated attributes, date levels, the arguments of the aggregates), `filter`,
+`group_by`, `compute` again (the arithmetic around the aggregates, AFTER the grouping: a ratio
+of sums, not an average of ratios), `select`, `sort`, `limit`. Only the text of `compute` is
+new: the report language written in the engine's SQL (sqltext.py).
+
+The aggregates are the group_by operation's, which is the engines' cross-engine standard
+and the reports' interpreter alike: NULLs are skipped, a sum of NULLs only is NULL, COUNT([x])
+counts the values that are not NULL, COUNT() counts the rows, COUNTDISTINCT does not count NULL,
+SUMIF(c, x) is the sum of `IF(c, x)` (NULL where c is not true), COUNTIF(c) the count of `IF(c, 1)`.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import math
+import re
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any
+
+from app.reports import expressions as ex
+from app.reports import sql as rsql
+from app.semantic import check as semcheck
+from app.semantic import formulas, sqltext
+from app.semantic.model import DATE_LEVELS, Model, ModelError, NoRowsVisible, Schema
+
+MAX_LIMIT = 10_000
+DEFAULT_LIMIT = 1000
+MAX_FILTER_VALUES = 1000
+ENGINES = ("duckdb", "chdb", "clickhouse", "bigquery")
+ONE, ALL, NOTHING = "__tab_one", "__tab_all", "__tab_n"
+
+OPERATORS = {"=": "eq", "!=": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge", "in": "in", "not_in": "not_in",
+             "between": "between", "is_null": "is_null", "not_null": "is_not_null"}
+_NO_VALUE = ("is_null", "not_null")
+_LIST = ("in", "not_in")
+_KIND_NAME = {rsql.INT: "int", rsql.FLOAT: "float", rsql.NUM: "float", rsql.TEXT: "text", rsql.BOOL: "bool",
+              rsql.DATE: "date", rsql.DATETIME: "datetime"}
+
+
+def check_engine(engine: str | None) -> str:
+    name = (engine or "duckdb").lower()
+    if name == "polars":
+        raise ModelError("A semantic model needs another engine than Polars: choose DuckDB, ClickHouse (chDB or a server) or BigQuery")
+    if name not in ENGINES:
+        raise ModelError(f"A semantic model cannot run on «{name}»: choose DuckDB, ClickHouse (chDB or a server) or BigQuery")
+    return name
+
+
+def kind_name(kind: str) -> str:
+    return _KIND_NAME.get(kind, "text")
+
+
+@dataclass
+class RuleValues:
+    """What a row rule lets the asker see: every value (`star`), or these values. No value at all is
+    not a case of a chain: the question has no rows to read (service.py)."""
+
+    star: bool = False
+    values: list[Any] = field(default_factory=list)
+
+
+@dataclass
+class Column:
+    name: str
+    kind: str
+    format: str = ""
+
+    def to_json(self) -> dict:
+        return {"name": self.name, "kind": self.kind, "format": self.format}
+
+
+@dataclass
+class Plan:
+    bucket: str
+    input_key: str
+    operations: list[dict]
+    columns: list[Column]
+    tables: list[str]  # the aliases read, the facts first
+    limit: int | None = None  # the groups asked for (the chain asks one more)
+    warnings: list[dict] = field(default_factory=list)
+
+    def to_json(self) -> dict:
+        return {"bucket": self.bucket, "input_key": self.input_key, "operations": self.operations,
+                "columns": [c.to_json() for c in self.columns], "tables": self.tables, "warnings": self.warnings}
+
+
+@dataclass
+class Question:
+    measures: list[str]
+    attributes: list[str]
+    filters: list[dict]
+    sort: list[dict]
+    limit: int
+
+
+def read_question(raw: Any) -> Question:
+    if not isinstance(raw, dict):
+        raise ModelError("the question must be an object")
+    known = {"measures", "attributes", "filters", "sort", "limit", "version"}
+    extra = sorted(set(raw) - known)
+    if extra:
+        raise ModelError(f"«{extra[0]}» is not a part of a question")
+
+    def names(key: str) -> list[str]:
+        v = raw.get(key) or []
+        if not isinstance(v, list) or not all(isinstance(x, str) and x for x in v):
+            raise ModelError(f"«{key}» is a list of names")
+        if len(set(v)) != len(v):
+            raise ModelError(f"«{key}» names the same thing twice")
+        return v
+
+    measures, attributes = names("measures"), names("attributes")
+    if not measures and not attributes:
+        raise ModelError("Ask for at least one measure or one attribute")
+    filters = raw.get("filters") or []
+    sort = raw.get("sort") or []
+    if not isinstance(filters, list) or not all(isinstance(f, dict) for f in filters):
+        raise ModelError("«filters» is a list of filters")
+    if not isinstance(sort, list) or not all(isinstance(s, dict) for s in sort):
+        raise ModelError("«sort» is a list of {by, direction}")
+    limit = raw.get("limit", DEFAULT_LIMIT)
+    if limit is None:
+        limit = DEFAULT_LIMIT
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_LIMIT:
+        raise ModelError(f"«limit» is a whole number from 1 to {MAX_LIMIT}")
+    return Question(measures, attributes, filters, sort, limit)
+
+
+# ── a measure: its aggregates and what is around them ────────────────────────
+@dataclass
+class MeasurePlan:
+    aggregates: list[formulas.Aggregate]
+    outer: ex.Node  # the arithmetic, over the aggregates' columns
+    outer_sql: rsql.Sql
+
+
+def _columns_for(fields: dict[str, str]) -> dict[str, rsql.Col]:
+    out = {}
+    for name, dtype in fields.items():
+        kind = sqltext.kind_of_dtype(dtype)
+        if kind is not None:
+            out[name] = rsql.Col(rsql.quote(name), kind)
+    return out
+
+
+def _agg_kind(func: str, arg_kind: str | None) -> str:
+    if func in ("count", "n_unique"):
+        return rsql.INT
+    if func == "mean":
+        return rsql.FLOAT
+    arg_kind = rsql.FLOAT if arg_kind == rsql.NUM else arg_kind or rsql.TEXT
+    if func == "sum":
+        return rsql.INT if arg_kind == rsql.INT else rsql.FLOAT
+    return arg_kind
+
+
+def measure_plan(expanded: ex.Node, fields: dict[str, str], now: datetime | None = None,
+                 aggregates: list[formulas.Aggregate] | None = None, index: dict[str, str] | None = None) -> MeasurePlan:
+    """An expanded measure split in its aggregates and the formula around them, both written once to
+    find what cannot be written for the engines (sqltext.Untranslatable). `aggregates`/`index`: those
+    of the question so far, to which this measure's are added."""
+    now = now or datetime.now()
+    aggs = aggregates if aggregates is not None else []
+    first = len(aggs)
+    outer = formulas.split(expanded, aggs, index if index is not None else {})
+    cols = _columns_for(fields)
+    kinds: dict[str, str] = {}
+    for a in aggs[first:]:
+        arg_kind = None
+        if a.arg is not None:
+            arg_kind = sqltext.translator(cols, now)(a.arg).kind
+        kinds[a.column] = _agg_kind(a.func, arg_kind)
+    for a in aggs[:first]:
+        kinds.setdefault(a.column, rsql.FLOAT)
+    group_cols = {a.column: rsql.Col(rsql.quote(a.column), kinds.get(a.column, rsql.FLOAT)) for a in aggs}
+    return MeasurePlan(aggs, outer, sqltext.translator(group_cols, now)(outer))
+
+
+# ── the builder ──────────────────────────────────────────────────────────────
+class _Build:
+    def __init__(self, model: Model, schemas: dict[str, Schema | None], sources: dict[str, dict], engine: str,
+                 now: datetime, flat: dict | None):
+        self.model, self.schemas, self.sources, self.engine, self.now = model, schemas, sources, engine, now
+        self.flat = flat  # the materialized table, if asked: {"bucket", "key", "columns": {name: dtype}}
+        self.kinds: dict[str, str] = {}  # the columns the chain has by now → their kind
+        self.needs: dict[str, list[str]] = {}  # alias → the columns of its table the chain reads, in order
+        self.computes: list[dict] = []  # the first `compute`: attributes, levels, the aggregates' arguments
+        self.filters: list[dict] = []
+        self.warnings: list[dict] = []
+        if flat is not None:
+            for name, dtype in flat["columns"].items():
+                k = sqltext.kind_of_dtype(dtype)
+                if k is not None:
+                    self.kinds[name] = k
+
+    # the columns of the tables
+    def use(self, alias: str, column: str) -> str:
+        name = f"{alias}.{column}"
+        if self.flat is not None:
+            if name not in self.kinds:
+                raise ModelError(f"The materialized table has no column «{name}»: run the model again")
+            return name
+        s = self.schemas.get(alias)
+        if s is None or column not in s.columns:
+            raise ModelError(f"There is no column «{column}» in table «{alias}»")
+        kind = s.kind(column)
+        if kind is None:
+            raise ModelError(f"The column «{column}» of table «{alias}» is of type {s.columns[column]}, which a model cannot use")
+        if column not in self.needs.setdefault(alias, []):
+            self.needs[alias].append(column)
+        self.kinds[name] = kind
+        return name
+
+    def require(self, node: ex.Node) -> None:
+        """Every field of the formula is a column the chain has (or can read from a table)."""
+        for name in ex.fields_of(node):
+            if name in self.kinds:
+                continue
+            parts = semcheck.split_field(name)
+            if parts is None or self.model.table(parts[0]) is None:
+                raise ModelError(f"[{name}] is no column of any table of the model")
+            self.use(*parts)
+
+    def translate(self, node: ex.Node) -> rsql.Sql:
+        self.require(node)
+        cols = {n: rsql.Col(rsql.quote(n), k) for n, k in self.kinds.items()}
+        try:
+            return sqltext.translator(cols, self.now)(node)
+        except sqltext.Untranslatable as e:
+            raise ModelError(f"A formula cannot be written for {self.engine}: {e}") from None
+        except ex.EvalError as e:
+            raise ModelError(str(e)) from None
+
+    def compute(self, name: str, node: ex.Node) -> str:
+        """A column of the first `compute`; its kind is returned."""
+        if name in self.kinds:
+            return self.kinds[name]
+        s = self.translate(node)
+        kind = rsql.FLOAT if s.kind == rsql.NUM else s.kind
+        if kind in (rsql.NULL, rsql.LIST) or kind not in _KIND_NAME:
+            raise ModelError(f"The formula of «{name}» gives no value (it is always empty)")
+        self.computes.append({"name": name, "expr": sqltext.for_engine(s.text, self.engine)})
+        self.kinds[name] = kind
+        return kind
+
+    # attributes and their date levels
+    def attribute(self, name: str) -> str:
+        """The name of the column that holds the attribute (or its date level) in the chain."""
+        a, level = self.model.level(name)
+        if self.flat is not None:
+            if name not in self.kinds:
+                raise ModelError(f"The materialized table has no column «{name}»: run the model again")
+            return name
+        if a.name not in self.kinds:
+            if a.column:
+                node: ex.Node = ex.Field(0, 0, self.use(a.table, a.column))
+            else:
+                try:
+                    node = formulas.parse(a.expression)
+                    formulas.scan(node, aggregates=False)
+                except formulas.FormulaError as e:
+                    raise ModelError(f"attribute «{a.name}»: {e.message}") from None
+                route = self.model.path(a.table)
+                problem = semcheck.check_fields(self.model, self.schemas, ex.fields_of(node), route)
+                if problem:
+                    raise ModelError(f"attribute «{a.name}»: {problem}")
+            self.compute(a.name, node)
+        if level is None:
+            return a.name
+        base_kind = self.kinds[a.name]
+        if base_kind not in (rsql.DATE, rsql.DATETIME):
+            raise ModelError(f"«{a.name}» is not a date: it has no date levels")
+        col = f"{a.name}.{level}"
+        if col not in self.kinds:
+            self.compute(col, formulas.parse(formulas.level_formula(level, a.name, base_kind)))
+        return col
+
+    # the pieces of a question
+    def filter(self, f: dict) -> None:
+        attr = f.get("attribute")
+        if not isinstance(attr, str) or not attr:
+            raise ModelError("a filter names an attribute")
+        op = f.get("op")
+        if op not in OPERATORS:
+            raise ModelError(f"the filter on «{attr}»: «{op}» is not an operator; use {', '.join(OPERATORS)}")
+        col = self.attribute(attr)
+        kind = self.kinds[col]
+        extra = sorted(set(f) - {"attribute", "op", "value", "values"})
+        if extra:
+            raise ModelError(f"the filter on «{attr}»: «{extra[0]}» is not a part of a filter")
+        values = f.get("values")
+        value = f.get("value")
+        if op in _NO_VALUE:
+            if values or value is not None:
+                raise ModelError(f"the filter on «{attr}»: «{op}» takes no value")
+            params: dict[str, Any] = {"column": col, "operator": OPERATORS[op]}
+        elif op in _LIST or op == "between":
+            vals = values if values is not None else value
+            if not isinstance(vals, list):
+                raise ModelError(f"the filter on «{attr}»: «{op}» takes a list of values")
+            if op == "between" and len(vals) != 2:
+                raise ModelError(f"the filter on «{attr}»: «between» takes two values, from and to")
+            if op != "between" and not 1 <= len(vals) <= MAX_FILTER_VALUES:
+                raise ModelError(f"the filter on «{attr}»: «{op}» takes from 1 to {MAX_FILTER_VALUES} values")
+            for v in vals:
+                self._fit(attr, kind, v)
+            params = {"column": col, "operator": OPERATORS[op], "value": list(vals)}
+        else:
+            if value is None and isinstance(values, list) and len(values) == 1:
+                value = values[0]
+            elif values not in (None, []):
+                raise ModelError(f"the filter on «{attr}»: «{op}» takes one value")
+            self._fit(attr, kind, value)
+            params = {"column": col, "operator": OPERATORS[op], "value": value}
+        self.filters.append({"type": "filter", "params": params})
+
+    @staticmethod
+    def _fit(attr: str, kind: str, v: Any) -> None:
+        """A value of a filter is a number, a text or a condition, the kind of what it is compared with.
+        It is written into the query by the engine as a literal, quoted; this is only its type."""
+        ok = {rsql.INT: lambda x: isinstance(x, (int, float)) and not isinstance(x, bool),
+              rsql.FLOAT: lambda x: isinstance(x, (int, float)) and not isinstance(x, bool),
+              rsql.TEXT: lambda x: isinstance(x, str), rsql.DATE: lambda x: isinstance(x, str),
+              rsql.DATETIME: lambda x: isinstance(x, str), rsql.BOOL: lambda x: isinstance(x, bool)}[kind]
+        if not ok(v) or (isinstance(v, str) and "\x00" in v) or (isinstance(v, float) and v != v):
+            what = {rsql.INT: "a number", rsql.FLOAT: "a number", rsql.TEXT: "a text", rsql.BOOL: "true or false",
+                    rsql.DATE: "a date, as 2025-01-31", rsql.DATETIME: "a date-time, as 2025-01-31T10:30:00"}[kind]
+            raise ModelError(f"the filter on «{attr}» compares it with {v!r}, and it wants {what}")
+
+    def rule(self, i: int, values: RuleValues) -> None:
+        if values.star:
+            return
+        attr = self.model.row_rules[i].attribute
+        col = self.attribute(attr)
+        kind = self.kinds[col]
+        vals, ignored = [], 0
+        for v in values.values:
+            v = _coerce(kind, v)
+            if v is None:
+                ignored += 1
+                continue
+            self._fit(attr, kind, v)
+            vals.append(v)
+        if ignored:
+            self.warnings.append({"code": "permission_values_ignored", "message":
+                                  f"{ignored} value(s) of the permissions for «{attr}» are not {kind_name(kind)} values and were left out"})
+        if not vals:
+            raise NoRowsVisible("no rows visible")
+        self.filters.append({"type": "filter", "params": {"column": col, "operator": "in", "value": vals}})
+
+    # assembling the chain
+    def tables_needed(self) -> list[str]:
+        """The tables the chain reads, parents before children: those with a column in `needs` and every
+        table on their way to the facts."""
+        assert self.model.facts is not None
+        wanted = {self.model.facts.alias}
+        for alias in self.needs:
+            wanted.update(self.model.path(alias))
+        order = [self.model.facts.alias]
+        remaining = [t for t in self.model.tables if t.alias in wanted]
+        while remaining:
+            placed = [t for t in remaining if t.join and t.join.from_ in order]
+            if not placed:
+                raise ModelError("A table of the model does not join from the facts")
+            for t in placed:
+                order.append(t.alias)
+            remaining = [t for t in remaining if t.alias not in order]
+        return order
+
+    def source_ops(self, alias: str) -> list[dict]:
+        cols = self.needs.get(alias) or []
+        s = self.schemas.get(alias)
+        if not cols:
+            if s is None or not s.columns:
+                raise ModelError(f"table «{alias}» has no columns")
+            cols = [next(iter(s.columns))]  # the facts' rows are counted by any column
+        return [{"type": "select", "params": {"columns": list(cols)}},
+                {"type": "rename", "params": {"mapping": {c: f"{alias}.{c}" for c in cols}}}]
+
+    def source_of(self, alias: str) -> dict:
+        src = self.sources.get(alias)
+        if not isinstance(src, dict) or not src.get("bucket") or not src.get("key"):
+            raise ModelError(f"table «{alias}» has no source to read")
+        return {"bucket": src["bucket"], "key": src["key"]}
+
+    def chain(self) -> tuple[str, str, list[dict], list[str]]:
+        """The chain up to the first compute and the filters: the facts, the joins, what is calculated, what is filtered."""
+        assert self.model.facts is not None
+        if self.flat is not None:
+            # one table, no joins: every attribute is a column already; only the aggregates' arguments are computed
+            flat_ops = [{"type": "compute", "params": {"columns": self.computes}}] if self.computes else []
+            return self.flat["bucket"], self.flat["key"], [*flat_ops, *self.filters], []
+        facts = self.model.facts.alias
+        # the key columns of the joins that are made
+        for alias in list(self.tables_needed()):
+            t = self.model.table(alias)
+            if t is not None and t.join is not None:
+                for left, right in t.join.on:
+                    self.use(t.join.from_, left)
+                    self.use(alias, right)
+        order = self.tables_needed()
+        src = self.source_of(facts)
+        ops = self.source_ops(facts)
+        for alias in order[1:]:
+            t = self.model.table(alias)
+            assert t is not None and t.join is not None
+            ops.append({"type": "join", "params": {
+                "how": "left",
+                "left_on": [f"{t.join.from_}.{left}" for left, _ in t.join.on],
+                "right_on": [f"{alias}.{right}" for _, right in t.join.on],
+                "right": {"source": self.source_of(alias), "operations": self.source_ops(alias)},
+            }})
+        if self.computes:
+            ops.append({"type": "compute", "params": {"columns": self.computes}})
+        ops.extend(self.filters)
+        return src["bucket"], src["key"], ops, order
+
+
+_WHOLE = re.compile(r"^[+-]?\d+$")
+_INT64 = (-(2**63), 2**63 - 1)
+
+
+def _coerce(kind: str, v: Any) -> Any:
+    """A value of the permissions (read as text, as a person types them in a sheet) as the kind of the
+    attribute it is compared with; None when it is not one. A whole number stays whole whatever its size
+    (a float would turn 9007199254740993 into another key); a date that is not ISO is not one."""
+    if v is None:
+        return None
+    if kind == rsql.INT:
+        t = str(v).strip()
+        try:
+            if _WHOLE.match(t):
+                n = int(t)
+            else:
+                d = Decimal(t)
+                if not d.is_finite() or d != d.to_integral_value():
+                    return None
+                n = int(d)
+        except (ValueError, ArithmeticError):
+            return None
+        return n if _INT64[0] <= n <= _INT64[1] else None
+    if kind == rsql.FLOAT:
+        try:
+            x = float(str(v).strip())
+        except (ValueError, OverflowError):
+            return None
+        return x if math.isfinite(x) else None
+    if kind == rsql.BOOL:
+        t = str(v).strip().lower()
+        return True if t in ("true", "1", "yes", "y") else False if t in ("false", "0", "no", "n") else None
+    if kind in (rsql.DATE, rsql.DATETIME):
+        t = str(v).strip()
+        try:
+            (date.fromisoformat if kind == rsql.DATE else datetime.fromisoformat)(t)
+        except ValueError:
+            return None
+        return t
+    t = str(v).strip() if isinstance(v, str) else v
+    return None if isinstance(t, str) and "\x00" in t else t
+
+
+def _expanded(model: Model, name: str) -> ex.Node:
+    m = model.measure(name)
+    if m is None:
+        raise ModelError(f"there is no measure «{name}» in the model")
+    try:
+        node = formulas.parse(m.expression)
+        formulas.scan(node, aggregates=True)
+        tree, _ = formulas.expand(node, model, (m.name,))
+        if not formulas.has_aggregate(tree):
+            raise formulas.FormulaError("it holds no aggregate")
+    except formulas.FormulaError as e:
+        raise ModelError(f"measure «{name}»: {e.message}") from None
+    return tree
+
+
+def _setup(model: Model, schemas: dict[str, Schema | None], sources: dict[str, dict], engine: str | None,
+           now: datetime | None, flat: dict | None) -> _Build:
+    if model.facts is None:
+        raise ModelError("The model has no facts: nothing can be asked of it")
+    return _Build(model, schemas, sources, check_engine(engine), now or datetime.now(), flat)
+
+
+def compile_question(model: Model, schemas: dict[str, Schema | None], sources: dict[str, dict], question: Question, *,
+                     engine: str | None = None, now: datetime | None = None, rules: list[RuleValues] | None = None,
+                     flat: dict | None = None) -> Plan:
+    """The chain of a question. `sources`: alias → {bucket, key}. `rules`: for each row rule of the
+    model, what the asker may see of it (a rule with no value is for the caller to answer: no rows).
+    `flat`: ask the materialized table {bucket, key, columns} instead of the model's tables."""
+    for name in [*question.attributes, *question.measures]:
+        if "\\" in name:
+            raise ModelError(f"«{name}» has a backslash: a name cannot hold one (the engines do not write it alike)")
+    b = _setup(model, schemas, sources, engine, now, flat)
+    if model.row_rules and (rules is None or len(rules) != len(model.row_rules)):
+        raise ModelError("The model has row rules: say what the asker may see of each (a question never goes without them)")
+    for r in rules or []:
+        if not r.star and not r.values:
+            raise NoRowsVisible("no rows visible")
+
+    attrs = [(name, b.attribute(name)) for name in question.attributes]
+    for i, r in enumerate(rules or []):
+        b.rule(i, r)
+    for f in question.filters:
+        b.filter(f)
+
+    # the measures: the aggregates and the formulas around them
+    aggregates: list[formulas.Aggregate] = []
+    index: dict[str, str] = {}
+    measures = []
+    for name in question.measures:
+        tree = _expanded(model, name)
+        for f in formulas.aggregate_fields(tree):
+            parts = semcheck.split_field(f)
+            if parts is None or model.table(parts[0]) is None:
+                raise ModelError(f"measure «{name}»: [{f}] is no column of any table of the model")
+            b.use(*parts)
+        measures.append((name, formulas.split(tree, aggregates, index)))
+
+    # the arguments of the aggregates become columns, and the aggregates the group_by's
+    agg_out: list[dict] = []
+    agg_kinds: dict[str, str] = {}
+    for a in aggregates:
+        if a.arg is None:
+            b.compute(ONE, ex.Lit(0, 0, 1))
+            col, arg_kind = ONE, rsql.INT
+        elif isinstance(a.arg, ex.Field):
+            b.require(a.arg)
+            col, arg_kind = a.arg.name, b.kinds[a.arg.name]
+        else:
+            col = f"__tab_a{len(agg_out)}"
+            arg_kind = b.compute(col, a.arg)
+        agg_out.append({"column": col, "func": a.func, "alias": a.column})
+        agg_kinds[a.column] = _agg_kind(a.func, arg_kind)
+    by = [col for _, col in attrs]
+    if not by:
+        b.compute(ALL, ex.Lit(0, 0, 1))
+        by = [ALL]
+    if not agg_out:
+        b.compute(ONE, ex.Lit(0, 0, 1))
+        agg_out.append({"column": ONE, "func": "count", "alias": NOTHING})
+
+    bucket, key, ops, tables = b.chain()
+    ops.append({"type": "group_by", "params": {"by": by, "aggregations": agg_out}})
+
+    # the arithmetic around the aggregates, after the grouping
+    group_cols = {n: rsql.Col(rsql.quote(n), b.kinds[n]) for n in by}
+    group_cols.update({a: rsql.Col(rsql.quote(a), k) for a, k in agg_kinds.items()})
+    computed, columns = [], []
+    for name, col in attrs:
+        columns.append(Column(name, kind_name(b.kinds[col])))
+    for name, outer in measures:
+        try:
+            s = sqltext.translator(group_cols, b.now)(outer)
+        except sqltext.Untranslatable as e:
+            raise ModelError(f"measure «{name}» cannot be written for {b.engine}: {e}") from None
+        computed.append({"name": name, "expr": sqltext.for_engine(s.text, b.engine)})
+        columns.append(Column(name, kind_name(s.kind), model.measure(name).format))  # type: ignore[union-attr]
+    # an attribute's column is named as the question names it (`Regione`, `Data ordine.year`)
+    names = [n for n, _ in attrs] + [n for n, _ in measures]
+    if computed:
+        ops.append({"type": "compute", "params": {"columns": computed}})
+    ops.append({"type": "select", "params": {"columns": names}})
+
+    keys = _sort_keys(question, names, [n for n, _ in attrs])
+    if keys:
+        ops.append({"type": "sort", "params": {"by": [k for k, _ in keys], "descending": [d for _, d in keys]}})
+    ops.append({"type": "limit", "params": {"n": question.limit + 1}})
+    return Plan(bucket, key, ops, columns, tables, question.limit, b.warnings)
+
+
+def _sort_keys(question: Question, answer: list[str], attributes: list[str]) -> list[tuple[str, bool]]:
+    """The sort of the answer: what was asked, then the attributes (so that two askings give the same
+    rows, and the groups cut by the limit are the same)."""
+    keys: list[tuple[str, bool]] = []
+    for s in question.sort:
+        by = s.get("by")
+        direction = s.get("direction") or "asc"
+        direction = direction.lower() if isinstance(direction, str) else direction
+        if by not in answer:
+            raise ModelError(f"the answer is sorted by «{by}»: ask for it too, as a measure or an attribute")
+        if direction not in ("asc", "desc"):
+            raise ModelError(f"the sort's direction is asc or desc, not «{direction}»")
+        if all(k != by for k, _ in keys):
+            keys.append((by, direction == "desc"))
+    keys.extend((a, False) for a in attributes if all(k != a for k, _ in keys))
+    return keys
+
+
+def compile_flatten(model: Model, schemas: dict[str, Schema | None], sources: dict[str, dict], *,
+                    engine: str | None = None, now: datetime | None = None) -> Plan:
+    """The wide table of a materialized model: the facts' rows, every attribute as a column named
+    after it (its date levels too), then the columns the measures read as `alias.column`.
+
+    Which attributes: those not hidden, and the hidden ones a hierarchy or a row rule needs, whose
+    consumers ask the table for them. Which tables: those that give a column (a table that gives
+    none is not joined)."""
+    b = _setup(model, schemas, sources, engine, now, None)
+    wanted = {a.name for a in model.attributes if not a.hidden}
+    wanted |= {a for _, levels in model.hierarchies for lv in levels for a in [model.level(lv)[0].name]}
+    wanted |= {r.attribute for r in model.row_rules}
+    columns: list[Column] = []
+    names: list[str] = []
+    for a in model.attributes:
+        if a.name not in wanted:
+            continue
+        col = b.attribute(a.name)
+        names.append(col)
+        columns.append(Column(col, kind_name(b.kinds[col])))
+        if a.dates:
+            for lv in DATE_LEVELS:
+                col = b.attribute(f"{a.name}.{lv}")
+                names.append(col)
+                columns.append(Column(col, kind_name(b.kinds[col])))
+    for m in model.measures:
+        tree = _expanded(model, m.name)
+        for f in sorted(formulas.aggregate_fields(tree)):
+            parts = semcheck.split_field(f)
+            if parts is None or model.table(parts[0]) is None:
+                raise ModelError(f"measure «{m.name}»: [{f}] is no column of any table of the model")
+            col = b.use(*parts)
+            if col not in names:
+                names.append(col)
+                columns.append(Column(col, kind_name(b.kinds[col])))
+    if len(set(names)) != len(names):
+        dup = next(n for n in names if names.count(n) > 1)
+        raise ModelError(f"Two columns of the table would be named «{dup}»: rename the attribute")
+    bucket, key, ops, tables = b.chain()
+    ops.append({"type": "select", "params": {"columns": names}})
+    return Plan(bucket, key, ops, columns, tables)

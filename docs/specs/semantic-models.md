@@ -262,6 +262,60 @@ every engine within the standard's tolerance for floats. It may differ from a re
 total in the last digit of a float, where the report folds floats in Python in row order;
 the documentation says so.
 
+## Compiling: what the engine decided
+
+Where the text above was silent, the engine (`app/semantic/`; the JSON of the three internal
+routes is in the package's docstring) does this:
+
+- **The chain, not an operation.** The `semantic` operation is not registered in the engines.
+  `POST /semantic/compile` answers the chain of existing operations (`bucket`, `input_key`,
+  `operations`) and the gateway sends it to `/tasks/preview` or `/tasks/transform-data` as it is,
+  so the engines, the cache and the cancellation need nothing new. `POST /semantic/query` runs it as a
+  preview and answers `columns`, `rows`, `truncated`, `warnings`, and the `chain`; the engine does
+  not write SQL text, so «Mostra SQL» shows the chain's operations and the formulas' translated text.
+- **Columns of the chain.** Every attribute used is a column named exactly as the attribute
+  (`Regione`, `Data ordine.year`) computed before the grouping; a measure's aggregates are columns
+  `__tab_g<i>`; `COUNT()` sums a constant column; a question with no attribute groups on a constant,
+  one with no measure counts rows; all of these are dropped by the final `select`. A grouping of
+  no rows has no group, not even a total of zero.
+- **Order.** The requested sort keys, then the attributes ascending (so a `limit` is
+  deterministic); NULLs last, whatever the direction.
+- **Filters** follow SQL: `!=` and `not_in` leave out the rows where the attribute is NULL. A value is
+  checked against the attribute's kind (a text for a text, a number for a number, `2025-01-31` for a
+  date) and sent as a typed literal; a text with an apostrophe, a backslash or `; DROP` is only a text.
+- **Date levels.** `year`, `quarter` (1-4) and `month` (1-12) are whole numbers, `day` is the date and
+  `week` the Monday of the ISO week (a date, so it sorts and filters as one).
+- **Row rules.** The asker is `{login, email, groups}`; the permissions' `who` is compared with each
+  of them, trimmed and case-insensitive. The values are read as text and coerced to the attribute's
+  kind; those that do not fit are left out with the warning `permission_values_ignored`. `*` is every
+  row (no filter, the rows with no region included). No value is `empty: true` and the warning
+  `no_rows_visible`, not an error. The rule is applied through the join path, so a rule on a snowflake's
+  outer table cuts a question that never asks for it; more than 10 000 values is an error.
+- **Formulas.** Differences from the reports, so the engines agree: `ROUND` is half away from zero on
+  the shortest decimal, read at 9 places (BigQuery's `NUMERIC`), places 0-9; `TRIM` takes spaces only;
+  `TEXT`, `&` and `CONCAT` take text, whole numbers and conditions; `DATEDIFF` in days or weeks of
+  date-times, and the difference of two date-times, are refused (take the dates first); a NULL is an empty
+  text in a concatenation, as in the reports; `TODAY()` is a constant of the compile (`now`); the
+  difference of two dates is days; `POWER` is NULL where the result is not a finite number;
+  `DATE(2023, 2, 29)` is NULL. A formula that cannot be written for the chosen engine is an error
+  that names it (Polars: «needs another engine»).
+- **Dates.** Every engine holds the years 1900-2299 (ClickHouse's Date32; its narrow Date wraps in silence outside
+  1970-2149, so the engine text always writes the wide types): `DATE(y, m, d)` and any constant date outside them is
+  NULL on all engines.
+- **The wide table is never shown.** `/semantic/compile` needs its `form`; `flatten` has no row rules and refuses an
+  `asker`; `/semantic/query` is always a question, and answers `chain` (which holds sources and the rules' values) only
+  with `explain: true`.
+- **The guard of compute expressions** (the same as the flows') reads tokens: a `;` inside a text is text, a `;` outside
+  one, or text that cannot be split, is refused. The check runs it on the text written for each engine.
+- **Names.** A name with a backslash (attribute, measure, a column a formula reads) is refused with a message: the engines
+  do not write it alike.
+- **Keys.** The check, with `keys`, counts per dimension the keys that repeat (compound keys as a
+  whole, NULLs not counted); a repeated key is the warning `key_repeats`, the sums are inflated as
+  documented, and a question that does not need that table does not meet the repetition.
+- **Wide table.** Hidden attributes are in `flatten` only if a hierarchy or a row rule uses them. A
+  question can be compiled over the written table (`flat`) with the same compiler: one table, the
+  columns by the attributes' names.
+
 ## Materializing
 
 When `mode` is `materialized`, a run writes the joined table: the facts' rows (one row per

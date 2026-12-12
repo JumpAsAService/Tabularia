@@ -60,3 +60,31 @@ def test_scalar_expressions_pass_on_duckdb(expr):
 @pytest.mark.parametrize("expr", DUCKDB_BAD)
 def test_what_reads_outside_the_row_is_refused_on_duckdb(expr):
     assert forbidden_expression(expr, "duckdb"), expr
+
+
+# ── a `;` is a statement separator only outside a quoted text ────────────────
+SEMICOLON_IN_TEXT = ["concat(a, '; ', b)", "replace(s, ';', ',')", "a || ';'", "x = 'a;b;c'", "concat('a''b;', s)"]
+SEMICOLON_SEPARATOR = [
+    "1; SELECT 1", "1;", "1;2", "(1); DROP TABLE t", "1 -- x\n; SELECT 1", "1; /* c */ SELECT 1", "'x'; DROP TABLE t; --",
+    "'abc; DROP TABLE t", "1 /* ;", "concat(a, '; ') ; SELECT 1", "1;\nSELECT 2",
+]
+
+
+@pytest.mark.parametrize("dialect", ["clickhouse", "duckdb"])
+@pytest.mark.parametrize("expr", SEMICOLON_IN_TEXT)
+def test_a_semicolon_inside_a_text_literal_is_only_text(expr, dialect):
+    assert not forbidden_expression(expr, dialect), (dialect, expr)
+
+
+@pytest.mark.parametrize("dialect", ["clickhouse", "duckdb"])
+@pytest.mark.parametrize("expr", SEMICOLON_SEPARATOR)
+def test_a_semicolon_outside_a_text_is_refused_and_so_is_what_cannot_be_split(expr, dialect):
+    assert forbidden_expression(expr, dialect), (dialect, expr)
+
+
+def test_a_backslash_is_read_as_the_engines_dialect_reads_it():
+    """ClickHouse escapes a quote with a backslash, DuckDB does not: `'a\\'; DROP TABLE t; --'` is one text on the first
+    and a text, a `;` and more on the second. The guard splits it as the engine that will run it does."""
+    expr = "'a\\'; DROP TABLE t; --'"
+    assert not forbidden_expression(expr, "clickhouse")
+    assert forbidden_expression(expr, "duckdb")
