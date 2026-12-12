@@ -577,7 +577,7 @@ func (s *Server) admit(w http.ResponseWriter, r *http.Request) (*snapshot, *KeyR
 	switch {
 	case snap.m.State == dataapiwire.StateSuspended:
 		s.fail(w, r, &Problem{Status: 503, Code: "api_suspended",
-			Detail: "This data API is suspended: its creator may no longer publish it"})
+			Detail: "This data API is suspended"})
 		return nil, nil, false
 	case snap.m.State != dataapiwire.StateActive:
 		s.fail(w, r, &Problem{Status: 503, Code: "api_paused", Detail: "This data API is paused"})
@@ -724,6 +724,10 @@ type page struct {
 	count *int64
 }
 
+// the most a page of rows may weigh, as written: past it the page closes and says where the next
+// one begins, as when the rows asked for are all there (a variable for the tests)
+var maxPageBytes = 16 << 20
+
 func (s *Server) page(ctx context.Context, q *Query, t *Table) (*page, *Problem) {
 	out := &page{}
 	queryFailed := func(err error) *Problem {
@@ -794,7 +798,10 @@ func (s *Server) page(ctx context.Context, q *Query, t *Table) (*page, *Problem)
 	more := false
 	cells := make([]string, len(q.Columns))
 	for rows.Next() {
-		if out.rows == q.Limit {
+		if cw != nil {
+			cw.Flush() // the writer buffers: the body is measured only once it has what was written
+		}
+		if out.rows == q.Limit || (out.rows > 0 && out.body.Len() >= maxPageBytes) {
 			more = true
 			break
 		}

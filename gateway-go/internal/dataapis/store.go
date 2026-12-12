@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -226,6 +227,9 @@ func SaveDefinition(ctx context.Context, tx pgx.Tx, a *API, def Definition, note
 	for i, r := range def.Resources {
 		names[i] = r.Name
 	}
+	if err := dropKeyResources(ctx, tx, a.ID, def); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM data_api_resources WHERE data_api_id = $1 AND NOT (name = ANY($2))`, a.ID, names); err != nil {
 		return err
 	}
@@ -244,6 +248,73 @@ func SaveDefinition(ctx context.Context, tx pgx.Tx, a *API, def Definition, note
 		return err
 	}
 	a.CurrentVersion, a.UpdatedAt = last+1, now
+	return nil
+}
+
+// dropKeyResources takes out of the keys' resources the names that stop being what they were:
+// a resource taken out of the definition or pointed at another datasource. The keys name their
+// resources, so a name made again over other data would be read by a key made for the old. A
+// key left with no resource would read them all: it is revoked instead.
+func dropKeyResources(ctx context.Context, tx pgx.Tx, apiID int64, def Definition) error {
+	rows, err := tx.Query(ctx, `SELECT name, source_kind, datasource_id FROM data_api_resources WHERE data_api_id = $1`, apiID)
+	if err != nil {
+		return err
+	}
+	type was struct {
+		name, kind string
+		id         *int64
+	}
+	old, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (was, error) {
+		var w was
+		return w, row.Scan(&w.name, &w.kind, &w.id)
+	})
+	if err != nil {
+		return err
+	}
+	gone := map[string]bool{}
+	for _, w := range old {
+		kept := slices.ContainsFunc(def.Resources, func(r Resource) bool {
+			return r.Name == w.name && r.Source.Kind == w.kind && w.id != nil && *w.id == r.Source.ID
+		})
+		if !kept {
+			gone[w.name] = true
+		}
+	}
+	if len(gone) == 0 {
+		return nil
+	}
+	keys, err := tx.Query(ctx, `SELECT id, resources FROM data_api_keys WHERE data_api_id = $1 AND revoked_at IS NULL FOR UPDATE`, apiID)
+	if err != nil {
+		return err
+	}
+	type listed struct {
+		id  int64
+		res string
+	}
+	all, err := pgx.CollectRows(keys, func(row pgx.CollectableRow) (listed, error) {
+		var l listed
+		return l, row.Scan(&l.id, &l.res)
+	})
+	if err != nil {
+		return err
+	}
+	for _, k := range all {
+		var res []string
+		if err := jsonList(k.res, &res); err != nil || len(res) == 0 {
+			continue // every resource: nothing it names
+		}
+		left := slices.DeleteFunc(slices.Clone(res), func(n string) bool { return gone[n] })
+		switch {
+		case len(left) == len(res):
+		case len(left) == 0:
+			_, err = tx.Exec(ctx, `UPDATE data_api_keys SET revoked_at = $2, grace_until = NULL WHERE id = $1`, k.id, Now())
+		default:
+			_, err = tx.Exec(ctx, `UPDATE data_api_keys SET resources = $2 WHERE id = $1`, k.id, dumps(left))
+		}
+		if err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

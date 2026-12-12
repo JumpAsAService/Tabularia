@@ -622,7 +622,7 @@ func TestTheCubeAndTheRESTInterfaceReadAColumnAlike(t *testing.T) {
 	for _, typ := range []string{"TINYINT", "BIGINT", "UBIGINT", "HUGEINT", "FLOAT", "DOUBLE", "DECIMAL(12,2)", "BOOLEAN", "VARCHAR", "DATE", "TIMESTAMP",
 		"TIMESTAMP_S", "TIMESTAMP_MS", "TIMESTAMP_NS", "TIMESTAMP WITH TIME ZONE", "TIME", "TIME_NS", "UUID", "BLOB", "BIGINT[]", "STRUCT(a BIGINT)", "INTERVAL", "JSON", "ENUM('a', 'b')"} {
 		col := NewColumn("c", typ)
-		cube := cubeOf(&dataapiwire.Resource{Name: "r"}, &Table{Columns: []Column{col}})
+		cube := cubeOf(&dataapiwire.Resource{Name: "r", Columns: []string{"c"}}, &Table{Columns: []Column{col}})
 		inCube := len(cube.Dimensions) > 0 || len(cube.Measures) > 1
 		if inCube != (col.Kind != KindOther) {
 			t.Errorf("%s: kind %s, in the cube %v", typ, col.Kind, inCube)

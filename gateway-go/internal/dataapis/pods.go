@@ -170,8 +170,10 @@ func RecordUsage(ctx context.Context, tx pgx.Tx, apiID int64, minutes []dataapiw
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO data_api_usage (data_api_id, key_id, minute, requests, rows, errors, throttled)
 			VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (key_id, minute) DO UPDATE SET
-			requests = data_api_usage.requests + EXCLUDED.requests, rows = data_api_usage.rows + EXCLUDED.rows,
-			errors = data_api_usage.errors + EXCLUDED.errors, throttled = data_api_usage.throttled + EXCLUDED.throttled`,
+			requests = LEAST(data_api_usage.requests::bigint + EXCLUDED.requests, 2147483647),
+			rows = LEAST(data_api_usage.rows::bigint + EXCLUDED.rows, 2147483647),
+			errors = LEAST(data_api_usage.errors::bigint + EXCLUDED.errors, 2147483647),
+			throttled = LEAST(data_api_usage.throttled::bigint + EXCLUDED.throttled, 2147483647)`,
 			apiID, m.KeyID, minute, clampInt32(m.Requests), clampInt32(m.Rows), clampInt32(m.Errors), clampInt32(m.Throttled)); err != nil {
 			return kept, err
 		}

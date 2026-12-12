@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/dataapiwire"
@@ -16,10 +17,15 @@ import (
 
 // cubeOf is the cube a resource's prepared table becomes.
 func cubeOf(res *dataapiwire.Resource, t *Table) *xmlamodel.Cube {
-	cols := make([]xmlamodel.Column, len(t.Columns))
-	for i, c := range t.Columns {
+	// only the columns the definition still publishes, as the REST routes do: a file prepared
+	// before a column was taken out may be served until the new one is ready, never that column
+	cols := make([]xmlamodel.Column, 0, len(t.Columns))
+	for _, c := range t.Columns {
+		if !slices.Contains(res.Columns, c.Name) {
+			continue
+		}
 		w, s := xmlamodel.DecimalOf(c.Type)
-		cols[i] = xmlamodel.Column{Name: c.Name, Kind: xmlamodel.KindOfDuckDB(c.Type), Width: w, Scale: s}
+		cols = append(cols, xmlamodel.Column{Name: c.Name, Kind: xmlamodel.KindOfDuckDB(c.Type), Width: w, Scale: s})
 	}
 	name := res.Cube
 	if name == "" {

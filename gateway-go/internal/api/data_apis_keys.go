@@ -158,6 +158,33 @@ func checkDataAPIKey(ctx context.Context, d *Deps, a *dataapis.API, in dataAPIKe
 	return n, nil, nil
 }
 
+// lockDataAPIResources locks the data API (before any key, as SaveDefinition does) and keeps of
+// the new key's resources those the definition has now: a save may have taken a name out since
+// they were read. A key made for resources and left with none would read them all: refused.
+func lockDataAPIResources(ctx context.Context, tx pgx.Tx, apiID int64, n *dataapis.NewKeyRow) (string, error) {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM data_apis WHERE id = $1 FOR SHARE`, apiID); err != nil {
+		return "", err
+	}
+	if len(n.Resources) == 0 {
+		return "", nil
+	}
+	res, err := dataapis.Resources(ctx, tx, apiID)
+	if err != nil {
+		return "", err
+	}
+	kept := []string{}
+	for _, name := range n.Resources {
+		if slices.ContainsFunc(res, func(x dataapis.Resource) bool { return x.Name == name }) {
+			kept = append(kept, name)
+		}
+	}
+	if len(kept) == 0 {
+		return "None of the resources the key could read is left: make a new key", nil
+	}
+	n.Resources = kept
+	return "", nil
+}
+
 // POST /data-apis/{api_id}/keys: a new key, shown once in the answer.
 func createDataAPIKey(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.Principal) {
 	a, _, ok := dataAPIManaged(d, w, r, p)
@@ -174,9 +201,22 @@ func createDataAPIKey(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.P
 		return
 	}
 	n.CreatedBy = p.User.ID
-	k, secret, err := dataapis.InsertKey(ctx, d.DB, n)
+	var k *dataapis.Key
+	var secret string
+	refused := ""
+	err = inTx(ctx, d, func(tx pgx.Tx) error {
+		if refused, err = lockDataAPIResources(ctx, tx, a.ID, &n); err != nil || refused != "" {
+			return err
+		}
+		k, secret, err = dataapis.InsertKey(ctx, tx, n)
+		return err
+	})
 	if err != nil {
 		fail(d, w, "data apis: making the key", err)
+		return
+	}
+	if refused != "" {
+		detail(w, http.StatusConflict, refused)
 		return
 	}
 	auditDataAPIKey(ctx, d, &p.User, "data_api.key_create", a, k, pyjson.Object{
@@ -257,6 +297,20 @@ type dataAPIRenewIn struct {
 	GraceHours int    `json:"grace_hours"`
 }
 
+// renewRefusal says why a key may not be renewed, "" when it may.
+func renewRefusal(k *dataapis.Key, now time.Time) string {
+	if k == nil {
+		return "The key is gone"
+	}
+	switch dataapis.KeyState(k, now) {
+	case dataapis.KeyRevoked:
+		return "The key is revoked: make a new one"
+	case dataapis.KeyGrace, dataapis.KeyReplaced:
+		return "The key was renewed already"
+	}
+	return ""
+}
+
 // POST /data-apis/{api_id}/keys/{key_id}/renew: a new key with the same name, rate, resources
 // and addresses; the old one keeps working for the grace chosen (none: it stops now).
 func renewDataAPIKey(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.Principal) {
@@ -274,12 +328,8 @@ func renewDataAPIKey(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.Pr
 		return
 	}
 	now := dataapis.Now()
-	switch dataapis.KeyState(old, now) {
-	case dataapis.KeyRevoked:
-		detail(w, http.StatusConflict, "The key is revoked: make a new one")
-		return
-	case dataapis.KeyGrace, dataapis.KeyReplaced:
-		detail(w, http.StatusConflict, "The key was renewed already")
+	if refused := renewRefusal(old, now); refused != "" {
+		detail(w, http.StatusConflict, refused)
 		return
 	}
 	if in.GraceHours < 0 || in.GraceHours > dataapis.MaxGraceDays*24 {
@@ -315,20 +365,37 @@ func renewDataAPIKey(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.Pr
 	n.CreatedBy = p.User.ID
 	var k *dataapis.Key
 	var secret string
+	refused := ""
 	err = inTx(ctx, d, func(tx pgx.Tx) error {
+		// the data API first, then its keys: the order of SaveDefinition
+		if refused, err = lockDataAPIResources(ctx, tx, a.ID, &n); err != nil || refused != "" {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `SELECT id FROM data_api_keys WHERE id = $1 FOR UPDATE`, old.ID); err != nil {
 			return err
+		}
+		// the key as it is now, with the lock: another renewal may have come in since it was read
+		cur, err := dataapis.KeyOf(ctx, tx, a.ID, old.ID)
+		if err != nil {
+			return err
+		}
+		if refused = renewRefusal(cur, now); refused != "" {
+			return nil
 		}
 		if k, secret, err = dataapis.InsertKey(ctx, tx, n); err != nil {
 			return err
 		}
-		if dataapis.KeyState(old, now) == dataapis.KeyExpired {
+		if dataapis.KeyState(cur, now) == dataapis.KeyExpired {
 			return nil // nothing left to end
 		}
-		return dataapis.EndAt(ctx, tx, old, now.Add(time.Duration(in.GraceHours)*time.Hour))
+		return dataapis.EndAt(ctx, tx, cur, now.Add(time.Duration(in.GraceHours)*time.Hour))
 	})
 	if err != nil {
 		fail(d, w, "data apis: renewing the key", err)
+		return
+	}
+	if refused != "" {
+		detail(w, http.StatusConflict, refused)
 		return
 	}
 	auditDataAPIKey(ctx, d, &p.User, "data_api.key_renew", a, old, pyjson.Object{{Key: "new_key_id", Value: k.ID},

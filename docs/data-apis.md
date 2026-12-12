@@ -64,7 +64,9 @@ Explore → **New → Data API** in a folder where you have MANAGE. The page has
 
 Every save that changes the resources is a **version**; an older one can be restored, and it
 becomes the newest (its columns must still be in the datasources; the runtime stays as the
-administrator set it).
+administrator set it). A resource taken out, renamed or pointed at another datasource is taken
+out of the keys limited to it, and a key left with no resource is revoked; restoring a version
+does not give it back.
 
 ## The runtime
 
@@ -217,7 +219,9 @@ The answer:
   page, by default and at most the resource's largest page; **`_count=true`**: adds `count`,
   the rows the filters match; **`_format=csv`**: the page as CSV, with the cursor, the
   version and the count in the `X-Next-Cursor`, `X-Data-Version` and `X-Total-Count` headers.
-- **Pages**: `next` is the cursor of the next page, `null` on the last. A cursor carries its
+- **Pages**: `next` is the cursor of the next page, `null` on the last. A page may have fewer
+  rows than `_limit` (it closes at 16 MiB): only a `next` of `null` is the end, never the count of
+  rows. A cursor carries its
   query, so `_cursor` comes alone (or with `_format`). It holds for the data it was given on:
   after a refresh of the datasource (or a change of the resource's columns) it answers `409`
   (`data_changed`), so a page never mixes two versions; start again from the first page.

@@ -9,11 +9,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	_ "github.com/duckdb/duckdb-go/v2" // the «duckdb» driver of database/sql
 
@@ -176,6 +178,25 @@ func literal(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + 
 type Preparer struct {
 	Dir  string
 	HTTP *http.Client
+	// the longest a download may take and the most bytes it may bring: zero is the defaults
+	// below (a slow connection or an endless body must not hold the one goroutine that prepares)
+	DownloadTimeout time.Duration
+	MaxDownload     int64
+}
+
+const (
+	defaultDownloadTimeout = 30 * time.Minute
+	defaultMaxDownload     = 64 << 30
+)
+
+// withoutURL is err without the link it carries: a *url.Error holds the whole presigned URL
+// (credential and signature), which must reach neither the log nor the status.
+func withoutURL(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return fmt.Errorf("%s: %w", ue.Op, ue.Err)
+	}
+	return err
 }
 
 // Budgeted is the memory and the threads of DuckDB: preparing, then serving.
@@ -213,13 +234,22 @@ func (p *Preparer) download(ctx context.Context, link, into string) error {
 	if link == "" {
 		return errors.New("no link")
 	}
+	timeout, limit := p.DownloadTimeout, p.MaxDownload
+	if timeout <= 0 {
+		timeout = defaultDownloadTimeout
+	}
+	if limit <= 0 {
+		limit = defaultMaxDownload
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
 	if err != nil {
-		return err
+		return withoutURL(err)
 	}
 	res, err := p.HTTP.Do(req)
 	if err != nil {
-		return err
+		return withoutURL(err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
@@ -230,7 +260,15 @@ func (p *Preparer) download(ctx context.Context, link, into string) error {
 	if err != nil {
 		return err
 	}
-	n, err := io.Copy(f, res.Body)
+	if res.ContentLength > limit {
+		_ = f.Close()
+		_ = os.Remove(part)
+		return fmt.Errorf("the file is %d bytes, over the limit of %d", res.ContentLength, limit)
+	}
+	n, err := io.Copy(f, io.LimitReader(res.Body, limit+1))
+	if err == nil && n > limit {
+		err = fmt.Errorf("the file is over the limit of %d bytes", limit)
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
