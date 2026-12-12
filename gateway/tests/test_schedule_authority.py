@@ -173,14 +173,16 @@ def _save(w, user, **kw):
     return flow_routes.update_flow(w["flow"].id, FlowUpdate(**kw), _req(), user=user, session=w["session"])
 
 
-def test_an_edit_that_reads_more_switches_someone_elses_schedule_off(world):
+def test_an_edit_of_the_draft_that_reads_more_keeps_the_schedule_until_it_is_published(world):
+    # a draft runs nothing: the schedule runs the published version, and a definition that reads
+    # more is judged when it is published (docs/specs/flow-publish.md; the Go gateway's
+    # publication turns someone else's schedule off then)
     w = world
     _save(w, w["editor"], definition=_definition(("source", {"datasourceId": w["sales"].id}),
                                                  ("source", {"datasourceId": w["payroll"].id})))
     flow = w["session"].get(Flow, w["flow"].id)
-    assert flow.run_schedule is None and flow.run_scheduled_by is None
-    (entry,) = _audits(w["session"], audit.FLOW_SCHEDULE)
-    assert entry["turned_off"] and "reads or writes more" in entry["reason"] and entry["author"] == w["author"].id
+    assert flow.run_schedule == "0 3 * * *" and flow.run_scheduled_by == w["author"].id
+    assert not _audits(w["session"], audit.FLOW_SCHEDULE)
 
 
 def test_an_edit_that_reaches_nothing_new_keeps_the_schedule(world):

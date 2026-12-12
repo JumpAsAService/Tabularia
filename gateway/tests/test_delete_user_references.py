@@ -37,6 +37,10 @@ REFERENCES = {
     ("sql_script_versions", "created_by"), ("sql_scripts", "owner_id"), ("sql_scripts", "run_scheduled_by"), ("uploads", "owner_id"),
     ("user_groups", "user_id"), ("user_sessions", "user_id"), ("webhooks", "created_by"),
     ("user_home", "user_id"), ("user_favourites", "user_id"),
+    # the flows' publication, tests and Git (migrations 0052–0055): emptied by the Go gateway's
+    # removeUser (userEmptied); stream_events.actor_id is ON DELETE SET NULL (migration 0056)
+    ("flows", "published_by"), ("flow_versions", "published_by"), ("flow_tests", "created_by"),
+    ("git_settings", "updated_by"), ("git_reference_map", "updated_by"), ("stream_events", "actor_id"),
     # stream_consumers.creator_id is ON DELETE CASCADE (migration 0049): a deleted creator takes their
     # consumers with them, as with the data APIs; the datasource a consumer fed stays
     ("stream_consumers", "creator_id"),
