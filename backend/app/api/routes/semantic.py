@@ -8,6 +8,7 @@ it on the preview worker, as `/tasks/preview` runs a chain. See app/semantic/__i
 - POST /semantic/check: the problems of a model, item by item, and with `keys` the keys that repeat.
 - POST /semantic/compile: the chain of a question, or of the `flatten` form (the wide table).
 - POST /semantic/query: compiles and runs a question: columns, rows, truncated, warnings (`chain` with `explain`).
+- POST /semantic/readers: of the people who may read a folder, those who would not see every row of the written table.
 """
 from typing import Any, Literal, Optional
 
@@ -50,6 +51,11 @@ class SemanticQuery(SemanticRequest):
     explain: bool = Field(default=False, description="Also answer `chain`: the operations, with sources and the rules' values")
 
 
+class SemanticReaders(SemanticRequest):
+    readers: list[dict[str, Any]] = Field(..., max_length=100_000,
+                                          description="The people who may read the folder: [{login, email, groups}]")
+
+
 def _on_worker(action: str, request: SemanticRequest) -> dict:
     from app.api.routes.tasks import PREVIEW_OUT_OF_MEMORY, on_preview_worker, said_by_preview_worker
 
@@ -85,3 +91,11 @@ def query(request: SemanticQuery) -> dict:
     row rules of `asker`. `chain` (the operations, which hold the tables' sources and the values the rules let the asker
     see) is answered only with `explain: true`: for the designer's «Mostra SQL», never for the person the rows are shown to."""
     return _on_worker("query", request)
+
+
+@router.post("/readers")
+def readers(request: SemanticReaders) -> dict:
+    """{rules, readers, lacking_count, lacking: [{login, rules}]}: of `readers`, who has NOT `*` on every row rule of the
+    model, by the permissions datasources (`permissions`, one per rule). Used before the model's run writes its wide
+    table: read directly, the table has no rules, so only a folder whose readers see every row may hold it."""
+    return _on_worker("readers", request)

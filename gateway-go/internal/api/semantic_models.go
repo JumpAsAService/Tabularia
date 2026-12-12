@@ -99,6 +99,8 @@ type semanticModelDetail struct {
 	semanticModelOut
 	Model     json.RawMessage `json:"model"`
 	DraftHash string          `json:"draft_hash"`
+	// Runnable is RUN on the model's folder: who may write the table of a materialized model.
+	Runnable bool `json:"runnable"`
 }
 
 type semanticVersionListed struct {
@@ -328,7 +330,11 @@ func semanticDetailOf(ctx context.Context, d *Deps, c *perm.Checker, m *semantic
 	if err != nil {
 		return nil, err
 	}
-	return &semanticModelDetail{semanticModelOut: out, Model: json.RawMessage(m.Draft), DraftHash: semanticmodels.DraftHash(m.Draft)}, nil
+	runnable, err := c.Has(ctx, m.ProjectID, perm.Run)
+	if err != nil {
+		return nil, err
+	}
+	return &semanticModelDetail{semanticModelOut: out, Model: json.RawMessage(m.Draft), DraftHash: semanticmodels.DraftHash(m.Draft), Runnable: runnable}, nil
 }
 
 // semanticSendDetail answers with the model as it is now.
@@ -623,6 +629,13 @@ func publishSemanticModel(d *Deps, w http.ResponseWriter, r *http.Request, p *au
 	if !ok {
 		return
 	}
+	// a materialized model with row rules is published only where its table could be written: the readers of the
+	// folder it names must all see every row (the same check as at every run)
+	if def.Mode == semanticmodels.ModeMaterialized && len(def.RowRules) > 0 && def.Materialized != nil {
+		if !semanticPublishReaders(d, w, ctx, c, p, m, def) {
+			return
+		}
+	}
 	// keys that repeat do not stop the publication: they are the warning every answer carries, written
 	// with the version in one transaction (two publications at once leave the winner's)
 	pub, err := d.semanticStore().PublishChecked(ctx, m.ID, m.ProjectID, m.Draft, p.User.ID, semanticmodels.NotePublished,
@@ -631,6 +644,8 @@ func publishSemanticModel(d *Deps, w http.ResponseWriter, r *http.Request, p *au
 		semanticFailure(d, w, "semantic models: publishing the model", err, smNameClash)
 		return
 	}
+	// (a version that is not materialized took the schedule away in the publication's own transaction; the
+	// datasource stays)
 	// the version exists: it is recorded whatever fails after it
 	if pub.Written {
 		audit.Record(ctx, d.DB, d.Log, audit.Event{Actor: &p.User, Action: "semantic_model.publish", TargetType: scPtrStr("semantic_model"),
@@ -806,4 +821,38 @@ func restoreSemanticModelVersion(d *Deps, w http.ResponseWriter, r *http.Request
 	audit.Record(ctx, d.DB, d.Log, audit.Event{Actor: &p.User, Action: "semantic_model.restore", TargetType: scPtrStr("semantic_model"),
 		TargetID: scPtrInt(m.ID), TargetLabel: scPtrStr(m.Name), Detail: pyjson.Object{{Key: "from", Value: ids[1]}}})
 	semanticSendDetail(d, w, r, p, m.ID, http.StatusOK)
+}
+
+// semanticPublishReaders is the folder check of publishing a materialized model with row rules; false once answered.
+func semanticPublishReaders(d *Deps, w http.ResponseWriter, ctx context.Context, c *perm.Checker, p *auth.Principal,
+	m *semanticmodels.Model, def *semanticmodels.Definition) bool {
+	res, gaps, err := semanticmodels.Resolve(ctx, c, d.DB, def)
+	if err != nil {
+		fail(d, w, "semantic models: the tables", err)
+		return false
+	}
+	if len(gaps) > 0 {
+		semanticRefuse(w, "The model has errors and cannot be published", semanticGapProblems(gaps))
+		return false
+	}
+	engineName, err := d.semanticEngineName(ctx, c)
+	if err == nil {
+		var why string
+		why, err = d.semanticReadersCheck(ctx, c, m.Draft, def, res, def.Materialized.ProjectID, engineName,
+			fmt.Sprintf("u%d:semd:%d", p.User.ID, m.ID), true)
+		if err == nil && why != "" {
+			semanticRefuse(w, "The model cannot be published", []semanticmodels.Problem{{Path: "materialized.project_id",
+				Item: "The materialized table", Message: why}})
+			return false
+		}
+	}
+	if err != nil {
+		var refusal *semanticRefusal
+		if errors.As(err, &refusal) && refusal.Status == http.StatusServiceUnavailable {
+			err = &semanticRefusal{refusal.Status, smPublishEngine}
+		}
+		semanticFail(d, w, "semantic models: the readers of the folder", err)
+		return false
+	}
+	return true
 }

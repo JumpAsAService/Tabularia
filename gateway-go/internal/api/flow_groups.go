@@ -24,6 +24,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyd"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyd/gatewaymodels"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/semanticmodels"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/server"
 )
 
@@ -204,7 +205,7 @@ func cellKey(c *cell) string {
 }
 
 var kindName = map[string]string{"flow": "flow", "refresh": "datasource", "script": "saved script", "container": "container",
-	"pushmail": "pushmail", "sql": "SQL script", "compact": "datasource", "sync": "datasource"}
+	"pushmail": "pushmail", "sql": "SQL script", "compact": "datasource", "sync": "datasource", "semantic_model": "semantic model"}
 
 // datasourceWriters are the cells that write one datasource, in the order their words are
 // said: two of them on the same datasource never share a step.
@@ -233,6 +234,9 @@ func (q *request) groupObjects(g *groupDef) (map[string]map[int64]*groupObject, 
 		"script":  `SELECT id, name, project_id, '', '', environment_id, '' FROM saved_scripts WHERE id = ANY($1)`,
 		"sql": `SELECT s.id, s.name, s.project_id, '', '', 0, coalesce(v.content, '') FROM sql_scripts s
 			LEFT JOIN sql_script_versions v ON v.script_id = s.id AND v.version = s.current_version WHERE s.id = ANY($1)`,
+		// a model's cell writes the table of its published version: it must be a materialized one
+		"semantic_model": `SELECT m.id, m.name, m.project_id, '', '', 0, coalesce(v.content, '') FROM semantic_models m
+			LEFT JOIN semantic_model_versions v ON v.model_id = m.id AND v.version = m.published_version WHERE m.id = ANY($1)`,
 	}
 	for kind, sql := range queries {
 		out[kind] = map[int64]*groupObject{}
@@ -253,6 +257,9 @@ func (q *request) groupObjects(g *groupDef) (map[string]map[int64]*groupObject, 
 			}
 			if kind == "sql" {
 				o.sqlOutput = sqlOutputOf(content)
+			}
+			if kind == "semantic_model" {
+				o.sqlOutput = semanticContentMaterialized(content)
 			}
 			out[kind][id] = &o
 		}
@@ -425,6 +432,8 @@ func (q *request) checked(def, before *groupDef) (*auth.Refusal, error) {
 				errs = append(errs, fmt.Sprintf("step %d: '%s' is published by a flow, it cannot be refreshed", n+1, o.name))
 			case c.kind == "sync" && o.kind != "database":
 				errs = append(errs, fmt.Sprintf("step %d: '%s' is published by a flow, it cannot be synced", n+1, o.name))
+			case c.kind == "semantic_model" && !o.sqlOutput:
+				errs = append(errs, fmt.Sprintf("step %d: '%s' is not published as a materialized model: publish a materialized version first", n+1, o.name))
 			case c.kind == "sql" && !o.sqlOutput:
 				errs = append(errs, fmt.Sprintf("step %d: '%s' does not save its result as a datasource: give it one on its page first", n+1, o.name))
 			default:
@@ -1103,7 +1112,7 @@ func (q *request) groupRunsOut(runs []*runRow) ([]FlowGroupRunOut, error) {
 	}
 	folderOf := map[string]int64{}
 	scripts := map[int64]*flowaccess.SavedScript{}
-	for kind, table := range map[string]string{"flow": "flows", "refresh": "datasources", "compact": "datasources", "sync": "datasources", "sql": "sql_scripts",
+	for kind, table := range map[string]string{"flow": "flows", "refresh": "datasources", "compact": "datasources", "sync": "datasources", "sql": "sql_scripts", "semantic_model": "semantic_models",
 		"script": "saved_scripts"} {
 		if len(ids[kind]) == 0 {
 			continue
@@ -1268,4 +1277,10 @@ func asInput(v any) any {
 		return mv.Dump()
 	}
 	return v
+}
+
+// semanticContentMaterialized says whether a published version of a semantic model (its JSON) is materialized:
+// the only kind whose cell can write a table.
+func semanticContentMaterialized(content string) bool {
+	return semanticmodels.MaterializedContent(content)
 }

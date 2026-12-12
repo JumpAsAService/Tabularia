@@ -49,7 +49,7 @@ test('every language names the states, the page, the kind and the audit actions'
     ['semanticModels', ['title', 'state_draft', 'state_published', 'state_modified', 'publish', 'restore', 'versionsTitle', 'restoreConfirm', 'problemsTitle']],
     ['projectBrowser', ['kind_semantic', 'newSemanticModelButton', 'newSemanticModelName', 'confirmDeleteSemanticModel', 'semanticModelDeleted']],
     ['globalSearch', ['kind_semantic_model']],
-    ['audit', ['Create', 'Update', 'Publish', 'Restore', 'Delete'].map((a) => `semanticModel${a}Action`)],
+    ['audit', ['Create', 'Update', 'Publish', 'Restore', 'Delete', 'Query', 'Run', 'Schedule'].map((a) => `semanticModel${a}Action`)],
   ]
   for (const [lang, cat] of Object.entries(langs)) {
     for (const [ns, names] of keys) for (const k of names) {
@@ -63,7 +63,7 @@ test('every language names the states, the page, the kind and the audit actions'
 
 test('the audit page labels every action the gateway writes for a model', () => {
   const page = read('../pages/audit.vue')
-  for (const a of ['create', 'update', 'publish', 'restore', 'delete']) {
+  for (const a of ['create', 'update', 'publish', 'restore', 'delete', 'query', 'run', 'schedule']) {
     assert.match(page, new RegExp(`'semantic_model\\.${a}': \\{ icon: Cuboid, color: u\\.\\w+, label: t\\('audit\\.semanticModel${a[0].toUpperCase()}${a.slice(1)}Action'\\) \\}`), a)
   }
 })
@@ -77,4 +77,29 @@ test('Explore lists the models of a folder through the client, one request for t
 test('the trash knows the kind and maps it to the Explore kind', () => {
   assert.match(read('../composables/useTrash.ts'), /semantic_model: 'semantic'/)
   assert.match(read('../components/trash/kindIcon.ts'), /semantic_model: Cuboid/)
+})
+
+test('a run\'s line: its rows only when they are told, a group before a schedule, the version written', () => {
+  const words = (key, values, plural) => `${key}${plural == null ? '' : `#${plural}`}${JSON.stringify(values)}`
+  const fmt = { count: (n) => String(n), dateTime: (s) => s || '?' }
+  const run = { run_id: 1, status: 'SUCCESS', trigger_type: 'manual', started_at: 's', finished_at: 'f', error: null,
+    launched_by: 'a@x', rows: 3, datasource_id: 9, parent_run_id: null, version: 2, warnings: [] }
+  assert.equal(M.semanticRunLine(run, words, fmt),
+    'semanticDesigner.runOk#3{"when":"f","rows":"3"} · semanticDesigner.runByPerson{"who":"a@x"} · v2')
+  // rows hidden from whoever does not read the datasource: not «no rows»
+  const hidden = M.semanticRunLine({ ...run, rows: null }, words, fmt)
+  assert.ok(hidden.startsWith('semanticDesigner.runOkUncounted{"when":"f"}'), hidden)
+  // a group's cell, the group run by its schedule: the group's
+  assert.ok(M.semanticRunLine({ ...run, trigger_type: 'schedule', parent_run_id: 4 }, words, fmt).includes('semanticDesigner.runByGroup'))
+  assert.ok(M.semanticRunLine({ ...run, trigger_type: 'schedule' }, words, fmt).includes('semanticDesigner.runBySchedule'))
+  assert.equal(M.semanticRunLine({ ...run, status: 'STARTED', version: null, launched_by: null }, words, fmt), 'semanticDesigner.runRunning{}')
+  for (const [lang, cat] of Object.entries(langs)) {
+    for (const key of ['runOk', 'runOkUncounted', 'runKo', 'runRunning', 'runByGroup', 'runBySchedule', 'runByPerson']) {
+      assert.ok(cat.semanticDesigner[key], `${lang}: semanticDesigner.${key}`)
+    }
+  }
+})
+
+test('the next runs of the home show a model\'s schedule with its own icon', () => {
+  assert.match(read('../components/home/HomeNextRuns.vue'), /semantic: Cuboid/)
 })

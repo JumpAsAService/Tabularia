@@ -32,6 +32,12 @@ question into a chain of the flows' own operations and runs it as a preview is r
            `chain` (the operations: they hold the tables' sources and the values the row rules let the asker see)
            is answered only with `explain: true`, for whoever may see the model's own tables.
 
+    POST /semantic/readers          + readers: [{login, email, groups}] (the people who may read a folder)
+        -> {rules, readers, lacking_count, lacking: [{login, rules: [attribute]}]}
+           Of those readers, who has NOT `*` on every row rule (by the permissions, one pass over each, whoever the
+           readers are): they would see only part of the rows when reading the model's written table directly.
+           `lacking` lists the first 50. Without row rules nobody lacks anything.
+
     question  {measures: [name], attributes: [name or "Name.level"], filters: [{attribute, op, value | values}],
                sort: [{by, direction: asc | desc}], limit: 1..10000 (default 1000)}
               ops: = != < <= > >= in not_in between is_null not_null; the filters are ANDed. A value is a

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The «Next runs» widget: the schedules due in the hours chosen, soonest first, among what this
 // person may see (GET /home/next-runs); their own alone when the widget says so.
-import { Clock3, Database, DatabaseSearch, FileCode2, Rows3, Workflow } from 'lucide-vue-next'
+import { Clock3, Cuboid, Database, DatabaseSearch, FileCode2, Rows3, Workflow } from 'lucide-vue-next'
 import HomeList from '~/components/home/HomeList.vue'
 import { objectTarget } from '~/composables/exploreList'
 import { useFormat } from '~/composables/useFormat'
@@ -10,7 +10,7 @@ interface NextRun { kind: string; id: number; name: string; project_id: number; 
 const props = defineProps<{ options: Record<string, any> }>()
 const { apiFetch } = useApiClient()
 const fmt = useFormat()
-const KIND_ICON: Record<string, any> = { flow: Workflow, group: Rows3, datasource: Database, script: FileCode2, sql: DatabaseSearch }
+const KIND_ICON: Record<string, any> = { flow: Workflow, group: Rows3, datasource: Database, script: FileCode2, sql: DatabaseSearch, semantic: Cuboid }
 const load = async () => (await apiFetch<{ items: NextRun[] }>(`/home/next-runs?hours=${Number(props.options.hours) || 24}&scope=${props.options.scope === 'mine' ? 'mine' : 'all'}`)).items
 const timeOf = (at: string | null) => (at ? fmt.dateTime(at) : '')
 </script>

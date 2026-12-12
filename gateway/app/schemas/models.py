@@ -292,9 +292,10 @@ class FlowGroupCell(BaseModel):
     # run a flow, refresh a database datasource, run a saved script, run an image,
     # send datasources by email, write a SQL script's datasource, compact a datasource
     # kept in parts into one file, sync a datasource refreshed by append (read its source
-    # whole again); the last two are carried by the Go gateway only
-    kind: Literal["flow", "refresh", "script", "container", "pushmail", "sql", "compact", "sync"]
-    id: int  # of the flow, datasource, script or SQL script; a container or pushmail cell's own number in the group
+    # whole again), write a semantic model's table (docs/specs/semantic-models.md); the last
+    # three are carried by the Go gateway only
+    kind: Literal["flow", "refresh", "script", "container", "pushmail", "sql", "compact", "sync", "semantic_model"]
+    id: int  # of the flow, datasource, script, SQL script or semantic model; a container or pushmail cell's own number in the group
     # a container cell's settings, as a Container node's data (registryId, repository,
     # tag, command, args, variables, cpu, memory, timeoutSeconds, retries…)
     container: Optional[dict[str, Any]] = None

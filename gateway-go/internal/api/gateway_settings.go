@@ -534,7 +534,8 @@ func recomputeSchedules(ctx context.Context, d *Deps) (int, error) {
 	n := 0
 	for _, t := range []struct{ table, schedule, next string }{{"datasources", "refresh_schedule", "next_refresh_at"},
 		{"flows", "run_schedule", "next_run_at"}, {"flow_groups", "run_schedule", "next_run_at"},
-		{"saved_scripts", "run_schedule", "next_run_at"}, {"sql_scripts", "run_schedule", "next_run_at"}} {
+		{"saved_scripts", "run_schedule", "next_run_at"}, {"sql_scripts", "run_schedule", "next_run_at"},
+		{"semantic_models", "run_schedule", "next_run_at"}} {
 		rows, err := tx.Query(ctx, `SELECT id, `+t.schedule+` FROM `+t.table+` WHERE `+t.schedule+` IS NOT NULL`)
 		if err != nil {
 			return 0, err

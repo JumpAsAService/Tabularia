@@ -11,7 +11,7 @@ from app.tasks.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
 
-ACTIONS = ("check", "compile", "query")
+ACTIONS = ("check", "compile", "query", "readers")
 
 
 def run(action: str, payload: dict[str, Any], engines=None) -> dict:
@@ -21,7 +21,8 @@ def run(action: str, payload: dict[str, Any], engines=None) -> dict:
     from app.semantic.formulas import FormulaError
     from app.semantic.model import ModelError
 
-    work = {"check": service.check_payload, "compile": service.compile_payload, "query": service.query_payload}
+    work = {"check": service.check_payload, "compile": service.compile_payload, "query": service.query_payload,
+            "readers": service.readers_payload}
     if action not in work:
         return {"ok": False, "error": "bad_request", "detail": f"unknown action: {action}"}
     try:

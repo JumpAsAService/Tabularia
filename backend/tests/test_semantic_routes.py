@@ -171,3 +171,54 @@ def test_the_row_rules_hold_in_every_form_that_can_be_asked_with_an_asker(storag
     over_flat = w.query(q, asker={"login": "carol"}, permissions=w.permissions, flat=flat)
     assert [r["Regione"] for r in over_flat["rows"]] == ["Italia"]  # the same rule over the written table
     assert w.query(q, asker={"login": "stranger"}, permissions=w.permissions, flat=flat)["rows"] == []
+
+
+# ── who would see every row of the written table ─────────────────────────────
+def test_readers_who_lack_the_star_on_a_rule_are_named(storage, monkeypatch):
+    from tests.test_semantic_compile import ruled
+
+    w = ruled(storage, "Regione", "Fascia")  # `*`: boss on both, bob@x.com on Regione only
+    monkeypatch.setattr(tasks_route, "on_preview_worker",
+                        lambda t, kw, slot, *a, **k: semantic_jobs.run(kw["action"], kw["payload"], w.engines))
+    req = lambda readers: route.SemanticReaders(model=w.model, engine="duckdb", permissions=w.permissions,  # noqa: E731
+                                                  readers=readers)
+    out = route.readers(req([{"login": "boss", "email": "boss"}, {"login": "carol"}, {"login": "bob@x.com", "email": "bob@x.com"},
+                             {"login": "someone", "groups": ["Boss "]}, {"login": ""}]))
+    assert out["rules"] == 2 and out["readers"] == 5
+    by = {x["login"]: x["rules"] for x in out["lacking"]}
+    assert by == {"carol": ["Regione", "Fascia"], "bob@x.com": ["Fascia"], "": ["Regione", "Fascia"]}
+    # boss, and whoever is in a group called «Boss », have the star on both rules: only those who do not are named
+    assert out["lacking_count"] == 3
+    assert route.readers(req([{"login": "boss"}]))["lacking_count"] == 0
+
+
+def test_readers_of_a_model_without_rules_lack_nothing(worker):
+    out = route.readers(route.SemanticReaders(model=worker.model, engine="duckdb", readers=[{"login": "anyone"}]))
+    assert out == {"rules": 0, "readers": 1, "lacking_count": 0, "lacking": []}
+
+
+def test_readers_asks_for_a_list_and_the_permissions_of_each_rule(storage):
+    from tests.test_semantic_compile import ruled
+
+    w = ruled(storage, "Regione")
+    from app.semantic import service
+    from app.semantic.model import ModelError
+
+    with pytest.raises(ModelError):
+        service.readers_payload({"model": w.model, "engine": "duckdb", "readers": "boss", "permissions": w.permissions}, w.engines)
+    with pytest.raises(ModelError):
+        service.readers_payload({"model": w.model, "engine": "duckdb", "readers": [{"login": "boss"}]}, w.engines)
+
+
+def test_readers_is_mounted_behind_the_gateway_guard():
+    assert "/semantic/readers" in set(app.openapi()["paths"])
+
+
+def test_the_lacking_list_is_cut_but_counted(storage):
+    from tests.test_semantic_compile import ruled
+    from app.semantic import service
+
+    w = ruled(storage, "Regione")
+    many = [{"login": f"user{i}@x.com"} for i in range(service.MAX_LACKING_LISTED + 7)]
+    out = service.readers_payload({"model": w.model, "engine": "duckdb", "readers": many, "permissions": w.permissions}, w.engines)
+    assert out["lacking_count"] == len(many) and len(out["lacking"]) == service.MAX_LACKING_LISTED

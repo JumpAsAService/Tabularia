@@ -7,7 +7,7 @@
 // `cells` in the detail is the label of each cell as the reader may see it.
 import type { PreviewRequest } from '~/composables/usePlaceholders'
 
-export type FlowGroupCellKind = 'flow' | 'refresh' | 'script' | 'container' | 'pushmail' | 'sql' | 'compact' | 'sync'
+export type FlowGroupCellKind = 'flow' | 'refresh' | 'script' | 'container' | 'pushmail' | 'sql' | 'compact' | 'sync' | 'semantic_model'
 
 /** Of the cells that name a datasource's refresh, its sync (a whole read of an incremental one) and
  *  its compaction, two cannot share a step: the cells of a step run together, a compaction would

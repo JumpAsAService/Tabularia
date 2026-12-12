@@ -102,6 +102,7 @@ type runRow struct {
 	// how the run writes into its datasource: replace (whole), append or delete_insert, for a
 	// flow's Output and for a refresh alike (docs/specs/delete-insert.md)
 	PublishMode                               string
+	SemanticModelID                           *int64 // a model's own run (kind "semantic")
 	DatasourceID                              *int64
 	Destination, Mirror, Email, Notes, Script *string
 	EngineMode, ClaimedBy                     *string
@@ -113,14 +114,14 @@ const runColumns = `r.id, r.kind, r.flow_id, r.flow_group_id, r.saved_script_id,
 	r.launched_by, r.trigger_type, r.engine, r.parent_run_id, r.input_key, r.output_bucket, r.output_key, r.rows_written, r.error,
 	r.error_detail, r.publish_name, r.publish_project_id, r.publish_description, r.publish_overwrite, r.publish_sort_keys,
 	r.datasource_id, r.destination, r.mirror, r.email, r.notes, r.script, r.engine_mode, r.claimed_by, r.heartbeat_at,
-	r.engine_started_at, r.finished_at, r.started_at, r.publish_mode`
+	r.engine_started_at, r.finished_at, r.started_at, r.publish_mode, r.semantic_model_id`
 
 func (x *runRow) dest() []any {
 	return []any{&x.ID, &x.Kind, &x.FlowID, &x.FlowGroupID, &x.SavedScriptID, &x.SQLScriptID, &x.GroupCells, &x.TaskID, &x.Status,
 		&x.LaunchedBy, &x.TriggerType, &x.Engine, &x.ParentRunID, &x.InputKey, &x.OutputBucket, &x.OutputKey, &x.RowsWritten,
 		&x.Error, &x.ErrorDetail, &x.PublishName, &x.PublishProjectID, &x.PublishDescription, &x.PublishOverwrite,
 		&x.PublishSortKeys, &x.DatasourceID, &x.Destination, &x.Mirror, &x.Email, &x.Notes, &x.Script, &x.EngineMode,
-		&x.ClaimedBy, &x.HeartbeatAt, &x.EngineStartedAt, &x.FinishedAt, &x.StartedAt, &x.PublishMode}
+		&x.ClaimedBy, &x.HeartbeatAt, &x.EngineStartedAt, &x.FinishedAt, &x.StartedAt, &x.PublishMode, &x.SemanticModelID}
 }
 
 func (x *runRow) out() RunOut {
@@ -133,7 +134,7 @@ func (x *runRow) out() RunOut {
 
 const runJoins = ` LEFT JOIN flows f ON r.flow_id = f.id LEFT JOIN datasources ds ON r.datasource_id = ds.id
 	LEFT JOIN flow_groups g ON r.flow_group_id = g.id LEFT JOIN saved_scripts ss ON r.saved_script_id = ss.id
-	LEFT JOIN sql_scripts sq ON r.sql_script_id = sq.id`
+	LEFT JOIN sql_scripts sq ON r.sql_script_id = sq.id LEFT JOIN semantic_models sm ON r.semantic_model_id = sm.id`
 
 // runsVisibility is the condition search_runs and runs_activity add for whoever is not an
 // administrator: the runs of the readable folders, or launched by the person.
@@ -158,8 +159,8 @@ func (q *request) runsVisibility(args *[]any) (string, error) {
 	n := len(*args)
 	r, e, u := n-2, n-1, n
 	return fmt.Sprintf(` AND (f.project_id = ANY($%d) OR ds.project_id = ANY($%d) OR g.project_id = ANY($%d)
-		OR (ss.project_id = ANY($%d) AND ss.environment_id = ANY($%d)) OR sq.project_id = ANY($%d) OR r.launched_by = $%d)`,
-		r, r, r, r, e, r, u), nil
+		OR (ss.project_id = ANY($%d) AND ss.environment_id = ANY($%d)) OR sq.project_id = ANY($%d) OR sm.project_id = ANY($%d) OR r.launched_by = $%d)`,
+		r, r, r, r, e, r, r, u), nil
 }
 
 // searchRuns is GET /runs (search_runs): the visible runs, paginated, filtered by state and
@@ -192,7 +193,7 @@ func (d *Deps) searchRuns(w http.ResponseWriter, r *http.Request, p *auth.Princi
 		args = append(args, "%"+s+"%")
 		n := len(args)
 		where += fmt.Sprintf(` AND (r.error ILIKE $%[1]d OR r.error_detail ILIKE $%[1]d OR f.name ILIKE $%[1]d OR ds.name ILIKE $%[1]d
-			OR g.name ILIKE $%[1]d OR ss.name ILIKE $%[1]d OR sq.name ILIKE $%[1]d OR u.full_name ILIKE $%[1]d OR u.email ILIKE $%[1]d)`, n)
+			OR g.name ILIKE $%[1]d OR ss.name ILIKE $%[1]d OR sq.name ILIKE $%[1]d OR sm.name ILIKE $%[1]d OR u.full_name ILIKE $%[1]d OR u.email ILIKE $%[1]d)`, n)
 	}
 	from := ` FROM runs r` + runJoins + ` LEFT JOIN users u ON r.launched_by = u.id`
 	var total int64

@@ -36,6 +36,8 @@ type semanticEngine struct {
 	asked []semanticAsked
 	reply func(a semanticAsked) (int, string)
 	srv   *httptest.Server
+	// what a task of the engine says (GET /tasks/{id}): STARTED until a test says SUCCESS or FAILURE
+	taskStatus string
 }
 
 func newSemanticEngine(t *testing.T, d *Deps) *semanticEngine {
@@ -80,7 +82,39 @@ func (e *semanticEngine) defaults(a semanticAsked) (int, string) {
 		return 200, `{"columns": [{"name": "Ricavi", "kind": "number", "format": null}], "rows": [{"Ricavi": 10}],
 			"truncated": false, "warnings": [], "tables": []` + chain + `}`
 	}
+	// piece 6: the wide table's chain, the readers of a folder and the engine's tasks
+	switch {
+	case a.Path == "/semantic/compile":
+		return 200, `{"empty": false, "plan": {"bucket": "data-prep", "input_key": "datasets/sales.parquet",
+			"operations": [{"type": "select", "params": {"columns": ["Cliente"]}}], "columns": [{"name": "Cliente", "kind": "text", "format": ""}],
+			"tables": ["sales", "customer"], "warnings": []}}`
+	case a.Path == "/semantic/readers":
+		return 200, `{"rules": 1, "readers": 1, "lacking_count": 0, "lacking": []}`
+	case a.Path == "/tasks/transform-data":
+		e.mu.Lock()
+		n := len(e.asked)
+		e.mu.Unlock()
+		return 200, fmt.Sprintf(`{"task_id": "task-%d"}`, n)
+	case strings.HasPrefix(a.Path, "/tasks/"):
+		e.mu.Lock()
+		status := e.taskStatus
+		e.mu.Unlock()
+		switch status {
+		case "SUCCESS":
+			return 200, `{"status": "SUCCESS", "result": {"rows_written": 3, "columns": [{"name": "Cliente", "dtype": "String"}]}}`
+		case "FAILURE":
+			return 200, `{"status": "FAILURE", "error": "the engine failed", "result": {}}`
+		}
+		return 200, `{"status": "STARTED"}`
+	}
 	return 404, `{"detail": "no such route"}`
+}
+
+// tasksAre says what the engine answers of every task from now on.
+func (e *semanticEngine) tasksAre(status string) {
+	e.mu.Lock()
+	e.taskStatus = status
+	e.mu.Unlock()
 }
 
 // on answers the paths of the engine's `semantic` routes the way `f` says, from now on.
@@ -808,8 +842,8 @@ func TestAMaterializedModelIsNotAskedOverItsTableUntilARunRecordsTheVersionItWro
 	if _, err := w.db.Exec(w.ctx, `UPDATE semantic_models SET materialized_datasource_id = $2 WHERE id = $1`, m.ID, flat); err != nil {
 		t.Fatal(err)
 	}
-	// the table exists, with data and columns: the model is still asked over its own tables (spec «Materializing»,
-	// piece 6: the table is the model's only as of the version a run wrote, and a run does not say it yet)
+	// the table exists, with data and columns, but no run of this model wrote it from this version (the datasource
+	// names no run): the model is asked over its own tables (spec «Materializing (piece 6)»)
 	for _, body := range []map[string]any{{"measures": []string{"Ricavi"}}, {"measures": []string{"Ricavi"}, "version": "draft"}} {
 		rec, a := w.ask(w.editor, m.ID, body)
 		if rec.Code != http.StatusOK {

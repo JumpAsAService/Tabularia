@@ -311,3 +311,69 @@ def check_payload(payload: dict, engines: Engines = default_engines) -> dict:
         keys = key_check(model, sources_of(tables), engine_impl, engine)
         warnings = key_warnings(keys)
     return {"problems": [p.to_json() for p in problems], "keys": keys, "warnings": warnings}
+
+
+# ── who would see every row ──────────────────────────────────────────────────
+MAX_STAR_NAMES = 100_000
+MAX_LACKING_LISTED = 50
+
+
+def read_star_names(engine_impl: Any, engine: str, rule: semmodel.RowRule, source: dict) -> set[str]:
+    """Every name (trimmed, lower case) the permissions give `*` to for this rule: one pass over the permissions,
+    one distinct name per row of the answer, whoever it is. The permissions themselves stay on the engine."""
+    if rule.who == rule.value:
+        raise ModelError("The permissions' «who» and «value» are one column")
+    ops = [
+        {"type": "select", "params": {"columns": [rule.who, rule.value]}},
+        {"type": "rename", "params": {"mapping": {rule.who: "__tab_who", rule.value: "__tab_val"}}},
+        {"type": "cast", "params": {"columns": {"__tab_who": "str", "__tab_val": "str"}}},
+        {"type": "compute", "params": {"columns": [
+            {"name": "__tab_key", "expr": sqltext.for_engine('lower(trim("__tab_who"))', engine)},
+            {"name": "__tab_v", "expr": sqltext.for_engine('trim("__tab_val")', engine)}]}},
+        {"type": "filter", "params": {"column": "__tab_v", "operator": "in", "value": ["*"]}},
+        {"type": "drop_nulls", "params": {"subset": ["__tab_key"]}},
+        {"type": "group_by", "params": {"by": ["__tab_key"], "aggregations": [
+            {"column": "__tab_v", "func": "count", "alias": "__tab_n"}]}},
+        {"type": "limit", "params": {"n": MAX_STAR_NAMES + 1}},
+    ]
+    result = engine_impl.preview(DataSource(**source), ops, limit=MAX_STAR_NAMES, use_cache=False)
+    if result.truncated:
+        raise ModelError(f"The permissions give «*» to more than {MAX_STAR_NAMES} names for «{rule.value}»: "
+                         "they are meant to be few; give it to a group")
+    return {str(r["__tab_key"]) for r in result.rows}
+
+
+def readers_payload(payload: dict, engines: Engines = default_engines) -> dict:
+    """POST /semantic/readers: of the people the gateway says may read a folder (`readers`, each
+    {login, email, groups}), those who do NOT have `*` on every row rule of the model: they would see
+    only part of the rows when reading the written table directly (docs/specs/semantic-models.md, «Row rules»).
+    The permissions are read once per rule, whoever the readers are. The answer:
+    {rules, readers, lacking_count, lacking: [{login, rules: [attribute]}]} (the first MAX_LACKING_LISTED)."""
+    model, engine = _read(payload)
+    readers = payload.get("readers")
+    if not isinstance(readers, list) or not all(isinstance(r, dict) for r in readers):
+        raise ModelError("«readers» is a list of {login, email, groups}")
+    if not model.row_rules:
+        return {"rules": 0, "readers": len(readers), "lacking_count": 0, "lacking": []}
+    permissions = payload.get("permissions") or []
+    engine_impl = engines(engine)
+    stars: list[set[str]] = []
+    for i, rule in enumerate(model.row_rules):
+        if i >= len(permissions) or not permissions[i]:
+            raise ModelError(f"The row rule on «{rule.attribute}» has no permissions source to read")
+        stars.append(read_star_names(engine_impl, engine, rule,
+                                     _source(permissions[i], f"the permissions of the rule on «{rule.attribute}»")))
+    lacking: list[dict] = []
+    count = 0
+    for reader in readers:
+        try:
+            names = set(identities(reader))
+        except ModelError:
+            names = set()  # nobody can be said: the permissions cannot give them anything
+        missing = [rule.attribute for rule, star in zip(model.row_rules, stars) if not (names & star)]
+        if missing:
+            count += 1
+            if len(lacking) < MAX_LACKING_LISTED:
+                login = reader.get("login") or reader.get("email") or ""
+                lacking.append({"login": str(login), "rules": missing})
+    return {"rules": len(model.row_rules), "readers": len(readers), "lacking_count": count, "lacking": lacking}

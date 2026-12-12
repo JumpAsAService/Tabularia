@@ -51,9 +51,29 @@ export interface SemanticModel {
 
 /** The model in full, with its draft. `draft_hash` goes back with a save of the draft (`base_hash`). */
 export interface SemanticModelDetail extends SemanticModel {
+  /** RUN on its folder: who may write the table of a materialized model */
+  runnable: boolean
   /** the model's JSON (docs/specs/semantic-models.md, «The model») */
   model: Record<string, any>
   draft_hash: string
+}
+
+/** A write of a materialized model's table: a run, with what the key scan found. */
+export interface SemanticRun {
+  run_id: number
+  status: 'PENDING' | 'STARTED' | 'SUCCESS' | 'FAILURE' | string
+  trigger_type: string
+  started_at: string | null
+  finished_at: string | null
+  error: string | null
+  launched_by: string | null
+  rows: number | null
+  datasource_id: number | null
+  /** a flow group's run, when one of its cells wrote it */
+  parent_run_id: number | null
+  /** the published version it wrote */
+  version: number | null
+  warnings: SemanticWarning[]
 }
 
 /** A published version in the list of versions: no model. */
@@ -179,6 +199,24 @@ export function semanticProblems(e: any): SemanticProblem[] {
   return Array.isArray(problems) ? problems : []
 }
 
+/** The words of a run's line: `t` as vue-i18n's (a key, its values, the plural's count). */
+export type SemanticRunWords = (key: string, values: Record<string, unknown>, plural?: number) => string
+
+/** One line of a run of the model: how it ended (its rows, when the reader may see them: `rows` is null
+ *  otherwise, and a run without its count is not a run of «no rows»), who or what started it (a group's
+ *  cell before a schedule: a group run by its schedule is the group's), and the version it wrote. */
+export function semanticRunLine(w: SemanticRun, t: SemanticRunWords, fmt: { count: (n: number) => string, dateTime: (s: string) => string }): string {
+  const when = fmt.dateTime(w.finished_at ?? w.started_at ?? '')
+  const by = w.parent_run_id != null ? t('semanticDesigner.runByGroup', {})
+    : w.trigger_type === 'schedule' ? t('semanticDesigner.runBySchedule', {})
+      : w.launched_by ? t('semanticDesigner.runByPerson', { who: w.launched_by }) : ''
+  const what = w.status === 'SUCCESS'
+    ? (w.rows == null ? t('semanticDesigner.runOkUncounted', { when }) : t('semanticDesigner.runOk', { when, rows: fmt.count(w.rows) }, w.rows))
+    : w.status === 'FAILURE' ? t('semanticDesigner.runKo', { when }) : t('semanticDesigner.runRunning', {})
+  const v = w.version != null ? ` · v${w.version}` : ''
+  return `${by ? `${what} · ${by}` : what}${v}`
+}
+
 export function useSemanticModels() {
   const { apiFetch } = useApiClient()
   return {
@@ -201,6 +239,11 @@ export function useSemanticModels() {
     /** checks the model's formulas and the datasources it names, and with `keys` scans the dimensions (EDIT) */
     check: (id: number, body: SemanticCheckAsk, signal?: AbortSignal) =>
       apiFetch<SemanticChecked>(`/semantic-models/${id}/check`, { method: 'POST', body, signal }),
+    /** writes the published version's wide table now (RUN); the run is followed with `runs` */
+    run: (id: number) => apiFetch<SemanticRun>(`/semantic-models/${id}/run`, { method: 'POST' }),
+    runs: (id: number, limit = 10) => apiFetch<SemanticRun[]>(`/semantic-models/${id}/runs`, { query: { limit } }),
+    setSchedule: (id: number, cron: string) =>
+      apiFetch<SemanticModelDetail>(`/semantic-models/${id}/schedule`, { method: 'PUT', body: { cron } }),
     /** puts that version's model into the draft; what is published stays as it was */
     restore: (id: number, version: number) =>
       apiFetch<SemanticModelDetail>(`/semantic-models/${id}/versions/${version}/restore`, { method: 'POST' }),

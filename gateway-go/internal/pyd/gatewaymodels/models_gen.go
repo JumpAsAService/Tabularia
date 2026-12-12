@@ -446,7 +446,7 @@ var FlowCreate = pyd.NewModel("FlowCreate",
 
 // FlowGroupCell is app.schemas.models.FlowGroupCell.
 var FlowGroupCell = pyd.NewModel("FlowGroupCell",
-	pyd.F("kind", pyd.Literal("flow", "refresh", "script", "container", "pushmail", "sql", "compact", "sync")),
+	pyd.F("kind", pyd.Literal("flow", "refresh", "script", "container", "pushmail", "sql", "compact", "sync", "semantic_model")),
 	pyd.F("id", pyd.Int()),
 	pyd.F("container", pyd.Optional(pyd.Dict(pyd.AnyType()))).Default(nil),
 	pyd.F("pushmail", pyd.Optional(PushmailCell.Type())).Default(nil),

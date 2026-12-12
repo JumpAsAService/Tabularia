@@ -24,6 +24,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/reports"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/runlaunch"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/savedscripts"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/semanticmodels"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/sqlscripts"
 )
 
@@ -289,6 +290,8 @@ func (q *queue) runCell(ctx context.Context, id, userID int64, trigger string, c
 		why, err = q.containerCell(ctx, id, userID, trigger, cell, cells, step, col)
 	case "sql":
 		why, err = q.sqlCell(ctx, id, userID, trigger, cell.id, cells, step, col, since)
+	case "semantic_model":
+		why, err = q.semanticCell(ctx, id, userID, trigger, cell.id, cells, step, col, since)
 	case "refresh":
 		why, err = q.refreshCell(ctx, id, userID, trigger, cell.id, cells, step, col, false)
 	case "sync": // a Refresh cell that reads the source whole, whatever the datasource's mode
@@ -906,6 +909,11 @@ func (q *queue) gapsOfGroup(ctx context.Context, user *auth.User, name string, p
 				var s *sqlscripts.Script
 				if s, err = sqlscripts.Get(ctx, d.DB, cell.id); err == nil && s != nil {
 					more, err = d.sqlGaps(ctx, user, s)
+				}
+			case "semantic_model":
+				var m *semanticmodels.Model
+				if m, err = semanticmodels.Get(ctx, d.DB, cell.id); err == nil && m != nil {
+					more, err = d.semanticRunGaps(ctx, user, m)
 				}
 			case "pushmail":
 				more, err = d.pushmailErrors(ctx, user, cell.pushmail, nil)

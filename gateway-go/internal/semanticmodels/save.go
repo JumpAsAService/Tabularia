@@ -214,6 +214,12 @@ func (s *Store) PublishChecked(ctx context.Context, id, folder int64, draft stri
 		if m.Draft != draft {
 			return &Stale{Current: DraftHash(m.Draft)}
 		}
+		// a version that is not materialized has no table to write: its schedule goes with the publication
+		if !MaterializedContent(draft) {
+			if err := stopSchedule(ctx, tx, id); err != nil {
+				return err
+			}
+		}
 		if m.PublishedVersion != nil {
 			out.Version = *m.PublishedVersion
 			v, err := GetVersion(ctx, tx, id, out.Version)

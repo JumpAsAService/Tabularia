@@ -18,7 +18,7 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import {
   Rows3, Workflow, DatabaseZap, GripVertical, Plus, X, Play, CalendarClock, Save, Search, History,
   CircleCheck, CircleX, LoaderCircle, Hourglass, SkipForward, CircleSlash, EyeOff, Ban, Check, FileCode2,
-  Container as ContainerIcon, Settings2, Mail, DatabaseSearch, Combine, RefreshCcwDot,
+  Container as ContainerIcon, Settings2, Mail, DatabaseSearch, Combine, RefreshCcwDot, Cuboid,
 } from 'lucide-vue-next'
 import { errMessage } from '~/composables/useApi'
 import { knownError } from '~/composables/knownErrors'
@@ -28,6 +28,7 @@ import { useFlows, type FlowSummary } from '~/composables/useFlows'
 import { useDatasources, type DatasourceInfo } from '~/composables/useDatasources'
 import { useSavedScripts, type SavedScript } from '~/composables/useSavedScripts'
 import { useSqlScripts, type SqlScript } from '~/composables/useSqlScripts'
+import { useSemanticModels, type SemanticModel } from '~/composables/useSemanticModels'
 import { useRegistriesEditor } from '~/composables/useRegistries'
 import ContainerNodePanel from '~/components/containers/ContainerNodePanel.vue'
 import PushmailCellPanel from '~/components/containers/PushmailCellPanel.vue'
@@ -50,6 +51,7 @@ const flowsApi = useFlows()
 const dsApi = useDatasources()
 const scriptsApi = useSavedScripts()
 const sqlScriptsApi = useSqlScripts()
+const semanticApi = useSemanticModels()
 const registriesEditor = useRegistriesEditor()
 const connApi = useConnections()
 const reportsApi = useReports()
@@ -204,9 +206,12 @@ const datasources = ref<DatasourceInfo[]>([])
 const scripts = ref<SavedScript[]>([])
 // the SQL scripts that write a datasource: a cell writes it
 const sqlScripts = ref<SqlScript[]>([])
-const KIND_ICON = { flow: Workflow, refresh: DatabaseZap, script: FileCode2, container: ContainerIcon, pushmail: Mail, sql: DatabaseSearch, compact: Combine, sync: RefreshCcwDot } as const
-const KIND_LABEL = { flow: 'flowGroups.kindFlow', refresh: 'flowGroups.kindRefresh', script: 'flowGroups.kindScript', container: 'flowGroups.kindContainer', pushmail: 'pushmail.kind', sql: 'flowGroups.kindSql', compact: 'flowGroups.kindCompact', sync: 'flowGroups.kindSync' } as const
-const SECTION_LABEL = { flow: 'flowGroups.catalogFlows', refresh: 'flowGroups.catalogRefresh', script: 'flowGroups.catalogScripts', container: 'flowGroups.catalogImages', pushmail: 'pushmail.catalog', sql: 'flowGroups.catalogSql', compact: 'flowGroups.catalogCompact', sync: 'flowGroups.catalogSync' } as const
+// the semantic models with a published version: a cell writes the table of one published as materialized
+// (the gateway refuses a cell of a model that is not)
+const semanticModels = ref<SemanticModel[]>([])
+const KIND_ICON = { flow: Workflow, refresh: DatabaseZap, script: FileCode2, container: ContainerIcon, pushmail: Mail, sql: DatabaseSearch, compact: Combine, sync: RefreshCcwDot, semantic_model: Cuboid } as const
+const KIND_LABEL = { flow: 'flowGroups.kindFlow', refresh: 'flowGroups.kindRefresh', script: 'flowGroups.kindScript', container: 'flowGroups.kindContainer', pushmail: 'pushmail.kind', sql: 'flowGroups.kindSql', compact: 'flowGroups.kindCompact', sync: 'flowGroups.kindSync', semantic_model: 'flowGroups.kindSemantic' } as const
+const SECTION_LABEL = { flow: 'flowGroups.catalogFlows', refresh: 'flowGroups.catalogRefresh', script: 'flowGroups.catalogScripts', container: 'flowGroups.catalogImages', pushmail: 'pushmail.catalog', sql: 'flowGroups.catalogSql', compact: 'flowGroups.catalogCompact', sync: 'flowGroups.catalogSync', semantic_model: 'flowGroups.catalogSemantic' } as const
 // the SMTP connections one may send through: a Pushmail cell is offered when there is one
 const connections = ref<ConnectionInfo[]>([])
 const smtpConnections = computed(() => connections.value.filter((c) => c.db_type === 'smtp'))
@@ -254,6 +259,9 @@ const items = computed<Item[]>(() => [
   ...sqlScripts.value.filter((x) => x.output).map((x) => ({
     key: `sql:${x.id}`, kind: 'sql' as const, id: x.id, name: x.name,
     path: `${folderPaths.pathOf(x.project_id) ?? ''} → ${x.output!.name}`,
+  })),
+  ...semanticModels.value.filter((m) => m.published_version != null).map((m) => ({
+    key: `semantic_model:${m.id}`, kind: 'semantic_model' as const, id: m.id, name: m.name, path: folderPaths.pathOf(m.project_id) ?? '',
   })),
   // an image of a registry one may use: a new Container cell each time
   ...(registriesEditor.available.value
@@ -322,6 +330,7 @@ const catalog = computed(() => {
     compact: items.value.filter((i) => i.kind === 'compact' && hit(i)),
     script: items.value.filter((i) => i.kind === 'script' && hit(i)),
     sql: items.value.filter((i) => i.kind === 'sql' && hit(i)),
+    semantic_model: items.value.filter((i) => i.kind === 'semantic_model' && hit(i)),
     container: items.value.filter((i) => i.kind === 'container'),
     pushmail: items.value.filter((i) => i.kind === 'pushmail'),
   }
@@ -415,10 +424,11 @@ async function load() {
 
 async function loadCatalog() {
   // a list that does not load leaves the panel empty, not the page broken
-  const [f, d, sc, , cn, sq, rp, db] = await Promise.allSettled([
+  const [f, d, sc, , cn, sq, rp, db, sm] = await Promise.allSettled([
     flowsApi.list(), dsApi.list(), scriptsApi.list(), registriesEditor.load(), connApi.list(), sqlScriptsApi.list(),
-    reportsApi.list(), dashboardsApi.list(),
+    reportsApi.list(), dashboardsApi.list(), semanticApi.list(),
   ])
+  semanticModels.value = sm.status === 'fulfilled' ? sm.value : []
   connections.value = cn.status === 'fulfilled' ? cn.value : []
   reports.value = rp.status === 'fulfilled' ? rp.value : []
   dashboards.value = db.status === 'fulfilled' ? db.value : []
@@ -852,7 +862,8 @@ async function saveSchedule(cron: string) {
             'flows', 'refresh', ...(items.some((i) => i.kind === 'sync') ? ['sync'] as const : []),
             ...(items.some((i) => i.kind === 'compact') ? ['compact'] as const : []),
             ...(scripts.length ? ['script'] as const : []),
-            ...(sqlScripts.some((x) => x.output) ? ['sql'] as const : []), ...(catalog.container.length ? ['container'] as const : []),
+            ...(sqlScripts.some((x) => x.output) ? ['sql'] as const : []),
+            ...(catalog.semantic_model.length ? ['semantic_model'] as const : []), ...(catalog.container.length ? ['container'] as const : []),
             ...(catalog.pushmail.length ? ['pushmail'] as const : []),
           ] as const)" :key="section">
             <div class="cat-group">
@@ -1027,6 +1038,7 @@ button.mini { padding: 2px 8px; min-height: 24px; }
 .kicon.refresh { color: var(--violet); }
 .kicon.script { color: var(--warning); }
 .kicon.sql { color: var(--accent-2); }
+.kicon.semantic_model { color: var(--accent-2); }
 /* an orange and a teal that keep their contrast on a light page and on a dark one: mixed with the page's own text colour */
 .kicon.sync { color: color-mix(in srgb, #f97316 62%, var(--text)); }
 .kicon.compact { color: color-mix(in srgb, #14b8a6 62%, var(--text)); }

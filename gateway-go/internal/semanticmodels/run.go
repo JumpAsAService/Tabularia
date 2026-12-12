@@ -1,0 +1,227 @@
+package semanticmodels
+
+// What the run of a materialized model (docs/specs/semantic-models.md, «Materializing (piece 6)») keeps
+// in the catalog: the record a run leaves in `runs.script`, the lock that lets one run at a time
+// write a model's table, the people who would read the table, and which datasource version a
+// published version may be asked over.
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
+)
+
+// RunKind is `runs.kind` of a model's run.
+const RunKind = "semantic"
+
+// runLock is the advisory lock class of «start a model's run» (74610005 is the SQL scripts').
+const runLock = 74610006
+
+// RunRecord is what a run keeps in `runs.script` (a JSON text): the published version it wrote,
+// the datasources it read and the warnings of the check that went before it.
+type RunRecord struct {
+	Version     int64             `json:"version"`
+	Datasources []int64           `json:"datasources"`
+	Warnings    []json.RawMessage `json:"warnings"`
+}
+
+// ParseRunRecord reads a run's `script`; nil when it holds none that reads.
+func ParseRunRecord(script *string) *RunRecord {
+	if script == nil || *script == "" {
+		return nil
+	}
+	var r RunRecord
+	if json.Unmarshal([]byte(*script), &r) != nil || r.Version < 1 {
+		return nil
+	}
+	if r.Datasources == nil {
+		r.Datasources = []int64{}
+	}
+	if r.Warnings == nil {
+		r.Warnings = []json.RawMessage{}
+	}
+	return &r
+}
+
+// InLine puts the caller in line to start a run of the model: released by the transaction's end.
+func InLine(ctx context.Context, tx pgx.Tx, modelID int64) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, $2)`, runLock, modelID)
+	return err
+}
+
+// LiveRun says whether a run of the model is still queued or running.
+func LiveRun(ctx context.Context, q perm.Querier, modelID int64) (bool, error) {
+	var id int64
+	err := q.QueryRow(ctx, `SELECT id FROM runs WHERE semantic_model_id = $1 AND kind = 'semantic'
+		AND status NOT IN ('SUCCESS', 'FAILURE') ORDER BY id DESC LIMIT 1`, modelID).Scan(&id)
+	if isNoRows(err) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// MaterializedContent says whether a model's JSON (a published version's) is materialized: the only
+// kind that has a table to write.
+func MaterializedContent(content string) bool {
+	if content == "" {
+		return false
+	}
+	def, problems := Check([]byte(content), true)
+	return len(problems) == 0 && def.Mode == ModeMaterialized && def.Materialized != nil
+}
+
+// stopSchedule takes the model's schedule away (the version being published is not materialized), in
+// the transaction that publishes it: a publication of a materialized version that comes right after
+// cannot have its schedule cleared by this one.
+func stopSchedule(ctx context.Context, tx pgx.Tx, id int64) error {
+	_, err := tx.Exec(ctx, `UPDATE semantic_models SET run_schedule = NULL, run_scheduled_by = NULL, next_run_at = NULL
+		WHERE id = $1 AND (run_schedule IS NOT NULL OR run_scheduled_by IS NOT NULL OR next_run_at IS NOT NULL)`, id)
+	return err
+}
+
+// SetMaterialized remembers the datasource a run of the model wrote (a model deleted meanwhile has no row).
+func SetMaterialized(ctx context.Context, tx pgx.Tx, modelID, datasourceID int64) error {
+	_, err := tx.Exec(ctx, `UPDATE semantic_models SET materialized_datasource_id = $2 WHERE id = $1`, modelID, datasourceID)
+	return err
+}
+
+// ── the people who would read the table ──────────────────────────────────────
+
+// Reader is a person who may read a folder: who the row rules would be asked of, if they were asked.
+type Reader struct {
+	Login  string   `json:"login"`
+	Email  string   `json:"email"`
+	Groups []string `json:"groups"`
+}
+
+// MaxReaders is the most people one folder may have for the folder check: more is refused, not cut
+// (a check on some of the readers is no check).
+const MaxReaders = 100000
+
+// Readers lists every active person who may read (VIEW) the folder `folder`: the administrators, and
+// whoever has VIEW or more on it or on one of its ancestors, directly or by a group. Their groups
+// are those of Tabularia, except the ones whose name contains «@» (see «Row rules»). The second
+// result says there are more than MaxReaders.
+func Readers(ctx context.Context, c *perm.Checker, q perm.Querier, folder int64) ([]Reader, bool, error) {
+	parents, err := c.Parents(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	chain := perm.Ancestors(parents, folder)
+	if len(chain) == 0 {
+		chain = []int64{folder}
+	}
+	rows, err := q.Query(ctx, `SELECT u.id, u.email FROM users u WHERE u.is_active AND (
+			u.is_superuser
+			OR EXISTS (SELECT 1 FROM user_groups ug JOIN groups g ON g.id = ug.group_id WHERE ug.user_id = u.id AND g.is_admin)
+			OR EXISTS (SELECT 1 FROM permissions p WHERE p.project_id = ANY($1) AND p.capability IN ('view', 'run', 'edit', 'manage')
+				AND (p.user_id = u.id OR p.group_id IN (SELECT group_id FROM user_groups WHERE user_id = u.id))))
+		ORDER BY u.id LIMIT $2`, chain, MaxReaders+1)
+	if err != nil {
+		return nil, false, err
+	}
+	out := []Reader{} // never null: the engine reads a list
+	var ids []int64
+	at := map[int64]int{}
+	for rows.Next() {
+		var id int64
+		var r Reader
+		if err := rows.Scan(&id, &r.Email); err != nil {
+			rows.Close()
+			return nil, false, err
+		}
+		r.Login, r.Groups = r.Email, []string{}
+		at[id] = len(out)
+		ids = append(ids, id)
+		out = append(out, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	if len(out) > MaxReaders {
+		return nil, true, nil
+	}
+	if len(ids) == 0 {
+		return out, false, nil
+	}
+	gr, err := q.Query(ctx, `SELECT ug.user_id, g.name FROM user_groups ug JOIN groups g ON g.id = ug.group_id
+		WHERE ug.user_id = ANY($1) ORDER BY ug.user_id, g.name`, ids)
+	if err != nil {
+		return nil, false, err
+	}
+	defer gr.Close()
+	for gr.Next() {
+		var id int64
+		var name string
+		if err := gr.Scan(&id, &name); err != nil {
+			return nil, false, err
+		}
+		if strings.Contains(name, "@") {
+			continue
+		}
+		out[at[id]].Groups = append(out[at[id]].Groups, name)
+	}
+	return out, false, gr.Err()
+}
+
+// ── the wide table, asked ────────────────────────────────────────────────────
+
+// Flat is the datasource a published version may be asked over: the wide table a run wrote.
+type Flat struct {
+	Source  Source
+	Columns []map[string]string
+}
+
+// FlatFor finds the wide table a published version of a model may be asked over: the datasource the
+// model's last run wrote, only when its current version is the one that run wrote (the datasource
+// points at that run: `snapshot_run_id`), the run succeeded, belongs to this model and recorded
+// exactly this published version. A person who cannot read the datasource (`c`: the model's authority), a
+// datasource with no data or no known columns, or any other case, is nil: the model is asked live.
+func FlatFor(ctx context.Context, c *perm.Checker, q perm.Querier, m *Model, version int64) (*Flat, error) {
+	if m.MaterializedDatasourceID == nil {
+		return nil, nil
+	}
+	var src Source
+	var bucket, key, columns *string
+	var run *int64
+	err := q.QueryRow(ctx, `SELECT id, name, project_id, bucket, key, columns, snapshot_run_id FROM datasources WHERE id = $1`,
+		*m.MaterializedDatasourceID).Scan(&src.ID, &src.Name, &src.ProjectID, &bucket, &key, &columns, &run)
+	if isNoRows(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	src.Bucket, src.Key, src.Columns = deref(bucket), deref(key), deref(columns)
+	if run == nil || src.Bucket == "" || src.Key == "" {
+		return nil, nil
+	}
+	var script *string
+	var status string
+	var model *int64
+	err = q.QueryRow(ctx, `SELECT status, semantic_model_id, script FROM runs WHERE id = $1 AND kind = 'semantic'`, *run).
+		Scan(&status, &model, &script)
+	if isNoRows(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rec := ParseRunRecord(script)
+	if status != "SUCCESS" || model == nil || *model != m.ID || rec == nil || rec.Version != version {
+		return nil, nil
+	}
+	if ok, err := c.Has(ctx, src.ProjectID, perm.View); err != nil || !ok {
+		return nil, err
+	}
+	cols, ok := SchemaOf(src)
+	if !ok {
+		return nil, nil
+	}
+	return &Flat{Source: src, Columns: cols}, nil
+}

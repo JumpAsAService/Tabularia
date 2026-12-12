@@ -15,7 +15,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch
 import { useI18n } from 'vue-i18n'
 import { onBeforeRouteLeave } from 'vue-router'
 import {
-  CircleAlert, Copy, Cuboid, LoaderCircle, RotateCcw, Save, Send, ShieldCheck, Trash2, X,
+  CalendarClock, CircleAlert, CircleCheck, CircleX, Copy, Cuboid, LoaderCircle, RefreshCw, RotateCcw, Save, Send, ShieldCheck, Trash2, X,
 } from 'lucide-vue-next'
 import { errMessage } from '~/composables/useApi'
 import { keyNames, platformIsMac } from '~/composables/appKeys'
@@ -34,10 +34,12 @@ import {
   type PanelQuestion, type SmDatasource, type SmModel, type SmPoint, type SmSel,
 } from '~/composables/semanticDesign'
 import {
-  semanticStateKey, useSemanticModels,
-  type SemanticAnswer, type SemanticModelDetail, type SemanticProblem, type SemanticVersionListed, type SemanticWarning,
+  semanticRunLine, semanticStateKey, useSemanticModels,
+  type SemanticAnswer, type SemanticModelDetail, type SemanticProblem, type SemanticRun, type SemanticVersionListed, type SemanticWarning,
 } from '~/composables/useSemanticModels'
+import { FIRST_PAUSE_MS, nextPause } from '~/composables/waits'
 import DbDatasourceDialog from '~/components/ui/DbDatasourceDialog.vue'
+import ScheduleDialog from '~/components/ui/ScheduleDialog.vue'
 import Select from '~/components/ui/Select.vue'
 import SkeletonRows from '~/components/ui/SkeletonRows.vue'
 import SmCanvas from '~/components/semantic/SmCanvas.vue'
@@ -114,6 +116,7 @@ async function load() {
       if (pub) d = { ...d, model: pub.model }
     }
     apply(d)
+    await loadPublishedMode(d)
     const [v, ds, ps] = await Promise.all([
       api.versions(id).catch(() => [] as SemanticVersionListed[]),
       dsApi.list().catch(() => []),
@@ -303,6 +306,7 @@ async function publish() {
     baseHash.value = d.draft_hash
     checkedWarnings.value = null
     versions.value = await api.versions(id)
+    await loadPublishedMode(d)
     toast.success(t('semanticModels.published', { name: d.name, version: d.published_version }))
     void ask()
   } catch (e) {
@@ -369,6 +373,100 @@ async function remove() {
     toast.error(errMessage(e))
   } finally {
     busy.value = ''
+  }
+}
+
+// ── the table of a materialized model: written from the PUBLISHED version, now, on a schedule, by a flow group ──
+// Whether that version is materialized is read from it, not from the draft on screen (which may differ).
+const publishedMaterialized = ref(false)
+async function loadPublishedMode(d: SemanticModelDetail) {
+  if (d.published_version == null) {
+    publishedMaterialized.value = false
+    runs.value = []
+    return
+  }
+  try {
+    const v = d.editable ? await api.version(id, d.published_version) : { model: d.model }
+    publishedMaterialized.value = v.model?.mode === 'materialized'
+  } catch { publishedMaterialized.value = false }
+  if (publishedMaterialized.value) await loadRuns()
+}
+const runs = ref<SemanticRun[]>([])
+const lastRun = computed(() => runs.value[0] ?? null)
+const running = computed(() => lastRun.value != null && ['PENDING', 'STARTED'].includes(lastRun.value.status))
+const launching = ref(false)
+let following: number | null = null
+let pageGone = false
+onUnmounted(() => { pageGone = true })
+
+async function loadRuns() {
+  try { runs.value = await api.runs(id, 5) } catch { /* the card keeps what it showed */ }
+  if (running.value && lastRun.value) void follow(lastRun.value.run_id)
+}
+async function refreshNow() {
+  if (launching.value || running.value) return
+  launching.value = true
+  try {
+    const run = await api.run(id)
+    runs.value = [run, ...runs.value.filter((w) => w.run_id !== run.run_id)]
+    void follow(run.run_id)
+  } catch (e) {
+    toast.error(errMessage(e))
+  } finally {
+    launching.value = false
+  }
+}
+// checks often at first, then less (composables/waits.ts)
+async function follow(runId: number) {
+  if (following === runId) return
+  following = runId
+  let delay = FIRST_PAUSE_MS
+  const since = Date.now()
+  while (!pageGone && following === runId) {
+    await new Promise((r) => setTimeout(r, delay))
+    delay = nextPause(delay, since, 5000)
+    if (pageGone || following !== runId) return
+    try { runs.value = await api.runs(id, 5) } catch { continue }
+    const w = runs.value.find((x) => x.run_id === runId)
+    if (!w || w.status === 'SUCCESS' || w.status === 'FAILURE') {
+      following = null
+      const target = String(model.value.materialized?.name ?? '')
+      if (w?.status === 'SUCCESS') {
+        toast.success(t('semanticDesigner.runSucceeded', { name: target }))
+        // the first write makes the datasource: its link shows without reloading the page
+        try {
+          const d = await api.get(id)
+          if (detail.value && !pageGone) detail.value = { ...detail.value, materialized_datasource_id: d.materialized_datasource_id }
+        } catch { /* the link comes with the next load */ }
+      } else if (w) toast.error(t('semanticDesigner.runFailed', { name: target }))
+      return
+    }
+  }
+}
+const runLine = (w: SemanticRun): string =>
+  semanticRunLine(w, (key, values, plural) => (plural == null ? t(key, values) : t(key, values, plural)), fmtx)
+const repeatedKeys = (w: SemanticRun) => w.warnings.filter((x) => x.code === 'key_repeats')
+const datasourceLink = computed(() => {
+  const dsId = detail.value?.materialized_datasource_id
+  const n = String(model.value.materialized?.name ?? '')
+  return dsId != null ? `/datasources?q=${encodeURIComponent(n)}&ds=${dsId}` : ''
+})
+// the schedule: RUN on the folder; it writes with the rights of whoever sets it
+const scheduleOpen = ref(false)
+const savingSchedule = ref(false)
+async function saveSchedule(cron: string) {
+  if (savingSchedule.value) return
+  savingSchedule.value = true
+  try {
+    const d = await api.setSchedule(id, cron)
+    // only the schedule changed: unsaved edits stay on screen
+    if (detail.value) detail.value = { ...detail.value, run_schedule: d.run_schedule, run_scheduled_by: d.run_scheduled_by, next_run_at: d.next_run_at }
+    scheduleOpen.value = false
+    toast.success(d.run_schedule ? t('flowGroups.scheduleSaved') : t('flowGroups.scheduleCleared'))
+  } catch (e) {
+    toast.error(errMessage(e))
+  } finally {
+    savingSchedule.value = false
   }
 }
 
@@ -750,6 +848,39 @@ const published = computed(() => detail.value?.published_version ?? null)
                 <div v-if="detail.published_by" class="wide"><dt>{{ $t('semanticModels.publishedBy') }}</dt><dd>{{ detail.published_by }}</dd></div>
               </dl>
               <p v-if="materialized && model.row_rules?.length" class="muted small">{{ $t('semanticDesigner.rulesMaterialized') }}</p>
+              <template v-if="publishedMaterialized && published != null">
+                <h2>{{ $t('semanticDesigner.runTableTitle') }}</h2>
+                <p v-if="detail.state === 'modified' && !materialized" class="muted small">{{ $t('semanticDesigner.tableDraftLive') }}</p>
+                <p v-if="datasourceLink" class="small dsline">
+                  <NuxtLink :to="datasourceLink">{{ String(model.materialized?.name ?? '') }}</NuxtLink>
+                </p>
+                <p v-else class="muted small">{{ $t('semanticDesigner.tableNotYet') }}</p>
+                <div v-if="lastRun" class="lastrun small" :class="lastRun.status.toLowerCase()" role="status">
+                  <LoaderCircle v-if="running" :size="13" class="spin" />
+                  <CircleCheck v-else-if="lastRun.status === 'SUCCESS'" :size="13" />
+                  <CircleX v-else :size="13" />
+                  <span>{{ runLine(lastRun) }}</span>
+                </div>
+                <p v-if="lastRun?.status === 'FAILURE' && lastRun.error" class="err small">{{ lastRun.error }}</p>
+                <ul v-if="lastRun && repeatedKeys(lastRun).length" class="rwarn small" :aria-label="$t('semanticDesigner.runWarnings')">
+                  <li v-for="(x, i) in repeatedKeys(lastRun)" :key="i">{{ $t('semanticDesigner.runKeyRepeats', { table: x.table ?? '', n: fmtx.count(x.repeated_keys ?? 0) }) }}</li>
+                </ul>
+                <div v-if="detail.runnable" class="dest-actions">
+                  <button type="button" :disabled="launching || running" :title="$t('semanticDesigner.refreshNowTitle')" data-refresh @click="refreshNow">
+                    <LoaderCircle v-if="launching || running" :size="13" class="spin" /><RefreshCw v-else :size="13" />
+                    {{ $t('semanticDesigner.refreshNow') }}
+                  </button>
+                  <button type="button" :title="detail.run_schedule ? $t('flowGroups.scheduleTitle', { cron: detail.run_schedule }) : $t('flowGroups.schedule')" data-schedule @click="scheduleOpen = true">
+                    <CalendarClock :size="13" />
+                    <span v-if="detail.run_schedule" class="cron">{{ detail.run_schedule }}</span>
+                    <template v-else>{{ $t('flowGroups.schedule') }}</template>
+                  </button>
+                </div>
+                <p v-if="detail.next_run_at && detail.run_schedule" class="muted small">{{ $t('flowGroups.nextRun', { when: fmtx.dateTime(detail.next_run_at) }) }}</p>
+                <ul v-if="runs.length > 1" class="runlist small" :aria-label="$t('semanticDesigner.runsTitle')">
+                  <li v-for="w in runs.slice(1)" :key="w.run_id" :class="w.status.toLowerCase()">{{ runLine(w) }}</li>
+                </ul>
+              </template>
               <h2>{{ $t('semanticModels.versionsTitle') }}</h2>
               <p v-if="!versions.length" class="muted small">{{ $t('semanticModels.versionsNone') }}</p>
               <ul v-else class="versions">
@@ -774,6 +905,11 @@ const published = computed(() => detail.value?.published_version ?? null)
                         :can-explain="editable" :version="version" :key-hint="askHint" :kind-of="kindOf" @ask="askNow" @explain="explain" />
           </section>
         </div>
+
+        <ScheduleDialog
+          :open="scheduleOpen" :title="name" :subtitle="$t('semanticDesigner.scheduleSubtitle')" :current="detail?.run_schedule ?? null"
+          :busy="savingSchedule" @save="saveSchedule" @cancel="scheduleOpen = false"
+        />
 
         <DbDatasourceDialog
           :open="showDb" :connections="usableConnections" :error="dbError" :busy="dbBusy"
@@ -845,6 +981,14 @@ const published = computed(() => detail.value?.published_version ?? null)
 .kv dd { margin: 2px 0 0; font-size: 13px; overflow-wrap: anywhere; }
 .kv .wide { grid-column: 1 / -1; }
 .small { font-size: 12px; margin: 0; line-height: 1.45; }
+.dest-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.dest-actions button { display: inline-flex; align-items: center; gap: 6px; }
+.lastrun { display: flex; align-items: center; gap: 6px; }
+.lastrun.success { color: var(--success, inherit); }
+.lastrun.failure { color: var(--danger); }
+.rwarn { margin: 0; padding-left: 18px; color: var(--warning); }
+.runlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; color: var(--muted); }
+.runlist .failure { color: var(--danger); }
 .versions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .versions li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .vn { font-weight: 600; font-size: 13px; }

@@ -21,6 +21,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/runlaunch"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/scriptcfg"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/semanticmodels"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/server"
 )
 
@@ -494,6 +495,9 @@ func (q *request) reconcile(run *runRow, progress progressOf) (*runRow, error) {
 			} else if newStatus == "SUCCESS" && after.PublishName != nil && *after.PublishName != "" && after.PublishProjectID != nil &&
 				*after.PublishProjectID != 0 && after.DatasourceID == nil {
 				if err := q.publishDatasource(tx, after, res2); err != nil {
+					return err
+				}
+				if err := q.recordMaterialized(tx, after); err != nil {
 					return err
 				}
 				if err := q.recordContract(tx, run.ID, report, "publish"); err != nil {
@@ -1296,6 +1300,31 @@ func (d *Deps) getRun(w http.ResponseWriter, r *http.Request, p *auth.Principal)
 			}
 			return
 		}
+	case run.Kind == "semantic":
+		var pid *int64
+		if run.SemanticModelID != nil {
+			if pid, err = projectOf(`SELECT project_id FROM semantic_models WHERE id = $1`, *run.SemanticModelID); err != nil {
+				q.fail(err)
+				return
+			}
+		}
+		if pid == nil {
+			if ok, err := adminOrLauncher(); err != nil || !ok {
+				if err != nil {
+					q.fail(err)
+				} else {
+					notFound()
+				}
+				return
+			}
+		} else if see, err := q.c.Has(q.ctx, *pid, perm.View); err != nil || !see {
+			if err != nil {
+				q.fail(err)
+			} else {
+				notFound()
+			}
+			return
+		}
 	case run.FlowID == nil && run.ParentRunID != nil:
 		var pid *int64
 		if parent, err := q.readRun(*run.ParentRunID); err != nil {
@@ -1385,4 +1414,20 @@ func (d *Deps) listRuns(w http.ResponseWriter, r *http.Request, p *auth.Principa
 		out = append(out, runOut(x, progress))
 	}
 	server.JSON(w, http.StatusOK, out)
+}
+
+// recordMaterialized is what a run of a semantic model leaves on the model once its datasource is published: the
+// datasource it wrote (docs/specs/semantic-models.md, «Materializing»). Any other run does nothing.
+func (q *request) recordMaterialized(tx pgx.Tx, run *runRow) error {
+	if run.Kind != "semantic" || run.SemanticModelID == nil {
+		return nil
+	}
+	var ds *int64
+	if err := tx.QueryRow(q.ctx, `SELECT datasource_id FROM runs WHERE id = $1`, run.ID).Scan(&ds); err != nil {
+		return err
+	}
+	if ds == nil {
+		return nil // overtaken by a newer run: that one tells the model
+	}
+	return semanticmodels.SetMaterialized(q.ctx, tx, *run.SemanticModelID, *ds)
 }

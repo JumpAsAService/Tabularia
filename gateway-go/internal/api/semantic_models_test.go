@@ -608,12 +608,11 @@ func TestTheSemanticModelRoutesAreRegistered(t *testing.T) {
 			t.Errorf("missing route %s", want)
 		}
 	}
-	// and none that runs or schedules a model: those come with the later pieces
-	for r := range routes {
-		for _, later := range []string{"/run", "/schedule"} {
-			if strings.HasPrefix(strings.SplitN(r, " ", 2)[1], "/semantic-models") && strings.HasSuffix(r, later) {
-				t.Errorf("the route %s belongs to a later piece", r)
-			}
+	// piece 6: the model's run, its runs and its schedule
+	for _, want := range []string{"POST /semantic-models/{model_id}/run", "GET /semantic-models/{model_id}/runs",
+		"PUT /semantic-models/{model_id}/schedule"} {
+		if !routes[want] {
+			t.Errorf("missing route %s", want)
 		}
 	}
 }

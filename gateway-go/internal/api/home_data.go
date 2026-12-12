@@ -252,6 +252,7 @@ func nextRuns(ctx context.Context, q rowsQuerier, userID int64, s recentScope, h
 		SELECT 'flow' AS kind, id, name, project_id, NULL::integer AS env, next_run_at AS at, run_schedule AS cron, run_scheduled_by AS by, owner_id FROM flows WHERE run_schedule IS NOT NULL
 		UNION ALL SELECT 'group', id, name, project_id, NULL, next_run_at, run_schedule, run_scheduled_by, owner_id FROM flow_groups WHERE run_schedule IS NOT NULL
 		UNION ALL SELECT 'sql', id, name, project_id, NULL, next_run_at, run_schedule, run_scheduled_by, owner_id FROM sql_scripts WHERE run_schedule IS NOT NULL
+		UNION ALL SELECT 'semantic', id, name, project_id, NULL, next_run_at, run_schedule, run_scheduled_by, owner_id FROM semantic_models WHERE run_schedule IS NOT NULL
 		UNION ALL SELECT 'script', id, name, project_id, environment_id, next_run_at, run_schedule, run_scheduled_by, owner_id FROM saved_scripts WHERE run_schedule IS NOT NULL
 		UNION ALL SELECT 'datasource', id, name, project_id, NULL, next_refresh_at, refresh_schedule, refresh_scheduled_by, owner_id FROM datasources WHERE refresh_schedule IS NOT NULL
 	)

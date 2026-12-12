@@ -13,12 +13,12 @@ export const NODE_W = 260
 const NODE_HEAD_H = 56
 export const ROW_H = 28
 /** Rows a card shows before its body scrolls. */
-export const MAX_ROWS = 8
+export const CARD_MAX_ROWS = 8
 const GAP_X = 120
 const GAP_Y = 36
 
-/** The height a card has for that many columns (the body scrolls past `MAX_ROWS`). */
-export const nodeHeight = (columns: number) => NODE_HEAD_H + Math.max(1, Math.min(columns, MAX_ROWS)) * ROW_H + 4
+/** The height a card has for that many columns (the body scrolls past `CARD_MAX_ROWS`). */
+export const nodeHeight = (columns: number) => NODE_HEAD_H + Math.max(1, Math.min(columns, CARD_MAX_ROWS)) * ROW_H + 4
 
 // ── linking two columns ──────────────────────────────────────────────────────
 

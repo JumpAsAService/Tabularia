@@ -193,9 +193,9 @@ the place where the query is written by us.
   into the table, and a change to them holds at the next question, without a new run.
 - **The materialized table and the rules.** Read directly (a flow, a report, a notebook),
   the table has no rules. So a model with row rules writes its table only into a folder
-  whose readers all have `*` on every rule; otherwise saving the output or running is
-  refused, naming who would see too much. The check runs again at every run (readers and
-  permissions change).
+  whose readers all have `*` on every rule; otherwise publishing a materialized version or
+  running is refused, naming who would see too much. The check runs again at every run
+  (readers and permissions change).
 - **Who can change the permissions decides who sees what.** The designer shows who can
   write the permissions datasource and warns when its folder is more open to writing than
   the model's. Its reads by the model are with the model's authority, so askers need not
@@ -346,11 +346,9 @@ Where the text above was silent, the gateway (`api/semantic_models_ask.go`, `sem
   published again, naming no table or datasource. The draft resolves with the asker's rights; a table they cannot read
   and one that does not exist are said alike, as the problems of a refused save (`There is no datasource N that you may
   read`, with the path of the element). Every datasource is read at its current version (`datasources.bucket/key`).
-- **The materialized table is not asked yet.** The engine can ask a model over the table its run wrote (`flat`), but that
-  table is the model's only as of the version the run wrote, and a run does not record it until piece 6 («Materializing»):
-  until then the gateway never sends `flat`, and a materialized model is asked over its own tables, as a live one. Piece 6
-  records the version a run wrote (and the model's folder check), and then a published version may be asked over the table
-  only when the table was written from that version.
+- **The materialized table is asked only when it is from the published version.** The engine can ask a model over the
+  table its run wrote (`flat`); the gateway sends it only under the conditions of «Materializing (piece 6)» below, and
+  otherwise a materialized model is asked over its own tables, as a live one.
 - **The asker** sent to the engine is `{login, email, groups}`: the login is the e-mail (Tabularia has no other login
   name; people sign in with their e-mail), the groups are the names of the groups the asker is in, except those whose name contains `@` (see «Row rules»).
   The tables are sent with the catalog's `columns` (`[{name, dtype}]`, the engine's own `ColumnInfo`) when they read so,
@@ -588,6 +586,63 @@ Explore gets the type «Semantic model» (icon and colour of its own, no logo) w
    with parity tests, the designer's editor for the list.
 8. **Around it.** Lineage, the documentation page (docs and site), the guide for kind,
    a bug hunt.
+
+## Materializing (piece 6): what the gateway decided
+
+Where the text above was silent, the gateway (`api/semantic_models_run.go`, `semanticmodels/run.go`, the reconcile in
+`api/runs_reconcile.go`) does this. The engine gets one new internal route, `POST /semantic/readers`.
+
+**The run**
+
+- **Record.** A run has `kind='semantic'` and `semantic_model_id`; `runs.script` holds
+  `{"version":N,"datasources":[ids],"warnings":[...]}` (the published version it wrote, the datasources it read, the key
+  warnings). There is no new migration. Run reconciliation publishes the datasource as a SQL script's run does, with the
+  description «Written by the semantic model «X»», and writes `semantic_models.materialized_datasource_id`. Explore shows
+  no origin beyond that description (there is no mechanism for it yet); the model's lineage is piece 8, and a `semantic`
+  run is not emitted to lineage until then.
+- **Only the published version is written.** A model never published, or whose published version is `live`, is refused
+  (409 «not published yet» / 422 «the published version is not materialized», in plain words): publish a materialized
+  version first. The draft is never written. One run at a time per model (an advisory lock, then 409 «already running»,
+  also for the schedule and for a flow group cell).
+- **Authority** is a SQL script's: the launcher needs VIEW on the model, RUN on its folder and EDIT on the output folder,
+  and every table is resolved with the launcher's own rights (the schedule: its owner, `run_scheduled_by`). This differs
+  from a question, which reads with the rights of `published_by`.
+- **The chain** is `/semantic/compile` with `form: "flatten"` (a `{bucket, input_key, operations}`), then
+  `/tasks/transform-data` with the `output_key` and the engine (`PickEngine`). The wide table keeps the facts' grain.
+- **Keys.** Before writing, the run checks the keys of the published version (`/semantic/check` with keys); a repeated key
+  is a warning of the run and the run still writes. `last_check.published` is updated with the result.
+- **Row rules.** A model with `row_rules` writes only in a folder whose readers all have `*` on every rule. The readers
+  are every active user with VIEW on the folder (administrators included); groups whose name contains `@` are not
+  readers (see «Row rules»). The engine reads each permissions table (`/semantic/readers`) and answers who lacks the star;
+  the engine lists at most 50 of them, the message names the first 5 and says how many more. Only the person who publishes or
+  launches the run is told who (they read the permissions); a run of the schedule or of a group, whose reason whoever sees
+  the model reads, says how many and not who (and a datasource with no data yet is not named either). The check is made at
+  publication of a materialized version (422, path `materialized.project_id`) and again at every run. A run that fails the
+  check is refused (422) and nothing is written.
+
+**Tying the table to its version.** The datasource's current version has `snapshot_run_id`, the run that wrote it. A
+question on the published version of a materialized model is asked over the table (`flat={bucket, key, columns:
+[{name, dtype}]}`, and no other table) only if that run is a successful `semantic` run of this model whose `script.version`
+is exactly the published version. In every other case (never run, written by someone else or by a flow, a later
+publication, a run that failed) it is asked live, over the model's own tables. The permissions datasources of the row rules
+are still sent, since the rules are applied when the table is asked.
+
+**Routes** (all in the OpenAPI document; audit `semantic_model.run` and `semantic_model.schedule`)
+
+- `POST /semantic-models/{id}/run` (RUN on the folder): 202 with the run.
+- `GET /semantic-models/{id}/runs?limit=` (VIEW; 1-100, default 10): status, trigger, who, rows, the datasource, the
+  parent run of a group, the `version` written and the `warnings`.
+- `PUT /semantic-models/{id}/schedule` (RUN) with `{cron}` (empty clears it): `run_schedule`, `run_scheduled_by`,
+  `next_run_at`, fired by the scheduler and listed in the home's next runs. Publishing a version that is not materialized
+  clears the schedule, in the publication's own transaction; a schedule that finds the published version not materialized
+  all the same (set while one was being published) is turned off by the scheduler. The detail of a model carries `runnable` (RUN on its folder) next to `editable`.
+- `RunOut` (the Runs list) is not extended: a semantic run shows with its publish name.
+
+**The flow group cell** `semantic_model` (the id is the model's) runs as a `sql` cell does and waits for the run. A group
+cannot be saved with the cell of a model that is not published as materialized.
+
+**The designer** shows, when the published version is materialized, the datasource it wrote with a link, «Refresh now»
+(RUN only), the schedule control, and the latest runs with their status, rows, version and repeated keys.
 
 Each piece ends with its tests green and is committed separately, outside office hours.
 

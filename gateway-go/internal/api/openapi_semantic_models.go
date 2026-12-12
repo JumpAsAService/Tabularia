@@ -104,6 +104,7 @@ func init() {
 				"published it, checked at every question: when they can no longer read one, the answer is a 422 that says to publish again " +
 				"and names no table. The draft reads with the caller's own rights. The caller's login, e-mail and groups reach the engine for " +
 				"the row rules (a group named like an e-mail is not sent). `warnings` carry those of the engine and the keys that repeat in the part of `last_check` that looked at what is asked (the published version's, or the very draft's). When the caller does not read every table of a published version only the engine's words about the model and the question are passed on. " +
+				"A published version in `materialized` mode is asked over the table its last run wrote when that table was written from this very version (and the model's authority still reads it); otherwise over the model's own tables. " +
 				"`datasources` lists those read that the caller may see. The answer is never cached (`Cache-Control: private, no-store`).",
 			Body: semanticAskIn{},
 			Responses: []apidocs.Resp{apidocs.OK(semanticAnswerOut{}),
@@ -130,6 +131,37 @@ func init() {
 				apidocs.Err(413, "The request is larger than 4 KiB"), shape, apidocs.Err(422, "The version is not `draft` nor a number, or the engine cannot check the model"),
 				apidocs.Err(429, "The engine is busy"), apidocs.Err(502, "The engine failed"),
 				apidocs.Err(503, "The engine is not answering"), apidocs.Err(504, "The check took too long and was stopped")},
+		},
+		apidocs.Op{
+			Method: "POST", Path: "/semantic-models/{model_id}/run", Tag: tag, Summary: "Run Semantic Model",
+			Description: "Writes the wide table of the model's published version (the facts' rows with every attribute, at the facts' grain) " +
+				"as a datasource of the folder the version names: the first run creates it, the following ones add versions. Needs VIEW on the model and RUN on its folder, " +
+				"and EDIT on the output's folder; the tables are read, and the table written, with the rights of the caller. Only the published version is written " +
+				"(409 when there is none, 422 when it is not `materialized`). A model with row rules is written only in a folder whose readers all have «*» on every rule " +
+				"(422 naming who would see too much). The keys of the dimensions are checked first: a key that repeats is a warning on the run, which still writes. " +
+				"One run at a time per model (409). Answers 202 with the run, which `GET /runs/{run_id}` and `.../runs` follow.",
+			Responses: []apidocs.Resp{{Code: 202, Description: "The run was started", Body: semanticRunOut{}},
+				apidocs.Err(403, "No RUN on the model's folder, or no EDIT on the output's folder"), notFound,
+				apidocs.Err(409, "The model is not published yet, the model is already writing its table, or the output's name is taken by a datasource that is not a written table or that the model reads"),
+				apidocs.Err(422, "The published version is not materialized, reads a table the caller cannot read, has errors, or its table would be readable by people who do not see every row"),
+				apidocs.Err(429, "The engine is busy"), apidocs.Err(502, "The engine failed"), apidocs.Err(503, "The engine is not answering"),
+				apidocs.Err(504, "The check took too long and was stopped")},
+		},
+		apidocs.Op{
+			Method: "GET", Path: "/semantic-models/{model_id}/runs", Tag: tag, Summary: "List Semantic Model Runs",
+			Description: "The model's latest runs, newest first (`limit`, 1 to 100, default 10): who launched them, the version each wrote, the warnings of its " +
+				"check (keys that repeat) and, for a caller who may read the datasource it wrote, its rows and id. A run still going is brought up to date first.",
+			Responses: []apidocs.Resp{apidocs.OK([]semanticRunOut{}), notFound, apidocs.Err(422, "The limit is not between 1 and 100")},
+		},
+		apidocs.Op{
+			Method: "PUT", Path: "/semantic-models/{model_id}/schedule", Tag: tag, Summary: "Set Semantic Model Schedule",
+			Description: "Sets the model's own schedule, a 5-field cron in the panel's time zone (no `cron`, or an empty one, clears it). The scheduler writes the table " +
+				"of the published version with the rights of whoever set it; a schedule that would not write (nothing published, not materialized, no RUN or EDIT) is refused. " +
+				"Publishing a version that is not materialized clears the schedule (the datasource stays). Needs RUN on the model's folder.",
+			Body: semanticScheduleIn{},
+			Responses: []apidocs.Resp{apidocs.OK(semanticModelDetail{}), apidocs.Err(403, "No RUN on the model's folder"), notFound,
+				apidocs.Err(400, "The request could not be read"), apidocs.Err(413, "The request is larger than 4 KiB"), shape,
+				apidocs.Err(422, "The cron is not valid, or the schedule would not write")},
 		},
 		apidocs.Op{
 			Method: "POST", Path: "/semantic-models/{model_id}/duplicate", Tag: tag, Summary: "Duplicate Semantic Model",

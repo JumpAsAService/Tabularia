@@ -597,6 +597,28 @@ func (s *smAsk) answer() {
 		s.failed(&semanticRefusal{http.StatusUnprocessableEntity, why})
 		return
 	}
+	// A materialized model's published version is asked over the table its run wrote (the engine's `flat`) when the
+	// datasource is, as it stands, what a run wrote from this very version (spec «Materializing (piece 6)»); any
+	// other case (published again since, the datasource gone or unreadable, the draft) is asked over the model's own tables.
+	var flat *semanticmodels.Flat
+	if !s.draft && def.Mode == semanticmodels.ModeMaterialized {
+		if flat, err = semanticmodels.FlatFor(ctx, authority, d.DB, m, *m.PublishedVersion); err != nil {
+			s.failed(err)
+			return
+		}
+	}
+	if flat != nil {
+		over := &semanticmodels.Resolved{Tables: map[string]semanticmodels.Source{}, Permissions: res.Permissions,
+			Sources: []semanticmodels.Source{flat.Source}}
+		seen := map[int64]bool{flat.Source.ID: true}
+		for _, src := range res.Permissions {
+			if src.ID != 0 && !seen[src.ID] {
+				seen[src.ID] = true
+				over.Sources = append(over.Sources, src)
+			}
+		}
+		res = over
+	}
 	s.sources = res.Sources
 	if !s.draft {
 		all, err := s.readsAll(res.Sources)
@@ -612,9 +634,6 @@ func (s *smAsk) answer() {
 			return
 		}
 	}
-	// A materialized model's published version could be asked over the table its run wrote (the engine's
-	// `flat`), but not yet: that table is only the model's as of the version the run wrote, and a run does not
-	// record it until piece 6 (spec «Materializing»). Until then it is always asked over its own tables.
 	asker, err := semanticAsker(ctx, d, &s.p.User)
 	if err != nil {
 		s.failed(err)
@@ -636,6 +655,9 @@ func (s *smAsk) answer() {
 	}
 	req := map[string]any{"model": json.RawMessage(content), "tables": tables, "permissions": perms, "question": question,
 		"asker": asker, "engine": s.engineName, "slot": slot, "explain": s.in.Explain}
+	if flat != nil {
+		req["flat"] = map[string]any{"bucket": flat.Source.Bucket, "key": flat.Source.Key, "columns": flat.Columns}
+	}
 	raw, err := d.semanticEngineCall(ctx, "/semantic/query", req, s.restricted)
 	if err != nil {
 		s.failed(err)

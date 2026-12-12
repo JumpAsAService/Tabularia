@@ -176,6 +176,18 @@ func (s *scheduler) tick(ctx context.Context) error {
 		}
 	}
 
+	list, err = dueOf(`SELECT id, next_run_at FROM semantic_models WHERE run_schedule IS NOT NULL AND next_run_at IS NOT NULL
+		AND next_run_at <= $1`)
+	if err != nil {
+		return err
+	}
+	for _, x := range list {
+		if err := s.fireSemanticModel(ctx, x.id, now, x.seen); err != nil {
+			s.d.Log.Error("scheduler: write of semantic model failed", "model", x.id, "err", err)
+			s.advance(ctx, "semantic_models", "run_schedule", "next_run_at", x.id, now)
+		}
+	}
+
 	// data contracts: freshness, then the notices due
 	if n, err := s.sweepFreshness(ctx, now); err != nil {
 		s.d.Log.Error("scheduler: the data contracts' freshness check failed", "err", err)
