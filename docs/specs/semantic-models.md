@@ -415,6 +415,47 @@ Asking a materialized model reads that table with the same compiler (one table, 
 - Switching a model back to `live` keeps the datasource (it is the person's to delete) and
   stops the schedule.
 
+## Semi-additive measures
+
+Decided with the owner on 2026-12-12, to be built after materializing (piece 7). A stock, a
+balance, a headcount adds up across products, branches and customers, but not across time:
+the stock of March is the stock of its last day, not the sum of its days. Ratios, averages
+and distinct counts need nothing of the kind (a model always aggregates from the facts' rows,
+at the grain asked); a semi-additive measure does.
+
+```json
+{"name": "Giacenza", "expression": "SUM([stock.qty])",
+ "semi_additive": [{"attribute": "Data", "take": "last"},
+                   {"attribute": "Scenario", "take": "max"}]}
+```
+
+- `semi_additive` is a **list**: a measure may be non-additive along more than one attribute
+  (time, and a scenario or a snapshot). Each item names an attribute of the model and what
+  is taken along it: `last`, `first`, `min`, `max`, `avg`.
+- **How it is computed.** The measure's expression is first aggregated by the attributes the
+  question asks **plus** every attribute of the list at its own grain (a date at the day).
+  Then the list's attributes are collapsed one at a time, **from the last of the list to the
+  first**, each with its `take`, within each group of what remains: in the example, the
+  scenario is collapsed first (the largest scenario's value for each day), then the day (the
+  last day's value of each group). The order of the list is therefore part of the meaning,
+  and the designer shows it.
+- An attribute of the list that the question asks at its own grain is not collapsed (each
+  day shows its own stock). Asked at a coarser level of the same date (`Data.month`), it is
+  collapsed within each month (the stock of each month's last day). Not asked at all, it is
+  collapsed over the whole range the filters leave (the stock «now» is the last day's).
+- `last` and `first` are the value at the largest or the smallest value of the attribute
+  that has data in the group (not the calendar's last day): a month whose last day has no
+  row takes its last day with rows. The attribute must be orderable (a date, a number, a
+  text in the engine's order).
+- Only the measure's own aggregate is semi-additive: an arithmetic measure over a
+  semi-additive one (`[Giacenza] * [Prezzo medio]`) takes its operands as computed, each at
+  the grain asked.
+- In the chain: one `group_by` at the finer grain, then one aggregation per item of the list
+  with a «value at the largest/smallest of» aggregate (`arg_max`/`arg_min` on DuckDB,
+  `argMax`/`argMin` on ClickHouse, `ANY_VALUE(… HAVING MAX …)` on BigQuery), added to the
+  engines' aggregates with its parity tests; `min`, `max`, `avg` are the aggregates there are.
+- A semi-additive measure on a materialized model reads the wide table as any other.
+
 ## The object
 
 `semantic_models` (migration 0057):
@@ -492,7 +533,10 @@ Explore gets the type «Modello semantico» (icon and colour of its own, no logo
    across askers.
 6. **Materializing.** The run kind, reconcile, the button, the schedule, the flow group
    cell, the warnings on the run, the row-rules folder check at every run.
-7. **Around it.** Lineage, the documentation page (docs and site), the guide for kind,
+7. **Semi-additive measures** (see the section): the `semi_additive` list in the model and
+   its check, the two-step aggregation in the compiler, the new aggregate in every engine
+   with parity tests, the designer's editor for the list.
+8. **Around it.** Lineage, the documentation page (docs and site), the guide for kind,
    a bug hunt.
 
 Each piece ends with its tests green and is committed separately, outside office hours.
