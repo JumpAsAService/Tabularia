@@ -36,6 +36,14 @@ from app.engine.chdb_ops import get_chdb_operation, temporal_safe_sql
 from app.engine.exceptions import EngineError, OperationError, SourceNotFoundError
 from app.engine.polars_engine import _coerce_ops, _columns_of
 from app.engine.temporal import naive_utc, rewrite_parquet_naive_utc
+from app.ingest.db_errors import clickhouse_own_refusal
+
+
+def _message(e: Exception) -> str:
+    """chDB's error as text; a refusal the engine wrote itself (a sum beyond 64 bits) as its
+    sentence alone, without the SQL ClickHouse prints after it."""
+    text = str(e)
+    return clickhouse_own_refusal(text) or text
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +96,7 @@ class ChdbContext:
         try:
             raw = self.session.query(sql, "JSONCompact").bytes()
         except Exception as e:  # SQL/binder error
-            raise EngineError(str(e)) from e
+            raise EngineError(_message(e)) from e
         if not raw:
             return []
         return json.loads(bytes(raw)).get("data", [])
@@ -103,7 +111,7 @@ class ChdbContext:
         except EngineError:
             raise
         except Exception as e:  # SQL/binder error
-            raise EngineError(str(e)) from e
+            raise EngineError(_message(e)) from e
         if not raw:
             return []
         df = pl.from_arrow(pa.ipc.open_stream(bytes(raw)).read_all())
@@ -293,7 +301,7 @@ class ChdbEngine(DeferredStepCache, Engine):
         except EngineError:
             raise
         except Exception as e:
-            raise EngineError(f"Error while running the flow: {e}") from e
+            raise EngineError(f"Error while running the flow: {_message(e)}") from e
         # cross-engine standard: NAIVE datetime (a UTC instant), not "+00:00"
         rewrite_parquet_naive_utc(path)
         return path
@@ -335,7 +343,7 @@ class ChdbEngine(DeferredStepCache, Engine):
             try:
                 raw = sess.query(f"SELECT * FROM ({temporal_safe_sql(ctx, sql)}) LIMIT {limit + 1}", "ArrowStream").bytes()
             except Exception as e:
-                raise EngineError(f"Error while running the flow: {e}") from e
+                raise EngineError(f"Error while running the flow: {_message(e)}") from e
             if raw:
                 tbl = pa.ipc.open_stream(bytes(raw)).read_all()
                 df = pl.from_arrow(tbl)

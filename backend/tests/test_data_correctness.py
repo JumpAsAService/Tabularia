@@ -463,6 +463,76 @@ def test_group_by_datetime_min_max(storage, orders, name):
     assert fam["primo"] == "datetime" and fam["gg"] == "date"
 
 
+# ── Sums of integers at the edge of 64 bits ─────────────────────────────────────
+# Every engine refuses a sum of integers that goes beyond a 64-bit integer, naming the column:
+# DuckDB always did, ClickHouse and Polars wrapped round to the other sign in silence
+# (2^63 - 1 + 1 gave -2^63, a total of sales turned negative).
+I64_MAX = 2**63 - 1
+EDGE = pl.DataFrame({
+    "k": ["a", "a", "b", "b", "c", "d"],
+    "v": [I64_MAX - 10, 10, -I64_MAX, -1, None, 7],
+    "u": [2**62, 2**62 - 1, 1, 2, None, 3],
+}, schema_overrides={"v": pl.Int64, "u": pl.UInt64})
+
+
+@pytest.fixture
+def edge(storage):
+    return upload_df(storage, EDGE, "datasets/edge_sums.parquet")
+
+
+def _overflow(name, storage, src, ops, column):
+    # BigQuery refuses with its own words («Integer overflow»): what matters is the refusal
+    match = None if name == "bigquery" else f"the sum of «{column}» goes beyond what a 64-bit integer holds"
+    with pytest.raises(EngineError, match=match):
+        run(name, storage, src, ops)
+
+
+@pytest.mark.parametrize("name", ENGINES)
+def test_a_sum_up_to_the_edge_of_64_bits_is_exact(storage, edge, name):
+    """Right at the edge, both ways, the sum is exact and an Int64; a group of only NULLs is
+    NULL; a UInt64 column sums to an Int64 as on DuckDB (ClickHouse kept UInt64)."""
+    ops = [{"type": "group_by", "params": {"by": ["k"], "aggregations": [_agg("v", "sum", "sv"), _agg("u", "sum", "su")]}}]
+    res = check(name, storage, edge, ops, [
+        {"k": "a", "sv": I64_MAX, "su": I64_MAX},
+        {"k": "b", "sv": -I64_MAX - 1, "su": 3},
+        {"k": "c", "sv": None, "su": None},
+        {"k": "d", "sv": 7, "su": 3},
+    ])
+    fam = {c.name: _family(c.dtype) for c in res.columns}
+    assert fam["sv"] == "int" and fam["su"] == "int"
+    assert {c.name: c.dtype.lower() for c in res.columns}["su"] in ("int64", "bigint", "integer"), res.columns
+
+
+@pytest.mark.parametrize("name", ENGINES)
+@pytest.mark.parametrize("extra", [1, -2], ids=["above", "below"])
+def test_a_sum_beyond_64_bits_is_refused_naming_the_column(storage, storage_edge_rows, name, extra):
+    src = storage_edge_rows(extra)
+    ops = [{"type": "group_by", "params": {"by": ["k"], "aggregations": [_agg("v", "sum", "total")]}}]
+    _overflow(name, storage, src, ops, "v")
+
+
+@pytest.mark.parametrize("name", ENGINES)
+@pytest.mark.parametrize("on", [None, ["k"]], ids=["rows-only", "with-columns"])
+def test_a_pivot_sum_beyond_64_bits_is_refused_naming_the_column(storage, storage_edge_rows, name, on):
+    src = storage_edge_rows(1)
+    params = {"index": ["g"], "values": "v", "func": "sum"}
+    if on:
+        params["on"] = on
+    _overflow(name, storage, src, [{"type": "pivot", "params": params}], "v")
+
+
+@pytest.fixture
+def storage_edge_rows(storage):
+    """A table whose group «a» sums to 2^63 - 1 plus `extra`: beyond the edge when extra is 1
+    (above) or when the base is negative and extra -2 (below)."""
+    def make(extra: int):
+        base = I64_MAX if extra > 0 else -I64_MAX
+        df = pl.DataFrame({"g": ["x", "x", "y"], "k": ["a", "a", "b"], "v": [base, extra, 1]},
+                          schema_overrides={"v": pl.Int64})
+        return upload_df(storage, df, f"datasets/edge_rows_{'up' if extra > 0 else 'down'}.parquet")
+    return make
+
+
 def _arg(col, func, by, alias):
     return {"column": col, "func": func, "by": by, "alias": alias}
 

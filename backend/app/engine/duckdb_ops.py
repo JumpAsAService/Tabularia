@@ -30,6 +30,9 @@ from app.engine.context import MAX_CROSS_JOIN_ROWS
 from app.engine.expressions import forbidden_expression
 from app.engine.exceptions import EngineError
 from app.engine.operations import (
+    INT64_MAX,
+    INT64_MIN,
+    sum_overflow_message,
     MAX_FOREACH_ITERATIONS,
     MAX_FOREACH_TOTAL,
     ARG_FUNCS,
@@ -352,19 +355,26 @@ def op_group_by(rel, params, a, ctx):
             raise EngineError(f"group_by: unsupported aggregation function '{func}'")
         parts.append(f"{_agg_expr(func, col, never_null)} AS {_qi(alias)}")
     src = _source_for(a, [g.get("func", "sum") for g in aggs])
-    return _recast_hugeint(ctx, rel.query(a, f"SELECT {', '.join(parts)} FROM {src} GROUP BY {by_sql}"))
+    summed = {g.get("alias") or f"{g['column']}_sum": g["column"] for g in aggs if g.get("func", "sum") == "sum"}
+    return _recast_hugeint(ctx, rel.query(a, f"SELECT {', '.join(parts)} FROM {src} GROUP BY {by_sql}"), summed)
 
 
-def _recast_hugeint(ctx, rel):
+def _recast_hugeint(ctx, rel, summed):
     """A sum of integers → HUGEINT (int128, which Arrow/Polars read as DECIMAL and the preview
-    as float: 2^53+1 would lose precision): back to BIGINT as in the other engines."""
+    as float: 2^53+1 would lose precision): back to BIGINT as in the other engines. Beyond 64
+    bits it is refused, naming the column that was summed (`summed`: the output column → the
+    column read, or that column's name for all of them, as a pivot's), as every engine says it."""
     if not any(str(t).upper() == "HUGEINT" for t in rel.types):
         return rel
     name = ctx.register(rel)
-    casts = ", ".join(
-        f"CAST({_qi(c)} AS BIGINT) AS {_qi(c)}" if str(t).upper() == "HUGEINT" else _qi(c)
-        for c, t in zip(rel.columns, rel.types)
-    )
+
+    def back(c: str) -> str:
+        source = summed if isinstance(summed, str) else summed.get(c, c)
+        q = _qi(c)
+        return (f"CASE WHEN {q} IS NULL OR {q} BETWEEN {INT64_MIN} AND {INT64_MAX} THEN CAST({q} AS BIGINT) "
+                f"ELSE error({_lit(sum_overflow_message(source))}) END AS {q}")
+
+    casts = ", ".join(back(c) if str(t).upper() == "HUGEINT" else _qi(c) for c, t in zip(rel.columns, rel.types))
     return ctx.con.sql(f"SELECT {casts} FROM {name}")
 
 
@@ -483,7 +493,7 @@ def op_pivot(rel, params, a, ctx):
     if not on:  # rows only: a group by with one measure, named `values`
         return _recast_hugeint(ctx, ctx.con.sql(
             f"SELECT {idx_sql}, {measure_sql} AS {out} FROM {_source_for(name, [func])} GROUP BY {idx_sql}"
-        ))
+        ), values)
     # the cross-engine label (see operations.pivot_label): the value as text,
     # NULL → 'null', several columns joined by "_" (only the combinations present)
     on_sql = f" || '{PIVOT_LABEL_SEP}' || ".join(f"coalesce(CAST({_qi(c)} AS VARCHAR), 'null')" for c in on)
@@ -508,7 +518,7 @@ def op_pivot(rel, params, a, ctx):
             f"PIVOT {_source_for(name, [func])} ON {on_sql} IN ({in_sql}) USING {measure_sql} GROUP BY {idx_sql}"
         )
         # a sum of integers → HUGEINT (a decimal for Polars): back to BIGINT as the other engines
-        return _recast_hugeint(ctx, piv)
+        return _recast_hugeint(ctx, piv, values)
     # columns only: ONE row, led by the measure's label (a constant group: without a
     # GROUP BY DuckDB's PIVOT would group by every other column)
     if ctx.con.sql(f"SELECT count(*) FROM {name} WHERE {on_sql} = {_lit(PIVOT_VALUES_COLUMN)}").fetchone()[0]:
@@ -521,7 +531,7 @@ def op_pivot(rel, params, a, ctx):
         f"PIVOT (SELECT *, {measure} AS {grp} FROM {_source_for(name, [func])}) "
         f"ON {on_sql} IN ({in_sql}) USING {measure_sql} GROUP BY {grp}"
     ))
-    return _recast_hugeint(ctx, ctx.con.sql(f"SELECT {grp} AS {out}, * EXCLUDE ({grp}) FROM {piv}"))
+    return _recast_hugeint(ctx, ctx.con.sql(f"SELECT {grp} AS {out}, * EXCLUDE ({grp}) FROM {piv}"), values)
 
 
 _DK_INTS = {"TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT", "UHUGEINT"}

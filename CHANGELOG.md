@@ -43,6 +43,11 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   The details the list gives in its columns appear on hover or focus (or in the card's menu on a
   touch screen). The list stays the default; the choice is kept in the browser, for every folder.
 
+- **A sum of integers beyond 64 bits is an error on every engine.** On ClickHouse, chDB and Polars a
+  sum that went past 9.2 × 10^18 wrapped round to the other sign in silence, so a total could
+  turn negative; DuckDB already refused it. Every engine now refuses it in a group or a crosstab
+  with the same message, naming the column, so the column can be changed to a decimal number
+  first. A sum of a `UInt64` column is now an `Int64` on ClickHouse and chDB too, as on DuckDB.
 - **A bug hunt on the engines, the data APIs, the Bayesian models, statistics, models and the dbt
   export.**
   - Engines: a `foreach` can no longer make a source out of its driver's values (a struct cell,

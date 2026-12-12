@@ -392,3 +392,16 @@ def test_sqlserver_type_arrow_cannot_carry():
         "SQL Server: column v has a type that cannot be imported (sql_variant). "
         "Convert it in a SQL source, e.g. CAST(col AS NVARCHAR(4000))."
     )
+
+
+def test_clickhouse_refusal_written_by_the_engine_is_its_sentence_alone():
+    """A throwIf the engine writes (a sum beyond 64 bits) reaches the user as its sentence,
+    without the SQL ClickHouse prints after it; other errors are left as they were."""
+    from app.ingest.db_errors import clickhouse_own_refusal
+
+    raw = ("Code: 395. DB::Exception: the sum of «v» goes beyond what a 64-bit integer holds: "
+           "while executing 'FUNCTION throwIf(ifNull(…), 'x') :: 3'. (FUNCTION_THROW_IF_VALUE_IS_NON_ZERO) (version 25.3.1)")
+    assert clickhouse_own_refusal(raw) == "the sum of «v» goes beyond what a 64-bit integer holds"
+    assert describe_db_error(Exception(raw), "clickhouse", None, None) == (
+        "ClickHouse: the sum of «v» goes beyond what a 64-bit integer holds.")
+    assert clickhouse_own_refusal("Code: 60. DB::Exception: Unknown table x. (UNKNOWN_TABLE)") is None

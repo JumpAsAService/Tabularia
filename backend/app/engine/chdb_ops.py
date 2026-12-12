@@ -27,7 +27,7 @@ from app.engine.operations import (
     ARG_FUNCS, MAX_FOREACH_ITERATIONS, MAX_FOREACH_TOTAL, _reject_dynamic_source_keys, _substitute_checked, arg_by,
     MAX_PIVOT_COLUMNS, PIVOT_LABEL_SEP, PIVOT_VALUES_COLUMN, SAMPLE_BUCKETS, check_filter_value, check_pivot_labels,
     pivot_measure_label, pivot_params, check_strict_union, non_iso_values, pivot_label, sample_threshold, sort_keys,
-    temporal_value_error, TEXT_TRUE, TEXT_FALSE,
+    temporal_value_error, TEXT_TRUE, TEXT_FALSE, INT64_MAX, INT64_MIN, sum_overflow_message,
 )
 from app.engine.sql_guard import ensure_reads_only_input, rename_tables, table_names
 from app.engine.stats.aggregates import SqlStatSource
@@ -345,11 +345,31 @@ _AGG = {
 }
 
 
-def _aggregate(func: str, col_sql: str, cond: str | None = None) -> str:
+# the integers whose sum can go beyond 64 bits in a table that fits a machine
+_WIDE_INTS = {"Int64", "UInt64"}
+
+
+def _wide_sums(sql: str, funcs_cols, ctx) -> dict[str, str]:
+    """{column: column} for the 64-bit integer columns of `sql` that a sum reads (see _aggregate);
+    the schema is asked only when there is a sum."""
+    wanted = {c for f, c in funcs_cols if f == "sum"}
+    if not wanted:
+        return {}
+    return {n: n for n, t in ctx.schema_of(sql) if n in wanted and _bare_type(t) in _WIDE_INTS}
+
+
+def _aggregate(func: str, col_sql: str, cond: str | None = None, overflow: str | None = None) -> str:
     """The aggregation in ClickHouse SQL (with the -If combinator when there is a condition).
     Sample std/var: NULL with fewer than two values, as Polars, DuckDB and BigQuery
-    (ClickHouse gives NaN, which «fill the NULLs» downstream does not replace)."""
+    (ClickHouse gives NaN, which «fill the NULLs» downstream does not replace).
+    `overflow`: the column's name when it holds 64-bit integers. Their sum is then made on 128
+    bits and refused beyond 64, as DuckDB does: ClickHouse would wrap round in silence
+    (2^63 - 1 + 1 gave -2^63, and a UInt64 sum stayed UInt64 where the other engines give Int64)."""
     suff, extra = ("If", f", {cond}") if cond else ("", "")
+    if func == "sum" and overflow is not None:
+        wide = f"sum{suff}(toInt128({col_sql}){extra})"
+        beyond = f"ifNull({wide} NOT BETWEEN {INT64_MIN} AND {INT64_MAX}, 0)"
+        return f"toInt64({wide} + throwIf({beyond}, {_lit(sum_overflow_message(overflow))}))"
     expr_ = f"{_AGG[func]}{suff}({col_sql}{extra})"
     if func in ("std", "var"):
         return f"if(count{suff}({col_sql}{extra}) > 1, {expr_}, NULL)"
@@ -362,6 +382,7 @@ def op_group_by(sql, params, ctx):
     aggs = _require(params, "aggregations")
     by_sql = ", ".join(_qi(c) for c in by)
     parts = [by_sql]
+    wide = _wide_sums(sql, [(g.get("func", "sum"), g["column"]) for g in aggs], ctx)
     for agg in aggs:
         col, func = agg["column"], agg.get("func", "sum")
         alias = agg.get("alias") or f"{col}_{func}"
@@ -370,7 +391,7 @@ def op_group_by(sql, params, ctx):
             continue
         if func not in _AGG:
             raise EngineError(f"group_by: unsupported aggregation function '{func}'")
-        expr = f"uniqExact({_qi(col)})" if func == "n_unique" else _aggregate(func, _qi(col))
+        expr = f"uniqExact({_qi(col)})" if func == "n_unique" else _aggregate(func, _qi(col), overflow=wide.get(col))
         if func in ("count", "n_unique"):
             # Int64, as DuckDB's and BigQuery's, and as the pivot's: ClickHouse's own UInt64
             # gave a flow made on DuckDB another column type when it ran on ClickHouse
@@ -610,8 +631,9 @@ def op_pivot(sql, params, ctx):
         raise EngineError(f"pivot: unsupported aggregation function '{func}'")
     base = _sub(_zero_signless(sql, [*index, *on], ctx))
     idx_sql = ", ".join(_qi(c) for c in index)
+    overflow = _wide_sums(sql, [(func, values)], ctx).get(values)
     if not on:  # rows only: a group by with one measure, named `values`
-        expr = _aggregate(func, _qi(values))
+        expr = _aggregate(func, _qi(values), overflow=overflow)
         if func in ("count", "n_unique"):
             expr = f"toInt64({expr})"
         return f"SELECT {idx_sql}, {expr} AS {_qi(PIVOT_VALUES_COLUMN)} FROM {base} GROUP BY {idx_sql}"
@@ -620,7 +642,7 @@ def op_pivot(sql, params, ctx):
     # read ONCE: aggregated by the row fields and the column fields together, kept, and the
     # columns are found and spread from that (see _pivot_from_cells)
     stash = getattr(ctx, "stash", None)
-    cells = stash(_pivot_cells_sql(base, index, on, values, func)) if stash else None
+    cells = stash(_pivot_cells_sql(base, index, on, values, func, overflow)) if stash else None
     # two combinations merged in one cell (see _pivot_cells_sql): not seen once in practice, and
     # then the columns are found and filled the ordinary way
     if cells and ctx.scalar(f"SELECT count() FROM {cells} WHERE NOT {_qi(_PIVOT_CELL_OK)}") == 0:
@@ -654,7 +676,7 @@ def op_pivot(sql, params, ctx):
         )
         # the -If combinator: aggregates only the combination's rows; no rows (or only
         # NULLs) → NULL, except count/n_unique → 0 (Int64 as elsewhere)
-        expr = _aggregate(func, _qi(values), cond)
+        expr = _aggregate(func, _qi(values), cond, overflow)
         if func in ("count", "n_unique"):
             expr = f"toInt64({expr})"
         cols.append(f"{expr} AS {_qi(colname)}")
@@ -733,7 +755,8 @@ _FROM_CELL = {
 }
 
 
-def _pivot_cells_sql(base: str, index: list[str], on: list[str], values: str, func: str) -> str:
+def _pivot_cells_sql(base: str, index: list[str], on: list[str], values: str, func: str,
+                     overflow: str | None = None) -> str:
     """The aggregation of a crosstab's cells: one pass over what is upstream.
 
     The cells are grouped by the row fields and by a NUMBER made of the column fields, not by the
@@ -754,7 +777,7 @@ def _pivot_cells_sql(base: str, index: list[str], on: list[str], values: str, fu
     on_back = ", ".join(f"{_qi(f'__pivot_on{i}')} AS {_qi(c)}" for i, c in enumerate(on))
     # std and var give NULL under two values (see _aggregate): the count travels with the raw
     # figure, and the rule is applied when the cell is spread
-    cell = f"{_AGG[func]}({_qi(values)})" if func in ("std", "var") else _aggregate(func, _qi(values))
+    cell = f"{_AGG[func]}({_qi(values)})" if func in ("std", "var") else _aggregate(func, _qi(values), overflow=overflow)
     cells = (f"(SELECT {', '.join(k for k in (idx_sql, on_cells) if k)}, {cell} AS {_qi(_PIVOT_CELL)}, "
              f"count({_qi(values)}) AS {_qi(_PIVOT_CELL_N)}, min(`__pivot_g`) = max(`__pivot_g`) AS {_qi(_PIVOT_CELL_OK)} "
              f"FROM {numbered} GROUP BY {keys})")

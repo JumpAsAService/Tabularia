@@ -349,6 +349,38 @@ def op_drop_nulls(lf: pl.LazyFrame, params: dict[str, Any], ctx: OperationContex
 # production on DuckDB/ClickHouse): NULLs are ignored; sum of a group of ONLY NULLs →
 # NULL (Polars would give 0); n_unique does NOT count NULL (Polars does); sample
 # std/var (n-1). The pivot too, which uses this table.
+INT64_MIN, INT64_MAX = -(2**63), 2**63 - 1
+
+
+def sum_overflow_message(column: str) -> str:
+    """What every engine says when a sum of integers goes beyond a 64-bit integer: an error,
+    never a figure that has wrapped round to the other sign."""
+    return (f"the sum of «{column}» goes beyond what a 64-bit integer holds (about ±9.2 × 10^18): "
+            "change the column to a decimal number before summing it")
+
+
+# the integers whose sum can go beyond 64 bits in a table that fits a machine
+WIDE_INTS = (pl.Int64, pl.UInt64)
+
+
+def _wide_sum(c: str) -> pl.Expr:
+    """The sum of a 64-bit integer column made on 128 bits (NULL for a group of only NULLs), to
+    be brought back to 64 by `_back_to_int64`: Polars would wrap round in silence
+    (2^63 - 1 + 1 gave -2^63), DuckDB refuses."""
+    return pl.when(pl.col(c).count() > 0).then(pl.col(c).cast(pl.Int128).sum()).otherwise(None)
+
+
+def _back_to_int64(alias: str, column: str) -> pl.Expr:
+    """The aggregated 128-bit sums of `column` back to Int64, refused when one goes beyond.
+    It runs on the aggregated values only, one per group."""
+    def check(s: pl.Series) -> pl.Series:
+        if s.drop_nulls().is_between(INT64_MIN, INT64_MAX).not_().any():
+            raise EngineError(sum_overflow_message(column))
+        return s.cast(pl.Int64)
+
+    return pl.col(alias).map_batches(check, return_dtype=pl.Int64)
+
+
 _AGG: dict[str, Callable[[str], pl.Expr]] = {
     "sum": lambda c: pl.when(pl.col(c).count() > 0).then(pl.col(c).sum()).otherwise(None),
     "mean": lambda c: pl.col(c).mean(),
@@ -394,6 +426,8 @@ def op_group_by(lf: pl.LazyFrame, params: dict[str, Any], ctx: OperationContext)
     by = _require(params, "by")
     aggs: list[dict[str, Any]] = _require(params, "aggregations")
     exprs: list[pl.Expr] = []
+    wide: list[pl.Expr] = []  # the 64-bit integer sums, brought back to 64 bits once aggregated
+    schema = lf.collect_schema() if any(a.get("func") == "sum" for a in aggs) else {}
     for a in aggs:
         col = _require(a, "column")
         func = _require(a, "func")
@@ -403,8 +437,13 @@ def op_group_by(lf: pl.LazyFrame, params: dict[str, Any], ctx: OperationContext)
             continue
         if func not in _AGG:
             raise EngineError(f"group_by: unsupported aggregation function '{func}'")
+        if func == "sum" and schema.get(col) in WIDE_INTS:
+            exprs.append(_wide_sum(col).alias(alias))
+            wide.append(_back_to_int64(alias, col))
+            continue
         exprs.append(_AGG[func](col).alias(alias))
-    return lf.group_by(by).agg(exprs)
+    out = lf.group_by(by).agg(exprs)
+    return out.with_columns(wide) if wide else out
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -498,17 +537,23 @@ def op_pivot(lf: pl.LazyFrame, params: dict[str, Any], ctx: OperationContext) ->
     #    to (index groups × combinations of `on`) rows — small by construction,
     #    whatever the size of the input
     agg_expr = _AGG[func](values)
-    if func == "sum":
+    # a sum of 64-bit integers is made on 128 bits and refused beyond 64 (see _wide_sum)
+    wide = func == "sum" and lf.collect_schema().get(values) in WIDE_INTS
+    if wide:
+        agg_expr = _wide_sum(values)
+    elif func == "sum":
         # SQL semantics (as DuckDB/ClickHouse): the sum of NULLs only → NULL, not 0
         agg_expr = pl.when(pl.col(values).count() > 0).then(agg_expr).otherwise(None)
     elif func in ("count", "n_unique"):
         agg_expr = agg_expr.cast(pl.Int64)
     if not on:  # rows only: a group by with one measure, named `values`
-        return lf.group_by(index).agg(agg_expr.alias(PIVOT_VALUES_COLUMN))
+        out = lf.group_by(index).agg(agg_expr.alias(PIVOT_VALUES_COLUMN))
+        return out.with_columns(_back_to_int64(PIVOT_VALUES_COLUMN, values)) if wide else out
     value = "__pivot_value__"
-    aggregated = (
-        lf.group_by(index + on).agg(agg_expr.alias(value)).collect(engine="streaming")
-    )
+    aggregated = lf.group_by(index + on).agg(agg_expr.alias(value))
+    if wide:
+        aggregated = aggregated.with_columns(_back_to_int64(value, values))
+    aggregated = aggregated.collect(engine="streaming")
 
     n_cols = aggregated.select(on).unique().height  # distinct combinations = new columns
     if n_cols > MAX_PIVOT_COLUMNS:

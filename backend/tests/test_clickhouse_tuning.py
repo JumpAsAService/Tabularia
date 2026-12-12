@@ -232,7 +232,8 @@ def test_a_crosstab_reads_upstream_once_where_it_can_keep_its_cells():
     # millions of groups cost more than the two passes it replaces); NULL is told from empty
     cells = ctx.stashed[0]
     assert "cityHash64(tuple(isNull(`tipo`), `tipo`)) AS `__pivot_k`" in cells and "GROUP BY `area`, `__pivot_k`)" in cells
-    assert "sum(`n`) AS `__pivot_cell`" in cells
+    # `n` is an Int64: its sum is made on 128 bits and refused beyond 64 (see chdb_ops._aggregate)
+    assert "toInt64(sum(toInt128(`n`)) + throwIf(" in cells and "AS `__pivot_cell`" in cells
     # the field's value is kept under a name of its own and given its name back outside: an alias
     # that is also a column of what is upstream would be read as the aggregate, among the keys too
     assert "any(`tipo`) AS `__pivot_on0`" in cells and "`__pivot_on0` AS `tipo`" in cells
@@ -262,7 +263,7 @@ def test_a_deviation_spread_from_cells_keeps_its_rule_of_two_values():
 def test_where_nothing_can_be_kept_the_crosstab_is_the_conditional_columns_as_before():
     ctx = _PivotCtx([["email"], ["visita"]], keep=False)
     sql = _pivot_sql(ctx)
-    assert "sumIf(`n`, `tipo` = 'email') AS `email`" in sql and "__pivot_cell" not in sql
+    assert "toInt64(sumIf(toInt128(`n`), `tipo` = 'email') + throwIf(" in sql and "__pivot_cell" not in sql
     assert "kept" not in sql
 
 
@@ -271,7 +272,7 @@ def test_cells_that_merged_two_combinations_are_not_used():
     ctx.merged = 1
     sql = _pivot_sql(ctx)
     # the ordinary way, over the rows themselves
-    assert "sumIf(`n`, `tipo` = 'email') AS `email`" in sql and "__pivot_cell" not in sql and "kept" not in sql
+    assert "toInt64(sumIf(toInt128(`n`), `tipo` = 'email') + throwIf(" in sql and "__pivot_cell" not in sql and "kept" not in sql
 
 
 # ── a step's copy runs its chain once ─────────────────────────────────────────────────────

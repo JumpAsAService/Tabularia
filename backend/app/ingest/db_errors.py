@@ -240,6 +240,17 @@ def _texts(chain: list[BaseException]) -> list[str]:
     return [t for t in texts if t]
 
 
+# Code 395 is a refusal the engine wrote itself, through throwIf (a sum beyond 64 bits): its
+# sentence alone, without the SQL ClickHouse adds after it
+_CH_THROW_IF_RE = re.compile(r"Code: 395\. DB::Exception: (.*?)(?:: while executing\b|\s*\(FUNCTION_THROW_IF_VALUE_IS_NON_ZERO\)|$)", re.S)
+
+
+def clickhouse_own_refusal(text: str) -> Optional[str]:
+    """The sentence of a refusal the engine wrote in ClickHouse SQL (throwIf), or None."""
+    m = _CH_THROW_IF_RE.search(text)
+    return m.group(1).strip() if m else None
+
+
 def _strip_trailers(text: str) -> str:
     while True:
         before = text
@@ -255,6 +266,9 @@ def _clickhouse(texts: list[str]) -> Optional[tuple[str, Optional[str]]]:
         if not m:
             continue
         code = int(m.group(1))
+        own = clickhouse_own_refusal(t) if code == 395 else None
+        if own:
+            return f"{own.rstrip('.')}.", None
         rest = t[m.end():].split("__exception__")[0]
         # the error's name is the LAST uppercase token in parentheses: syntax messages
         # also hold fragments such as «(SELEC)»
