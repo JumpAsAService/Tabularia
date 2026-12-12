@@ -112,8 +112,14 @@ def is_aggregate_call(n: ex.Node) -> bool:
     return isinstance(n, ex.Call) and n.name in sqltext.AGGREGATE_FUNCTIONS
 
 
+# The most nodes a measure may have once the measures it uses are written out. Each use is a copy, so a chain of
+# measures that each use the one before twice doubles at every step: 30 of them would be a thousand million nodes,
+# and the worker would never finish writing them. A measure a person writes is far from it.
+MAX_EXPANDED_NODES = 5_000
+
+
 def expand(node: ex.Node, model: Model, stack: tuple[str, ...] = (), top: bool = True,
-           semi: tuple | None = None) -> tuple[ex.Node, bool]:
+           semi: tuple | None = None, budget: list[int] | None = None) -> tuple[ex.Node, bool]:
     """A measure's tree with every `[Name]` outside an aggregate replaced by that measure's own tree.
     Returns it and whether anything was replaced. FormulaError for a field outside an aggregate
     that names no measure, a cycle, or an unknown measure. `stack`: the measures being expanded, the one
@@ -122,6 +128,8 @@ def expand(node: ex.Node, model: Model, stack: tuple[str, ...] = (), top: bool =
     the list of the measure whose text this is, the first of `stack` when not given); those of a measure it
     uses keep that measure's own list."""
     changed = False
+    if budget is None:
+        budget = [MAX_EXPANDED_NODES]
     if semi is None:
         own = model.measure(stack[0]) if stack else None
         semi = own.semi_additive if own is not None else ()
@@ -131,6 +139,10 @@ def expand(node: ex.Node, model: Model, stack: tuple[str, ...] = (), top: bool =
 
     def walk(n: ex.Node, inside: bool) -> ex.Node:
         nonlocal changed
+        budget[0] -= 1
+        if budget[0] < 0:
+            raise FormulaError(f"the measure is too large once the measures it uses are written out (more than "
+                               f"{MAX_EXPANDED_NODES} parts): use fewer measures inside one another", *where(node))
         if isinstance(n, ex.Field):
             if inside:
                 return n
@@ -149,7 +161,7 @@ def expand(node: ex.Node, model: Model, stack: tuple[str, ...] = (), top: bool =
                 scan(sub, True)
             except FormulaError as e:  # said where it is used, naming the measure it is in
                 raise FormulaError(f"in {bracket(m.name)}: {e.message}", *where(n)) from None
-            tree, _ = expand(sub, model, (*stack, m.name), top=False, semi=m.semi_additive)
+            tree, _ = expand(sub, model, (*stack, m.name), top=False, semi=m.semi_additive, budget=budget)
             changed = True
             return tree
         if isinstance(n, ex.Call):

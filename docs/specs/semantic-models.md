@@ -293,7 +293,9 @@ routes is in the package's docstring) does this:
   deterministic); NULLs last, whatever the direction.
 - **Filters** follow SQL: `!=` and `not_in` leave out the rows where the attribute is NULL. A value is
   checked against the attribute's kind (a text for a text, a number for a number, `2025-01-31` for a
-  date) and sent as a typed literal; a text with an apostrophe, a backslash or `; DROP` is only a text.
+  date, that or `2025-01-31T10:30:00` for a date-time and nothing else: a value that is not one is the question's
+  422, not an error of the engine) and sent as a typed literal; a text with an apostrophe, a backslash or `; DROP`
+  is only a text. A value of the permissions for a date attribute is read the same way.
 - **Date levels.** `year`, `quarter` (1-4) and `month` (1-12) are whole numbers, `day` is the date and
   `week` the Monday of the ISO week (a date, so it sorts and filters as one).
 - **Row rules.** The asker is `{login, email, groups}`; the permissions' `who` is compared with each
@@ -318,6 +320,9 @@ routes is in the package's docstring) does this:
   with `explain: true`.
 - **The guard of compute expressions** (the same as the flows') reads tokens: a `;` inside a text is text, a `;` outside
   one, or text that cannot be split, is refused. The check runs it on the text written for each engine.
+- **Size.** A measure written out with the measures it uses (each use is a copy) has at most 5,000 parts: measures
+  that each use the one before twice double at every step, and the check would never end. Beyond, the measure's
+  problem says so.
 - **Names.** A name with a backslash (attribute, measure, a column a formula reads) is refused with a message: the engines
   do not write it alike.
 - **Keys.** The check, with `keys`, counts per dimension the keys that repeat (compound keys as a

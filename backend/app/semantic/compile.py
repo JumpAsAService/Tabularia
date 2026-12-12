@@ -325,8 +325,8 @@ class _Build:
         It is written into the query by the engine as a literal, quoted; this is only its type."""
         ok = {rsql.INT: lambda x: isinstance(x, (int, float)) and not isinstance(x, bool),
               rsql.FLOAT: lambda x: isinstance(x, (int, float)) and not isinstance(x, bool),
-              rsql.TEXT: lambda x: isinstance(x, str), rsql.DATE: lambda x: isinstance(x, str),
-              rsql.DATETIME: lambda x: isinstance(x, str), rsql.BOOL: lambda x: isinstance(x, bool)}[kind]
+              rsql.TEXT: lambda x: isinstance(x, str), rsql.DATE: lambda x: _iso(rsql.DATE, x),
+              rsql.DATETIME: lambda x: _iso(rsql.DATETIME, x), rsql.BOOL: lambda x: isinstance(x, bool)}[kind]
         if not ok(v) or (isinstance(v, str) and "\x00" in v) or (isinstance(v, float) and v != v):
             what = {rsql.INT: "a number", rsql.FLOAT: "a number", rsql.TEXT: "a text", rsql.BOOL: "true or false",
                     rsql.DATE: "a date, as 2025-01-31", rsql.DATETIME: "a date-time, as 2025-01-31T10:30:00"}[kind]
@@ -423,6 +423,21 @@ class _Build:
 
 _WHOLE = re.compile(r"^[+-]?\d+$")
 _INT64 = (-(2**63), 2**63 - 1)
+_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_ISO_DATETIME = re.compile(r"^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?)?$")
+
+
+def _iso(kind: str, v: Any) -> bool:
+    """A date as 2025-01-31 (for a date), or that or a date-time as 2025-01-31T10:30:00 (for a date-time), and
+    nothing else: Python reads more forms (20250131, 2025-W05-1, a zone) than the engines, which then fail on
+    the value, or one of them compares a date with a time of day where another refuses it."""
+    if not isinstance(v, str) or not (_ISO_DATE if kind == rsql.DATE else _ISO_DATETIME).match(v):
+        return False
+    try:
+        (date.fromisoformat if kind == rsql.DATE else datetime.fromisoformat)(v)
+    except ValueError:
+        return False
+    return True
 
 
 def _coerce(kind: str, v: Any) -> Any:
@@ -455,11 +470,7 @@ def _coerce(kind: str, v: Any) -> Any:
         return True if t in ("true", "1", "yes", "y") else False if t in ("false", "0", "no", "n") else None
     if kind in (rsql.DATE, rsql.DATETIME):
         t = str(v).strip()
-        try:
-            (date.fromisoformat if kind == rsql.DATE else datetime.fromisoformat)(t)
-        except ValueError:
-            return None
-        return t
+        return t if _iso(kind, t) else None
     t = str(v).strip() if isinstance(v, str) else v
     return None if isinstance(t, str) and "\x00" in t else t
 

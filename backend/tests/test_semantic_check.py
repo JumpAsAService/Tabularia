@@ -135,6 +135,24 @@ def test_a_cycle_between_measures_is_named():
     assert "in a circle: A → B → C → A" in found[0].message
 
 
+def test_measures_that_double_at_every_step_are_refused_before_they_are_written_out():
+    """Each use of a measure is a copy of it: 40 measures that each use the one before twice would be 2^40 parts, and
+    the check (and every question) would never end. A bound stops it early, at the measures it is reached in."""
+    import time
+
+    from app.semantic import formulas
+
+    m = F.model()
+    m["measures"] = [{"name": "M0", "expression": "SUM([sales.amount])"}] + [
+        {"name": f"M{i}", "expression": f"[M{i - 1}] + [M{i - 1}]"} for i in range(1, 41)]
+    started = time.monotonic()
+    found = problems(m)
+    assert time.monotonic() - started < 30
+    paths = {p.path for p in found}
+    assert "measures[40].expression" in paths and "measures[3].expression" not in paths  # M3 is 15 parts: fine
+    assert all(str(formulas.MAX_EXPANDED_NODES) in p.message for p in found)
+
+
 def test_a_measure_that_uses_itself():
     m = F.model()
     m["measures"] = [{"name": "A", "expression": "SUM([sales.amount]) + [A]"}]

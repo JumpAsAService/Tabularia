@@ -28,13 +28,13 @@ import { useTrashDays } from '~/composables/useTrash'
 import { NODE_W, dropDatasource, freeSpot, nodeHeight, positionsFor } from '~/composables/semanticCanvas'
 import { datasourceDragOf } from '~/composables/semanticDrag'
 import {
-  allTables, attributeKind, attributesOf, buildAsk, canonical, classifyFailure, columnTypeIn, columnsOfTable, emptyQuestion, guessJoin, isAskable,
+  allTables, askFailureAction, attributeKind, attributesOf, buildAsk, canonical, classifyFailure, isFinalFailure, columnTypeIn, columnsOfTable, emptyQuestion, guessJoin, isAskable,
   keyWarningsByTable, keyWarningsOf, modelForSave, placeField, positionsOf, pruneQuestion, removeTable, renameInQuestion, renameOf, selectionIn, setJoin,
   setMaterialized, setMode, setPosition, spotOfSelection, tablesOf, withoutDiagram, withoutProblems,
   type PanelQuestion, type SmDatasource, type SmModel, type SmPoint, type SmSel,
 } from '~/composables/semanticDesign'
 import {
-  semanticRunLine, semanticStateKey, useSemanticModels,
+  readableDetail, semanticRunLine, semanticStateKey, useSemanticModels,
   type SemanticAnswer, type SemanticModelDetail, type SemanticProblem, type SemanticRun, type SemanticVersionListed, type SemanticWarning,
 } from '~/composables/useSemanticModels'
 import { FIRST_PAUSE_MS, nextPause } from '~/composables/waits'
@@ -90,7 +90,11 @@ const dirty = computed(() => !!detail.value && editable.value && (layoutDirty.va
 const folderPath = computed(() => folderPaths.pathOf(detail.value?.project_id ?? null) ?? '')
 const folderOf = (projectId: number) => folderPaths.pathOf(projectId) ?? ''
 
+// bumped whenever the page takes a detail as its own (a save, a restore, a reload): a read that began before
+// it is about a draft the page no longer holds, and is dropped
+let epoch = 0
 function apply(d: SemanticModelDetail, keepLocal = false) {
+  epoch++
   detail.value = d
   baseHash.value = d.draft_hash
   savedModel.value = canonical(modelForSave(d.model))
@@ -106,15 +110,16 @@ const smDatasource = (x: DatasourceInfo): SmDatasource => ({
 })
 
 // ── loading ──────────────────────────────────────────────────────────────────
-async function load() {
+let loadSeq = 0
+/** Reads the model into the page. False when it could not: a page that already shows a model keeps it (and
+ * what was typed in it), and the failure is said; with nothing shown yet, the error is the page. */
+async function load(): Promise<boolean> {
+  const mineLoad = ++loadSeq
   loading.value = true
   try {
-    let d = await api.get(id)
-    // who may only read sees, and asks, the published version: the draft may hold names it does not have
-    if (!d.editable && d.published_version != null) {
-      const pub = await api.version(id, d.published_version).catch(() => null)
-      if (pub) d = { ...d, model: pub.model }
-    }
+    // who may only read sees, and asks, the published version (never the draft, even when that read fails)
+    const d = await readableDetail(api, id)
+    if (mineLoad !== loadSeq) return true
     apply(d)
     await loadPublishedMode(d)
     const [v, ds, ps] = await Promise.all([
@@ -122,6 +127,7 @@ async function load() {
       dsApi.list().catch(() => []),
       projectsApi.list().catch(() => [] as Project[]),
     ])
+    if (mineLoad !== loadSeq) return true
     versions.value = v
     projects.value = ps
     datasources.value = ds.map(smDatasource)
@@ -132,10 +138,14 @@ async function load() {
     selection.value = selectionIn(model.value, selection.value)
     question.value = pruneQuestion(question.value, model.value)
     if (d.published_version != null || d.editable) void ask()
+    return true
   } catch (e) {
-    loadError.value = errMessage(e)
+    if (mineLoad !== loadSeq) return false
+    if (detail.value) toast.error(errMessage(e))
+    else loadError.value = errMessage(e)
+    return false
   } finally {
-    loading.value = false
+    if (mineLoad === loadSeq) loading.value = false
   }
 }
 
@@ -145,6 +155,12 @@ const selection = ref<SmSel>(null)
 const question = ref<PanelQuestion>(emptyQuestion())
 
 const tab = ref<'diagram' | 'question'>('diagram')
+// the arrow keys move the focus with the tab (roving tabindex: the one left would not be reached again)
+async function pickTab(to: 'diagram' | 'question') {
+  tab.value = to
+  await nextTick()
+  document.getElementById(`smtab-${to}`)?.focus()
+}
 // the dimensions whose join was guessed when they were dropped, and not touched since
 const guessed = ref<string[]>([])
 const joinOf = (m: SmModel, alias: string) => JSON.stringify(tablesOf(m).find((t) => t.alias === alias)?.join ?? null)
@@ -179,7 +195,7 @@ const checkedWarnings = ref<SemanticWarning[] | null>(null)
 const warnedNow = computed(() => {
   const d = detail.value
   if (!d) return [] as SemanticWarning[]
-  return checkedWarnings.value ?? keyWarningsOf(d.last_check, d.draft_hash, d.published_version, d.state)
+  return checkedWarnings.value ?? keyWarningsOf(d.last_check, d.draft_hash, d.published_version, d.state, d.editable)
 })
 watch(warnedNow, (ws) => { keyWarnings.value = Object.fromEntries(keyWarningsByTable(ws)) }, { immediate: true })
 
@@ -247,12 +263,21 @@ async function saveNow(): Promise<boolean> {
 
 // the model moved (or was renamed) meanwhile: what the page holds of it is read again, the edits stay
 async function refreshMeta() {
+  const since = epoch
   try {
     const d = await api.get(id)
-    const mine = d.draft_hash === baseHash.value
-    // a reader keeps the published version on screen; an editor's asks follow the draft saved now
-    detail.value = d.editable ? d : { ...d, model: detail.value?.model ?? d.model }
-    if (!mine) stale.value = { hash: d.draft_hash }
+    // a save or a reload came in while this was read: it says nothing of the draft the page holds now
+    if (since !== epoch) return
+    if (!d.editable) {
+      // a reader keeps the published version on screen, and has no draft to save over (no «stale» for them);
+      // a version published since is read again
+      if (d.published_version !== detail.value?.published_version) { void load(); return }
+      detail.value = { ...d, model: detail.value?.model ?? d.model }
+      return
+    }
+    // an editor's asks follow the draft saved now
+    detail.value = d
+    if (d.draft_hash !== baseHash.value) stale.value = { hash: d.draft_hash }
   } catch (e) {
     toast.error(errMessage(e))
   }
@@ -260,9 +285,11 @@ async function refreshMeta() {
 
 async function reloadDraft() {
   if (!(await confirmAction(t('semanticDesigner.reloadConfirm'), 'discard'))) return
-  stale.value = null
-  problems.value = []
-  await load()
+  // what is on screen is dropped only when the new draft is read
+  if (await load()) {
+    stale.value = null
+    problems.value = []
+  }
 }
 
 async function overwrite() {
@@ -296,16 +323,20 @@ async function verify() {
 
 async function publish() {
   if (!editable.value || busy.value) return
+  // the draft was saved by someone else meanwhile: publishing would send out what this person has not seen
+  if (stale.value) return
   if (!(await save())) return
   busy.value = 'publish'
   problems.value = []
   try {
     const d = await api.publish(id)
+    epoch++
     detail.value = d
     savedModel.value = canonical(modelForSave(d.model))
     baseHash.value = d.draft_hash
     checkedWarnings.value = null
-    versions.value = await api.versions(id)
+    // published is published: the list of versions failing to read is no failure of the publishing
+    versions.value = await api.versions(id).catch(() => versions.value)
     await loadPublishedMode(d)
     toast.success(t('semanticModels.published', { name: d.name, version: d.published_version }))
     void ask()
@@ -326,6 +357,7 @@ async function restore(v: SemanticVersionListed) {
   busy.value = 'other'
   try {
     apply(await api.restore(id, v.version))
+    checkedWarnings.value = null
     guessed.value = []
     problems.value = []
     stale.value = null
@@ -426,7 +458,11 @@ async function follow(runId: number) {
     await new Promise((r) => setTimeout(r, delay))
     delay = nextPause(delay, since, 5000)
     if (pageGone || following !== runId) return
-    try { runs.value = await api.runs(id, 5) } catch { continue }
+    try { runs.value = await api.runs(id, 5) } catch (e) {
+      // the model is gone, or no longer seen: asking again will not mend it
+      if (isFinalFailure(e)) { following = null; return }
+      continue
+    }
     const w = runs.value.find((x) => x.run_id === runId)
     if (!w || w.status === 'SUCCESS' || w.status === 'FAILURE') {
       following = null
@@ -525,13 +561,14 @@ async function ask() {
     if (controller !== mine) return
     answer.value = a
   } catch (e: any) {
-    if (e?.name === 'AbortError' || mine.signal.aborted) return
     const f = classifyFailure(e, errMessage)
-    // a newer question took the place of this one
-    if (f.kind === 'conflict') return
+    // an aborted question is one a newer one took the place of; a 409 of one nobody replaced is the model's
+    // (its version moved: it is read again, and says what it is now)
+    const what = askFailureAction(f, e?.name === 'AbortError' || mine.signal.aborted)
+    if (what === 'ignore') return
     answer.value = null
     askError.value = f.message
-    if (f.kind === 'gone') await refreshMeta()
+    if (what === 'show-and-refresh') await refreshMeta()
   } finally {
     if (controller === mine) {
       asking.value = false
@@ -777,7 +814,7 @@ const published = computed(() => detail.value?.published_version ?? null)
               <button type="button" :disabled="!!busy" data-check @click="verify">
                 <LoaderCircle v-if="busy === 'check'" :size="14" class="spin" /><ShieldCheck v-else :size="14" /> {{ $t('semanticDesigner.verify') }}
               </button>
-              <button type="button" class="primary" :disabled="!!busy" data-publish @click="publish">
+              <button type="button" class="primary" :disabled="!!busy || !!stale" data-publish @click="publish">
                 <LoaderCircle v-if="busy === 'publish'" :size="14" class="spin" /><Send v-else :size="14" /> {{ $t('semanticModels.publish') }}
               </button>
               <button type="button" class="ib" :disabled="!!busy" :title="$t('semanticModels.duplicate')" :aria-label="$t('semanticModels.duplicate')" @click="duplicate"><Copy :size="14" /></button>
@@ -811,7 +848,7 @@ const published = computed(() => detail.value?.published_version ?? null)
 
         <div class="tabs" role="tablist" :aria-label="$t('semanticDesigner.tabs')">
           <button v-for="o in (['diagram', 'question'] as const)" :id="`smtab-${o}`" :key="o" type="button" role="tab" :aria-selected="tab === o" :aria-controls="`smpanel-${o}`"
-                  :tabindex="tab === o ? 0 : -1" :class="{ on: tab === o }" @click="tab = o" @keydown.right.prevent="tab = 'question'" @keydown.left.prevent="tab = 'diagram'">
+                  :tabindex="tab === o ? 0 : -1" :class="{ on: tab === o }" @click="tab = o" @keydown.right.prevent="pickTab('question')" @keydown.left.prevent="pickTab('diagram')">
             {{ o === 'diagram' ? $t('semanticDesigner.tabDiagram') : $t('semanticDesigner.tabQuestion') }}
           </button>
         </div>

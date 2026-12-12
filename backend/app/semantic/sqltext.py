@@ -96,8 +96,18 @@ class ModelTranslator(rsql.Translator):
             refuse_backslash(node.name)
         return super().translate(node)
 
+    _depth = 0
+
     def __call__(self, node: ex.Node) -> Sql:
-        out = super().__call__(node)
+        # the translator calls itself for every part of the formula: the guard reads the whole text once, at the
+        # outermost call (it holds every part's text), not again at every level, which grew as the square of the formula
+        self._depth += 1
+        try:
+            out = super().__call__(node)
+        finally:
+            self._depth -= 1
+        if self._depth:
+            return out
         engine = refused_by_the_guard(out.text)
         if engine:
             raise _unsupported(f"the {engine} engine would refuse its text (no subqueries, tables or functions that read "

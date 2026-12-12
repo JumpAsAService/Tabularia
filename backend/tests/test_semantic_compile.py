@@ -219,12 +219,37 @@ def test_the_values_of_a_filter_are_literals_never_pasted_text(world, value, exp
     ({"attribute": "Cliente", "op": "=", "values": ["a", "b"]}, "takes one value"),
     ({"attribute": "Cliente", "op": "=", "value": "a", "sql": "1=1"}, "is not a part of a filter"),
     ({"attribute": "Ghost", "op": "=", "value": "a"}, "there is no attribute «Ghost»"),
-    ({"attribute": "Data ordine", "op": "=", "value": "15/01/2024"}, "ISO format"),
+    ({"attribute": "Data ordine", "op": "=", "value": "15/01/2024"}, "wants a date, as 2025-01-31"),
     ({"op": "="}, "names an attribute"),
 ])
 def test_a_filter_that_cannot_be_applied_is_refused_with_its_reason(world, flt, words):
     with pytest.raises(Exception, match=words):
         count(world, flt)
+
+
+@pytest.mark.parametrize("engine", ["duckdb", "chdb"])
+@pytest.mark.parametrize("value", ["abc", "20240115", "2024-W03-1", "2024-01-15T00:00:00", "2024-02-30"])
+def test_a_date_filter_takes_an_iso_date_only_as_a_mistake_of_the_question(storage, engine, value):
+    """Not the engine's error, which a person who reads the model through its publisher is told only in general (a
+    400), and not two answers: DuckDB compared a date with «2024-01-15T00:00:00» where chDB refused it."""
+    from app.tasks import semantic_jobs
+
+    w = F.World(storage, engine=engine)
+    q = {"measures": ["Righe"], "filters": [{"attribute": "Data ordine", "op": ">=", "value": value}]}
+    out = semantic_jobs.run("query", w.payload(q), w.engines)
+    assert out["ok"] is False and out["error"] == "unprocessable" and "wants a date, as 2025-01-31" in out["detail"], out
+    assert w.rows({**q, "filters": [{**q["filters"][0], "value": "2025-01-01"}]}) == [{"Righe": 4}]
+
+
+def test_a_date_time_filter_takes_a_date_or_an_iso_date_time(world):
+    m = F.model()
+    m["attributes"].append({"name": "Quando", "table": "sales", "column": "ts"})
+    ts = F.SALES.with_columns(pl.col("order_date").cast(pl.Datetime).alias("ts"))
+    w = F.World(world.storage, model_json=m, sales=ts)
+    for value, n in (("2025-01-01", 4), ("2025-01-01T00:00:00", 4), ("2025-01-01 00:00:01", 3)):
+        assert w.rows({"measures": ["Righe"], "filters": [{"attribute": "Quando", "op": ">=", "value": value}]}) == [{"Righe": n}]
+    with pytest.raises(ModelError, match="wants a date-time"):
+        w.rows({"measures": ["Righe"], "filters": [{"attribute": "Quando", "op": ">=", "value": "2025-01-01T00:00:00Z"}]})
 
 
 # ── sorting, the limit, truncation ───────────────────────────────────────────

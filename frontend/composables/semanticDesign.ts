@@ -711,10 +711,11 @@ export function problemCounts(problems: SemanticProblem[]): Map<string, number> 
 /** The warnings about keys that repeat that hold for what is on screen: the draft's when it is the
  * very draft checked, else the published version's when the draft is that version unedited. */
 export function keyWarningsOf(
-  last: SemanticLastCheck | null | undefined, draftHash: string, publishedVersion: number | null, state: string,
+  last: SemanticLastCheck | null | undefined, draftHash: string, publishedVersion: number | null, state: string, editable = true,
 ): SemanticWarning[] {
-  if (last?.draft && last.draft.draft_hash === draftHash) return last.draft.warnings ?? []
-  if (last?.published && state === 'published' && last.published.version === publishedVersion) return last.published.warnings ?? []
+  // who only reads has the published version on screen: the draft's scan is about tables it may not have
+  if (editable && last?.draft && last.draft.draft_hash === draftHash) return last.draft.warnings ?? []
+  if (last?.published && last.published.version === publishedVersion && (state === 'published' || !editable)) return last.published.warnings ?? []
   return []
 }
 
@@ -770,6 +771,20 @@ export function classifyFailure(e: any, said: (e: any) => string): SmFailure {
   if (status === 404) return { kind: 'gone', message }
   if (status === 502 || status === 503 || status === 504) return { kind: 'unavailable', message }
   return { kind: 'other', message, status }
+}
+
+/** What a question that failed asks of the page: nothing (it was aborted, a newer one took its place), to
+ * say the words, or to say them and read the model again (it is gone, or its published version moved: a
+ * 409 of a question that nobody replaced is the model's, not «a newer question», which was aborted). */
+export function askFailureAction(f: SmFailure, aborted: boolean): 'ignore' | 'show' | 'show-and-refresh' {
+  if (aborted) return 'ignore'
+  return f.kind === 'gone' || f.kind === 'conflict' ? 'show-and-refresh' : 'show'
+}
+
+/** A failure that asking again will not mend (the model is gone, or no longer seen): polling stops. */
+export function isFinalFailure(e: any): boolean {
+  const s = failureStatus(e)
+  return s === 403 || s === 404
 }
 
 // ── the answer ───────────────────────────────────────────────────────────────

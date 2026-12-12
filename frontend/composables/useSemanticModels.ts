@@ -217,6 +217,19 @@ export function semanticRunLine(w: SemanticRun, t: SemanticRunWords, fmt: { coun
   return `${by ? `${what} · ${by}` : what}${v}`
 }
 
+/** The model as this person sees it: an editor the detail with its draft; whoever only reads, the
+ * PUBLISHED version in place of the draft (a model never published has none: its draft stays unseen
+ * by them, the page shows an empty state). When the published version cannot be read the error goes
+ * up: the draft is never the fallback of a reader. */
+export async function readableDetail(
+  api: { get: (id: number) => Promise<SemanticModelDetail>, version: (id: number, version: number) => Promise<SemanticVersion> }, id: number,
+): Promise<SemanticModelDetail> {
+  const d = await api.get(id)
+  if (d.editable || d.published_version == null) return d
+  const pub = await api.version(id, d.published_version)
+  return { ...d, model: pub.model }
+}
+
 export function useSemanticModels() {
   const { apiFetch } = useApiClient()
   return {
