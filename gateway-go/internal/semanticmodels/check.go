@@ -1,0 +1,734 @@
+package semanticmodels
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
+)
+
+// The limits of a model: a model is something a person draws, not a data dump, and the engine
+// compiles every question over it, so what is huge is refused rather than stored.
+const (
+	// MaxBytes is the size of a model's JSON.
+	MaxBytes = 1 << 20
+	// MaxTables counts the facts too.
+	MaxTables      = 64
+	MaxAttributes  = 500
+	MaxMeasures    = 500
+	MaxHierarchies = 100
+	MaxLevels      = 20
+	MaxKeyPairs    = 8
+	MaxRowRules    = 20
+	// MaxExpression is the length of a formula, in characters: the engine parses it, so its own
+	// limits apply too, but a megabyte of text is no formula.
+	MaxExpression = 4000
+	MaxName       = 120
+	MaxColumn     = 255
+	MaxAlias      = 64
+	MaxFormat     = 100
+	MaxText       = 2000
+)
+
+// Format is the only format of a model's JSON there is.
+const Format = 1
+
+// Modes of a model.
+const (
+	ModeLive         = "live"
+	ModeMaterialized = "materialized"
+)
+
+// DateLevels are the stable keys of the levels `dates: true` adds to an attribute, in the
+// model's JSON (the interface says them in the person's language).
+var DateLevels = []string{"year", "quarter", "month", "day", "week"}
+
+var aliasRe = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
+
+// Problem is one thing wrong with one element of a model: where it is (a path as the JSON is,
+// `tables[1].join.from`), the element in words and what is wrong. A save answers 422 with all
+// of them, so that the designer shows each next to its item.
+type Problem struct {
+	Path    string `json:"path"`
+	Item    string `json:"item,omitempty"`
+	Message string `json:"message"`
+}
+
+func (p Problem) Error() string { return p.Path + ": " + p.Message }
+
+// Refused is a model that cannot be saved (422): every problem found, sorted by path.
+type Refused struct {
+	Problems []Problem
+}
+
+func (r *Refused) Error() string {
+	return fmt.Sprintf("semantic models: the model has %d problems", len(r.Problems))
+}
+
+// Definition is a model as the gateway reads it once its shape is right. The gateway keeps
+// the JSON as it was sent (compacted): the engine reads the expressions, which are only
+// strings here.
+type Definition struct {
+	Format       int
+	Facts        *Table // nil only in a draft with no table yet
+	Tables       []Table
+	Attributes   []Attribute
+	Hierarchies  []Hierarchy
+	Measures     []Measure
+	Mode         string
+	Materialized *Materialized
+	RowRules     []RowRule
+}
+
+// Table is the facts' or a dimension's: an alias, a datasource of the catalog and, for a
+// dimension, how it joins (many to one, from a table already in the model).
+type Table struct {
+	Alias        string
+	DatasourceID int64
+	Join         *Join
+}
+
+// Join says «from» which table, on which pairs of columns [column of from, column of this table].
+type Join struct {
+	From string
+	On   [][2]string
+}
+
+// Attribute is what a question groups and filters by: a column, or a row-level expression.
+type Attribute struct {
+	Name, Table, Column, Expression, Description string
+	Dates, Hidden                                bool
+}
+
+// Measure is an aggregate expression.
+type Measure struct {
+	Name, Expression, Format, Description string
+	Certified, Hidden                     bool
+}
+
+// Hierarchy is an ordered list of attributes (or date levels) to drill down.
+type Hierarchy struct {
+	Name   string
+	Levels []string
+}
+
+// Materialized holds the name and the folder of the datasource a materialized model writes.
+type Materialized struct {
+	Name      string
+	ProjectID int64
+}
+
+// RowRule filters a model's rows by an attribute, through a permissions datasource.
+type RowRule struct {
+	Attribute   string
+	Permissions Permissions
+}
+
+// Permissions names the datasource that says who sees which value, and its two columns.
+type Permissions struct {
+	DatasourceID int64
+	Who, Value   string
+}
+
+// Skeleton is the draft of a model just made: no table yet, nothing to ask.
+func Skeleton() []byte {
+	return []byte(`{"format":1,"tables":[],"attributes":[],"hierarchies":[],"measures":[],"mode":"live"}`)
+}
+
+type checker struct {
+	problems []Problem
+}
+
+func (c *checker) add(path, item, format string, args ...any) {
+	c.problems = append(c.problems, Problem{Path: path, Item: item, Message: fmt.Sprintf(format, args...)})
+}
+
+// object reads `v` as an object whose keys are among `allowed`; false when it is not one.
+func (c *checker) object(v any, path, item string, allowed ...string) (map[string]any, bool) {
+	o, isObject := v.(map[string]any)
+	if !isObject {
+		c.add(path, item, "It must be an object")
+		return nil, false
+	}
+	ok := true
+	for _, k := range sortedKeys(o) {
+		known := false
+		for _, a := range allowed {
+			known = known || a == k
+		}
+		if !known {
+			c.add(join(path, k), item, "«%s» is not a field of this element", k)
+			ok = false
+		}
+	}
+	return o, ok
+}
+
+func sortedKeys(o map[string]any) []string {
+	keys := make([]string, 0, len(o))
+	for k := range o {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func join(path, key string) string {
+	if path == "" {
+		return key
+	}
+	return path + "." + key
+}
+
+func index(path string, i int) string { return fmt.Sprintf("%s[%d]", path, i) }
+
+// str reads a string field: absent is "" (and a problem when required), another type is a problem.
+func (c *checker) str(o map[string]any, key, path, item string, required bool, max int) string {
+	v, present := o[key]
+	if !present || v == nil {
+		if required {
+			c.add(join(path, key), item, "«%s» is needed", key)
+		}
+		return ""
+	}
+	s, ok := v.(string)
+	if !ok {
+		c.add(join(path, key), item, "«%s» must be a text", key)
+		return ""
+	}
+	if required && strings.TrimSpace(s) == "" {
+		c.add(join(path, key), item, "«%s» must not be empty", key)
+		return ""
+	}
+	if utf8.RuneCountInString(s) > max {
+		c.add(join(path, key), item, "«%s» is longer than %d characters", key, max)
+		return ""
+	}
+	return s
+}
+
+func (c *checker) boolean(o map[string]any, key, path, item string) bool {
+	v, present := o[key]
+	if !present || v == nil {
+		return false
+	}
+	b, ok := v.(bool)
+	if !ok {
+		c.add(join(path, key), item, "«%s» must be true or false", key)
+	}
+	return b
+}
+
+// integer reads a whole number field (a datasource's or a folder's id).
+func (c *checker) integer(o map[string]any, key, path, item string) (int64, bool) {
+	v, present := o[key]
+	if !present || v == nil {
+		c.add(join(path, key), item, "«%s» is needed", key)
+		return 0, false
+	}
+	n, ok := v.(json.Number)
+	if ok {
+		if i, err := n.Int64(); err == nil && i > 0 && i <= 2147483647 {
+			return i, true
+		}
+	}
+	c.add(join(path, key), item, "«%s» must be the id of an existing item, a whole number", key)
+	return 0, false
+}
+
+// list reads an array field with at most max elements; absent is empty.
+func (c *checker) list(o map[string]any, key, path, item string, max int) []any {
+	v, present := o[key]
+	if !present || v == nil {
+		return nil
+	}
+	l, ok := v.([]any)
+	if !ok {
+		c.add(join(path, key), item, "«%s» must be a list", key)
+		return nil
+	}
+	if len(l) > max {
+		c.add(join(path, key), item, "There are more than %d elements in «%s»", max, key)
+		return nil
+	}
+	return l
+}
+
+// name checks the name of an attribute, a measure or a hierarchy: the interface shows it, formulas
+// name measures by it in brackets, and a date level is `<attribute>.<level>`, so none of
+// «.», «[» and «]» can be in it.
+func (c *checker) name(o map[string]any, path, item string) string {
+	n := c.str(o, "name", path, item, true, MaxName)
+	if n == "" {
+		return ""
+	}
+	if n != strings.TrimSpace(n) {
+		c.add(join(path, "name"), item, "The name must not start or end with a space")
+	}
+	if strings.ContainsAny(n, ".[]") {
+		c.add(join(path, "name"), item, "The name must not contain «.», «[» or «]»: formulas and date levels use them")
+	}
+	for _, r := range n {
+		if unicode.IsControl(r) {
+			c.add(join(path, "name"), item, "The name must not contain control characters")
+			break
+		}
+	}
+	return n
+}
+
+func (c *checker) alias(o map[string]any, path, item string) string {
+	a := c.str(o, "alias", path, item, true, MaxAlias)
+	if a != "" && !aliasRe.MatchString(a) {
+		c.add(join(path, "alias"), item, "The alias may hold only letters, digits and «_»")
+		return ""
+	}
+	return a
+}
+
+// Check reads a model's JSON and says everything wrong with its shape, or gives it as a Definition.
+// A model published needs its facts (`publish`); a draft may have no table yet. The
+// expressions are not read here: they are strings of a reasonable length, the engine checks
+// them. The datasources are not looked up here either (CheckAccess).
+func Check(raw []byte, publish bool) (*Definition, []Problem) {
+	if len(raw) > MaxBytes {
+		return nil, []Problem{{Path: "", Message: fmt.Sprintf("The model is larger than %d bytes", MaxBytes)}}
+	}
+	// the decoder reads bytes that are not UTF-8 as U+FFFD, but the draft is stored as it was
+	// sent, and the database refuses them (and a NUL in a text): refused here, as a 422
+	if !utf8.Valid(raw) || bytes.Contains(raw, []byte(`\u0000`)) {
+		return nil, []Problem{{Path: "", Message: "The model is not valid UTF-8 text, or holds a NUL character"}}
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var top any
+	if err := dec.Decode(&top); err != nil || dec.More() {
+		return nil, []Problem{{Path: "", Message: "The model is not valid JSON"}}
+	}
+	c := &checker{}
+	def := c.definition(top, publish)
+	if len(c.problems) > 0 {
+		sort.SliceStable(c.problems, func(i, j int) bool { return c.problems[i].Path < c.problems[j].Path })
+		return nil, c.problems
+	}
+	return def, nil
+}
+
+func (c *checker) definition(top any, publish bool) *Definition {
+	o, _ := c.object(top, "", "The model", "format", "facts", "tables", "attributes", "hierarchies", "measures", "mode",
+		"materialized", "row_rules")
+	if o == nil {
+		return nil
+	}
+	def := &Definition{}
+	if n, isNum := o["format"].(json.Number); !isNum || n.String() != "1" {
+		c.add("format", "The model", "«format» must be %d", Format)
+	} else {
+		def.Format = Format
+	}
+
+	// tables, by alias: the facts first
+	aliases := map[string]bool{}
+	item := func(alias string) string { return "table «" + alias + "»" }
+	if f, present := o["facts"]; present && f != nil {
+		fo, _ := c.object(f, "facts", "The facts", "alias", "datasource_id")
+		if fo != nil {
+			t := Table{Alias: c.alias(fo, "facts", "The facts")}
+			if id, ok := c.integer(fo, "datasource_id", "facts", "The facts"); ok {
+				t.DatasourceID = id
+			}
+			if t.Alias != "" {
+				aliases[t.Alias] = true
+			}
+			def.Facts = &t
+		}
+	} else if publish {
+		c.add("facts", "The model", "A model needs its facts to be published: the table that holds what is measured")
+	}
+
+	rawTables := c.list(o, "tables", "", "The model", MaxTables-1)
+	for i, tv := range rawTables {
+		path := index("tables", i)
+		to, _ := c.object(tv, path, "A table", "alias", "datasource_id", "join")
+		if to == nil {
+			continue
+		}
+		t := Table{Alias: c.alias(to, path, "A table")}
+		it := "A table"
+		if t.Alias != "" {
+			it = item(t.Alias)
+			if aliases[t.Alias] {
+				c.add(join(path, "alias"), it, "The alias «%s» is already used by another table", t.Alias)
+			}
+			aliases[t.Alias] = true
+		}
+		if id, ok := c.integer(to, "datasource_id", path, it); ok {
+			t.DatasourceID = id
+		}
+		if jv, present := to["join"]; !present || jv == nil {
+			c.add(join(path, "join"), it, "A table other than the facts must say how it joins")
+		} else if jo, _ := c.object(jv, join(path, "join"), it, "from", "on"); jo != nil {
+			j := &Join{From: c.str(jo, "from", join(path, "join"), it, true, MaxAlias)}
+			for k, pv := range c.list(jo, "on", join(path, "join"), it, MaxKeyPairs) {
+				pp := index(join(join(path, "join"), "on"), k)
+				pair, isList := pv.([]any)
+				if !isList || len(pair) != 2 {
+					c.add(pp, it, "A key is a pair: the column of the table it joins from and the column of this one")
+					continue
+				}
+				var cols [2]string
+				good := true
+				for m := range pair {
+					s, isStr := pair[m].(string)
+					if !isStr || strings.TrimSpace(s) == "" || utf8.RuneCountInString(s) > MaxColumn {
+						c.add(index(pp, m), it, "A column name must be a text that is not empty")
+						good = false
+						continue
+					}
+					cols[m] = s
+				}
+				if good {
+					j.On = append(j.On, cols)
+				}
+			}
+			if jl, _ := jo["on"].([]any); len(jl) == 0 {
+				c.add(join(join(path, "join"), "on"), it, "A join needs at least one pair of key columns")
+			}
+			t.Join = j
+		}
+		def.Tables = append(def.Tables, t)
+	}
+	if len(rawTables) == 0 {
+		def.Tables = []Table{}
+	}
+	c.joinTree(def, aliases)
+
+	// attributes and measures share one namespace: a question names either
+	names := map[string]string{}
+	rawAttrs := c.list(o, "attributes", "", "The model", MaxAttributes)
+	attrByName := map[string]Attribute{}
+	for i, av := range rawAttrs {
+		path := index("attributes", i)
+		ao, _ := c.object(av, path, "An attribute", "name", "table", "column", "expression", "dates", "description", "hidden")
+		if ao == nil {
+			continue
+		}
+		a := Attribute{Name: c.name(ao, path, "An attribute")}
+		it := "An attribute"
+		if a.Name != "" {
+			it = "attribute «" + a.Name + "»"
+			if names[a.Name] != "" {
+				c.add(join(path, "name"), it, "The name «%s» is already used by %s", a.Name, names[a.Name])
+			}
+			names[a.Name] = it
+		}
+		a.Table = c.str(ao, "table", path, it, true, MaxAlias)
+		if a.Table != "" && !aliases[a.Table] {
+			c.add(join(path, "table"), it, "There is no table «%s» in the model", a.Table)
+		}
+		a.Column = c.str(ao, "column", path, it, false, MaxColumn)
+		a.Expression = c.str(ao, "expression", path, it, false, MaxExpression)
+		hasColumn, hasExpr := strings.TrimSpace(a.Column) != "", strings.TrimSpace(a.Expression) != ""
+		switch {
+		case hasColumn && hasExpr:
+			c.add(path, it, "An attribute is a column or an expression, not both")
+		case !hasColumn && !hasExpr:
+			c.add(path, it, "An attribute needs a column or an expression")
+		}
+		a.Dates = c.boolean(ao, "dates", path, it)
+		a.Hidden = c.boolean(ao, "hidden", path, it)
+		a.Description = c.str(ao, "description", path, it, false, MaxText)
+		def.Attributes = append(def.Attributes, a)
+		if a.Name != "" {
+			attrByName[a.Name] = a
+		}
+	}
+	if def.Attributes == nil {
+		def.Attributes = []Attribute{}
+	}
+
+	rawMeasures := c.list(o, "measures", "", "The model", MaxMeasures)
+	for i, mv := range rawMeasures {
+		path := index("measures", i)
+		mo, _ := c.object(mv, path, "A measure", "name", "expression", "format", "description", "certified", "hidden")
+		if mo == nil {
+			continue
+		}
+		m := Measure{Name: c.name(mo, path, "A measure")}
+		it := "A measure"
+		if m.Name != "" {
+			it = "measure «" + m.Name + "»"
+			if names[m.Name] != "" {
+				c.add(join(path, "name"), it, "The name «%s» is already used by %s", m.Name, names[m.Name])
+			}
+			names[m.Name] = it
+		}
+		m.Expression = c.str(mo, "expression", path, it, true, MaxExpression)
+		m.Format = c.str(mo, "format", path, it, false, MaxFormat)
+		m.Description = c.str(mo, "description", path, it, false, MaxText)
+		m.Certified = c.boolean(mo, "certified", path, it)
+		m.Hidden = c.boolean(mo, "hidden", path, it)
+		def.Measures = append(def.Measures, m)
+	}
+	if def.Measures == nil {
+		def.Measures = []Measure{}
+	}
+
+	hierNames := map[string]bool{}
+	for i, hv := range c.list(o, "hierarchies", "", "The model", MaxHierarchies) {
+		path := index("hierarchies", i)
+		ho, _ := c.object(hv, path, "A hierarchy", "name", "levels")
+		if ho == nil {
+			continue
+		}
+		h := Hierarchy{Name: c.name(ho, path, "A hierarchy")}
+		it := "A hierarchy"
+		if h.Name != "" {
+			it = "hierarchy «" + h.Name + "»"
+			if hierNames[h.Name] {
+				c.add(join(path, "name"), it, "The name «%s» is already used by another hierarchy", h.Name)
+			}
+			hierNames[h.Name] = true
+		}
+		levels := c.list(ho, "levels", path, it, MaxLevels)
+		if len(levels) == 0 {
+			c.add(join(path, "levels"), it, "A hierarchy needs at least one level")
+		}
+		seen := map[string]bool{}
+		for k, lv := range levels {
+			lp := index(join(path, "levels"), k)
+			s, isStr := lv.(string)
+			if !isStr || s == "" {
+				c.add(lp, it, "A level is the name of an attribute")
+				continue
+			}
+			if seen[s] {
+				c.add(lp, it, "The level «%s» is there twice", s)
+			}
+			seen[s] = true
+			if !levelExists(s, attrByName) {
+				c.add(lp, it, "«%s» is no attribute of the model, nor a date level of one that has «dates»: a date level is written <attribute>.<%s>",
+					s, strings.Join(DateLevels, "|"))
+			}
+			h.Levels = append(h.Levels, s)
+		}
+		def.Hierarchies = append(def.Hierarchies, h)
+	}
+	if def.Hierarchies == nil {
+		def.Hierarchies = []Hierarchy{}
+	}
+
+	// mode, and where a materialized model writes
+	def.Mode = ModeLive
+	if mv, present := o["mode"]; present && mv != nil {
+		if s, isStr := mv.(string); isStr && (s == ModeLive || s == ModeMaterialized) {
+			def.Mode = s
+		} else {
+			c.add("mode", "The model", "«mode» is «%s» or «%s»", ModeLive, ModeMaterialized)
+		}
+	}
+	if mv, present := o["materialized"]; present && mv != nil {
+		mo, _ := c.object(mv, "materialized", "The materialized table", "name", "project_id")
+		if mo != nil {
+			m := Materialized{Name: c.str(mo, "name", "materialized", "The materialized table", true, MaxName)}
+			if id, ok := c.integer(mo, "project_id", "materialized", "The materialized table"); ok {
+				m.ProjectID = id
+			}
+			def.Materialized = &m
+		}
+	} else if def.Mode == ModeMaterialized {
+		c.add("materialized", "The model", "A materialized model needs the name and the folder of the datasource it writes")
+	}
+
+	for i, rv := range c.list(o, "row_rules", "", "The model", MaxRowRules) {
+		path := index("row_rules", i)
+		it := "A row rule"
+		ro, _ := c.object(rv, path, it, "attribute", "permissions")
+		if ro == nil {
+			continue
+		}
+		r := RowRule{Attribute: c.str(ro, "attribute", path, it, true, MaxName)}
+		if r.Attribute != "" {
+			it = "row rule on «" + r.Attribute + "»"
+			if _, known := attrByName[r.Attribute]; !known {
+				c.add(join(path, "attribute"), it, "There is no attribute «%s» in the model", r.Attribute)
+			}
+		}
+		pp := join(path, "permissions")
+		if pv, present := ro["permissions"]; !present || pv == nil {
+			c.add(pp, it, "A row rule needs the datasource that says who sees which value")
+		} else if po, _ := c.object(pv, pp, it, "datasource_id", "who", "value"); po != nil {
+			if id, ok := c.integer(po, "datasource_id", pp, it); ok {
+				r.Permissions.DatasourceID = id
+			}
+			r.Permissions.Who = c.str(po, "who", pp, it, true, MaxColumn)
+			r.Permissions.Value = c.str(po, "value", pp, it, true, MaxColumn)
+		}
+		def.RowRules = append(def.RowRules, r)
+	}
+	return def
+}
+
+// levelExists: an attribute's name, or `<attribute>.<level>` of one with dates.
+func levelExists(s string, attrs map[string]Attribute) bool {
+	if _, ok := attrs[s]; ok {
+		return true
+	}
+	name, level, found := strings.Cut(s, ".")
+	if a, ok := attrs[name]; !found || !ok || !a.Dates {
+		return false
+	}
+	for _, l := range DateLevels {
+		if l == level {
+			return true
+		}
+	}
+	return false
+}
+
+// joinTree checks that every dimension joins from a table of the model and that the joins make
+// a tree from the facts: a table whose chain of «from» does not end at the facts is in a cycle
+// (or hangs from one), and a table has one «from», so there is one path between two tables.
+func (c *checker) joinTree(def *Definition, aliases map[string]bool) {
+	from := map[string]string{}
+	for i, t := range def.Tables {
+		if t.Alias == "" || t.Join == nil || t.Join.From == "" {
+			continue
+		}
+		path := join(join(index("tables", i), "join"), "from")
+		it := "table «" + t.Alias + "»"
+		switch {
+		case !aliases[t.Join.From]:
+			c.add(path, it, "There is no table «%s» in the model to join from", t.Join.From)
+		case t.Join.From == t.Alias:
+			c.add(path, it, "A table cannot join from itself")
+		default:
+			from[t.Alias] = t.Join.From
+		}
+	}
+	if def.Facts == nil || def.Facts.Alias == "" {
+		return
+	}
+	for i, t := range def.Tables {
+		if t.Alias == "" || from[t.Alias] == "" {
+			continue
+		}
+		cur, steps := t.Alias, 0
+		for cur != def.Facts.Alias && steps <= len(def.Tables) {
+			next, ok := from[cur]
+			if !ok {
+				// its chain ends at a table that has a problem of its own (said above)
+				cur = def.Facts.Alias
+				break
+			}
+			cur = next
+			steps++
+		}
+		if cur != def.Facts.Alias {
+			c.add(join(join(index("tables", i), "join"), "from"), "table «"+t.Alias+"»",
+				"The joins go round in a circle and never reach the facts: every table must join, through others if need be, from the facts")
+		}
+	}
+}
+
+// DatasourceRef is a datasource a model names, with where it is named.
+type DatasourceRef struct {
+	Path string
+	Item string
+	ID   int64
+}
+
+// Datasources lists the datasources a model names: the facts', the dimensions' and the
+// permissions' of its row rules.
+func (d *Definition) Datasources() []DatasourceRef {
+	var out []DatasourceRef
+	if d.Facts != nil && d.Facts.DatasourceID != 0 {
+		out = append(out, DatasourceRef{"facts.datasource_id", "The facts", d.Facts.DatasourceID})
+	}
+	for i, t := range d.Tables {
+		out = append(out, DatasourceRef{join(index("tables", i), "datasource_id"), "table «" + t.Alias + "»", t.DatasourceID})
+	}
+	for i, r := range d.RowRules {
+		out = append(out, DatasourceRef{join(join(index("row_rules", i), "permissions"), "datasource_id"),
+			"row rule on «" + r.Attribute + "»", r.Permissions.DatasourceID})
+	}
+	return out
+}
+
+// CheckAccess looks up what a model names in the catalog, for the person who saves it: every
+// datasource must exist and be readable by them (VIEW on its folder), and the folder a
+// materialized model writes to must exist and be one they may write in (EDIT). A datasource
+// that does not exist and one they may not read are said alike, so that a save does not tell
+// what is there to someone who may not see it.
+func CheckAccess(ctx context.Context, c *perm.Checker, q perm.Querier, def *Definition) ([]Problem, error) {
+	refs := def.Datasources()
+	var problems []Problem
+	if len(refs) > 0 {
+		ids := make([]int64, 0, len(refs))
+		for _, r := range refs {
+			ids = append(ids, r.ID)
+		}
+		rows, err := q.Query(ctx, `SELECT id, project_id FROM datasources WHERE id = ANY($1)`, ids)
+		if err != nil {
+			return nil, err
+		}
+		folder := map[int64]int64{}
+		for rows.Next() {
+			var id, project int64
+			if err := rows.Scan(&id, &project); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			folder[id] = project
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		may := map[int64]bool{}
+		for _, r := range refs {
+			project, found := folder[r.ID]
+			ok := false
+			if found {
+				seen, known := may[project]
+				if !known {
+					var err error
+					if seen, err = c.Has(ctx, project, perm.View); err != nil {
+						return nil, err
+					}
+					may[project] = seen
+				}
+				ok = seen
+			}
+			if !ok {
+				problems = append(problems, Problem{Path: r.Path, Item: r.Item,
+					Message: fmt.Sprintf("There is no datasource %d that you may read", r.ID)})
+			}
+		}
+	}
+	if def.Materialized != nil && def.Materialized.ProjectID != 0 {
+		var one int
+		err := q.QueryRow(ctx, `SELECT 1 FROM projects WHERE id = $1`, def.Materialized.ProjectID).Scan(&one)
+		ok := err == nil
+		if ok {
+			if ok, err = c.Has(ctx, def.Materialized.ProjectID, perm.Edit); err != nil {
+				return nil, err
+			}
+		} else if !isNoRows(err) {
+			return nil, err
+		}
+		if !ok {
+			problems = append(problems, Problem{Path: "materialized.project_id", Item: "The materialized table",
+				Message: fmt.Sprintf("There is no folder %d that you may write in", def.Materialized.ProjectID)})
+		}
+	}
+	sort.SliceStable(problems, func(i, j int) bool { return problems[i].Path < problems[j].Path })
+	return problems, nil
+}

@@ -1,0 +1,281 @@
+package semanticmodels
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+)
+
+// The shape of a model (docs/specs/semantic-models.md, «The model»): the valid ones, and each
+// way a model can be wrong, said at the element it is wrong in.
+
+// valid is the spec's own example.
+const valid = `{
+  "format": 1,
+  "facts": {"alias": "sales", "datasource_id": 41},
+  "tables": [
+    {"alias": "customer", "datasource_id": 12, "join": {"from": "sales", "on": [["customer_id", "id"]]}},
+    {"alias": "region", "datasource_id": 13, "join": {"from": "customer", "on": [["region_code", "code"]]}},
+    {"alias": "calendar", "datasource_id": 9, "join": {"from": "sales", "on": [["order_date", "day"]]}}
+  ],
+  "attributes": [
+    {"name": "Cliente", "table": "customer", "column": "name"},
+    {"name": "Regione", "table": "region", "column": "name"},
+    {"name": "Fascia", "table": "customer", "expression": "IF([customer.age] < 30, \"Giovani\", \"Adulti\")"},
+    {"name": "Data ordine", "table": "sales", "column": "order_date", "dates": true}
+  ],
+  "hierarchies": [
+    {"name": "Geografia", "levels": ["Regione", "Cliente"]},
+    {"name": "Calendario", "levels": ["Data ordine.year", "Data ordine.quarter", "Data ordine.month"]}
+  ],
+  "measures": [
+    {"name": "Ricavi", "expression": "SUM([sales.amount])", "format": "#,##0.00 €"},
+    {"name": "Costi", "expression": "SUM([sales.cost])", "certified": true},
+    {"name": "Margine %", "expression": "ROUND(100 * ([Ricavi] - [Costi]) / [Ricavi], 1)", "hidden": false},
+    {"name": "Clienti", "expression": "COUNTDISTINCT([sales.customer_id])", "description": "How many"}
+  ],
+  "mode": "materialized",
+  "materialized": {"name": "Vendite — modello", "project_id": 4},
+  "row_rules": [{"attribute": "Regione", "permissions": {"datasource_id": 77, "who": "utente", "value": "regione"}}]
+}`
+
+// edited is `valid` with one change made on the decoded JSON.
+func edited(t *testing.T, change func(m map[string]any)) []byte {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(valid), &m); err != nil {
+		t.Fatal(err)
+	}
+	change(m)
+	out, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func list(m map[string]any, key string) []any      { return m[key].([]any) }
+func obj(v any) map[string]any                     { return v.(map[string]any) }
+func table(m map[string]any, i int) map[string]any { return obj(list(m, "tables")[i]) }
+
+func TestTheSpecsOwnModelIsValid(t *testing.T) {
+	def, problems := Check([]byte(valid), true)
+	if len(problems) > 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	if def.Facts.Alias != "sales" || len(def.Tables) != 3 || len(def.Attributes) != 4 || len(def.Measures) != 4 ||
+		def.Mode != ModeMaterialized || def.Materialized.ProjectID != 4 || def.RowRules[0].Permissions.DatasourceID != 77 {
+		t.Errorf("read wrong: %+v", def)
+	}
+	if got := def.Datasources(); len(got) != 5 {
+		t.Errorf("the datasources named: %v", got)
+	}
+}
+
+func TestADraftMayBeEmptyAndAModelToPublishMayNot(t *testing.T) {
+	if _, problems := Check(Skeleton(), false); len(problems) > 0 {
+		t.Errorf("the empty draft: %v", problems)
+	}
+	_, problems := Check(Skeleton(), true)
+	if len(problems) != 1 || problems[0].Path != "facts" {
+		t.Errorf("an empty model to publish: %v", problems)
+	}
+	// a model with only its facts, no attribute and no measure, is a model: nothing to ask yet
+	only := []byte(`{"format":1,"facts":{"alias":"sales","datasource_id":1}}`)
+	if _, problems := Check(only, true); len(problems) > 0 {
+		t.Errorf("a model with only its facts: %v", problems)
+	}
+}
+
+func TestEachWayAModelCanBeWrong(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		change func(m map[string]any)
+		path   string // the path of the first problem
+		said   string // what its message says
+	}{
+		{"another format", func(m map[string]any) { m["format"] = 2 }, "format", "format"},
+		{"no format", func(m map[string]any) { delete(m, "format") }, "format", "format"},
+		{"an unknown field", func(m map[string]any) { m["colour"] = "red" }, "colour", "not a field"},
+		{"an alias with a space", func(m map[string]any) { table(m, 0)["alias"] = "my customer" }, "tables[0].alias", "letters, digits"},
+		{"an empty alias", func(m map[string]any) { table(m, 0)["alias"] = "" }, "tables[0].alias", "must not be empty"},
+		{"a repeated alias", func(m map[string]any) { table(m, 1)["alias"] = "customer" }, "tables[1].alias", "already used"},
+		{"an alias that is the facts'", func(m map[string]any) { table(m, 0)["alias"] = "sales" }, "tables[0].alias", "already used"},
+		{"a datasource that is not a number", func(m map[string]any) { table(m, 0)["datasource_id"] = "12" }, "tables[0].datasource_id", "whole number"},
+		{"a datasource that is fractional", func(m map[string]any) { table(m, 0)["datasource_id"] = 1.5 }, "tables[0].datasource_id", "whole number"},
+		{"a datasource missing", func(m map[string]any) { delete(table(m, 0), "datasource_id") }, "tables[0].datasource_id", "needed"},
+		{"a table with no join", func(m map[string]any) { delete(table(m, 0), "join") }, "tables[0].join", "how it joins"},
+		{"a join from nowhere", func(m map[string]any) { obj(table(m, 0)["join"])["from"] = "ghost" }, "tables[0].join.from", "no table «ghost»"},
+		{"a table that joins from itself", func(m map[string]any) { obj(table(m, 0)["join"])["from"] = "customer" }, "tables[0].join.from", "itself"},
+		{"a cycle", func(m map[string]any) {
+			obj(table(m, 0)["join"])["from"] = "region" // customer from region, region from customer
+		}, "tables[0].join.from", "circle"},
+		{"no key pairs", func(m map[string]any) { obj(table(m, 0)["join"])["on"] = []any{} }, "tables[0].join.on", "at least one"},
+		{"a key that is not a pair", func(m map[string]any) { obj(table(m, 0)["join"])["on"] = []any{[]any{"a"}} }, "tables[0].join.on[0]", "pair"},
+		{"an empty key column", func(m map[string]any) { obj(table(m, 0)["join"])["on"] = []any{[]any{"a", " "}} }, "tables[0].join.on[0][1]", "not empty"},
+		{"too many key pairs", func(m map[string]any) {
+			pairs := make([]any, MaxKeyPairs+1)
+			for i := range pairs {
+				pairs[i] = []any{"a", "b"}
+			}
+			obj(table(m, 0)["join"])["on"] = pairs
+		}, "tables[0].join.on", "more than"},
+		{"an attribute on a table that is not there", func(m map[string]any) { obj(list(m, "attributes")[0])["table"] = "ghost" },
+			"attributes[0].table", "no table «ghost»"},
+		{"an attribute with neither column nor expression", func(m map[string]any) { delete(obj(list(m, "attributes")[0]), "column") },
+			"attributes[0]", "needs a column or an expression"},
+		{"an attribute with both", func(m map[string]any) { obj(list(m, "attributes")[0])["expression"] = "1" }, "attributes[0]", "not both"},
+		{"an attribute named like a measure", func(m map[string]any) { obj(list(m, "measures")[0])["name"] = "Cliente" },
+			"measures[0].name", "already used by attribute «Cliente»"},
+		{"two attributes of one name", func(m map[string]any) { obj(list(m, "attributes")[1])["name"] = "Cliente" }, "attributes[1].name", "already used"},
+		{"a name with a dot", func(m map[string]any) { obj(list(m, "attributes")[0])["name"] = "Cliente.nome" }, "attributes[0].name", "must not contain"},
+		{"a name with brackets", func(m map[string]any) { obj(list(m, "measures")[0])["name"] = "[Ricavi]" }, "measures[0].name", "must not contain"},
+		{"a name with a space at its end", func(m map[string]any) { obj(list(m, "measures")[0])["name"] = "Ricavi " }, "measures[0].name", "space"},
+		{"a name that is empty", func(m map[string]any) { obj(list(m, "attributes")[0])["name"] = "" }, "attributes[0].name", "must not be empty"},
+		{"dates that is not a boolean", func(m map[string]any) { obj(list(m, "attributes")[3])["dates"] = "yes" }, "attributes[3].dates", "true or false"},
+		{"an expression too long", func(m map[string]any) {
+			obj(list(m, "measures")[0])["expression"] = strings.Repeat("1", MaxExpression+1)
+		},
+			"measures[0].expression", "longer than"},
+		{"a measure with no expression", func(m map[string]any) { obj(list(m, "measures")[0])["expression"] = "  " },
+			"measures[0].expression", "must not be empty"},
+		{"a measure with an unknown field", func(m map[string]any) { obj(list(m, "measures")[0])["unit"] = "eur" }, "measures[0].unit", "not a field"},
+		{"a hierarchy that names no attribute", func(m map[string]any) { obj(list(m, "hierarchies")[0])["levels"] = []any{"Regione", "Provincia"} },
+			"hierarchies[0].levels[1]", "no attribute"},
+		{"a date level of an attribute without dates", func(m map[string]any) {
+			obj(list(m, "hierarchies")[1])["levels"] = []any{"Cliente.year"}
+		}, "hierarchies[1].levels[0]", "no attribute"},
+		{"a date level that is not one", func(m map[string]any) {
+			obj(list(m, "hierarchies")[1])["levels"] = []any{"Data ordine.century"}
+		}, "hierarchies[1].levels[0]", "date level"},
+		{"a hierarchy with no level", func(m map[string]any) { obj(list(m, "hierarchies")[0])["levels"] = []any{} }, "hierarchies[0].levels", "at least one"},
+		{"a level twice", func(m map[string]any) { obj(list(m, "hierarchies")[0])["levels"] = []any{"Regione", "Regione"} },
+			"hierarchies[0].levels[1]", "twice"},
+		{"two hierarchies of one name", func(m map[string]any) { obj(list(m, "hierarchies")[1])["name"] = "Geografia" }, "hierarchies[1].name", "already used"},
+		{"another mode", func(m map[string]any) { m["mode"] = "cube" }, "mode", "live"},
+		{"materialized with nothing to write", func(m map[string]any) { delete(m, "materialized") }, "materialized", "needs the name and the folder"},
+		{"a materialized name that is empty", func(m map[string]any) { obj(m["materialized"])["name"] = "" }, "materialized.name", "must not be empty"},
+		{"a materialized folder that is not a number", func(m map[string]any) { obj(m["materialized"])["project_id"] = "x" },
+			"materialized.project_id", "whole number"},
+		{"a row rule on an attribute that is not there", func(m map[string]any) { obj(list(m, "row_rules")[0])["attribute"] = "Paese" },
+			"row_rules[0].attribute", "no attribute"},
+		{"a row rule with no permissions", func(m map[string]any) { delete(obj(list(m, "row_rules")[0]), "permissions") },
+			"row_rules[0].permissions", "who sees which"},
+		{"a row rule with no who", func(m map[string]any) { delete(obj(obj(list(m, "row_rules")[0])["permissions"]), "who") },
+			"row_rules[0].permissions.who", "needed"},
+		{"a row rule with an unknown field", func(m map[string]any) { obj(list(m, "row_rules")[0])["mode"] = "x" }, "row_rules[0].mode", "not a field"},
+		{"too many tables", func(m map[string]any) {
+			var tables []any
+			for i := 0; i < MaxTables; i++ {
+				tables = append(tables, map[string]any{"alias": fmt.Sprintf("t%d", i), "datasource_id": 1,
+					"join": map[string]any{"from": "sales", "on": []any{[]any{"a", "b"}}}})
+			}
+			m["tables"] = tables
+		}, "tables", "more than"},
+		{"too many measures", func(m map[string]any) {
+			var ms []any
+			for i := 0; i <= MaxMeasures; i++ {
+				ms = append(ms, map[string]any{"name": fmt.Sprintf("m%d", i), "expression": "COUNT()"})
+			}
+			m["measures"] = ms
+		}, "measures", "more than"},
+		{"tables that is not a list", func(m map[string]any) { m["tables"] = "none" }, "tables", "must be a list"},
+		{"facts that is not an object", func(m map[string]any) { m["facts"] = "sales" }, "facts", "object"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, problems := Check(edited(t, c.change), true)
+			if len(problems) == 0 {
+				t.Fatal("no problem found")
+			}
+			var found *Problem
+			for i := range problems {
+				if problems[i].Path == c.path {
+					found = &problems[i]
+					break
+				}
+			}
+			if found == nil {
+				t.Fatalf("no problem at %s: %v", c.path, problems)
+			}
+			if !strings.Contains(found.Message, c.said) {
+				t.Errorf("the problem at %s says %q, want it to say %q", c.path, found.Message, c.said)
+			}
+			if found.Item == "" {
+				t.Errorf("the problem at %s names no item", c.path)
+			}
+		})
+	}
+}
+
+func TestEveryProblemIsFoundAtOnce(t *testing.T) {
+	raw := edited(t, func(m map[string]any) {
+		table(m, 0)["alias"] = "bad alias"
+		obj(list(m, "attributes")[0])["table"] = "ghost"
+		obj(list(m, "measures")[0])["expression"] = ""
+	})
+	_, problems := Check(raw, true)
+	paths := map[string]bool{}
+	for _, p := range problems {
+		paths[p.Path] = true
+	}
+	for _, want := range []string{"tables[0].alias", "attributes[0].table", "measures[0].expression"} {
+		if !paths[want] {
+			t.Errorf("no problem at %s: %v", want, problems)
+		}
+	}
+	for i := 1; i < len(problems); i++ {
+		if problems[i-1].Path > problems[i].Path {
+			t.Errorf("the problems are not sorted by path: %v", problems)
+		}
+	}
+}
+
+func TestADateLevelIsAHierarchyLevelOfAnAttributeWithDates(t *testing.T) {
+	for _, level := range DateLevels {
+		raw := edited(t, func(m map[string]any) {
+			obj(list(m, "hierarchies")[1])["levels"] = []any{"Data ordine." + level}
+		})
+		if _, problems := Check(raw, true); len(problems) > 0 {
+			t.Errorf("%s: %v", level, problems)
+		}
+	}
+}
+
+func TestAModelThatIsNotJSONOrIsTooBigIsRefused(t *testing.T) {
+	for _, raw := range []string{``, `{`, `[]`, `"x"`, `{} {}`, `null`} {
+		if _, problems := Check([]byte(raw), false); len(problems) == 0 {
+			t.Errorf("%q was accepted", raw)
+		}
+	}
+	big := append([]byte(`{"format":1,"description":"`), make([]byte, MaxBytes)...)
+	if _, problems := Check(big, false); len(problems) != 1 || !strings.Contains(problems[0].Message, "larger") {
+		t.Errorf("a model of more than %d bytes: %v", MaxBytes, problems)
+	}
+}
+
+func TestAModelThatIsNotUTF8OrHoldsANulIsRefused(t *testing.T) {
+	for _, raw := range [][]byte{
+		[]byte("{\"format\":1,\"mode\":\"live\",\"measures\":[{\"name\":\"\xff\xfe\",\"expression\":\"COUNT()\"}]}"),
+		[]byte(`{"format":1,"mode":"live","measures":[{"name":"a\u0000b","expression":"COUNT()"}]}`),
+	} {
+		if _, problems := Check(raw, false); len(problems) != 1 || !strings.Contains(problems[0].Message, "UTF-8") {
+			t.Errorf("%q: %+v", raw, problems)
+		}
+	}
+}
+
+func TestACopysDraftIsLiveWithNoOutputOfItsOwn(t *testing.T) {
+	var o map[string]any
+	if err := json.Unmarshal([]byte(copyDraft(`{"format":1,"mode":"materialized","materialized":{"name":"X","project_id":4}}`)), &o); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := o["materialized"]; ok || o["mode"] != "live" || o["format"] != float64(1) {
+		t.Errorf("the copy: %v", o)
+	}
+	for _, same := range []string{`{"format":1,"mode":"live"}`, `{"format":1}`, `not json`} {
+		if got := copyDraft(same); got != same {
+			t.Errorf("%s copied as %s", same, got)
+		}
+	}
+}

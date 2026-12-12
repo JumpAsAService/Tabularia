@@ -85,6 +85,8 @@ WITH touched AS (
 	UNION ALL SELECT 'dataapi', data_api_id, max(created_at) FROM data_api_versions WHERE created_by = $1 GROUP BY data_api_id
 	UNION ALL SELECT 'bayes', id, updated_at FROM bayes_models WHERE owner_id = $1
 	UNION ALL SELECT 'bayes', model_id, max(created_at) FROM bayes_model_versions WHERE created_by = $1 GROUP BY model_id
+	UNION ALL SELECT 'semantic', id, updated_at FROM semantic_models WHERE owner_id = $1
+	UNION ALL SELECT 'semantic', model_id, max(created_at) FROM semantic_model_versions WHERE created_by = $1 GROUP BY model_id
 ), last AS (
 	SELECT kind, id, max(at) AS at FROM touched GROUP BY kind, id
 ), objects AS (
@@ -99,6 +101,7 @@ WITH touched AS (
 	UNION ALL SELECT 'dashboard', id, name, project_id, NULL FROM dashboards
 	UNION ALL SELECT 'dataapi', id, name, project_id, NULL FROM data_apis
 	UNION ALL SELECT 'bayes', id, name, project_id, NULL FROM bayes_models
+	UNION ALL SELECT 'semantic', id, name, project_id, NULL FROM semantic_models
 )
 SELECT l.kind, l.id, o.name, o.project_id, l.at
 FROM last l JOIN objects o ON o.kind = l.kind AND o.id = l.id

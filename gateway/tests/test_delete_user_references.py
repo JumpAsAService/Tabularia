@@ -47,6 +47,10 @@ REFERENCES = {
     # the Bayesian models' tables (migrations 0046, 0047) are written by the Go gateway only, whose removeUser
     # (gateway-go/internal/api/users.go) sets each to NULL; its test is TestBayesModel… in bayes_models_test.go
     ("bayes_models", "owner_id"), ("bayes_model_versions", "created_by"), ("bayes_binaries", "requested_by"),
+    # the semantic models' tables (migration 0057) are written by the Go gateway only, whose removeUser
+    # sets each to NULL; its test is TestTheSemanticModelsOfADeletedPersonLoseTheirName in semantic_models_test.go
+    ("semantic_models", "owner_id"), ("semantic_models", "published_by"), ("semantic_models", "run_scheduled_by"),
+    ("semantic_model_versions", "created_by"),
 }
 
 

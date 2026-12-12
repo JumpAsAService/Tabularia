@@ -601,7 +601,8 @@ var userEmptied = []string{"projects.owner_id", "flows.owner_id", "datasources.o
 	"notebook_versions.created_by", "ai_models.updated_by", "ai_providers.updated_by", "banners.created_by",
 	"disabled_engines.disabled_by", "privacy_notice.updated_by", "bayes_models.owner_id", "bayes_model_versions.created_by",
 	"bayes_binaries.requested_by", "flows.published_by", "flow_versions.published_by", "git_settings.updated_by",
-	"git_reference_map.updated_by", "flow_tests.created_by"}
+	"git_reference_map.updated_by", "flow_tests.created_by", "semantic_models.owner_id", "semantic_models.published_by",
+	"semantic_models.run_scheduled_by", "semantic_model_versions.created_by"}
 
 // userRowsGone are, among the tables the trash keeps rows of, the ones whose rows removeUser
 // deletes with the user, by the column that names the user: a row kept while its user was

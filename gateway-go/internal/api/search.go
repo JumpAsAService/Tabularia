@@ -69,7 +69,8 @@ type SearchOut struct {
 
 // kindOrder is search._KIND_ORDER: the containers first, then what is opened most often.
 var kindOrder = map[string]int{"folder": 0, "flow": 1, "group": 2, "datasource": 3, "view": 4, "script": 5, "sql": 6,
-	"notebook": 7, "report": 8, "dashboard": 9, "connection": 10, "dataapi": 11, "bayes_model": 12}
+	"notebook": 7, "report": 8, "dashboard": 9, "connection": 10, "dataapi": 11, "bayes_model": 12,
+	"semantic_model": 13}
 
 func init() {
 	register("search", func(d *Deps) []server.Route {
@@ -322,6 +323,10 @@ func searchHits(ctx context.Context, d *Deps, p *auth.Principal, term string) ([
 			}
 		}
 	} else if err := visible("bayes_model", "bayes_models", false); err != nil {
+		return nil, err
+	}
+	// semantic models: VIEW on the folder
+	if err := visible("semantic_model", "semantic_models", false); err != nil {
 		return nil, err
 	}
 	// CONNECT is orthogonal to VIEW: another set

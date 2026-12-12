@@ -620,7 +620,7 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | DELETE | `/admin/workers/{kind}/scaling` | `give_back` | **Go** |
 | PUT | `/admin/workers/{kind}/scaling` | `scala` | **Go** |
 
-## Go only (125)
+## Go only (139)
 
 | Method | Path | Served by |
 |---|---|---|
@@ -704,6 +704,7 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | POST | `/internal/data-apis/{api_id}/usage` | **Go** |
 | POST | `/internal/stream-consumers/{consumer_id}/batches` | **Go** |
 | POST | `/internal/stream-consumers/{consumer_id}/batches/{batch}/commit` | **Go** |
+| POST | `/internal/stream-consumers/{consumer_id}/batches/{batch}/commit-with-rejected` | **Go** |
 | GET | `/internal/stream-consumers/{consumer_id}/config` | **Go** |
 | POST | `/internal/stream-consumers/{consumer_id}/report` | **Go** |
 | GET | `/models/groups` | **Go** |
@@ -715,8 +716,19 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | POST | `/projects/{project_id}/data-apis` | **Go** |
 | POST | `/projects/{project_id}/flows/import` | **Go** |
 | POST | `/projects/{project_id}/flows/import/plan` | **Go** |
+| GET | `/projects/{project_id}/semantic-models` | **Go** |
+| POST | `/projects/{project_id}/semantic-models` | **Go** |
 | GET | `/projects/{project_id}/stream-consumers` | **Go** |
 | POST | `/projects/{project_id}/stream-consumers` | **Go** |
+| GET | `/semantic-models` | **Go** |
+| DELETE | `/semantic-models/{model_id}` | **Go** |
+| GET | `/semantic-models/{model_id}` | **Go** |
+| PATCH | `/semantic-models/{model_id}` | **Go** |
+| POST | `/semantic-models/{model_id}/duplicate` | **Go** |
+| POST | `/semantic-models/{model_id}/publish` | **Go** |
+| GET | `/semantic-models/{model_id}/versions` | **Go** |
+| GET | `/semantic-models/{model_id}/versions/{version}` | **Go** |
+| POST | `/semantic-models/{model_id}/versions/{version}/restore` | **Go** |
 | GET | `/share-links` | **Go** |
 | POST | `/share-links` | **Go** |
 | POST | `/share-links/{link_id}/password` | **Go** |
@@ -735,8 +747,10 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | DELETE | `/stream-consumers/{consumer_id}` | **Go** |
 | GET | `/stream-consumers/{consumer_id}` | **Go** |
 | PATCH | `/stream-consumers/{consumer_id}` | **Go** |
+| GET | `/stream-consumers/{consumer_id}/events` | **Go** |
 | POST | `/stream-consumers/{consumer_id}/start` | **Go** |
 | POST | `/stream-consumers/{consumer_id}/stop` | **Go** |
+| GET | `/stream-events` | **Go** |
 | POST | `/tasks/count` | **Go** |
 | POST | `/tasks/exports/{task_id}/cancel` | **Go** |
 | POST | `/tasks/model-report` | **Go** |

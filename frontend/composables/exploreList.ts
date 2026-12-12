@@ -42,8 +42,8 @@ function applies(a: RowAction, r: RowFacts): boolean {
     case 'contract': return r.kind === 'datasource'
     case 'editConnection': return r.kind === 'connection'
     // pinned to the person's home page (the Favourites widget): the objects, not folders nor connections
-    // (nor the Bayesian models: the home page's favourites do not know them yet)
-    case 'favourite': return r.kind !== 'folder' && r.kind !== 'connection' && r.kind !== 'bayes' && r.kind !== 'stream'
+    // (nor the Bayesian models nor the semantic models: the home page's favourites do not know them yet)
+    case 'favourite': return r.kind !== 'folder' && r.kind !== 'connection' && r.kind !== 'bayes' && r.kind !== 'semantic' && r.kind !== 'stream'
     case 'rename': return r.kind !== 'connection' && !r.gitManaged
     // (nor a stream consumer: it is not copied, and keeps to its folder)
     case 'duplicate': return r.kind !== 'folder' && r.kind !== 'stream'
@@ -188,6 +188,7 @@ export function objectTarget(kind: string, id: number): string {
     case 'script': return `/script?id=${id}`
     case 'sql': return `/sql-script?id=${id}`
     case 'bayes': return `/bayes-model?id=${id}`
+    case 'semantic': return `/semantic-models/${id}`
     case 'notebook': return `/notebook?id=${id}`
     case 'report': return `/report?id=${id}`
     case 'dashboard': return `/dashboard?id=${id}`

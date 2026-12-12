@@ -101,6 +101,8 @@ class Run(SQLModel, table=True):
     # a SQL script writing its result into its datasource (kind="sql"): an engine task
     # whose output is published as a flow's Output is (docs/specs/sql-scripts.md)
     sql_script_id: Optional[int] = Field(default=None, foreign_key="sql_scripts.id", index=True)
+    # a semantic model's run, writing its materialized table (docs/specs/semantic-models.md)
+    semantic_model_id: Optional[int] = Field(default=None, foreign_key="semantic_models.id", index=True, ondelete="SET NULL")
     # a group run only: the state of every cell, parallel to the group's grid
     # ([[{"state", "run_id", "error"}, ...], ...]); written by the process running
     # the group, read by the editor

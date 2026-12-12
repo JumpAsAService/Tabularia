@@ -90,3 +90,26 @@ func TestABuildBodyOverTheLimitIsRefused(t *testing.T) {
 		t.Errorf("a body that is not JSON: %v %d", ok, rec.Code)
 	}
 }
+
+func TestTheSemanticModelBodiesAreWhatEachRouteReads(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		typ     any
+		allowed []string
+	}{
+		{"create", semanticCreateIn{}, semanticCreateFields},
+		{"update", semanticUpdateIn{}, semanticUpdateFields},
+	} {
+		want := slices.Clone(c.allowed)
+		sort.Strings(want)
+		if got := bayesDocFields(reflect.TypeOf(c.typ)); !slices.Equal(got, want) {
+			t.Errorf("%s: the reference says %v, the route reads %v", c.name, got, want)
+		}
+		have := bayesDocFields(reflect.TypeOf(semanticInput{}))
+		for _, f := range want {
+			if !slices.Contains(have, f) {
+				t.Errorf("%s: %s is not a field of semanticInput", c.name, f)
+			}
+		}
+	}
+}

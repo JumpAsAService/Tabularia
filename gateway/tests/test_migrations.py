@@ -665,3 +665,38 @@ def test_0056_a_consumer_s_events_go_with_it_and_outlive_who_started_it(temporar
         assert c.execute(text("SELECT actor_id FROM stream_events WHERE kind = 'start'")).scalar() is None
         c.execute(text("DELETE FROM stream_consumers WHERE id = 7"))
         assert c.execute(text("SELECT count(*) FROM stream_events")).scalar() == 0
+
+
+def test_0057_adds_the_semantic_models_and_leaves_what_was_there(temporary_database):
+    """docs/specs/semantic-models.md, «The object»: two empty tables, a model's name unique in its
+    folder, a version's number unique in its model, a run that names a model that is deleted keeps
+    its row and loses the name; the tables before are untouched."""
+    with temporary_database.begin() as c:
+        command.upgrade(m._config(c), "0056")
+        c.execute(text("INSERT INTO projects (id, name, description, created_at) VALUES (1, 'Sales', '', now())"))
+        c.execute(text("INSERT INTO runs (id, kind, task_id, status, trigger_type, input_key, output_bucket, output_key, publish_description, publish_overwrite, publish_sort_keys, started_at) VALUES (1, 'flow', 't1', 'SUCCESS', 'manual', '', '', '', '', false, '[]', now())"))
+    m.migra(temporary_database)  # stops if the database and the models differ
+    with temporary_database.connect() as c:
+        assert [c.execute(text(f"SELECT count(*) FROM {t}")).scalar() for t in ("semantic_models", "semantic_model_versions")] == [0, 0]
+        assert c.execute(text("SELECT semantic_model_id FROM runs")).scalar() is None
+    with temporary_database.begin() as c:
+        c.execute(text("INSERT INTO semantic_models (id, name, project_id, draft, created_at, updated_at) "
+                       "VALUES (1, 'Sales', 1, '{}', now(), now())"))
+        c.execute(text("INSERT INTO semantic_model_versions (model_id, version, content, note, created_at) "
+                       "VALUES (1, 1, '{}', 'published', now())"))
+        c.execute(text("UPDATE runs SET semantic_model_id = 1"))
+    with temporary_database.connect() as c:
+        assert c.execute(text("SELECT description, published_version, deleted_at FROM semantic_models")).one() == ("", None, None)
+    with pytest.raises(Exception, match="uq_semantic_model_project_name"):
+        with temporary_database.begin() as c:
+            c.execute(text("INSERT INTO semantic_models (id, name, project_id, draft, created_at, updated_at) "
+                           "VALUES (2, 'Sales', 1, '{}', now(), now())"))
+    with pytest.raises(Exception, match="uq_semantic_model_version"):
+        with temporary_database.begin() as c:
+            c.execute(text("INSERT INTO semantic_model_versions (model_id, version, content, note, created_at) "
+                           "VALUES (1, 1, '{}', '', now())"))
+    with temporary_database.begin() as c:
+        c.execute(text("DELETE FROM semantic_model_versions"))
+        c.execute(text("DELETE FROM semantic_models"))
+    with temporary_database.connect() as c:
+        assert c.execute(text("SELECT count(*), count(semantic_model_id) FROM runs")).one() == (1, 0)

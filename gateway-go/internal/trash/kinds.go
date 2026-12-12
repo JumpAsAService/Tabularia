@@ -109,6 +109,11 @@ func init() {
 		Kept: []string{"bayes_models", "bayes_model_versions"},
 		// a compiled binary is a cache by its program's hash; it names the model that asked for it
 		Left: []string{"bayes_binaries.model_id"}})
+	// docs/specs/semantic-models.md: its runs stay in the history, no longer attached to it; the
+	// datasource a materialized model wrote is the person's own and stays
+	register(&Kind{Name: "semantic_model", Label: "semantic model", Table: "semantic_models", Suffix: "semantic_model_id",
+		Kept: []string{"semantic_models", "semantic_model_versions"}, Cut: []string{"runs.semantic_model_id"},
+		Schedules: []Schedule{{Spec: "run_schedule", Next: "next_run_at"}}})
 	// docs/specs/trash-datasources.md
 	register(&Kind{Name: "datasource", Label: "datasource", Table: "datasources", Suffix: "datasource_id",
 		// notebook_reads leaves by its key; the contract and its history by the handler
@@ -116,6 +121,9 @@ func init() {
 		Cut:  []string{"runs.datasource_id"},
 		Refuses: []string{"saved_views.datasource_id", "data_api_resources.datasource_id", "stream_consumers.datasource_id",
 			"stream_consumers.rejects_datasource_id"},
+		// a materialized semantic model names the datasource its last run wrote, with no key: the
+		// next run makes it again if it is gone
+		Left:      []string{"semantic_models.materialized_datasource_id"},
 		Schedules: []Schedule{{Spec: "refresh_schedule", Next: "next_refresh_at"}}})
 
 	// docs/specs/trash-folders.md
@@ -129,7 +137,7 @@ func init() {
 		// came back with neither
 		Tidy: []string{`DELETE FROM permissions WHERE project_id = $1 AND user_id IS NULL AND group_id IS NULL`}}
 	for _, table := range []string{"flows", "datasources", "connections", "saved_views", "flow_groups", "saved_scripts", "sql_scripts",
-		"notebooks", "reports", "dashboards", "data_apis", "bayes_models", "stream_consumers"} {
+		"notebooks", "reports", "dashboards", "data_apis", "bayes_models", "stream_consumers", "semantic_models"} {
 		folder.Refuses = append(folder.Refuses, table+".project_id")
 	}
 	register(folder)
@@ -172,7 +180,7 @@ var labels = map[string]string{
 	"projects": "folder", "connections": "connection", "datasources": "datasource", "flows": "flow", "users": "user",
 	"script_environments": "scripting environment", "saved_views": "saved view", "data_apis": "data API",
 	"notebooks": "notebook", "reports": "report", "dashboards": "dashboard", "flow_groups": "flow group",
-	"saved_scripts": "script", "sql_scripts": "SQL script", "bayes_models": "Bayesian model",
+	"saved_scripts": "script", "sql_scripts": "SQL script", "bayes_models": "Bayesian model", "semantic_models": "semantic model",
 	"stream_consumers": "consumer of a stream",
 }
 

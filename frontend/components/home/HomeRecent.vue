@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The «Recent» widget: the objects this person changed last (GET /explore/recent, which lists
 // only what they may read), of every kind or of the kinds chosen.
-import { Bookmark, Braces, Database, DatabaseSearch, FileChartColumn, FileCode2, Folder, LayoutDashboard, NotebookPen, Rows3, Workflow } from 'lucide-vue-next'
+import { Bookmark, Braces, Cuboid, Database, DatabaseSearch, FileChartColumn, FileCode2, Folder, LayoutDashboard, NotebookPen, Rows3, Workflow } from 'lucide-vue-next'
 import HomeList from '~/components/home/HomeList.vue'
 import { objectTarget, type RecentItem } from '~/composables/exploreList'
 import { useFormat } from '~/composables/useFormat'
@@ -13,7 +13,7 @@ const fmt = useFormat()
 const { pathOf } = useFolderPaths()
 const KIND_ICON: Record<string, any> = {
   flow: Workflow, group: Rows3, datasource: Database, view: Bookmark, script: FileCode2,
-  sql: DatabaseSearch, notebook: NotebookPen, report: FileChartColumn, dashboard: LayoutDashboard, dataapi: Braces,
+  sql: DatabaseSearch, notebook: NotebookPen, report: FileChartColumn, dashboard: LayoutDashboard, dataapi: Braces, semantic: Cuboid,
 }
 async function load(): Promise<RecentItem[]> {
   const limit = Number(props.options.limit) || 8

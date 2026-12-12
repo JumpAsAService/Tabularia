@@ -10,7 +10,7 @@ import { GridComponent, TooltipComponent, LegendComponent } from 'echarts/compon
 import VChart from 'vue-echarts'
 import {
   ScrollText, Search, RefreshCw, ChevronLeft, ChevronRight, ChevronDown, Circle,
-  LogIn, LogOut, Workflow, Database, Plug, Download, Shield, CheckCircle2, XCircle, AlertTriangle, KeyRound, SlidersHorizontal, Radar, Rows3, Server, Folder, Code2, DatabaseSearch, Boxes, DatabaseBackup, Sparkles, Megaphone, FileCheck, Mail, Cpu, NotebookPen, Bot, FileChartColumn, LayoutDashboard, Braces, Sigma, RadioReceiver } from 'lucide-vue-next'
+  LogIn, LogOut, Workflow, Database, Plug, Download, Shield, CheckCircle2, XCircle, AlertTriangle, KeyRound, SlidersHorizontal, Radar, Rows3, Server, Folder, Code2, DatabaseSearch, Boxes, DatabaseBackup, Sparkles, Megaphone, FileCheck, Mail, Cpu, NotebookPen, Bot, FileChartColumn, LayoutDashboard, Braces, Sigma, RadioReceiver, Cuboid } from 'lucide-vue-next'
 import { useApi, type AuditEntry, type ActiveSession, type AccessActivity } from '~/composables/useApi'
 import { useI18n } from 'vue-i18n'
 import { useFormat } from '~/composables/useFormat'
@@ -265,6 +265,11 @@ const ACTION_META = computed<Record<string, { icon: any; color: string; label: s
     'bayes_model.restore': { icon: Sigma, color: u.accent, label: t('audit.bayesModelRestoreAction') },
     'bayes_model.delete': { icon: Sigma, color: u.danger, label: t('audit.bayesModelDeleteAction') },
     'bayes_model.compile': { icon: Sigma, color: u.violet, label: t('audit.bayesModelCompileAction') },
+    'semantic_model.create': { icon: Cuboid, color: u.accent, label: t('audit.semanticModelCreateAction') },
+    'semantic_model.update': { icon: Cuboid, color: u.accent, label: t('audit.semanticModelUpdateAction') },
+    'semantic_model.publish': { icon: Cuboid, color: u.violet, label: t('audit.semanticModelPublishAction') },
+    'semantic_model.restore': { icon: Cuboid, color: u.accent, label: t('audit.semanticModelRestoreAction') },
+    'semantic_model.delete': { icon: Cuboid, color: u.danger, label: t('audit.semanticModelDeleteAction') },
     'models.bayes_compile_settings': { icon: Sigma, color: u.accent, label: t('audit.bayesCompileSettingsAction') },
     'models.bayes_cache_empty': { icon: Sigma, color: u.danger, label: t('audit.bayesCacheEmptyAction') },
     'stream_consumer.create': { icon: RadioReceiver, color: u.accent, label: t('audit.streamConsumerCreateAction') },

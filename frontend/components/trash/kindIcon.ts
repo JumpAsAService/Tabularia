@@ -1,5 +1,5 @@
 // The icon of each kind the trash keeps: the ones Explore's rows have (components/ProjectBrowser.vue).
-import { Bookmark, Braces, Database, DatabaseSearch, Dices, FileChartColumn, FileCode2, Folder, LayoutDashboard, NotebookPen, Plug, RadioReceiver, Rows3, Workflow } from 'lucide-vue-next'
+import { Bookmark, Braces, Cuboid, Database, DatabaseSearch, Dices, FileChartColumn, FileCode2, Folder, LayoutDashboard, NotebookPen, Plug, RadioReceiver, Rows3, Workflow } from 'lucide-vue-next'
 import type { TrashKind } from '~/composables/useTrash'
 
 export const TRASH_ICON: Record<TrashKind, any> = {
@@ -11,6 +11,7 @@ export const TRASH_ICON: Record<TrashKind, any> = {
   saved_script: FileCode2,
   sql_script: DatabaseSearch,
   bayes_model: Dices,
+  semantic_model: Cuboid,
   notebook: NotebookPen,
   report: FileChartColumn,
   dashboard: LayoutDashboard,

@@ -154,6 +154,15 @@ var goOnlyRoutes = []struct {
 	// the runs the Bayesian editor's assistant may read: the nodes' latest runs and one run's facts (api/bayes_runs.go)
 	{after: "/bayes-models/{model_id}/uses", route: pyRoute{path: "/bayes-models/{model_id}/runs", methods: []string{"GET"}, regex: `^/bayes\-models/(?P<model_id>[^/]+)/runs$`}},
 	{after: "/bayes-models/{model_id}/runs", route: pyRoute{path: "/bayes-models/{model_id}/runs/{run_id}/facts", methods: []string{"GET"}, regex: `^/bayes\-models/(?P<model_id>[^/]+)/runs/(?P<run_id>[^/]+)/facts$`}},
+	// the semantic models: the object, its draft, its versions (api/semantic_models.go)
+	{after: "/bayes-models/{model_id}/runs/{run_id}/facts", route: pyRoute{path: "/semantic-models", methods: []string{"GET"}, regex: `^/semantic\-models$`}},
+	{after: "/semantic-models", route: pyRoute{path: "/projects/{project_id}/semantic-models", methods: []string{"GET", "POST"}, regex: `^/projects/(?P<project_id>[^/]+)/semantic\-models$`}},
+	{after: "/projects/{project_id}/semantic-models", route: pyRoute{path: "/semantic-models/{model_id}", methods: []string{"GET", "PATCH", "DELETE"}, regex: `^/semantic\-models/(?P<model_id>[^/]+)$`}},
+	{after: "/semantic-models/{model_id}", route: pyRoute{path: "/semantic-models/{model_id}/publish", methods: []string{"POST"}, regex: `^/semantic\-models/(?P<model_id>[^/]+)/publish$`}},
+	{after: "/semantic-models/{model_id}/publish", route: pyRoute{path: "/semantic-models/{model_id}/duplicate", methods: []string{"POST"}, regex: `^/semantic\-models/(?P<model_id>[^/]+)/duplicate$`}},
+	{after: "/semantic-models/{model_id}/duplicate", route: pyRoute{path: "/semantic-models/{model_id}/versions", methods: []string{"GET"}, regex: `^/semantic\-models/(?P<model_id>[^/]+)/versions$`}},
+	{after: "/semantic-models/{model_id}/versions", route: pyRoute{path: "/semantic-models/{model_id}/versions/{version}", methods: []string{"GET"}, regex: `^/semantic\-models/(?P<model_id>[^/]+)/versions/(?P<version>[^/]+)$`}},
+	{after: "/semantic-models/{model_id}/versions/{version}", route: pyRoute{path: "/semantic-models/{model_id}/versions/{version}/restore", methods: []string{"POST"}, regex: `^/semantic\-models/(?P<model_id>[^/]+)/versions/(?P<version>[^/]+)/restore$`}},
 }
 
 // mainRoutes is the main application's table: FastAPI's, with the Go-only routes in place.

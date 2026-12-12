@@ -49,6 +49,7 @@ import {
   FileCode2,
   DatabaseSearch,
   Dices,
+  Cuboid,
   NotebookPen,
   Braces,
   RadioReceiver,
@@ -83,6 +84,7 @@ import { useSavedScripts, type SavedScript } from '~/composables/useSavedScripts
 import { useScriptingEditor } from '~/composables/useScripting'
 import { useSqlScripts, type SqlScript } from '~/composables/useSqlScripts'
 import { useBayesModels, bayesFamilyKey, type BayesModelListed } from '~/composables/useBayesModels'
+import { semanticListed, useSemanticModels, type SemanticModel } from '~/composables/useSemanticModels'
 import { useNotebooks, type Notebook } from '~/composables/useNotebooks'
 import { useDataApis, type DataApi } from '~/composables/useDataApis'
 import { useStreamConsumers, type StreamConsumer } from '~/composables/useStreamConsumers'
@@ -124,6 +126,7 @@ const groupsApi = useFlowGroups()
 const scriptsApi = useSavedScripts()
 const sqlApi = useSqlScripts()
 const bayesApi = useBayesModels()
+const semanticApi = useSemanticModels()
 const notebooksApi = useNotebooks()
 const dataApisApi = useDataApis()
 const streamsApi = useStreamConsumers()
@@ -168,6 +171,7 @@ const savedViews = ref<SavedView[]>([])
 const scripts = ref<SavedScript[]>([])
 const sqlScripts = ref<SqlScript[]>([])
 const bayesModels = ref<BayesModelListed[]>([])
+const semanticModels = ref<SemanticModel[]>([])
 const notebooks = ref<Notebook[]>([])
 const dataApis = ref<DataApi[]>([])
 const streamConsumers = ref<StreamConsumer[]>([])
@@ -263,7 +267,7 @@ watch(() => route.query.folder, () => {
 })
 
 // ── Unified row: one kind of row for six kinds of resource ────────────
-type Kind = 'folder' | 'flow' | 'group' | 'datasource' | 'view' | 'script' | 'sql' | 'bayes' | 'notebook' | 'report' | 'dashboard' | 'dataapi' | 'stream' | 'connection'
+type Kind = 'folder' | 'flow' | 'group' | 'datasource' | 'view' | 'script' | 'sql' | 'bayes' | 'semantic' | 'notebook' | 'report' | 'dashboard' | 'dataapi' | 'stream' | 'connection'
 interface Row {
   kind: Kind
   id: number
@@ -288,6 +292,7 @@ const KIND_ICON: Record<Kind, any> = {
   script: FileCode2,
   sql: DatabaseSearch,
   bayes: Dices,
+  semantic: Cuboid,
   notebook: NotebookPen,
   report: FileChartColumn,
   dashboard: LayoutDashboard,
@@ -346,6 +351,10 @@ const rows = computed<Row[]>(() => {
     const meta = [b.family ? t(bayesFamilyKey(b.family)) : '', `v${b.current_version}`, compile, fmtDate(b.updated_at)].filter(Boolean).join(' · ')
     out.push({ kind: 'bayes', id: b.id, name: b.name, meta, to: `/bayes-model?id=${b.id}`, raw: b })
   }
+  for (const m of semanticModels.value) {
+    const meta = [t(`semanticModels.state_${m.state}`), m.published_version != null ? `v${m.published_version}` : '', fmtDate(m.updated_at)].filter(Boolean).join(' · ')
+    out.push({ kind: 'semantic', id: m.id, name: m.name, meta, to: `/semantic-models/${m.id}`, raw: m })
+  }
   for (const n of notebooks.value) {
     const meta = [n.environment_name ?? '', `v${n.current_version}`, fmtDate(n.updated_at)].filter(Boolean).join(' · ')
     out.push({ kind: 'notebook', id: n.id, name: n.name, meta, to: `/notebook?id=${n.id}`, raw: n })
@@ -399,7 +408,7 @@ const state = computed(() => listState({
   treeLoaded: treeLoaded.value, folderLoading: loading.value, total: rows.value.length, visible: visibleRows.value.length,
 }))
 const segments = computed(() =>
-  (['folder', 'flow', 'group', 'datasource', 'view', 'script', 'sql', 'bayes', 'notebook', 'report', 'dashboard', 'dataapi', 'stream', 'connection'] as Kind[])
+  (['folder', 'flow', 'group', 'datasource', 'view', 'script', 'sql', 'bayes', 'semantic', 'notebook', 'report', 'dashboard', 'dataapi', 'stream', 'connection'] as Kind[])
     .filter((k) => counts.value[k])
     .map((k) => ({ kind: k, n: counts.value[k] })),
 )
@@ -433,6 +442,7 @@ async function loadFolder(id: number | null) {
   scripts.value = []
   sqlScripts.value = []
   bayesModels.value = []
+  semanticModels.value = []
   notebooks.value = []
   reports.value = []
   dashboards.value = []
@@ -452,7 +462,7 @@ async function loadFolder(id: number | null) {
 
   loading.value = true
   // all at once: each list is independent, and a refusal empties only its own
-  const [fl, ds, gr, sv, sc, sq, by, nb, rp, db, da, sm, cn, pm] = await Promise.all([
+  const [fl, ds, gr, sv, sc, sq, by, sem, nb, rp, db, da, sm, cn, pm] = await Promise.all([
     settle(flowsApi.listByProject(id)),
     settle(dsApi.listByProject(id)),
     settle(groupsApi.listByProject(id)),
@@ -462,6 +472,8 @@ async function loadFolder(id: number | null) {
     settle(sqlApi.listByProject(id)),
     // only the models this person may see; none when the group is closed to them
     settle(bayesApi.listByProject(id)),
+    // the semantic models of the folder: whoever may view it sees them all
+    settle(semanticApi.listByProject(id)),
     settle(notebooksApi.listByProject(id)),
     settle(reportsApi.listByProject(id)),
     settle(dashboardsApi.listByProject(id)),
@@ -490,6 +502,7 @@ async function loadFolder(id: number | null) {
   if (sc.ok) scripts.value = sc.value
   if (sq.ok) sqlScripts.value = sq.value
   if (by.ok) bayesModels.value = by.value
+  if (sem.ok) semanticModels.value = sem.value
   if (nb.ok) notebooks.value = nb.value
   if (rp.ok) reports.value = rp.value
   if (db.ok) dashboards.value = db.value
@@ -709,6 +722,9 @@ async function moveRow(row: Row, target: number | null) {
     } else if (row.kind === 'bayes') {
       await bayesApi.update(row.id, { project_id: target })
       bayesModels.value = bayesModels.value.filter((x) => x.id !== row.id)
+    } else if (row.kind === 'semantic') {
+      await semanticApi.update(row.id, { project_id: target })
+      semanticModels.value = semanticModels.value.filter((x) => x.id !== row.id)
     } else if (row.kind === 'notebook') {
       await notebooksApi.update(row.id, { project_id: target })
       notebooks.value = notebooks.value.filter((x) => x.id !== row.id)
@@ -741,7 +757,7 @@ async function moveRow(row: Row, target: number | null) {
 const renaming = ref<string | null>(null)
 const renameDraft = ref('')
 const renameBusy = ref(false)
-const RENAMABLE = new Set<Kind>(['folder', 'flow', 'group', 'datasource', 'view', 'script', 'sql', 'bayes', 'notebook', 'report', 'dashboard', 'dataapi', 'stream'])
+const RENAMABLE = new Set<Kind>(['folder', 'flow', 'group', 'datasource', 'view', 'script', 'sql', 'bayes', 'semantic', 'notebook', 'report', 'dashboard', 'dataapi', 'stream'])
 
 function startRename(row: Row) {
   renaming.value = rowKey(row)
@@ -791,6 +807,9 @@ async function commitRename(row: Row) {
     } else if (row.kind === 'bayes') {
       await bayesApi.update(row.id, { name })
       bayesModels.value = rename(bayesModels.value)
+    } else if (row.kind === 'semantic') {
+      await semanticApi.update(row.id, { name })
+      semanticModels.value = rename(semanticModels.value)
     } else if (row.kind === 'notebook') {
       await notebooksApi.update(row.id, { name })
       notebooks.value = rename(notebooks.value)
@@ -888,6 +907,12 @@ async function duplicateRow(row: Row) {
         family: copy.family, created_at: copy.created_at, updated_at: copy.updated_at, editable: copy.editable,
         runnable: copy.runnable, compile: copy.compile, uses: copy.uses, saved_by: null,
       }].sort(byName)
+      name = copy.name
+    } else if (row.kind === 'semantic') {
+      const copy = await semanticApi.duplicate(row.id)
+      rowMotion()
+      markFresh(`${row.kind}-${copy.id}`)
+      semanticModels.value = [...semanticModels.value, semanticListed(copy)].sort(byName)
       name = copy.name
     } else if (row.kind === 'notebook') {
       const copy = await notebooksApi.duplicate(row.id)
@@ -1070,6 +1095,7 @@ const CONFIRM_KEY: Record<Kind, string> = {
   script: 'projectBrowser.confirmDeleteScript',
   sql: 'projectBrowser.confirmDeleteSqlScript',
   bayes: 'projectBrowser.confirmDeleteBayesModel',
+  semantic: 'projectBrowser.confirmDeleteSemanticModel',
   notebook: 'projectBrowser.confirmDeleteNotebook',
   report: 'projectBrowser.confirmDeleteReport',
   dashboard: 'projectBrowser.confirmDeleteDashboard',
@@ -1174,6 +1200,11 @@ async function deleteRow(row: Row) {
     rowMotion()
     bayesModels.value = bayesModels.value.filter((x) => x.id !== row.id)
     toast.success(t('projectBrowser.bayesModelDeleted', { name: row.name }))
+  } else if (row.kind === 'semantic') {
+    await semanticApi.remove(row.id)
+    rowMotion()
+    semanticModels.value = semanticModels.value.filter((x) => x.id !== row.id)
+    toast.success(t('projectBrowser.semanticModelDeleted', { name: row.name }))
   } else if (row.kind === 'notebook') {
     await notebooksApi.remove(row.id)
     rowMotion()
@@ -1242,6 +1273,37 @@ function createScript() {
 function createBayesModel() {
   closeNew()
   if (target.value != null) navigateTo(`/bayes-model?project=${target.value}`)
+}
+
+// «New → Semantic model»: made here, empty, under the first free «New semantic model» name, then
+// opened on its page, where it is built
+const creatingSemantic = ref(false)
+async function createSemanticModel() {
+  const inFolder = target.value
+  if (inFolder == null || creatingSemantic.value) return
+  creatingSemantic.value = true
+  try {
+    const base = t('projectBrowser.newSemanticModelName')
+    const taken = new Set(semanticModels.value.map((m) => m.name))
+    for (let i = 1; i < 50; i++) {
+      const name = i === 1 ? base : `${base} (${i})`
+      if (taken.has(name)) continue
+      try {
+        const created = await semanticApi.create(inFolder, { name })
+        closeNew()
+        await navigateTo(`/semantic-models/${created.id}`)
+        return
+      } catch (e: any) {
+        // someone made one with this name meanwhile: the next one
+        if ((e?.response?.status ?? e?.statusCode) !== 409) throw e
+        taken.add(name)
+      }
+    }
+  } catch (e) {
+    toast.error(errMessage(e))
+  } finally {
+    creatingSemantic.value = false
+  }
 }
 
 function createNotebook() {
@@ -1884,6 +1946,12 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
               <button v-if="bayesAvailable" class="menu-item" @click="createBayesModel">
                 <span class="mi-top"><Dices :size="14" /> {{ $t('projectBrowser.newBayesModelButton') }}</span>
               </button>
+              <button class="menu-item" :disabled="creatingSemantic" :aria-busy="creatingSemantic" @click="createSemanticModel">
+                <span class="mi-top">
+                  <LoaderCircle v-if="creatingSemantic" :size="14" class="spin" /><Cuboid v-else :size="14" />
+                  {{ $t('projectBrowser.newSemanticModelButton') }}
+                </span>
+              </button>
               <button v-if="notebooksAvailable" class="menu-item" @click="createNotebook">
                 <span class="mi-top"><NotebookPen :size="14" /> {{ $t('projectBrowser.newNotebookButton') }}</span>
               </button>
@@ -1991,7 +2059,7 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
             <tr
               :data-key="rowKey(r)"
               tabindex="-1"
-              :class="{ folderrow: r.kind === 'folder', openable: openable(r), blocked: !!r.locked, active: activeKey === rowKey(r), fresh: freshKey === rowKey(r) }"
+              :class="{ folderrow: r.kind === 'folder', 'k-semantic': r.kind === 'semantic', openable: openable(r), blocked: !!r.locked, active: activeKey === rowKey(r), fresh: freshKey === rowKey(r) }"
               :title="r.locked || undefined"
               :aria-disabled="r.locked ? 'true' : undefined"
               @click="rowClick($event, r)"
@@ -2446,6 +2514,8 @@ table.rows tr.openable:active td { background: color-mix(in srgb, var(--accent) 
 /* the controls inside the row keep their pointer */
 table.rows tr.openable .racts { cursor: default; }
 tr.folderrow .kicon { color: var(--accent-2); }
+/* a semantic model has a colour of its own: the cube is violet, as nothing else in the list is */
+tr.k-semantic .kicon { color: var(--violet); }
 .kicon { color: var(--muted); flex-shrink: 0; }
 .rname { width: 45%; }
 .rname :deep(.contract-badge) { margin-left: 5px; }
