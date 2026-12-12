@@ -256,6 +256,8 @@ var readingPosts = map[string]bool{
 	"/tasks/count": true, "/tasks/profile": true, "/tasks/preview/cancel": true, "/tasks/stat-report": true,
 	"/tasks/model-report": true, "/tasks/exports/{task_id}/cancel": true, "/reports/{report_id}/render": true, "/dashboards/{dashboard_id}/data": true,
 	"/dashboards/{dashboard_id}/render": true,
+	// a semantic model's question reads (the audit apart); its check writes last_check, so it is not here
+	"/semantic-models/{model_id}/query": true,
 }
 
 // ReadingPost says whether a POST to the route only reads: a read-only token may make it.

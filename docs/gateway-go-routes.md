@@ -620,7 +620,7 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | DELETE | `/admin/workers/{kind}/scaling` | `give_back` | **Go** |
 | PUT | `/admin/workers/{kind}/scaling` | `scala` | **Go** |
 
-## Go only (139)
+## Go only (141)
 
 | Method | Path | Served by |
 |---|---|---|
@@ -724,8 +724,10 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | DELETE | `/semantic-models/{model_id}` | **Go** |
 | GET | `/semantic-models/{model_id}` | **Go** |
 | PATCH | `/semantic-models/{model_id}` | **Go** |
+| POST | `/semantic-models/{model_id}/check` | **Go** |
 | POST | `/semantic-models/{model_id}/duplicate` | **Go** |
 | POST | `/semantic-models/{model_id}/publish` | **Go** |
+| POST | `/semantic-models/{model_id}/query` | **Go** |
 | GET | `/semantic-models/{model_id}/versions` | **Go** |
 | GET | `/semantic-models/{model_id}/versions/{version}` | **Go** |
 | POST | `/semantic-models/{model_id}/versions/{version}/restore` | **Go** |

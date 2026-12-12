@@ -173,6 +173,10 @@ the place where the query is written by us.
   whoever has `*`. A semi-join, not a join: no rows multiplied, no columns added. Several
   rules are ANDed. The attribute may be on any table of the model (Regione on the region
   dimension filters the facts through the joins).
+- **Groups named like an e-mail are not sent.** The permissions' `who` is matched with the asker's login, e-mail and groups,
+  as one list. With single sign-on, groups are made from whatever the identity provider says, so a group called
+  `ceo@azienda.it` would give its members the rows of the person of that e-mail: the gateway does not send to the engine
+  any group whose name contains `@`. (A group of that name cannot be used in a rule.)
 - **Closed by default.** Whoever is not in the permissions sees no rows (the answer says
   «nessuna riga visibile per te in questo modello», not an error). Administrators follow
   the rules as everyone else; the designer lets an EDITor ask «as» a user or group to try
@@ -316,6 +320,75 @@ routes is in the package's docstring) does this:
   question can be compiled over the written table (`flat`) with the same compiler: one table, the
   columns by the attributes' names.
 
+## Asking (piece 4a): what the gateway decided
+
+Where the text above was silent, the gateway (`api/semantic_models_ask.go`, `semanticmodels/resolve.go`) does this.
+
+**`POST /semantic-models/{id}/query`**
+
+- **Who.** VIEW on the model's folder opens the published version. `version: "draft"` and `explain: true` need EDIT
+  (403 otherwise; a person who does not see the model gets its 404 first). A model never published, asked without
+  `draft`, answers 409 («not published yet»), whoever asks. `limit` is 1-10 000 (422 outside), `version` is
+  `published` (default) or `draft`; `measures` and `attributes` take at most 200 names of at most 300 characters (422
+  beyond); a field the route does not read is a 422. A read-only API token may ask (the question reads; the check writes
+  `last_check`, so it may not check). `explain` on a published version needs, besides EDIT, that the asker reads every
+  table the model reads themselves (403 otherwise): the chain holds their sources and the values the row rules allow.
+- **Authority.** A published version resolves *every* table of the model (the facts, the dimensions, the permissions
+  datasource of each row rule) with the rights of `published_by`, read again at every question. A table that person no
+  longer reads, a person who is gone or deactivated, a table with no data yet: a 422 that says the model must be
+  published again, naming no table or datasource. The draft resolves with the asker's rights; a table they cannot read
+  and one that does not exist are said alike, as the problems of a refused save (`There is no datasource N that you may
+  read`, with the path of the element). Every datasource is read at its current version (`datasources.bucket/key`).
+- **The materialized table is not asked yet.** The engine can ask a model over the table its run wrote (`flat`), but that
+  table is the model's only as of the version the run wrote, and a run does not record it until piece 6 («Materializing»):
+  until then the gateway never sends `flat`, and a materialized model is asked over its own tables, as a live one. Piece 6
+  records the version a run wrote (and the model's folder check), and then a published version may be asked over the table
+  only when the table was written from that version.
+- **The asker** sent to the engine is `{login, email, groups}`: the login is the e-mail (Tabularia has no other login
+  name; people sign in with their e-mail), the groups are the names of the groups the asker is in, except those whose name contains `@` (see «Row rules»).
+  The tables are sent with the catalog's `columns` (`[{name, dtype}]`, the engine's own `ColumnInfo`) when they read so,
+  so that the engine does not read each table's schema at every question.
+- **Engine.** The installation's default (`PickEngine`, as the SQL scripts on the catalog); the slot is
+  `u<user>:sem:<model>[:draft]` and the wait 300 s, as a preview. Nothing is cached, and the answer says
+  `Cache-Control: private, no-store`.
+- **Answer.** `columns`, `rows`, `truncated`, `warnings` (the engine's, then the keys that repeat from `last_check`
+  when it looked at *this* version, or at this very draft), `datasources` (id and name of those read, only those the
+  asker may read themselves), `version` (the number, null for the draft), `engine`, and `chain` only with `explain`.
+- **Errors of the engine.** 422 (the model or the question) is passed on with its words; 404 (a source is gone) is a 422
+  that says the data of a table is gone and names nothing; 400 (the engine's own: Polars, a guard) a 422 `The engine
+  cannot answer this: …`; 409 (a newer question took the slot) a 409; 504, and a question that outlasts the wait (300 s),
+  a 504; 429 a 429; any 5xx a 502; any other 4xx (a 401, a 403: the gateway's fault with the engine, not the asker's) a 502;
+  an engine that does not answer a 503, and a person who closes the connection is not an engine that is down. When the
+  asker of a published version does not read every table it reads, only the 422 words are passed on: the engine's own
+  errors are told in general and the original goes to the log. The gateway reads at most 64 MiB of an answer (a 502 beyond).
+- **Audit** `semantic_model.query`, success or failure (a 422 of the draft, an internal failure too), once the question is
+  allowed: `measures`, `attributes`, `filters`, `datasources` (all that were read, whatever the asker may see; each of
+  these lists is cut at 4 000 characters of JSON), `version` (number or `"draft"`), `explain`, `engine` and `rows`.
+
+**`POST /semantic-models/{id}/check`** (EDIT)
+
+- Body `{"version": "draft" | <number>, "keys": bool}` (default: the draft, no keys). The tables are resolved with the
+  rights of whoever asks. It answers 200 with `{problems, keys, warnings, last_check}`: the problems of the model's shape
+  and of the datasources it names (in the shape of a refused save's `problems`, the engine's with `pos` and `length`), the
+  engine's own problems, and with `keys` the per-dimension counts of the engine, the warnings in words, and the
+  `last_check` just written. Problems of the shape or of the access are answered without calling the engine, and nothing
+  is saved when there is a problem.
+- **`last_check`** (on the model, in its detail and in its list, `null` before the first check with keys) has two parts, so that
+  a check of the draft never wipes out what is known of what is published:
+  `{"published": {"checked_at": "<UTC, no zone>", "version": <number>, "checked": <dimensions scanned>, "tables": [<the
+  engine's entry of each dimension whose key repeats>], "warnings": [<the engine's, in words>]} | null, "draft":
+  {"checked_at": …, "draft_hash": "<hash of the draft checked>", "checked": …, "tables": […], "warnings": […]} | null}`.
+  A check of the draft with keys writes `draft`; a check of version N with keys writes `published` only when N is the
+  version published now (otherwise it answers and writes nothing, `last_check` null in its answer); a publication writes
+  `published`, inside the transaction that makes the version, so that two publications at once leave the warnings of the
+  one that won. An answer of the published version carries the warnings of `published`; an answer of the draft those of
+  `draft` when its hash is the draft's now (a draft saved since is not the one checked).
+
+**Publishing** calls the same check with `keys: true` (the publisher's rights) before it freezes a version. Its engine slot is its own (`u<user>:semp:<model>`), so that a «Verifica» started
+meanwhile does not knock it down. A problem in a formula is a 422 with the problems by element and nothing is published; a key that repeats publishes all the same,
+and `last_check` (with the new version) carries the warning; an engine that does not answer is a 503 (`the model was not
+published`): a model that was not verified is not published. The audit of the publication counts the key warnings.
+
 ## Materializing
 
 When `mode` is `materialized`, a run writes the joined table: the facts' rows (one row per
@@ -336,6 +409,9 @@ Asking a materialized model reads that table with the same compiler (one table, 
   after the flows that feed its tables.
 - The datasource shows in Explore with its origin («scritto dal modello Vendite»), in
   lineage as the model's output, and the model's tables as its inputs.
+- A question reads the wide table only when it was written from the version now published (the
+  run records the version it wrote); a model published again since is asked live until the next
+  run, so an attribute added meanwhile is never missing from the table it reads.
 - Switching a model back to `live` keeps the datasource (it is the person's to delete) and
   stops the schedule.
 

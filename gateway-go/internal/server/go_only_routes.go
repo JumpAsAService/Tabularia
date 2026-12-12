@@ -163,6 +163,9 @@ var goOnlyRoutes = []struct {
 	{after: "/semantic-models/{model_id}/duplicate", route: pyRoute{path: "/semantic-models/{model_id}/versions", methods: []string{"GET"}, regex: `^/semantic\-models/(?P<model_id>[^/]+)/versions$`}},
 	{after: "/semantic-models/{model_id}/versions", route: pyRoute{path: "/semantic-models/{model_id}/versions/{version}", methods: []string{"GET"}, regex: `^/semantic\-models/(?P<model_id>[^/]+)/versions/(?P<version>[^/]+)$`}},
 	{after: "/semantic-models/{model_id}/versions/{version}", route: pyRoute{path: "/semantic-models/{model_id}/versions/{version}/restore", methods: []string{"POST"}, regex: `^/semantic\-models/(?P<model_id>[^/]+)/versions/(?P<version>[^/]+)/restore$`}},
+	// asked and checked (api/semantic_models_ask.go)
+	{after: "/semantic-models/{model_id}/versions/{version}/restore", route: pyRoute{path: "/semantic-models/{model_id}/query", methods: []string{"POST"}, regex: `^/semantic\-models/(?P<model_id>[^/]+)/query$`}},
+	{after: "/semantic-models/{model_id}/query", route: pyRoute{path: "/semantic-models/{model_id}/check", methods: []string{"POST"}, regex: `^/semantic\-models/(?P<model_id>[^/]+)/check$`}},
 }
 
 // mainRoutes is the main application's table: FastAPI's, with the Go-only routes in place.

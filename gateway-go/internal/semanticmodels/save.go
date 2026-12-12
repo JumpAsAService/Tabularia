@@ -197,6 +197,14 @@ type Published struct {
 // a draft that is no longer `draft` is *Stale: what was checked is not what would be
 // published. A draft equal to the published version's writes nothing.
 func (s *Store) Publish(ctx context.Context, id, folder int64, draft string, userID int64, note string) (*Published, error) {
+	return s.PublishChecked(ctx, id, folder, draft, userID, note, nil)
+}
+
+// PublishChecked is Publish that also writes what the check before it found, in the same
+// transaction: `check` becomes the `published` part of last_check, for the version that results
+// (the one just made, or the one already published when the draft is what it holds). Two
+// publications at once leave the warnings of the version that won.
+func (s *Store) PublishChecked(ctx context.Context, id, folder int64, draft string, userID int64, note string, check *CheckPart) (*Published, error) {
 	out := &Published{}
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
 		m, err := lockIn(ctx, tx, id, folder)
@@ -214,7 +222,14 @@ func (s *Store) Publish(ctx context.Context, id, folder int64, draft string, use
 			}
 			if v != nil && v.Content == draft && m.PublishedBy != nil && *m.PublishedBy == userID {
 				out.Model = m
-				return nil
+				if check != nil {
+					check.Version, check.DraftHash = &out.Version, ""
+					if err := writeCheck(ctx, tx, m, check); err != nil {
+						return err
+					}
+					out.Model, err = Get(ctx, tx, id)
+				}
+				return err
 			}
 			// the same text published by someone else is a new version: the authority changes
 		}
@@ -231,6 +246,12 @@ func (s *Store) Publish(ctx context.Context, id, folder int64, draft string, use
 		if _, err := tx.Exec(ctx, `UPDATE semantic_models SET published_version = $2, published_by = $3, updated_at = $4 WHERE id = $1`,
 			id, out.Version, userID, now); err != nil {
 			return err
+		}
+		if check != nil {
+			check.Version, check.DraftHash = &out.Version, ""
+			if err := writeCheck(ctx, tx, m, check); err != nil {
+				return err
+			}
 		}
 		out.Model, err = Get(ctx, tx, id)
 		return err

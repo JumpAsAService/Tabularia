@@ -59,6 +59,9 @@ type Problem struct {
 	Path    string `json:"path"`
 	Item    string `json:"item,omitempty"`
 	Message string `json:"message"`
+	// Pos and Length mark the characters of a formula the engine found wrong (only its problems have them)
+	Pos    *int `json:"pos,omitempty"`
+	Length *int `json:"length,omitempty"`
 }
 
 func (p Problem) Error() string { return p.Path + ": " + p.Message }
@@ -643,6 +646,10 @@ type DatasourceRef struct {
 	Path string
 	Item string
 	ID   int64
+	// Alias is the table's, for the facts and the dimensions; Rule is the row rule's number, from 1, for
+	// a permissions datasource: neither for anything else
+	Alias string
+	Rule  int
 }
 
 // Datasources lists the datasources a model names: the facts', the dimensions' and the
@@ -650,14 +657,14 @@ type DatasourceRef struct {
 func (d *Definition) Datasources() []DatasourceRef {
 	var out []DatasourceRef
 	if d.Facts != nil && d.Facts.DatasourceID != 0 {
-		out = append(out, DatasourceRef{"facts.datasource_id", "The facts", d.Facts.DatasourceID})
+		out = append(out, DatasourceRef{Path: "facts.datasource_id", Item: "The facts", ID: d.Facts.DatasourceID, Alias: d.Facts.Alias})
 	}
 	for i, t := range d.Tables {
-		out = append(out, DatasourceRef{join(index("tables", i), "datasource_id"), "table «" + t.Alias + "»", t.DatasourceID})
+		out = append(out, DatasourceRef{Path: join(index("tables", i), "datasource_id"), Item: "table «" + t.Alias + "»", ID: t.DatasourceID, Alias: t.Alias})
 	}
 	for i, r := range d.RowRules {
-		out = append(out, DatasourceRef{join(join(index("row_rules", i), "permissions"), "datasource_id"),
-			"row rule on «" + r.Attribute + "»", r.Permissions.DatasourceID})
+		out = append(out, DatasourceRef{Path: join(join(index("row_rules", i), "permissions"), "datasource_id"),
+			Item: "row rule on «" + r.Attribute + "»", ID: r.Permissions.DatasourceID, Rule: i + 1})
 	}
 	return out
 }

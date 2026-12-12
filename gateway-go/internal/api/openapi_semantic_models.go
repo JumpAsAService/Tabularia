@@ -83,10 +83,53 @@ func init() {
 			Method: "POST", Path: "/semantic-models/{model_id}/publish", Tag: tag, Summary: "Publish Semantic Model",
 			Description: "Freezes the draft as the next version and makes it the one consumers use, with the caller as the authority it reads with. " +
 				"Needs EDIT. The draft must have its facts, and every datasource it names must be readable by the caller. " +
-				"A draft equal to the version already published by the caller makes no new version.",
+				"A draft equal to the version already published by the caller makes no new version. Before the version is frozen the engine " +
+				"checks the model, and scans the keys of its dimensions: a problem in a formula is a 422 (`problems`, one per element) and nothing is " +
+				"published; keys that repeat do not stop it, they are saved as the model's `last_check` and every answer carries them as warnings; " +
+				"an engine that does not answer stops it (503): a model that was not verified is not published.",
 			Responses: []apidocs.Resp{apidocs.OK(semanticModelDetail{}), noFolderEdit, notFound,
 				apidocs.Resp{Code: 409, Description: "The draft was saved by someone else while it was being published: reload and try again",
-					Body: semanticModelStaleOut{}}, moved, refused},
+					Body: semanticModelStaleOut{}}, moved, refused,
+				apidocs.Err(422, "The engine cannot check the model"), apidocs.Err(429, "The engine is busy"), apidocs.Err(502, "The engine failed"),
+				apidocs.Err(503, "The engine is not answering: the model was not published"), apidocs.Err(504, "The check took too long and was stopped"),
+				apidocs.Err(500, "Internal Server Error")},
+		},
+		apidocs.Op{
+			Method: "POST", Path: "/semantic-models/{model_id}/query", Tag: tag, Summary: "Ask Semantic Model",
+			Description: "Asks the model a question in its own terms: `measures` and `attributes` by name (a date level as `Attribute.year`), " +
+				"`filters` (`attribute`, `op`, `value` or `values`), `sort`, `limit` (1 to 10000, default 1000). " +
+				"`version` is `published` (the default: needs VIEW, and a model published at least once) or `draft` (needs EDIT). " +
+				"`explain` (needs EDIT, and for a published version that the caller reads every table it reads) also answers the engine's `chain`. " +
+				"`measures` and `attributes` take at most 200 names of at most 300 characters each. A read-only token may ask. A published version reads its tables with the rights of whoever " +
+				"published it, checked at every question: when they can no longer read one, the answer is a 422 that says to publish again " +
+				"and names no table. The draft reads with the caller's own rights. The caller's login, e-mail and groups reach the engine for " +
+				"the row rules (a group named like an e-mail is not sent). `warnings` carry those of the engine and the keys that repeat in the part of `last_check` that looked at what is asked (the published version's, or the very draft's). When the caller does not read every table of a published version only the engine's words about the model and the question are passed on. " +
+				"`datasources` lists those read that the caller may see. The answer is never cached (`Cache-Control: private, no-store`).",
+			Body: semanticAskIn{},
+			Responses: []apidocs.Resp{apidocs.OK(semanticAnswerOut{}),
+				apidocs.Err(403, "`draft` or `explain` without EDIT on the model's folder, or `explain` of a published version by someone who cannot read every table it reads"), notFound,
+				apidocs.Err(409, "The model is not published yet (ask `draft`), or a newer question took the place of this one"),
+				apidocs.Err(400, "The request could not be read"), apidocs.Err(413, "The request is larger than 4 MiB"), shape,
+				apidocs.Err(422, "The version or the limit is not valid; the model or the question is wrong (the engine says what); a table can no longer be read, or the model must be published again"),
+				apidocs.Resp{Code: 422, Description: "The draft has errors, or reads a datasource the caller cannot have: `problems` says which", Body: semanticModelRefusedOut{}},
+				apidocs.Err(429, "The engine is busy"), apidocs.Err(502, "The engine failed"),
+				apidocs.Err(503, "The engine is not answering"), apidocs.Err(504, "The question took too long and was stopped"),
+				apidocs.Err(500, "Internal Server Error")},
+		},
+		apidocs.Op{
+			Method: "POST", Path: "/semantic-models/{model_id}/check", Tag: tag, Summary: "Check Semantic Model",
+			Description: "Checks the draft (`version`: `draft`, the default) or a version (its number): the problems of its formulas and its " +
+				"attributes, one per element with its path in the model (the shape of a refused save's `problems`), or the datasources it " +
+				"names that the caller cannot have. With `keys` the engine also scans every dimension for keys that repeat: `keys` lists them " +
+				"and `warnings` says them in words, and what repeats is saved on the model's `last_check` (answered here, whole): the `draft` part for the draft, the `published` part for the published version; a check of an older version writes nothing (`last_check` null). " +
+				"Reads with the rights of the caller. Needs EDIT. Answers 200 even when there are problems.",
+			Body: semanticCheckIn{},
+			Responses: []apidocs.Resp{apidocs.OK(semanticCheckOut{}), noFolderEdit,
+				apidocs.Err(404, "No such semantic model, or one the caller may not see, or no such version"),
+				apidocs.Err(409, "A newer check took the place of this one"), apidocs.Err(400, "The request could not be read"),
+				apidocs.Err(413, "The request is larger than 4 KiB"), shape, apidocs.Err(422, "The version is not `draft` nor a number, or the engine cannot check the model"),
+				apidocs.Err(429, "The engine is busy"), apidocs.Err(502, "The engine failed"),
+				apidocs.Err(503, "The engine is not answering"), apidocs.Err(504, "The check took too long and was stopped")},
 		},
 		apidocs.Op{
 			Method: "POST", Path: "/semantic-models/{model_id}/duplicate", Tag: tag, Summary: "Duplicate Semantic Model",

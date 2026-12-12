@@ -21,6 +21,7 @@ type semanticWorld struct {
 	*trashWorld
 	viewer, stranger *auth.User
 	facts            int64 // a datasource everybody of the folder reads
+	eng              *semanticEngine
 }
 
 func newSemanticWorld(t *testing.T) *semanticWorld {
@@ -32,6 +33,7 @@ func semanticWorldOf(w *trashWorld) *semanticWorld {
 	s := &semanticWorld{trashWorld: w, viewer: w.user("viewer", false), stranger: w.user("stranger", false)}
 	w.mk("permissions", row{"project_id": w.folder, "user_id": s.viewer.ID, "capability": "view"})
 	s.facts = w.mk("datasources", row{"name": "sales", "project_id": w.folder})
+	s.eng = newSemanticEngine(w.t, w.d)
 	return s
 }
 
@@ -600,14 +602,15 @@ func TestTheSemanticModelRoutesAreRegistered(t *testing.T) {
 		"POST /semantic-models/{model_id}/publish", "POST /semantic-models/{model_id}/duplicate",
 		"GET /semantic-models/{model_id}/versions", "GET /semantic-models/{model_id}/versions/{version}",
 		"POST /semantic-models/{model_id}/versions/{version}/restore",
+		"POST /semantic-models/{model_id}/query", "POST /semantic-models/{model_id}/check",
 	} {
 		if !routes[want] {
 			t.Errorf("missing route %s", want)
 		}
 	}
-	// and none that asks, runs or schedules a model: those come with the later pieces
+	// and none that runs or schedules a model: those come with the later pieces
 	for r := range routes {
-		for _, later := range []string{"/query", "/run", "/schedule", "/check"} {
+		for _, later := range []string{"/run", "/schedule"} {
 			if strings.HasPrefix(strings.SplitN(r, " ", 2)[1], "/semantic-models") && strings.HasSuffix(r, later) {
 				t.Errorf("the route %s belongs to a later piece", r)
 			}

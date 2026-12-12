@@ -593,9 +593,14 @@ func updateSemanticModel(d *Deps, w http.ResponseWriter, r *http.Request, p *aut
 	semanticSendDetail(d, w, r, p, m.ID, http.StatusOK)
 }
 
+// semanticAfterPublish is a test's way to make what follows a publication fail: nil, always, in the product.
+var semanticAfterPublish func() error
+
 // publishSemanticModel is POST /semantic-models/{model_id}/publish: the draft, checked as a
 // model to be asked (its facts are needed) with the publisher's rights over the datasources,
-// is frozen as the next version and becomes the one consumers use.
+// and then by the engine (its formulas, and the keys of its dimensions, with `keys`), is frozen as
+// the next version and becomes the one consumers use. Problems in the formulas stop it, keys that
+// repeat do not (they are kept as the model's last_check); an engine that does not answer stops it.
 func publishSemanticModel(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.Principal) {
 	ids, ok := pathInts(w, r, "model_id")
 	if !ok {
@@ -607,18 +612,36 @@ func publishSemanticModel(d *Deps, w http.ResponseWriter, r *http.Request, p *au
 	if !ok || !scEnsure(d, w, ctx, c, m.ProjectID, perm.Edit) {
 		return
 	}
-	if _, _, err := semanticmodels.Prepare(ctx, c, d.DB, []byte(m.Draft), true); err != nil {
+	_, def, err := semanticmodels.Prepare(ctx, c, d.DB, []byte(m.Draft), true)
+	if err != nil {
 		semanticFailure(d, w, "semantic models: checking the model", err, smNameClash)
 		return
 	}
-	pub, err := d.semanticStore().Publish(ctx, m.ID, m.ProjectID, m.Draft, p.User.ID, semanticmodels.NotePublished)
+	// the engine reads the formulas and scans the keys before a version is frozen: a model that
+	// could not be verified is not published
+	checked, ok := semanticVerify(d, w, r, p, c, m, def)
+	if !ok {
+		return
+	}
+	// keys that repeat do not stop the publication: they are the warning every answer carries, written
+	// with the version in one transaction (two publications at once leave the winner's)
+	pub, err := d.semanticStore().PublishChecked(ctx, m.ID, m.ProjectID, m.Draft, p.User.ID, semanticmodels.NotePublished,
+		semanticmodels.NewCheck(time.Now(), nil, m.Draft, checked.Keys, checked.Warnings))
 	if err != nil {
 		semanticFailure(d, w, "semantic models: publishing the model", err, smNameClash)
 		return
 	}
+	// the version exists: it is recorded whatever fails after it
 	if pub.Written {
 		audit.Record(ctx, d.DB, d.Log, audit.Event{Actor: &p.User, Action: "semantic_model.publish", TargetType: scPtrStr("semantic_model"),
-			TargetID: scPtrInt(m.ID), TargetLabel: scPtrStr(m.Name), Detail: pyjson.Object{{Key: "version", Value: pub.Version}}})
+			TargetID: scPtrInt(m.ID), TargetLabel: scPtrStr(m.Name), Detail: pyjson.Object{{Key: "version", Value: pub.Version},
+				{Key: "key_warnings", Value: int64(semanticKeyWarnings(checked))}}})
+	}
+	if semanticAfterPublish != nil {
+		if err := semanticAfterPublish(); err != nil {
+			fail(d, w, "semantic models: after the publication", err)
+			return
+		}
 	}
 	semanticSendDetail(d, w, r, p, m.ID, http.StatusOK)
 }
