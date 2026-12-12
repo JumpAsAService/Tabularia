@@ -2,10 +2,11 @@
 // The catalog beside the canvas of a semantic model: the datasources this person may read, by folder,
 // with a search. A datasource is dragged onto the canvas, or added with its button (or Enter on it),
 // for whoever does not drag. «From a database…» makes a datasource of a table of a connection, in the
-// model's folder, and adds it.
+// model's folder, and adds it. «Refresh» reads the list again: a datasource made elsewhere, or one whose
+// columns came later, shows without reloading the page.
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Database, LoaderCircle, Plus, Search, Table2 } from 'lucide-vue-next'
+import { Database, LoaderCircle, Plus, RefreshCw, Search, Table2 } from 'lucide-vue-next'
 import { endDatasourceDrag, startDatasourceDrag } from '~/composables/semanticDrag'
 import type { SmDatasource } from '~/composables/semanticDesign'
 
@@ -16,8 +17,10 @@ const props = defineProps<{
   loadingIds: number[]
   /** how many times each datasource is a table of the model */
   uses: Record<number, number>
+  /** the list is being read again */
+  refreshing?: boolean
 }>()
-const emit = defineEmits<{ (e: 'add', id: number): void, (e: 'database'): void }>()
+const emit = defineEmits<{ (e: 'add', id: number): void, (e: 'database'): void, (e: 'refresh'): void }>()
 const { t } = useI18n()
 
 const q = ref('')
@@ -37,9 +40,17 @@ const loading = (d: SmDatasource) => d.columns.length === 0 && props.loadingIds.
 <template>
   <div class="cat">
     <div class="top">
-      <label class="search"><Search :size="13" aria-hidden="true" />
-        <input v-model="q" type="search" :placeholder="t('semanticDesigner.catalogSearch')" :aria-label="t('semanticDesigner.catalogSearch')">
-      </label>
+      <div class="row">
+        <label class="search"><Search :size="13" aria-hidden="true" />
+          <input v-model="q" type="search" :placeholder="t('semanticDesigner.catalogSearch')" :aria-label="t('semanticDesigner.catalogSearch')">
+        </label>
+        <button
+          type="button" class="refresh" :title="t('semanticDesigner.catalogRefresh')" :aria-label="t('semanticDesigner.catalogRefresh')"
+          :aria-busy="refreshing ? 'true' : undefined" :disabled="refreshing" @click="emit('refresh')"
+        >
+          <RefreshCw :size="13" :class="{ spin: refreshing }" aria-hidden="true" />
+        </button>
+      </div>
       <button type="button" class="db" @click="emit('database')"><Database :size="13" /> {{ t('semanticDesigner.catalogFromDb') }}</button>
       <p class="muted small">{{ t('semanticDesigner.catalogHint') }}</p>
     </div>
@@ -69,6 +80,9 @@ const loading = (d: SmDatasource) => d.columns.length === 0 && props.loadingIds.
 <style scoped>
 .cat { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; }
 .top { display: flex; flex-direction: column; gap: 8px; padding: 10px 10px 8px; border-bottom: 1px solid var(--border-soft); flex: none; }
+.row { display: flex; gap: 6px; min-width: 0; }
+.row .search { flex: 1; min-width: 0; }
+.refresh { flex: none; display: inline-grid; place-items: center; padding: 0 8px; }
 .search { display: flex; align-items: center; gap: 6px; padding: 0 8px; border: 1px solid var(--control-border, var(--border)); border-radius: var(--radius-control); background: var(--panel); color: var(--muted); }
 .search input { border: 0; background: transparent; box-shadow: none; padding: 6px 0; flex: 1; min-width: 0; font-size: 12.5px; color: var(--text); }
 .search input:focus { outline: none; box-shadow: none; }

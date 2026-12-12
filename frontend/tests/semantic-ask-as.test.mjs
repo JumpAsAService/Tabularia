@@ -79,3 +79,15 @@ test('a page that lost the right to edit asks nothing, and the search of «ask a
   assert.match(askAs, /changeButton\.value\?\.focus\(\)/)
   assert.doesNotMatch(askAs, /open = false"/, 'every way out of the search goes through close(), which gives the focus back')
 })
+
+test('the catalog reads its datasources again with «Refresh», and the page fills the joins that waited for columns', async () => {
+  const { readFileSync } = await import('node:fs')
+  const catalog = readFileSync(new URL('../components/semantic/SmCatalog.vue', import.meta.url), 'utf8')
+  assert.match(catalog, /@click="emit\('refresh'\)"/)
+  assert.match(catalog, /:disabled="refreshing"/)
+  const page = readFileSync(new URL('../pages/semantic-models/[id].vue', import.meta.url), 'utf8')
+  assert.match(page, /@refresh="refreshDatasources"/)
+  const fn = page.slice(page.indexOf('async function refreshDatasources'), page.indexOf('function fillGuessedJoins'))
+  assert.match(fn, /dsApi\.list\(\)/)
+  assert.match(fn, /fillGuessedJoins\(\)/)
+})

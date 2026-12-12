@@ -10223,6 +10223,8 @@ export default {
     "noColumnsYet": "Aún sin columnas",
     "catalogSearch": "Buscar datasources",
     "catalogFromDb": "Desde una base de datos…",
+    "catalogRefresh": "Actualizar la lista",
+    "catalogRefreshFailed": "No se pudo actualizar la lista",
     "catalogHint": "Arrastre una datasource al lienzo o añádala con su botón más.",
     "catalogEmpty": "Ninguna datasource coincide.",
     "catalogNoFolder": "Sin carpeta",

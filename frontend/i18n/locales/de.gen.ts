@@ -10223,6 +10223,8 @@ export default {
     "noColumnsYet": "Noch keine Spalten",
     "catalogSearch": "Datenquellen suchen",
     "catalogFromDb": "Aus einer Datenbank…",
+    "catalogRefresh": "Liste aktualisieren",
+    "catalogRefreshFailed": "Die Liste konnte nicht aktualisiert werden",
     "catalogHint": "Ziehen Sie eine Datenquelle auf die Fläche oder fügen Sie sie mit ihrer Plus-Schaltfläche hinzu.",
     "catalogEmpty": "Keine Datenquelle passt.",
     "catalogNoFolder": "Kein Ordner",

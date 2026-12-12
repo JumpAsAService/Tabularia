@@ -721,6 +721,26 @@ async function watchColumnsNow(dsId: number) {
   if (pollOn && datasources.value.find((d) => d.id === dsId)?.columns.length === 0) toast.warning?.(t('semanticDesigner.dsNoColumns'))
 }
 
+/** «Refresh» in the catalog: the datasources (and the folders' names) read again, for one made elsewhere
+ * after the page opened, or whose columns came later. A dimension that waited for its columns gets its
+ * guessed pair. */
+const refreshing = ref(false)
+async function refreshDatasources() {
+  if (refreshing.value) return
+  refreshing.value = true
+  try {
+    const [ds, ps] = await Promise.all([dsApi.list(), projectsApi.list().catch(() => projects.value)])
+    if (pageGone) return
+    datasources.value = ds.map(smDatasource)
+    projects.value = ps
+    fillGuessedJoins()
+  } catch {
+    if (!pageGone) toast.error(t('semanticDesigner.catalogRefreshFailed'))
+  } finally {
+    refreshing.value = false
+  }
+}
+
 /** A dimension dropped before its datasource had columns has no pair yet: it gets the guessed one now. */
 function fillGuessedJoins() {
   let next = model.value
@@ -887,7 +907,7 @@ const published = computed(() => detail.value?.published_version ?? null)
         <div v-if="tab === 'diagram'" id="smpanel-diagram" class="work diagram" :class="{ ro: !editable }" role="tabpanel" aria-labelledby="smtab-diagram">
           <aside v-if="editable" v-show="!narrow || drawer === 'catalog'" class="band" :class="{ drawer: narrow, dleft: narrow }" :aria-label="$t('semanticDesigner.catalogBand')">
             <button v-if="narrow" type="button" class="dclose" :aria-label="$t('semanticDesigner.closePanel')" @click="drawer = null"><X :size="15" /></button>
-            <SmCatalog :datasources="datasources" :folder-of="folderOf" :loading-ids="loadingIds" :uses="uses" @add="addDatasource($event)" @database="openDb" />
+            <SmCatalog :datasources="datasources" :folder-of="folderOf" :loading-ids="loadingIds" :uses="uses" @add="addDatasource($event)" @database="openDb" :refreshing="refreshing" @refresh="refreshDatasources" />
           </aside>
 
           <section class="band centre" :aria-label="$t('semanticDesigner.canvasBand')">

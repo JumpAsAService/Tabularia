@@ -10223,6 +10223,8 @@ export default {
     "noColumnsYet": "No columns yet",
     "catalogSearch": "Search datasources",
     "catalogFromDb": "From a database…",
+    "catalogRefresh": "Refresh the list",
+    "catalogRefreshFailed": "The list could not be refreshed",
     "catalogHint": "Drag a datasource onto the canvas, or add it with its plus button.",
     "catalogEmpty": "No datasource matches.",
     "catalogNoFolder": "No folder",
