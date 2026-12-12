@@ -1,0 +1,383 @@
+# Spec: semantic models
+
+Status: proposed, to be approved before any code. Decided with the owner on 2026-12-12:
+our own format (no external standard), live or materialized, a key that is not unique
+warns and does not block, measures are aggregates only, the materialized table is a
+datasource in Explore, it is refreshed by a flow group cell, its own schedule and a button.
+Then: every engine that matters (ClickHouse first), not DuckDB alone; a question reads with
+the model's authority, not the asker's; row-level security lives in the model, with its
+permissions in a datasource.
+
+## Objective
+
+A person describes once **what the data means**: which table holds the facts, which tables
+describe them (customers, products, the calendar), how they join, which measures exist
+(«Ricavi», «Margine %», «Clienti distinti») and how the attributes nest (Anno → Trimestre
+→ Mese). That description is **a semantic model**, an object of a folder like a flow or a
+SQL script: saved with its versions, found in Explore and in the search, shared through
+the folder's permissions.
+
+A model is then asked questions in its own terms — «Ricavi e Margine % per Regione e
+Anno» — without writing a join or a GROUP BY, and gives the same answer to whoever asks (within
+what the model's row rules let each person see).
+It runs in one of two modes, the author's choice:
+
+- **Live** (ROLAP): every question is compiled to one SQL query over the published
+  datasources the model names, joins included.
+- **Materialized** (MOLAP, first form): the joined table — the facts with every attribute
+  of their dimensions, at the facts' grain — is written as **a datasource in Explore**, and
+  refreshed on a schedule, by a flow group cell or by hand. Questions then read that one
+  table. Being a parquet datasource, it is already usable by reports, dashboards, flows,
+  data APIs and the assistant as any other.
+
+This spec covers the backend and the **model designer** (the page where a model is built
+and tried). The consumers that ask a model in its own terms (dashboards, the XMLA
+endpoint, data APIs, the assistant) come later, each with its own spec.
+
+## Decisions
+
+- **One format, ours.** A model is JSON in the shape below, versioned with the model. No
+  external semantic standard is read or written.
+- **One compiler, in the engine.** The measures are written in the report formula
+  language, which lives in Python (`app/reports/expressions.py`, `app/reports/sql.py`).
+  The engine compiles a question with them; the gateway never parses a measure. There is
+  no third implementation of the language (Go stays out of it, the frontend keeps its
+  mirror `reportExpressions.ts` for completion and early errors only).
+- **Every engine that matters, ClickHouse first.** Nearly every installation runs on
+  ClickHouse (external, or chDB: the same operations), then BigQuery and DuckDB; a model
+  runs on all of them, on the engine the installation (or the model) chooses. Polars is
+  left out: a model there answers that it needs another engine. How: see «Compiling».
+- **Joins are many-to-one, from the facts outwards.** Every other table joins to a table
+  already in the model (a star or a snowflake: customer → region is fine), by one or more
+  key columns, as a LEFT JOIN: a fact row whose key finds nothing keeps its measures, with
+  empty attributes. No cycles, no many-to-many, one path between two tables.
+- **A key that is not unique warns.** When a dimension's key has duplicates the join
+  multiplies fact rows and inflates sums. The model is still saved and still answers; the
+  designer and every answer carry a warning naming the table, the key and how many keys
+  repeat. The check runs on demand in the designer, at every publish and at every
+  materialization (it scans the dimension table), not at every question: an answer
+  carries the result of the last check.
+- **Measures are aggregates.** A measure is an expression whose every field sits inside
+  an aggregate: `SUM`, `AVG`, `MIN`, `MAX`, `COUNT`, `COUNTDISTINCT`, `SUMIF`, `COUNTIF`,
+  and arithmetic and functions around them (`SUM([sales.amount]) - SUM([sales.cost])`,
+  `ROUND(100 * … / …, 1)`, `IF(COUNT() > 0, …)`). Not allowed: `FIRST`, `LAST` (a model has
+  no row order), `PERCENT`, `RUNNING`, `PREVIOUS`, `ROWNUMBER`, `LOOKUP`, `PAGE`, `PAGES`,
+  `REPORT`, `PARAM`. A measure may use another measure by its name (`[Ricavi] -
+  [Costi]`), expanded before compiling, without cycles. Time intelligence (same period
+  last year, year to date) is a later piece.
+- **Who does what, through the folder.** VIEW on the model's folder opens the model, reads
+  its definition and asks it questions; EDIT saves, publishes, renames, moves, duplicates,
+  deletes it; RUN materializes it now and sets its schedule. Administrators see every
+  model.
+- **A question reads with the model's authority.** The model is the governed way in:
+  whoever has VIEW on it asks questions without reading its tables directly — one gives
+  people the model, not the tables. The authority is that of **whoever published the
+  version** (`published_by`), checked again at every question: if they no longer read a
+  table the model uses, the model answers that it must be published again by someone who
+  does, naming no table the asker cannot see. Questions on the **draft** (the designer,
+  EDIT only) read with the asker's own rights: whoever builds the model sees only what
+  they may read. Row rules (below) then decide which rows each asker sees.
+- **The materialized table is written with the authority of the schedule's owner** (as a
+  SQL script's or a flow's output) and lives in the folder the author chose. Whoever reads
+  that folder reads the table directly, bypassing the model: the designer says so, and a
+  model with row rules may write only where every reader sees every row (see «Row rules»).
+- **Draft and published.** Editing changes the draft; publishing freezes a version and
+  points the model at it. Questions from consumers, schedules and cells use the published
+  version; the designer asks the draft. A model never published is asked only in the
+  designer.
+- **Every question is audited** (`semantic_model.query`), with the measures, attributes,
+  filters and the datasources read, as a SQL script's run.
+
+## The model
+
+```json
+{
+  "format": 1,
+  "facts": {"alias": "sales", "datasource_id": 41},
+  "tables": [
+    {"alias": "customer", "datasource_id": 12,
+     "join": {"from": "sales", "on": [["customer_id", "id"]]}},
+    {"alias": "region", "datasource_id": 13,
+     "join": {"from": "customer", "on": [["region_code", "code"]]}},
+    {"alias": "calendar", "datasource_id": 9,
+     "join": {"from": "sales", "on": [["order_date", "day"]]}}
+  ],
+  "attributes": [
+    {"name": "Cliente", "table": "customer", "column": "name"},
+    {"name": "Regione", "table": "region", "column": "name"},
+    {"name": "Fascia", "table": "customer",
+     "expression": "IF([customer.age] < 30, \"Giovani\", \"Adulti\")"},
+    {"name": "Data ordine", "table": "sales", "column": "order_date", "dates": true}
+  ],
+  "hierarchies": [
+    {"name": "Geografia", "levels": ["Regione", "Cliente"]},
+    {"name": "Calendario", "levels": ["Data ordine.year", "Data ordine.quarter", "Data ordine.month"]}
+  ],
+  "measures": [
+    {"name": "Ricavi", "expression": "SUM([sales.amount])", "format": "#,##0.00 €"},
+    {"name": "Costi", "expression": "SUM([sales.cost])", "format": "#,##0.00 €"},
+    {"name": "Margine %", "expression": "ROUND(100 * ([Ricavi] - [Costi]) / [Ricavi], 1)",
+     "format": "0.0\"%\""},
+    {"name": "Clienti", "expression": "COUNTDISTINCT([sales.customer_id])"}
+  ],
+  "mode": "live",
+  "materialized": {"name": "Vendite — modello", "project_id": 4}
+}
+```
+
+- `alias`: letters, digits and `_`, unique in the model; it is how measures name columns,
+  `[alias.column]`. Column names are those of the datasource as published.
+- `datasource_id`: a datasource of the catalog. The model follows the datasource (a new
+  version of it is read as it comes); removing a column a model uses makes the model's
+  check fail with the measure or attribute that names it.
+- `join.on`: pairs `[column of "from", column of this table]`; several pairs = a compound
+  key.
+- `attributes`: what a question groups and filters by. A column, or a row-level
+  `expression` (no aggregates) over the columns of its `table` and the tables on its join
+  path. Names are unique across attributes and measures. `description` and `hidden`
+  (kept for hierarchies and filters, not offered alone) are optional on every item.
+- `dates: true` on a date or timestamp attribute adds the levels `Anno`, `Trimestre`,
+  `Mese`, `Giorno` (and `Settimana`), named `<attribute>.<level>`, in the person's
+  locale for display and stable internal keys (`year`, `quarter`, `month`, `day`, `week`)
+  in the JSON.
+- `hierarchies`: ordered levels, each an attribute. They are navigation hints (drill down
+  for the consumers, the tree in the designer); a question may group by any attributes.
+- `measures[].format`: the report formats; `description`, `certified` (a badge, set by
+  whoever has EDIT) optional.
+- `mode`: `live` or `materialized`. `materialized` holds the output's name and folder;
+  the datasource it writes is remembered on the model (`materialized_datasource_id`).
+
+The gateway checks the shape (aliases, joins forming a tree, unique names, the datasources
+exist and are readable by the editor); the engine checks the expressions (fields that
+exist, aggregates only, measure references without cycles) and returns errors by item,
+which the designer shows next to the item.
+
+## Row rules
+
+Row-level security lives in the model: it is the one place every question goes through, and
+the place where the query is written by us.
+
+```json
+"row_rules": [
+  {"attribute": "Regione", "permissions": {"datasource_id": 77,
+   "who": "utente", "value": "regione"}}
+]
+```
+
+- **The permissions are a datasource** of the catalog (fed by hand or by a flow, from an
+  HR registry for instance), with a column naming **who** — a user (login or e-mail) or a
+  group of Tabularia — and a column with **an allowed value** of the attribute. A row
+  whose value is `*` means «every value».
+- **The rule is a semi-join added to every question**: `WHERE <attribute> IN (SELECT value
+  FROM permissions WHERE who IN (<the asker>, <the asker's groups>))`, or nothing for
+  whoever has `*`. A semi-join, not a join: no rows multiplied, no columns added. Several
+  rules are ANDed. The attribute may be on any table of the model (Regione on the region
+  dimension filters the facts through the joins).
+- **Closed by default.** Whoever is not in the permissions sees no rows (the answer says
+  «nessuna riga visibile per te in questo modello», not an error). Administrators follow
+  the rules as everyone else; the designer lets an EDITor ask «as» a user or group to try
+  the rules, audited.
+- **The same on both modes.** On a materialized model the wide table keeps the attribute's
+  column and the semi-join is applied when it is asked: the permissions are never baked
+  into the table, and a change to them holds at the next question, without a new run.
+- **The materialized table and the rules.** Read directly (a flow, a report, a notebook),
+  the table has no rules. So a model with row rules writes its table only into a folder
+  whose readers all have `*` on every rule; otherwise saving the output or running is
+  refused, naming who would see too much. The check runs again at every run (readers and
+  permissions change).
+- **Who can change the permissions decides who sees what.** The designer shows who can
+  write the permissions datasource and warns when its folder is more open to writing than
+  the model's. Its reads by the model are with the model's authority, so askers need not
+  read it.
+- **No answer of one person is served to another**: answers are not cached across askers
+  (a cache, if any, keys on the rules' resolved values).
+- Later consumers (dashboards, scheduled reports, e-mails, data APIs, the assistant) must
+  ask as the person who will see the answer; each of their specs says who that is.
+
+## Asking a question
+
+`POST /api/semantic-models/{id}/query`
+
+```json
+{"measures": ["Ricavi", "Margine %"],
+ "attributes": ["Regione", "Data ordine.Anno"],
+ "filters": [{"attribute": "Data ordine.Anno", "op": "in", "values": [2025, 2026]},
+             {"attribute": "Regione", "op": "not_in", "values": ["Estero"]}],
+ "sort": [{"by": "Ricavi", "direction": "desc"}],
+ "limit": 1000,
+ "version": "published"}
+```
+
+- `filters` on attributes: `=`, `!=`, `in`, `not_in`, `<`, `<=`, `>`, `>=`, `between`,
+  `is_null`, `not_null`; ANDed. Values are parameters, never pasted into SQL text.
+- `limit`: at most 10 000 rows (the designer asks 1 000); the answer says when more
+  groups existed.
+- `version`: `published` (default) or `draft` (EDIT only).
+- The answer: `columns` (name, kind, format), `rows`, `truncated`, `warnings` (keys that
+  repeat, from the last check), `sql` (the compiled query, for the designer's «Mostra
+  SQL», only with EDIT), `datasources` read.
+
+The gateway resolves the tables (with the model's authority, or the asker's on the
+draft) and the asker's row rules (the asker's login and groups), and sends the engine's
+`semantic` operation like a SQL script's catalog chain (`/tasks/preview`):
+`{"type": "semantic", "params": {"model": …, "question": …, "rules": …, "tables": {alias:
+{"source": {bucket, key}}}}}`. Only the `tables` the gateway resolved can be read, the
+permissions datasource among them.
+
+## Compiling
+
+In the engine (`app/semantic/`), a question becomes **a chain of the flows' own
+operations**, run by the chosen engine as a flow's chain is:
+
+1. The tables needed: those of the fields in the chosen measures, attributes, filters and
+   row rules, plus every table on their join paths to the facts. Each is read with its
+   columns renamed `alias.column`.
+2. `join` (left, on the key pairs) for each of those tables, from the facts outwards.
+3. `compute` for the calculated attributes, the date levels and the arguments of the
+   aggregates that are expressions (`SUMIF(cond, x)` becomes a column `IF(cond, x,
+   NULL)` summed).
+4. The row rules' semi-joins and the question's filters (`filter`, values as literals the
+   engine quotes, never text pasted by the person).
+5. `group_by` the attributes with the aggregates (`sum`, `mean`, `min`, `max`, `count`,
+   `n_unique`).
+6. `compute` for the arithmetic around the aggregates: a measure is computed **after**
+   grouping (`Margine %` is a ratio of sums, not an average of ratios).
+7. `sort`, `limit` (`limit + 1`, to know whether more groups existed).
+
+Steps 2, 4, 5 and 7 are the operations the engines already run with one meaning (the
+cross-engine data standard): a join, a group or a sort gives the same result on every
+engine. What is new is only the text of `compute`: the formula translated into the
+engine's dialect. It is translated by the report translator (`Translator`, which writes
+DuckDB SQL) and then carried to ClickHouse and BigQuery with sqlglot — **only for a
+closed list of functions** (arithmetic, comparisons, `IF`, `IFS`, `ISNULL`, `COALESCE`,
+`ROUND`, `ABS`, `FLOOR`, `CEILING`, `POWER`, the text functions, `DATE`, `YEAR`, `MONTH`,
+`DAY`, `WEEKDAY`, `DATEADD`, `DATEDIFF`, `TODAY`), each with a test that gives the same
+value on the three engines, ClickHouse the reference (division by zero, NULLs, integer
+division, rounding of halves, text in UTF-8, dates at month ends). A function outside the
+list is refused when the model is checked, naming it. The compute guard of each engine
+still checks the text.
+
+A model's figure is the same whether asked live or over the materialized table, and on
+every engine within the standard's tolerance for floats. It may differ from a report's
+total in the last digit of a float, where the report folds floats in Python in row order;
+the documentation says so.
+
+## Materializing
+
+When `mode` is `materialized`, a run writes the joined table: the facts' rows (one row per
+fact row: the grain does not change), every non-hidden attribute as a column named after
+it (date levels included), and every fact column a measure needs, named `alias.column`.
+Measures are not stored as values — they are aggregates, computed when the table is asked.
+Asking a materialized model reads that table with the same compiler (one table, no joins).
+
+- A run is a run like a SQL script's (`runs.semantic_model_id`), launched through
+  `/tasks/transform-data` with the `semantic` operation in its `flatten` form, published
+  as a datasource version by the same reconcile path (`publishDatasource`). The first run
+  creates the datasource in the chosen folder; the following ones add versions.
+- Before writing, the run checks the keys; a repeated key is a warning on the run (the
+  run still writes, as decided), shown in Runs and on the model.
+- **Triggers:** the button «Aggiorna ora» (RUN); the model's own schedule
+  (`run_schedule`, `run_scheduled_by`, `next_run_at`, as a SQL script's), fired by the
+  scheduler; a flow group cell of kind `semantic_model`, so a group can refresh the model
+  after the flows that feed its tables.
+- The datasource shows in Explore with its origin («scritto dal modello Vendite»), in
+  lineage as the model's output, and the model's tables as its inputs.
+- Switching a model back to `live` keeps the datasource (it is the person's to delete) and
+  stops the schedule.
+
+## The object
+
+`semantic_models` (migration 0057):
+
+| Column | |
+|---|---|
+| `id`, `name`, `description`, `project_id`, `owner_id` | as a SQL script; the name is unique in its folder |
+| `draft` | the model JSON being edited |
+| `published_version`, `published_by` | the version consumers use (null = never published), and whose authority it reads with |
+| `materialized_datasource_id` | the datasource the last run wrote; null = none |
+| `run_schedule`, `run_scheduled_by`, `next_run_at` | as a SQL script's |
+| `last_check` | JSON: when the keys were last checked, and what repeated |
+| `created_at`, `updated_at`, `deleted_at` | `deleted_at` is not used: the trash keeps a deleted model's rows apart, as for every object |
+
+`semantic_model_versions`: `model_id`, `version`, `content`, `note`, `created_at`,
+`created_by` — written at every publish; an older version can be restored into the draft.
+`runs.semantic_model_id` (FK, `ON DELETE SET NULL`) names the model a run belongs to.
+A flow group cell's `kind` (`FlowGroupCell` in `gateway/app/schemas/models.py`) gains
+`semantic_model`, with `id` the model's; the generated Go models follow, as for `compact`
+and `sync`. No table changes for it: cells live in the group's definition.
+
+## Routes
+
+Under `/api/semantic-models`, Go only, documented in the OpenAPI as every Go route:
+list (by folder), create, read, save the draft, publish, versions, restore, rename, move,
+duplicate, delete (to the trash), `check` (expressions and keys, on the draft or a
+version), `query`, `run` (materialize now), `schedule`. Plus what every object of a folder
+has: the folder's contents list, the search, Explore's recent items, the audit
+(`semantic_model.*`), the trash and the deleted-user references.
+
+## The designer
+
+A page `/semantic-models/{id}` in three bands:
+
+- **Left: the model.** The tables as a tree from the facts (each with its join, editable
+  in place: pick the dimension's datasource, then the column pairs from two lists), the
+  attributes under each table, the measures, the hierarchies. Adding a table offers the
+  readable datasources; adding an attribute offers the table's columns. Warnings (a key
+  that repeats, a column that no longer exists) show on the item, in words.
+- **Centre: the question.** Measures and attributes dragged (or clicked, and by keyboard)
+  into «Righe» and «Valori», filters above; the answer as a table below, with «Mostra
+  SQL». It always asks the draft, so an edit is tried before it is published.
+- **Right: the item being edited.** Name, description, the expression editor for measures
+  and calculated attributes (the report editor's completion and checks, measure names
+  offered as fields), format, certified, hidden.
+
+Top bar: name, draft/published state («Bozza modificata dopo la v3»), «Pubblica»,
+«Verifica», mode (Dal vivo / Materializzato, with the output's name and folder, the
+schedule and «Aggiorna ora»). The page follows the rules of every page: Chrome and
+Firefox, keyboard shortcuts with a Mac and a ThinkPad route, the five languages.
+
+Explore gets the type «Modello semantico» (icon and colour of its own, no logo) with
+«Nuovo modello semantico» in a folder's menu.
+
+## Pieces
+
+1. **The object.** Migration 0057, the store (versions, publish, restore, duplicate,
+   trash), the routes without `query`/`run`, folder contents, search, recent items,
+   audit, OpenAPI, Explore's entry. Tests: the store, permissions, trash, the route
+   documentation test.
+2. **The compiler.** `app/semantic/` in the engine: model checks, the question as a chain
+   of operations, the `semantic` operation (question and `flatten` forms), the key check.
+   Tests with small tables: star and snowflake, compound keys, a missing key (LEFT JOIN),
+   a repeated key (warning, inflated sum as documented), measures over measures, refused
+   functions, ratios computed after grouping, filters as literals, the guards.
+3. **Parity.** The closed list of functions translated to ClickHouse and BigQuery, and the
+   same questions answered alike on ClickHouse, chDB, BigQuery and DuckDB (ClickHouse the
+   reference, on the local ClickHouse of the test stack).
+4. **Asking.** The `query` and `check` routes (tables resolved with the model's
+   authority, the asker's on the draft, only the tables needed), then the designer page
+   with its question band.
+5. **Row rules.** The rules in the model, the permissions datasource, the semi-joins, the
+   «ask as» in the designer, the folder check of the materialized table. Tests: closed by
+   default, `*`, groups, several rules, a rule through a snowflake, no answer reused
+   across askers.
+6. **Materializing.** The run kind, reconcile, the button, the schedule, the flow group
+   cell, the warnings on the run, the row-rules folder check at every run.
+7. **Around it.** Lineage, the documentation page (docs and site), the guide for kind,
+   a bug hunt.
+
+Each piece ends with its tests green and is committed separately, outside office hours.
+
+## Not in this spec
+
+- **Consumers** asking a model in its own terms: dashboards and reports picking measures,
+  the XMLA endpoint serving a model as a cube, data APIs, the assistant. Each later, on
+  the `query` route. The materialized table is usable by all of them already, as a
+  datasource.
+- **Aggregate tables** per grain (the full MOLAP: precomputed sums by Regione × Mese,
+  picked automatically). Phase 2.
+- **Time intelligence**, many-to-many joins, role-playing dimensions (the same calendar
+  joined twice).
+- **Row-level security on datasources** themselves (on every path to a parquet: flows,
+  notebooks, exports): here it holds only through the model.
+- **Polars** as a model's engine; **Git** for models (the flow Git code is generic enough
+  to be reused later).
