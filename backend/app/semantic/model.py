@@ -18,6 +18,8 @@ DATE_LEVELS = ("year", "quarter", "month", "day", "week")
 _ALIAS = re.compile(r"^[A-Za-z0-9_]+$")
 MAX_TABLES = 64
 MAX_ITEMS = 500
+MAX_SEMI = 8  # attributes a measure may be non-additive along
+TAKES = ("last", "first", "min", "max", "avg", "sum")
 
 
 class ModelError(ValueError):
@@ -57,6 +59,8 @@ class Measure:
     expression: str
     format: str = ""
     hidden: bool = False
+    # semi-additive: (attribute, take) in the author's order, which is part of the meaning (see compile.py)
+    semi_additive: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -180,8 +184,12 @@ def parse(raw: Any) -> Model:
     for i, m in enumerate(_list(o, "measures", MAX_ITEMS)):
         what = f"measures[{i}]"
         mo = _obj(m, what)
+        semi = []
+        for j, item in enumerate(_list(mo, "semi_additive", MAX_SEMI)):
+            io = _obj(item, f"{what}.semi_additive[{j}]")
+            semi.append((_str(io, "attribute", f"{what}.semi_additive[{j}]"), _str(io, "take", f"{what}.semi_additive[{j}]")))
         measures.append(Measure(_str(mo, "name", what), _str(mo, "expression", what), _str(mo, "format", what, False),
-                                mo.get("hidden") is True))
+                                mo.get("hidden") is True, tuple(semi)))
     hierarchies = []
     for i, h in enumerate(_list(o, "hierarchies", 100)):
         what = f"hierarchies[{i}]"

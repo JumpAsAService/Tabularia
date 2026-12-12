@@ -36,6 +36,14 @@ class FormulaError(ValueError):
         self.message, self.pos, self.length = message, pos, length
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class SemiCall(ex.Call):
+    """An aggregate call of a semi-additive measure: the call, and the measure's `semi_additive` list
+    ((attribute, take), in the author's order) it is collapsed with."""
+
+    semi: tuple = ()
+
+
 def parse(text: str) -> ex.Node:
     try:
         return ex.parse(text)
@@ -104,12 +112,19 @@ def is_aggregate_call(n: ex.Node) -> bool:
     return isinstance(n, ex.Call) and n.name in sqltext.AGGREGATE_FUNCTIONS
 
 
-def expand(node: ex.Node, model: Model, stack: tuple[str, ...] = (), top: bool = True) -> tuple[ex.Node, bool]:
+def expand(node: ex.Node, model: Model, stack: tuple[str, ...] = (), top: bool = True,
+           semi: tuple | None = None) -> tuple[ex.Node, bool]:
     """A measure's tree with every `[Name]` outside an aggregate replaced by that measure's own tree.
     Returns it and whether anything was replaced. FormulaError for a field outside an aggregate
     that names no measure, a cycle, or an unknown measure. `stack`: the measures being expanded, the one
-    whose text this is first; `top`: the positions of the errors are those of this text (not of a measure's it uses)."""
+    whose text this is first; `top`: the positions of the errors are those of this text (not of a measure's it uses).
+    The aggregates written in the text of a semi-additive measure come out as `SemiCall`s with its list (`semi`:
+    the list of the measure whose text this is, the first of `stack` when not given); those of a measure it
+    uses keep that measure's own list."""
     changed = False
+    if semi is None:
+        own = model.measure(stack[0]) if stack else None
+        semi = own.semi_additive if own is not None else ()
 
     def where(n: ex.Node) -> tuple[int | None, int | None]:
         return _at(n) if top else (None, None)
@@ -134,12 +149,15 @@ def expand(node: ex.Node, model: Model, stack: tuple[str, ...] = (), top: bool =
                 scan(sub, True)
             except FormulaError as e:  # said where it is used, naming the measure it is in
                 raise FormulaError(f"in {bracket(m.name)}: {e.message}", *where(n)) from None
-            tree, _ = expand(sub, model, (*stack, m.name), top=False)
+            tree, _ = expand(sub, model, (*stack, m.name), top=False, semi=m.semi_additive)
             changed = True
             return tree
         if isinstance(n, ex.Call):
             inner = inside or n.name in sqltext.AGGREGATE_FUNCTIONS
-            return ex.Call(n.pos, n.end, n.name, tuple(walk(a, inner) for a in n.args))
+            args = tuple(walk(a, inner) for a in n.args)
+            if semi and n.name in sqltext.AGGREGATE_FUNCTIONS:
+                return SemiCall(n.pos, n.end, n.name, args, semi)
+            return ex.Call(n.pos, n.end, n.name, args)
         if isinstance(n, ex.Unary):
             return ex.Unary(n.pos, n.end, n.op, walk(n.arg, inside))
         if isinstance(n, ex.Binary):
@@ -178,6 +196,7 @@ class Aggregate:
     column: str  # the name of its column after the grouping
     func: str  # group_by's: sum mean min max count n_unique
     arg: ex.Node | None  # None: the rows themselves (COUNT())
+    semi: tuple = ()  # the semi-additive list it is collapsed with, ((attribute, take), …); () = plain
 
 
 def split(node: ex.Node, aggregates: list[Aggregate], index: dict[str, str]) -> ex.Node:
@@ -186,10 +205,11 @@ def split(node: ex.Node, aggregates: list[Aggregate], index: dict[str, str]) -> 
     (`index`: canonical text → column), so two measures that sum the same thing share a column."""
     if is_aggregate_call(node):
         name, arg = ex.measure(node, False)  # type: ignore[arg-type]
-        key = f"{name}:{ex.canon(arg) if arg is not None else ''}"
+        semi = getattr(node, "semi", ())
+        key = f"{name}:{ex.canon(arg) if arg is not None else ''}" + (f":{semi!r}" if semi else "")
         if key not in index:
             index[key] = f"__tab_g{len(aggregates)}"
-            aggregates.append(Aggregate(index[key], GROUP_FUNC[name], arg))
+            aggregates.append(Aggregate(index[key], GROUP_FUNC[name], arg, semi))
         return ex.Field(node.pos, node.end, index[key])
     if isinstance(node, ex.Call):
         return ex.Call(node.pos, node.end, node.name, tuple(split(a, aggregates, index) for a in node.args))

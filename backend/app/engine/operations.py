@@ -365,6 +365,29 @@ _AGG: dict[str, Callable[[str], pl.Expr]] = {
 }
 
 
+# The «value at the largest/smallest of» aggregates, only in a group_by (the pivot has no second column
+# for them): {"column": "stock", "func": "arg_max", "by": "day", "alias": "last_stock"} is the value of
+# `stock` on the row where `day` is the largest. The standard of every engine: a row whose value or whose
+# `by` is NULL is not a candidate (so the value is the one of the largest `by` that HAS a value), a group
+# with no candidate gives NULL, and the type is the column's. Two candidates with the same `by` is a tie
+# the engines break each their own way: the caller makes it impossible (the semantic models' chains do).
+ARG_FUNCS = {"arg_max": "largest", "arg_min": "smallest"}
+
+
+def arg_by(agg: dict[str, Any]) -> str:
+    """The column an arg_max/arg_min orders by, checked the same way by every engine."""
+    by = agg.get("by")
+    if not isinstance(by, str) or not by:
+        raise EngineError(f"group_by: «{agg.get('func')}» needs «by», the column whose {ARG_FUNCS[agg['func']]} value picks the row")
+    return by
+
+
+def _arg_expr(func: str, col: str, by: str) -> pl.Expr:
+    ok = pl.col(col).is_not_null() & pl.col(by).is_not_null()
+    picked = pl.col(col).filter(ok).sort_by(pl.col(by).filter(ok), descending=False)
+    return picked.last() if func == "arg_max" else picked.first()
+
+
 @register("group_by")
 def op_group_by(lf: pl.LazyFrame, params: dict[str, Any], ctx: OperationContext) -> pl.LazyFrame:
     # params: {"by": ["paese"], "aggregations": [{"column": "vendite", "func": "sum", "alias": "tot"}]}
@@ -374,9 +397,12 @@ def op_group_by(lf: pl.LazyFrame, params: dict[str, Any], ctx: OperationContext)
     for a in aggs:
         col = _require(a, "column")
         func = _require(a, "func")
+        alias = a.get("alias") or f"{col}_{func}"
+        if func in ARG_FUNCS:
+            exprs.append(_arg_expr(func, col, arg_by(a)).alias(alias))
+            continue
         if func not in _AGG:
             raise EngineError(f"group_by: unsupported aggregation function '{func}'")
-        alias = a.get("alias") or f"{col}_{func}"
         exprs.append(_AGG[func](col).alias(alias))
     return lf.group_by(by).agg(exprs)
 

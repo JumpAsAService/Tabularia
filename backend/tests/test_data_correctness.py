@@ -463,6 +463,41 @@ def test_group_by_datetime_min_max(storage, orders, name):
     assert fam["primo"] == "datetime" and fam["gg"] == "date"
 
 
+def _arg(col, func, by, alias):
+    return {"column": col, "func": func, "by": by, "alias": alias}
+
+
+@pytest.mark.parametrize("name", ENGINES)
+def test_group_by_value_at_the_largest_or_smallest(storage, orders, name):
+    """arg_max/arg_min: the value of the column on the row where `by` is the largest/smallest. A row whose
+    value or whose `by` is NULL is not a candidate; a group with no candidate gives NULL; the type is the column's."""
+    ops = [{"type": "group_by", "params": {"by": ["canale"], "aggregations": [
+        _arg("importo", "arg_max", "data", "ultimo"), _arg("importo", "arg_min", "data", "primo"),
+        _arg("cliente", "arg_max", "id", "chi"), _arg("data", "arg_max", "qta", "d_qta"),
+    ]}}]
+    # Negozi: ids 1,3,6,8 -> importo 100.5@5 jan 2024, NULL@1 feb (no candidate), -30@NULL date (no candidate), 0.2@1 jan 2025;
+    # the last client of Negozi with a value is id 6's (id 8 has none)
+    # Online: 200.0@15 gen 2024, 0.1@31 dic 2024. Ingrosso: 100.5@10 mar. NULL: 50.25@29 feb
+    res = check(name, storage, orders, ops, [
+        {"canale": "Negozi", "ultimo": 0.2, "primo": 100.5, "chi": "Città Srl", "d_qta": D(2024, 1, 5)},
+        {"canale": "Online", "ultimo": 0.1, "primo": 200.0, "chi": "Bianchi", "d_qta": D(2024, 1, 15)},
+        {"canale": "Ingrosso", "ultimo": 100.5, "primo": 100.5, "chi": "Rossi", "d_qta": D(2024, 3, 10)},
+        {"canale": None, "ultimo": 50.25, "primo": 50.25, "chi": 'Ac "me"', "d_qta": None},
+    ])
+    fam = {c.name: _family(c.dtype) for c in res.columns}
+    assert fam["ultimo"] == "float" and fam["chi"] == "str" and fam["d_qta"] == "date"
+
+
+@pytest.mark.parametrize("name", ENGINES)
+def test_group_by_value_at_the_largest_on_an_empty_input_and_a_missing_by(storage, orders, name):
+    ops = [{"type": "filter", "params": {"column": "id", "operator": "gt", "value": 100}},
+           {"type": "group_by", "params": {"by": ["canale"], "aggregations": [_arg("importo", "arg_max", "data", "u")]}}]
+    check(name, storage, orders, ops, [], columns=["canale", "u"])
+    bad = [{"type": "group_by", "params": {"by": ["canale"], "aggregations": [{"column": "importo", "func": "arg_max", "alias": "u"}]}}]
+    with pytest.raises(EngineError, match="needs"):
+        run(name, storage, orders, bad)
+
+
 @pytest.mark.parametrize("name", ENGINES)
 def test_group_by_all_null_group_is_null(storage, orders, name):
     ops = [{"type": "group_by", "params": {"by": ["cliente"], "aggregations": [

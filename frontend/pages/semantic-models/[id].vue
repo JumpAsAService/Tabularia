@@ -607,6 +607,7 @@ function removeTableAsked(alias: string) {
       ...(others.length ? [t('semanticDesigner.removeTablesPart', { tables: others.join(', ') })] : []),
       ...(r.attributes.length ? [t('semanticDesigner.removeAttributesPart', { attributes: r.attributes.join(', ') })] : []),
       ...(r.rules ? [t('semanticDesigner.removeRulesPart', { n: r.rules }, r.rules)] : []),
+      ...(r.semi ? [t('semanticDesigner.removeSemiPart', { n: r.semi }, r.semi)] : []),
     ]
     const message = what.length
       ? t('semanticDesigner.removeTableConfirmMore', { alias, what: what.join('; ') })

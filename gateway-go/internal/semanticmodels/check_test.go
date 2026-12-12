@@ -73,6 +73,46 @@ func TestTheSpecsOwnModelIsValid(t *testing.T) {
 	}
 }
 
+func TestASemiAdditiveListIsReadInTheAuthorsOrder(t *testing.T) {
+	raw := edited(t, func(m map[string]any) {
+		obj(list(m, "measures")[0])["semi_additive"] = []any{
+			map[string]any{"attribute": "Cliente", "take": "max"}, map[string]any{"attribute": "Data ordine", "take": "last"}}
+	})
+	def, problems := Check(raw, true)
+	if len(problems) > 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	got := def.Measures[0].SemiAdditive
+	if len(got) != 2 || got[0] != (SemiAdditive{"Cliente", "max"}) || got[1] != (SemiAdditive{"Data ordine", "last"}) {
+		t.Errorf("the list: %+v", got)
+	}
+	if len(def.Measures[1].SemiAdditive) != 0 {
+		t.Errorf("a measure with no list has one: %+v", def.Measures[1].SemiAdditive)
+	}
+	// every take there is
+	for _, take := range Takes {
+		raw := edited(t, func(m map[string]any) {
+			obj(list(m, "measures")[0])["semi_additive"] = []any{map[string]any{"attribute": "Data ordine", "take": take}}
+		})
+		if _, problems := Check(raw, true); len(problems) > 0 {
+			t.Errorf("%s: %v", take, problems)
+		}
+	}
+}
+
+func TestASemiAdditiveItemOfARemovedAttributeIsNotCalledADateLevel(t *testing.T) {
+	raw := edited(t, func(m map[string]any) {
+		obj(list(m, "measures")[0])["semi_additive"] = []any{map[string]any{"attribute": "Magazzino", "take": "last"}}
+	})
+	_, problems := Check(raw, false)
+	if len(problems) != 1 || problems[0].Path != "measures[0].semi_additive[0].attribute" {
+		t.Fatalf("problems: %v", problems)
+	}
+	if msg := problems[0].Message; !strings.Contains(msg, "no attribute «Magazzino»") || strings.Contains(msg, "date level") {
+		t.Errorf("the message: %s", msg)
+	}
+}
+
 func TestADraftMayBeEmptyAndAModelToPublishMayNot(t *testing.T) {
 	if _, problems := Check(Skeleton(), false); len(problems) > 0 {
 		t.Errorf("the empty draft: %v", problems)
@@ -133,6 +173,39 @@ func TestEachWayAModelCanBeWrong(t *testing.T) {
 		{"a name with brackets", func(m map[string]any) { obj(list(m, "measures")[0])["name"] = "[Ricavi]" }, "measures[0].name", "must not contain"},
 		{"a name with a space at its end", func(m map[string]any) { obj(list(m, "measures")[0])["name"] = "Ricavi " }, "measures[0].name", "space"},
 		{"a name that is empty", func(m map[string]any) { obj(list(m, "attributes")[0])["name"] = "" }, "attributes[0].name", "must not be empty"},
+		{"a semi-additive list that is not a list", func(m map[string]any) { obj(list(m, "measures")[0])["semi_additive"] = "last" },
+			"measures[0].semi_additive", "must be a list"},
+		{"too long a semi-additive list", func(m map[string]any) {
+			items := make([]any, MaxSemiAdditive+1)
+			for i := range items {
+				items[i] = map[string]any{"attribute": "Cliente", "take": "last"}
+			}
+			obj(list(m, "measures")[0])["semi_additive"] = items
+		}, "measures[0].semi_additive", "more than"},
+		{"an item that is not an object", func(m map[string]any) { obj(list(m, "measures")[0])["semi_additive"] = []any{"Data ordine"} },
+			"measures[0].semi_additive[0]", "must be an object"},
+		{"an item with an unknown field", func(m map[string]any) {
+			obj(list(m, "measures")[0])["semi_additive"] = []any{map[string]any{"attribute": "Cliente", "take": "last", "by": "x"}}
+		}, "measures[0].semi_additive[0].by", "not a field"},
+		{"an item with no attribute", func(m map[string]any) {
+			obj(list(m, "measures")[0])["semi_additive"] = []any{map[string]any{"take": "last"}}
+		}, "measures[0].semi_additive[0].attribute", "needed"},
+		{"an item with no take", func(m map[string]any) {
+			obj(list(m, "measures")[0])["semi_additive"] = []any{map[string]any{"attribute": "Data ordine"}}
+		}, "measures[0].semi_additive[0].take", "needed"},
+		{"an attribute that is not there", func(m map[string]any) {
+			obj(list(m, "measures")[0])["semi_additive"] = []any{map[string]any{"attribute": "Ghost", "take": "last"}}
+		}, "measures[0].semi_additive[0].attribute", "no attribute «Ghost»"},
+		{"a date level instead of the attribute", func(m map[string]any) {
+			obj(list(m, "measures")[0])["semi_additive"] = []any{map[string]any{"attribute": "Data ordine.month", "take": "last"}}
+		}, "measures[0].semi_additive[0].attribute", "date level"},
+		{"a take that does not exist", func(m map[string]any) {
+			obj(list(m, "measures")[0])["semi_additive"] = []any{map[string]any{"attribute": "Data ordine", "take": "latest"}}
+		}, "measures[0].semi_additive[0].take", "last, first, min, max, avg, sum"},
+		{"an attribute twice in the list", func(m map[string]any) {
+			obj(list(m, "measures")[0])["semi_additive"] = []any{map[string]any{"attribute": "Data ordine", "take": "last"},
+				map[string]any{"attribute": "Data ordine", "take": "first"}}
+		}, "measures[0].semi_additive[1].attribute", "already in the list"},
 		{"dates that is not a boolean", func(m map[string]any) { obj(list(m, "attributes")[3])["dates"] = "yes" }, "attributes[3].dates", "true or false"},
 		{"an expression too long", func(m map[string]any) {
 			obj(list(m, "measures")[0])["expression"] = strings.Repeat("1", MaxExpression+1)

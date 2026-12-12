@@ -20,7 +20,22 @@ export interface SmAttribute {
   description?: string
   hidden?: boolean
 }
-export interface SmMeasure { name: string, expression: string, format?: string, description?: string, certified?: boolean, hidden?: boolean }
+export interface SmMeasure {
+  name: string
+  expression: string
+  format?: string
+  description?: string
+  certified?: boolean
+  hidden?: boolean
+  /** the attributes it is not added along, in the author's order (collapsed from the last to the first) */
+  semi_additive?: SmSemiItem[]
+}
+export interface SmSemiItem { attribute: string, take: SmSemiTake }
+export type SmSemiTake = 'last' | 'first' | 'min' | 'max' | 'avg' | 'sum'
+/** The ways to take a value along an attribute of a semi-additive list, as the model's JSON writes them. */
+export const SEMI_TAKES: readonly SmSemiTake[] = ['last', 'first', 'min', 'max', 'avg', 'sum']
+/** The longest list a measure may have (the gateway's own limit). */
+export const MAX_SEMI_ITEMS = 8
 export interface SmHierarchy { name: string, levels: string[] }
 export interface SmRowRule { attribute: string, permissions: { datasource_id: number | null, who: string, value: string } }
 
@@ -137,6 +152,8 @@ export interface Removal {
   attributes: string[]
   /** the row rules that filter on one of those attributes: they stay, and stop the saving until changed */
   rules: number
+  /** the items of semi-additive lists that name one of those attributes: they stay too, for the same reason */
+  semi: number
 }
 
 /** Takes a table out with the tables that join from it and the attributes on any of them. The
@@ -151,7 +168,8 @@ export function removeTable(m: SmModel, alias: string): Removal {
   next.attributes = attributesOf(next).filter((a) => !gone.includes(a.table))
   dropPositions(next, gone)
   const rules = rowRulesOf(m).filter((r) => lost.includes(r.attribute)).length
-  return { model: dropAttributeUses(next, lost), tables: gone, attributes: lost, rules }
+  const semi = lost.reduce((n, a) => n + semiUses(m, a), 0)
+  return { model: dropAttributeUses(next, lost), tables: gone, attributes: lost, rules, semi }
 }
 
 export function setJoin(m: SmModel, alias: string, patch: Partial<{ from: string, datasource_id: number, on: [string, string][] }>): SmModel {
@@ -315,6 +333,7 @@ export function renameItem(m: SmModel, from: string, to: string): SmModel {
   for (const x of measuresOf(next)) {
     if (x.name === from) x.name = name
     x.expression = rewrite(x.expression)
+    for (const i of x.semi_additive ?? []) if (i.attribute === from) i.attribute = name
   }
   for (const h of hierarchiesOf(next)) h.levels = h.levels.map((l) => (l === from ? name : l.startsWith(`${from}.`) ? `${name}${l.slice(from.length)}` : l))
   for (const r of rowRulesOf(next)) if (r.attribute === from) r.attribute = name
@@ -327,6 +346,91 @@ export function patchAttribute(m: SmModel, name: string, patch: Partial<SmAttrib
   if (a) Object.assign(a, patch)
   // a date's levels are named after it: the ones in use go when it stops being a date
   return patch.dates === false ? dropAttributeUses(next, DATE_LEVELS.map((l) => `${name}.${l}`)) : next
+}
+
+// ── semi-additive measures: the list of attributes a measure is not added along ──
+// The order of the list is a choice of the author and part of the meaning (the engine collapses from the
+// LAST item to the first), so it is edited in place and never sorted. A list that empties goes from the
+// JSON (no `semi_additive: []`). An attribute that is renamed is renamed in the lists; one that is removed
+// leaves its items where they are, as the row rules stay: dropping them would turn a stock into a sum over
+// time without a word, so the model cannot be saved until the person changes or removes the item.
+export const semiOf = (m: SmModel, measure: string): SmSemiItem[] => measuresOf(m).find((x) => x.name === measure)?.semi_additive ?? []
+
+function withSemi(m: SmModel, measure: string, change: (items: SmSemiItem[]) => SmSemiItem[] | null): SmModel {
+  const cur = semiOf(m, measure)
+  const out = change(cur.map((i) => ({ ...i })))
+  if (out === null) return m
+  const next = clone(m)
+  const x = measuresOf(next).find((i) => i.name === measure)
+  if (!x) return m
+  if (out.length) x.semi_additive = out
+  else delete x.semi_additive
+  return next
+}
+
+/** The attributes of the model a list may still take (the ones it does not name yet), the dates first. */
+export function semiChoices(m: SmModel, measure: string): string[] {
+  const used = new Set(semiOf(m, measure).map((i) => i.attribute))
+  const free = attributesOf(m).filter((a) => !used.has(a.name))
+  return [...free.filter((a) => a.dates), ...free.filter((a) => !a.dates)].map((a) => a.name)
+}
+
+/** Adds an item at the end of the list: the attribute given, or the first one free (a date first), taking the last value.
+ * Unchanged when the list is full or every attribute is in it. */
+export function addSemiItem(m: SmModel, measure: string, attribute?: string, take: SmSemiTake = 'last'): SmModel {
+  return withSemi(m, measure, (items) => {
+    const name = attribute ?? semiChoices(m, measure)[0]
+    if (!name || items.length >= MAX_SEMI_ITEMS || items.some((i) => i.attribute === name)) return null
+    return [...items, { attribute: name, take }]
+  })
+}
+
+export function patchSemiItem(m: SmModel, measure: string, index: number, patch: Partial<SmSemiItem>): SmModel {
+  return withSemi(m, measure, (items) => {
+    if (!items[index]) return null
+    // the same attribute twice is a refusal of the check, not something the editor makes
+    if (patch.attribute !== undefined && items.some((i, k) => k !== index && i.attribute === patch.attribute)) return null
+    items[index] = { ...items[index], ...patch }
+    return items
+  })
+}
+
+export function removeSemiItem(m: SmModel, measure: string, index: number): SmModel {
+  return withSemi(m, measure, (items) => (items[index] ? items.filter((_, k) => k !== index) : null))
+}
+
+/** Moves an item one place earlier (-1) or later (1): the order is what the list means. */
+export function moveSemiItem(m: SmModel, measure: string, index: number, by: -1 | 1): SmModel {
+  return withSemi(m, measure, (items) => {
+    const to = index + by
+    if (!items[index] || to < 0 || to >= items.length) return null
+    ;[items[index], items[to]] = [items[to], items[index]]
+    return items
+  })
+}
+
+/** How many items of the measures' lists name the attribute. */
+export function semiUses(m: SmModel, attribute: string): number {
+  return measuresOf(m).reduce((n, x) => n + (x.semi_additive ?? []).filter((i) => i.attribute === attribute).length, 0)
+}
+
+export const isSemiAdditive = (x: SmMeasure | undefined | null) => !!x?.semi_additive?.length
+
+/** The rows of a list are keyed by their attribute (and how many times it came before, for a list the check
+ * refuses), not by their place: a row moved is the same element, so the keyboard does not lose it. */
+export function semiKeys(items: SmSemiItem[]): string[] {
+  return items.map((it, j) => `${it.attribute}#${items.slice(0, j).filter((i) => i.attribute === it.attribute).length}`)
+}
+
+/** Where the focus goes after the item at `index` of a list of `length` items was moved one place
+ * (`earlier`/`later`) or removed: the row it is on now and its buttons in order of preference (the
+ * one pressed, or the other one when it reached an end of the list), the row that took a removed one's
+ * place, or «Add an attribute» (`add`) when the list emptied. */
+export function semiFocusAfter(what: 'earlier' | 'later' | 'remove', index: number, length: number): { row: number, buttons: string[] } {
+  if (what === 'earlier') return { row: index - 1, buttons: ['earlier', 'later'] }
+  if (what === 'later') return { row: index + 1, buttons: ['later', 'earlier'] }
+  const left = length - 1
+  return left > 0 ? { row: Math.min(index, left - 1), buttons: ['remove', 'add'] } : { row: 0, buttons: ['add'] }
 }
 
 export function patchMeasure(m: SmModel, name: string, patch: Partial<SmMeasure>): SmModel {

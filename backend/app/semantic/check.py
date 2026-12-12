@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 
 from app.reports import expressions as ex
 from app.semantic import formulas, sqltext
-from app.semantic.model import Model, ModelError, Schema
+from app.semantic.model import TAKES, Model, ModelError, Schema
 
 _FAMILY = {sqltext.INT: "number", sqltext.FLOAT: "number", sqltext.TEXT: "text", sqltext.DATE: "date",
            sqltext.DATETIME: "date", sqltext.BOOL: "condition"}
@@ -128,6 +128,7 @@ def check_model(model: Model, schemas: dict[str, Schema | None], permissions: li
                                   f"{kinds[1]}: they would never be equal; convert one of them first")
 
     # attributes
+    attribute_kinds: dict[str, str] = {}
     for i, a in enumerate(model.attributes):
         path, item = f"attributes[{i}]", f"attribute «{a.name}»"
         if model.table(a.table) is None:
@@ -148,6 +149,8 @@ def check_model(model: Model, schemas: dict[str, Schema | None], permissions: li
                     kind = schema.kind(a.column)
         elif a.expression:
             kind = _check_attribute_expression(c, model, schemas, a, path, item)
+        if kind is not None:
+            attribute_kinds[a.name] = kind
         if a.dates:
             if kind is not None and kind not in (sqltext.DATE, sqltext.DATETIME):
                 c.add(f"{path}.dates", item, "Date levels need a date or a date-time attribute")
@@ -167,6 +170,7 @@ def check_model(model: Model, schemas: dict[str, Schema | None], permissions: li
             _check_measure(model, schemas, all_fields, m)
         except formulas.FormulaError as e:
             c.add(path, item, e.message, e.pos, e.length)
+        _check_semi_additive(c, model, m, i, attribute_kinds)
 
     # hierarchies
     for i, (hname, levels) in enumerate(model.hierarchies):
@@ -187,6 +191,43 @@ def check_model(model: Model, schemas: dict[str, Schema | None], permissions: li
                 if col not in perm.columns:
                     c.add(f"row_rules[{i}].permissions.{key}", item, f"There is no column «{col}» in the permissions datasource")
     return sorted(c.problems, key=lambda p: p.path)
+
+
+def _check_semi_additive(c: Checked, model: Model, m, i: int, kinds: dict[str, str]) -> None:
+    """The `semi_additive` list of a measure: each item names an attribute of the model (not a date level)
+    that can be ordered, once, with a take that exists; and the measure has an aggregate of its own, for
+    the list to collapse (a measure that only does arithmetic over other measures has none)."""
+    if not m.semi_additive:
+        return
+    item = f"measure «{m.name}»"
+    own = False
+    try:
+        own = formulas.has_aggregate(formulas.parse(m.expression))
+    except formulas.FormulaError:
+        own = True  # the expression's own problem is said by its own path
+    if not own:
+        c.add(f"measures[{i}].semi_additive", item, "A semi-additive measure needs an aggregate of its own (SUM, AVG, MIN, MAX, …): "
+                                                    "the list collapses it, and arithmetic over other measures has none; put the list on the measures it uses")
+    seen: set[str] = set()
+    for j, (attribute, take) in enumerate(m.semi_additive):
+        path = f"measures[{i}].semi_additive[{j}]"
+        if take not in TAKES:
+            c.add(f"{path}.take", item, f"«{take}» is not a way to take a value: use {', '.join(TAKES)}")
+        a = model.attribute(attribute)
+        if a is None:
+            hint = ""
+            try:
+                model.level(attribute)
+                hint = " (a date level cannot be named here: name the date attribute itself)"
+            except ModelError:
+                pass
+            c.add(f"{path}.attribute", item, f"There is no attribute «{attribute}» in the model{hint}")
+            continue
+        if attribute in seen:
+            c.add(f"{path}.attribute", item, f"The attribute «{attribute}» is already in the list: each one appears once")
+        seen.add(attribute)
+        if kinds.get(attribute) == sqltext.BOOL:
+            c.add(f"{path}.attribute", item, f"The attribute «{attribute}» is a condition (true or false): it has no order to take the first or the last by")
 
 
 def _check_attribute_expression(c: Checked, model: Model, schemas: dict[str, Schema | None], a, path: str, item: str) -> str | None:

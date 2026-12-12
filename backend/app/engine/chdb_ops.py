@@ -24,7 +24,7 @@ from app.engine.context import MAX_CROSS_JOIN_ROWS
 from app.engine.expressions import forbidden_expression
 from app.engine.exceptions import EngineError
 from app.engine.operations import (
-    MAX_FOREACH_ITERATIONS, MAX_FOREACH_TOTAL, _reject_dynamic_source_keys, _substitute_checked,
+    ARG_FUNCS, MAX_FOREACH_ITERATIONS, MAX_FOREACH_TOTAL, _reject_dynamic_source_keys, _substitute_checked, arg_by,
     MAX_PIVOT_COLUMNS, PIVOT_LABEL_SEP, PIVOT_VALUES_COLUMN, SAMPLE_BUCKETS, check_filter_value, check_pivot_labels,
     pivot_measure_label, pivot_params, check_strict_union, non_iso_values, pivot_label, sample_threshold, sort_keys,
     temporal_value_error, TEXT_TRUE, TEXT_FALSE,
@@ -364,9 +364,12 @@ def op_group_by(sql, params, ctx):
     parts = [by_sql]
     for agg in aggs:
         col, func = agg["column"], agg.get("func", "sum")
+        alias = agg.get("alias") or f"{col}_{func}"
+        if func in ARG_FUNCS:  # argMax/argMin skip the rows whose value or order is NULL, as the standard says
+            parts.append(f"{'argMax' if func == 'arg_max' else 'argMin'}({_qi(col)}, {_qi(arg_by(agg))}) AS {_qi(alias)}")
+            continue
         if func not in _AGG:
             raise EngineError(f"group_by: unsupported aggregation function '{func}'")
-        alias = agg.get("alias") or f"{col}_{func}"
         expr = f"uniqExact({_qi(col)})" if func == "n_unique" else _aggregate(func, _qi(col))
         if func in ("count", "n_unique"):
             # Int64, as DuckDB's and BigQuery's, and as the pivot's: ClickHouse's own UInt64

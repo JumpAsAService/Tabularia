@@ -112,6 +112,18 @@ def test_group_by_plain_and_with_exact_median():
         op("group_by", {"by": ["nome"], "aggregations": [{"column": "prezzo", "func": "mode"}]})
 
 
+def test_group_by_value_at_the_largest_or_smallest():
+    sql = op("group_by", {"by": ["nome"], "aggregations": [
+        {"column": "prezzo", "func": "arg_max", "by": "quando", "alias": "u"},
+        {"column": "prezzo", "func": "arg_min", "by": "quando", "alias": "p"}]})
+    # a row with no order gives no value either: a group whose orders are all NULL is NULL, as on the other engines
+    assert sql == ("SELECT `nome`, ANY_VALUE(IF(`quando` IS NULL, NULL, `prezzo`) HAVING MAX IF(`prezzo` IS NULL, NULL, `quando`)) AS `u`, "
+                   "ANY_VALUE(IF(`quando` IS NULL, NULL, `prezzo`) HAVING MIN IF(`prezzo` IS NULL, NULL, `quando`)) AS `p` "
+                   "FROM (SELECT * FROM `_src1`) GROUP BY `nome`")
+    with pytest.raises(EngineError, match="needs"):
+        op("group_by", {"by": ["nome"], "aggregations": [{"column": "prezzo", "func": "arg_max"}]})
+
+
 def test_compute_and_sql_guards():
     sql = op("compute", {"columns": [{"name": "doppio", "expr": "prezzo * 2"}, {"name": "nome", "expr": "UPPER(nome)"}]})
     assert "(prezzo * 2) AS `doppio`" in sql and "* REPLACE ((UPPER(nome)) AS `nome`)" in sql

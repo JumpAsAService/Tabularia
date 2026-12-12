@@ -15,6 +15,7 @@ SUMIF(c, x) is the sum of `IF(c, x)` (NULL where c is not true), COUNTIF(c) the 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import copy
 import math
 import re
 from datetime import date, datetime
@@ -25,7 +26,7 @@ from app.reports import expressions as ex
 from app.reports import sql as rsql
 from app.semantic import check as semcheck
 from app.semantic import formulas, sqltext
-from app.semantic.model import DATE_LEVELS, Model, ModelError, NoRowsVisible, Schema
+from app.semantic.model import DATE_LEVELS, TAKES, Model, ModelError, NoRowsVisible, Schema
 
 MAX_LIMIT = 10_000
 DEFAULT_LIMIT = 1000
@@ -543,8 +544,35 @@ def compile_question(model: Model, schemas: dict[str, Schema | None], sources: d
         b.compute(ONE, ex.Lit(0, 0, 1))
         agg_out.append({"column": ONE, "func": "count", "alias": NOTHING})
 
+    # the semi-additive aggregates: one plan for each distinct list (columns computed before the chain is cut)
+    plain = [g for g, a in zip(agg_out, aggregates) if not a.semi] if aggregates else list(agg_out)
+    semi_plans: list[_SemiPlan] = []
+    for sig in dict.fromkeys(a.semi for a in aggregates if a.semi):
+        mine = [g for g, a in zip(agg_out, aggregates) if a.semi == sig]
+        plan = _semi_plan(b, sig, by, mine)
+        if plan.steps:
+            semi_plans.append(plan)
+            if any(take == "avg" for _, take, _ in plan.steps):
+                for g in mine:
+                    agg_kinds[g["alias"]] = rsql.FLOAT
+        else:  # every attribute of the list is asked at its own grain: nothing to collapse, a plain aggregate
+            plain.extend(mine)
+
     bucket, key, ops, tables = b.chain()
-    ops.append({"type": "group_by", "params": {"by": by, "aggregations": agg_out}})
+    if not semi_plans:
+        ops.append({"type": "group_by", "params": {"by": by, "aggregations": agg_out}})
+    else:
+        base = ops
+        branches = ([_plain_ops(by, plain)] if plain else []) + [_semi_ops(by, p) for p in semi_plans]
+        ops = [*base, *branches[0]]
+        for extra in branches[1:]:
+            # the other branches read the same tables again, each from its own copy of the chain; the
+            # groups are the same everywhere, so the union is folded on the attributes: one row each,
+            # every column with its single value (a column no branch computes there is NULL)
+            ops.append({"type": "union", "params": {"right": {"source": {"bucket": bucket, "key": key},
+                                                             "operations": [*copy.deepcopy(base), *extra]}}})
+        ops.append({"type": "group_by", "params": {"by": by, "aggregations": [
+            {"column": g["alias"], "func": "max", "alias": g["alias"]} for g in agg_out]}})
 
     # the arithmetic around the aggregates, after the grouping
     group_cols = {n: rsql.Col(rsql.quote(n), b.kinds[n]) for n in by}
@@ -570,6 +598,75 @@ def compile_question(model: Model, schemas: dict[str, Schema | None], sources: d
         ops.append({"type": "sort", "params": {"by": [k for k, _ in keys], "descending": [d for _, d in keys]}})
     ops.append({"type": "limit", "params": {"n": question.limit + 1}})
     return Plan(bucket, key, ops, columns, tables, question.limit, b.warnings)
+
+
+@dataclass
+class _SemiPlan:
+    """The collapse of the aggregates that share a semi-additive list."""
+
+    aggs: list[dict]  # the group_by's aggregations (column, func, alias), as the fine grouping runs them
+    steps: list[tuple[str, str, str]]  # (attribute, take, fine column), in the list's order, those still to collapse
+
+
+def _semi_plan(b: "_Build", sig: tuple, asked: list[str], aggs: list[dict]) -> _SemiPlan:
+    """Which attributes of a measure's list are collapsed in THIS question, and at which column.
+    An attribute asked at its own grain (the attribute, or its `day` level) is not collapsed: it is in the
+    grouping already. One asked at a coarser level (`Data.month`), or not asked, is: its fine column is the
+    attribute itself (a date at the day, a date-time at its `day` level), which the fine grouping adds."""
+    steps: list[tuple[str, str, str]] = []
+    for name, take in sig:
+        if take not in TAKES:
+            raise ModelError(f"the take «{take}» of «{name}» is not one of {', '.join(TAKES)}")
+        a = b.model.attribute(name)
+        if a is None:
+            raise ModelError(f"there is no attribute «{name}» in the model (a semi-additive list names an attribute, not a date level)")
+        base = b.attribute(name)
+        kind = b.kinds[base]
+        if kind == rsql.BOOL:
+            raise ModelError(f"the attribute «{name}» is a condition: a semi-additive measure cannot take its first or last by it")
+        own = [base]
+        fine = base
+        if a.dates and kind in (rsql.DATE, rsql.DATETIME):
+            day = b.attribute(f"{name}.day")
+            own.append(day)
+            if kind == rsql.DATETIME:
+                fine = day
+        if any(c in asked for c in own):
+            continue
+        if any(fine == f for _, _, f in steps):
+            raise ModelError(f"the attribute «{name}» is twice in a semi-additive list")
+        steps.append((name, take, fine))
+    return _SemiPlan(aggs, steps)
+
+
+def _plain_ops(by: list[str], aggs: list[dict]) -> list[dict]:
+    return [{"type": "group_by", "params": {"by": by, "aggregations": aggs}}]
+
+
+_TAKE_FUNC = {"min": "min", "max": "max", "avg": "mean", "sum": "sum"}
+
+
+def _semi_ops(by: list[str], plan: _SemiPlan) -> list[dict]:
+    """The two steps. First one grouping at the grain of the question plus every attribute still to collapse
+    (rows with no value in one of them are not part of the measure). Then the collapse, one attribute at a
+    time FROM THE LAST OF THE LIST TO THE FIRST, each with its take, within the groups of what remains. The
+    names of what is carried change at every step (`__f`, `__s<n>`), the last step gives the aggregates' own."""
+    fine = [f for _, _, f in plan.steps]
+    ops: list[dict] = [{"type": "filter", "params": {"column": f, "operator": "is_not_null"}} for f in fine]
+    ops.append({"type": "group_by", "params": {"by": [*by, *fine], "aggregations": [
+        {"column": g["column"], "func": g["func"], "alias": f"{g['alias']}__f"} for g in plan.aggs]}})
+    for i in range(len(plan.steps) - 1, -1, -1):
+        _, take, order = plan.steps[i]
+        src = (lambda g: f"{g['alias']}__f") if i == len(plan.steps) - 1 else (lambda g, i=i: f"{g['alias']}__s{i + 1}")
+        dst = (lambda g: g["alias"]) if i == 0 else (lambda g, i=i: f"{g['alias']}__s{i}")
+        aggs = []
+        for g in plan.aggs:
+            if take in ("last", "first"):
+                aggs.append({"column": src(g), "func": "arg_max" if take == "last" else "arg_min", "by": order, "alias": dst(g)})
+            else:
+                aggs.append({"column": src(g), "func": _TAKE_FUNC[take], "alias": dst(g)})
+        ops.append({"type": "group_by", "params": {"by": [*by, *fine[:i]], "aggregations": aggs}})
+    return ops
 
 
 def _sort_keys(question: Question, answer: list[str], attributes: list[str]) -> list[tuple[str, bool]]:
@@ -602,6 +699,7 @@ def compile_flatten(model: Model, schemas: dict[str, Schema | None], sources: di
     wanted = {a.name for a in model.attributes if not a.hidden}
     wanted |= {a for _, levels in model.hierarchies for lv in levels for a in [model.level(lv)[0].name]}
     wanted |= {r.attribute for r in model.row_rules}
+    wanted |= {name for m in model.measures for name, _ in m.semi_additive}  # a semi-additive measure orders by them
     columns: list[Column] = []
     names: list[str] = []
     for a in model.attributes:

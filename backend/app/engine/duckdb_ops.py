@@ -32,8 +32,10 @@ from app.engine.exceptions import EngineError
 from app.engine.operations import (
     MAX_FOREACH_ITERATIONS,
     MAX_FOREACH_TOTAL,
+    ARG_FUNCS,
     MAX_PIVOT_COLUMNS,
     _reject_dynamic_source_keys,
+    arg_by,
     check_filter_value,
     check_strict_union,
     non_iso_values,
@@ -342,9 +344,12 @@ def op_group_by(rel, params, a, ctx):
     never_null = _never_null(ctx, rel, [g["column"] for g in aggs if g.get("func", "sum") == "count"])
     for agg in aggs:
         col, func = agg["column"], agg.get("func", "sum")
+        alias = agg.get("alias") or f"{col}_{func}"
+        if func in ARG_FUNCS:  # arg_max/arg_min skip the rows whose value or order is NULL, as the standard says
+            parts.append(f"{func}({_qi(col)}, {_qi(arg_by(agg))}) AS {_qi(alias)}")
+            continue
         if func not in _AGG:
             raise EngineError(f"group_by: unsupported aggregation function '{func}'")
-        alias = agg.get("alias") or f"{col}_{func}"
         parts.append(f"{_agg_expr(func, col, never_null)} AS {_qi(alias)}")
     src = _source_for(a, [g.get("func", "sum") for g in aggs])
     return _recast_hugeint(ctx, rel.query(a, f"SELECT {', '.join(parts)} FROM {src} GROUP BY {by_sql}"))

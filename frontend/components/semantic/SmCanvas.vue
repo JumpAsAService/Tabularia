@@ -396,6 +396,7 @@ defineExpose({ fit })
         <li>{{ t('semanticDesigner.step3') }}</li>
         <li>{{ t('semanticDesigner.helpDirection') }}</li>
         <li>{{ t('semanticDesigner.helpKeys') }}</li>
+        <li>{{ t('semanticDesigner.helpSemi') }}</li>
         <li>{{ t('semanticDesigner.helpNoMouse') }}</li>
       </ol>
     </section>

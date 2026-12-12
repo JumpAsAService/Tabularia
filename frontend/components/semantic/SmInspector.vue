@@ -3,14 +3,15 @@
 // calculated attribute is written in the report formula language, with the reports' own editor
 // (colours, completion of `[alias.column]` and of the measures' names, the mistakes this side
 // sees while one types) and the engine's problem, at its characters, after a Verify or a Save.
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowDown, ArrowLeftRight, ArrowUp, CircleAlert, Plus, Trash2, X } from 'lucide-vue-next'
 import RdExprInput from '~/components/report/designer/RdExprInput.vue'
 import Select from '~/components/ui/Select.vue'
 import { reverseJoin } from '~/composables/semanticCanvas'
 import {
-  attributesOf, columnsOfTable, formulaFields, hierarchiesOf, isDateType, joinableFrom, levelChoices, measuresOf, patchAttribute, patchHierarchy,
+  addSemiItem, attributesOf, columnsOfTable, formulaFields, hierarchiesOf, isDateType, joinableFrom, levelChoices, measuresOf, moveSemiItem, patchAttribute, patchHierarchy,
+  MAX_SEMI_ITEMS, patchSemiItem, removeSemiItem, SEMI_TAKES, semiChoices, semiFocusAfter, semiKeys, semiUses, spotOf,
   addCalculatedAttribute, patchMeasure, patchRowRule, problemOnField, problemsAt, removeAttribute, renameAlias, renameItem, rowRulesOf, allTables, setFacts, setJoin, tablesOf,
   warningText,
   type SmDatasource, type SmModel, type SmSel,
@@ -64,7 +65,9 @@ async function dropAttribute() {
   if (!a || !props.editable) return
   // the row rules on it are named only when there are some: they stay, and stop the saving
   const rules = rowRulesOf(props.model).filter((r) => r.attribute === a.name).length
+  const semi = semiUses(props.model, a.name)
   const ask = t('semanticDesigner.removeAttributeConfirm', { name: a.name }) + (rules ? ` ${t('semanticDesigner.removeAttributeRules', { n: rules }, rules)}` : '')
+    + (semi ? ` ${t('semanticDesigner.removeAttributeSemi', { n: semi }, semi)}` : '')
   if (!(await confirmAction(ask, 'remove'))) return
   // the model may have changed while the question was open
   if (!attributesOf(props.model).some((x) => x.name === a.name)) return
@@ -129,8 +132,45 @@ const otherProblems = computed(() => {
   const kind = ({ attribute: 'attributes', measure: 'measures', hierarchy: 'hierarchies', rule: 'row_rules', table: 'tables', join: 'tables' } as const)[props.selection.kind]
   const idx = props.selection.kind === 'attribute' ? attributeIndex.value : props.selection.kind === 'measure' ? measureIndex.value
     : props.selection.kind === 'table' || props.selection.kind === 'join' ? tablesOf(props.model).findIndex((x) => x.alias === props.selection.key) : (props.selection.key as number)
-  return problemsAt(props.problems, kind, idx).filter((p) => !(p.path.endsWith('.expression') && exprProblem.value))
+  // the problems of a semi-additive item are said beside its row
+  return problemsAt(props.problems, kind, idx).filter((p) => !(p.path.endsWith('.expression') && exprProblem.value) && !spotOf(p.path).field.startsWith('semi_additive['))
 })
+
+// the semi-additive list of the measure: each row an attribute and what is taken along it, in the author's order
+const semiItems = computed(() => measure.value?.semi_additive ?? [])
+const semiRowProblems = (j: number) => problemsAt(props.problems, 'measures', measureIndex.value).filter((p) => spotOf(p.path).field.startsWith(`semi_additive[${j}]`))
+const takeChoices = computed(() => SEMI_TAKES.map((k) => ({ value: k, label: t(`semanticDesigner.semiTake_${k}`) })))
+// a row may keep its own attribute and take any the others do not hold
+const semiAttrOptions = (j: number) => {
+  const own = semiItems.value[j]?.attribute
+  const names = [...(own ? [own] : []), ...semiChoices(props.model, measure.value?.name ?? '')]
+  return names.map((n) => ({ value: n, label: n }))
+}
+const canAddSemi = computed(() => props.editable && semiChoices(props.model, measure.value?.name ?? '').length > 0 && semiItems.value.length < MAX_SEMI_ITEMS)
+const semiRowKeys = computed(() => semiKeys(semiItems.value))
+const semiBox = ref<HTMLElement | null>(null)
+// after a move or a removal the focus stays on the list (see semiFocusAfter), not on the page
+async function focusSemi(what: 'earlier' | 'later' | 'remove', j: number, length: number) {
+  const { row, buttons } = semiFocusAfter(what, j, length)
+  await nextTick()
+  const li = semiBox.value?.querySelector('ol')?.children[row] as HTMLElement | undefined
+  for (const b of buttons) {
+    const el = (b === 'add' ? semiBox.value : li)?.querySelector<HTMLButtonElement>(`[data-semi="${b}"]`)
+    if (el && !el.disabled) {
+      el.focus()
+      return
+    }
+  }
+}
+function moveSemi(j: number, by: -1 | 1) {
+  edit(moveSemiItem(props.model, measure.value!.name, j, by))
+  void focusSemi(by < 0 ? 'earlier' : 'later', j, semiItems.value.length)
+}
+function removeSemi(j: number) {
+  const length = semiItems.value.length
+  edit(removeSemiItem(props.model, measure.value!.name, j))
+  void focusSemi('remove', j, length)
+}
 
 const FORMATS = ['#,##0', '#,##0.00', '#,##0.00 €', '0.0"%"', '0%']
 const formatOptions = FORMATS.map((f) => ({ value: f, label: f }))
@@ -294,6 +334,37 @@ const hid = (s: string) => `${uid}-${s}`
       <label class="f"><span>{{ $t('semanticModels.descriptionLabel') }}</span>
         <textarea :value="measure.description ?? ''" rows="2" maxlength="2000" :readonly="!editable" @input="edit(patchMeasure(model, measure!.name, { description: ($event.target as HTMLTextAreaElement).value }))" />
       </label>
+      <!-- semi-additive: the attributes the measure is not added along, in an order that is a choice -->
+      <div ref="semiBox" class="f semi" role="group" :aria-labelledby="hid('semi')">
+        <span :id="hid('semi')">{{ $t('semanticDesigner.semiTitle') }}</span>
+        <p class="muted small">{{ $t('semanticDesigner.semiHelp') }}</p>
+        <ol v-if="semiItems.length" class="sl">
+          <li v-for="(it, j) in semiItems" :key="semiRowKeys[j]">
+            <div class="sr">
+              <span class="ord" aria-hidden="true">{{ j + 1 }}</span>
+              <Select :model-value="it.attribute" :options="semiAttrOptions(j)" searchable :disabled="!editable" :aria-label="$t('semanticDesigner.semiAttribute') + ' ' + (j + 1)"
+                      @update:model-value="(v: string) => edit(patchSemiItem(model, measure!.name, j, { attribute: v }))" />
+              <Select :model-value="it.take" :options="takeChoices" :disabled="!editable" :aria-label="$t('semanticDesigner.semiTake') + ': ' + it.attribute"
+                      @update:model-value="(v: string) => edit(patchSemiItem(model, measure!.name, j, { take: v as any }))" />
+              <template v-if="editable">
+                <button type="button" class="ib" data-semi="earlier" :disabled="j === 0" :aria-label="$t('semanticDesigner.semiMoveEarlier') + ': ' + it.attribute" @click="moveSemi(j, -1)"><ArrowUp :size="12" /></button>
+                <button type="button" class="ib" data-semi="later" :disabled="j === semiItems.length - 1" :aria-label="$t('semanticDesigner.semiMoveLater') + ': ' + it.attribute" @click="moveSemi(j, 1)"><ArrowDown :size="12" /></button>
+                <button type="button" class="ib" data-semi="remove" :aria-label="$t('semanticDesigner.semiRemove') + ': ' + it.attribute" @click="removeSemi(j)"><X :size="12" /></button>
+              </template>
+            </div>
+            <p v-for="(p, k) in semiRowProblems(j)" :key="k" class="bad" role="alert">{{ p.message }}</p>
+          </li>
+        </ol>
+        <p v-else class="muted small">{{ $t('semanticDesigner.semiNone') }}</p>
+        <button v-if="editable" type="button" class="linkb own" data-semi="add" :disabled="!canAddSemi" @click="edit(addSemiItem(model, measure!.name))"><Plus :size="12" /> {{ $t('semanticDesigner.semiAdd') }}</button>
+        <details class="why">
+          <summary>{{ $t('semanticDesigner.semiOrderTitle') }}</summary>
+          <p class="small">{{ $t('semanticDesigner.semiOrderBody') }}</p>
+          <p class="small">{{ $t('semanticDesigner.semiOrderExample') }}</p>
+          <p class="small">{{ $t('semanticDesigner.semiOrderSwapped') }}</p>
+          <p class="small">{{ $t('semanticDesigner.semiGrain') }}</p>
+        </details>
+      </div>
       <label class="chk"><input type="checkbox" :checked="!!measure.certified" :disabled="!editable" @change="edit(patchMeasure(model, measure!.name, { certified: ($event.target as HTMLInputElement).checked }))"><span>{{ $t('semanticDesigner.certified') }}</span></label>
       <label class="chk"><input type="checkbox" :checked="!!measure.hidden" :disabled="!editable" @change="edit(patchMeasure(model, measure!.name, { hidden: ($event.target as HTMLInputElement).checked }))"><span>{{ $t('semanticDesigner.hidden') }}</span></label>
     </template>
@@ -378,6 +449,18 @@ h2 { margin: 0; font-size: 13.5px; }
 .lv { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
 .lv li { display: flex; align-items: center; gap: 2px; padding: 3px 6px; border: 1px solid var(--border-soft); border-radius: var(--radius-small); background: var(--bg-soft); }
 .ln { flex: 1; min-width: 0; font-size: 12.5px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.semi { gap: 6px; }
+.sl { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+/* the inspector is narrow: the attribute and the buttons on a line, what is taken under the attribute */
+.sr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; gap: 3px 3px; align-items: center; }
+.sr > :nth-child(3) { grid-column: 2 / 3; grid-row: 2; }
+.ord { font-size: 11px; font-weight: 600; color: var(--muted); width: 16px; text-align: center; }
+.linkb.own { padding: 0; align-self: flex-start; }
+.linkb:disabled { opacity: 0.4; text-decoration: none; }
+.why { font-size: 12px; }
+.why summary { cursor: pointer; color: var(--accent-hi); }
+.why summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.why p { margin: 6px 0 0; }
 .ib { border: 0; background: transparent; box-shadow: none; padding: 3px; color: var(--muted); display: inline-grid; place-items: center; border-radius: var(--radius-small); }
 .ib:hover:not(:disabled) { color: var(--text); background: var(--panel-2); box-shadow: none; }
 .ib:disabled { opacity: 0.3; }

@@ -28,6 +28,9 @@ const (
 	MaxLevels      = 20
 	MaxKeyPairs    = 8
 	MaxRowRules    = 20
+	// MaxSemiAdditive is how many attributes a measure may be non-additive along (time, a scenario,
+	// a snapshot…): a handful; each one adds a step to the engine's chain.
+	MaxSemiAdditive = 8
 	// MaxExpression is the length of a formula, in characters: the engine parses it, so its own
 	// limits apply too, but a megabyte of text is no formula.
 	MaxExpression = 4000
@@ -115,7 +118,16 @@ type Attribute struct {
 type Measure struct {
 	Name, Expression, Format, Description string
 	Certified, Hidden                     bool
+	// SemiAdditive: the attributes the measure is not added along, each with what is taken along it,
+	// in the author's order (it is part of the meaning: the engine collapses from the last to the first).
+	SemiAdditive []SemiAdditive
 }
+
+// SemiAdditive is one item of a measure's `semi_additive` list.
+type SemiAdditive struct{ Attribute, Take string }
+
+// Takes are the ways to take a value along an attribute of a semi-additive list.
+var Takes = []string{"last", "first", "min", "max", "avg", "sum"}
 
 // Hierarchy is an ordered list of attributes (or date levels) to drill down.
 type Hierarchy struct {
@@ -286,6 +298,47 @@ func (c *checker) name(o map[string]any, path, item string) string {
 		}
 	}
 	return n
+}
+
+// semiAdditive reads a measure's list: each item names an attribute of the model (not a date level)
+// once, and a way to take a value along it. Whether the attribute can be ordered and whether the
+// measure has an aggregate of its own is for the engine, which knows the columns and reads the formula.
+func (c *checker) semiAdditive(mo map[string]any, path, item string, attrs map[string]Attribute) []SemiAdditive {
+	lpath := join(path, "semi_additive")
+	var out []SemiAdditive
+	seen := map[string]bool{}
+	for j, iv := range c.list(mo, "semi_additive", path, item, MaxSemiAdditive) {
+		ipath := index(lpath, j)
+		io, _ := c.object(iv, ipath, item, "attribute", "take")
+		if io == nil {
+			continue
+		}
+		it := SemiAdditive{Attribute: c.str(io, "attribute", ipath, item, true, MaxName), Take: c.str(io, "take", ipath, item, true, MaxName)}
+		if it.Attribute != "" {
+			if _, ok := attrs[it.Attribute]; !ok {
+				// the hint only for a date level: an attribute removed since is the common case, and it is no level
+				hint := ""
+				if levelExists(it.Attribute, attrs) {
+					hint = " (a date level cannot be named here: name the date attribute)"
+				}
+				c.add(join(ipath, "attribute"), item, "There is no attribute «%s» in the model%s", it.Attribute, hint)
+			} else if seen[it.Attribute] {
+				c.add(join(ipath, "attribute"), item, "The attribute «%s» is already in the list: each one appears once", it.Attribute)
+			}
+			seen[it.Attribute] = true
+		}
+		if it.Take != "" {
+			known := false
+			for _, t := range Takes {
+				known = known || t == it.Take
+			}
+			if !known {
+				c.add(join(ipath, "take"), item, "«%s» is not a way to take a value: use %s", it.Take, strings.Join(Takes, ", "))
+			}
+		}
+		out = append(out, it)
+	}
+	return out
 }
 
 func (c *checker) alias(o map[string]any, path, item string) string {
@@ -462,7 +515,7 @@ func (c *checker) definition(top any, publish bool) *Definition {
 	rawMeasures := c.list(o, "measures", "", "The model", MaxMeasures)
 	for i, mv := range rawMeasures {
 		path := index("measures", i)
-		mo, _ := c.object(mv, path, "A measure", "name", "expression", "format", "description", "certified", "hidden")
+		mo, _ := c.object(mv, path, "A measure", "name", "expression", "format", "description", "certified", "hidden", "semi_additive")
 		if mo == nil {
 			continue
 		}
@@ -480,6 +533,7 @@ func (c *checker) definition(top any, publish bool) *Definition {
 		m.Description = c.str(mo, "description", path, it, false, MaxText)
 		m.Certified = c.boolean(mo, "certified", path, it)
 		m.Hidden = c.boolean(mo, "hidden", path, it)
+		m.SemiAdditive = c.semiAdditive(mo, path, it, attrByName)
 		def.Measures = append(def.Measures, m)
 	}
 	if def.Measures == nil {

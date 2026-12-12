@@ -436,7 +436,7 @@ at the grain asked); a semi-additive measure does.
 
 - `semi_additive` is a **list**: a measure may be non-additive along more than one attribute
   (time, and a scenario or a snapshot). Each item names an attribute of the model and what
-  is taken along it: `last`, `first`, `min`, `max`, `avg`.
+  is taken along it: `last`, `first`, `min`, `max`, `avg`, `sum`.
 - **How it is computed.** The measure's expression is first aggregated by the attributes the
   question asks **plus** every attribute of the list at its own grain (a date at the day).
   Then the list's attributes are collapsed one at a time, **from the last of the list to the
@@ -458,7 +458,7 @@ at the grain asked); a semi-additive measure does.
 - In the chain: one `group_by` at the finer grain, then one aggregation per item of the list
   with a «value at the largest/smallest of» aggregate (`arg_max`/`arg_min` on DuckDB,
   `argMax`/`argMin` on ClickHouse, `ANY_VALUE(… HAVING MAX …)` on BigQuery), added to the
-  engines' aggregates with its parity tests; `min`, `max`, `avg` are the aggregates there are.
+  engines' aggregates with its parity tests; `min`, `max`, `avg`, `sum` are the aggregates there are.
 - A semi-additive measure on a materialized model reads the wide table as any other.
 
 ## The object
@@ -645,6 +645,76 @@ cannot be saved with the cell of a model that is not published as materialized.
 (RUN only), the schedule control, and the latest runs with their status, rows, version and repeated keys.
 
 Each piece ends with its tests green and is committed separately, outside office hours.
+
+## Semi-additive measures (piece 7): what was decided
+
+Where the text of «Semi-additive measures» above was silent, this is what the engine, the gateway and the designer do.
+
+**The model**
+
+- `semi_additive` is a list of `{attribute, take}` on a measure, at most 8 items. The gateway checks the shape (known keys,
+  types, the attribute is an attribute of the model and not a date level, each attribute once, `take` one of `last`,
+  `first`, `min`, `max`, `avg`, `sum`) with the problem at `measures[i].semi_additive[j].attribute` or `.take`; the engine checks
+  again what it can see (the same, plus: the attribute can be ordered, a true-or-false attribute cannot; and the measure
+  has **an aggregate of its own**: a measure that only does arithmetic over other measures has nothing to collapse, and its
+  problem is at `measures[i].semi_additive`).
+- The list applies to **the aggregates written in the text of the measure that has it**. A measure that uses another
+  by its name takes that measure's aggregates with that measure's list, collapsed as it says; the arithmetic around them,
+  in either measure, is computed after, on the collapsed values. A measure with an aggregate and arithmetic of its own
+  (`SUM([stock.qty]) * 2 + 1`) collapses the aggregate and then does the arithmetic.
+- **`sum` is a take**, for the snapshot per entity: `[Magazzino: sum, Data: last]` collapses the day first (the last day with data
+  of EACH warehouse), then adds the warehouses; `[Data: last, Magazzino: sum]` adds the warehouses day by day and takes the last
+  day with data of all of them together, so a warehouse with no rows that day drops out. What is added along attributes that are
+  not in the list needs no take: it is the plain sum of the measure.
+
+**The chain**
+
+- The aggregates are grouped by their list (two measures with the same aggregate and the same list share a column, as
+  before). The plain ones (no list) are one group by the question's attributes, as always. Each distinct list is another
+  branch: the same tables, joins, computed columns and filters, then the two steps below. The branches are put together
+  with a `union` of the engines (the other branches are read as a sub-flow from the facts, so the tables are read once
+  more for each list), then a `group_by` on the question's attributes taking the `max` of each column, every column
+  having a value in one branch only. A question with one list and no plain measure is one branch, with no union.
+- **Step one**: rows with no value in an attribute still to be collapsed are left out of this measure (a `filter`;
+  every other measure still counts them), then one `group_by` at the question's attributes plus the **fine column** of
+  each attribute of the list still to be collapsed, with the aggregates as written. The fine column of an attribute is the
+  attribute itself; for a date-time with `dates` it is its `day` level, so that the rows of a day add up, as «a date at
+  the day» says. **Step two**: from the last item of the list to the first, one `group_by` on what remains with that item's
+  take, over the value columns of the step before: `last`/`first` is the new aggregate `arg_max`/`arg_min` of the engines
+  ordered by the item's fine column, `min`, `max`, `avg` and `sum` are `min`, `max`, `mean`, `sum`. Names change at each step
+  (`__tab_g3__f`, `__tab_g3__s1`, then `__tab_g3`) so that no aggregate reads a column that has its own alias.
+- **Which attributes are collapsed.** An attribute of the list is not collapsed when the question asks for it or for its
+  `day` level (the same grain); it is when the question asks only a coarser level of it (`Data.month`, `Data.year`,
+  `Data.week`) or does not ask for it. When all of the list is asked at its own grain there is nothing to collapse and the
+  measure is a plain aggregate. The items still to be collapsed keep their relative order.
+- **«Has data» means has a value.** `arg_max`/`arg_min` take no row whose value or whose order column is NULL, on every engine (that
+  is what ClickHouse's `argMax` does and DuckDB's `arg_max`; on BigQuery the order is made NULL where the value is, and the value where the order is). A day
+  whose figure is NULL (every amount empty) is therefore not the last day with data: the last day before it that has a
+  figure is. A group with no day with a figure gives NULL, not zero, and the group stays in the answer when another
+  measure of the question has it. A group made only of rows with no date is left out of a question that asks only
+  semi-additive measures.
+- **Types.** The value keeps the aggregate's type (a sum of whole numbers stays whole under `last`, `first`, `min`, `max`);
+  `avg` gives a decimal number.
+- **The new aggregate** `arg_max`/`arg_min` is an aggregation of the operation `group_by` alone, `{"column": value,
+  "func": "arg_max", "by": order, "alias": …}`: DuckDB `arg_max`, chDB and ClickHouse `argMax`, BigQuery
+  `ANY_VALUE(IF(order IS NULL, NULL, value) HAVING MAX IF(value IS NULL, NULL, order))`, Polars the value of the last row after sorting by
+  `by` among those with a value and an order (so a flow can use it on every engine). A missing `by` is an error. The
+  pivot and the dbt export do not have it and refuse it, naming it. A tie between two rows with the same order has no
+  answer the engines agree on; the chains of a model never have one (each fine group is one value of the attribute).
+- Row rules and the wide table need nothing: the rules are filters of the base, and an attribute named by a list is always
+  a column of the wide table (a hidden one too, with its `day` level), so asking the written table gives the live figures.
+
+**The designer**
+
+- In the inspector of a measure, «Semi-additive»: one row for each item, with the attribute (a select over the model's
+  attributes not already in the list), what is taken, and buttons to move it earlier, later and to remove it, all
+  reached with Tab and Enter (no drag). «Add an attribute» adds the first free attribute, a date first, taking the last
+  value. The problems of an item are shown under its row. The explanation of why the order matters, with an example, is
+  folded under the list, and one line is in the diagram's «?».
+- The list of measures shows a «semi-additive» badge, whose title spells the list.
+- **Renaming** an attribute renames it in the lists. **Removing** an attribute (or the table it is on) **leaves the items
+  that name it**, as it leaves the row rules: dropping them would turn a stock into a sum over time without a word. The
+  confirmation says how many stay, and the gateway refuses the model until they are changed or removed.
 
 ## Not in this spec
 

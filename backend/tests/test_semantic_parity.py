@@ -222,6 +222,38 @@ def test_the_aggregates_are_the_same_on_every_engine_with_nulls_and_strings(stor
         assert len(got) == len(want) and all(all(same(a[k], b[k]) for k in a) for a, b in zip(got, want)), engine
 
 
+SEMI_QUESTIONS = [
+    {"measures": ["Giacenza", "Movimenti"]},
+    {"measures": ["Giacenza"], "attributes": ["Data.month"]},
+    {"measures": ["Giacenza", "Movimenti", "Righe"], "attributes": ["Magazzino", "Data.year"]},
+    {"measures": ["Giacenza"], "attributes": ["Data"]},
+    {"measures": ["Inizio", "Picco", "Media", "Bassa"], "attributes": ["Magazzino"]},
+    {"measures": ["Rotazione"], "attributes": ["Data.month"]},
+]
+
+
+@pytest.mark.parametrize("q", range(len(SEMI_QUESTIONS)))
+@pytest.mark.parametrize("engine", COMPARED)
+@NEEDS_REFERENCE
+def test_a_semi_additive_measure_gives_the_same_answer_on_every_engine(storage, engine, q):
+    """The «value at the largest/smallest of» aggregate (arg_max/arg_min, argMax/argMin) in the two-step chain, the
+    ClickHouse server the reference."""
+    from tests.test_semantic_semi_additive import STOCK, stock_model
+
+    extra = [{"name": n, "expression": "SUM([stock.qty])", "semi_additive": [{"attribute": "Data", "take": t}]}
+             for n, t in (("Inizio", "first"), ("Picco", "max"), ("Media", "avg"), ("Bassa", "min"))]
+    extra.append({"name": "Rotazione", "expression": "ROUND([Movimenti] / [Giacenza], 2)"})
+    m = stock_model(*extra)
+    m["attributes"] = [a for a in m["attributes"] if a["name"] != "Scenario"]
+    question = SEMI_QUESTIONS[q]
+    want = F.World(storage, engine=REFERENCE, model_json=m, stock=STOCK).query(question)
+    got = F.World(storage, engine=engine, model_json=m, stock=STOCK).query(question)
+    assert [c["name"] for c in got["columns"]] == [c["name"] for c in want["columns"]]
+    assert len(got["rows"]) == len(want["rows"])
+    for a, b in zip(got["rows"], want["rows"]):
+        assert a.keys() == b.keys() and all(same(a[k], b[k]) for k in a), (question, a, b)
+
+
 def test_polars_is_refused_with_a_clear_error(storage):
     from app.semantic.model import ModelError
 

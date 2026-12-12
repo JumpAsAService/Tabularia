@@ -31,6 +31,7 @@ from app.engine.context import MAX_CROSS_JOIN_ROWS
 from app.engine.expressions import forbidden_expression
 from app.engine.exceptions import EngineError
 from app.engine.operations import (
+    ARG_FUNCS, arg_by,
     MAX_PIVOT_COLUMNS, PIVOT_LABEL_SEP, PIVOT_VALUES_COLUMN, SAMPLE_BUCKETS, check_filter_value, check_pivot_labels,
     pivot_measure_label, pivot_params, check_strict_union, non_iso_values, pivot_label, sample_threshold, sort_keys,
     temporal_value_error, TEXT_TRUE, TEXT_FALSE,
@@ -310,9 +311,18 @@ def op_group_by(sql, params, ctx):
     medians: list[tuple[str, str]] = []  # (column, alias)
     for agg in aggs:
         col, func = agg["column"], agg.get("func", "sum")
+        alias = agg.get("alias") or f"{col}_{func}"
+        if func in ARG_FUNCS:
+            # the rows with a NULL value or order are not candidates: the order is NULLed where the value is,
+            # and the value where the order is (ANY_VALUE skips NULLs), so a group whose orders are all NULL
+            # gives NULL whichever rows HAVING keeps when its MAX is NULL
+            by_col, v = ctx.qi(arg_by(agg)), ctx.qi(col)
+            having = "MAX" if func == "arg_max" else "MIN"
+            parts.append(f"ANY_VALUE(IF({by_col} IS NULL, NULL, {v}) HAVING {having} IF({v} IS NULL, NULL, {by_col})) AS {ctx.qi(alias)}")
+            out.append(f"a.{ctx.qi(alias)}")
+            continue
         if func not in _AGG:
             raise EngineError(f"group_by: unsupported aggregation function '{func}'")
-        alias = agg.get("alias") or f"{col}_{func}"
         if func == "median":
             medians.append((col, alias))
             out.append(f"m.{ctx.qi(alias)}")

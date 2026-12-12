@@ -5,7 +5,7 @@
 import { useI18n } from 'vue-i18n'
 import { CircleAlert, ListTree, Plus, Ruler, ShieldCheck, X } from 'lucide-vue-next'
 import {
-  addHierarchy, addMeasure, addRowRule, hierarchiesOf, measuresOf, problemsAt, removeHierarchy, removeMeasure, removeRowRule, rowRulesOf, sameSel,
+  addHierarchy, addMeasure, addRowRule, hierarchiesOf, isSemiAdditive, measuresOf, problemsAt, removeHierarchy, removeMeasure, removeRowRule, rowRulesOf, sameSel,
   type SmDatasource, type SmModel, type SmSel,
 } from '~/composables/semanticDesign'
 import type { SemanticProblem } from '~/composables/useSemanticModels'
@@ -59,6 +59,8 @@ function dropRule(i: number) {
 
 // a problem or a warning on an element, in words
 const badge = (kind: 'measures' | 'hierarchies' | 'row_rules', index: number) => problemsAt(props.problems, kind, index)
+const semiTitle = (x: { semi_additive?: { attribute: string, take: string }[] }) =>
+  t('semanticDesigner.semiBadgeTitle', { list: (x.semi_additive ?? []).map((i) => `${i.attribute}: ${t(`semanticDesigner.semiTake_${i.take}`)}`).join(' → ') })
 const measureIndex = (name: string) => measuresOf(props.model).findIndex((x) => x.name === name)
 
 </script>
@@ -73,6 +75,7 @@ const measureIndex = (name: string) => measuresOf(props.model).findIndex((x) => 
                @click="select({ kind: 'measure', key: x.name })" @keydown.enter.self.prevent="select({ kind: 'measure', key: x.name })" @keydown.space.self.prevent="select({ kind: 'measure', key: x.name })">
             <Ruler :size="13" class="kic" aria-hidden="true" />
             <span class="nm">{{ x.name }}</span>
+            <span v-if="isSemiAdditive(x)" class="tag" :title="semiTitle(x)">{{ $t('semanticDesigner.semiShort') }}</span>
             <span v-if="x.certified" class="tag ok">{{ $t('semanticDesigner.certifiedShort') }}</span>
             <span v-if="x.hidden" class="tag">{{ $t('semanticDesigner.hiddenShort') }}</span>
             <CircleAlert v-if="badge('measures', measureIndex(x.name)).length" :size="13" class="badge" />
