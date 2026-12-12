@@ -497,3 +497,21 @@ def test_a_table_name_with_a_quote_or_a_backslash_is_read_by_dbt_as_written(sess
     jinja, static = _as_dbt_reads(m.group(2))
     assert jinja == table and static in (table, None), macro
     assert item["label"] == table
+
+
+def test_a_text_cannot_open_jinja_even_with_three_braces():
+    for raw in ("{{{ x }}}", "{{{{ x", "{%{% y", "a {#{# b", "{{ 1 }}"):
+        text = dbt_ai._clean(raw)
+        assert not re.search(r"\{[{%#]", text), (raw, text)
+
+
+def test_the_ai_reads_and_keys_the_published_flow_not_the_draft():
+    draft = json.dumps({"nodes": [{"id": "n1", "type": "source", "data": {"label": "DRAFT only"}}]})
+    published = json.dumps({"nodes": [{"id": "n1", "type": "source", "data": {"label": "published step"}}]})
+    flow = SimpleNamespace(id=1, definition=draft, published_definition=published, published_version=2)
+    seen = json.dumps(dbt_ai._steps(flow))
+    assert "published step" in seen and "DRAFT only" not in seen
+    # the key and the version are the published one, as the export's origin (the draft may be on version 5)
+    assert dbt_ai._version(None, flow) == 2
+    # a flow never published: its draft
+    assert "DRAFT only" in json.dumps(dbt_ai._steps(SimpleNamespace(definition=draft, published_definition=None)))

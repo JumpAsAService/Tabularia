@@ -767,25 +767,79 @@ MAX_FOREACH_TOTAL = 100_000
 _PLACEHOLDER = re.compile(r"\{\{\s*(.+?)\s*\}\}")
 
 
-def _reject_dynamic_source_keys(obj: Any) -> None:
-    """Forbids the `{{...}}` placeholders in the fields that ADDRESS the storage
-    (`key`/`bucket`). A source whose path is resolved from the rows' DATA would escape
-    the gateway's static authorization (which scans the payload only): one could read
-    another project's parquet by putting its key in a cell of the driver. The sources'
-    paths must come from the flow's graph (concrete and authorized), never from the
-    data.
-    """
+# fields whose value is (or holds) a source reference
+_SOURCE_FIELDS = ("right", "tables", "driver", "source")
+
+
+def _source_refs(obj: Any, out: list, params: bool = False) -> list:
+    """Every source reference in the tree, nested operations included, as (where, ref):
+    `right`, `driver` and each table of `tables` among an operation's `params`, and any
+    `source` that is a dict. Elsewhere (a rename's mapping, a fill's columns) these words
+    are names of columns, not references."""
     if isinstance(obj, dict):
         for k, v in obj.items():
-            if k in ("key", "bucket") and isinstance(v, str) and _PLACEHOLDER.search(v):
-                raise EngineError(
-                    "placeholders are not allowed in source paths (key/bucket): "
-                    "a source cannot be chosen by the data of the iteration"
-                )
-            _reject_dynamic_source_keys(v)
+            if params and k == "tables" and isinstance(v, dict):
+                for name, ref in v.items():
+                    out.append((("tables", str(name)), ref))
+            elif (params and k in ("right", "tables", "driver")) or (k == "source" and isinstance(v, dict)):
+                out.append(((str(k),), v))
+            _source_refs(v, out, k == "params")
     elif isinstance(obj, (list, tuple)):
         for x in obj:
-            _reject_dynamic_source_keys(x)
+            _source_refs(x, out)
+    return out
+
+
+def _reject_dynamic_source_keys(obj: Any) -> None:
+    """Forbids the `{{...}}` placeholders in the fields that ADDRESS the storage
+    (`key`/`bucket` of a source reference, or a reference given as text). A source whose
+    path is resolved from the rows' DATA would escape the gateway's static authorization
+    (which scans the payload only): one could read another project's parquet by putting
+    its key in a cell of the driver. The sources' paths must come from the flow's graph
+    (concrete and authorized), never from the data. Only the references are looked at:
+    a column named «key» in a rename or a fill is no source."""
+    for _, ref in _source_refs(obj, []):
+        texts = [ref] if isinstance(ref, str) else (
+            [ref.get("key"), ref.get("bucket")] if isinstance(ref, dict) else [])
+        if any(isinstance(t, str) and _PLACEHOLDER.search(t) for t in texts):
+            raise EngineError(
+                "placeholders are not allowed in source paths (key/bucket): "
+                "a source cannot be chosen by the data of the iteration"
+            )
+
+
+def _identity(v: Any) -> Any:
+    if isinstance(v, dict):
+        return ("d", tuple(sorted((str(k), _identity(x)) for k, x in v.items())))
+    if isinstance(v, (list, tuple)):
+        return ("l", tuple(_identity(x) for x in v))
+    return ("v", type(v).__name__, repr(v))
+
+
+def _ref_identity(ref: Any) -> Any:
+    """What tells the data a source reference points to: its form and every field but its
+    own chain of `operations` (not an address; the sources nested in it are references of
+    their own, compared one by one)."""
+    if isinstance(ref, dict):
+        return ("d", tuple(sorted((str(k), _identity(x)) for k, x in ref.items() if k != "operations")))
+    return _identity(ref)
+
+
+def _substitute_checked(body: Any, item: dict[str, Any]) -> Any:
+    """`_substitute` for a foreach body, plus the guarantee that the data of the iteration
+    cannot change WHERE any source reads from: the references (where they stand, their
+    form, bucket, key, every field but their nested operations) must be the same before
+    and after. A placeholder key that becomes `right`, `bucket`, a table's name… changes
+    them, and is refused; one that becomes an ordinary name (a column) is not."""
+    out = _substitute(body, item)
+    before = [(w, _ref_identity(r)) for w, r in _source_refs(body, [])]
+    after = [(w, _ref_identity(r)) for w, r in _source_refs(out, [])]
+    if before != after:
+        raise EngineError(
+            "placeholders cannot change the source paths: a source cannot be chosen "
+            "by the data of the iteration"
+        )
+    return out
 
 
 def _substitute(obj: Any, item: dict[str, Any]) -> Any:
@@ -804,7 +858,14 @@ def _substitute(obj: Any, item: dict[str, Any]) -> Any:
                 raise EngineError(
                     f"placeholder '{{{{{key}}}}}' not found: available {sorted(item)}"
                 )
-            return item[key]
+            val = item[key]
+            if isinstance(val, (dict, list, tuple)):
+                # a struct/list cell cannot stand in for a text (it could be a source)
+                raise EngineError(
+                    f"placeholder '{{{{{key}}}}}' holds a nested value: only scalars "
+                    "can be substituted"
+                )
+            return val
         def _repl(mm):
             key = mm.group(1)
             if key not in item:
@@ -885,7 +946,7 @@ def op_foreach(lf: pl.LazyFrame, params: dict[str, Any], ctx: OperationContext) 
     for idx, item in enumerate(items):
         sub = lf
         try:
-            for op in _substitute(body, item):
+            for op in _substitute_checked(body, item):
                 fn = get_operation(op["type"])
                 sub = fn(sub, op.get("params", {}), ctx)
         except EngineError as e:

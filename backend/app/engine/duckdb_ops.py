@@ -38,7 +38,7 @@ from app.engine.operations import (
     check_strict_union,
     non_iso_values,
     temporal_value_error,
-    _substitute,
+    _substitute_checked,
     PIVOT_LABEL_SEP,
     PIVOT_VALUES_COLUMN,
     SAMPLE_BUCKETS,
@@ -634,6 +634,9 @@ def op_sql(rel, params, a, ctx):
 
     # A database on disk with this process's budget and its own spill directory, set before
     # the lock: a query's joins and groups spill there.
+    # the cross join's row cap guards a PREVIEW only: a run has no cap in rows (as on the
+    # other engines) and its result goes to the disk whole (0 = none)
+    cap = MAX_CROSS_JOIN_ROWS if getattr(ctx, "preview_limit", None) is not None else 0
     work_dir = tempfile.mkdtemp(prefix="duckdb-sql-")
     sbx = duckdb.connect(os.path.join(work_dir, "sandbox.duckdb"))
     try:
@@ -654,6 +657,10 @@ def op_sql(rel, params, a, ctx):
             result = sbx.sql(query)
             if ctx.limit_output:  # in a preview, last node: do not compute the whole result
                 result = result.limit(ctx.limit_output)
+            elif cap > 0:
+                # an intermediate result has no tail to limit it: at most cap+1 rows reach
+                # the disk, and over the cap the node is refused (below)
+                result = result.limit(cap + 1)
             native = native_write_projection(list(result.columns), [str(t) for t in result.types])
             if native is not None:
                 # onto the path itself: over a file that is there already DuckDB writes beside it
@@ -669,6 +676,11 @@ def op_sql(rel, params, a, ctx):
                         writer.write_batch(batch)
                 finally:
                     writer.close()
+            if cap > 0 and not ctx.limit_output and _pq.ParquetFile(out_tmp).metadata.num_rows > cap:
+                raise EngineError(
+                    f"sql: the result has more than {cap:,} rows, over the limit of the "
+                    "run. Filter or aggregate it in the query."
+                )
         except EngineError:
             raise
         except Exception as e:
@@ -715,7 +727,7 @@ def op_foreach(rel, params, a, ctx):
     parts = []
     for idx, item in enumerate(items):
         try:
-            sub = ctx.apply(rel, _substitute(body, item))
+            sub = ctx.apply(rel, _substitute_checked(body, item))
         except EngineError as e:
             raise EngineError(f"iteration {idx + 1}/{len(items)}: {e}") from e
         if add_keys:

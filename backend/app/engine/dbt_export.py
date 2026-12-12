@@ -825,12 +825,95 @@ def _as_is(model: "_Model") -> bool:
     return model.text == "clickhouse" and model.native and model.dialect == "clickhouse"
 
 
+def _read_dialect(model: "_Model") -> str:
+    """The sqlglot dialect the flow's free text is written in."""
+    return "duckdb" if model.text in ("duckdb", "polars") else model.text
+
+
+def _text_reads_outside(tree, dialect: str) -> Optional[str]:
+    """Why the parsed text reaches beyond its own rows (a function that reads files, other
+    servers or settings, in sql_guard's list and in the translation's), or None."""
+    from sqlglot import exp
+
+    from app.engine.expressions import _FORBIDDEN_FUNCTIONS as ENGINE_FORBIDDEN
+    from app.engine.sql_guard import _FORBIDDEN_SCALARS
+
+    for f in tree.find_all(exp.Func):
+        name = str((f.name if isinstance(f, exp.Anonymous) else f.sql_name()) or "").lower()
+        if name and (name.startswith(_FORBIDDEN_SCALARS) or _FORBIDDEN_FUNCTIONS.fullmatch(name)
+                     or ENGINE_FORBIDDEN.fullmatch(name)):
+            return f"it calls {name}, which reads data or settings outside the model"
+    for i in tree.find_all(exp.In):
+        if i.args.get("field") is not None:
+            return "it reads a table with IN"
+    return None
+
+
+def unsafe_expression(expr: str, dialect: str) -> Optional[str]:
+    """Why a text written as ONE scalar expression is not one, or None. In the engine it runs
+    in a sandbox; in the dbt project `dbt run` runs it with the warehouse's credentials, so
+    what the export writes must be an expression and nothing else: a single statement that
+    is no query, no subquery or table, no function that reads outside the model, and that
+    stays one expression once wrapped in parentheses (a `)` of its own would let the
+    text out of them)."""
+    import sqlglot
+    from sqlglot import exp
+
+    # only the wrapped parse: the bare text is no SQL of its own (a column called `load`,
+    # `copy` or `show` is one for the engine)
+    try:
+        wrapped = [t for t in sqlglot.parse(f"SELECT (\n{expr}\n) AS x", read=dialect) if t is not None]
+    except Exception:  # noqa: BLE001 — sqlglot's own bugs on odd SQL too
+        return "it cannot be parsed as an expression"
+    if len(wrapped) != 1:
+        return "it is not a single expression"
+    outer = wrapped[0]
+    if not isinstance(outer, exp.Select) or len(outer.expressions) != 1 \
+            or any(v for k, v in outer.args.items() if k != "expressions" and v):
+        return "it is not a single expression"
+    tree = outer.expressions[0]
+    if tree.find(exp.Query, exp.Table, exp.Command, exp.DDL, exp.Insert, exp.Update, exp.Delete, exp.Merge):
+        return "it contains a query or a statement, not only an expression"
+    return _text_reads_outside(tree, dialect)
+
+
+def unsafe_query(query: str, dialect: str) -> Optional[str]:
+    """Why the text of a sql node is not ONE query that reads only its input (`self`,
+    `input` and its own CTEs) and no function outside the model, or None."""
+    import sqlglot
+    from sqlglot import exp
+
+    from app.engine.sql_guard import ensure_reads_only_input
+
+    try:
+        trees = [t for t in sqlglot.parse(query, read=dialect) if t is not None]
+    except Exception:  # noqa: BLE001
+        return "it cannot be parsed"
+    # DuckDB's statement forms PIVOT/UNPIVOT are queries too
+    if len(trees) != 1 or not isinstance(trees[0], (exp.Query, exp.Pivot)):
+        return "it is not a single SELECT"
+    if trees[0].find(exp.Insert, exp.Create, exp.Drop, exp.Delete, exp.Update, exp.Alter, exp.Command, exp.Merge):
+        return "it contains statements that are not a SELECT"
+    try:
+        ensure_reads_only_input(query, dialect)
+    except EngineError as e:
+        return str(e)[:160]
+    return _text_reads_outside(trees[0], dialect)
+
+
+def _refuse_unsafe(step: str, why: Optional[str], kind: str) -> None:
+    if why:
+        raise DbtExportError(f"{step}: the {kind} cannot be written to the dbt project ({why})", "step_invalid",
+                             step=step, detail=f"{kind}: {why}"[:200])
+
+
 def _expression(model: "_Model", expr: str, step: str) -> str:
     """A compute expression, between parentheses, in the model's SQL (DuckDB, which the
     native targets translate). Text of a DuckDB flow: as it is. Of a ClickHouse or
     BigQuery flow: translated by sqlglot (on the ClickHouse target, ClickHouse's text as
     the ClickHouse engine runs it). Of a Polars flow: no sqlglot dialect, kept as it is
     and listed for review — CAST to an integer, ROUND, % and window frames are Polars'."""
+    _refuse_unsafe(step, unsafe_expression(expr, _read_dialect(model)), "expression")
     if _as_is(model):
         from app.engine.chdb_ops import _utf8_functions
 
@@ -1303,6 +1386,7 @@ def _compile_op(model: _Model, ref: str, s: _S, op_type: str, params: dict,
     if op_type == "sql":
         text = str(_require(params, "query")).strip()
         step_name = model._next_name(model.labels[-1][0] if model.labels else "custom_sql")
+        _refuse_unsafe(step_name, unsafe_query(text, _read_dialect(model)), "query")
         if _as_is(model):
             # ClickHouse's query on the ClickHouse target, as the engine runs it (only `self` pointed
             # at the step before); its names are ClickHouse's: known only where it gives them
@@ -2010,6 +2094,8 @@ def singular_test_sql(test: dict, types_: Optional[dict] = None, dialect: Option
         sql = str(test.get("sql") or "").strip()
         if not sql:
             raise DbtExportError("expression: the expression is empty", "contract_rule_invalid", rule="expression")
+        if (why := unsafe_expression(sql, "duckdb")):
+            raise DbtExportError(f"expression: the rule cannot become a dbt test ({why})", "contract_rule_invalid", rule="expression")
         # an «I don't know» outcome (null) is not a yes: the row violates — as the evaluator
         return f"SELECT * FROM {t} WHERE NOT COALESCE(({sql}), FALSE)"
     raise DbtExportError(f"rule '{kind}' has no dbt equivalent", "rule_no_equivalent", kind=kind)
@@ -2738,6 +2824,7 @@ _FORBIDDEN_FUNCTIONS = re.compile(
     r"(?i)(dict(get|has|isin)\w*|joinget\w*|file|url|urlcluster|s3|s3cluster|hdfs\w*|azureblobstorage\w*|remote\w*|cluster\w*|"
     r"mysql|postgresql|mongodb|redis|jdbc|odbc|getsetting\w*|getmacro|getserverport|input|"
     r"dblink\w*|pg_\w+|lo_\w+|set_config|current_setting|nextval|setval|currval|lastval|"
+    r"load_file|benchmark|get_lock|release_lock|sys_\w+|"
     r"(query|table|cursor|schema|database)_to_xml\w*)"
 )
 

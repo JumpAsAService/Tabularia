@@ -24,7 +24,7 @@ from app.engine.context import MAX_CROSS_JOIN_ROWS
 from app.engine.expressions import forbidden_expression
 from app.engine.exceptions import EngineError
 from app.engine.operations import (
-    MAX_FOREACH_ITERATIONS, MAX_FOREACH_TOTAL, _reject_dynamic_source_keys, _substitute,
+    MAX_FOREACH_ITERATIONS, MAX_FOREACH_TOTAL, _reject_dynamic_source_keys, _substitute_checked,
     MAX_PIVOT_COLUMNS, PIVOT_LABEL_SEP, PIVOT_VALUES_COLUMN, SAMPLE_BUCKETS, check_filter_value, check_pivot_labels,
     pivot_measure_label, pivot_params, check_strict_union, non_iso_values, pivot_label, sample_threshold, sort_keys,
     temporal_value_error, TEXT_TRUE, TEXT_FALSE,
@@ -704,7 +704,7 @@ def op_foreach(sql, params, ctx):
     parts = []
     for idx, item in enumerate(items):
         try:
-            part = ctx.apply(sql, _substitute(body, item))
+            part = ctx.apply(sql, _substitute_checked(body, item))
         except EngineError as e:
             raise EngineError(f"iteration {idx + 1}/{len(items)}: {e}") from e
         if add_keys:

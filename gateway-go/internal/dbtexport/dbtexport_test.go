@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -227,5 +228,29 @@ func TestAModelIsNotExported(t *testing.T) {
 		if err := pyval.Catch(func() { p.withoutScript(&Flow{Name: "Pricing"}, def, []any{"o2"}) }); err != nil {
 			t.Fatalf("%s: %v", typ, err)
 		}
+	}
+}
+
+func TestExporterEmailFollowsTheEmailsOption(t *testing.T) {
+	who := "admin@example.com"
+	off := DefaultOptions("native")
+	off.Emails = false
+	if p := newProject(context.Background(), nil, "b", "native", &who, off); p.exportedBy != nil {
+		t.Errorf("emails off: exportedBy = %q, want none", *p.exportedBy)
+	}
+	if p := newProject(context.Background(), nil, "b", "native", &who, DefaultOptions("native")); p.exportedBy == nil {
+		t.Error("emails on: the exporter is lost")
+	}
+}
+
+func TestASkippedOutputIsNoted(t *testing.T) {
+	p := newProject(context.Background(), nil, "b", "native", nil, nil)
+	p.skippedOutput(&Flow{Name: "daily"}, pyjson.Object{{Key: "id", Value: "o1"}, {Key: "data", Value: pyjson.Object{{Key: "name", Value: "mail to ops"}}}})
+	p.skippedOutput(&Flow{Name: "daily"}, nil)
+	if len(p.note) != 2 {
+		t.Fatalf("notes = %v, want one per output", p.note)
+	}
+	if n, _ := p.note[0].(string); !strings.Contains(n, "«mail to ops»") || !strings.Contains(n, "«daily»") {
+		t.Errorf("note = %q", p.note[0])
 	}
 }

@@ -45,6 +45,27 @@ from app.engine.operations import get_operation
 logger = logging.getLogger(__name__)
 
 
+_FORMULA_START = r"^[=+\-@\t\r]"
+# a plain number or phone number ("-5", "+39 333 1234567", "(1,5)") is data, not a formula
+_PLAIN_NUMBER = r"^[+-]?[0-9 .,()]+$"
+
+
+def neutralize_formulas(lf: pl.LazyFrame) -> pl.LazyFrame:
+    """A spreadsheet opening a CSV reads a text cell that starts with `= + - @` (or a tab /
+    CR) as a formula: the export prefixes those TEXTS with `'` (numbers are not texts, so a
+    negative number stays one; a text that is only digits and separators stays as it is).
+    Only for the CSV: the XLSX is written with its text cells as strings, never formulas."""
+    cols = [n for n, t in lf.collect_schema().items() if t == pl.String or t == pl.Categorical or isinstance(t, (pl.Categorical, pl.Enum))]
+    if not cols:
+        return lf
+    exprs = []
+    for c in cols:
+        col = pl.col(c).cast(pl.String)
+        risky = col.str.contains(_FORMULA_START) & ~col.str.contains(_PLAIN_NUMBER)
+        exprs.append(pl.when(risky).then(pl.lit("'") + col).otherwise(col).alias(c))
+    return lf.with_columns(exprs)
+
+
 def _coerce_ops(operations: list[Operation] | list[dict[str, Any]]) -> list[Operation]:
     return [op if isinstance(op, Operation) else Operation(**op) for op in operations]
 
@@ -346,6 +367,8 @@ class PolarsEngine(DeferredStepCache, Engine):
             if limit:
                 lf = lf.limit(limit)
 
+            if fmt == "csv":
+                lf = neutralize_formulas(lf)
             try:
                 if fmt == "csv":
                     # a `limit` under the cap already is enough by itself

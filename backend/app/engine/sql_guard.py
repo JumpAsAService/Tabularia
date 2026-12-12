@@ -165,6 +165,14 @@ def ensure_reads_only_input(query: str, dialect: str, tables: frozenset[str] | s
         if name.startswith(_FORBIDDEN_SCALARS):
             raise EngineError(_REFUSAL.format(what=f"The function `{name}`"))
 
+    # 6) ClickHouse's per-query clauses: SETTINGS (it lifts the memory and time limits the
+    #    node runs under) and FORMAT; the parse tree sees them wherever they stand
+    #    (only on query nodes: `format` is also the argument of strftime, FORMAT_DATE…)
+    for node in tree.walk():
+        if type(node).__name__ == "Settings" or (
+                isinstance(node, exp.Query) and (node.args.get("settings") or node.args.get("format"))):
+            raise EngineError(_REFUSAL.format(what="A `SETTINGS` or `FORMAT` clause"))
+
 
 def _check_source(node: exp.Expression | None, cte_names: set[str], allowed: frozenset[str] = INPUT_NAMES) -> None:
     """Validates what appears as the source of a FROM or a JOIN.

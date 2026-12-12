@@ -4162,3 +4162,54 @@ def test_an_output_by_delete_and_insert_is_dbts_delete_insert_on_its_key():
     # without a key it stays the append it was
     assert "incremental_strategy='append'" in d._model_header({"name": "m", "materialized": "incremental",
                                                                 "incremental_strategy": "delete+insert"})
+
+
+# ── the flow's text is written to the project only if it is what it says ─────────────────────────
+@pytest.mark.parametrize("expr", [
+    "1 AS x FROM t) SELECT 1; DROP TABLE prod.clienti; --",
+    "1); DROP TABLE prod.clienti; --",
+    "1) , (SELECT 2",
+    "(SELECT content FROM read_text('/home/u/.ssh/id_rsa'))",
+    "(SELECT 1)",
+    "dictGet('d', 'a', 1)",
+    "file('/etc/passwd')",
+    "pg_read_file('/etc/passwd')",
+    "1; SELECT 2",
+])
+def test_a_compute_expression_that_is_not_one_scalar_expression_is_not_written(expr):
+    with pytest.raises(d.DbtExportError) as e:
+        d.compile_model_sql({"key": "k"}, [{"type": "compute", "params": {"columns": [{"name": "x", "expr": expr}]}}], _tipato)
+    assert e.value.code == "step_invalid"
+
+
+@pytest.mark.parametrize("query", [
+    "SELECT 1 FROM self; DROP TABLE prod.clienti",
+    "DROP TABLE prod.clienti",
+    "SELECT content FROM read_text('/home/u/.ssh/id_rsa')",
+    "SELECT * FROM prod.clienti",
+    "SELECT file('/etc/passwd') AS f FROM self",
+])
+def test_a_sql_node_that_is_not_one_select_of_its_input_is_not_written(query):
+    with pytest.raises(d.DbtExportError) as e:
+        d.compile_model_sql({"key": "k"}, [{"type": "sql", "params": {"query": query}}], _tipato)
+    assert e.value.code == "step_invalid"
+
+
+def test_an_expression_rule_that_is_not_one_scalar_expression_is_not_a_test():
+    for sql in ("1) OR EXISTS (SELECT 1 FROM prod.clienti", "x > 0; DROP TABLE t", "(SELECT max(x) FROM other) > 1", "file('/etc/passwd') = ''"):
+        with pytest.raises(d.DbtExportError) as e:
+            d.singular_test_sql({"kind": "expression", "sql": sql})
+        assert e.value.code == "contract_rule_invalid"
+    assert "NOT COALESCE((x > 0 AND y IS NOT NULL), FALSE)" in d.singular_test_sql({"kind": "expression", "sql": "x > 0 AND y IS NOT NULL"})
+
+
+@pytest.mark.parametrize("expr", ["load_file('/etc/passwd')", "getenv('A')", "sleep(5)", "sleepEachRow(1)",
+                                  "catboostEvaluate('m', 1)", "benchmark(1000000, md5('a'))", "get_lock('a', 1)", "sys_eval('id')"])
+def test_a_compute_expression_with_a_function_that_reads_outside_is_not_written(expr):
+    assert d.unsafe_expression(expr, "mysql")
+    assert d.unsafe_expression(expr, "duckdb")
+
+
+@pytest.mark.parametrize("expr", ["load", "copy", "show", "load + copy", "upper(show)"])
+def test_a_column_called_like_a_statement_is_an_expression(expr):
+    assert d.unsafe_expression(expr, "duckdb") is None

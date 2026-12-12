@@ -473,7 +473,15 @@ def _compile(req: ExportRequest, seeds: list[dict], ch: TargetClickHouse | None 
             if models[-1]["real_table"] and notes is not None:
                 notes.append(real_table_note(models[-1]))
             for t in [*m.tests, *of_column]:
-                tsql = singular_test_sql(t, types_, dialect)
+                try:
+                    tsql = singular_test_sql(t, types_, dialect)
+                except DbtExportError as e:
+                    if t.get("kind") != "expression" or e.code != "contract_rule_invalid" or notes is None:
+                        raise
+                    # a rule that is not one scalar expression is not written as a test: dbt would run it
+                    # with the warehouse's credentials
+                    notes.append(f"In `{m.name}`, the contract rule «expression» was not exported as a dbt test: {e}")
+                    continue
                 if native:
                     tsql = transpile_model(tsql, dialect, {TEST_IDENT: cols})
                 # the rule's text (an expression, a regex, a bound) neutralised, then the ref() to the model

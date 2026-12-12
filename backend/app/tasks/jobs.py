@@ -397,7 +397,8 @@ def transform_data_task(
         The run's metadata (rows written, output columns, the destination's outcome).
     """
     logger.info(f"🚀 Starting transform_data_task: {input_key} → {output_key}")
-    logger.info(f"📋 Operations: {operations}")
+    # the types and the count only: the values of the filters and the queries are the users'
+    logger.info(f"📋 Operations: {len(operations)} ({[op.get('type') if isinstance(op, dict) else type(op).__name__ for op in operations]})")
 
     engine_impl = get_engine(engine)
     result = engine_impl.run(

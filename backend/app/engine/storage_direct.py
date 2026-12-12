@@ -178,7 +178,8 @@ def chdb_url_of(bucket: str, keys: list[str]) -> str | None:
 
 
 def chdb_source_sql(url: str) -> str:
-    return f"SELECT * FROM s3({_lit(url)}, 'Parquet')"
+    # ClickHouse reads a backslash in a literal as an escape: doubled (DuckDB's `_lit` is not enough)
+    return f"SELECT * FROM s3('{url.replace(chr(92), chr(92) * 2).replace(chr(39), chr(92) + chr(39))}', 'Parquet')"
 
 
 # ── Polars ────────────────────────────────────────────────────────────────────

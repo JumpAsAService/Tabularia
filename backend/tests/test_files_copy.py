@@ -8,6 +8,9 @@ from botocore.exceptions import ClientError
 from fastapi import HTTPException
 
 from app.api.routes import files
+from app.core.config import get_settings
+
+OWN = get_settings().storage.bucket
 
 
 class Storage:
@@ -22,7 +25,7 @@ class Storage:
 
 @pytest.fixture
 def storage(monkeypatch):
-    s = Storage({("b", "datasets/7/a.parquet"): b"data"})
+    s = Storage({(OWN, "datasets/7/a.parquet"): b"data"})
     import app.utils
 
     monkeypatch.setattr(app.utils, "get_storage_service", lambda: s)
@@ -30,21 +33,49 @@ def storage(monkeypatch):
 
 
 def test_the_copy_lands_under_its_own_key(storage):
-    files.copy_object("b", "datasets/7/a.parquet", "datasets/8/b.parquet")
-    assert storage.objects[("b", "datasets/8/b.parquet")] == b"data"
+    files.copy_object(OWN, "datasets/7/a.parquet", "datasets/8/b.parquet")
+    assert storage.objects[(OWN, "datasets/8/b.parquet")] == b"data"
 
 
 @pytest.mark.parametrize("source, target", [("cache/x.parquet", "datasets/8/b.parquet"), ("datasets/7/a.parquet", "out/x.parquet"),
                                             ("../etc", "datasets/x")])
 def test_only_managed_data_is_copied_and_only_into_datasets(storage, source, target):
     with pytest.raises(HTTPException) as e:
-        files.copy_object("b", source, target)
+        files.copy_object(OWN, source, target)
     assert e.value.status_code == 422
+
+
+def test_a_key_that_climbs_is_refused(storage):
+    for source, target in [("datasets/../x/a.parquet", "datasets/8/b.parquet"),
+                           ("datasets/7/a.parquet", "datasets/8/../../b.parquet")]:
+        with pytest.raises(HTTPException) as e:
+            files.copy_object(OWN, source, target)
+        assert e.value.status_code == 422
+    assert set(storage.objects) == {(OWN, "datasets/7/a.parquet")}
+
+
+def test_a_datasource_in_another_bucket_is_copied_and_deleted_there(monkeypatch):
+    s = Storage({("other", "datasets/7/a.parquet"): b"data"})
+    s.delete_object = lambda bucket, key: s.objects.pop((bucket, key), None)
+    import app.utils
+
+    monkeypatch.setattr(app.utils, "get_storage_service", lambda: s)
+    files.copy_object("other", "datasets/7/a.parquet", "datasets/8/b.parquet")
+    assert s.objects[("other", "datasets/8/b.parquet")] == b"data"
+    files.delete_object("other", "datasets/8/b.parquet")
+    assert ("other", "datasets/8/b.parquet") not in s.objects
+
+
+def test_delete_refuses_climbing_keys(storage):
+    for key in ["datasets/../x", "/datasets/x"]:
+        with pytest.raises(HTTPException) as e:
+            files.delete_object(OWN, key)
+        assert e.value.status_code == 422
 
 
 def test_a_missing_source_is_a_404(storage):
     with pytest.raises(HTTPException) as e:
-        files.copy_object("b", "datasets/7/gone.parquet", "datasets/8/b.parquet")
+        files.copy_object(OWN, "datasets/7/gone.parquet", "datasets/8/b.parquet")
     assert e.value.status_code == 404
 
 

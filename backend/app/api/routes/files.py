@@ -86,6 +86,13 @@ def upload_file(
             pass
 
 
+def _plain_key(key: str) -> str:
+    """A key that stays where its prefix says: no `..` segment, not absolute."""
+    if key.startswith("/") or ".." in key.split("/") or "\\" in key:
+        raise HTTPException(422, "keys outside the managed data prefixes")
+    return key
+
+
 @router.post("/copy", status_code=204)
 def copy_object(bucket: str, source_key: str, target_key: str):
     """Copies a data file to a new key, on the storage itself (a duplicated
@@ -94,6 +101,8 @@ def copy_object(bucket: str, source_key: str, target_key: str):
     managed data prefixes, and the copy always goes under datasets/."""
     if not source_key.startswith(("datasets/", "out/")) or not target_key.startswith("datasets/"):
         raise HTTPException(422, "keys outside the managed data prefixes")
+    _plain_key(source_key), _plain_key(target_key)
+    # any bucket: an administrator's datasource may live in another one
     from app.engine import parts
 
     # a datasource kept in parts is not one object: copying its manifest alone would make two
@@ -371,6 +380,8 @@ def delete_object(bucket: str, key: str, with_parts: bool = False):
     allowed = ("datasets/", "out/", "raw/")
     if not key.startswith(allowed):
         raise HTTPException(422, f"key outside the managed prefixes {allowed}")
+    _plain_key(key)
+    # any bucket: the rows of the pending deletions carry the datasource's own
     from app.engine import parts
     from app.engine.exceptions import SourceNotFoundError
     from app.utils import get_storage_service

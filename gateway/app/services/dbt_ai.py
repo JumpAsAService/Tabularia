@@ -108,14 +108,20 @@ def _clean(text: Any) -> str:
     """One line, without Jinja's delimiters (dbt renders descriptions as Jinja) and
     without the characters YAML refuses, cut at MAX_TEXT."""
     t = re.sub(r"\s+", " ", _NOT_YAML.sub("", str(text or ""))).strip().strip("\"'`")
-    for target, b in (("{{", "{ {"), ("}}", "} }"), ("{%", "{ %"), ("%}", "% }"), ("{#", "{ #"), ("#}", "# }")):
+    for target, b in (("}}", "} }"), ("%}", "% }"), ("#}", "# }")):
         t = t.replace(target, b)
+    # a space after EVERY `{` that would open a Jinja block: replacing the pairs left one open in `{{{`
+    t = re.sub(r"\{(?=[{%#])", "{ ", t)
     if len(t) > MAX_TEXT:
         t = t[: MAX_TEXT - 1].rstrip() + "…"
     return t
 
 
 def _version(session: Session, flow: Flow) -> int:
+    """The version the export writes: the published one, or the latest of a flow never
+    published (as `origin` in the export), so the texts are kept for what is exported."""
+    if flow.published_version:
+        return int(flow.published_version)
     last_one = session.exec(select(FlowVersion.version).where(FlowVersion.flow_id == flow.id)
                           .order_by(FlowVersion.version.desc()).limit(1)).first()
     return int(last_one or 0)
@@ -304,7 +310,7 @@ class _Descriptions(BaseModel):
 def _steps(flow: Flow) -> dict[str, Any]:
     """The flow as the AI sees it: the names of the sources and the outputs, the steps in order."""
     try:
-        definition = json.loads(flow.definition or "{}")
+        definition = json.loads(flow.published_definition or flow.definition or "{}")   # what the export runs
     except ValueError:
         definition = {}
     steps, sources, outputs = [], [], []

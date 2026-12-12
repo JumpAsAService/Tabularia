@@ -27,7 +27,8 @@ import re
 _FORBIDDEN_FUNCTIONS = re.compile(
     r"^(?:dictget\w*|dicthas|dictisin|dictgethierarchy|dictgetchildren|dictgetdescendants|"
     r"joinget\w*|catboostevaluate|evalmlmethod|modelevaluate|hascolumnintable|"
-    r"getsetting|getmacro|getserverport|getenv|filesystem\w*|"
+    r"getsetting|getserversetting|getclienthttpheader|getmacro|getserverport|getenv|filesystem\w*|"
+    r"sleep|sleepeachrow|"
     r"file|url|s3|s3cluster|hdfs|remote|remotesecure|mysql|postgresql|jdbc|odbc|sqlite|mongodb|redis|"
     r"azureblobstorage|gcs|iceberg\w*|deltalake|hudi|input|executable|"
     r"clusterallreplicas|cluster|dictionary|merge|numbers|zeros|generaterandom|view|"

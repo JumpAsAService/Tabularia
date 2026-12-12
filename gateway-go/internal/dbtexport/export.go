@@ -1073,9 +1073,12 @@ func (p *Project) include(f *Flow, depth int, only []any) {
 	if email {
 		toResolve = []any{}
 		for _, n := range outputsDef {
-			if !pyval.Eq(pyval.Get(pyval.Or(pyval.Get(n, "data"), pyjson.Object{}), "destType"), "email") &&
-				(only == nil || inList(pyval.Index(n, "id"), only)) {
-				toResolve = append(toResolve, pyval.Index(n, "id"))
+			if !pyval.Eq(pyval.Get(pyval.Or(pyval.Get(n, "data"), pyjson.Object{}), "destType"), "email") {
+				if only == nil || inList(pyval.Index(n, "id"), only) {
+					toResolve = append(toResolve, pyval.Index(n, "id"))
+				}
+			} else if only == nil || inList(pyval.Index(n, "id"), only) {
+				p.skippedOutput(f, n)
 			}
 		}
 	}
@@ -1098,6 +1101,7 @@ func (p *Project) include(f *Flow, depth int, only []any) {
 		req, node := c.Body, c.Node
 		dest := pyval.Or(req.Value("destination"), pyjson.Object{})
 		if pyval.Truthy(req.Value("email")) || !inAny(pyval.Get(dest, "type"), nil, "database", "s3", "sftp") {
+			p.skippedOutput(f, node)
 			continue
 		}
 		exportable++
@@ -1226,6 +1230,17 @@ func (p *Project) withoutScript(f *Flow, definition any, only []any) {
 				"part of this dbt project, and Tabularia keeps running it with the flow.")
 		}
 	}
+}
+
+// skippedOutput notes an output the export leaves out (an email, a destination dbt does not
+// write): said, not dropped without a word.
+func (p *Project) skippedOutput(f *Flow, out any) {
+	out = pyval.Or(out, pyjson.Object{})
+	d := pyval.Or(pyval.Get(out, "data"), pyjson.Object{})
+	name := pyval.Str(pyval.Or(pyval.Get(d, "table"), pyval.Or(pyval.Get(d, "name"), pyval.Or(pyval.Get(d, "s3Key"),
+		pyval.Or(pyval.Get(d, "sftpFileName"), pyval.Or(pyval.Get(out, "id"), "?"))))))
+	p.note = append(p.note, "The output «"+name+"» of the flow «"+f.Name+"» is not part of this dbt project (an email or a destination dbt "+
+		"does not write): Tabularia keeps running it with the flow.")
 }
 
 // writeModels is _write_models: the steps two or more outputs share become one intermediate
