@@ -9796,6 +9796,8 @@ export default {
       "moveTitle": "Modell verschieben",
       "deleteTitle": "Modell löschen",
       "inUse": "Es kann nicht gelöscht werden, solange Flows es verwenden: {flows}",
+      "inUseMore": "Es kann nicht gelöscht werden, solange Flows es verwenden: {flows} und {more} weitere",
+      "inUseHidden": "Es kann nicht gelöscht werden: {more} Flows in Ordnern, die Sie nicht sehen können, verwenden es",
       "duplicated": "„{name}“ als Kopie angelegt.",
     },
   },

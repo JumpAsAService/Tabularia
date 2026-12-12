@@ -388,6 +388,19 @@ func TestARegistrationWhoseAnswerIsLostLeavesNoVersionPredictApplies(t *testing.
 	}
 }
 
+// A delay of years between retries would keep the worker asleep: Predict takes the delay a Script does.
+func TestAPredictRetryDelayBeyondAnHourIsRefused(t *testing.T) {
+	w := newPredictWorld(t)
+	w.register("Pasta/price elasticity", "price-elasticity", w.card, nil)
+	_, _, err := w.predict(`"registeredModel": "price-elasticity", "version": "1", "retries": 5, "retryDelaySeconds": 4000000000`)
+	if err == nil || err.Error() != "Predict «Next month»: the delay between retries is between 0 and 3600 seconds" {
+		t.Errorf("%v", err)
+	}
+	if _, _, err := w.predict(`"registeredModel": "price-elasticity", "version": "1", "retryDelaySeconds": 3600`); err != nil {
+		t.Errorf("an hour is allowed: %v", err)
+	}
+}
+
 func TestAVersionThatCannotBeAppliedIsRefusedBeforeAnyRun(t *testing.T) {
 	w := newPredictWorld(t)
 	good := w.register("Pasta/price elasticity", "good", w.card, nil)
@@ -500,12 +513,22 @@ func TestAGroupThatCannotRunStopsThePredict(t *testing.T) {
 		t.Fatal(err)
 	}
 	id, _, err := w.predict(data)
-	if err == nil || !strings.Contains(err.Error(), "the prediction would read 120 rows; the group «regression» allows 50") {
+	if err == nil || !strings.Contains(err.Error(), "the prediction would read more than 50 rows, the most the group «regression» allows") {
 		t.Errorf("rows: %v", err)
 	}
 	if r := w.row(id); r.status != "FAILURE" || len(w.attempts) != 0 {
 		t.Errorf("%+v, %d Jobs", r, len(w.attempts))
 	}
+	// the chain was stopped one row past the limit
+	if got := pyDumps(w.then); got != `[{"type": "limit", "params": {"n": 51}}]` {
+		t.Errorf("the cap: %s", got)
+	}
+	// an engine that does not count the rows cannot be told to have kept the limit
+	w.noRows = true
+	if _, _, err := w.predict(data); err == nil || !strings.Contains(err.Error(), "did not say how many rows the input has") {
+		t.Errorf("no count: %v", err)
+	}
+	w.noRows = false
 	// a person without CONNECT on the connection's folder
 	if _, err := w.db.Exec(w.ctx, `DELETE FROM permissions WHERE project_id = $1 AND user_id = $2`, w.folder, w.ann.ID); err != nil {
 		t.Fatal(err)

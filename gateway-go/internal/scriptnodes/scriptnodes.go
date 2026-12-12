@@ -21,6 +21,10 @@ const (
 	MaxFileBytes = 256 * 1024
 	MaxCodeBytes = 768 * 1024
 	MaxRetries   = 5 // the most retries a Script, container or model node may have
+	// MaxRetryDelaySeconds and MinTimeoutSeconds are the bounds of the delay between retries and of the timeout of a Script,
+	// container, model or Predict node.
+	MaxRetryDelaySeconds = 3600
+	MinTimeoutSeconds    = 10
 	// DefaultRetryDelaySeconds is the delay between a node's retries when it says none
 	DefaultRetryDelaySeconds = 60
 )
@@ -256,7 +260,7 @@ func CheckSettings(node Node, maxTimeout int64) *auth.Refusal {
 		return def
 	}
 	timeout, ok := pyIntOf(val("timeoutSeconds", 900))
-	if !ok || timeout < 10 {
+	if !ok || timeout < MinTimeoutSeconds {
 		return refuse(node, "the timeout is a number of seconds, at least 10")
 	}
 	if maxTimeout >= 0 && timeout > maxTimeout {
@@ -267,7 +271,7 @@ func CheckSettings(node Node, maxTimeout int64) *auth.Refusal {
 		return refuse(node, fmt.Sprintf("the retries are between 0 and %d", MaxRetries))
 	}
 	delay, ok := pyIntOf(val("retryDelaySeconds", DefaultRetryDelaySeconds))
-	if !ok || delay < 0 || delay > 3600 {
+	if !ok || delay < 0 || delay > MaxRetryDelaySeconds {
 		return refuse(node, "the delay between retries is between 0 and 3600 seconds")
 	}
 	return nil

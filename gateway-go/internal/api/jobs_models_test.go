@@ -191,6 +191,8 @@ type modelRunFixture struct {
 	script   []modelAttemptResult // what each attempt of the Job answers, in turn
 	rows     int64                // the input's rows the engine says it wrote
 	columns  []string             // the columns the input was asked for
+	then     []any                // the operations asked after them (the row cap)
+	noRows   bool                 // the engine does not say how many rows it wrote
 	mu       sync.Mutex
 }
 
@@ -348,10 +350,10 @@ func newModelRunFixture(t *testing.T) *modelRunFixture {
 	}
 	modelPrepareInput = func(_ *queue, ctx context.Context, _ *scriptNodeRun, child *childRun, _ *scriptStorage, _ string,
 		columns []string, then []any, _ string) (*modelInput, error) {
-		if then != nil {
-			t.Errorf("a model's input appends nothing after its select: %v", then)
+		f.columns, f.then = columns, then
+		if f.noRows {
+			return &modelInput{}, nil
 		}
-		f.columns = columns
 		rows := f.rows
 		return &modelInput{rows: &rows, sample: []any{pyjson.Object{{Key: "first", Value: int64(100)}}}}, nil
 	}
@@ -716,7 +718,7 @@ func TestTheRowLimitStopsTheStepBeforeAnyJob(t *testing.T) {
 	}
 	f.rows = 51
 	id, err := f.run(f.ann, linearParams, false)
-	want := "model «Elasticity»: the model would read 51 rows; the group «regression» allows 50: filter or sample before the node, or ask an administrator"
+	want := "model «Elasticity»: the model would read more than 50 rows, the most the group «regression» allows: filter or sample before the node, or ask an administrator"
 	if err == nil || err.Error() != want {
 		t.Fatalf("%v", err)
 	}
@@ -725,6 +727,62 @@ func TestTheRowLimitStopsTheStepBeforeAnyJob(t *testing.T) {
 	}
 	if r := f.row(id); r.status != "FAILURE" || r.errText != want {
 		t.Errorf("%+v", r)
+	}
+}
+
+// A delay of years between retries would keep the worker asleep, and a timeout of a second is no time to start a Job.
+func TestAModelNodesRetryLimitsAreTheScriptsOwn(t *testing.T) {
+	f := newModelRunFixture(t)
+	plan := func(extra string) error {
+		node := mustDef(t, `{"id": "m", "type": "model", "data": {"model": "linear", "label": "E", "params": `+linearParams+`, `+extra+`}}`)
+		_, err := f.q.planModel(f.ctx, f.ann, node)
+		return err
+	}
+	for extra, want := range map[string]string{
+		`"timeoutSeconds": 600, "retries": 5, "retryDelaySeconds": 4000000000`: "the delay between retries is between 0 and 3600 seconds",
+		`"timeoutSeconds": 600, "retries": 1, "retryDelaySeconds": -1`:         "the delay between retries is between 0 and 3600 seconds",
+		`"timeoutSeconds": 1`: "its timeout must be at least 10 seconds",
+	} {
+		if err := plan(extra); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", extra, err)
+		}
+	}
+	if err := plan(`"timeoutSeconds": 10, "retries": 5, "retryDelaySeconds": 3600`); err != nil {
+		t.Errorf("the limits themselves are allowed: %v", err)
+	}
+}
+
+// The budget of a definition saved before the limits existed saturates instead of wrapping.
+func TestTheBudgetDoesNotOverflow(t *testing.T) {
+	d := mustDef(t, `{"timeoutSeconds": 4000000000, "retries": 5, "retryDelaySeconds": 9000000000000000000}`)
+	got, err := budgetSeconds(d)
+	if err != nil || got <= 0 {
+		t.Errorf("%d %v", got, err)
+	}
+	if got, _ := budgetSeconds(mustDef(t, `{"timeoutSeconds": 600, "retries": 2, "retryDelaySeconds": 60}`)); got != (600+jobGraceSeconds)*3+120+900 {
+		t.Errorf("a normal budget changed: %d", got)
+	}
+}
+
+// The chain is stopped one row past the group's limit, so the engine never writes more than it takes to refuse.
+func TestTheInputIsCappedOneRowPastTheLimit(t *testing.T) {
+	f := newModelRunFixture(t)
+	if _, err := f.db.Exec(f.ctx, `UPDATE model_groups SET max_rows = 50 WHERE id = 'regression'`); err != nil {
+		t.Fatal(err)
+	}
+	f.rows = 10
+	if _, err := f.run(f.ann, linearParams, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := pyDumps(f.then); got != `[{"type": "limit", "params": {"n": 51}}]` {
+		t.Errorf("the cap: %s", got)
+	}
+	// the engine does not say its rows while a limit holds: the step does not go on
+	f.noRows = true
+	f.attempts = nil
+	_, err := f.run(f.ann, linearParams, false)
+	if err == nil || !strings.Contains(err.Error(), "did not say how many rows the input has") || len(f.attempts) != 0 {
+		t.Errorf("no count: %v, %d Jobs", err, len(f.attempts))
 	}
 }
 

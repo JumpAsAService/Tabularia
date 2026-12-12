@@ -50,17 +50,18 @@ type Server struct {
 	// Fail answers a status for a request (0: go on), with MLflow's error body.
 	Fail func(r *http.Request) int
 
-	Calls       []string // "METHOD path" of every call
-	Experiments map[string]string
-	ExpTags     map[string]map[string]string
-	Deleted     map[string]bool // experiments in the trash, by name
-	Runs        map[string]*Run
-	Artifacts   map[string][]byte // by path after mlflow-artifacts/artifacts/: binary files as well as text
-	ContentType map[string]string // the Content-Type of each file as it was PUT
-	Streams     map[string]int64  // files made up on the fly, by path: their size (Stream)
-	NoLength    bool              // a file is answered without its Content-Length (chunked)
-	Models      map[string][]Version
-	clock       int64 // the creation timestamps given, in order
+	Calls        []string // "METHOD path" of every call
+	Experiments  map[string]string
+	ExpTags      map[string]map[string]string
+	Deleted      map[string]bool // experiments in the trash, by name
+	Runs         map[string]*Run
+	Artifacts    map[string][]byte // by path after mlflow-artifacts/artifacts/: binary files as well as text
+	ContentType  map[string]string // the Content-Type of each file as it was PUT
+	Streams      map[string]int64  // files made up on the fly, by path: their size (Stream)
+	MoreVersions bool              // every page of model-versions/search says there is a next one
+	NoLength     bool              // a file is answered without its Content-Length (chunked)
+	Models       map[string][]Version
+	clock        int64 // the creation timestamps given, in order
 }
 
 // New starts a fake; it stops with the test.
@@ -185,7 +186,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		answer(w, 200, map[string]any{"model_versions": list})
+		out := map[string]any{"model_versions": list}
+		if s.MoreVersions {
+			out["next_page_token"] = "more"
+		}
+		answer(w, 200, out)
 	case path == "/api/2.0/mlflow/model-versions/get" && r.Method == http.MethodGet && !s.NoRegistry:
 		name, number := r.URL.Query().Get("name"), r.URL.Query().Get("version")
 		for _, v := range s.Models[name] {

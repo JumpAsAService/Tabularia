@@ -197,13 +197,36 @@ def _write_histogram(out: Rows, source, value: Any, group: str | None, labels: l
                       text=f"[{_edge(edges[i])}, {_edge(edges[i + 1])}{']' if last else ')'}", level=label)
 
 
+# below these sizes the approximation of a test is outside its domain: a note says so (the calculation is the same)
+SPEARMAN_T_MIN_N = 10
+JARQUE_BERA_MIN_N = 50
+
+
+# |r| beyond 1 − this is a perfect correlation (a line of non-integer data gives r = 1 − 2e-16)
+PERFECT_TOLERANCE = 1e-12
+
+
+def _perfect_note(r: float, symbol: str) -> list[str]:
+    """The note of a correlation of ±1: its t is infinite, the curve of the report is drawn on the critical values."""
+    if abs(r) <= 1.0 - PERFECT_TOLERANCE:
+        return []
+    return [f"{symbol} = {'+1' if r > 0 else '−1'}: the points lie on a monotone line, the standard error is 0 and t is infinite; "
+            "the curve is drawn on the critical values."]
+
+
 def _write_curve(out: Rows, pdf: Callable[[float], float], statistic: float,
                  critical_low: float | None, critical_high: float | None) -> None:
     """The `curve` section of a statistic whose distribution is symmetric about 0 (t,
     normal): its density at `CURVE_POINTS` equally spaced abscissas that reach past the
     statistic and the critical values, then the same density again on the points inside
     the critical region, as `reject_low` and `reject_high`."""
-    reach = max([4.0, 1.15 * abs(statistic)] + [1.15 * abs(c) for c in (critical_low, critical_high) if c is not None])
+    # a statistic that is not finite (|r| = 1: se = 0, t = ±inf) leaves the curve to the critical values
+    crits = [abs(v) for v in [critical_low, critical_high] if v is not None and math.isfinite(v)]
+    # a statistic far past the critical values (t ≈ 1e8 of a near-perfect r) would flatten the density to 0: it
+    # reaches at most 3 times the largest critical value (4 at least)
+    cap = max(4.0, 3.0 * max(crits, default=0.0))
+    shown = [min(abs(statistic), cap)] if math.isfinite(statistic) else []
+    reach = max([4.0] + [1.15 * v for v in shown + crits])
     step = 2.0 * reach / (CURVE_POINTS - 1)
     # the middle point is 0 exactly, and the two halves mirror each other
     xs = [(i - (CURVE_POINTS - 1) / 2.0) * step for i in range(CURVE_POINTS)]
@@ -543,7 +566,7 @@ def _pearson(source, p: dict[str, Any], out: Rows, engine_name: str) -> None:
     cor = f"cor({x}, {y})"
     _write_head(out, test, "t", p, f"{cor} = 0", f"{cor} {_RELATION[alternative]} 0",
                 "r = cov(x, y) / √(var(x)·var(y)), t = r·√((n − 2) / (1 − r²)), df = n − 2, "
-                "CI = tanh(atanh(r) ± z / √(n − 3))", f"t({df:.6g})", p_value, engine_name, [])
+                "CI = tanh(atanh(r) ± z / √(n − 3))", f"t({df:.6g})", p_value, engine_name, _perfect_note(r, "r"))
     _write_numbers(out, (
         ("alpha", alpha), ("conf_level", 1.0 - alpha), ("n", n), ("n_missing", pm.rows - n),
         ("covariance", pm.cov), ("fisher_z", fisher_z), ("fisher_se", fisher_se), ("z_quantile", z_quantile),
@@ -1365,11 +1388,12 @@ def _mcnemar(source, p: dict[str, Any], out: Rows, engine_name: str) -> None:
             distribution = f"binomial({b + c}, 0.5)"
         else:
             variant = "chi_square"
-            yates = 1.0 if p["correction"] else 0.0
+            # R's mcnemar.test: the correction only when b ≠ c (|b − c| − 1 would be −1 at b = c)
+            yates = 1.0 if p["correction"] and b != c else 0.0
             statistic = (abs(b - c) - yates) ** 2 / (b + c)
             df = 1.0
             p_value, critical_high = dist.chi2_sf(statistic, df), dist.chi2_isf(alpha, df)
-            formula = (f"χ² = (|b − c| − Y)² / (b + c), Y = {'1' if yates else '0'}, df = 1; OR = b / c, "
+            formula = (f"χ² = (|b − c| − Y)² / (b + c), Y = {'1' if yates else '0'}{'' if b != c else ' (b = c)'}, df = 1; OR = b / c, "
                        "CI = p_L / (1 − p_L), p_U / (1 − p_U), p_L, p_U: Clopper–Pearson of b in b + c")
             distribution = "chi-square(1)"
         if not exact_ and b + c < MCNEMAR_EXACT_BELOW:
@@ -1742,7 +1766,8 @@ def _mann_whitney(source, p: dict[str, Any], out: Rows, engine_name: str) -> Non
     u2 = n1 * n2 - u1
     mean_u = n1 * n2 / 2.0
     var_u = n1 * n2 / 12.0 * ((total + 1) - rs.tie_sum / (total * (total - 1))) if total > 1 else 0.0
-    if var_u <= 0.0:
+    # relative: with ties on every value, N large, the correction can leave ~1e-16 of the variance instead of 0
+    if var_u <= 1e-12 * n1 * n2 / 12.0 * (total + 1):
         raise refusal(test, f"all the values of «{value}» in the two groups are equal: their ranks are all the same, and there is nothing to test")
     sd_u = math.sqrt(var_u)
     notes: list[str] = []
@@ -1881,7 +1906,7 @@ def _kruskal_wallis(source, p: dict[str, Any], out: Rows, engine_name: str) -> N
     total = sum(r.n for r in groups)
     k = len(groups)
     tie_correction = 1.0 - rs.tie_sum / (float(total) ** 3 - total) if total > 1 else 0.0
-    if tie_correction <= 0.0:
+    if tie_correction <= 1e-12:  # relative (the correction is 1 without ties): rounding can leave ~1e-16 of 0
         raise refusal(test, f"all the values of «{value}» are equal: their ranks are all the same, and there is nothing to test")
     middle = (total + 1) / 2.0
     plain = 12.0 / (total * (total + 1)) * math.fsum(r.n * (r.rank_sum / r.n - middle) ** 2 for r in groups)
@@ -1959,7 +1984,9 @@ def _spearman(source, p: dict[str, Any], out: Rows, engine_name: str) -> None:
     _write_head(out, test, "t_approximation", p, f"{cor} = 0", f"{cor} {_RELATION[alternative]} 0",
                 "ρ = ∑ rx·ry / √(∑ rx² · ∑ ry²), rx = rank(x) − (n + 1)/2, ry = rank(y) − (n + 1)/2; t = ρ·√((n − 2) / (1 − ρ²)), "
                 "df = n − 2",
-                f"t({df:.6g})", p_value, engine_name, [])
+                f"t({df:.6g})", p_value, engine_name,
+                _perfect_note(rho, "ρ") + ([f"Only {n} pairs: the t approximation of ρ is poor below 10 (the exact distribution "
+                                            "of ρ is not used here)."] if n < SPEARMAN_T_MIN_N else []))
     _write_numbers(out, (
         ("alpha", alpha), ("conf_level", 1.0 - alpha), ("n", n), ("n_missing", rows - n), ("sum_rxy", rc.sxy),
         ("sum_rx2", rc.sxx), ("sum_ry2", rc.syy), ("tie_sum_x", rc.tie_sum_x), ("tie_sum_y", rc.tie_sum_y),
@@ -2090,8 +2117,14 @@ def _normality(source, p: dict[str, Any], out: Rows, engine_name: str) -> None:
     df = 2.0
     p_value, critical_high = dist.chi2_sf(statistic, df), dist.chi2_isf(alpha, df)
     shape = f"(skewness({value}), kurtosis({value}))"
+    notes = []
+    if method == "jarque_bera" and n < JARQUE_BERA_MIN_N:
+        notes.append(f"Only {n} values: the chi-square(2) of Jarque–Bera is an asymptotic approximation, poor below "
+                     f"{JARQUE_BERA_MIN_N}"
+                     + (" (D'Agostino's method is better there)." if n >= DAGOSTINO_MIN_N
+                        else f" (D'Agostino's method, from {DAGOSTINO_MIN_N} values, is better beyond that)."))
     _write_head(out, test, method, p, f"{shape} = (0, 3)", f"{shape} ≠ (0, 3)", formula, "chi-square(2)",
-                p_value, engine_name, [])
+                p_value, engine_name, notes)
     mean = cm.centre + cm.mean_centred
     var = m2 * n / (n - 1)
     _write_numbers(out, (

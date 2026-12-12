@@ -32,6 +32,7 @@ import (
 
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/auth"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/bayeschecks"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/bayescodegen"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/bayescompile"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/bayescontract"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/bayesgraph"
@@ -95,17 +96,7 @@ func (d *Deps) bayesBinaries() bayescompile.Binaries {
 }
 
 // wholeNumber is a node's integer setting: a JSON integer (or a float without a fraction), never a boolean or a text.
-func wholeNumber(v any) (int64, bool) {
-	switch x := v.(type) {
-	case int64:
-		return x, true
-	case float64:
-		if x == math.Trunc(x) && math.Abs(x) < 1<<53 {
-			return int64(x), true
-		}
-	}
-	return 0, false
-}
+func wholeNumber(v any) (int64, bool) { return bayesmodels.WholeNumber(v) }
 
 // realNumber is a node's real setting: a JSON number, finite.
 func realNumber(v any) (float64, bool) {
@@ -244,15 +235,16 @@ func (q *queue) planBayes(ctx context.Context, user *auth.User, node pyjson.Obje
 	if err != nil {
 		return nil, fail("its timeout and retries are whole numbers")
 	}
+	// the limits of a Script, as for a model or Predict node: a delay of years would keep the worker asleep
 	switch {
-	case timeout < 1:
-		return nil, fail("its timeout must be at least one second")
+	case timeout < scriptnodes.MinTimeoutSeconds:
+		return nil, fail("its timeout must be at least %d seconds", scriptnodes.MinTimeoutSeconds)
 	case img.MaxTimeoutSeconds > 0 && timeout > img.MaxTimeoutSeconds:
 		return nil, fail("its timeout (%d s) is longer than the group «%s» allows (%d s)", timeout, bayescontract.Group, img.MaxTimeoutSeconds)
 	case retries < 0 || retries > scriptnodes.MaxRetries:
 		return nil, fail("from 0 to %d retries", scriptnodes.MaxRetries)
-	case delay < 0:
-		delay = 0
+	case delay < 0 || delay > scriptnodes.MaxRetryDelaySeconds:
+		return nil, fail("the delay between retries is between 0 and %d seconds", scriptnodes.MaxRetryDelaySeconds)
 	}
 	budget, err := budgetSeconds(data)
 	if err != nil {
@@ -270,6 +262,13 @@ func (q *queue) planBayes(ctx context.Context, user *auth.User, node pyjson.Obje
 			}
 			return nil, err
 		}
+	}
+
+	// a version's program is stored as its generator wrote it: one that no longer passes today's
+	// checks of a program (a generator of before) is not compiled nor run
+	if err := bayescodegen.CheckProgram(v.Program); err != nil {
+		return nil, fail("the program of version %d does not pass today's checks of a program (an older version of Tabularia "+
+			"generated it), so it is not run: pin a version saved since", v.Version)
 	}
 
 	// the compile, asked for now with the run's authority: the binary, or the state to wait on, or the refusal
@@ -733,9 +732,15 @@ func (q *queue) runBayes(ctx context.Context, r *scriptNodeRun) (*flowresolver.S
 	r.io()
 	defer func() { d.deleteObjects(context.Background(), storage, written) }()
 	out, err := func() (*flowresolver.Source, error) {
-		in, err := modelPrepareInput(q, ctx, r, child, storage, inKey, s.columns, s.sortOps(), s.what())
+		// the engine stops one row past the group's limit (before the sort: past the limit nothing is
+		// read, and under it every row is, sorted)
+		most := modelMaxRowsOf(bayescontract.Model, s.checked, s.img.MaxRows)
+		in, err := modelPrepareInput(q, ctx, r, child, storage, inKey, s.columns, append(modelRowCap(most), s.sortOps()...), s.what())
 		if err != nil {
 			return nil, err
+		}
+		if most > 0 && in.rows == nil {
+			return nil, modelInputRowsMissing(s.what())
 		}
 		child.info = child.info.Set("sample", in.sample)
 		if in.rows != nil {
@@ -744,9 +749,9 @@ func (q *queue) runBayes(ctx context.Context, r *scriptNodeRun) (*flowresolver.S
 		if err := child.save(ctx); err != nil {
 			return nil, err
 		}
-		if most := modelMaxRowsOf(bayescontract.Model, s.checked, s.img.MaxRows); in.rows != nil && most > 0 && *in.rows > most {
-			return nil, &scriptFailed{fmt.Sprintf("%s: the model would read %s rows; the group «%s» allows %s: filter or sample "+
-				"before the node, or ask an administrator", s.what(), thousands(*in.rows), s.group, thousands(most))}
+		if in.rows != nil && most > 0 && *in.rows > most {
+			return nil, &scriptFailed{fmt.Sprintf("%s: the model would read more than %s rows, the most the group «%s» allows: filter or sample "+
+				"before the node, or ask an administrator", s.what(), thousands(most), s.group)}
 		}
 		// the binary: waited for within the step's timeout, then placed in the step's prefix
 		waited, err := q.bayesBinary(ctx, s, child, binaryKey)

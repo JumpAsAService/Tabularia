@@ -139,13 +139,14 @@ func init() {
 			Method: "DELETE", Path: "/bayes-models/{model_id}", Tag: tag, Summary: "Delete Bayesian Model",
 			Description: "Moves the model to the trash. Needs EDIT. A model some flow pins is not deleted.",
 			Responses: []apidocs.Resp{{Code: 204, Description: "Deleted"}, noFolderEdit, notFound,
-				{Code: 409, Description: "A flow pins the model", Body: bayesInUseOut{}}},
+				{Code: 409, Description: "A flow pins the model: the flows of folders the caller may read are named, the others counted in `more`", Body: bayesInUseOut{}}},
 		},
 		apidocs.Op{
 			Method: "POST", Path: "/bayes-models/{model_id}/duplicate", Tag: tag, Summary: "Duplicate Bayesian Model",
 			Description: "A copy of the model's current version, in the same folder, under a free name. Needs EDIT.",
 			Responses: []apidocs.Resp{{Code: 201, Description: "Successful Response", Body: bayesModelDetail{}},
-				noFolderEdit, notFound, apidocs.Err(409, "Another copy took the name at the same moment: try again")},
+				noFolderEdit, notFound, apidocs.Err(409, "Another copy took the name at the same moment: try again"),
+				apidocs.Err(422, "The current version's program does not pass today's checks of a program (an older generator wrote it)")},
 		},
 		apidocs.Op{
 			Method: "GET", Path: "/bayes-models/{model_id}/versions", Tag: tag, Summary: "List Bayesian Model Versions",
@@ -162,7 +163,8 @@ func init() {
 			Description: "Saves an older version as a new current one. Restoring the current version changes nothing. Needs EDIT. " +
 				"Version 0 is not a version to restore.",
 			Responses: []apidocs.Resp{apidocs.OK(bayesModelDetail{}), noFolderEdit,
-				apidocs.Err(404, "No such model, or one the caller may not see, or no such version")},
+				apidocs.Err(404, "No such model, or one the caller may not see, or no such version"),
+				apidocs.Err(422, "The version's program does not pass today's checks of a program (an older generator wrote it)")},
 		},
 		apidocs.Op{
 			Method: "POST", Path: "/bayes-models/{model_id}/versions/{version}/compile", Tag: tag, Summary: "Compile Bayesian Model Version",

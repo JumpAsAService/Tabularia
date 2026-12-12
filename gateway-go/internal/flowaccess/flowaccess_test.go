@@ -109,3 +109,35 @@ func TestABayesModelPinIsReach(t *testing.T) {
 		}
 	}
 }
+
+func TestModelAndPredictNodesKeepAScriptsLimits(t *testing.T) {
+	def := func(kind, data string) string {
+		if data != "" {
+			data = ", " + data
+		}
+		return `{"nodes": [{"id": "n", "type": "` + kind + `", "data": {"label": "N"` + data + `}}]}`
+	}
+	// the definition is valid JSON whatever the case, or nothing would be checked and every case pass
+	if parse(def("model", ""), "") == nil || parse(def("model", `"retries": 1`), "") == nil {
+		t.Fatal("the test's definitions are not JSON")
+	}
+	for _, kind := range []string{"model", "model_predict", "bayes_model"} {
+		for _, bad := range []string{`"retryDelaySeconds": 4000000000`, `"retryDelaySeconds": -1`, `"timeoutSeconds": 1`, `"retries": 6`, `"timeoutSeconds": "x"`} {
+			if r := ModelCheckDefinition(def(kind, bad)); r == nil || r.Status != 422 || !strings.Contains(r.Detail, "«N»") {
+				t.Errorf("%s %s: %+v", kind, bad, r)
+			}
+		}
+		// the numbers as the run reads them: a whole float and the text of an integer run, so they save
+		for _, ok := range []string{``, `"timeoutSeconds": 10, "retries": 5, "retryDelaySeconds": 3600`, `"timeoutSeconds": 900.0`, `"retries": "2"`} {
+			if r := ModelCheckDefinition(def(kind, ok)); r != nil {
+				t.Errorf("%s %q: %+v", kind, ok, r)
+			}
+		}
+	}
+	if r := ModelCheckDefinition(def("operation", `"retryDelaySeconds": 4000000000`)); r != nil {
+		t.Errorf("another node: %+v", r)
+	}
+	if r := ModelCheckDefinition(""); r != nil {
+		t.Errorf("no definition: %+v", r)
+	}
+}

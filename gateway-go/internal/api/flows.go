@@ -551,6 +551,9 @@ func (q *request) authorizeDefinitionKeys(definition string) (*auth.Refusal, err
 // checkSave is what every save of a definition goes through after the keys:
 // script_nodes.check_definition, then registry_access.check_definition.
 func (q *request) checkSave(before, after string) (*auth.Refusal, error) {
+	if ref := flowaccess.ModelCheckDefinition(after); ref != nil {
+		return ref, nil
+	}
 	if ref, err := q.acc.ScriptCheckDefinition(q.ctx, before, after); ref != nil || err != nil {
 		return ref, err
 	}

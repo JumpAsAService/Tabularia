@@ -504,10 +504,14 @@ func (q *queue) mlflowArtifacts(ctx context.Context, tr *mlflowconn.Tracker, r *
 		var body io.Reader = in
 		switch name {
 		case "MLmodel", "model.json": // small: read whole (the card's hash; the run's id in MLmodel)
-			b, err := io.ReadAll(io.LimitReader(in, 4<<20))
+			// one byte past the limit says the file is larger: never uploaded cut
+			b, err := io.ReadAll(io.LimitReader(in, mlmodelMax+1))
 			in.Close()
 			if err != nil {
 				return up, err
+			}
+			if len(b) > mlmodelMax {
+				return up, fmt.Errorf("the runner's %s file is larger than %d MiB", name, mlmodelMax>>20)
 			}
 			if name == "model.json" {
 				up.card = b

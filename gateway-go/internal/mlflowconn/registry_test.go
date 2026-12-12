@@ -190,3 +190,21 @@ func TestARunsStatusIsReadAndAVersionDeleted(t *testing.T) {
 		})
 	}
 }
+
+// A model with more versions than the pages read hold is an error: «latest» would be chosen among the first ones.
+func TestTooManyVersionsIsAnError(t *testing.T) {
+	s := mlflowtest.New(t)
+	tags := map[string]string{"tabularia.model": "linear"}
+	s.Register("Pasta", "price", tags, nil, nil, tags)
+	s.MoreVersions = true
+	tr := mlflowconn.NewTracker(mlflowconn.Config{URI: s.URL, Auth: "none", Timeout: 5 * time.Second})
+	_, err := tr.VersionsOf(context.Background(), "price")
+	var me *mlflowconn.Error
+	if !errors.As(err, &me) || me.Code != "too_many" || !strings.Contains(err.Error(), "more than 5000") {
+		t.Fatalf("an endless list of versions: %v", err)
+	}
+	s.MoreVersions = false
+	if of, err := tr.VersionsOf(context.Background(), "price"); err != nil || len(of) != 1 {
+		t.Errorf("a list that ends: %+v %v", of, err)
+	}
+}

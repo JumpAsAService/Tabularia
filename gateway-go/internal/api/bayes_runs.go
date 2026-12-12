@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"time"
 
@@ -80,26 +81,57 @@ func (r *bayesRun) sampling(modelID int64) bool {
 }
 
 // latestBayesRun is the node's latest finished sampling run of the model with results kept, nil when it has none.
+// The runs are read newest first a page at a time (the model and the check are in the run's
+// script, filtered here): a node with many prior predictive checks or runs of another model
+// since still finds its sampling run, up to bayesRunsScanned runs back.
 func latestBayesRun(ctx context.Context, d *Deps, flowID int64, nodeID any, modelID int64) (*bayesRun, error) {
 	key, _ := pyjson.Dumps(pyjson.Object{{Key: "node_id", Value: nodeID}}, pyjson.Options{EnsureASCII: true})
-	rows, err := d.DB.Query(ctx, `SELECT id, script, output_bucket, model_results_key, finished_at FROM runs
-		WHERE flow_id = $1 AND kind = 'model' AND status = 'SUCCESS' AND model_results_key IS NOT NULL AND model_results_key <> ''
-		AND starts_with(script, $2) ORDER BY id DESC LIMIT 50`, flowID, key[:len(key)-1]+",")
-	if err != nil {
-		return nil, bayesRunsErr(err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		run, err := scanBayesRun(rows.Scan)
+	before := int64(math.MaxInt64)
+	for scanned := 0; scanned < bayesRunsScanned; {
+		rows, err := d.DB.Query(ctx, `SELECT id, script, output_bucket, model_results_key, finished_at FROM runs
+			WHERE flow_id = $1 AND kind = 'model' AND status = 'SUCCESS' AND model_results_key IS NOT NULL AND model_results_key <> ''
+			AND starts_with(script, $2) AND id < $3::bigint ORDER BY id DESC LIMIT $4`, flowID, key[:len(key)-1]+",", before, bayesRunsPage)
 		if err != nil {
-			return nil, err
+			return nil, bayesRunsErr(err)
 		}
-		if run != nil && run.sampling(modelID) {
-			return run, nil
+		n := 0
+		var found *bayesRun
+		for rows.Next() {
+			var id int64
+			run, err := scanBayesRun(func(dest ...any) error {
+				err := rows.Scan(dest...)
+				if err == nil {
+					id = *dest[0].(*int64)
+				}
+				return err
+			})
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
+			n++
+			before = id
+			if found == nil && run != nil && run.sampling(modelID) {
+				found = run
+			}
 		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, bayesRunsErr(err)
+		}
+		if found != nil || n < bayesRunsPage {
+			return found, nil
+		}
+		scanned += n
 	}
-	return nil, bayesRunsErr(rows.Err())
+	return nil, nil
 }
+
+// the runs read at a time, and at most, looking for a node's latest sampling run
+const (
+	bayesRunsPage    = 200
+	bayesRunsScanned = 5000
+)
 
 // bayesRunsErr: a database without the models' migration (0044) has no results, so no run.
 func bayesRunsErr(err error) error {

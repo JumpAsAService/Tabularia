@@ -290,3 +290,42 @@ func TestBayesRunRoutes(t *testing.T) {
 		t.Errorf("the facts with the group off: %d", rec.Code)
 	}
 }
+
+// A node's sampling run is found behind many newer runs that are not one (prior predictive
+// checks): they were read 50 at a time and the search gave up after them.
+func TestTheLatestSamplingRunIsFoundBehindManyChecks(t *testing.T) {
+	w := newBayesWorld(t)
+	var migrated bool
+	if err := w.db.QueryRow(w.ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns
+		WHERE table_name = 'runs' AND column_name = 'model_results_key')`).Scan(&migrated); err != nil || !migrated {
+		t.Skip("the models' migration (0044) is not applied")
+	}
+	model := w.create("Behind checks", w.folder, w.editor)
+	def := fmt.Sprintf(`{"nodes": [{"id": "bm1", "type": "bayes_model", "data": {"bayesModelId": %d}}], "edges": []}`, model.ID)
+	flow := w.one(`INSERT INTO flows (name, description, project_id, owner_id, definition, engine, created_at, updated_at)
+		VALUES ('behind checks', '', $1, $2, $3, 'duckdb', now(), now()) RETURNING id`, w.folder, w.editor.ID, def)
+	t.Cleanup(func() {
+		_, _ = w.db.Exec(w.ctx, `DELETE FROM runs WHERE flow_id = $1`, flow)
+		_, _ = w.db.Exec(w.ctx, `DELETE FROM flows WHERE id = $1`, flow)
+	})
+	insert := func(extra string) int64 {
+		script := fmt.Sprintf(`{"node_id": "bm1", "model": "bayes_model", "bayes_model": {"id": %d, "version": 1, "name": "x"}%s}`, model.ID, extra)
+		return w.one(`INSERT INTO runs (kind, flow_id, task_id, status, launched_by, trigger_type, input_key, output_bucket, output_key,
+			publish_description, publish_overwrite, publish_sort_keys, started_at, finished_at, script, model_results_key)
+			VALUES ('model', $1, '', 'SUCCESS', $2, 'manual', '', 'data-prep', '', '', false, '[]', now(), now(), $3, 'out/r.parquet') RETURNING id`,
+			flow, w.editor.ID, script)
+	}
+	sampling := insert(``)
+	if _, err := w.db.Exec(w.ctx, `INSERT INTO runs (kind, flow_id, task_id, status, launched_by, trigger_type, input_key, output_bucket,
+		output_key, publish_description, publish_overwrite, publish_sort_keys, started_at, finished_at, script, model_results_key)
+		SELECT kind, flow_id, task_id, status, launched_by, trigger_type, input_key, output_bucket, output_key, publish_description,
+			publish_overwrite, publish_sort_keys, started_at, finished_at,
+			replace(script, '"name": "x"}', '"name": "x"}, "check": "prior_predictive"'), model_results_key
+		FROM runs, generate_series(1, 450) WHERE id = $1`, sampling); err != nil {
+		t.Fatal(err)
+	}
+	run, err := latestBayesRun(w.ctx, w.d, flow, "bm1", model.ID)
+	if err != nil || run == nil || run.id != sampling {
+		t.Fatalf("the sampling run behind 450 checks: %+v %v", run, err)
+	}
+}

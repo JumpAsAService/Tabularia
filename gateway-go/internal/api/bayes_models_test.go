@@ -648,8 +648,10 @@ func TestBayesModelRoutes(t *testing.T) {
 	}
 	rec = w.call(deleteBayesModel, w.editor, bayesCall{method: "DELETE", path: "/x", values: mid})
 	w.want(rec, 409)
-	if !strings.Contains(rec.Body.String(), "uses open") || !strings.Contains(rec.Body.String(), "uses closed") {
-		t.Errorf("the 409 names the flows: %s", rec.Body)
+	// the flows of folders the editor may read are named, the others counted, never named
+	if !strings.Contains(rec.Body.String(), "uses open") || strings.Contains(rec.Body.String(), "uses closed") ||
+		!strings.Contains(rec.Body.String(), `"more":1`) {
+		t.Errorf("the 409 names only the flows the editor may read: %s", rec.Body)
 	}
 	if _, err := w.db.Exec(w.ctx, `DELETE FROM flows WHERE id = ANY($1)`, []int64{open, closed}); err != nil {
 		t.Fatal(err)
@@ -957,5 +959,42 @@ func TestBayesRunListNeverCarriesTheModelName(t *testing.T) {
 	var stored string
 	if err := w.db.QueryRow(w.ctx, `SELECT script FROM runs WHERE flow_id = $1`, flow).Scan(&stored); err != nil || !strings.Contains(stored, "Secret model name") {
 		t.Errorf("the stored script: %q (%v)", stored, err)
+	}
+}
+
+// A version whose program no longer passes today's checks of a program is not restored: the
+// program is copied as it was, so a generator of before could bring back what they refuse.
+func TestABayesVersionWhoseProgramFailsTheChecksIsNotRestored(t *testing.T) {
+	w := newBayesWorld(t)
+	m := w.create("Restore checked", w.folder, w.editor)
+	// a second version, so that version 1 is not the current one; then version 1's program spoilt
+	if _, err := w.db.Exec(w.ctx, `INSERT INTO bayes_model_versions (model_id, version, graph, format_version, semantic_hash, findings,
+		program, program_sha256, mapping, data_manifest, quantity_manifest, codegen_version, family, catalog_sha256, note, created_at, created_by)
+		SELECT model_id, 2, graph, format_version, semantic_hash, findings, program, program_sha256, mapping, data_manifest,
+			quantity_manifest, codegen_version, family, catalog_sha256, 'second', now(), created_by
+		FROM bayes_model_versions WHERE model_id = $1 AND version = 1`, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.db.Exec(w.ctx, `UPDATE bayes_models SET current_version = 2 WHERE id = $1`, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.db.Exec(w.ctx, `UPDATE bayes_model_versions SET program = 'print("x");' || program WHERE model_id = $1 AND version = 1`, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	rec := w.call(restoreBayesModelVersion, w.editor, bayesCall{method: "POST", path: "/x",
+		values: map[string]string{"model_id": bmID(m.ID), "version": "1"}})
+	w.want(rec, 422)
+	if w.versions(m.ID) != 2 {
+		t.Fatalf("a version was written: %d", w.versions(m.ID))
+	}
+	// a copy is byte for byte too: the current version's program spoilt, no copy
+	if _, err := w.db.Exec(w.ctx, `UPDATE bayes_model_versions SET program = 'print("x");' || program WHERE model_id = $1 AND version = 2`, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	before := w.one(`SELECT count(*) FROM bayes_models WHERE project_id = $1`, w.folder)
+	rec = w.call(duplicateBayesModel, w.editor, bayesCall{method: "POST", path: "/x", values: map[string]string{"model_id": bmID(m.ID)}})
+	w.want(rec, 422)
+	if after := w.one(`SELECT count(*) FROM bayes_models WHERE project_id = $1`, w.folder); after != before {
+		t.Fatalf("a copy was made: %d models, %d before", after, before)
 	}
 }

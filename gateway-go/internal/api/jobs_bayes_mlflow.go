@@ -451,10 +451,14 @@ func (q *queue) bayesArtifacts(ctx context.Context, tr *mlflowconn.Tracker, r *s
 			return up, err
 		}
 		if in != nil {
-			b, err := io.ReadAll(io.LimitReader(in, 4<<20))
+			// one byte past the limit says the file is larger: never uploaded cut
+			b, err := io.ReadAll(io.LimitReader(in, mlmodelMax+1))
 			in.Close()
 			if err != nil {
 				return up, err
+			}
+			if len(b) > mlmodelMax {
+				return up, fmt.Errorf("the runner's MLmodel file is larger than %d MiB", mlmodelMax>>20)
 			}
 			if err := upload("model/MLmodel", withRunID(b, run.ID)); err != nil {
 				return up, err
@@ -491,3 +495,6 @@ func bayesVersionTags(bl *bayesLog) []mlflowconn.Tag {
 	}
 	return out
 }
+
+// mlmodelMax is the most an MLmodel file the runner writes may weigh.
+const mlmodelMax = 4 << 20

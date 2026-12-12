@@ -309,6 +309,13 @@ func budgetSeconds(d pyjson.Object) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	// saved flows are checked, but a definition from before the check may hold anything: saturate instead of wrapping
+	const cap = int64(1) << 30
+	clamp := func(n int64) int64 { return max(-cap, min(cap, n)) }
+	timeout, retries, delay = clamp(timeout), clamp(retries), clamp(delay)
+	if retries > 1000 {
+		retries = 1000
+	}
 	return (timeout+jobGraceSeconds)*(retries+1) + delay*retries + 900, nil
 }
 

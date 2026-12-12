@@ -3,6 +3,7 @@ package bayesmodels
 import (
 	"context"
 	"errors"
+	"math"
 	"sort"
 
 	"github.com/jackc/pgx/v5"
@@ -58,15 +59,32 @@ func Pinned(definition string) []Pin {
 			continue
 		}
 		data, _ := field(o, "data").(pyjson.Object)
-		id, ok := field(data, KeyModel).(int64)
+		// a whole number written as 5.0 is the model 5 to the run (api.wholeNumber): it is the
+		// model 5 here too, or the pin's checks (who may save it, a schedule's reach, «in use»)
+		// would miss a model the run then runs
+		id, ok := WholeNumber(field(data, KeyModel))
 		if !ok {
 			continue
 		}
 		node, _ := field(o, "id").(string)
-		version, _ := field(data, KeyVersion).(int64)
+		version, _ := WholeNumber(field(data, KeyVersion))
 		out = append(out, Pin{NodeID: node, ModelID: id, Version: version})
 	}
 	return out
+}
+
+// WholeNumber is a JSON whole number as a node holds it: an int64, or a float64 with no fraction
+// (5.0) within the exact range of a double.
+func WholeNumber(v any) (int64, bool) {
+	switch x := v.(type) {
+	case int64:
+		return x, true
+	case float64:
+		if x == math.Trunc(x) && math.Abs(x) < 1<<53 {
+			return int64(x), true
+		}
+	}
+	return 0, false
 }
 
 func field(o pyjson.Object, k string) any {

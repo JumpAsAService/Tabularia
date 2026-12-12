@@ -79,6 +79,8 @@ func (e *Error) Error() string {
 		why = "the tracking server does not offer this (404)"
 	case "bad_answer":
 		why = "the tracking server's answer is not MLflow's"
+	case "too_many":
+		why = fmt.Sprintf("the tracking server has more than %d answers to this and Tabularia reads no further (it cannot tell the newest from them)", maxPages*pageSize)
 	case "batch_refused":
 		why = fmt.Sprintf("the tracking server refused a key or a value, and so the whole batch (%s, HTTP %d): MLflow takes in a key "+
 			"only letters, digits, _ - . / : and spaces, as a plain path (no «//», no «.» or «..» between slashes), up to 250 "+

@@ -311,14 +311,14 @@ func (q *queue) planPredict(ctx context.Context, user *auth.User, node pyjson.Ob
 		return refuse("its timeout and retries are whole numbers")
 	}
 	switch {
-	case timeout < 1:
-		return refuse("its timeout must be at least one second")
+	case timeout < scriptnodes.MinTimeoutSeconds:
+		return refuse("its timeout must be at least %d seconds", scriptnodes.MinTimeoutSeconds)
 	case s.img.MaxTimeoutSeconds > 0 && timeout > s.img.MaxTimeoutSeconds:
 		return refuse("its timeout (%d s) is longer than the group «%s» allows (%d s)", timeout, s.group, s.img.MaxTimeoutSeconds)
 	case retries < 0 || retries > scriptnodes.MaxRetries:
 		return refuse("from 0 to %d retries", scriptnodes.MaxRetries)
-	case delay < 0:
-		delay = 0
+	case delay < 0 || delay > scriptnodes.MaxRetryDelaySeconds:
+		return refuse("the delay between retries is between 0 and %d seconds", scriptnodes.MaxRetryDelaySeconds)
 	}
 	if s.budget, err = budgetSeconds(data); err != nil {
 		return nil, err
@@ -712,9 +712,13 @@ func (q *queue) runPredict(ctx context.Context, r *scriptNodeRun) (*flowresolver
 	r.io()
 	defer func() { d.deleteObjects(context.Background(), storage, written) }()
 	out, err := func() (*flowresolver.Source, error) {
-		in, err := modelPrepareInput(q, ctx, r, child, storage, inKey, nil, nil, s.what())
+		most := modelMaxRows(s.model, s.img.MaxRows)
+		in, err := modelPrepareInput(q, ctx, r, child, storage, inKey, nil, modelRowCap(most), s.what())
 		if err != nil {
 			return nil, err
+		}
+		if most > 0 && in.rows == nil {
+			return nil, modelInputRowsMissing(s.what())
 		}
 		child.info = child.info.Set("sample", in.sample)
 		if in.rows != nil {
@@ -723,9 +727,10 @@ func (q *queue) runPredict(ctx context.Context, r *scriptNodeRun) (*flowresolver
 		if err := child.save(ctx); err != nil {
 			return nil, err
 		}
-		if most := modelMaxRows(s.model, s.img.MaxRows); in.rows != nil && most > 0 && *in.rows > most {
-			return nil, &scriptFailed{fmt.Sprintf("%s: the prediction would read %s rows; the group «%s» allows %s: filter or sample "+
-				"before the node, or ask an administrator", s.what(), thousands(*in.rows), s.group, thousands(most))}
+		if in.rows != nil && most > 0 && *in.rows > most {
+			// the engine stopped one row past the limit: «more than», never that row count
+			return nil, &scriptFailed{fmt.Sprintf("%s: the prediction would read more than %s rows, the most the group «%s» allows: filter or sample "+
+				"before the node, or ask an administrator", s.what(), thousands(most), s.group)}
 		}
 		if err := d.writeScriptText(ctx, storage, cardKey, s.card); err != nil {
 			return nil, err

@@ -8,6 +8,37 @@ exposes at `/system/info` and in the app's settings menu.
 Development on `main` for the next release. 1.5 is the current line; the long-term support
 line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 
+- **A bug hunt on the engines, the data APIs, the Bayesian models, statistics, models and the dbt
+  export.**
+  - Engines: a `foreach` can no longer make a source out of its driver's values (a struct cell,
+    dict keys, a value split in two placeholders): the sources a body reads are the ones written
+    in it. A `sql` node's intermediate result has a row ceiling in a preview; `SETTINGS` and
+    `FORMAT` clauses are refused on ClickHouse and chDB (date-format functions are not); a CSV
+    export neutralises cells that Excel would read as formulas (numbers untouched); the internal
+    copy and delete refuse keys that climb out of their folder; the worker no longer logs the
+    operations' values.
+  - Data APIs: an error of the pod no longer carries the storage's signed link; XMLA shows only the
+    columns the definition publishes; the download of a resource has a deadline and a ceiling; a
+    page stops at 16 MiB (`next` says the rest); two renewals of one key at once make one key; a
+    key limited to resources forgets one that is removed or points elsewhere (a key left with none
+    is revoked); the usage counters saturate instead of failing the report.
+  - Bayesian models: a pin written `5.0` is a pin to the checks as to the run; a delete refused by
+    flows names only those of readable folders; a node's latest sampling run is found behind any
+    number of checks; a version whose program no longer passes today's checks is neither restored,
+    copied nor run; the step has a Script's limits of timeout and retry delay, and its input the
+    group's row limit.
+  - Statistics: McNemar applies the continuity correction only when b ≠ c (b = c = 15 gave
+    p = 0.855, now 1); Fisher r×c no longer builds lists as long as the table's total; a perfect or
+    near-perfect correlation draws its curve; notes where Spearman's t and Jarque–Bera are rough.
+  - Models and Predict: a Script's limits of timeout and retry delay, checked when the flow is
+    saved; the engine stops the input one row past the group's limit; MLflow model files over
+    4 MiB are refused instead of cut; more than 5,000 versions of a registered model is an error
+    rather than a wrong «latest».
+  - dbt export: a `compute` expression, a `sql` node or a contract's expression rule is written
+    into the project only if it is one expression (or one SELECT) with no forbidden function, as
+    the engine runs it; the AI's texts describe the published version; Jinja openings are cut in
+    every form; every Output left out is noted.
+
 - **Consumers of a stream have their page.** A folder's **New → Stream consumer** makes one in a
   form: the Kafka connection and the topic, a sample of its messages read to propose the columns,
   corrected in a table, the batch and where to start. Its page shows what its pod is doing, the

@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -365,15 +366,23 @@ func bayesFailure(d *Deps, w http.ResponseWriter, what string, err error, nameCl
 		for i, f := range inUse.Flows {
 			names[i] = "flow «" + f + "»"
 		}
-		more := ""
-		if inUse.More > 0 {
-			more = " …"
+		used := strings.Join(names, ", ")
+		switch {
+		case len(names) == 0 && inUse.More == 0:
+			// the flows that held it were changed between the refusal and the reading of their names
+			used = "a flow that was changed a moment ago: try again"
+		case len(names) == 0:
+			used = fmt.Sprintf("%d flows in folders you cannot see", inUse.More)
+		case inUse.More > 0:
+			used += fmt.Sprintf(" and %d more", inUse.More)
 		}
 		server.JSON(w, http.StatusConflict, map[string]any{
-			"detail": "The Bayesian model is used by " + strings.Join(names, ", ") + more + ": remove it from there first",
+			"detail": "The Bayesian model is used by " + used + ": remove it from there first",
 			"flows":  inUse.Flows, "more": inUse.More})
 	case errors.Is(err, bayesmodels.ErrNotFound):
 		detail(w, http.StatusNotFound, bayesmodels.NotFoundDetail)
+	case errors.Is(err, bayesmodels.ErrProgramChecks):
+		detail(w, http.StatusUnprocessableEntity, "This version's program does not pass today's checks of a program (an older version of Tabularia generated it): it is neither restored nor copied as it was")
 	case errors.Is(err, bayesmodels.ErrTemplate):
 		detail(w, http.StatusUnprocessableEntity, "Unknown template")
 	case copynames.Clash(err):
@@ -382,6 +391,49 @@ func bayesFailure(d *Deps, w http.ResponseWriter, what string, err error, nameCl
 		// ErrGenerate is a bug of the generator: logged with its rule, answered as any failure
 		fail(d, w, what, err)
 	}
+}
+
+// bayesUsesSeen is the refusal of a delete as the person may read it: the names of the flows
+// that pin the model in folders they may see (the first ten, sorted), the others counted.
+func bayesUsesSeen(ctx context.Context, d *Deps, c *perm.Checker, modelID int64) (*bayesmodels.InUse, error) {
+	uses, err := bayesmodels.Using(ctx, d.DB, modelID)
+	if err != nil {
+		return nil, err
+	}
+	seen, flows := map[int64]bool{}, map[int64]string{}
+	allowed := map[int64]bool{}
+	for _, u := range uses {
+		if _, done := flows[u.FlowID]; done {
+			continue
+		}
+		ok, known := allowed[u.FlowProjectID]
+		if !known {
+			if ok, err = c.Has(ctx, u.FlowProjectID, perm.View); err != nil {
+				return nil, err
+			}
+			allowed[u.FlowProjectID] = ok
+		}
+		flows[u.FlowID] = u.FlowName
+		seen[u.FlowID] = ok
+	}
+	var names []string
+	hidden := 0
+	for id, name := range flows {
+		if seen[id] {
+			names = append(names, name)
+		} else {
+			hidden++
+		}
+	}
+	sort.Strings(names)
+	out := &bayesmodels.InUse{Flows: names, More: hidden}
+	if len(names) > 10 {
+		out.Flows, out.More = names[:10], hidden+len(names)-10
+	}
+	if out.Flows == nil {
+		out.Flows = []string{}
+	}
+	return out, nil
 }
 
 const bayesNameClash = "There is already a Bayesian model with that name in this folder"
@@ -731,6 +783,16 @@ func deleteBayesModel(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.P
 		return d.trashOpen(ctx, tx, &p.User, "bayes_model", m.ID, m.Name, &m.ProjectID)
 	})
 	if err != nil {
+		var inUse *bayesmodels.InUse
+		if errors.As(err, &inUse) {
+			// the flows of folders the person may not read are counted, not named (as GET …/uses)
+			if seen, serr := bayesUsesSeen(ctx, d, c, m.ID); serr == nil {
+				err = seen
+			} else {
+				fail(d, w, "bayes models: the flows that use it", serr)
+				return
+			}
+		}
 		bayesFailure(d, w, "bayes models: deleting the model", err, bayesNameClash)
 		return
 	}

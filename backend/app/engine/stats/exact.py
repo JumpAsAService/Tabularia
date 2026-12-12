@@ -277,10 +277,44 @@ class TooMuchWork(Exception):
     long, or as soon as the steps run out)."""
 
 
+class _LogFactorials:
+    """ln n! by n, computed when asked (`math.lgamma`) and remembered: the few values a table's
+    cells, lines and totals use, not a list as long as the table's N."""
+
+    def __init__(self) -> None:
+        self._seen: dict[int, float] = {0: 0.0, 1: 0.0}
+
+    def __getitem__(self, n: int) -> float:
+        got = self._seen.get(n)
+        if got is None:
+            got = self._seen[n] = math.lgamma(n + 1)
+        return got
+
+
+_INCLUSION_EXCLUSION_MAX_ROWS = 12  # 2^r terms at most
+
+
 def _count_vectors(total: int, caps: tuple[int, ...] | list[int]) -> int:
     """How many ways there are to fill a column of `total` rows under the rows' remaining
     totals `caps` (what `_column_vectors` goes through), counted without going through them:
-    ways[s] = the fillings of the rows seen so far that sum to s."""
+    by inclusion-exclusion over the rows that exceed their cap (whole numbers, no list as long
+    as `total`) for a few rows, else by the fillings of the rows seen so far that sum to s,
+    on the smaller of `total` and what is left to fill (the count is the same by symmetry)."""
+    r = len(caps)
+    if total < 0 or total > sum(caps):
+        return 0
+    if r <= _INCLUSION_EXCLUSION_MAX_ROWS:
+        out = 0
+        for mask in range(1 << r):
+            rest, sign = total, 1
+            for i in range(r):
+                if mask >> i & 1:
+                    rest -= caps[i] + 1
+                    sign = -sign
+            if rest >= 0:
+                out += sign * math.comb(rest + r - 1, r - 1)
+        return out
+    total = min(total, sum(caps) - total)
     ways = [1] + [0] * total
     for cap in caps:
         prefix = [0] * (total + 2)
@@ -302,7 +336,7 @@ def _column_vectors(total: int, caps: tuple[int, ...]):
             yield (x, *tail)
 
 
-def _spread(total: int, caps: list[int] | tuple[int, ...], even: bool, lf: list[float]) -> float:
+def _spread(total: int, caps: list[int] | tuple[int, ...], even: bool, lf) -> float:
     """−Σ ln x! of one line (a column, or a row) of `total` under `caps` that is the largest
     (`even`: as even as the caps allow, −ln x! being concave: water-filling) or the smallest
     (filled one cap after the other, the largest first). `lf`: ln n! by n."""
@@ -354,9 +388,7 @@ def fisher_rxc(table: list[list[int]], max_steps: int) -> tuple[float, int]:
     observed_cols = sorted(zip(*table), key=sum, reverse=True)
     cols = [sum(col) for col in observed_cols]
     total = sum(rows)
-    lf = [0.0] * (total + 1)
-    for n in range(2, total + 1):
-        lf[n] = lf[n - 1] + math.log(n)
+    lf = _LogFactorials()
     observed = -sum(lf[x] for r in table for x in r)
     limit = observed + math.log1p(_RELATIVE_SLACK)
     # the log of the sum of Π 1/x! over every table with these margins: N! / (Π R! Π C!)

@@ -219,15 +219,15 @@ func (q *queue) planModel(ctx context.Context, user *auth.User, node pyjson.Obje
 		return nil, &scriptFailed{fmt.Sprintf("model «%s»: its timeout and retries are whole numbers", label)}
 	}
 	switch {
-	case timeout < 1:
-		return nil, &scriptFailed{fmt.Sprintf("model «%s»: its timeout must be at least one second", label)}
+	case timeout < scriptnodes.MinTimeoutSeconds:
+		return nil, &scriptFailed{fmt.Sprintf("model «%s»: its timeout must be at least %d seconds", label, scriptnodes.MinTimeoutSeconds)}
 	case img.MaxTimeoutSeconds > 0 && timeout > img.MaxTimeoutSeconds:
 		return nil, &scriptFailed{fmt.Sprintf("model «%s»: its timeout (%d s) is longer than the group «%s» allows (%d s)",
 			label, timeout, group, img.MaxTimeoutSeconds)}
 	case retries < 0 || retries > scriptnodes.MaxRetries:
 		return nil, &scriptFailed{fmt.Sprintf("model «%s»: from 0 to %d retries", label, scriptnodes.MaxRetries)}
-	case delay < 0:
-		delay = 0
+	case delay < 0 || delay > scriptnodes.MaxRetryDelaySeconds:
+		return nil, &scriptFailed{fmt.Sprintf("model «%s»: the delay between retries is between 0 and %d seconds", label, scriptnodes.MaxRetryDelaySeconds)}
 	}
 	if why := modelSizeRefusal(group, checked, img); why != "" {
 		return nil, &scriptFailed{fmt.Sprintf("model «%s»: %s", label, why)}
@@ -400,6 +400,21 @@ var modelPrepareInput = func(q *queue, ctx context.Context, r *scriptNodeRun, ch
 	}
 	in.rows = run.RowsWritten
 	return in, child.save(ctx, "input_key", run.OutputKey)
+}
+
+// modelRowCap is the operations that stop the chain at one row more than a limit of rows: the engine then never writes more than
+// it takes to say the limit was passed (nil for no limit).
+func modelRowCap(most int64) []any {
+	if most <= 0 {
+		return nil
+	}
+	return []any{pyjson.Object{{Key: "type", Value: "limit"}, {Key: "params", Value: pyjson.Object{{Key: "n", Value: most + 1}}}}}
+}
+
+// modelInputRowsMissing is the sentence for an input whose rows the engine did not count while a limit holds: it cannot be told
+// whether the limit was passed, so the step does not go on.
+func modelInputRowsMissing(what string) error {
+	return &scriptFailed{fmt.Sprintf("%s: the engine did not say how many rows the input has, which a limit of the group needs: try again", what)}
 }
 
 // modelInputRequest is the chain's request ended by the `select` of the columns (none: all of them) and then the operations
@@ -636,9 +651,13 @@ func (q *queue) runModel(ctx context.Context, r *scriptNodeRun) (*flowresolver.S
 	r.io()
 	defer func() { d.deleteObjects(context.Background(), storage, written) }()
 	out, err := func() (*flowresolver.Source, error) {
-		in, err := modelPrepareInput(q, ctx, r, child, storage, inKey, columns, nil, "model «"+s.label+"»")
+		most := modelMaxRowsOf(s.model, s.checked, s.img.MaxRows)
+		in, err := modelPrepareInput(q, ctx, r, child, storage, inKey, columns, modelRowCap(most), "model «"+s.label+"»")
 		if err != nil {
 			return nil, err
+		}
+		if most > 0 && in.rows == nil {
+			return nil, modelInputRowsMissing("model «" + s.label + "»")
 		}
 		child.info = child.info.Set("sample", in.sample)
 		if in.rows != nil {
@@ -647,9 +666,10 @@ func (q *queue) runModel(ctx context.Context, r *scriptNodeRun) (*flowresolver.S
 		if err := child.save(ctx); err != nil {
 			return nil, err
 		}
-		if most := modelMaxRowsOf(s.model, s.checked, s.img.MaxRows); in.rows != nil && most > 0 && *in.rows > most {
-			return nil, &scriptFailed{fmt.Sprintf("model «%s»: the model would read %s rows; the group «%s» allows %s: filter or sample "+
-				"before the node, or ask an administrator", s.label, thousands(*in.rows), s.group, thousands(most))}
+		if in.rows != nil && most > 0 && *in.rows > most {
+			// the engine stopped one row past the limit: «more than», never that row count
+			return nil, &scriptFailed{fmt.Sprintf("model «%s»: the model would read more than %s rows, the most the group «%s» allows: filter or sample "+
+				"before the node, or ask an administrator", s.label, thousands(most), s.group)}
 		}
 		if in.rows != nil {
 			if why := modelCellsSentence(s.group, *in.rows, s.checked); why != "" {

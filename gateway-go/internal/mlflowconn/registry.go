@@ -217,7 +217,8 @@ func (v versionJSON) version() ModelVersion {
 	return out
 }
 
-// searchVersions is every version the filter gives, as far as maxPages.
+// searchVersions is every version the filter gives; more than maxPages pages of them is an error, not a list that stops short
+// (the newest version could be in what was not read).
 func (t *Tracker) searchVersions(ctx context.Context, filter, action string) ([]ModelVersion, error) {
 	var out []ModelVersion
 	token := ""
@@ -239,6 +240,9 @@ func (t *Tracker) searchVersions(ctx context.Context, filter, action string) ([]
 		if token = got.Next; token == "" {
 			break
 		}
+	}
+	if token != "" {
+		return nil, &Error{Action: action, Code: "too_many", Status: 200}
 	}
 	return out, nil
 }

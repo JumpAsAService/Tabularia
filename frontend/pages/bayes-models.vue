@@ -197,7 +197,14 @@ async function remove () {
   } catch (e) {
     const { status, data } = bayesFetchError(e)
     deleting.value = null
-    if (status === 409 && Array.isArray(data.flows)) toast.error(t('bayesModels.list.inUse', { flows: (data.flows as string[]).join(', ') }))
+    if (status === 409 && Array.isArray(data.flows)) {
+      // the gateway names the flows of the folders the user can read and counts the others in `more`
+      const flows = (data.flows as string[]).join(', ')
+      const more = Number(data.more) || 0
+      if (!flows) toast.error(more > 0 ? t('bayesModels.list.inUseHidden', { more }) : t('bayesModels.list.failed', { error: errorWords(e) }))
+      else if (more > 0) toast.error(t('bayesModels.list.inUseMore', { flows, more }))
+      else toast.error(t('bayesModels.list.inUse', { flows }))
+    }
     else toast.error(t('bayesModels.list.failed', { error: errorWords(e) }))
   }
 }

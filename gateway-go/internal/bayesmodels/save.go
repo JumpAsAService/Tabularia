@@ -49,6 +49,9 @@ var (
 	ErrNotFound = errors.New("bayes models: not found")
 	// ErrTemplate: a template the gateway does not know.
 	ErrTemplate = errors.New("bayes models: unknown template")
+	// ErrProgramChecks: a version restored whose program, copied as it was, no longer passes the
+	// program's checks of today (bayescodegen.CheckProgram): nothing is restored.
+	ErrProgramChecks = errors.New("bayes models: the version's program does not pass the program's checks")
 )
 
 // Refused is a graph that cannot be saved: it does not decode, or the validator found an error.
@@ -370,6 +373,12 @@ func (s *Store) Restore(ctx context.Context, modelID, from, userID int64) (*Save
 		if err != nil {
 			return err
 		}
+		// the program is copied byte for byte (the owner's choice), but it must still pass the
+		// checks a generated program passes today: a generator of before may have written what
+		// they now refuse
+		if err := bayescodegen.CheckProgram(v.Program); err != nil {
+			return fmt.Errorf("%w: %v", ErrProgramChecks, err)
+		}
 		out.Content = &v.Content
 		out.SemanticChanged = prevHash != v.SemanticHash
 		return nil
@@ -426,6 +435,10 @@ func (s *Store) Duplicate(ctx context.Context, src *Model, userID int64) (*Saved
 		v, err := GetVersion(ctx, tx, out.Model, 1)
 		if err != nil {
 			return err
+		}
+		// copied byte for byte, as a restore: it must still pass today's checks of a program
+		if err := bayescodegen.CheckProgram(v.Program); err != nil {
+			return fmt.Errorf("%w: %v", ErrProgramChecks, err)
 		}
 		out.Content = &v.Content
 		return nil

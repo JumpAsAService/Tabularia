@@ -383,7 +383,9 @@ func TestABayesStepWaitsForItsBinaryRunsItsJobAndKeepsItsResults(t *testing.T) {
 		n.By != w.runner.ID || n.Again {
 		t.Errorf("the compile's request: %+v", n)
 	}
-	if strings.Join(w.columns, ",") != "school,hours,score" || w.then != nil {
+	// no series: only the group's row limit, one row past it
+	if strings.Join(w.columns, ",") != "school,hours,score" || len(w.then) != 1 ||
+		dump(pyjson.Obj(w.then[0])) != `{"type": "limit", "params": {"n": 1000001}}` {
 		t.Errorf("the input: %v then %v", w.columns, w.then)
 	}
 	var info map[string]any
@@ -618,8 +620,10 @@ func TestABayesSeriesInputIsSortedByItsUnitAndTime(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if strings.Join(w.columns, ",") != c.columns || len(w.then) != 1 || dump(pyjson.Obj(w.then[0])) !=
-				`{"type": "sort", "params": {"by": `+c.sort+`}}` {
+			// the group's row limit first (one row past it), then the series' sort
+			if strings.Join(w.columns, ",") != c.columns || len(w.then) != 2 ||
+				dump(pyjson.Obj(w.then[0])) != `{"type": "limit", "params": {"n": 1000001}}` ||
+				dump(pyjson.Obj(w.then[1])) != `{"type": "sort", "params": {"by": `+c.sort+`}}` {
 				t.Errorf("the input: %v then %v", w.columns, w.then)
 			}
 			task, raw := bayesTaskOf(t, w.attempts[0])
@@ -692,8 +696,19 @@ func TestPlanBayesRefusesBeforeAnything(t *testing.T) {
 			"Bayesian model «School scores»: the replicated data are not available for this model: it has correlated effects"},
 		{"a timeout beyond the group's", w.runner, node(map[string]any{"timeoutSeconds": 7200}), "manual", nil,
 			"its timeout (7200 s) is longer than the group «bayes» allows (3600 s)"},
+		// a Script's limits (a delay of years kept the worker asleep)
+		{"a delay between retries beyond an hour", w.runner, node(map[string]any{"retries": 2, "retryDelaySeconds": 4000000000}), "manual", nil,
+			"the delay between retries is between 0 and 3600 seconds"},
+		{"a timeout under ten seconds", w.runner, node(map[string]any{"timeoutSeconds": 5}), "manual", nil,
+			"its timeout must be at least 10 seconds"},
 		{"a compile that passed its limit", w.runner, node(nil), "manual", func() { w.binaries.states = []string{"refused"} },
 			"Bayesian model «School scores»: the program did not compile within the limit of 300 s"},
+		// last: the version's program is put back right after the cases
+		{"a program that no longer passes the checks", w.runner, node(nil), "manual", func() {
+			if _, err := w.db.Exec(w.ctx, `UPDATE bayes_model_versions SET program = 'print("x");' || program WHERE model_id = $1 AND version = 1`, m); err != nil {
+				t.Fatal(err)
+			}
+		}, "the program of version 1 does not pass today's checks of a program"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -715,6 +730,10 @@ func TestPlanBayesRefusesBeforeAnything(t *testing.T) {
 				t.Errorf("a run %d, %d attempts, the events %v", id, len(w.attempts), w.seen())
 			}
 		})
+	}
+	if _, err := w.db.Exec(w.ctx, `UPDATE bayes_model_versions SET program = substr(program, length('print("x");') + 1)
+		WHERE model_id = $1 AND version = 1 AND starts_with(program, 'print("x");')`, m); err != nil {
+		t.Fatal(err)
 	}
 	// and with the right: the runner (RUN on both folders) and a schedule's author who has it
 	w.groupFor(true)
