@@ -28,7 +28,7 @@ import { useFlows, type FlowSummary } from '~/composables/useFlows'
 import { useDatasources, type DatasourceInfo } from '~/composables/useDatasources'
 import { useSavedScripts, type SavedScript } from '~/composables/useSavedScripts'
 import { useSqlScripts, type SqlScript } from '~/composables/useSqlScripts'
-import { useSemanticModels, type SemanticModel } from '~/composables/useSemanticModels'
+import { semanticMaterializedModels, useSemanticModels, type SemanticModel } from '~/composables/useSemanticModels'
 import { useRegistriesEditor } from '~/composables/useRegistries'
 import ContainerNodePanel from '~/components/containers/ContainerNodePanel.vue'
 import PushmailCellPanel from '~/components/containers/PushmailCellPanel.vue'
@@ -260,7 +260,7 @@ const items = computed<Item[]>(() => [
     key: `sql:${x.id}`, kind: 'sql' as const, id: x.id, name: x.name,
     path: `${folderPaths.pathOf(x.project_id) ?? ''} → ${x.output!.name}`,
   })),
-  ...semanticModels.value.filter((m) => m.published_version != null).map((m) => ({
+  ...semanticMaterializedModels(semanticModels.value).map((m) => ({
     key: `semantic_model:${m.id}`, kind: 'semantic_model' as const, id: m.id, name: m.name, path: folderPaths.pathOf(m.project_id) ?? '',
   })),
   // an image of a registry one may use: a new Container cell each time

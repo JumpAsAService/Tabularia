@@ -24,6 +24,11 @@ type semanticUpdateIn struct {
 	BaseHash    *string         `json:"base_hash"`
 }
 
+// semanticPublishBody is the body of a publication.
+type semanticPublishBody struct {
+	BaseHash *string `json:"base_hash"`
+}
+
 func init() {
 	const tag = "semantic-models"
 	// a model that does not exist and one the caller may not see answer alike
@@ -86,7 +91,10 @@ func init() {
 				"A draft equal to the version already published by the caller makes no new version. Before the version is frozen the engine " +
 				"checks the model, and scans the keys of its dimensions: a problem in a formula is a 422 (`problems`, one per element) and nothing is " +
 				"published; keys that repeat do not stop it, they are saved as the model's `last_check` and every answer carries them as warnings; " +
-				"an engine that does not answer stops it (503): a model that was not verified is not published.",
+				"an engine that does not answer stops it (503): a model that was not verified is not published. " +
+				"The body is optional: with the `base_hash` of the draft the caller looked at (the `draft_hash` of the model), a draft saved " +
+				"by someone else since is a 409 (as a save's) and nothing is published.",
+			Body: semanticPublishBody{},
 			Responses: []apidocs.Resp{apidocs.OK(semanticModelDetail{}), noFolderEdit, notFound,
 				apidocs.Resp{Code: 409, Description: "The draft was saved by someone else while it was being published: reload and try again",
 					Body: semanticModelStaleOut{}}, moved, refused,
@@ -99,6 +107,9 @@ func init() {
 			Description: "Asks the model a question in its own terms: `measures` and `attributes` by name (a date level as `Attribute.year`), " +
 				"`filters` (`attribute`, `op`, `value` or `values`), `sort`, `limit` (1 to 10000, default 1000). " +
 				"`version` is `published` (the default: needs VIEW, and a model published at least once) or `draft` (needs EDIT). " +
+				"`as` (needs EDIT: `{\"user_id\": N}` or `{\"group_id\": N}`) asks as a person or a group of the catalog to try the row rules: the tables are read with the authority " +
+				"they always are, only the identity the row rules see changes (a person's login, e-mail and groups, or that group alone); the answer says whose rules it applied (`as`), " +
+				"and the audit records it. A model with no row rules ignores it. A person who is not active, a group that does not exist or whose name contains an @ are a 422. " +
 				"`explain` (needs EDIT, and for a published version that the caller reads every table it reads) also answers the engine's `chain`. " +
 				"`measures` and `attributes` take at most 200 names of at most 300 characters each. A read-only token may ask. A published version reads its tables with the rights of whoever " +
 				"published it, checked at every question: when they can no longer read one, the answer is a 422 that says to publish again " +
@@ -108,7 +119,7 @@ func init() {
 				"`datasources` lists those read that the caller may see. The answer is never cached (`Cache-Control: private, no-store`).",
 			Body: semanticAskIn{},
 			Responses: []apidocs.Resp{apidocs.OK(semanticAnswerOut{}),
-				apidocs.Err(403, "`draft` or `explain` without EDIT on the model's folder, or `explain` of a published version by someone who cannot read every table it reads"), notFound,
+				apidocs.Err(403, "`draft`, `explain` or `as` without EDIT on the model's folder, or `explain` of a published version by someone who cannot read every table it reads"), notFound,
 				apidocs.Err(409, "The model is not published yet (ask `draft`), or a newer question took the place of this one"),
 				apidocs.Err(400, "The request could not be read"), apidocs.Err(413, "The request is larger than 4 MiB"), shape,
 				apidocs.Err(422, "The version or the limit is not valid; the model or the question is wrong (the engine says what); a table can no longer be read, or the model must be published again"),
@@ -131,6 +142,22 @@ func init() {
 				apidocs.Err(413, "The request is larger than 4 KiB"), shape, apidocs.Err(422, "The version is not `draft` nor a number, or the engine cannot check the model"),
 				apidocs.Err(429, "The engine is busy"), apidocs.Err(502, "The engine failed"),
 				apidocs.Err(503, "The engine is not answering"), apidocs.Err(504, "The check took too long and was stopped")},
+		},
+		apidocs.Op{
+			Method: "GET", Path: "/semantic-models/{model_id}/ask-as", Tag: tag, Summary: "Find Who To Ask As",
+			Description: "The active people and the groups a question can be asked as (`as` of the query route), found by what they are called (`q`: a part of " +
+				"the e-mail or the name; people from two characters on, at most 10 of each). A group whose name contains an @ is not offered. Needs EDIT on the model.",
+			Responses: []apidocs.Resp{apidocs.OK(semanticAskAsOut{}), noFolderEdit, notFound, apidocs.Err(422, "The search is longer than 100 characters")},
+		},
+		apidocs.Op{
+			Method: "GET", Path: "/semantic-models/{model_id}/rule-writers", Tag: tag, Summary: "Who Writes A Row Rule's Permissions",
+			Description: "Who can write the datasource a row rule reads its permissions from (`datasource_id`, in the query): those with EDIT on its " +
+				"folder, granted there or above, whose changes decide who sees which rows. Answers `open_wider` when someone who can write it has no EDIT on the model. " +
+				"The names (`people`, `groups`, at most 8 of them, `more` counts the rest; `without_edit`; the `folder`) are told only to whoever may manage the " +
+				"datasource's folder (`listed`); to anyone else only `open_wider`. Needs EDIT on the model and that the caller reads the datasource.",
+			Responses: []apidocs.Resp{apidocs.OK(semanticWritersOut{}), noFolderEdit,
+				apidocs.Err(404, "No such semantic model, or one the caller may not see, or no such datasource, or one the caller may not read"),
+				apidocs.Err(422, "`datasource_id` is missing or not a number")},
 		},
 		apidocs.Op{
 			Method: "POST", Path: "/semantic-models/{model_id}/run", Tag: tag, Summary: "Run Semantic Model",

@@ -74,6 +74,18 @@ func MaterializedContent(content string) bool {
 	return len(problems) == 0 && def.Mode == ModeMaterialized && def.Materialized != nil
 }
 
+// ModeOf is the mode of a model's JSON as the lists show it: ModeMaterialized when it says so, else ModeLive
+// (the default).
+func ModeOf(content string) string {
+	var o struct {
+		Mode string `json:"mode"`
+	}
+	if json.Unmarshal([]byte(content), &o) == nil && o.Mode == ModeMaterialized {
+		return ModeMaterialized
+	}
+	return ModeLive
+}
+
 // stopSchedule takes the model's schedule away (the version being published is not materialized), in
 // the transaction that publishes it: a publication of a materialized version that comes right after
 // cannot have its schedule cleared by this one.

@@ -35,6 +35,8 @@ export interface SemanticModel {
   state: SemanticState
   /** the version consumers use; null while the model has never been published */
   published_version: number | null
+  /** the mode of the published version; null while the model has never been published */
+  mode: 'live' | 'materialized' | null
   /** the email of whoever published it: its questions read with their authority; null when nobody, or that person is gone */
   published_by: string | null
   /** the datasource the last run of a materialized model wrote (a later piece) */
@@ -151,6 +153,17 @@ export interface SemanticAsk {
   version?: 'published' | 'draft'
   /** the chain the engine ran (EDIT, and every table readable by the asker) */
   explain?: boolean
+  /** ask as a person or a group, to try the row rules (EDIT): exactly one of the two */
+  as?: { user_id: number } | { group_id: number }
+}
+
+/** Whose row rules an answer applied: only when the question asked as someone and the model has row rules. */
+export interface SemanticAnsweredAs {
+  kind: 'user' | 'group'
+  user_id?: number
+  group_id?: number
+  /** the person's e-mail, or the group's name */
+  label: string
 }
 
 export interface SemanticAnswerColumn { name: string, kind: string, format: string | null }
@@ -166,6 +179,29 @@ export interface SemanticAnswer {
   version: number | null
   engine: string
   chain?: unknown
+  as?: SemanticAnsweredAs
+}
+
+/** Who a question may be asked as (GET /semantic-models/{id}/ask-as). */
+export interface SemanticAskAsFound {
+  people: { id: number, email: string, full_name: string }[]
+  groups: { id: number, name: string }[]
+}
+
+/** Who can write the datasource of a row rule's permissions (GET /semantic-models/{id}/rule-writers). The names
+ * come only to whoever manages that datasource's folder (`listed`); to anyone else only `open_wider`. */
+export interface SemanticRuleWriters {
+  datasource_id: number
+  listed: boolean
+  folder: { id: number, name: string } | null
+  people: { id: number, email: string, full_name: string }[]
+  groups: { id: number, name: string }[]
+  /** how many more than those named hold the right to write */
+  more: number
+  /** someone who can write the permissions has no EDIT on the model */
+  open_wider: boolean
+  without_edit: { id: number, email: string, full_name: string }[]
+  without_edit_count: number
 }
 
 /** The body of POST /semantic-models/{id}/check. */
@@ -230,6 +266,11 @@ export async function readableDetail(
   return { ...d, model: pub.model }
 }
 
+/** The models a flow group's cell may name: published at least once, and published as materialized (it writes a table). */
+export function semanticMaterializedModels(models: SemanticModel[]): SemanticModel[] {
+  return models.filter((m) => m.published_version != null && m.mode === 'materialized')
+}
+
 export function useSemanticModels() {
   const { apiFetch } = useApiClient()
   return {
@@ -242,8 +283,16 @@ export function useSemanticModels() {
       apiFetch<SemanticModelDetail>(`/semantic-models/${id}`, { method: 'PATCH', body }),
     duplicate: (id: number) => apiFetch<SemanticModelDetail>(`/semantic-models/${id}/duplicate`, { method: 'POST' }),
     remove: (id: number) => apiFetch<void>(`/semantic-models/${id}`, { method: 'DELETE' }),
-    /** freezes the draft as the next version and makes it the one consumers use (EDIT) */
-    publish: (id: number) => apiFetch<SemanticModelDetail>(`/semantic-models/${id}/publish`, { method: 'POST' }),
+    /** freezes the draft as the next version and makes it the one consumers use (EDIT); with the hash of the draft
+     * the person looked at, a draft saved by someone else since is a 409 and nothing is published */
+    publish: (id: number, baseHash?: string) =>
+      apiFetch<SemanticModelDetail>(`/semantic-models/${id}/publish`, { method: 'POST', ...(baseHash ? { body: { base_hash: baseHash } } : {}) }),
+    /** who can write the datasource a row rule reads its permissions from (EDIT) */
+    ruleWriters: (id: number, datasourceId: number) =>
+      apiFetch<SemanticRuleWriters>(`/semantic-models/${id}/rule-writers`, { query: { datasource_id: datasourceId } }),
+    /** the people and groups a question can be asked as, found by name (EDIT) */
+    askAsCandidates: (id: number, q: string, signal?: AbortSignal) =>
+      apiFetch<SemanticAskAsFound>(`/semantic-models/${id}/ask-as`, { query: { q }, signal }),
     versions: (id: number) => apiFetch<SemanticVersionListed[]>(`/semantic-models/${id}/versions`),
     version: (id: number, version: number) => apiFetch<SemanticVersion>(`/semantic-models/${id}/versions/${version}`),
     /** asks the model in its own terms; `version: 'draft'` needs EDIT */

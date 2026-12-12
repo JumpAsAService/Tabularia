@@ -76,13 +76,15 @@ const (
 )
 
 type semanticModelOut struct {
-	ID                       int64           `json:"id"`
-	Name                     string          `json:"name"`
-	Description              string          `json:"description"`
-	ProjectID                int64           `json:"project_id"`
-	OwnerID                  *int64          `json:"owner_id"`
-	State                    string          `json:"state"`
-	PublishedVersion         *int64          `json:"published_version"`
+	ID               int64  `json:"id"`
+	Name             string `json:"name"`
+	Description      string `json:"description"`
+	ProjectID        int64  `json:"project_id"`
+	OwnerID          *int64 `json:"owner_id"`
+	State            string `json:"state"`
+	PublishedVersion *int64 `json:"published_version"`
+	// Mode is the mode of the published version, `live` or `materialized`; null when never published
+	Mode                     *string         `json:"mode"`
 	PublishedBy              *string         `json:"published_by"`
 	MaterializedDatasourceID *int64          `json:"materialized_datasource_id"`
 	RunSchedule              *string         `json:"run_schedule"`
@@ -126,6 +128,11 @@ type semanticModelStaleOut struct {
 type semanticModelRefusedOut struct {
 	Detail   string                   `json:"detail"`
 	Problems []semanticmodels.Problem `json:"problems"`
+}
+
+// semanticPublishIn is the body of a publication: the hash of the draft the person looked at, if they say.
+type semanticPublishIn struct {
+	BaseHash *string `json:"base_hash"`
 }
 
 // semanticInput is every body the routes read: a field not in the route's table is refused.
@@ -330,6 +337,16 @@ func semanticDetailOf(ctx context.Context, d *Deps, c *perm.Checker, m *semantic
 	if err != nil {
 		return nil, err
 	}
+	if m.PublishedVersion != nil {
+		v, err := semanticmodels.GetVersion(ctx, d.DB, m.ID, *m.PublishedVersion)
+		if err != nil {
+			return nil, err
+		}
+		if v != nil {
+			mode := semanticmodels.ModeOf(v.Content)
+			out.Mode = &mode
+		}
+	}
 	runnable, err := c.Has(ctx, m.ProjectID, perm.Run)
 	if err != nil {
 		return nil, err
@@ -408,6 +425,7 @@ func semanticMany(d *Deps, w http.ResponseWriter, r *http.Request, c *perm.Check
 			fail(d, w, "semantic models: a model of the list", err)
 			return
 		}
+		o.Mode = rows[i].PublishedMode
 		out = append(out, o)
 	}
 	server.JSON(w, http.StatusOK, out)
@@ -616,6 +634,17 @@ func publishSemanticModel(d *Deps, w http.ResponseWriter, r *http.Request, p *au
 	c := perm.For(d.DB, &p.User)
 	m, ok := semanticVisible(d, w, r, c, ids[0])
 	if !ok || !scEnsure(d, w, ctx, c, m.ProjectID, perm.Edit) {
+		return
+	}
+	// the draft the person looked at, when they say so: someone else saved another since, and what is
+	// published must be what was looked at (the same 409 as a save's)
+	var in semanticPublishIn
+	if !semanticDecode(w, r, 4<<10, &in) {
+		return
+	}
+	if in.BaseHash != nil && *in.BaseHash != semanticmodels.DraftHash(m.Draft) {
+		stale := &semanticmodels.Stale{Current: semanticmodels.DraftHash(m.Draft)}
+		server.JSON(w, http.StatusConflict, semanticModelStaleOut{Detail: stale.Error(), DraftHash: stale.Current})
 		return
 	}
 	_, def, err := semanticmodels.Prepare(ctx, c, d.DB, []byte(m.Draft), true)

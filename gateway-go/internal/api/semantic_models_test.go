@@ -603,6 +603,7 @@ func TestTheSemanticModelRoutesAreRegistered(t *testing.T) {
 		"GET /semantic-models/{model_id}/versions", "GET /semantic-models/{model_id}/versions/{version}",
 		"POST /semantic-models/{model_id}/versions/{version}/restore",
 		"POST /semantic-models/{model_id}/query", "POST /semantic-models/{model_id}/check",
+		"GET /semantic-models/{model_id}/rule-writers", "GET /semantic-models/{model_id}/ask-as",
 	} {
 		if !routes[want] {
 			t.Errorf("missing route %s", want)
@@ -614,5 +615,78 @@ func TestTheSemanticModelRoutesAreRegistered(t *testing.T) {
 		if !routes[want] {
 			t.Errorf("missing route %s", want)
 		}
+	}
+}
+
+func TestTheListOfModelsSaysTheModeOfThePublishedVersion(t *testing.T) {
+	w := newSemanticWorld(t)
+	draft := w.create(w.editor, w.folder, "Never published", w.model(nil))
+	live := w.create(w.editor, w.folder, "Live", w.model(nil))
+	mat := w.create(w.editor, w.folder, "Materialized", w.materialized(w.folder, nil))
+	w.eng.tasksAre("SUCCESS")
+	w.publish(w.editor, live.ID)
+	w.publish(w.editor, mat.ID)
+	// the draft of a published model changes mode: the list still says the published version's
+	if rec := w.call(w.editor, http.MethodPatch, w.path(live.ID, ""), map[string]any{
+		"model": w.materialized(w.folder, nil), "base_hash": w.read(w.call(w.editor, http.MethodGet, w.path(live.ID, ""), nil).Body).DraftHash}); rec.Code != http.StatusOK {
+		t.Fatalf("save: %d %s", rec.Code, rec.Body)
+	}
+	for _, path := range []string{"/semantic-models", fmt.Sprintf("/projects/%d/semantic-models", w.folder)} {
+		var rows []struct {
+			ID   int64   `json:"id"`
+			Mode *string `json:"mode"`
+		}
+		rec := w.call(w.viewer, http.MethodGet, path, nil)
+		if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil {
+			t.Fatal(err)
+		}
+		got := map[int64]string{}
+		for _, r := range rows {
+			if r.Mode == nil {
+				got[r.ID] = "null"
+			} else {
+				got[r.ID] = *r.Mode
+			}
+		}
+		if got[draft.ID] != "null" || got[live.ID] != "live" || got[mat.ID] != "materialized" {
+			t.Errorf("%s: %v", path, got)
+		}
+	}
+	var det struct {
+		Mode *string `json:"mode"`
+	}
+	_ = json.Unmarshal(w.call(w.viewer, http.MethodGet, w.path(mat.ID, ""), nil).Body.Bytes(), &det)
+	if det.Mode == nil || *det.Mode != "materialized" {
+		t.Errorf("the detail's mode: %v", det.Mode)
+	}
+}
+
+func TestAPublicationWithTheHashOfTheDraftLookedAtRefusesADraftSavedSince(t *testing.T) {
+	w := newSemanticWorld(t)
+	m := w.create(w.editor, w.folder, "Hashed", w.model(nil))
+	w.eng.tasksAre("SUCCESS")
+	// someone else saves another draft: the publication that looked at the first is a 409 that says the new hash
+	other := w.model(map[string]any{"measures": []any{map[string]any{"name": "Ricavi", "expression": "SUM([sales.amount])"}, map[string]any{"name": "Costi", "expression": "SUM([sales.cost])"}}})
+	if rec := w.call(w.editor, http.MethodPatch, w.path(m.ID, ""), map[string]any{"model": other, "base_hash": m.DraftHash}); rec.Code != http.StatusOK {
+		t.Fatalf("save: %d %s", rec.Code, rec.Body)
+	}
+	rec := w.call(w.editor, http.MethodPost, w.path(m.ID, "/publish"), map[string]any{"base_hash": m.DraftHash})
+	var stale struct {
+		Detail    string `json:"detail"`
+		DraftHash string `json:"draft_hash"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &stale)
+	if rec.Code != http.StatusConflict || stale.DraftHash == "" || stale.DraftHash == m.DraftHash {
+		t.Fatalf("a stale hash: %d %s", rec.Code, rec.Body)
+	}
+	if n := w.count(`SELECT count(*) FROM semantic_model_versions WHERE model_id = $1`, m.ID); n != 0 {
+		t.Errorf("a version was made: %d", n)
+	}
+	// the current hash publishes; so does no body at all, and an unknown field is refused
+	if rec = w.call(w.editor, http.MethodPost, w.path(m.ID, "/publish"), map[string]any{"base_hash": stale.DraftHash}); rec.Code != http.StatusOK {
+		t.Fatalf("the current hash: %d %s", rec.Code, rec.Body)
+	}
+	if rec = w.call(w.editor, http.MethodPost, w.path(m.ID, "/publish"), map[string]any{"nope": 1}); rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("an unknown field: %d %s", rec.Code, rec.Body)
 	}
 }

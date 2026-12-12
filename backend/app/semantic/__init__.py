@@ -22,8 +22,8 @@ question into a chain of the flows' own operations and runs it as a preview is r
         -> {empty, plan: {bucket, input_key, operations, columns: [{name, kind, format}], tables, warnings}}
            `operations` is a chain `/tasks/transform-data` and `/tasks/preview` run as it is. `empty` is true
            (no plan) when the row rules show the asker nothing: not an error. With `flatten`, the chain is the
-           wide table's: the facts' rows, every non-hidden attribute as a column named after it (date levels
-           included) and every fact column a measure uses, as `alias.column`. It has NO row rules (it is what a
+           wide table's: the facts' rows, every attribute (the hidden ones too: a filter may use them) as a column
+           named after it (date levels included) and every fact column a measure uses, as `alias.column`. It has NO row rules (it is what a
            model's run writes, for a folder where every reader sees every row) and refuses an `asker`: the
            gateway must never use it to show rows to a person; what a person is shown is a question's answer.
 

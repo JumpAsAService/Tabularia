@@ -25,7 +25,9 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
     again at every question (the draft, with the asker's own). `POST /api/semantic-models/{id}/query`
     compiles one question to one query on ClickHouse, chDB, BigQuery or DuckDB, with the same
     answer on each; every question is audited. **Row rules** keep each person to the rows a
-    permissions datasource allows them, closed by default.
+    permissions datasource allows them, closed by default. Whoever edits the model can **ask as**
+    a person or a group to try the rules (audited, and on the published version only for whoever
+    reads every table it reads), and the rule's editor says who can write the permissions.
   - **Live or materialized.** A materialized model writes its joined table as a datasource, with
     **Refresh now**, a schedule of its own, or a **Semantic model** cell in a flow group; a
     question reads that table only when it was written from the version now published.

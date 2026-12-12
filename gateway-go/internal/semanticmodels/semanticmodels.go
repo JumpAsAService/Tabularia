@@ -177,6 +177,7 @@ type Listed struct {
 	Model
 	DraftChanged     bool
 	PublishedByEmail *string // the email of PublishedBy; nil when nobody, or the person is gone
+	PublishedMode    *string // the mode of the published version (ModeLive or ModeMaterialized); nil when never published
 }
 
 // Visible lists the models this person sees (in `projects` when not nil), by name; never a draft.
@@ -211,7 +212,8 @@ func Visible(ctx context.Context, c *perm.Checker, q perm.Querier, projects []in
 	// the draft is compared in the database, so that no list carries a draft
 	rows, err := q.Query(ctx, `SELECT m.id, m.name, m.description, m.project_id, m.owner_id, m.published_version, m.published_by,
 		m.materialized_datasource_id, m.run_schedule, m.run_scheduled_by, m.next_run_at, m.last_check, m.created_at,
-		m.updated_at, m.published_version IS NULL OR v.content IS DISTINCT FROM m.draft, u.email
+		m.updated_at, m.published_version IS NULL OR v.content IS DISTINCT FROM m.draft, u.email,
+		v.content
 		FROM semantic_models m LEFT JOIN semantic_model_versions v ON v.model_id = m.id AND v.version = m.published_version
 		LEFT JOIN users u ON u.id = m.published_by`+where+` ORDER BY m.name, m.id`, args...)
 	if err != nil {
@@ -221,10 +223,17 @@ func Visible(ctx context.Context, c *perm.Checker, q perm.Querier, projects []in
 	var out []Listed
 	for rows.Next() {
 		var l Listed
+		var published *string
 		if err := rows.Scan(&l.ID, &l.Name, &l.Description, &l.ProjectID, &l.OwnerID, &l.PublishedVersion, &l.PublishedBy,
 			&l.MaterializedDatasourceID, &l.RunSchedule, &l.RunScheduledBy, &l.NextRunAt, &l.LastCheck, &l.CreatedAt,
-			&l.UpdatedAt, &l.DraftChanged, &l.PublishedByEmail); err != nil {
+			&l.UpdatedAt, &l.DraftChanged, &l.PublishedByEmail, &published); err != nil {
 			return nil, err
+		}
+		// the mode is read in Go, not cast in SQL: a text Go accepts (an unpaired \ud800 in a
+		// description) is one Postgres's jsonb refuses, and one model would have failed every list
+		if published != nil {
+			mode := ModeOf(*published)
+			l.PublishedMode = &mode
 		}
 		out = append(out, l)
 	}

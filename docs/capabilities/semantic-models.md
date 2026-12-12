@@ -185,7 +185,11 @@ model never published is asked only in the designer.
 - **Versions** lists them, with the one **in use**; **Restore into the draft** brings an older one
   back, and what is published stays as it is until you publish again.
 - If someone else saved the draft while you were editing, the page says so and keeps your changes:
-  **Load their draft**, or **Keep mine and save over it**.
+  **Load their draft**, or **Keep mine and save over it**. **Publish** sends the hash of the draft you
+  looked at, so a draft saved by someone else since is never published unseen: the same message.
+- If the gateway refuses a save or a publication because you may no longer edit the model, the page
+  becomes **read-only** with a message; what you typed stays on screen, unsaved.
+- If the model cannot be read at first, the page offers **Try again**.
 - **Delete** puts the model, with its versions, in the [trash](trash.md). The datasource a
   materialized model wrote stays, and so do the runs in the history.
 
@@ -244,15 +248,30 @@ a row rule**, then the attribute it filters, the datasource, and the two columns
   person's address cannot give its members that person's rows.
 - The permissions are read by the model with its own authority: the people who ask it need not
   read them. Whoever can **write** the permissions datasource decides who sees what: give that
-  datasource's folder fewer editors than the model's.
+  datasource's folder fewer editors than the model's. In the row rule's editor, whoever edits the
+  model sees **who can write that datasource** (people and groups, a handful and «and N more») and
+  a **warning when someone can write the permissions but cannot edit the model**. The names are
+  told only to whoever manages the datasource's folder; anyone else gets the warning without them.
 - On a [materialized](#live-or-materialized) model the rules are never written into the table: a
   change to the permissions holds at the next question, with no new run. Read directly (a flow, a
   report, a notebook), the table has no rules, which is why a model with row rules can write it
   only [where every reader sees every row](#the-folder-of-a-table-with-row-rules).
 - An answer is never kept for another person: nothing is cached across askers.
 
-Not yet: asking «as» another person to try the rules. To try them, give a test account its row in
-the permissions and sign in as it.
+### Trying the rules: ask as
+
+In the **Question** tab, whoever has EDIT on a model that has row rules sees **Ask as**: it is
+yourself by default, and **Change** finds a person (from two characters of the e-mail or the name) or
+a group. The question is then answered with **that person's rules** (their e-mail and groups), or
+with only that group's, and a band above the answer says so: «Answer as … : the row rules are
+…'s». Only what the rules see changes: the tables are read with the authority they always are, the
+answer is never kept, and the audit records who the question was asked as. A group whose name
+contains an `@` cannot be asked as, a person who is not active either. A model with no row rules
+ignores it. On the **published** version, asking as someone else needs that you can read every table
+the model reads, as the chain does: the published version reads its tables with its publisher's
+rights, and the rules of someone who sees more must not hand you rows of tables you cannot read.
+Through the API it is the `as` of the question (`{"user_id": 7}` or `{"group_id": 3}`), which needs
+EDIT.
 
 ## Live or materialized
 
@@ -261,7 +280,9 @@ included, and answers with the data as it is.
 
 In **Materialized** mode the model also writes **the joined table** as a datasource, in the
 folder and under the name you choose. The table has the facts' grain (one row for each fact row)
-with every non-hidden attribute as a column, the levels of the dates among them, and the fact
+with every attribute as a column (the hidden ones too: a filter may still use them, and a question
+over the table must answer as the live model does; so **hidden is not secret**, and whoever reads the
+table's folder reads a hidden attribute as any other column), the levels of the dates among them, and the fact
 columns the measures use. It holds no measure values: measures are aggregates, computed when the
 table is asked. The datasource shows in Explore, in the [lineage](lineage.md) as the model's
 output, and anything reads it as it reads any other: flows, reports, dashboards, data APIs, the
@@ -457,7 +478,7 @@ Then **Publish**: a colleague with VIEW on the folder asks the same model withou
   datasource, and the API above asks it directly.
 - Row-level security on datasources themselves (a table read by a flow or a notebook): it holds
   only through the model.
-- Asking «as» another person to try the row rules; **Git** for models.
+- **Git** for models.
 
 ## Related
 

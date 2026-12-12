@@ -28,10 +28,10 @@ import { useTrashDays } from '~/composables/useTrash'
 import { NODE_W, dropDatasource, freeSpot, nodeHeight, positionsFor } from '~/composables/semanticCanvas'
 import { datasourceDragOf } from '~/composables/semanticDrag'
 import {
-  allTables, askFailureAction, attributeKind, attributesOf, buildAsk, canonical, classifyFailure, isFinalFailure, columnTypeIn, columnsOfTable, emptyQuestion, guessJoin, isAskable,
+  allTables, askFailureAction, attributeKind, attributesOf, askAsOffered, buildAsk, canonical, classifyFailure, lostEditing, isFinalFailure, columnTypeIn, columnsOfTable, emptyQuestion, guessJoin, isAskable,
   keyWarningsByTable, keyWarningsOf, modelForSave, placeField, positionsOf, pruneQuestion, removeTable, renameInQuestion, renameOf, selectionIn, setJoin,
   setMaterialized, setMode, setPosition, spotOfSelection, tablesOf, withoutDiagram, withoutProblems,
-  type PanelQuestion, type SmDatasource, type SmModel, type SmPoint, type SmSel,
+  type PanelQuestion, type SmAskAs, type SmDatasource, type SmModel, type SmPoint, type SmSel,
 } from '~/composables/semanticDesign'
 import {
   readableDetail, semanticRunLine, semanticStateKey, useSemanticModels,
@@ -76,7 +76,13 @@ const savedModel = ref('')
 const name = ref('')
 const description = ref('')
 const baseHash = ref('')
-const editable = computed(() => !!detail.value?.editable)
+// a refusal (403) of a save, a check or a publication: this person can no longer edit the model. The page becomes
+// read-only with a message; what they typed stays on screen, unsent.
+const lostEdit = ref(false)
+const editable = computed(() => !!detail.value?.editable && !lostEdit.value)
+const noteRefusal = (f: Parameters<typeof lostEditing>[0]) => {
+  if (lostEditing(f)) lostEdit.value = true
+}
 // the model itself differs from the saved draft, where the cards are put aside: a question would be asked
 // of names it does not have yet. Moving a card is a change to save, but no new question.
 const savedContent = computed(() => (savedModel.value ? canonical(withoutDiagram(JSON.parse(savedModel.value))) : ''))
@@ -96,6 +102,7 @@ let epoch = 0
 function apply(d: SemanticModelDetail, keepLocal = false) {
   epoch++
   detail.value = d
+  lostEdit.value = false
   baseHash.value = d.draft_hash
   savedModel.value = canonical(modelForSave(d.model))
   if (!keepLocal) {
@@ -132,6 +139,7 @@ async function load(): Promise<boolean> {
     projects.value = ps
     datasources.value = ds.map(smDatasource)
     loadError.value = ''
+    lostEdit.value = false
     checkedWarnings.value = null
     guessed.value = []
     // what was selected, or asked, may not be in the draft read now
@@ -147,6 +155,12 @@ async function load(): Promise<boolean> {
   } finally {
     if (mineLoad === loadSeq) loading.value = false
   }
+}
+
+/** Reads the model again after a failed first read. */
+async function retry() {
+  loadError.value = ''
+  await load()
 }
 
 // ── editing ──────────────────────────────────────────────────────────────────
@@ -243,6 +257,7 @@ async function saveNow(): Promise<boolean> {
     return true
   } catch (e) {
     const f = classifyFailure(e, errMessage)
+    noteRefusal(f)
     if (f.kind === 'refused') {
       problems.value = f.problems
       toast.error(f.problems.length ? t('semanticDesigner.refused', { n: f.problems.length }, f.problems.length) : f.message)
@@ -314,6 +329,7 @@ async function verify() {
     else toast.success(t('semanticDesigner.checkOk'))
   } catch (e) {
     const f = classifyFailure(e, errMessage)
+    noteRefusal(f)
     if (f.kind === 'refused' && f.problems.length) problems.value = f.problems
     toast.error(f.message)
   } finally {
@@ -329,7 +345,7 @@ async function publish() {
   busy.value = 'publish'
   problems.value = []
   try {
-    const d = await api.publish(id)
+    const d = await api.publish(id, baseHash.value)
     epoch++
     detail.value = d
     savedModel.value = canonical(modelForSave(d.model))
@@ -342,8 +358,10 @@ async function publish() {
     void ask()
   } catch (e) {
     const f = classifyFailure(e, errMessage)
+    noteRefusal(f)
     if (f.kind === 'refused') problems.value = f.problems
-    else if (f.kind === 'stale' || f.kind === 'conflict') await refreshMeta()
+    else if (f.kind === 'stale') stale.value = { hash: f.hash }
+    else if (f.kind === 'conflict') await refreshMeta()
     toast.error(f.message)
   } finally {
     busy.value = ''
@@ -533,6 +551,12 @@ const version = computed<'draft' | 'published'>(() => (editable.value ? 'draft' 
 const unpublished = computed(() => !editable.value && detail.value != null && detail.value.published_version == null)
 // the answer lacks what is not saved, except where the cards are
 const behind = computed(() => editable.value && dirty.value && (modelDirty.value || textDirty.value))
+// «ask as»: offered to whoever edits a model that has row rules (the saved one: that is what is asked)
+const askAs = ref<SmAskAs | null>(null)
+const canAskAs = computed(() => askAsOffered(detail.value?.model ?? {}, editable.value))
+const findAskAs = (q: string, signal: AbortSignal) => api.askAsCandidates(id, q, signal)
+watch(canAskAs, (on) => { if (!on && askAs.value) askAs.value = null })
+watch(askAs, () => void ask())
 const columnType = computed(() => columnTypeIn(model.value, datasources.value))
 const kindOf = (a: string) => attributeKind(model.value, a, columnType.value)
 
@@ -540,6 +564,9 @@ async function ask() {
   if (askTimer) { clearTimeout(askTimer); askTimer = null }
   const q = question.value
   if (!detail.value || unpublished.value) return
+  // the right to edit was lost: the question is made over the draft, and would now go to the published
+  // version, which may lack its attributes. Nothing is asked until the page is read again
+  if (lostEdit.value) return
   if (!isAskable(q)) {
     // the question going is no longer wanted: its answer must not land after this
     controller?.abort()
@@ -556,7 +583,7 @@ async function ask() {
   try {
     // the model the question is made over is the SAVED one: its attributes' kinds are read from it
     const saved = detail.value.model ?? {}
-    const body = buildAsk(q, saved, columnTypeIn(saved, datasources.value), { version: version.value, explain: wantChain.value && editable.value })
+    const body = buildAsk(q, saved, columnTypeIn(saved, datasources.value), { version: version.value, explain: wantChain.value && editable.value, as: canAskAs.value ? askAs.value : null })
     const a = await api.query(id, body, mine.signal)
     if (controller !== mine) return
     answer.value = a
@@ -788,7 +815,10 @@ const published = computed(() => detail.value?.published_version ?? null)
 <template>
   <AppShell fluid>
     <div class="sm">
-      <p v-if="loadError" class="err" role="alert">{{ loadError }}</p>
+      <div v-if="loadError" class="loaderr">
+        <p class="err" role="alert">{{ loadError }}</p>
+        <button type="button" data-retry @click="retry"><RotateCcw :size="14" /> {{ $t('semanticDesigner.retry') }}</button>
+      </div>
       <SkeletonRows v-else-if="loading" :rows="5" />
 
       <template v-else-if="detail">
@@ -844,7 +874,8 @@ const published = computed(() => detail.value?.published_version ?? null)
           <CircleAlert :size="15" aria-hidden="true" />
           <ul><li v-for="(p, i) in modelProblems" :key="i">{{ p.message }}</li></ul>
         </div>
-        <p v-if="!editable" class="banner" role="note">{{ $t('semanticModels.readOnly') }}</p>
+        <p v-if="lostEdit" class="banner bad" role="alert" data-lost-edit>{{ $t('semanticDesigner.lostEdit') }}</p>
+        <p v-else-if="!editable" class="banner" role="note">{{ $t('semanticModels.readOnly') }}</p>
 
         <div class="tabs" role="tablist" :aria-label="$t('semanticDesigner.tabs')">
           <button v-for="o in (['diagram', 'question'] as const)" :id="`smtab-${o}`" :key="o" type="button" role="tab" :aria-selected="tab === o" :aria-controls="`smpanel-${o}`"
@@ -871,7 +902,7 @@ const published = computed(() => detail.value?.published_version ?? null)
             <SmModelParts :model="model" :datasources="datasources" :problems="problems" :editable="editable" :selection="selection" @edit="onEdit" @select="selection = $event" />
             <div v-if="selection" ref="inspectorEl" class="insp">
               <div class="back"><button type="button" class="linkb" @click="selection = null">{{ $t('semanticDesigner.backToModel') }}</button></div>
-              <SmInspector :model="model" :datasources="datasources" :folder-of="folderOf" :selection="selection" :problems="problems" :editable="editable"
+              <SmInspector :model="model" :model-id="id" :datasources="datasources" :folder-of="folderOf" :selection="selection" :problems="problems" :editable="editable"
                            :key-warnings="keyWarnings" :guessed="guessed" @edit="onEdit" @select="selection = $event" @remove-table="removeTableAsked" />
             </div>
             <div v-else class="mp">
@@ -940,7 +971,8 @@ const published = computed(() => detail.value?.published_version ?? null)
           </aside>
           <section class="band centre" :aria-label="$t('semanticDesigner.questionBand')">
             <SmQuestion v-model:question="question" :model="model" :answer="answer" :loading="asking" :error="askError" :unpublished="unpublished" :behind="behind"
-                        :can-explain="editable" :version="version" :key-hint="askHint" :kind-of="kindOf" @ask="askNow" @explain="explain" />
+                        :can-explain="editable" :version="version" :key-hint="askHint" :kind-of="kindOf"
+                        :can-ask-as="canAskAs" :ask-as="askAs" :find-ask-as="findAskAs" @update:ask-as="askAs = $event" @ask="askNow" @explain="explain" />
           </section>
         </div>
 
@@ -967,6 +999,7 @@ const published = computed(() => detail.value?.published_version ?? null)
 <style scoped>
 .sm { display: flex; flex-direction: column; gap: 8px; flex: none; min-height: 460px; height: calc(100vh - 52px - 44px); height: calc(100dvh - 52px - 44px); }
 .err { color: var(--danger); }
+.loaderr { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; flex: none; }
 .kicon { color: var(--violet); flex: none; }
 .qname { font-size: 16px; font-weight: 600; padding: 4px 9px; flex: 0 1 300px; min-width: 120px; }

@@ -5,7 +5,7 @@
 // draft with what was saved.
 import { fieldKind } from '~/composables/reportDesignModel'
 import type {
-  SemanticAsk, SemanticChecked, SemanticFilter, SemanticLastCheck, SemanticProblem, SemanticWarning,
+  SemanticAsk, SemanticChecked, SemanticFilter, SemanticLastCheck, SemanticProblem, SemanticRuleWriters, SemanticWarning,
 } from '~/composables/useSemanticModels'
 
 export type SmModel = Record<string, any>
@@ -634,7 +634,7 @@ export function readyFilters(q: PanelQuestion): PanelFilter[] {
 /** The body of the question the panel makes, over the draft or the published version. */
 export function buildAsk(
   q: PanelQuestion, m: SmModel, columnType: (alias: string, column: string) => string | undefined,
-  opts: { version: 'draft' | 'published', explain?: boolean, limit?: number },
+  opts: { version: 'draft' | 'published', explain?: boolean, limit?: number, as?: SmAskAs | null },
 ): SemanticAsk {
   const filters: SemanticFilter[] = []
   for (const f of readyFilters(q)) {
@@ -652,7 +652,31 @@ export function buildAsk(
     ...(q.sort ? { sort: [q.sort] } : {}),
   }
   if (opts.explain) ask.explain = true
+  if (opts.as) ask.as = opts.as.kind === 'user' ? { user_id: opts.as.id } : { group_id: opts.as.id }
   return ask
+}
+
+/** Who a question is asked as in the designer: a person or a group (null: the asker themselves). */
+export interface SmAskAs { kind: 'user' | 'group', id: number, label: string }
+
+/** Whether «ask as» is offered: only to whoever edits, and only when the model has row rules to try. */
+export function askAsOffered(m: SmModel, editable: boolean): boolean {
+  return editable && rowRulesOf(m).length > 0
+}
+
+/** The people and groups that can write a permissions datasource, as one line of names (groups first, then
+ * people by their name, else their e-mail); `more` counts those the answer did not name. */
+export function writersLine(w: Pick<SemanticRuleWriters, 'people' | 'groups' | 'more'>): { names: string[], more: number } {
+  return {
+    names: [...w.groups.map((g) => g.name), ...w.people.map((p) => p.full_name?.trim() || p.email)],
+    more: w.more,
+  }
+}
+
+/** A refusal (403) of a save, a check or a publication: the person can no longer edit this model, and the page
+ * becomes read-only with a message (their edits stay on screen, unsent). */
+export function lostEditing(f: SmFailure): boolean {
+  return f.kind === 'forbidden'
 }
 
 // ── problems by element ──────────────────────────────────────────────────────

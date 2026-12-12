@@ -20,6 +20,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/audit"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/auth"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
@@ -82,6 +84,7 @@ const (
 	smEngineRefused = "The engine refused the request"
 	smTooBig        = "The engine's answer is too large"
 	smExplainReads  = "The chain shows the tables the model reads: it needs that you can read every one of them"
+	smAsReads       = "Asking as someone else tries the row rules on the tables the model reads: on the published version it needs that you can read every one of them"
 	smPublishEngine = "The model could not be verified because the engine is not answering, so it was not published: try again in a moment"
 )
 
@@ -96,6 +99,23 @@ type semanticAskIn struct {
 	Limit      *int64            `json:"limit"`
 	Version    *string           `json:"version"`
 	Explain    bool              `json:"explain"`
+	// As asks as someone else, to try the row rules (EDIT only): exactly one of a person or a group.
+	As *semanticAsIn `json:"as"`
+}
+
+// semanticAsIn is who a question is asked as: a person (UserID) or a group (GroupID), never both.
+type semanticAsIn struct {
+	UserID  *int64 `json:"user_id"`
+	GroupID *int64 `json:"group_id"`
+}
+
+// semanticAsOut says whose row rules an answer applied (only when the question asked as someone and the
+// model has row rules): Kind is "user" or "group", Label the person's e-mail or the group's name.
+type semanticAsOut struct {
+	Kind    string `json:"kind"`
+	UserID  *int64 `json:"user_id,omitempty"`
+	GroupID *int64 `json:"group_id,omitempty"`
+	Label   string `json:"label"`
 }
 
 // semanticDatasourceOut is a datasource a question read.
@@ -114,6 +134,7 @@ type semanticAnswerOut struct {
 	Version     *int64                  `json:"version"`
 	Engine      string                  `json:"engine"`
 	Chain       json.RawMessage         `json:"chain,omitempty"`
+	As          *semanticAsOut          `json:"as,omitempty"`
 }
 
 // semanticCheckIn is the body of a check: Version is "draft" (the default) or the number of a version.
@@ -363,8 +384,13 @@ func semanticGapProblems(gaps []semanticmodels.Gap) []semanticmodels.Problem {
 // semanticAsker is who asks, for the row rules: their login (the e-mail, which is what people sign
 // in with), their e-mail and the names of their groups.
 func semanticAsker(ctx context.Context, d *Deps, u *auth.User) (map[string]any, error) {
+	return semanticAskerOf(ctx, d, u.ID, u.Email)
+}
+
+// semanticAskerOf is the asker of a person known by id and e-mail.
+func semanticAskerOf(ctx context.Context, d *Deps, id int64, email string) (map[string]any, error) {
 	rows, err := d.DB.Query(ctx, `SELECT g.name FROM user_groups ug JOIN groups g ON g.id = ug.group_id
-		WHERE ug.user_id = $1 ORDER BY g.name`, u.ID)
+		WHERE ug.user_id = $1 ORDER BY g.name`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -385,7 +411,46 @@ func semanticAsker(ctx context.Context, d *Deps, u *auth.User) (map[string]any, 
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return map[string]any{"login": u.Email, "email": u.Email, "groups": groups}, nil
+	return map[string]any{"login": email, "email": email, "groups": groups}, nil
+}
+
+// semanticAskAs is the asker a question "as" someone sends to the engine: the person's login, e-mail
+// and groups, or for a group only that group (no login, no e-mail). A person who is gone, deactivated
+// or a service account (one answer for the three: an id says nothing about who is behind it), a group
+// that does not exist, and a group named like an e-mail (it is never sent) are a 422: the second
+// result is what to say, empty when all is well. `shown` masks the e-mail for an observer, as the
+// search of the candidates does.
+func semanticAskAs(ctx context.Context, d *Deps, as *semanticAsIn, shown func(string) string) (map[string]any, *semanticAsOut, string, error) {
+	switch {
+	case as.UserID != nil && as.GroupID == nil:
+		u, err := readUser(ctx, d.DB, *as.UserID)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		if u == nil || !u.IsActive || u.IsService {
+			return nil, nil, "There is no active person to ask as", nil
+		}
+		asker, err := semanticAskerOf(ctx, d, u.ID, u.Email)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		return asker, &semanticAsOut{Kind: "user", UserID: &u.ID, Label: shown(u.Email)}, "", nil
+	case as.GroupID != nil && as.UserID == nil:
+		var name string
+		err := d.DB.QueryRow(ctx, `SELECT name FROM groups WHERE id = $1`, *as.GroupID).Scan(&name)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil, "There is no such group to ask as", nil
+		}
+		if err != nil {
+			return nil, nil, "", err
+		}
+		if strings.Contains(name, "@") {
+			return nil, nil, "A group whose name contains an @ cannot be used in a row rule, so it cannot be asked as", nil
+		}
+		return map[string]any{"login": "", "email": "", "groups": []string{name}},
+			&semanticAsOut{Kind: "group", GroupID: as.GroupID, Label: name}, "", nil
+	}
+	return nil, nil, "Ask as a person (user_id) or as a group (group_id), not both and not neither", nil
 }
 
 // semanticPublisher is whose authority a published version is read with: whoever published it,
@@ -459,6 +524,8 @@ type smAsk struct {
 	rows       int
 	// restricted: a published version asked by someone who does not read every table it reads
 	restricted bool
+	// asAs is who the question was asked as, once the model's row rules took it
+	asAs *semanticAsOut
 }
 
 // askSemanticModel is POST /semantic-models/{model_id}/query: the model asked a question in its
@@ -509,7 +576,7 @@ func askSemanticModel(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.P
 	}
 	s := &smAsk{d: d, w: w, r: r, p: p, c: c, m: m, in: &in, draft: version == smVersionDraft}
 	// the draft and the chain are the author's: whoever only views gets the answer
-	if (s.draft || in.Explain) && !scEnsure(d, w, ctx, c, m.ProjectID, perm.Edit) {
+	if (s.draft || in.Explain || in.As != nil) && !scEnsure(d, w, ctx, c, m.ProjectID, perm.Edit) {
 		return
 	}
 	if !s.draft && m.PublishedVersion == nil {
@@ -639,6 +706,32 @@ func (s *smAsk) answer() {
 		s.failed(err)
 		return
 	}
+	// "as": only the identity of the row rules changes; the tables were resolved above with the same
+	// authority as ever. A model with no row rules has nothing to try and ignores it.
+	if s.in.As != nil && len(def.RowRules) > 0 {
+		// on the published version the tables are read with the publisher's authority: asking as
+		// someone the rules let see more would hand rows of tables the asker cannot read. As for
+		// the chain, it is for whoever could read all of it themselves
+		if s.restricted {
+			s.audit("failure")
+			detail(w, http.StatusForbidden, smAsReads)
+			return
+		}
+		shown, err := shownEmail(ctx, s.c)
+		if err != nil {
+			s.failed(err)
+			return
+		}
+		var why string
+		if asker, s.asAs, why, err = semanticAskAs(ctx, d, s.in.As, shown); err != nil {
+			s.failed(err)
+			return
+		} else if why != "" {
+			s.audit("failure")
+			detail(w, http.StatusUnprocessableEntity, why)
+			return
+		}
+	}
 	if s.engineName, err = d.semanticEngineName(ctx, s.c); err != nil {
 		s.failed(err)
 		return
@@ -686,7 +779,7 @@ func (s *smAsk) answer() {
 		return
 	}
 	out := semanticAnswerOut{Columns: ans.Columns, Rows: ans.Rows.Raw, Truncated: ans.Truncated, Warnings: ans.Warnings,
-		Datasources: seen, Version: s.version, Engine: s.engineName}
+		Datasources: seen, Version: s.version, Engine: s.engineName, As: s.asAs}
 	if s.in.Explain {
 		out.Chain = ans.Chain
 	}
@@ -816,11 +909,22 @@ func (s *smAsk) audit(outcome string) {
 	for _, v := range s.in.Attributes {
 		attributes = append(attributes, v)
 	}
+	info := pyjson.Object{{Key: "measures", Value: smAuditList(measures)}, {Key: "attributes", Value: smAuditList(attributes)},
+		{Key: "filters", Value: smAuditList(filters)}, {Key: "version", Value: version}, {Key: "explain", Value: s.in.Explain},
+		{Key: "engine", Value: s.engineName}, {Key: "datasources", Value: smAuditList(read)}, {Key: "rows", Value: int64(s.rows)}}
+	// who was asked as (a question that asked as someone, on a model that has row rules)
+	if s.asAs != nil {
+		who := pyjson.Object{{Key: "kind", Value: s.asAs.Kind}, {Key: "label", Value: s.asAs.Label}}
+		if s.asAs.UserID != nil {
+			who = append(who, pyjson.KV{Key: "user_id", Value: *s.asAs.UserID})
+		}
+		if s.asAs.GroupID != nil {
+			who = append(who, pyjson.KV{Key: "group_id", Value: *s.asAs.GroupID})
+		}
+		info = append(info, pyjson.KV{Key: "as", Value: who})
+	}
 	audit.Record(s.r.Context(), s.d.DB, s.d.Log, audit.Event{Actor: &s.p.User, Action: "semantic_model.query", Outcome: outcome,
-		TargetType: scPtrStr("semantic_model"), TargetID: scPtrInt(s.m.ID), TargetLabel: scPtrStr(s.m.Name),
-		Detail: pyjson.Object{{Key: "measures", Value: smAuditList(measures)}, {Key: "attributes", Value: smAuditList(attributes)},
-			{Key: "filters", Value: smAuditList(filters)}, {Key: "version", Value: version}, {Key: "explain", Value: s.in.Explain},
-			{Key: "engine", Value: s.engineName}, {Key: "datasources", Value: smAuditList(read)}, {Key: "rows", Value: int64(s.rows)}}})
+		TargetType: scPtrStr("semantic_model"), TargetID: scPtrInt(s.m.ID), TargetLabel: scPtrStr(s.m.Name), Detail: info})
 }
 
 // ── POST /semantic-models/{model_id}/check ────────────────────────────────────

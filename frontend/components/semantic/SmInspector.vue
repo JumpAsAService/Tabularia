@@ -13,13 +13,15 @@ import {
   addSemiItem, attributesOf, columnsOfTable, formulaFields, hierarchiesOf, isDateType, joinableFrom, levelChoices, measuresOf, moveSemiItem, patchAttribute, patchHierarchy,
   MAX_SEMI_ITEMS, patchSemiItem, removeSemiItem, SEMI_TAKES, semiChoices, semiFocusAfter, semiKeys, semiUses, spotOf,
   addCalculatedAttribute, patchMeasure, patchRowRule, problemOnField, problemsAt, removeAttribute, renameAlias, renameItem, rowRulesOf, allTables, setFacts, setJoin, tablesOf,
-  warningText,
+  warningText, writersLine,
   type SmDatasource, type SmModel, type SmSel,
 } from '~/composables/semanticDesign'
-import type { SemanticProblem, SemanticWarning } from '~/composables/useSemanticModels'
+import { useSemanticModels, type SemanticProblem, type SemanticRuleWriters, type SemanticWarning } from '~/composables/useSemanticModels'
 
 const props = defineProps<{
   model: SmModel
+  /** the model's id: who can write a row rule's permissions is asked of it */
+  modelId: number
   datasources: SmDatasource[]
   folderOf: (projectId: number) => string
   selection: NonNullable<SmSel>
@@ -37,6 +39,7 @@ const emit = defineEmits<{
 }>()
 const { t } = useI18n()
 const { confirmAction } = useConfirm()
+const semanticApi = useSemanticModels()
 const uid = `smi-${Math.random().toString(36).slice(2, 8)}`
 
 const attribute = computed(() => (props.selection.kind === 'attribute' ? attributesOf(props.model).find((a) => a.name === props.selection.key) ?? null : null))
@@ -174,6 +177,35 @@ function removeSemi(j: number) {
 
 const FORMATS = ['#,##0', '#,##0.00', '#,##0.00 €', '0.0"%"', '0%']
 const formatOptions = FORMATS.map((f) => ({ value: f, label: f }))
+
+// who can write the permissions datasource of the rule selected (only whoever edits asks: the answer names people)
+const writers = ref<SemanticRuleWriters | null>(null)
+let writersSeq = 0
+watch(() => [props.editable, rule.value?.permissions?.datasource_id] as const, async ([editable, dsId]) => {
+  const mine = ++writersSeq
+  writers.value = null
+  if (!editable || typeof dsId !== 'number') return
+  try {
+    const w = await semanticApi.ruleWriters(props.modelId, dsId)
+    if (mine === writersSeq) writers.value = w
+  } catch { /* the line is a help: without it the rule still works */ }
+}, { immediate: true })
+const writersText = computed(() => {
+  const w = writers.value
+  if (!w?.listed) return ''
+  const l = writersLine(w)
+  if (!l.names.length) return t('semanticDesigner.writersNobody', { folder: w.folder?.name ?? '' })
+  const base = t('semanticDesigner.writers', { folder: w.folder?.name ?? '', names: l.names.join(', ') })
+  return l.more > 0 ? `${base} ${t('semanticDesigner.writersMore', { n: l.more }, l.more)}` : base
+})
+const widerText = computed(() => {
+  const w = writers.value
+  if (!w?.open_wider) return ''
+  if (!w.listed || !w.without_edit.length) return t('semanticDesigner.writersWider')
+  const names = w.without_edit.map((p) => p.full_name?.trim() || p.email).join(', ')
+  const rest = w.without_edit_count - w.without_edit.length
+  return t('semanticDesigner.writersWiderNamed', { names: rest > 0 ? `${names} ${t('semanticDesigner.writersMore', { n: rest }, rest)}` : names })
+})
 
 const colOptions = (alias: string) => columnsOfTable(props.model, props.datasources, alias).map((c) => ({ value: c.name, label: c.name, hint: c.dtype }))
 const tableOptions = computed(() => allTables(props.model).map((x) => ({ value: x.alias, label: x.alias })))
@@ -413,11 +445,15 @@ const hid = (s: string) => `${uid}-${s}`
                 @update:model-value="(v: string) => edit(patchRowRule(model, selection.key as number, { value: v }))" />
       </label>
       <p class="muted small">{{ $t('semanticDesigner.ruleClosed') }}</p>
+      <p v-if="writersText" class="muted small" data-writers>{{ writersText }}</p>
+      <p v-if="widerText" class="wider small" role="status" data-writers-wider><CircleAlert :size="13" aria-hidden="true" /> {{ widerText }}</p>
     </template>
   </div>
 </template>
 
 <style scoped>
+.wider { margin: 0; display: flex; gap: 6px; align-items: flex-start; color: var(--warning); line-height: 1.4; }
+.wider svg { flex: none; margin-top: 2px; }
 .in { display: flex; flex-direction: column; gap: 12px; padding: 14px; min-width: 0; }
 h2 { margin: 0; font-size: 13.5px; }
 .f { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); min-width: 0; }

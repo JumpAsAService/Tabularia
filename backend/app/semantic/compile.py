@@ -703,14 +703,12 @@ def compile_flatten(model: Model, schemas: dict[str, Schema | None], sources: di
     """The wide table of a materialized model: the facts' rows, every attribute as a column named
     after it (its date levels too), then the columns the measures read as `alias.column`.
 
-    Which attributes: those not hidden, and the hidden ones a hierarchy or a row rule needs, whose
-    consumers ask the table for them. Which tables: those that give a column (a table that gives
-    none is not joined)."""
+    Which attributes: all of them, the hidden ones too. A hidden attribute is only not offered alone
+    in the designer: a filter, a hierarchy, a row rule or a semi-additive list may still use it, and
+    a question over the written table must answer as the live one does. Which tables: those that
+    give a column (a table that gives none is not joined)."""
     b = _setup(model, schemas, sources, engine, now, None)
-    wanted = {a.name for a in model.attributes if not a.hidden}
-    wanted |= {a for _, levels in model.hierarchies for lv in levels for a in [model.level(lv)[0].name]}
-    wanted |= {r.attribute for r in model.row_rules}
-    wanted |= {name for m in model.measures for name, _ in m.semi_additive}  # a semi-additive measure orders by them
+    wanted = {a.name for a in model.attributes}
     columns: list[Column] = []
     names: list[str] = []
     for a in model.attributes:

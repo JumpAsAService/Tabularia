@@ -328,8 +328,9 @@ routes is in the package's docstring) does this:
 - **Keys.** The check, with `keys`, counts per dimension the keys that repeat (compound keys as a
   whole, NULLs not counted); a repeated key is the warning `key_repeats`, the sums are inflated as
   documented, and a question that does not need that table does not meet the repetition.
-- **Wide table.** Hidden attributes are in `flatten` only if a hierarchy or a row rule uses them. A
-  question can be compiled over the written table (`flat`) with the same compiler: one table, the
+- **Wide table.** Every attribute is in `flatten`, the hidden ones too (decided 2026-12-12: a hidden attribute is
+  only not offered alone, a filter may still use it, and a question over the written table must answer as the live
+  one does). A question can be compiled over the written table (`flat`) with the same compiler: one table, the
   columns by the attributes' names.
 
 ## Asking (piece 4a): what the gateway decided
@@ -402,7 +403,8 @@ published`): a model that was not verified is not published. The audit of the pu
 ## Materializing
 
 When `mode` is `materialized`, a run writes the joined table: the facts' rows (one row per
-fact row: the grain does not change), every non-hidden attribute as a column named after
+fact row: the grain does not change), every attribute (the hidden ones too, see «Ask as, who writes the permissions, and
+the small ones») as a column named after
 it (date levels included), and every fact column a measure needs, named `alias.column`.
 Measures are not stored as values — they are aggregates, computed when the table is asked.
 Asking a materialized model reads that table with the same compiler (one table, no joins).
@@ -494,7 +496,7 @@ list (by folder), create, read, save the draft, publish, versions, restore, rena
 duplicate, delete (to the trash), `check` (expressions and keys, on the draft or a
 version), `query`, `run` (materialize now), `schedule`. Plus what every object of a folder
 has: the folder's contents list, the search, Explore's recent items, the audit
-(`semantic_model.*`), the trash and the deleted-user references.
+(`semantic_model.*`), the trash and the deleted-user references. Later additions: `rule-writers` and `ask-as` (see «Ask as, who writes the permissions, and the small ones»).
 
 ## The designer
 
@@ -720,6 +722,63 @@ Where the text of «Semi-additive measures» above was silent, this is what the 
 - **Renaming** an attribute renames it in the lists. **Removing** an attribute (or the table it is on) **leaves the items
   that name it**, as it leaves the row rules: dropping them would turn a stock into a sum over time without a word. The
   confirmation says how many stay, and the gateway refuses the model until they are changed or removed.
+
+## Ask as, who writes the permissions, and the small ones: what was decided
+
+Decided with the owner on 2026-12-12; the gateway (`api/semantic_models_ask.go`, `api/semantic_models_writers.go`), the engine
+(`app/semantic/compile.py`) and the designer do this.
+
+**Ask as** (the promise of «Row rules»)
+
+- `POST /semantic-models/{id}/query` takes `as`: `{"user_id": N}` or `{"group_id": N}`, exactly one. It needs EDIT on the model's
+  folder (403 otherwise), on the draft and on the published version alike. The authority over the tables is unchanged (the draft
+  reads with the asker's rights, a published version with `published_by`'s); only the identity sent to the engine for the row rules
+  (`asker`) changes: for a person, their login and e-mail (the same address) and the names of their groups, those with an `@`
+  excluded; for a group, `{login: "", email: "", groups: [that group]}` and nothing else. A person who does not exist, is not
+  active or is a service account (one answer for the three: an id must not tell who is behind it), a group that does not exist, and
+  a group whose name contains an `@` are a 422; a body with both or neither is a 422.
+- **On the published version, `as` follows the rules of `explain`**: it needs that the asker reads every table the version reads
+  (403 otherwise). The publisher's authority reads those tables, so asking as someone the rules let see more would hand an editor
+  who cannot read the facts the very rows the rules keep from them. On the draft the tables are read with the asker's own rights,
+  and `as` gives nothing they could not take by editing the rules.
+- A model **without row rules ignores `as`**: no error, no mention in the answer or in the audit. With rules the answer carries
+  `as: {kind: "user"|"group", user_id|group_id, label}` (the e-mail or the group's name), and the audit of `semantic_model.query`
+  carries the same `as` (who was impersonated); the question is audited as the asker's. The `label` of a person is their e-mail
+  masked for an observer, as the search shows it. Nothing is cached, as for every question;
+  `explain` with `as` follows the rules of `explain` (EDIT, and every table readable by the asker for a published version).
+- `GET /semantic-models/{id}/ask-as?q=` (EDIT) finds who may be asked as: active people whose e-mail or name contains `q`
+  (from two characters on, so the route is no directory; at most 10), and groups by name (at most 10, no group with an `@`). A person's
+  e-mail is masked for an observer, as everywhere. **To be confirmed by the owner:** this lets any editor of a model search the
+  people of the installation by name; the alternative is to restrict it to administrators.
+- In the designer, the Question tab shows **Ask as** only to whoever edits a model whose saved draft has row rules: yourself by
+  default, a search that lists groups and people as buttons (reached with Tab and Enter), a reset. Above the answer a band says «Answer as
+  X: the row rules are X's». The question is asked again when the choice changes.
+
+**Who can write the permissions**
+
+- `GET /semantic-models/{id}/rule-writers?datasource_id=N` (EDIT on the model; the caller must read the datasource, else 404 as for
+  any datasource they may not see). It answers who has EDIT or more on the datasource's folder, by a grant there or on a folder above:
+  the people and groups the grants name (groups first, at most 8 of them in all, `more` counts the rest), and `open_wider` when an
+  active person (administrators left out) who can write it, by a grant or through a group, has no EDIT on the model's folder, with up
+  to 5 of them in `without_edit` and their count. **The names are told only to whoever manages that folder** (`listed`: the folder's
+  own sharing page is MANAGE's): to anyone else only `open_wider` and no name, no count, no folder.
+- The row rule's editor shows the line and the warning, for whoever edits; the route reads the datasource the rule names now, saved or
+  not.
+
+**The small ones**
+
+- **Wide table.** `flatten` writes every attribute, the hidden ones too (and their date levels): a hidden attribute is only not
+  offered alone, a filter may still use it, and a question over the written table has to answer as the live one does (a test asks
+  the same filtered question both ways). **Hidden is not secret**: whoever reads the folder of the written table reads a hidden
+  attribute's column as any other; the guide says so.
+- **Mode in the lists.** The lists of models (`GET /semantic-models`, `GET /projects/{id}/semantic-models`) and the detail carry
+  `mode`: the mode of the **published** version (`live` or `materialized`), null when never published. The flow group catalog offers only
+  models published as materialized.
+- **Publishing with `base_hash`.** `POST /semantic-models/{id}/publish` takes an optional body `{"base_hash": "…"}`, the `draft_hash`
+  the caller looked at. When it is not the draft's now, the answer is the 409 of a stale save (`draft_hash` is the current one) and nothing
+  is published. Without a body or without the field, nothing changes. The designer always sends it.
+- **The page's failures.** A failed first read shows its words and a **Try again** button. A 403 on a save, a check or a publication
+  turns the page read-only with a message (what was typed stays on screen).
 
 ## Not in this spec
 

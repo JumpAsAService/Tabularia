@@ -386,12 +386,29 @@ def test_flatten_is_the_facts_rows_with_every_attribute_and_the_columns_the_meas
     assert rows["c9"]["Regione"] is None and rows["c9"]["sales.amount"] == 40.0
 
 
-def test_flatten_leaves_out_the_hidden_attributes_a_hierarchy_and_a_rule_do_not_need(world):
+def test_flatten_writes_every_attribute_the_hidden_ones_too(world):
     m = F.model()
     m["attributes"][2]["hidden"] = True  # Fascia: hidden and in no hierarchy
     m["attributes"][0]["hidden"] = True  # Cliente: hidden, but a hierarchy drills down to it
     names = [c["name"] for c in F.World(world.storage, model_json=m).compile(form="flatten")["plan"]["columns"]]
-    assert "Fascia" not in names and "Cliente" in names
+    assert "Fascia" in names and "Cliente" in names
+
+
+def test_a_filter_on_a_hidden_attribute_answers_alike_live_and_over_the_wide_table(storage):
+    """A hidden attribute is still usable in a filter: the written table must have it, or a question over it fails."""
+    m = F.model()
+    m["attributes"][2]["hidden"] = True  # Fascia: hidden and in no hierarchy
+    live = F.World(storage, model_json=m)
+    plan = live.compile(form="flatten")["plan"]
+    src = live.sources["sales"].__class__
+    dest = src(bucket=plan["bucket"], key="datasets/semantic_wide_hidden.parquet")
+    live.engine.run(src(bucket=plan["bucket"], key=plan["input_key"]), plan["operations"], dest, use_cache=False)
+    cols = live.engine.preview(dest, [], limit=1, use_cache=False).columns
+    flat = {"bucket": dest.bucket, "key": dest.key, "columns": [{"name": c.name, "dtype": c.dtype} for c in cols]}
+    for q in [{"measures": ["Ricavi"], "attributes": ["Regione"], "filters": [{"attribute": "Fascia", "op": "in", "values": ["Giovani"]}]},
+              {"measures": ["Ricavi", "Righe"], "filters": [{"attribute": "Fascia", "op": "!=", "value": "Giovani"}]}]:
+        rows = live.rows(q)
+        assert rows and rows == live.rows(q, flat=flat), q
 
 
 def test_a_table_that_gives_no_column_is_not_joined_in_the_wide_table(world):

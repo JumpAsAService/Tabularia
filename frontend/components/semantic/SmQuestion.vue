@@ -5,16 +5,17 @@
 // below, with «Show chain» (what the engine ran) for whoever may see it.
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CircleAlert, Filter, LoaderCircle, Play, Plus, Ruler, Hash, X } from 'lucide-vue-next'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CircleAlert, Filter, LoaderCircle, Play, Plus, Ruler, Hash, UserRound, Users, X } from 'lucide-vue-next'
 import DataGrid from '~/components/ui/DataGrid.vue'
 import Select from '~/components/ui/Select.vue'
+import SmAskAs from '~/components/semantic/SmAskAs.vue'
 import {
   FILTER_OPS, answerWarnings, dropField, levelChoices, measuresOf, moveField, noRowsVisible, opArity, placeField,
-  type PanelFilter, type PanelQuestion, type SmModel, type ValueKind,
+  type PanelFilter, type PanelQuestion, type SmAskAs as SmAskAsValue, type SmModel, type ValueKind,
 } from '~/composables/semanticDesign'
 import { draggedSemantic, endSemanticDrag, semanticDragOf } from '~/composables/semanticDrag'
 import type { PreviewResult } from '~/composables/useApi'
-import type { SemanticAnswer } from '~/composables/useSemanticModels'
+import type { SemanticAnswer, SemanticAskAsFound } from '~/composables/useSemanticModels'
 
 const props = defineProps<{
   model: SmModel
@@ -32,11 +33,16 @@ const props = defineProps<{
   version: 'draft' | 'published'
   keyHint: string
   kindOf: (attribute: string) => ValueKind
+  /** «ask as» is offered (EDIT, and the model has row rules to try) */
+  canAskAs?: boolean
+  askAs?: SmAskAsValue | null
+  findAskAs?: (q: string, signal: AbortSignal) => Promise<SemanticAskAsFound>
 }>()
 const emit = defineEmits<{
   (e: 'update:question', q: PanelQuestion): void
   (e: 'ask'): void
   (e: 'explain', on: boolean): void
+  (e: 'update:askAs', v: SmAskAsValue | null): void
 }>()
 const { t } = useI18n()
 
@@ -172,7 +178,10 @@ const sortBy = computed(() => props.question.sort?.by ?? null)
       </div>
     </section>
 
+    <SmAskAs v-if="canAskAs && findAskAs" :model-value="askAs ?? null" :find="findAskAs" @update:model-value="emit('update:askAs', $event)" />
+
     <div class="ans" aria-live="polite">
+      <p v-if="answer?.as" class="asband small" role="status" data-as-band><UserRound v-if="answer.as.kind === 'user'" :size="13" aria-hidden="true" /><Users v-else :size="13" aria-hidden="true" /> {{ $t('semanticDesigner.askedAs', { who: answer.as.label }) }}</p>
       <p class="src small muted">
         <template v-if="version === 'draft'">{{ $t('semanticDesigner.askingDraft') }}</template>
         <template v-else>{{ $t('semanticDesigner.askingPublished') }}</template>
@@ -232,6 +241,7 @@ const sortBy = computed(() => props.question.sort?.by ?? null)
 .ask { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
 .ans { display: flex; flex-direction: column; gap: 8px; min-height: 0; flex: 1; }
 .src { margin: 0; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.asband { margin: 0; display: flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid color-mix(in srgb, var(--warning) 50%, var(--border)); border-radius: var(--radius-control); background: var(--bg-soft); color: var(--warning); font-weight: 600; overflow-wrap: anywhere; }
 .late { color: var(--warning); display: inline-flex; align-items: center; gap: 4px; }
 .link { border: 0; background: transparent; box-shadow: none; color: var(--accent-hi); font-size: 12px; padding: 0 0 0 8px; margin-left: auto; }
 .link:hover { box-shadow: none; text-decoration: underline; text-underline-offset: 2px; }

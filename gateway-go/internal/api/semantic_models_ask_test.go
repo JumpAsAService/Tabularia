@@ -1238,3 +1238,287 @@ func TestAPublicationIsRecordedWhateverFailsAfterIt(t *testing.T) {
 		t.Errorf("the audit of the publication: %v", got)
 	}
 }
+
+func TestAskingAsSomeoneChangesOnlyTheIdentityOfTheRowRules(t *testing.T) {
+	w := newSemanticWorld(t)
+	hr := w.folderOf("HR", w.editor)
+	permsID, _ := w.ds("who_sees_what", hr)
+	g := w.mk("groups", row{"name": "analisti"})
+	w.mk("user_groups", row{"user_id": w.viewer.ID, "group_id": g})
+	ceo := w.mk("groups", row{"name": "ceo@azienda.it"})
+	gone := w.user("gone", false)
+	if _, err := w.db.Exec(w.ctx, `UPDATE users SET is_active = false WHERE id = $1`, gone.ID); err != nil {
+		t.Fatal(err)
+	}
+	ruled := w.create(w.editor, w.folder, "Ruled", w.model(map[string]any{"row_rules": []any{map[string]any{
+		"attribute": "Cliente", "permissions": map[string]any{"datasource_id": permsID, "who": "utente", "value": "cliente"}}}}))
+	w.publish(w.editor, ruled.ID)
+	plain := w.create(w.editor, w.folder, "Plain", w.model(nil))
+	w.publish(w.editor, plain.ID)
+	q := func(as any) map[string]any {
+		return map[string]any{"measures": []string{"Ricavi"}, "as": as}
+	}
+
+	// as a person: their login, e-mail and groups reach the engine; the tables are the same as ever
+	before := len(w.eng.calls("/semantic/query"))
+	rec, a := w.ask(w.editor, ruled.ID, q(map[string]any{"user_id": w.viewer.ID}))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("as a person: %d %s", rec.Code, rec.Body)
+	}
+	got := w.eng.last(t, "/semantic/query").Body
+	asker := got["asker"].(map[string]any)
+	if asker["email"] != w.viewer.Email || asker["login"] != w.viewer.Email || fmt.Sprint(asker["groups"]) != "[analisti]" {
+		t.Errorf("the asker as a person: %v", asker)
+	}
+	if len(w.eng.calls("/semantic/query")) != before+1 {
+		t.Errorf("one question reached the engine")
+	}
+	var raw map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &raw)
+	if as, _ := raw["as"].(map[string]any); as == nil || as["kind"] != "user" || as["label"] != w.viewer.Email {
+		t.Errorf("the answer says who it was as: %v", raw["as"])
+	}
+	_ = a
+	// as a group: that group alone, no login, no e-mail
+	if rec, _ = w.ask(w.editor, ruled.ID, q(map[string]any{"group_id": g})); rec.Code != http.StatusOK {
+		t.Fatalf("as a group: %d %s", rec.Code, rec.Body)
+	}
+	asker = w.eng.last(t, "/semantic/query").Body["asker"].(map[string]any)
+	if asker["login"] != "" || asker["email"] != "" || fmt.Sprint(asker["groups"]) != "[analisti]" {
+		t.Errorf("the asker as a group: %v", asker)
+	}
+	// the audit says who was impersonated
+	var audited bool
+	for _, e := range w.audited("semantic_model.query") {
+		if as, ok := e["detail"].(map[string]any)["as"].(map[string]any); ok && as["kind"] == "group" && as["label"] == "analisti" {
+			audited = true
+		}
+	}
+	if !audited {
+		t.Errorf("the audit does not say who the question was asked as: %v", w.audited("semantic_model.query"))
+	}
+	// it needs EDIT, even on the published version
+	if rec, _ = w.ask(w.viewer, ruled.ID, q(map[string]any{"user_id": w.editor.ID})); rec.Code != http.StatusForbidden {
+		t.Errorf("a viewer asking as: %d %s", rec.Code, rec.Body)
+	}
+	// a person who is gone, one who does not exist, a group that does not, one named like an e-mail, both, neither: 422
+	for what, as := range map[string]any{
+		"deactivated": map[string]any{"user_id": gone.ID}, "missing person": map[string]any{"user_id": 999999},
+		"missing group": map[string]any{"group_id": 999999}, "e-mail group": map[string]any{"group_id": ceo},
+		"both": map[string]any{"user_id": w.viewer.ID, "group_id": g}, "neither": map[string]any{},
+	} {
+		if rec, _ = w.ask(w.editor, ruled.ID, q(as)); rec.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%s: %d %s", what, rec.Code, rec.Body)
+		}
+	}
+	// a model with no row rules ignores it, with no error and no mention
+	if rec, _ = w.ask(w.editor, plain.ID, q(map[string]any{"user_id": w.viewer.ID})); rec.Code != http.StatusOK {
+		t.Fatalf("no row rules: %d %s", rec.Code, rec.Body)
+	}
+	if asker = w.eng.last(t, "/semantic/query").Body["asker"].(map[string]any); asker["email"] != w.editor.Email {
+		t.Errorf("a model with no rules is asked as the asker: %v", asker)
+	}
+	if strings.Contains(rec.Body.String(), `"as"`) {
+		t.Errorf("the answer mentions an ignored as: %s", rec.Body)
+	}
+}
+
+type semanticWritersAnswer struct {
+	Listed bool `json:"listed"`
+	Folder *struct {
+		Name string `json:"name"`
+	} `json:"folder"`
+	People []struct {
+		Email string `json:"email"`
+	} `json:"people"`
+	Groups []struct {
+		Name string `json:"name"`
+	} `json:"groups"`
+	More         int  `json:"more"`
+	OpenWider    bool `json:"open_wider"`
+	WithoutCount int  `json:"without_edit_count"`
+	WithoutEdit  []struct {
+		Email string `json:"email"`
+	} `json:"without_edit"`
+}
+
+func TestWhoWritesAPermissionsDatasourceIsToldToWhoManagesItsFolderAndTheWarningToWhoEditsTheModel(t *testing.T) {
+	w := newSemanticWorld(t)
+	hr := w.folderOf("HR", w.editor)
+	permsID, _ := w.ds("who_sees_what", hr)
+	m := w.create(w.editor, w.folder, "Ruled", w.model(nil))
+	get := func(u *auth.User, ds any) (*httptest.ResponseRecorder, semanticWritersAnswer) {
+		rec := w.call(u, http.MethodGet, w.path(m.ID, fmt.Sprintf("/rule-writers?datasource_id=%v", ds)), nil)
+		var a semanticWritersAnswer
+		_ = json.Unmarshal(rec.Body.Bytes(), &a)
+		return rec, a
+	}
+	// nobody writes it but the administrators: nothing to warn of
+	if rec, a := get(w.editor, permsID); rec.Code != http.StatusOK || a.OpenWider || a.Listed {
+		t.Fatalf("an editor who only views the folder: %d %s", rec.Code, rec.Body)
+	}
+	// someone writes the permissions and does not edit the model: the warning, with no name for who only views the folder
+	hrWriter := w.user("hrwriter", false)
+	w.mk("permissions", row{"project_id": hr, "user_id": hrWriter.ID, "capability": "edit"})
+	rec, a := get(w.editor, permsID)
+	if rec.Code != http.StatusOK || !a.OpenWider || a.Listed || a.Folder != nil || len(a.People) != 0 || len(a.WithoutEdit) != 0 {
+		t.Fatalf("who only views the folder is told the warning and no name: %s", rec.Body)
+	}
+	if strings.Contains(rec.Body.String(), "hrwriter") {
+		t.Errorf("a name leaks: %s", rec.Body)
+	}
+	// whoever manages the folder is told who: a person, a group (and the people in it count too)
+	w.mk("permissions", row{"project_id": hr, "user_id": w.editor.ID, "capability": "manage"})
+	g := w.mk("groups", row{"name": "payroll"})
+	member := w.user("member", false)
+	w.mk("user_groups", row{"user_id": member.ID, "group_id": g})
+	w.mk("permissions", row{"project_id": hr, "group_id": g, "capability": "edit"})
+	_, a = get(w.editor, permsID)
+	if !a.Listed || a.Folder == nil || a.Folder.Name != "HR" || !a.OpenWider {
+		t.Fatalf("who manages the folder: %+v", a)
+	}
+	people := []string{}
+	for _, p := range a.People {
+		people = append(people, p.Email)
+	}
+	if fmt.Sprint(people) != "[editor@x.test hrwriter@x.test]" || len(a.Groups) != 1 || a.Groups[0].Name != "payroll" {
+		t.Errorf("who can write: %v %+v", people, a.Groups)
+	}
+	// the people without EDIT on the model: the one and the member of the group (the editor has it)
+	if a.WithoutCount != 2 || len(a.WithoutEdit) != 2 {
+		t.Errorf("who lacks EDIT on the model: %+v", a)
+	}
+	// give them EDIT on the model's folder: no warning
+	w.mk("permissions", row{"project_id": w.folder, "user_id": hrWriter.ID, "capability": "edit"})
+	w.mk("permissions", row{"project_id": w.folder, "group_id": g, "capability": "edit"})
+	if _, a = get(w.editor, permsID); a.OpenWider || a.WithoutCount != 0 {
+		t.Errorf("everybody who writes edits the model: %+v", a)
+	}
+	// more than a handful: the rest are counted
+	for i := 0; i < 10; i++ {
+		u := w.user(fmt.Sprintf("extra%02d", i), false)
+		w.mk("permissions", row{"project_id": hr, "user_id": u.ID, "capability": "edit"})
+	}
+	if _, a = get(w.editor, permsID); len(a.People)+len(a.Groups) != smWritersShown || a.More != 5 {
+		t.Errorf("a handful and the rest: %d people, %d groups, %d more", len(a.People), len(a.Groups), a.More)
+	}
+	// who may not edit the model is refused; a datasource the caller cannot read is a 404, as one that is not there; no id is a 422
+	if rec, _ := get(w.viewer, permsID); rec.Code != http.StatusForbidden {
+		t.Errorf("a viewer: %d", rec.Code)
+	}
+	secret := w.folderOf("Secret")
+	secretID, _ := w.ds("secret_perms", secret)
+	for what, ds := range map[string]any{"unreadable": secretID, "missing": 999999} {
+		if rec, _ := get(w.editor, ds); rec.Code != http.StatusNotFound {
+			t.Errorf("%s: %d %s", what, rec.Code, rec.Body)
+		}
+	}
+	if rec, _ := get(w.editor, "x"); rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("no id: %d", rec.Code)
+	}
+}
+
+func TestTheCandidatesToAskAsAreFoundByNameForWhoEditsTheModel(t *testing.T) {
+	w := newSemanticWorld(t)
+	m := w.create(w.editor, w.folder, "Ruled", w.model(nil))
+	w.user("maria", false)
+	gone := w.user("marco", false)
+	if _, err := w.db.Exec(w.ctx, `UPDATE users SET is_active = false WHERE id = $1`, gone.ID); err != nil {
+		t.Fatal(err)
+	}
+	w.mk("groups", row{"name": "marketing"})
+	w.mk("groups", row{"name": "mar@x.it"})
+	w.mk("groups", row{"name": "sales"})
+	find := func(u *auth.User, q string) (int, semanticAskAsOut) {
+		rec := w.call(u, http.MethodGet, w.path(m.ID, "/ask-as?q="+q), nil)
+		var out semanticAskAsOut
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return rec.Code, out
+	}
+	code, out := find(w.editor, "mar")
+	if code != http.StatusOK || len(out.People) != 1 || out.People[0].Email != "maria@x.test" || len(out.Groups) != 1 || out.Groups[0].Name != "marketing" {
+		t.Errorf("a search: %d %+v", code, out)
+	}
+	// one character lists no people, and a group named like an e-mail is never offered
+	if _, out = find(w.editor, "m"); len(out.People) != 0 || len(out.Groups) != 1 {
+		t.Errorf("a short search: %+v", out)
+	}
+	if code, _ = find(w.viewer, "mar"); code != http.StatusForbidden {
+		t.Errorf("a viewer: %d", code)
+	}
+	if code, _ = find(w.editor, strings.Repeat("x", 101)); code != http.StatusUnprocessableEntity {
+		t.Errorf("a long search: %d", code)
+	}
+}
+
+// Asking as someone else on the published version is for whoever reads every table it reads: the
+// publisher's authority reads them, and the rules of someone who sees more would hand an editor who
+// cannot read the facts the rows the rules keep from them.
+func TestAskingAsSomeoneOnThePublishedVersionIsForWhoReadsEveryTableItReads(t *testing.T) {
+	w := newSemanticWorld(t)
+	secret := w.folderOf("Secret", w.editor)
+	hiddenID, _ := w.ds("payroll_secret", secret)
+	permsID, _ := w.ds("who_sees_what", secret)
+	m := w.create(w.editor, w.folder, "Pay", w.model(map[string]any{
+		"facts": map[string]any{"alias": "sales", "datasource_id": hiddenID},
+		"row_rules": []any{map[string]any{"attribute": "Cliente",
+			"permissions": map[string]any{"datasource_id": permsID, "who": "utente", "value": "cliente"}}}}))
+	w.publish(w.editor, m.ID)
+	// may edit the model, reads none of its tables
+	editor2 := w.user("editor2", false)
+	w.mk("permissions", row{"project_id": w.folder, "user_id": editor2.ID, "capability": "edit"})
+	q := func(as any) map[string]any {
+		return map[string]any{"measures": []string{"Ricavi"}, "version": "published", "as": as}
+	}
+	before := len(w.eng.calls("/semantic/query"))
+	rec, a := w.ask(editor2, m.ID, q(map[string]any{"user_id": w.editor.ID}))
+	if rec.Code != http.StatusForbidden || a.Detail != smAsReads {
+		t.Fatalf("an editor who reads no table asking as someone: %d %s", rec.Code, rec.Body)
+	}
+	if len(w.eng.calls("/semantic/query")) != before {
+		t.Errorf("the engine was asked a question that was refused")
+	}
+	// their own question is still answered, with their own rules
+	if rec, _ := w.ask(editor2, m.ID, q(nil)); rec.Code != http.StatusOK {
+		t.Fatalf("their own question: %d %s", rec.Code, rec.Body)
+	}
+	if asker := w.eng.last(t, "/semantic/query").Body["asker"].(map[string]any); asker["email"] != editor2.Email {
+		t.Errorf("their own question is asked as them: %v", asker)
+	}
+	// whoever reads every table may
+	if rec, _ := w.ask(w.editor, m.ID, q(map[string]any{"user_id": editor2.ID})); rec.Code != http.StatusOK {
+		t.Fatalf("an editor who reads the tables asking as someone: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// The person asked as is a person: a service account is refused as one that does not exist, and an
+// observer reads the e-mail of who it was masked, as the search shows it.
+func TestAskingAsAServiceAccountIsRefusedAndAnObserverReadsTheEmailMasked(t *testing.T) {
+	w := newSemanticWorld(t)
+	hr := w.folderOf("HR", w.editor)
+	permsID, _ := w.ds("who_sees_what", hr)
+	m := w.create(w.editor, w.folder, "Ruled", w.model(map[string]any{"row_rules": []any{map[string]any{
+		"attribute": "Cliente", "permissions": map[string]any{"datasource_id": permsID, "who": "utente", "value": "cliente"}}}}))
+	w.publish(w.editor, m.ID)
+	bot := w.user("bot", false)
+	if _, err := w.db.Exec(w.ctx, `UPDATE users SET is_service = true WHERE id = $1`, bot.ID); err != nil {
+		t.Fatal(err)
+	}
+	rec, a := w.ask(w.editor, m.ID, map[string]any{"measures": []string{"Ricavi"}, "as": map[string]any{"user_id": bot.ID}})
+	if rec.Code != http.StatusUnprocessableEntity || a.Detail != "There is no active person to ask as" {
+		t.Errorf("a service account: %d %s", rec.Code, rec.Body)
+	}
+	watcher := w.user("watcher", false)
+	if _, err := w.db.Exec(w.ctx, `UPDATE users SET is_observer = true WHERE id = $1`, watcher.ID); err != nil {
+		t.Fatal(err)
+	}
+	w.mk("permissions", row{"project_id": w.folder, "user_id": watcher.ID, "capability": "edit"})
+	w.mk("permissions", row{"project_id": hr, "user_id": watcher.ID, "capability": "view"})
+	rec, _ = w.ask(watcher, m.ID, map[string]any{"measures": []string{"Ricavi"}, "as": map[string]any{"user_id": w.viewer.ID}})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("an observer who edits the model: %d %s", rec.Code, rec.Body)
+	}
+	if strings.Contains(rec.Body.String(), w.viewer.Email) {
+		t.Errorf("an observer reads the e-mail in clear: %s", rec.Body)
+	}
+}
