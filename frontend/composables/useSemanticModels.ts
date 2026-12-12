@@ -9,6 +9,22 @@
  * since it was published. */
 export type SemanticState = 'draft' | 'published' | 'modified'
 
+/** A warning of an answer or of a check: `code` (`key_repeats`, `no_rows_visible`, …) and the
+ * words, in English as the engine says them; the keys that repeat name their `table` (an alias). */
+export interface SemanticWarning {
+  code?: string
+  message?: string
+  table?: string
+  repeated_keys?: number
+  [k: string]: unknown
+}
+
+/** What the last scan of the keys found, of the published version and of the draft apart. */
+export interface SemanticLastCheck {
+  published: { checked_at: string, version: number, checked: number, tables: SemanticWarning[], warnings: SemanticWarning[] } | null
+  draft: { checked_at: string, draft_hash: string, checked: number, tables: SemanticWarning[], warnings: SemanticWarning[] } | null
+}
+
 /** A model of GET /semantic-models and GET /projects/{id}/semantic-models: never its draft. */
 export interface SemanticModel {
   id: number
@@ -26,7 +42,7 @@ export interface SemanticModel {
   run_schedule: string | null
   run_scheduled_by: number | null
   next_run_at: string | null
-  last_check: unknown
+  last_check: SemanticLastCheck | null
   created_at: string
   updated_at: string
   /** EDIT on its folder */
@@ -74,11 +90,14 @@ export interface SemanticModelUpdate {
 }
 
 /** One thing wrong with one element of a model: where it is (`tables[1].join.from`), the
- * element in words and what is wrong, in English as the gateway says it. */
+ * element in words and what is wrong, in English as the gateway says it. The engine's problems
+ * with a formula also say which characters (`pos`, `length`). */
 export interface SemanticProblem {
   path: string
   item?: string
   message: string
+  pos?: number
+  length?: number
 }
 
 /** The 422 of a save, a create or a publish whose model has problems: one entry per element. */
@@ -91,6 +110,56 @@ export interface SemanticRefused {
 export interface SemanticStale {
   detail: string
   draft_hash: string
+}
+
+/** A filter of a question: the values are already of the attribute's kind (numbers as numbers). */
+export interface SemanticFilter {
+  attribute: string
+  op: '=' | '!=' | '<' | '<=' | '>' | '>=' | 'in' | 'not_in' | 'between' | 'is_null' | 'not_null'
+  value?: unknown
+  values?: unknown[]
+}
+
+/** The body of POST /semantic-models/{id}/query (spec «Asking a question»). */
+export interface SemanticAsk {
+  measures: string[]
+  attributes: string[]
+  filters?: SemanticFilter[]
+  sort?: { by: string, direction: 'asc' | 'desc' }[]
+  limit?: number
+  /** `published` (the default) or `draft` (EDIT only) */
+  version?: 'published' | 'draft'
+  /** the chain the engine ran (EDIT, and every table readable by the asker) */
+  explain?: boolean
+}
+
+export interface SemanticAnswerColumn { name: string, kind: string, format: string | null }
+
+export interface SemanticAnswer {
+  columns: SemanticAnswerColumn[]
+  rows: Record<string, any>[]
+  /** more groups existed than the limit */
+  truncated: boolean
+  warnings: SemanticWarning[]
+  datasources: { id: number, name: string }[]
+  /** the version asked; null for the draft */
+  version: number | null
+  engine: string
+  chain?: unknown
+}
+
+/** The body of POST /semantic-models/{id}/check. */
+export interface SemanticCheckAsk {
+  version?: 'draft' | number
+  /** also scan the dimensions for keys that repeat (reads the tables) */
+  keys?: boolean
+}
+
+export interface SemanticChecked {
+  problems: SemanticProblem[]
+  keys: unknown[] | null
+  warnings: SemanticWarning[]
+  last_check: SemanticLastCheck | null
 }
 
 /** A model of the list as a row of Explore: the detail's own fields without the draft. */
@@ -126,6 +195,12 @@ export function useSemanticModels() {
     publish: (id: number) => apiFetch<SemanticModelDetail>(`/semantic-models/${id}/publish`, { method: 'POST' }),
     versions: (id: number) => apiFetch<SemanticVersionListed[]>(`/semantic-models/${id}/versions`),
     version: (id: number, version: number) => apiFetch<SemanticVersion>(`/semantic-models/${id}/versions/${version}`),
+    /** asks the model in its own terms; `version: 'draft'` needs EDIT */
+    query: (id: number, body: SemanticAsk, signal?: AbortSignal) =>
+      apiFetch<SemanticAnswer>(`/semantic-models/${id}/query`, { method: 'POST', body, signal }),
+    /** checks the model's formulas and the datasources it names, and with `keys` scans the dimensions (EDIT) */
+    check: (id: number, body: SemanticCheckAsk, signal?: AbortSignal) =>
+      apiFetch<SemanticChecked>(`/semantic-models/${id}/check`, { method: 'POST', body, signal }),
     /** puts that version's model into the draft; what is published stays as it was */
     restore: (id: number, version: number) =>
       apiFetch<SemanticModelDetail>(`/semantic-models/${id}/versions/${version}/restore`, { method: 'POST' }),

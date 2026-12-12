@@ -1,21 +1,51 @@
 <script setup lang="ts">
-// A semantic model, piece 1 (docs/specs/semantic-models.md): its name and description, whether
-// the draft is unpublished, published or edited since, the versions with Restore (into the
-// draft, never over what is published) and Publish. The designer comes in a later piece: here
-// the draft is read as counts, not edited. Whoever has VIEW on the folder reads, whoever has
-// EDIT changes; for anyone else the model does not exist.
-import { computed, onMounted, ref } from 'vue'
+// The semantic model designer (docs/specs/semantic-models.md, «The designer»): two tabs under the bar on
+// top (name, state, Save, Verify, Publish, mode). «Diagram» is the model drawn as a canvas: the catalog
+// of datasources on the left, the tables as cards joined by arrows in the middle, and on the right the
+// measures, hierarchies and row rules with the inspector of what is selected. «Question» tries the
+// model: what is dragged to «Rows» and «Values», the filters, the answer.
+//
+// Saving is explicit, as a SQL script's: Save (Ctrl/Cmd+S) sends the draft with the hash it was opened
+// from. A draft with a mistake of shape is refused whole, so the person keeps editing here and the
+// gateway's problems are shown on the elements they are about. The question always asks the DRAFT as it
+// was saved (an edit is tried before publishing); the page says when it holds changes the answer does
+// not have yet. Whoever has only VIEW asks the published version, and a model never published is, for
+// them, an empty state.
+import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { CircleAlert, Copy, Cuboid, LoaderCircle, Pencil, RotateCcw, Send, Trash2 } from 'lucide-vue-next'
+import { onBeforeRouteLeave } from 'vue-router'
+import {
+  CircleAlert, Copy, Cuboid, LoaderCircle, RotateCcw, Save, Send, ShieldCheck, Trash2, X,
+} from 'lucide-vue-next'
 import { errMessage } from '~/composables/useApi'
+import { keyNames, platformIsMac } from '~/composables/appKeys'
+import { useConnections, type ConnectionInfo } from '~/composables/useConnections'
+import { useDatasources, type DatasourceInfo } from '~/composables/useDatasources'
 import { useFolderPaths } from '~/composables/useFolderPaths'
 import { useFormat } from '~/composables/useFormat'
+import { useProjects, type Project } from '~/composables/useProjects'
 import { useTrashDays } from '~/composables/useTrash'
+import { NODE_W, dropDatasource, freeSpot, nodeHeight, positionsFor } from '~/composables/semanticCanvas'
+import { datasourceDragOf } from '~/composables/semanticDrag'
 import {
-  semanticProblems, semanticStateKey, useSemanticModels,
-  type SemanticModelDetail, type SemanticProblem, type SemanticVersionListed,
+  allTables, attributeKind, attributesOf, buildAsk, canonical, classifyFailure, columnTypeIn, columnsOfTable, emptyQuestion, guessJoin, isAskable,
+  keyWarningsByTable, keyWarningsOf, modelForSave, placeField, positionsOf, pruneQuestion, removeTable, renameInQuestion, renameOf, selectionIn, setJoin,
+  setMaterialized, setMode, setPosition, spotOfSelection, tablesOf, withoutDiagram, withoutProblems,
+  type PanelQuestion, type SmDatasource, type SmModel, type SmPoint, type SmSel,
+} from '~/composables/semanticDesign'
+import {
+  semanticStateKey, useSemanticModels,
+  type SemanticAnswer, type SemanticModelDetail, type SemanticProblem, type SemanticVersionListed, type SemanticWarning,
 } from '~/composables/useSemanticModels'
+import DbDatasourceDialog from '~/components/ui/DbDatasourceDialog.vue'
+import Select from '~/components/ui/Select.vue'
 import SkeletonRows from '~/components/ui/SkeletonRows.vue'
+import SmCanvas from '~/components/semantic/SmCanvas.vue'
+import SmCatalog from '~/components/semantic/SmCatalog.vue'
+import SmFields from '~/components/semantic/SmFields.vue'
+import SmInspector from '~/components/semantic/SmInspector.vue'
+import SmModelParts from '~/components/semantic/SmModelParts.vue'
+import SmQuestion from '~/components/semantic/SmQuestion.vue'
 
 const { t } = useI18n()
 const { confirmAction } = useConfirm()
@@ -23,114 +53,301 @@ const fmtx = useFormat()
 const toast = useToast()
 const route = useRoute()
 const api = useSemanticModels()
+const dsApi = useDatasources()
+const connApi = useConnections()
+const projectsApi = useProjects()
 const folderPaths = useFolderPaths()
 const trashDays = useTrashDays()
+const keys = keyNames(platformIsMac())
 
 const id = Number(route.params.id)
 const detail = ref<SemanticModelDetail | null>(null)
 const versions = ref<SemanticVersionListed[]>([])
+const datasources = ref<SmDatasource[]>([])
+const projects = ref<Project[]>([])
 const loading = ref(true)
 const loadError = ref('')
-const busy = ref(false)
-const problems = ref<SemanticProblem[]>([])
-const editing = ref(false)
-const nameDraft = ref('')
-const descriptionDraft = ref('')
 
+// what is on screen, and what was last saved (to tell what is not saved yet)
+const model = ref<SmModel>({})
+const savedModel = ref('')
+const name = ref('')
+const description = ref('')
+const baseHash = ref('')
+const editable = computed(() => !!detail.value?.editable)
+// the model itself differs from the saved draft, where the cards are put aside: a question would be asked
+// of names it does not have yet. Moving a card is a change to save, but no new question.
+const savedContent = computed(() => (savedModel.value ? canonical(withoutDiagram(JSON.parse(savedModel.value))) : ''))
+const modelDirty = computed(() => editable.value && canonical(withoutDiagram(modelForSave(model.value))) !== savedContent.value)
+const layoutDirty = computed(() => editable.value && canonical(modelForSave(model.value)) !== savedModel.value)
+const textDirty = computed(() => {
+  const d = detail.value
+  return !!d && editable.value && (name.value.trim() !== d.name || description.value !== d.description)
+})
+const dirty = computed(() => !!detail.value && editable.value && (layoutDirty.value || textDirty.value))
 const folderPath = computed(() => folderPaths.pathOf(detail.value?.project_id ?? null) ?? '')
-const counts = computed(() => {
-  const m = detail.value?.model ?? {}
-  const n = (k: string) => (Array.isArray(m[k]) ? m[k].length : 0)
-  return { tables: n('tables'), attributes: n('attributes'), measures: n('measures'), hierarchies: n('hierarchies') }
+const folderOf = (projectId: number) => folderPaths.pathOf(projectId) ?? ''
+
+function apply(d: SemanticModelDetail, keepLocal = false) {
+  detail.value = d
+  baseHash.value = d.draft_hash
+  savedModel.value = canonical(modelForSave(d.model))
+  if (!keepLocal) {
+    model.value = JSON.parse(JSON.stringify(d.model))
+    name.value = d.name
+    description.value = d.description
+  }
+}
+
+const smDatasource = (x: DatasourceInfo): SmDatasource => ({
+  id: x.id, name: x.name, project_id: x.project_id, columns: (x.columns ?? []).map((c) => ({ name: c.name, dtype: c.dtype })),
 })
 
+// ── loading ──────────────────────────────────────────────────────────────────
 async function load() {
   loading.value = true
   try {
-    detail.value = await api.get(id)
-    versions.value = await api.versions(id)
+    let d = await api.get(id)
+    // who may only read sees, and asks, the published version: the draft may hold names it does not have
+    if (!d.editable && d.published_version != null) {
+      const pub = await api.version(id, d.published_version).catch(() => null)
+      if (pub) d = { ...d, model: pub.model }
+    }
+    apply(d)
+    const [v, ds, ps] = await Promise.all([
+      api.versions(id).catch(() => [] as SemanticVersionListed[]),
+      dsApi.list().catch(() => []),
+      projectsApi.list().catch(() => [] as Project[]),
+    ])
+    versions.value = v
+    projects.value = ps
+    datasources.value = ds.map(smDatasource)
     loadError.value = ''
+    checkedWarnings.value = null
+    guessed.value = []
+    // what was selected, or asked, may not be in the draft read now
+    selection.value = selectionIn(model.value, selection.value)
+    question.value = pruneQuestion(question.value, model.value)
+    if (d.published_version != null || d.editable) void ask()
   } catch (e) {
     loadError.value = errMessage(e)
   } finally {
     loading.value = false
   }
 }
-onMounted(load)
 
-// a 409 is the model changed meanwhile (a draft saved by someone else, a move): what is shown
-// is no longer what is there, so it is read again
-function reloadOnConflict(e: any) {
-  if ((e?.response?.status ?? e?.statusCode) === 409) void load()
+// ── editing ──────────────────────────────────────────────────────────────────
+const problems = ref<SemanticProblem[]>([])
+const selection = ref<SmSel>(null)
+const question = ref<PanelQuestion>(emptyQuestion())
+
+const tab = ref<'diagram' | 'question'>('diagram')
+// the dimensions whose join was guessed when they were dropped, and not touched since
+const guessed = ref<string[]>([])
+const joinOf = (m: SmModel, alias: string) => JSON.stringify(tablesOf(m).find((t) => t.alias === alias)?.join ?? null)
+
+function onEdit(next: SmModel, structural: boolean, sel?: SmSel) {
+  // only a rename carries a name over (a new attribute selected while another was is no rename)
+  const renamed = renameOf(model.value, next, selection.value, sel)
+  if (renamed?.kind === 'table') {
+    // a renamed alias touches no join's meaning: a guessed join stays guessed under its new name
+    guessed.value = guessed.value.map((a) => (a === renamed.from ? renamed.to : a))
+  } else if (guessed.value.length) {
+    guessed.value = guessed.value.filter((a) => joinOf(next, a) === joinOf(model.value, a) && joinOf(next, a) !== 'null')
+  }
+  const spot = spotOfSelection(model.value, selection.value)
+  // a structural edit moves the places the problems were found at: they are no use any more
+  problems.value = structural ? [] : spot ? withoutProblems(problems.value, spot.kind, spot.index) : problems.value
+  if (renamed && renamed.kind !== 'table') question.value = renameInQuestion(question.value, renamed.from, renamed.to)
+  model.value = next
+  if (sel !== undefined) selection.value = sel
+  question.value = pruneQuestion(question.value, next)
+}
+/** Only where the cards are changed: the problems stay where they were found, and no new question is made. */
+function onLayout(next: SmModel) {
+  model.value = next
+}
+function place(area: 'rows' | 'values', n: string) {
+  question.value = placeField(question.value, area, n)
 }
 
-function startEdit() {
-  if (!detail.value) return
-  nameDraft.value = detail.value.name
-  descriptionDraft.value = detail.value.description
-  editing.value = true
-}
+const keyWarnings = ref<Record<string, SemanticWarning[]>>({})
+const checkedWarnings = ref<SemanticWarning[] | null>(null)
+const warnedNow = computed(() => {
+  const d = detail.value
+  if (!d) return [] as SemanticWarning[]
+  return checkedWarnings.value ?? keyWarningsOf(d.last_check, d.draft_hash, d.published_version, d.state)
+})
+watch(warnedNow, (ws) => { keyWarnings.value = Object.fromEntries(keyWarningsByTable(ws)) }, { immediate: true })
 
-async function saveInfo() {
-  if (!detail.value || busy.value) return
-  busy.value = true
+// ── saving ───────────────────────────────────────────────────────────────────
+const busy = ref<'' | 'save' | 'check' | 'publish' | 'other'>('')
+const stale = ref<{ hash: string } | null>(null)
+
+/** Saves the draft. True when it is saved (or there was nothing to save). One save at a time: a
+ * second one (Ctrl/Cmd+S pressed again) waits for the first, else it would be sent with the hash
+ * the first one has just made old, and be taken for someone else's save. */
+let saving: Promise<boolean> | null = null
+async function save(): Promise<boolean> {
+  while (saving) {
+    if (!(await saving)) return false
+  }
+  saving = saveNow()
   try {
-    // only what changed: a field sent as it was shown would undo a change made meanwhile
-    const body: { name?: string, description?: string } = {}
-    if (nameDraft.value.trim() !== detail.value.name) body.name = nameDraft.value.trim()
-    if (descriptionDraft.value !== detail.value.description) body.description = descriptionDraft.value
-    if (body.name !== undefined || body.description !== undefined) detail.value = await api.update(id, body)
-    editing.value = false
+    return await saving
+  } finally {
+    saving = null
+  }
+}
+
+async function saveNow(): Promise<boolean> {
+  const d = detail.value
+  if (!d || !editable.value) return true
+  if (!dirty.value) return true
+  if (!name.value.trim()) { toast.error(t('sqlScript.nameRequired')); return false }
+  const sent = canonical(modelForSave(model.value))
+  const was = busy.value
+  busy.value = 'save'
+  try {
+    const saved = await api.update(id, {
+      name: name.value.trim(), description: description.value, model: modelForSave(model.value), base_hash: baseHash.value,
+    })
+    // what was typed while it was going is not lost: the page keeps its model unless it is the one sent
+    const same = canonical(modelForSave(model.value)) === sent
+    apply(saved, !same)
+    if (!same) savedModel.value = canonical(modelForSave(saved.model))
+    else { name.value = saved.name; description.value = saved.description }
+    stale.value = null
+    problems.value = []
+    checkedWarnings.value = null
+    toast.success(t('semanticDesigner.saved'))
+    return true
+  } catch (e) {
+    const f = classifyFailure(e, errMessage)
+    if (f.kind === 'refused') {
+      problems.value = f.problems
+      toast.error(f.problems.length ? t('semanticDesigner.refused', { n: f.problems.length }, f.problems.length) : f.message)
+    } else if (f.kind === 'stale') {
+      stale.value = { hash: f.hash }
+    } else if (f.kind === 'conflict') {
+      toast.error(f.message)
+      await refreshMeta()
+    } else {
+      toast.error(f.message)
+    }
+    return false
+  } finally {
+    busy.value = was
+    if (busy.value === 'save') busy.value = ''
+  }
+}
+
+// the model moved (or was renamed) meanwhile: what the page holds of it is read again, the edits stay
+async function refreshMeta() {
+  try {
+    const d = await api.get(id)
+    const mine = d.draft_hash === baseHash.value
+    // a reader keeps the published version on screen; an editor's asks follow the draft saved now
+    detail.value = d.editable ? d : { ...d, model: detail.value?.model ?? d.model }
+    if (!mine) stale.value = { hash: d.draft_hash }
   } catch (e) {
     toast.error(errMessage(e))
-    reloadOnConflict(e)
+  }
+}
+
+async function reloadDraft() {
+  if (!(await confirmAction(t('semanticDesigner.reloadConfirm'), 'discard'))) return
+  stale.value = null
+  problems.value = []
+  await load()
+}
+
+async function overwrite() {
+  if (!stale.value) return
+  baseHash.value = stale.value.hash
+  stale.value = null
+  await save()
+}
+
+// ── check and publish ────────────────────────────────────────────────────────
+async function verify() {
+  if (!editable.value || busy.value) return
+  if (!(await save())) return
+  busy.value = 'check'
+  try {
+    const r = await api.check(id, { version: 'draft', keys: true })
+    problems.value = r.problems ?? []
+    checkedWarnings.value = r.warnings ?? []
+    if (r.last_check && detail.value) detail.value = { ...detail.value, last_check: r.last_check }
+    if (problems.value.length) toast.error(t('semanticDesigner.checkProblems', { n: problems.value.length }, problems.value.length))
+    else if ((r.warnings ?? []).length) toast.warning?.(t('semanticDesigner.checkWarnings', { n: r.warnings.length }, r.warnings.length))
+    else toast.success(t('semanticDesigner.checkOk'))
+  } catch (e) {
+    const f = classifyFailure(e, errMessage)
+    if (f.kind === 'refused' && f.problems.length) problems.value = f.problems
+    toast.error(f.message)
   } finally {
-    busy.value = false
+    busy.value = ''
   }
 }
 
 async function publish() {
-  if (!detail.value || busy.value) return
-  busy.value = true
+  if (!editable.value || busy.value) return
+  if (!(await save())) return
+  busy.value = 'publish'
   problems.value = []
   try {
-    detail.value = await api.publish(id)
+    const d = await api.publish(id)
+    detail.value = d
+    savedModel.value = canonical(modelForSave(d.model))
+    baseHash.value = d.draft_hash
+    checkedWarnings.value = null
     versions.value = await api.versions(id)
-    toast.success(t('semanticModels.published', { name: detail.value.name, version: detail.value.published_version }))
+    toast.success(t('semanticModels.published', { name: d.name, version: d.published_version }))
+    void ask()
   } catch (e) {
-    problems.value = semanticProblems(e)
-    toast.error(errMessage(e))
-    reloadOnConflict(e)
+    const f = classifyFailure(e, errMessage)
+    if (f.kind === 'refused') problems.value = f.problems
+    else if (f.kind === 'stale' || f.kind === 'conflict') await refreshMeta()
+    toast.error(f.message)
   } finally {
-    busy.value = false
+    busy.value = ''
   }
 }
 
 async function restore(v: SemanticVersionListed) {
-  if (!detail.value || busy.value) return
-  if (!(await confirmAction(t('semanticModels.restoreConfirm', { version: v.version }), 'restore'))) return
-  busy.value = true
+  if (!editable.value || busy.value) return
+  if (dirty.value && !(await confirmAction(t('semanticDesigner.restoreLosesEdits', { version: v.version }), 'restore'))) return
+  else if (!dirty.value && !(await confirmAction(t('semanticModels.restoreConfirm', { version: v.version }), 'restore'))) return
+  busy.value = 'other'
   try {
-    detail.value = await api.restore(id, v.version)
+    apply(await api.restore(id, v.version))
+    guessed.value = []
+    problems.value = []
+    stale.value = null
+    selection.value = selectionIn(model.value, selection.value)
+    question.value = pruneQuestion(question.value, model.value)
     toast.success(t('semanticModels.restored', { version: v.version }))
   } catch (e) {
-    toast.error(errMessage(e))
-    reloadOnConflict(e)
+    const f = classifyFailure(e, errMessage)
+    toast.error(f.message)
+    if (f.kind === 'conflict' || f.kind === 'stale') await load()
   } finally {
-    busy.value = false
+    busy.value = ''
   }
 }
 
 async function duplicate() {
-  if (!detail.value || busy.value) return
-  busy.value = true
+  if (!editable.value || busy.value) return
+  if (dirty.value && !(await save())) return
+  busy.value = 'other'
   try {
     const copy = await api.duplicate(id)
     navigateTo(`/semantic-models/${copy.id}`)
   } catch (e) {
     toast.error(errMessage(e))
   } finally {
-    busy.value = false
+    busy.value = ''
   }
 }
 
@@ -140,84 +357,399 @@ async function remove() {
   const ask = t('semanticModels.deleteConfirm', { name: m.name })
   const note = trashDays.value > 0 ? ` ${t('trash.deleteNote', { n: trashDays.value }, trashDays.value)}` : ''
   if (!(await confirmAction(ask + note, 'delete'))) return
-  busy.value = true
+  busy.value = 'other'
   try {
     await api.remove(id)
+    savedModel.value = canonical(modelForSave(model.value))
+    name.value = m.name
+    description.value = m.description
     toast.success(t('semanticModels.deleted', { name: m.name }))
     navigateTo(`/explore?folder=${m.project_id}`)
   } catch (e) {
     toast.error(errMessage(e))
   } finally {
-    busy.value = false
+    busy.value = ''
   }
 }
+
+// ── mode and output ──────────────────────────────────────────────────────────
+const materialized = computed(() => model.value.mode === 'materialized')
+const folderOptions = computed(() => projects.value.map((p) => ({ value: p.id, label: p.name, hint: folderPaths.pathOf(p.parent_id) })))
+const modeOptions = computed(() => [
+  { value: 'live', label: t('semanticDesigner.modeLive') },
+  { value: 'materialized', label: t('semanticDesigner.modeMaterialized') },
+])
+function chooseMode(mode: 'live' | 'materialized') {
+  if (!editable.value || model.value.mode === mode) return
+  model.value = setMode(model.value, mode, detail.value?.project_id ?? null)
+}
+const outName = computed({
+  get: () => String(model.value.materialized?.name ?? ''),
+  set: (v: string) => { model.value = setMaterialized(model.value, { name: v }) },
+})
+
+// ── the question ─────────────────────────────────────────────────────────────
+const answer = ref<SemanticAnswer | null>(null)
+const asking = ref(false)
+const askError = ref('')
+const wantChain = ref(false)
+let controller: AbortController | null = null
+let askTimer: ReturnType<typeof setTimeout> | null = null
+const version = computed<'draft' | 'published'>(() => (editable.value ? 'draft' : 'published'))
+const unpublished = computed(() => !editable.value && detail.value != null && detail.value.published_version == null)
+// the answer lacks what is not saved, except where the cards are
+const behind = computed(() => editable.value && dirty.value && (modelDirty.value || textDirty.value))
+const columnType = computed(() => columnTypeIn(model.value, datasources.value))
+const kindOf = (a: string) => attributeKind(model.value, a, columnType.value)
+
+async function ask() {
+  if (askTimer) { clearTimeout(askTimer); askTimer = null }
+  const q = question.value
+  if (!detail.value || unpublished.value) return
+  if (!isAskable(q)) {
+    // the question going is no longer wanted: its answer must not land after this
+    controller?.abort()
+    controller = null
+    asking.value = false
+    answer.value = null
+    askError.value = ''
+    return
+  }
+  controller?.abort()
+  const mine = (controller = new AbortController())
+  asking.value = true
+  askError.value = ''
+  try {
+    // the model the question is made over is the SAVED one: its attributes' kinds are read from it
+    const saved = detail.value.model ?? {}
+    const body = buildAsk(q, saved, columnTypeIn(saved, datasources.value), { version: version.value, explain: wantChain.value && editable.value })
+    const a = await api.query(id, body, mine.signal)
+    if (controller !== mine) return
+    answer.value = a
+  } catch (e: any) {
+    if (e?.name === 'AbortError' || mine.signal.aborted) return
+    const f = classifyFailure(e, errMessage)
+    // a newer question took the place of this one
+    if (f.kind === 'conflict') return
+    answer.value = null
+    askError.value = f.message
+    if (f.kind === 'gone') await refreshMeta()
+  } finally {
+    if (controller === mine) {
+      asking.value = false
+      controller = null
+    }
+  }
+}
+
+/** Ask now: with changes not saved yet, they are saved first (the draft is what is asked). */
+async function askNow() {
+  if (editable.value && dirty.value && !(await save())) return
+  await ask()
+}
+
+// a question changed by the person is asked again after a pause (the engine is asked once for a few drags)
+// With the model changed and not saved, nothing is asked: the saved draft does not know the new names yet,
+// and saving asks again (the draft's hash changes).
+watch(question, () => {
+  if (askTimer) clearTimeout(askTimer)
+  if (!isAskable(question.value)) { void ask(); return }
+  if (modelDirty.value) return
+  askTimer = setTimeout(() => void ask(), 450)
+}, { deep: true })
+watch(() => detail.value?.draft_hash, (h, was) => { if (was && h && h !== was) void ask() })
+function explain(on: boolean) {
+  wantChain.value = on
+  void ask()
+}
+
+// ── the diagram: datasources, joins, tables ──────────────────────────────────
+const colNamesOf = (m: SmModel) => (alias: string) => columnsOfTable(m, datasources.value, alias).map((c) => c.name)
+const heightsOf = (m: SmModel) => (alias: string) => nodeHeight(columnsOfTable(m, datasources.value, alias).length)
+const uses = computed(() => {
+  const out: Record<number, number> = {}
+  for (const tb of allTables(model.value)) out[tb.datasource_id] = (out[tb.datasource_id] ?? 0) + 1
+  return out
+})
+const loadingIds = ref<number[]>([])
+
+/** A datasource of the catalog becomes a table: the facts when the model has none, else a dimension
+ * (joined from the table it was dropped on, or from the facts) on a guessed pair of columns. */
+function addDatasource(dsId: number, onto: string | null = null, at: SmPoint | null = null) {
+  if (!editable.value) return
+  const ds = datasources.value.find((d) => d.id === dsId)
+  if (!ds) return
+  let base = model.value
+  // where the cards are is fixed as soon as one is: the others do not move when another comes
+  const keep = !!at || Object.keys(positionsOf(base)).length > 0
+  if (keep) {
+    const now = positionsFor(base, heightsOf(base))
+    for (const tb of allTables(base)) if (!positionsOf(base)[tb.alias]) base = setPosition(base, tb.alias, now[tb.alias])
+  }
+  const r = dropDatasource(base, ds, { onto, columnsOf: colNamesOf(base), typedColumnsOf: (alias) => columnsOfTable(base, datasources.value, alias) })
+  let next = r.model
+  if (keep) {
+    // dropped where the person let go, moved down until it covers no other card
+    const h = heightsOf(next)
+    const taken = Object.entries(positionsOf(base)).map(([a, p]) => ({ x: p.x, y: p.y, w: NODE_W, h: h(a) }))
+    next = setPosition(next, r.alias, at ? freeSpot(taken, at, NODE_W, h(r.alias)) : positionsFor(next, h)[r.alias])
+  }
+  onEdit(next, true, r.as === 'facts' ? { kind: 'table', key: r.alias } : { kind: 'join', key: r.alias })
+  if (r.guessed) guessed.value = [...guessed.value, r.alias]
+  if (ds.columns.length === 0) void watchColumns(ds.id)
+  drawer.value = null
+}
+
+function removeTableAsked(alias: string) {
+  void (async () => {
+    if (!editable.value) return
+    const r = removeTable(model.value, alias)
+    const others = r.tables.filter((x) => x !== alias)
+    const what = [
+      ...(others.length ? [t('semanticDesigner.removeTablesPart', { tables: others.join(', ') })] : []),
+      ...(r.attributes.length ? [t('semanticDesigner.removeAttributesPart', { attributes: r.attributes.join(', ') })] : []),
+      ...(r.rules ? [t('semanticDesigner.removeRulesPart', { n: r.rules }, r.rules)] : []),
+    ]
+    const message = what.length
+      ? t('semanticDesigner.removeTableConfirmMore', { alias, what: what.join('; ') })
+      : t('semanticDesigner.removeTableConfirm', { alias })
+    if (!(await confirmAction(message, 'remove'))) return
+    // the model may have changed while the question was open (the columns of a new datasource came)
+    const now = removeTable(model.value, alias)
+    const sel = selection.value
+    // a hierarchy or a rule is selected by its place, which the removal may have given to another one
+    const moved = (sel?.kind === 'hierarchy' && (now.model.hierarchies?.length ?? 0) !== (model.value.hierarchies?.length ?? 0))
+      || (sel?.kind === 'rule' && (now.model.row_rules?.length ?? 0) !== (model.value.row_rules?.length ?? 0))
+    const kept = moved ? null : selectionIn(now.model, sel)
+    onEdit(now.model, true, kept === sel ? undefined : kept)
+  })()
+}
+
+// the datasources made here from a connection: their columns come when the first ingestion ends
+let pollOn = true
+const WATCH_EVERY_MS = 3000
+const WATCH_FOR_MS = 5 * 60 * 1000
+const watching = new Set<number>()
+async function watchColumns(dsId: number) {
+  // the same datasource dropped twice is watched once
+  if (watching.has(dsId)) return
+  watching.add(dsId)
+  try {
+    await watchColumnsNow(dsId)
+  } finally {
+    watching.delete(dsId)
+  }
+}
+async function watchColumnsNow(dsId: number) {
+  if (!loadingIds.value.includes(dsId)) loadingIds.value = [...loadingIds.value, dsId]
+  const until = Date.now() + WATCH_FOR_MS
+  while (pollOn && Date.now() < until) {
+    await new Promise((r) => setTimeout(r, WATCH_EVERY_MS))
+    if (!pollOn) return
+    try {
+      const fresh = (await dsApi.list()).map(smDatasource)
+      datasources.value = fresh
+      const mine = fresh.find((d) => d.id === dsId)
+      if (!mine) break
+      if (mine.columns.length) { fillGuessedJoins(); break }
+    } catch { /* the next turn tries again */ }
+  }
+  loadingIds.value = loadingIds.value.filter((x) => x !== dsId)
+  if (pollOn && datasources.value.find((d) => d.id === dsId)?.columns.length === 0) toast.warning?.(t('semanticDesigner.dsNoColumns'))
+}
+
+/** A dimension dropped before its datasource had columns has no pair yet: it gets the guessed one now. */
+function fillGuessedJoins() {
+  let next = model.value
+  for (const tb of tablesOf(next)) {
+    if (!guessed.value.includes(tb.alias) || tb.join?.on.length) continue
+    const from = colNamesOf(next)(tb.join?.from ?? '')
+    const mine = colNamesOf(next)(tb.alias)
+    if (!from.length || !mine.length) continue
+    const on = guessJoin(from, mine, tb.alias)
+    next = setJoin(next, tb.alias, { on: on.length ? on : [[from[0], mine[0]]] })
+  }
+  if (next !== model.value) model.value = next
+}
+
+const showDb = ref(false)
+const dbBusy = ref(false)
+const dbError = ref('')
+const usableConnections = ref<ConnectionInfo[]>([])
+async function openDb() {
+  dbError.value = ''
+  try {
+    usableConnections.value = (await connApi.list()).filter((c) => c.db_type !== 'smtp' && c.db_type !== 'kafka')
+  } catch { usableConnections.value = [] }
+  showDb.value = true
+}
+/** Makes the datasource in the model's folder, and puts it on the canvas. */
+async function createDatasource(make: (projectId: number) => Promise<DatasourceInfo>, name: string) {
+  const folder = detail.value?.project_id
+  if (!folder) return
+  dbBusy.value = true
+  dbError.value = ''
+  try {
+    const made = await make(folder)
+    toast.success(t('projectBrowser.datasourceCreated', { name }))
+    showDb.value = false
+    datasources.value = (await dsApi.list()).map(smDatasource)
+    addDatasource(made.id)
+  } catch (e) {
+    dbError.value = errMessage(e)
+  } finally {
+    dbBusy.value = false
+  }
+}
+
+// ── the bands: drawers on a narrow screen ────────────────────────────────────
+const narrow = ref(false)
+const drawer = ref<'catalog' | 'panel' | null>(null)
+let narrowQuery: MediaQueryList | null = null
+const onNarrow = () => { narrow.value = !!narrowQuery?.matches; if (!narrow.value) drawer.value = null }
+const inspectorEl = ref<HTMLElement | null>(null)
+watch(selection, (sel) => { if (sel) void nextTick(() => inspectorEl.value?.scrollIntoView?.({ block: 'nearest' })) })
+
+// ── keys and leaving ─────────────────────────────────────────────────────────
+function onKey(e: KeyboardEvent) {
+  if (e.key === 'Escape' && drawer.value) { drawer.value = null; return }
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return
+  if (e.key.toLowerCase() === 's') { e.preventDefault(); void save() } else if (e.key === 'Enter' && !e.shiftKey) {
+    // the formula editor keeps Enter for itself; the shortcut is the page's own
+    e.preventDefault()
+    void askNow()
+  }
+}
+function onBeforeUnload(e: BeforeUnloadEvent) {
+  if (!dirty.value) return
+  e.preventDefault()
+  e.returnValue = ''
+}
+onMounted(() => {
+  narrowQuery = window.matchMedia('(max-width: 900px)')
+  onNarrow()
+  narrowQuery.addEventListener('change', onNarrow)
+  document.addEventListener('keydown', onKey)
+  window.addEventListener('beforeunload', onBeforeUnload)
+  folderPaths.load()
+  void load()
+})
+onUnmounted(() => {
+  pollOn = false
+  narrowQuery?.removeEventListener('change', onNarrow)
+  document.removeEventListener('keydown', onKey)
+  window.removeEventListener('beforeunload', onBeforeUnload)
+})
+onBeforeUnmount(() => { controller?.abort(); if (askTimer) clearTimeout(askTimer) })
+onBeforeRouteLeave(async () => !dirty.value || await confirmAction(t('sqlScript.leaveConfirm'), 'leave'))
+
+const modelProblems = computed(() => problems.value.filter((p) => !p.path || /^(model|format|mode|materialized|facts)/.test(p.path) || !/\[\d+\]/.test(p.path)))
+const saveHint = computed(() => `${t('semanticModels.save')} (${keys.chord(keys.mod, 'S')})`)
+const askHint = computed(() => `${t('semanticDesigner.ask')} (${keys.chord(keys.mod, keys.enter)})`)
+const published = computed(() => detail.value?.published_version ?? null)
 </script>
 
 <template>
-  <AppShell>
+  <AppShell fluid>
     <div class="sm">
-      <div class="page-head">
-        <h1>
-          <Cuboid :size="18" class="kicon" aria-hidden="true" />
-          <span class="title">{{ detail?.name ?? $t('semanticModels.title') }}</span>
-        </h1>
-        <span v-if="folderPath" class="where muted">{{ $t('semanticModels.inFolder', { path: folderPath }) }}</span>
-        <div v-if="detail && !editing" class="head-actions">
-          <span class="tag" :class="['st', detail.state]" data-state>{{ $t(semanticStateKey(detail.state)) }}</span>
-          <button v-if="detail.editable" type="button" class="primary" :disabled="busy" data-publish @click="publish">
-            <LoaderCircle v-if="busy" :size="14" class="spin" /><Send v-else :size="14" /> {{ $t('semanticModels.publish') }}
-          </button>
-          <button v-if="detail.editable" type="button" :disabled="busy" @click="startEdit"><Pencil :size="14" /> {{ $t('semanticModels.rename') }}</button>
-          <button v-if="detail.editable" type="button" :disabled="busy" @click="duplicate"><Copy :size="14" /> {{ $t('semanticModels.duplicate') }}</button>
-          <button v-if="detail.editable" type="button" class="danger" :disabled="busy" @click="remove"><Trash2 :size="14" /> {{ $t('semanticModels.delete') }}</button>
-        </div>
-      </div>
-
       <p v-if="loadError" class="err" role="alert">{{ loadError }}</p>
-      <SkeletonRows v-else-if="loading" :rows="4" />
+      <SkeletonRows v-else-if="loading" :rows="5" />
 
       <template v-else-if="detail">
-        <form v-if="editing" class="card" @submit.prevent="saveInfo">
-          <label>{{ $t('semanticModels.nameLabel') }}
-            <input v-model="nameDraft" type="text" maxlength="120" required>
-          </label>
-          <label>{{ $t('semanticModels.descriptionLabel') }}
-            <textarea v-model="descriptionDraft" rows="3" />
-          </label>
-          <div class="row">
-            <button type="submit" class="primary" :disabled="busy || !nameDraft.trim()">{{ $t('semanticModels.save') }}</button>
-            <button type="button" :disabled="busy" @click="editing = false">{{ $t('semanticModels.cancel') }}</button>
-          </div>
-        </form>
+        <header class="bar">
+          <Cuboid :size="18" class="kicon" aria-hidden="true" />
+          <input v-model="name" class="qname" type="text" maxlength="120" :readonly="!editable" :aria-label="$t('semanticModels.nameLabel')" :placeholder="$t('semanticModels.nameLabel')">
+          <span v-if="folderPath" class="where muted">{{ $t('semanticModels.inFolder', { path: folderPath }) }}</span>
+          <!-- «changed after v3» is the state tag's tooltip: the bar holds the actions on one line -->
+          <span class="tag" :class="['st', detail.state]" data-state
+                :title="detail.state === 'modified' && published != null ? $t('semanticDesigner.modifiedSince', { version: published }) : undefined">{{ $t(semanticStateKey(detail.state)) }}</span>
+          <span v-if="dirty" class="tag unsaved" role="status">{{ $t('semanticDesigner.unsaved') }}</span>
 
-        <div v-else class="work">
-          <section class="main">
-            <p v-if="!detail.editable" class="note small" role="note">{{ $t('semanticModels.readOnly') }}</p>
-            <p v-if="detail.description" class="desc">{{ detail.description }}</p>
-            <p v-if="detail.state === 'modified'" class="note small" role="status">
-              <CircleAlert :size="14" /> {{ $t('semanticModels.modifiedNote', { version: detail.published_version }) }}
-            </p>
-            <div v-if="problems.length" class="card" role="alert" data-problems>
-              <h2>{{ $t('semanticModels.problemsTitle') }}</h2>
-              <ul class="problems">
-                <li v-for="(p, i) in problems" :key="i"><code class="mono">{{ p.path }}</code> {{ p.message }}</li>
-              </ul>
-            </div>
-            <section class="card" :aria-label="$t('semanticModels.draftTitle')">
-              <h2>{{ $t('semanticModels.draftTitle') }}</h2>
-              <dl class="kv">
-                <div><dt>{{ $t('semanticModels.tables') }}</dt><dd>{{ counts.tables }}</dd></div>
-                <div><dt>{{ $t('semanticModels.attributes') }}</dt><dd>{{ counts.attributes }}</dd></div>
-                <div><dt>{{ $t('semanticModels.measures') }}</dt><dd>{{ counts.measures }}</dd></div>
-                <div><dt>{{ $t('semanticModels.hierarchies') }}</dt><dd>{{ counts.hierarchies }}</dd></div>
-                <div v-if="detail.published_by"><dt>{{ $t('semanticModels.publishedBy') }}</dt><dd>{{ detail.published_by }}</dd></div>
-              </dl>
-              <p class="muted small">{{ $t('semanticModels.designerLater') }}</p>
-            </section>
+          <div class="seg" role="group" :aria-label="$t('semanticDesigner.mode')">
+            <button v-for="o in modeOptions" :key="o.value" type="button" :class="{ on: model.mode === o.value || (!model.mode && o.value === 'live') }"
+                    :aria-pressed="model.mode === o.value || (!model.mode && o.value === 'live')" :disabled="!editable" @click="chooseMode(o.value as 'live' | 'materialized')">{{ o.label }}</button>
+          </div>
+
+          <div class="acts">
+            <template v-if="editable">
+              <button type="button" :disabled="!!busy || !dirty" :title="saveHint" data-save @click="save">
+                <LoaderCircle v-if="busy === 'save'" :size="14" class="spin" /><Save v-else :size="14" /> {{ $t('semanticModels.save') }}
+              </button>
+              <button type="button" :disabled="!!busy" data-check @click="verify">
+                <LoaderCircle v-if="busy === 'check'" :size="14" class="spin" /><ShieldCheck v-else :size="14" /> {{ $t('semanticDesigner.verify') }}
+              </button>
+              <button type="button" class="primary" :disabled="!!busy" data-publish @click="publish">
+                <LoaderCircle v-if="busy === 'publish'" :size="14" class="spin" /><Send v-else :size="14" /> {{ $t('semanticModels.publish') }}
+              </button>
+              <button type="button" class="ib" :disabled="!!busy" :title="$t('semanticModels.duplicate')" :aria-label="$t('semanticModels.duplicate')" @click="duplicate"><Copy :size="14" /></button>
+              <button type="button" class="ib danger" :disabled="!!busy" :title="$t('semanticModels.delete')" :aria-label="$t('semanticModels.delete')" @click="remove"><Trash2 :size="14" /></button>
+            </template>
+          </div>
+        </header>
+
+        <div v-if="materialized" class="out">
+          <label class="of"><span>{{ $t('semanticDesigner.outName') }}</span>
+            <input v-model="outName" type="text" maxlength="120" :readonly="!editable" :placeholder="$t('semanticDesigner.outNamePlaceholder')">
+          </label>
+          <label class="of"><span>{{ $t('semanticDesigner.outFolder') }}</span>
+            <Select :model-value="model.materialized?.project_id ?? null" :options="folderOptions" searchable :disabled="!editable" :aria-label="$t('semanticDesigner.outFolder')"
+                    @update:model-value="(v: number) => (model = setMaterialized(model, { project_id: v }))" />
+          </label>
+          <p class="muted small">{{ $t('semanticDesigner.outHelp') }}</p>
+        </div>
+
+        <div v-if="stale" class="banner warn" role="alert">
+          <CircleAlert :size="15" aria-hidden="true" />
+          <span>{{ $t('semanticDesigner.stale') }}</span>
+          <button type="button" @click="reloadDraft">{{ $t('semanticDesigner.staleReload') }}</button>
+          <button type="button" @click="overwrite">{{ $t('semanticDesigner.staleOverwrite') }}</button>
+        </div>
+        <div v-if="modelProblems.length" class="banner bad" role="alert" data-problems>
+          <CircleAlert :size="15" aria-hidden="true" />
+          <ul><li v-for="(p, i) in modelProblems" :key="i">{{ p.message }}</li></ul>
+        </div>
+        <p v-if="!editable" class="banner" role="note">{{ $t('semanticModels.readOnly') }}</p>
+
+        <div class="tabs" role="tablist" :aria-label="$t('semanticDesigner.tabs')">
+          <button v-for="o in (['diagram', 'question'] as const)" :id="`smtab-${o}`" :key="o" type="button" role="tab" :aria-selected="tab === o" :aria-controls="`smpanel-${o}`"
+                  :tabindex="tab === o ? 0 : -1" :class="{ on: tab === o }" @click="tab = o" @keydown.right.prevent="tab = 'question'" @keydown.left.prevent="tab = 'diagram'">
+            {{ o === 'diagram' ? $t('semanticDesigner.tabDiagram') : $t('semanticDesigner.tabQuestion') }}
+          </button>
+        </div>
+
+        <div v-if="tab === 'diagram'" id="smpanel-diagram" class="work diagram" :class="{ ro: !editable }" role="tabpanel" aria-labelledby="smtab-diagram">
+          <aside v-if="editable" v-show="!narrow || drawer === 'catalog'" class="band" :class="{ drawer: narrow, dleft: narrow }" :aria-label="$t('semanticDesigner.catalogBand')">
+            <button v-if="narrow" type="button" class="dclose" :aria-label="$t('semanticDesigner.closePanel')" @click="drawer = null"><X :size="15" /></button>
+            <SmCatalog :datasources="datasources" :folder-of="folderOf" :loading-ids="loadingIds" :uses="uses" @add="addDatasource($event)" @database="openDb" />
+          </aside>
+
+          <section class="band centre" :aria-label="$t('semanticDesigner.canvasBand')">
+            <SmCanvas :model="model" :datasources="datasources" :problems="problems" :key-warnings="keyWarnings" :editable="editable" :selection="selection"
+                      :guessed="guessed" :loading-ids="loadingIds" :narrow="narrow"
+                      @edit="onEdit" @layout="onLayout" @select="selection = $event" @drop-datasource="addDatasource" @remove-table="removeTableAsked"
+                      @open-catalog="drawer = 'catalog'" @open-panel="drawer = 'panel'" />
           </section>
 
-          <aside class="side">
-            <section class="card" :aria-label="$t('semanticModels.versionsTitle')">
+          <aside v-show="!narrow || drawer === 'panel'" class="band right" :class="{ drawer: narrow, dright: narrow }" :aria-label="$t('semanticDesigner.itemBand')">
+            <button v-if="narrow" type="button" class="dclose" :aria-label="$t('semanticDesigner.closePanel')" @click="drawer = null"><X :size="15" /></button>
+            <SmModelParts :model="model" :datasources="datasources" :problems="problems" :editable="editable" :selection="selection" @edit="onEdit" @select="selection = $event" />
+            <div v-if="selection" ref="inspectorEl" class="insp">
+              <div class="back"><button type="button" class="linkb" @click="selection = null">{{ $t('semanticDesigner.backToModel') }}</button></div>
+              <SmInspector :model="model" :datasources="datasources" :folder-of="folderOf" :selection="selection" :problems="problems" :editable="editable"
+                           :key-warnings="keyWarnings" :guessed="guessed" @edit="onEdit" @select="selection = $event" @remove-table="removeTableAsked" />
+            </div>
+            <div v-else class="mp">
+              <h2>{{ $t('semanticDesigner.modelTitle') }}</h2>
+              <label class="f"><span>{{ $t('semanticModels.descriptionLabel') }}</span>
+                <textarea v-model="description" rows="3" maxlength="2000" :readonly="!editable" />
+              </label>
+              <dl class="kv">
+                <div><dt>{{ $t('semanticModels.tables') }}</dt><dd>{{ (model.facts ? 1 : 0) + (model.tables?.length ?? 0) }}</dd></div>
+                <div><dt>{{ $t('semanticModels.attributes') }}</dt><dd>{{ model.attributes?.length ?? 0 }}</dd></div>
+                <div><dt>{{ $t('semanticModels.measures') }}</dt><dd>{{ model.measures?.length ?? 0 }}</dd></div>
+                <div v-if="detail.published_by" class="wide"><dt>{{ $t('semanticModels.publishedBy') }}</dt><dd>{{ detail.published_by }}</dd></div>
+              </dl>
+              <p v-if="materialized && model.row_rules?.length" class="muted small">{{ $t('semanticDesigner.rulesMaterialized') }}</p>
               <h2>{{ $t('semanticModels.versionsTitle') }}</h2>
               <p v-if="!versions.length" class="muted small">{{ $t('semanticModels.versionsNone') }}</p>
               <ul v-else class="versions">
@@ -225,56 +757,104 @@ async function remove() {
                   <span class="vn">v{{ v.version }}</span>
                   <span class="muted small">{{ fmtx.dateTime(v.created_at) }}<template v-if="v.created_by"> · {{ v.created_by }}</template></span>
                   <span v-if="v.published" class="tag st published">{{ $t('semanticModels.current') }}</span>
-                  <button v-if="detail.editable" type="button" class="small-btn" :disabled="busy" @click="restore(v)">
-                    <RotateCcw :size="12" /> {{ $t('semanticModels.restore') }}
-                  </button>
+                  <button v-if="editable" type="button" class="mini" :disabled="!!busy" @click="restore(v)"><RotateCcw :size="12" /> {{ $t('semanticModels.restore') }}</button>
                 </li>
               </ul>
-            </section>
+            </div>
           </aside>
+          <div v-if="narrow && drawer" class="veil" @click="drawer = null" />
         </div>
+
+        <div v-else id="smpanel-question" class="work question" role="tabpanel" aria-labelledby="smtab-question">
+          <aside class="band" :aria-label="$t('semanticDesigner.fieldsBand')">
+            <SmFields :model="model" @place="place" />
+          </aside>
+          <section class="band centre" :aria-label="$t('semanticDesigner.questionBand')">
+            <SmQuestion v-model:question="question" :model="model" :answer="answer" :loading="asking" :error="askError" :unpublished="unpublished" :behind="behind"
+                        :can-explain="editable" :version="version" :key-hint="askHint" :kind-of="kindOf" @ask="askNow" @explain="explain" />
+          </section>
+        </div>
+
+        <DbDatasourceDialog
+          :open="showDb" :connections="usableConnections" :error="dbError" :busy="dbBusy"
+          @confirm="(d) => createDatasource((f) => dsApi.createDb(f, d), d.name)"
+          @confirm-sharepoint="(d) => createDatasource((f) => dsApi.createSharePoint(f, d), d.name)"
+          @confirm-sftp="(d) => createDatasource((f) => dsApi.createSftp(f, d), d.name)"
+          @confirm-s3="(d) => createDatasource((f) => dsApi.createS3(f, d), d.name)"
+          @confirm-api="(d) => createDatasource((f) => dsApi.createApi(f, d), d.name)"
+          @confirm-gsheets="(d) => createDatasource((f) => dsApi.createGsheets(f, d), d.name)"
+          @cancel="showDb = false"
+        />
       </template>
     </div>
   </AppShell>
 </template>
 
 <style scoped>
-.sm { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
-.page-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.page-head h1 { flex: 0 1 380px; min-width: 0; display: flex; align-items: center; gap: 8px; }
-.kicon { color: var(--violet); flex: none; }
-.title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.where { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
-.head-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; flex-shrink: 0; }
-.head-actions button { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; flex-shrink: 0; }
-.tag {
-  font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; padding: 1px 7px; white-space: nowrap;
-  border-radius: var(--radius-control); background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);
-}
-.tag.st.published { color: var(--accent-2); border-color: color-mix(in srgb, var(--accent-2) 45%, var(--border)); }
-.tag.st.modified { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 45%, var(--border)); }
+.sm { display: flex; flex-direction: column; gap: 8px; flex: none; min-height: 460px; height: calc(100vh - 52px - 44px); height: calc(100dvh - 52px - 44px); }
 .err { color: var(--danger); }
-.work { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; align-items: start; }
-.main, .side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.card { border: 1px solid var(--border-soft); border-radius: var(--radius); padding: 12px 14px; background: var(--panel); display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.card h2 { margin: 0; font-size: 13.5px; }
-.card label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
-.row { display: flex; gap: 8px; }
-.note { margin: 0; padding: 8px 10px; border-radius: var(--radius-control); background: var(--bg-soft); border: 1px solid var(--border); display: flex; gap: 8px; align-items: flex-start; }
-.note svg { flex: none; margin-top: 2px; }
-.desc { margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
-.small { font-size: 12px; }
-.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-.kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin: 0; }
+.bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; flex: none; }
+.kicon { color: var(--violet); flex: none; }
+.qname { font-size: 16px; font-weight: 600; padding: 4px 9px; flex: 0 1 300px; min-width: 120px; }
+.qname[readonly] { border-color: transparent; background: transparent; padding-left: 0; }
+.where { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 220px; }
+.tag { font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; padding: 1px 7px; white-space: nowrap; border-radius: var(--radius-control); background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); }
+.tag.st.published { color: var(--accent-2); border-color: color-mix(in srgb, var(--accent-2) 45%, var(--border)); }
+.tag.st.modified, .tag.unsaved { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 45%, var(--border)); }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-control); overflow: hidden; }
+.seg button { border: 0; border-radius: 0; box-shadow: none; background: transparent; font-size: 12px; padding: 5px 11px; color: var(--muted); }
+.seg button.on { background: var(--tint-accent); color: var(--text); }
+.seg button:disabled { opacity: 1; cursor: default; }
+.acts { display: flex; align-items: center; gap: 8px; margin-left: auto; flex-wrap: wrap; }
+.acts button { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.acts .ib { padding: 6px 8px; }
+.out { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; padding: 8px 10px; border: 1px solid var(--border-soft); border-radius: var(--radius); background: var(--panel); flex: none; }
+.of { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; color: var(--muted); min-width: 200px; }
+.out .small { flex: 1 1 240px; margin: 0; font-size: 12px; line-height: 1.4; }
+.banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 7px 10px; margin: 0; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--bg-soft); font-size: 12.5px; flex: none; }
+.banner.warn { border-color: color-mix(in srgb, var(--warning) 55%, var(--border)); }
+.banner.warn span { flex: 1 1 240px; }
+.banner.bad { border-color: color-mix(in srgb, var(--danger) 55%, var(--border)); color: var(--danger-text); align-items: flex-start; }
+.banner.bad ul { margin: 0; padding-left: 16px; }
+.banner button { font-size: 12px; padding: 3px 9px; }
+.tabs { display: flex; gap: 2px; flex: none; border-bottom: 1px solid var(--border-soft); }
+.tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; box-shadow: none; background: transparent; padding: 6px 14px; font-size: 13px; color: var(--muted); }
+.tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
+.tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.work { flex: 1; min-height: 0; position: relative; display: grid; gap: 1px; background: var(--border-soft); border: 1px solid var(--border-soft); border-radius: var(--radius); overflow: hidden; }
+.work.diagram { grid-template-columns: 260px minmax(0, 1fr) 320px; }
+.work.diagram.ro { grid-template-columns: minmax(0, 1fr) 320px; }
+.work.question { grid-template-columns: 288px minmax(0, 1fr); }
+.insp { border-top: 1px solid var(--border-soft); }
+.drawer { position: absolute; top: 0; bottom: 0; z-index: 20; width: min(340px, 88%); box-shadow: var(--shadow-2); }
+.dleft { left: 0; }
+.dright { right: 0; }
+.dclose { position: absolute; top: 6px; right: 6px; z-index: 2; border: 0; background: transparent; box-shadow: none; padding: 4px; color: var(--muted); }
+.veil { position: absolute; inset: 0; z-index: 19; background: color-mix(in srgb, var(--bg) 55%, transparent); }
+.band { min-height: 0; min-width: 0; overflow: auto; background: var(--panel); }
+.centre { background: var(--bg); overflow: hidden; }
+.back { padding: 8px 14px 0; }
+.linkb { border: 0; background: transparent; box-shadow: none; padding: 0; color: var(--accent-hi); font-size: 12px; }
+.linkb:hover { box-shadow: none; text-decoration: underline; text-underline-offset: 2px; }
+.mp { display: flex; flex-direction: column; gap: 12px; padding: 14px; }
+.mp h2 { margin: 0; font-size: 13.5px; }
+.f { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.f textarea { resize: vertical; font: inherit; font-size: 13px; color: var(--text); }
+.kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 8px; margin: 0; }
 .kv dt { font-size: 12px; color: var(--muted); }
 .kv dd { margin: 2px 0 0; font-size: 13px; overflow-wrap: anywhere; }
-.problems { margin: 0; padding-left: 18px; font-size: 12.5px; color: var(--danger); }
+.kv .wide { grid-column: 1 / -1; }
+.small { font-size: 12px; margin: 0; line-height: 1.45; }
 .versions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .versions li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .vn { font-weight: 600; font-size: 13px; }
-.small-btn { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+.mini { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+@media (max-width: 1100px) { .work.diagram { grid-template-columns: 220px minmax(0, 1fr) 280px; } .work.diagram.ro { grid-template-columns: minmax(0, 1fr) 280px; } .work.question { grid-template-columns: 240px minmax(0, 1fr); } }
 @media (max-width: 900px) {
-  .work { grid-template-columns: minmax(0, 1fr); }
-  .head-actions { flex: 1 1 100%; margin-left: 0; overflow-x: auto; }
+  .work.diagram, .work.diagram.ro { grid-template-columns: minmax(0, 1fr); }
+  .work.question { grid-template-columns: minmax(0, 1fr); }
+  .sm:has(.work.question) { height: auto; }
+  .work.question .band { max-height: none; overflow: visible; }
+  .work.question .centre { overflow: visible; }
 }
 </style>

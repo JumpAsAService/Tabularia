@@ -146,6 +146,13 @@ endpoint, data APIs, the assistant) come later, each with its own spec.
   whoever has EDIT) optional.
 - `mode`: `live` or `materialized`. `materialized` holds the output's name and folder;
   the datasource it writes is remembered on the model (`materialized_datasource_id`).
+- `diagram` (optional): where the designer draws each table on its canvas,
+  `{"positions": {"<alias>": {"x": 120, "y": -40}}}`. It is layout only: the engine ignores
+  it, and moving a card changes no answer. The gateway accepts nothing else in it: only
+  aliases of the model's tables (a position for a table that is not there is refused, and
+  the designer drops the positions of the tables it removes), finite numbers whose absolute
+  value is at most 1,000,000, and no more entries than the model may have tables. A model
+  without positions is laid out by the designer itself.
 
 The gateway checks the shape (aliases, joins forming a tree, unique names, the datasources
 exist and are readable by the editor); the engine checks the expressions (fields that
@@ -488,27 +495,70 @@ has: the folder's contents list, the search, Explore's recent items, the audit
 
 ## The designer
 
-A page `/semantic-models/{id}` in three bands:
+A page `/semantic-models/{id}` under the top bar, in two tabs.
 
-- **Left: the model.** The tables as a tree from the facts (each with its join, editable
-  in place: pick the dimension's datasource, then the column pairs from two lists), the
-  attributes under each table, the measures, the hierarchies. Adding a table offers the
-  readable datasources; adding an attribute offers the table's columns. Warnings (a key
-  that repeats, a column that no longer exists) show on the item, in words.
-- **Centre: the question.** Measures and attributes dragged (or clicked, and by keyboard)
-  into «Righe» and «Valori», filters above; the answer as a table below, with «Mostra
-  SQL». It always asks the draft, so an edit is tried before it is published.
-- **Right: the item being edited.** Name, description, the expression editor for measures
-  and calculated attributes (the report editor's completion and checks, measure names
-  offered as fields), format, certified, hidden.
+**Diagram** (the default) draws the model as a canvas, as the data view diagrams of an OLAP
+cube do:
 
-Top bar: name, draft/published state («Bozza modificata dopo la v3»), «Pubblica»,
-«Verifica», mode (Dal vivo / Materializzato, with the output's name and folder, the
-schedule and «Aggiorna ora»). The page follows the rules of every page: Chrome and
-Firefox, keyboard shortcuts with a Mac and a ThinkPad route, the five languages.
+- **Left: the catalog.** The datasources the person may read, by folder, with a search.
+  A datasource is dragged onto the canvas, or added with the button of its entry (for
+  whoever does not drag). «From a database…» opens the dialog that makes a datasource of a
+  table of a connection, in the model's folder; the new datasource is a table of the
+  canvas at once, and its columns appear when its first ingestion ends (the page reads the
+  list again every few seconds, for a few minutes at most).
+- **Centre: the canvas.** Each table is a card: its alias, its datasource, a FACTS badge for
+  the facts, its problems and its repeated-key warnings, and its columns with their types
+  (the body scrolls past eight). A column has a handle on each side and, on hover or focus,
+  three buttons: add it as an attribute (a date one with its levels), make a measure of it
+  (a menu of SUM, AVG, MIN, MAX, COUNTDISTINCT that writes `AGG([alias.column])`), and
+  «Join to…» (a menu of the columns it may be joined to). A column an attribute is made of
+  shows a mark. The toolbar has the zoom, fit to view, «Arrange» (the automatic layout) and
+  «?» (a short help; the same steps are the empty canvas).
+- **Right: the rest of the model and the inspector.** The measures, hierarchies and row
+  rules, and below them the inspector of what is selected: a table (alias, datasource, how
+  it joins), a join, an attribute, a measure, a hierarchy or a row rule.
 
-Explore gets the type «Modello semantico» (icon and colour of its own, no logo) with
-«Nuovo modello semantico» in a folder's menu.
+How the canvas makes the model:
+
+- The first datasource dropped is the facts (`facts`). Any other is a dimension that joins
+  from the table it was dropped on, or from the facts when dropped on the empty canvas, on
+  the pair of columns the designer guesses (the same name on both sides, or `<table>_id`
+  against `id`, or else the first column of each, so that the model can be saved). The arrow
+  is dashed and the inspector says «Check the columns of this join» until the person
+  touches it.
+- A join is drawn by dragging from the column of the table the join starts at (the facts,
+  or a dimension already linked: a price list that points to products) to the key column of
+  the dimension. The arrow goes from `join.from` to the dimension. One arrow is drawn for
+  each pair of `join.on`. Dragging onto a dimension that already joins from that table adds
+  a pair; onto one that joins from another table asks whether to replace it. The facts are
+  never the target, and a join that would close a circle is refused with the reason.
+- Clicking an arrow opens the inspector of the join: the table it joins from, the pairs
+  (each side picked from the columns of its table), add or remove a pair, «Reverse» (when
+  it can: the other table is not the facts and this one has the key columns it joined on,
+  so that it takes the other's place) and «Remove the join», which removes the table and
+  what hangs from it, with its attributes, after asking. Delete on a selected arrow asks
+  the same.
+- Where the cards are is saved in `diagram.positions`. Moving a card makes the draft
+  unsaved but is not an edit of the model's meaning: no problem shown is cleared and the
+  question is not asked again. Renaming an alias moves its position with it.
+- For a reader (no EDIT) the canvas is read-only, shows the published version, and has no
+  catalog. On a narrow screen the catalog and the right panel are drawers opened from the
+  canvas toolbar. Cards and arrows are reached with Tab and selected with Enter; nothing
+  needs a mouse, a function key, Home, End or the Menu key.
+
+**Question** tries the model. Beside it, the attributes (a date one with its levels) and
+the measures, to be dragged (or clicked, and by keyboard) into «Rows» and «Values»; filters
+above; the answer as a table below, with «Show chain». It always asks the draft as it was
+saved, so an edit is tried before it is published, and it says when the page holds changes
+the answer does not have.
+
+Top bar: name, draft/published state («Draft changed after v3»), «Publish», «Verify»,
+mode (Live / Materialized, with the output's name and folder), save, copy and delete. The
+page follows the rules of every page: Chrome and Firefox, keyboard shortcuts with a Mac
+and a ThinkPad route, the five languages.
+
+Explore gets the type «Semantic model» (icon and colour of its own, no logo) with
+«New semantic model» in a folder's menu.
 
 ## Pieces
 

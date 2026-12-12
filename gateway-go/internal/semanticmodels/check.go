@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strings"
@@ -326,7 +327,7 @@ func Check(raw []byte, publish bool) (*Definition, []Problem) {
 
 func (c *checker) definition(top any, publish bool) *Definition {
 	o, _ := c.object(top, "", "The model", "format", "facts", "tables", "attributes", "hierarchies", "measures", "mode",
-		"materialized", "row_rules")
+		"materialized", "row_rules", "diagram")
 	if o == nil {
 		return nil
 	}
@@ -353,7 +354,7 @@ func (c *checker) definition(top any, publish bool) *Definition {
 			def.Facts = &t
 		}
 	} else if publish {
-		c.add("facts", "The model", "A model needs its facts to be published: the table that holds what is measured")
+		c.add("facts", "The model", "A model needs its facts: the table that holds what is measured")
 	}
 
 	rawTables := c.list(o, "tables", "", "The model", MaxTables-1)
@@ -412,6 +413,7 @@ func (c *checker) definition(top any, publish bool) *Definition {
 		def.Tables = []Table{}
 	}
 	c.joinTree(def, aliases)
+	c.diagram(o, aliases)
 
 	// attributes and measures share one namespace: a question names either
 	names := map[string]string{}
@@ -577,6 +579,59 @@ func (c *checker) definition(top any, publish bool) *Definition {
 		def.RowRules = append(def.RowRules, r)
 	}
 	return def
+}
+
+// MaxDiagramCoord bounds a position of the canvas: far beyond anything drawn, short of what a
+// browser cannot place.
+const MaxDiagramCoord = 1e6
+
+// diagram checks the layout of the canvas: `{"positions": {"<alias>": {"x": n, "y": n}}}`. It is
+// only where the tables are drawn (the engine ignores it), but it is checked as strictly as the
+// rest, so that it cannot grow without bound: only aliases of the model's tables, finite numbers
+// of reasonable size.
+func (c *checker) diagram(o map[string]any, aliases map[string]bool) {
+	v, present := o["diagram"]
+	if !present || v == nil {
+		return
+	}
+	d, _ := c.object(v, "diagram", "The diagram", "positions")
+	if d == nil {
+		return
+	}
+	pv, present := d["positions"]
+	if !present || pv == nil {
+		return
+	}
+	positions, isObject := pv.(map[string]any)
+	if !isObject {
+		c.add("diagram.positions", "The diagram", "«positions» must be an object that gives each table its place")
+		return
+	}
+	if len(positions) > MaxTables {
+		c.add("diagram.positions", "The diagram", "There are more than %d positions in «positions»", MaxTables)
+		return
+	}
+	for _, alias := range sortedKeys(positions) {
+		path := join("diagram.positions", alias)
+		if !aliases[alias] {
+			c.add(path, "The diagram", "There is no table «%s» in the model: remove its position", alias)
+			continue
+		}
+		po, _ := c.object(positions[alias], path, "The diagram", "x", "y")
+		if po == nil {
+			continue
+		}
+		for _, axis := range []string{"x", "y"} {
+			n, isNum := po[axis].(json.Number)
+			f, err := 0.0, error(nil)
+			if isNum {
+				f, err = n.Float64()
+			}
+			if !isNum || err != nil || math.IsNaN(f) || math.IsInf(f, 0) || math.Abs(f) > MaxDiagramCoord {
+				c.add(join(path, axis), "The diagram", "«%s» must be a number between -%.0f and %.0f", axis, MaxDiagramCoord, MaxDiagramCoord)
+			}
+		}
+	}
 }
 
 // levelExists: an attribute's name, or `<attribute>.<level>` of one with dates.

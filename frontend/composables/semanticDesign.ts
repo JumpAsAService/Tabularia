@@ -1,0 +1,780 @@
+// The semantic model designer's own logic, with no screen in it: the edits of the model's JSON
+// (docs/specs/semantic-models.md, «The model»), the question the middle band builds, the problems
+// the gateway lists by element and the way each failure of a route is told apart. Every edit
+// returns a new model and leaves the old one alone, so the page can hold an undo and compare a
+// draft with what was saved.
+import { fieldKind } from '~/composables/reportDesignModel'
+import type {
+  SemanticAsk, SemanticChecked, SemanticFilter, SemanticLastCheck, SemanticProblem, SemanticWarning,
+} from '~/composables/useSemanticModels'
+
+export type SmModel = Record<string, any>
+export interface SmJoin { from: string, on: [string, string][] }
+export interface SmTable { alias: string, datasource_id: number, join?: SmJoin }
+export interface SmAttribute {
+  name: string
+  table: string
+  column?: string
+  expression?: string
+  dates?: boolean
+  description?: string
+  hidden?: boolean
+}
+export interface SmMeasure { name: string, expression: string, format?: string, description?: string, certified?: boolean, hidden?: boolean }
+export interface SmHierarchy { name: string, levels: string[] }
+export interface SmRowRule { attribute: string, permissions: { datasource_id: number | null, who: string, value: string } }
+
+/** The stable keys of the levels `dates: true` adds, in the model's JSON. */
+export const DATE_LEVELS = ['year', 'quarter', 'month', 'day', 'week'] as const
+
+/** A model with nothing in it, as the gateway starts one. */
+export function emptyModel(): SmModel {
+  return { format: 1, tables: [], attributes: [], hierarchies: [], measures: [], mode: 'live' }
+}
+
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v))
+const list = (m: SmModel, k: string): any[] => (Array.isArray(m[k]) ? m[k] : [])
+
+export const tablesOf = (m: SmModel): SmTable[] => list(m, 'tables')
+export const attributesOf = (m: SmModel): SmAttribute[] => list(m, 'attributes')
+export const measuresOf = (m: SmModel): SmMeasure[] => list(m, 'measures')
+export const hierarchiesOf = (m: SmModel): SmHierarchy[] => list(m, 'hierarchies')
+export const rowRulesOf = (m: SmModel): SmRowRule[] => list(m, 'row_rules')
+
+/** Every table of the model, the facts first. */
+export function allTables(m: SmModel): SmTable[] {
+  return [...(m.facts ? [m.facts as SmTable] : []), ...tablesOf(m)]
+}
+
+export function tableDatasource(m: SmModel, alias: string): number | null {
+  return allTables(m).find((t) => t.alias === alias)?.datasource_id ?? null
+}
+
+// ── names ────────────────────────────────────────────────────────────────────
+
+/** A name nobody uses yet among the given ones: `Name`, `Name 2`, `Name 3`. */
+export function uniqueName(wanted: string, taken: Iterable<string>): string {
+  const used = new Set(taken)
+  const base = wanted.trim() || 'Item'
+  if (!used.has(base)) return base
+  for (let i = 2; ; i++) if (!used.has(`${base} ${i}`)) return `${base} ${i}`
+}
+
+/** The names attributes and measures share (they must be unique across both). */
+export function itemNames(m: SmModel): string[] {
+  return [...attributesOf(m).map((a) => a.name), ...measuresOf(m).map((x) => x.name)]
+}
+
+/** An alias made of letters, digits and `_` out of a datasource's name. */
+export function aliasFor(name: string, taken: Iterable<string>): string {
+  const used = new Set([...taken].map((a) => a.toLowerCase()))
+  let base = name.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40)
+  if (!base) base = 'table'
+  if (/^\d/.test(base)) base = `t_${base}`
+  if (!used.has(base)) return base
+  for (let i = 2; ; i++) if (!used.has(`${base}_${i}`)) return `${base}_${i}`
+}
+
+/** A column's name as a first label of an attribute: `order_date` is «Order date». */
+export function labelOfColumn(column: string): string {
+  const s = column.replace(/[_\s]+/g, ' ').trim()
+  return s ? s[0].toUpperCase() + s.slice(1) : column
+}
+
+// ── the tables ───────────────────────────────────────────────────────────────
+
+/** The first pair of key columns worth proposing: the same name on both sides (`customer_id` and
+ * `customer_id`; never a bare `id`, which is each table's own row), or a column named `<other>_id`
+ * and `id`; empty when nothing fits. */
+export function guessJoin(fromColumns: string[], toColumns: string[], toAlias: string): [string, string][] {
+  const same = fromColumns.find((c) => c.toLowerCase() !== 'id' && toColumns.includes(c))
+  if (same) return [[same, same]]
+  const pointing = fromColumns.find((c) => c.toLowerCase() === `${toAlias.toLowerCase()}_id`)
+  if (pointing && toColumns.includes('id')) return [[pointing, 'id']]
+  return []
+}
+
+/** When no name fits: the dimension's first column (its key, as a rule) with the first column of the
+ * other table of the same kind (number, date, text) that is not its own `id`; empty when none is. */
+export function guessJoinByType(
+  fromColumns: { name: string, dtype?: string }[], toColumns: { name: string, dtype?: string }[],
+): [string, string][] {
+  const key = toColumns[0]
+  if (!key) return []
+  const kind = fieldKind(key.dtype)
+  const match = fromColumns.find((c) => c.name.toLowerCase() !== 'id' && fieldKind(c.dtype) === kind)
+  return match ? [[match.name, key.name]] : []
+}
+
+export function setFacts(m: SmModel, datasourceId: number, alias: string): SmModel {
+  const next = clone(m)
+  const was = next.facts?.alias as string | undefined
+  next.facts = { alias, datasource_id: datasourceId }
+  if (was && was !== alias) dropPositions(next, [was])
+  return next
+}
+
+/** Adds a dimension joined from `from` (a table already there). */
+export function addTable(m: SmModel, t: { alias: string, datasource_id: number, from: string, on?: [string, string][] }): SmModel {
+  const next = clone(m)
+  next.tables = [...tablesOf(next), { alias: t.alias, datasource_id: t.datasource_id, join: { from: t.from, on: t.on ?? [] } }]
+  return next
+}
+
+/** The aliases that hang from `alias` through the joins, itself included: what goes with it. */
+export function branchOf(m: SmModel, alias: string): string[] {
+  const out = [alias]
+  for (let grew = true; grew;) {
+    grew = false
+    for (const t of tablesOf(m)) if (t.join && out.includes(t.join.from) && !out.includes(t.alias)) { out.push(t.alias); grew = true }
+  }
+  return out
+}
+
+export interface Removal {
+  model: SmModel
+  tables: string[]
+  attributes: string[]
+  /** the row rules that filter on one of those attributes: they stay, and stop the saving until changed */
+  rules: number
+}
+
+/** Takes a table out with the tables that join from it and the attributes on any of them. The
+ * hierarchies that named an attribute that went lose that level, or go; the row rules stay (see
+ * `dropAttributeUses`). The
+ * measures are left alone: the next check says which of them read a column that is gone. */
+export function removeTable(m: SmModel, alias: string): Removal {
+  const gone = branchOf(m, alias)
+  const next = clone(m)
+  next.tables = tablesOf(next).filter((t) => !gone.includes(t.alias))
+  const lost = attributesOf(next).filter((a) => gone.includes(a.table)).map((a) => a.name)
+  next.attributes = attributesOf(next).filter((a) => !gone.includes(a.table))
+  dropPositions(next, gone)
+  const rules = rowRulesOf(m).filter((r) => lost.includes(r.attribute)).length
+  return { model: dropAttributeUses(next, lost), tables: gone, attributes: lost, rules }
+}
+
+export function setJoin(m: SmModel, alias: string, patch: Partial<{ from: string, datasource_id: number, on: [string, string][] }>): SmModel {
+  const next = clone(m)
+  const t = tablesOf(next).find((x) => x.alias === alias)
+  if (!t) return next
+  if (patch.datasource_id !== undefined) t.datasource_id = patch.datasource_id
+  if (patch.from !== undefined || patch.on !== undefined) t.join = { from: patch.from ?? t.join?.from ?? '', on: patch.on ?? t.join?.on ?? [] }
+  return next
+}
+
+/** The tables a table may join from: every one but itself and the ones that hang from it (that
+ * would close a cycle). */
+export function joinableFrom(m: SmModel, alias: string): string[] {
+  const below = branchOf(m, alias)
+  return allTables(m).map((t) => t.alias).filter((a) => !below.includes(a))
+}
+
+/** Renames an alias everywhere it is written: the joins, the attributes and every `[alias.column]`
+ * of a formula. Refused (the model unchanged) when the new alias is taken or not letters, digits
+ * and `_`. */
+export function renameAlias(m: SmModel, from: string, to: string): SmModel {
+  if (from === to || !/^[A-Za-z0-9_]+$/.test(to) || allTables(m).some((t) => t.alias === to)) return m
+  const next = clone(m)
+  if (next.facts?.alias === from) next.facts.alias = to
+  for (const t of tablesOf(next)) {
+    if (t.alias === from) t.alias = to
+    if (t.join?.from === from) t.join.from = to
+  }
+  const rewrite = (e: string) => e.replaceAll(`[${from}.`, `[${to}.`)
+  for (const a of attributesOf(next)) {
+    if (a.table === from) a.table = to
+    if (a.expression) a.expression = rewrite(a.expression)
+  }
+  for (const x of measuresOf(next)) x.expression = rewrite(x.expression)
+  const at = positionsOf(next)[from]
+  if (at) {
+    dropPositions(next, [from])
+    next.diagram = { ...(next.diagram ?? {}), positions: { ...positionsOf(next), [to]: at } }
+  }
+  return next
+}
+
+// ── where the tables are drawn on the canvas ─────────────────────────────────
+
+/** A place on the canvas: the top left corner of a table's card. */
+export interface SmPoint { x: number, y: number }
+
+/** The farthest a place may be from the origin: the gateway refuses more (and a browser cannot draw it). */
+export const MAX_DIAGRAM_COORD = 1e6
+
+/** `diagram.positions`: where the person put each table. Only layout: the engine ignores it. */
+export function positionsOf(m: SmModel): Record<string, SmPoint> {
+  const p = m.diagram?.positions
+  return p && typeof p === 'object' && !Array.isArray(p) ? p : {}
+}
+
+function dropPositions(m: SmModel, aliases: string[]) {
+  const p = m.diagram?.positions
+  if (!p) return
+  for (const a of aliases) delete p[a]
+  if (!Object.keys(p).length) delete m.diagram
+}
+
+/** Where a table is put (rounded; kept inside what the gateway accepts). */
+export function setPosition(m: SmModel, alias: string, at: SmPoint): SmModel {
+  const next = clone(m)
+  const fit = (n: number) => Math.max(-MAX_DIAGRAM_COORD, Math.min(MAX_DIAGRAM_COORD, Math.round(Number.isFinite(n) ? n : 0)))
+  next.diagram = { ...(next.diagram ?? {}), positions: { ...positionsOf(next), [alias]: { x: fit(at.x), y: fit(at.y) } } }
+  return next
+}
+
+/** All the places at once (the «Arrange» button): the old ones are replaced. */
+export function setPositions(m: SmModel, at: Record<string, SmPoint>): SmModel {
+  let next = clone(m)
+  delete next.diagram
+  for (const [alias, p] of Object.entries(at)) next = setPosition(next, alias, p)
+  return next
+}
+
+/** The model without a place for a table that is not in it (the gateway refuses those), and no
+ * empty `diagram`. */
+export function prunePositions(m: SmModel): SmModel {
+  const have = new Set(allTables(m).map((t) => t.alias))
+  const stale = Object.keys(positionsOf(m)).filter((a) => !have.has(a))
+  if (!stale.length && !(m.diagram && !Object.keys(positionsOf(m)).length)) return m
+  const next = clone(m)
+  dropPositions(next, stale)
+  if (next.diagram && !Object.keys(positionsOf(next)).length) delete next.diagram
+  return next
+}
+
+/** The model without its layout: what a question can tell apart (a table moved is no new question). */
+export function withoutDiagram(m: SmModel): SmModel {
+  if (!m.diagram) return m
+  const next = clone(m)
+  delete next.diagram
+  return next
+}
+
+// ── attributes, measures, hierarchies ────────────────────────────────────────
+
+export function addAttribute(m: SmModel, a: { table: string, column: string, dates?: boolean, name?: string }): SmModel {
+  const next = clone(m)
+  const name = uniqueName(a.name ?? labelOfColumn(a.column), itemNames(next))
+  next.attributes = [...attributesOf(next), { name, table: a.table, column: a.column, ...(a.dates ? { dates: true } : {}) }]
+  return next
+}
+
+export function addCalculatedAttribute(m: SmModel, table: string, name: string): SmModel {
+  const next = clone(m)
+  next.attributes = [...attributesOf(next), { name: uniqueName(name, itemNames(next)), table, expression: '' }]
+  return next
+}
+
+export function addMeasure(m: SmModel, name: string, expression = ''): SmModel {
+  const next = clone(m)
+  next.measures = [...measuresOf(next), { name: uniqueName(name, itemNames(next)), expression }]
+  return next
+}
+
+/** The names a level may take: every attribute, and for one with dates its levels. */
+export function levelChoices(m: SmModel): string[] {
+  return attributesOf(m).flatMap((a) => [a.name, ...(a.dates ? DATE_LEVELS.map((l) => `${a.name}.${l}`) : [])])
+}
+
+/** Takes out a name's use in hierarchies (its levels, and the hierarchy when none is left) and in
+ * row rules (the rule goes). `names` are attribute names; a date level `name.year` goes with it. */
+function dropAttributeUses(m: SmModel, names: string[]): SmModel {
+  if (!names.length) return m
+  const gone = (lvl: string) => names.includes(lvl) || names.some((n) => lvl.startsWith(`${n}.`))
+  m.hierarchies = hierarchiesOf(m).map((h) => ({ ...h, levels: h.levels.filter((l) => !gone(l)) })).filter((h) => h.levels.length)
+  // the row rules stay: a rule taken out with its attribute would open the rows to everyone. One naming
+  // an attribute that is gone is refused by the check, so the person changes it or removes it themselves.
+  return m
+}
+
+export function removeAttribute(m: SmModel, name: string): SmModel {
+  const next = clone(m)
+  next.attributes = attributesOf(next).filter((a) => a.name !== name)
+  return dropAttributeUses(next, [name])
+}
+
+export function removeMeasure(m: SmModel, name: string): SmModel {
+  const next = clone(m)
+  next.measures = measuresOf(next).filter((x) => x.name !== name)
+  return next
+}
+
+/** Renames an attribute or a measure, and what names it: the hierarchies' levels, the row rules
+ * and every `[Name]` of a formula. Refused (the model unchanged) when the name is taken or empty. */
+export function renameItem(m: SmModel, from: string, to: string): SmModel {
+  const name = to.trim()
+  if (!name || name === from || itemNames(m).includes(name)) return m
+  const next = clone(m)
+  const rewrite = (e: string) => e.replaceAll(`[${from.replaceAll(']', ']]')}]`, `[${name.replaceAll(']', ']]')}]`)
+  for (const a of attributesOf(next)) {
+    if (a.name === from) a.name = name
+    if (a.expression) a.expression = rewrite(a.expression)
+  }
+  for (const x of measuresOf(next)) {
+    if (x.name === from) x.name = name
+    x.expression = rewrite(x.expression)
+  }
+  for (const h of hierarchiesOf(next)) h.levels = h.levels.map((l) => (l === from ? name : l.startsWith(`${from}.`) ? `${name}${l.slice(from.length)}` : l))
+  for (const r of rowRulesOf(next)) if (r.attribute === from) r.attribute = name
+  return next
+}
+
+export function patchAttribute(m: SmModel, name: string, patch: Partial<SmAttribute>): SmModel {
+  const next = clone(m)
+  const a = attributesOf(next).find((x) => x.name === name)
+  if (a) Object.assign(a, patch)
+  // a date's levels are named after it: the ones in use go when it stops being a date
+  return patch.dates === false ? dropAttributeUses(next, DATE_LEVELS.map((l) => `${name}.${l}`)) : next
+}
+
+export function patchMeasure(m: SmModel, name: string, patch: Partial<SmMeasure>): SmModel {
+  const next = clone(m)
+  const x = measuresOf(next).find((i) => i.name === name)
+  if (x) Object.assign(x, patch)
+  return next
+}
+
+export function addHierarchy(m: SmModel, name: string, levels: string[] = []): SmModel {
+  const next = clone(m)
+  next.hierarchies = [...hierarchiesOf(next), { name: uniqueName(name, hierarchiesOf(next).map((h) => h.name)), levels }]
+  return next
+}
+
+export function patchHierarchy(m: SmModel, index: number, patch: Partial<SmHierarchy>): SmModel {
+  const next = clone(m)
+  const h = hierarchiesOf(next)[index]
+  if (h) Object.assign(h, patch)
+  return next
+}
+
+export function removeHierarchy(m: SmModel, index: number): SmModel {
+  const next = clone(m)
+  next.hierarchies = hierarchiesOf(next).filter((_, i) => i !== index)
+  return next
+}
+
+// ── row rules ────────────────────────────────────────────────────────────────
+
+export function addRowRule(m: SmModel, attribute = ''): SmModel {
+  const next = clone(m)
+  next.row_rules = [...rowRulesOf(next), { attribute, permissions: { datasource_id: null, who: '', value: '' } }]
+  return next
+}
+
+export function patchRowRule(m: SmModel, index: number, patch: { attribute?: string, datasource_id?: number | null, who?: string, value?: string }): SmModel {
+  const next = clone(m)
+  const r = rowRulesOf(next)[index]
+  if (!r) return next
+  if (patch.attribute !== undefined) r.attribute = patch.attribute
+  if (patch.datasource_id !== undefined) r.permissions.datasource_id = patch.datasource_id
+  if (patch.who !== undefined) r.permissions.who = patch.who
+  if (patch.value !== undefined) r.permissions.value = patch.value
+  return next
+}
+
+export function removeRowRule(m: SmModel, index: number): SmModel {
+  const next = clone(m)
+  next.row_rules = rowRulesOf(next).filter((_, i) => i !== index)
+  if (!next.row_rules.length) delete next.row_rules
+  return next
+}
+
+// ── the output of a materialized model ───────────────────────────────────────
+
+export function setMode(m: SmModel, mode: 'live' | 'materialized', projectId: number | null): SmModel {
+  const next = clone(m)
+  next.mode = mode
+  if (mode === 'materialized') {
+    next.materialized = { name: next.materialized?.name ?? '', project_id: next.materialized?.project_id ?? projectId }
+  }
+  return next
+}
+
+export function setMaterialized(m: SmModel, patch: { name?: string, project_id?: number | null }): SmModel {
+  const next = clone(m)
+  next.materialized = { ...(next.materialized ?? { name: '', project_id: null }), ...patch }
+  return next
+}
+
+/** The model's JSON as the gateway wants it: a materialized output with no name or folder yet is
+ * left out until it is a whole one (the gateway refuses half of it), the rest goes as it is. */
+export function modelForSave(m: SmModel): SmModel {
+  const next = clone(prunePositions(m))
+  const o = next.materialized
+  if (next.mode !== 'materialized' && o && !String(o.name ?? '').trim()) delete next.materialized
+  return next
+}
+
+/** JSON with the keys in order, so that two models with the same content compare equal whatever
+ * order the server kept the keys in. */
+export function canonical(v: unknown): string {
+  const walk = (x: any): any => (Array.isArray(x) ? x.map(walk) : x && typeof x === 'object'
+    ? Object.fromEntries(Object.keys(x).sort().filter((k) => x[k] !== undefined).map((k) => [k, walk(x[k])])) : x)
+  return JSON.stringify(walk(v))
+}
+
+export const sameModel = (a: SmModel, b: SmModel) => canonical(a) === canonical(b)
+
+// ── what a question can say ──────────────────────────────────────────────────
+
+export type ValueKind = 'text' | 'number' | 'date' | 'boolean' | 'unknown'
+
+/** The kind of an attribute's values, to tell a text from a number in a filter: from the column's
+ * type in its datasource (`columnType`), and by the level of a date. A calculated attribute is
+ * not known: its text is sent as a number only when it reads as one. */
+export function attributeKind(m: SmModel, name: string, columnType: (alias: string, column: string) => string | undefined): ValueKind {
+  const known = attributesOf(m).find((a) => a.name === name)
+  if (known) {
+    if (known.dates) return 'date'
+    if (!known.column) return 'unknown'
+    const k = fieldKind(columnType(known.table, known.column))
+    return k === 'other' ? 'unknown' : k
+  }
+  const cut = name.lastIndexOf('.')
+  const base = cut > 0 ? attributesOf(m).find((a) => a.name === name.slice(0, cut)) : undefined
+  if (base?.dates) return ['year', 'quarter', 'month'].includes(name.slice(cut + 1)) ? 'number' : 'date'
+  return 'unknown'
+}
+
+export const FILTER_OPS: SemanticFilter['op'][] = ['=', '!=', 'in', 'not_in', '<', '<=', '>', '>=', 'between', 'is_null', 'not_null']
+
+/** How many values an operator takes: 0, 1, two (`between`), or a list. */
+export function opArity(op: SemanticFilter['op']): 0 | 1 | 2 | 'list' {
+  if (op === 'is_null' || op === 'not_null') return 0
+  if (op === 'between') return 2
+  if (op === 'in' || op === 'not_in') return 'list'
+  return 1
+}
+
+/** A value typed in a box, as the engine reads a literal of that kind: a number as a number, a
+ * truth as a boolean, the rest as the text it is. Null when it cannot be one (an empty box, a
+ * number that is not). */
+export function coerceValue(text: string, kind: ValueKind): string | number | boolean | null {
+  const s = text.trim()
+  if (!s) return null
+  const numeric = /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(s)
+  if (kind === 'number') return numeric ? Number(s) : null
+  if (kind === 'boolean') return /^(true|1|yes|sì|si|vero)$/i.test(s) ? true : /^(false|0|no|falso)$/i.test(s) ? false : null
+  if (kind === 'unknown' && numeric) return Number(s)
+  return s
+}
+
+/** A list typed as `a, b, c`. */
+export function splitValues(text: string): string[] {
+  return text.split(',').map((x) => x.trim()).filter(Boolean)
+}
+
+/** A filter of the panel: what is typed, not yet what is sent. */
+export interface PanelFilter { attribute: string, op: SemanticFilter['op'], text: string, to?: string }
+
+/** The question the panel makes. */
+export interface PanelQuestion {
+  /** attributes, in order: the «Righe» */
+  rows: string[]
+  /** measures, in order: the «Valori» */
+  values: string[]
+  filters: PanelFilter[]
+  sort: { by: string, direction: 'asc' | 'desc' } | null
+}
+
+export const emptyQuestion = (): PanelQuestion => ({ rows: [], values: [], filters: [], sort: null })
+
+/** Puts a name on one of the two areas (at `at`, or last); one name is on a single area once, a
+ * measure only among the values and an attribute only among the rows. */
+export function placeField(q: PanelQuestion, area: 'rows' | 'values', name: string, at?: number): PanelQuestion {
+  const list = q[area].filter((x) => x !== name)
+  const i = at === undefined ? list.length : Math.max(0, Math.min(at, list.length))
+  list.splice(i, 0, name)
+  return { ...q, [area]: list }
+}
+
+export function dropField(q: PanelQuestion, area: 'rows' | 'values', name: string): PanelQuestion {
+  const next = { ...q, [area]: q[area].filter((x) => x !== name) }
+  return next.sort && next.sort.by === name ? { ...next, sort: null } : next
+}
+
+/** Moves a name one place up or down on its area (the keyboard's way of ordering). */
+export function moveField(q: PanelQuestion, area: 'rows' | 'values', name: string, by: -1 | 1): PanelQuestion {
+  const i = q[area].indexOf(name)
+  if (i < 0) return q
+  return placeField(q, area, name, i + by)
+}
+
+/** Keeps only what the model still has: names that were renamed or removed leave the question. */
+export function pruneQuestion(q: PanelQuestion, m: SmModel): PanelQuestion {
+  const attrs = new Set(levelChoices(m))
+  const measures = new Set(measuresOf(m).map((x) => x.name))
+  const rows = q.rows.filter((a) => attrs.has(a))
+  const values = q.values.filter((x) => measures.has(x))
+  const filters = q.filters.filter((f) => attrs.has(f.attribute))
+  const sort = q.sort && (rows.includes(q.sort.by) || values.includes(q.sort.by)) ? q.sort : null
+  const same = rows.length === q.rows.length && values.length === q.values.length && filters.length === q.filters.length && sort === q.sort
+  return same ? q : { rows, values, filters, sort }
+}
+
+export const isAskable = (q: PanelQuestion) => q.rows.length > 0 || q.values.length > 0
+
+/** The filters that are whole: an operator that needs a value has it (and between has both). */
+export function readyFilters(q: PanelQuestion): PanelFilter[] {
+  return q.filters.filter((f) => {
+    const n = opArity(f.op)
+    if (n === 0) return true
+    if (n === 2) return !!f.text.trim() && !!(f.to ?? '').trim()
+    if (n === 'list') return splitValues(f.text).length > 0
+    return !!f.text.trim()
+  })
+}
+
+/** The body of the question the panel makes, over the draft or the published version. */
+export function buildAsk(
+  q: PanelQuestion, m: SmModel, columnType: (alias: string, column: string) => string | undefined,
+  opts: { version: 'draft' | 'published', explain?: boolean, limit?: number },
+): SemanticAsk {
+  const filters: SemanticFilter[] = []
+  for (const f of readyFilters(q)) {
+    const kind = attributeKind(m, f.attribute, columnType)
+    const one = (s: string) => coerceValue(s, kind) ?? s.trim()
+    const n = opArity(f.op)
+    if (n === 0) filters.push({ attribute: f.attribute, op: f.op })
+    else if (n === 1) filters.push({ attribute: f.attribute, op: f.op, value: one(f.text) })
+    else if (n === 2) filters.push({ attribute: f.attribute, op: f.op, values: [one(f.text), one(f.to ?? '')] })
+    else filters.push({ attribute: f.attribute, op: f.op, values: splitValues(f.text).map(one) })
+  }
+  const ask: SemanticAsk = {
+    measures: q.values, attributes: q.rows, limit: opts.limit ?? 1000, version: opts.version,
+    ...(filters.length ? { filters } : {}),
+    ...(q.sort ? { sort: [q.sort] } : {}),
+  }
+  if (opts.explain) ask.explain = true
+  return ask
+}
+
+// ── problems by element ──────────────────────────────────────────────────────
+
+/** Where a problem is: a kind of element and its place in the list, or the model as a whole. */
+export interface ProblemSpot { kind: 'facts' | 'tables' | 'attributes' | 'measures' | 'hierarchies' | 'row_rules' | 'materialized' | 'model', index: number | null, field: string }
+
+/** `tables[1].join.from` is the `join.from` of table 1; `facts.datasource_id` the facts'. */
+export function spotOf(path: string): ProblemSpot {
+  const m = /^(tables|attributes|measures|hierarchies|row_rules)\[(\d+)\]\.?(.*)$/.exec(path)
+  if (m) return { kind: m[1] as ProblemSpot['kind'], index: Number(m[2]), field: m[3] }
+  const w = /^(facts|materialized)\.?(.*)$/.exec(path)
+  if (w) return { kind: w[1] as ProblemSpot['kind'], index: null, field: w[2] }
+  return { kind: 'model', index: null, field: path }
+}
+
+/** The problems of one element, whole (the field they are on is in `spotOf(p.path).field`). */
+export function problemsAt(problems: SemanticProblem[], kind: ProblemSpot['kind'], index: number | null): SemanticProblem[] {
+  return problems.filter((p) => {
+    const s = spotOf(p.path)
+    return s.kind === kind && s.index === index
+  })
+}
+
+/** The problems of an element's one field (`expression`, `join.from`…), by prefix. */
+export function problemOnField(problems: SemanticProblem[], kind: ProblemSpot['kind'], index: number | null, field: string): SemanticProblem | null {
+  return problemsAt(problems, kind, index).find((p) => {
+    const f = spotOf(p.path).field
+    return f === field || f.startsWith(`${field}.`) || f.startsWith(`${field}[`)
+  }) ?? null
+}
+
+/** What the problems become once the element at `kind`/`index` is edited: its own go, the others
+ * stay. A structural edit (an element added or removed) moves every index after it: the caller
+ * then drops all of them (`[]`), since they were found on a model that is no more. */
+export function withoutProblems(problems: SemanticProblem[], kind: ProblemSpot['kind'], index: number | null): SemanticProblem[] {
+  return problems.filter((p) => {
+    const s = spotOf(p.path)
+    return !(s.kind === kind && s.index === index)
+  })
+}
+
+/** The number of problems under each element, for the badges of the left band. */
+export function problemCounts(problems: SemanticProblem[]): Map<string, number> {
+  const out = new Map<string, number>()
+  for (const p of problems) {
+    const s = spotOf(p.path)
+    const k = `${s.kind}:${s.index ?? ''}`
+    out.set(k, (out.get(k) ?? 0) + 1)
+  }
+  return out
+}
+
+// ── keys that repeat ─────────────────────────────────────────────────────────
+
+/** The warnings about keys that repeat that hold for what is on screen: the draft's when it is the
+ * very draft checked, else the published version's when the draft is that version unedited. */
+export function keyWarningsOf(
+  last: SemanticLastCheck | null | undefined, draftHash: string, publishedVersion: number | null, state: string,
+): SemanticWarning[] {
+  if (last?.draft && last.draft.draft_hash === draftHash) return last.draft.warnings ?? []
+  if (last?.published && state === 'published' && last.published.version === publishedVersion) return last.published.warnings ?? []
+  return []
+}
+
+/** The words of a warning, as the engine says them (English). */
+export function warningText(w: SemanticWarning | string): string {
+  return typeof w === 'string' ? w : String(w.message ?? w.code ?? '')
+}
+
+/** The key warnings by table alias. */
+export function keyWarningsByTable(ws: SemanticWarning[]): Map<string, SemanticWarning[]> {
+  const out = new Map<string, SemanticWarning[]>()
+  for (const w of ws) {
+    if (w.code !== 'key_repeats' || !w.table) continue
+    out.set(w.table, [...(out.get(w.table) ?? []), w])
+  }
+  return out
+}
+
+/** What a check answers, for the page: its problems and the warnings by table. */
+export function readCheck(c: SemanticChecked): { problems: SemanticProblem[], keyWarnings: SemanticWarning[] } {
+  return { problems: c.problems ?? [], keyWarnings: c.warnings ?? [] }
+}
+
+// ── the failures of a route ──────────────────────────────────────────────────
+
+export type SmFailure =
+  | { kind: 'refused', problems: SemanticProblem[], message: string }
+  | { kind: 'stale', hash: string, message: string }
+  | { kind: 'conflict', message: string }
+  | { kind: 'forbidden', message: string }
+  | { kind: 'gone', message: string }
+  | { kind: 'unavailable', message: string }
+  | { kind: 'other', message: string, status: number | null }
+
+export const failureStatus = (e: any): number | null => e?.response?.status ?? e?.statusCode ?? e?.status ?? null
+
+/** Tells a failure of the gateway's routes by what it asks of the page: a 422 with problems shows
+ * them on the elements, a 409 with `draft_hash` is a draft saved by someone else, any other 409 is
+ * the model that moved (or a newer question: the page reads it again or ignores it), a 403 and a
+ * 404 are what they say, and the engine not answering (502, 503, 504) is not the person's fault. */
+export function classifyFailure(e: any, said: (e: any) => string): SmFailure {
+  const status = failureStatus(e)
+  const message = said(e)
+  const data = e?.data ?? e?.response?._data
+  if (status === 422) {
+    const problems = Array.isArray(data?.problems) ? (data.problems as SemanticProblem[]) : []
+    return { kind: 'refused', problems, message }
+  }
+  if (status === 409) {
+    return typeof data?.draft_hash === 'string' ? { kind: 'stale', hash: data.draft_hash, message } : { kind: 'conflict', message }
+  }
+  if (status === 403) return { kind: 'forbidden', message }
+  if (status === 404) return { kind: 'gone', message }
+  if (status === 502 || status === 503 || status === 504) return { kind: 'unavailable', message }
+  return { kind: 'other', message, status }
+}
+
+// ── the answer ───────────────────────────────────────────────────────────────
+
+/** An answer with no row because the row rules show the asker nothing, not because the question
+ * matched nothing. */
+export function noRowsVisible(warnings: SemanticWarning[] | undefined): boolean {
+  return !!warnings?.some((w) => w.code === 'no_rows_visible')
+}
+
+/** Warnings worth showing above an answer: the keys that repeat are said on the tables already,
+ * and «no rows visible» has its own message. */
+export function answerWarnings(warnings: SemanticWarning[] | undefined): SemanticWarning[] {
+  return (warnings ?? []).filter((w) => w.code !== 'no_rows_visible' && w.code !== 'key_repeats')
+}
+
+// ── what the designer shows of the datasources ───────────────────────────────
+
+/** What the designer needs to know of a datasource of the catalog. */
+export interface SmDatasource { id: number, name: string, project_id: number, columns: { name: string, dtype: string }[] }
+
+/** What is selected in the left band, for the right one to edit: a table by its alias, an
+ * attribute or a measure by its name, a hierarchy or a row rule by its place in the list. */
+export type SmSel =
+  | { kind: 'table', key: string }
+  /** the join of a dimension (an arc of the canvas), by the dimension's alias */
+  | { kind: 'join', key: string }
+  | { kind: 'attribute', key: string }
+  | { kind: 'measure', key: string }
+  | { kind: 'hierarchy', key: number }
+  | { kind: 'rule', key: number }
+  | null
+
+export const sameSel = (a: SmSel, b: SmSel) => !!a && !!b && a.kind === b.kind && a.key === b.key
+
+/** The selection, when what it names is still in the model; null when it is not (a draft read again,
+ * a version restored). */
+export function selectionIn(m: SmModel, sel: SmSel): SmSel {
+  if (!sel) return null
+  switch (sel.kind) {
+    case 'table': return allTables(m).some((t) => t.alias === sel.key) ? sel : null
+    case 'join': return tablesOf(m).some((t) => t.alias === sel.key) ? sel : null
+    case 'attribute': return attributesOf(m).some((a) => a.name === sel.key) ? sel : null
+    case 'measure': return measuresOf(m).some((x) => x.name === sel.key) ? sel : null
+    case 'hierarchy': return sel.key >= 0 && sel.key < hierarchiesOf(m).length ? sel : null
+    case 'rule': return sel.key >= 0 && sel.key < rowRulesOf(m).length ? sel : null
+  }
+  return null
+}
+
+/** The rename an edit made, told from the selection before and after it: the same kind of element
+ * whose old name is gone from the model and whose new one was not in it. Null for any other edit
+ * (a new attribute selected while another one was, say). */
+export function renameOf(before: SmModel, after: SmModel, was: SmSel, now: SmSel | undefined):
+  { kind: 'table' | 'attribute' | 'measure', from: string, to: string } | null {
+  if (!was || !now || was.kind !== now.kind || was.key === now.key) return null
+  if (was.kind !== 'table' && was.kind !== 'attribute' && was.kind !== 'measure') return null
+  const names = (m: SmModel) => (was.kind === 'table' ? allTables(m).map((t) => t.alias)
+    : was.kind === 'attribute' ? attributesOf(m).map((a) => a.name) : measuresOf(m).map((x) => x.name))
+  const from = String(was.key)
+  const to = String(now.key)
+  const b = names(before)
+  const a = names(after)
+  return b.includes(from) && !b.includes(to) && a.includes(to) && !a.includes(from) ? { kind: was.kind, from, to } : null
+}
+
+/** The columns of a table of the model, as its datasource has them now (none when the datasource is
+ * not in the list: it is gone, or not readable by this person). */
+export function columnsOfTable(m: SmModel, datasources: SmDatasource[], alias: string): { name: string, dtype: string }[] {
+  const id = tableDatasource(m, alias)
+  return datasources.find((d) => d.id === id)?.columns ?? []
+}
+
+/** The fields a formula of the model may name: every `[alias.column]` and every measure's name but
+ * the one being written (a measure cannot use itself). */
+export function formulaFields(m: SmModel, datasources: SmDatasource[], except?: string): { name: string, type: string }[] {
+  const cols = allTables(m).flatMap((t) => columnsOfTable(m, datasources, t.alias).map((c) => ({ name: `${t.alias}.${c.name}`, type: c.dtype })))
+  const measures = measuresOf(m).filter((x) => x.name !== except).map((x) => ({ name: x.name, type: 'number' }))
+  return [...cols, ...measures]
+}
+
+/** The type of a column of a table, for `attributeKind`. */
+export function columnTypeIn(m: SmModel, datasources: SmDatasource[]) {
+  return (alias: string, column: string) => columnsOfTable(m, datasources, alias).find((c) => c.name === column)?.dtype
+}
+
+/** What the person sees of a datasource when picking one: its name, and its folder under it. */
+export const isDateType = (dtype: string | undefined) => fieldKind(dtype) === 'date'
+
+/** Where the problems of what is selected are listed: the same place `spotOf` reads a path. */
+export function spotOfSelection(m: SmModel, sel: SmSel): { kind: ProblemSpot['kind'], index: number } | null {
+  if (!sel) return null
+  if (sel.kind === 'table' || sel.kind === 'join') {
+    const i = tablesOf(m).findIndex((t) => t.alias === sel.key)
+    return i < 0 ? null : { kind: 'tables', index: i }
+  }
+  if (sel.kind === 'attribute') return { kind: 'attributes', index: attributesOf(m).findIndex((a) => a.name === sel.key) }
+  if (sel.kind === 'measure') return { kind: 'measures', index: measuresOf(m).findIndex((x) => x.name === sel.key) }
+  if (sel.kind === 'hierarchy') return { kind: 'hierarchies', index: sel.key }
+  return { kind: 'row_rules', index: sel.key }
+}
+
+/** The question after an attribute or a measure was renamed: its name (and the levels of a date
+ * attribute) are written again where the question had it. */
+export function renameInQuestion(q: PanelQuestion, from: string, to: string): PanelQuestion {
+  const r = (n: string) => (n === from ? to : n.startsWith(`${from}.`) ? `${to}${n.slice(from.length)}` : n)
+  return {
+    rows: q.rows.map(r), values: q.values.map(r),
+    filters: q.filters.map((f) => ({ ...f, attribute: r(f.attribute) })),
+    sort: q.sort ? { ...q.sort, by: r(q.sort.by) } : null,
+  }
+}

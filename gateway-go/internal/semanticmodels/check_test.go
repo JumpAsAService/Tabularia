@@ -279,3 +279,67 @@ func TestACopysDraftIsLiveWithNoOutputOfItsOwn(t *testing.T) {
 		}
 	}
 }
+
+// The diagram is only where the canvas draws the tables, but it is checked like the rest.
+func TestTheDiagramIsOnlyLayoutAndIsChecked(t *testing.T) {
+	pos := func(x, y any) map[string]any { return map[string]any{"x": x, "y": y} }
+	ok := func(m map[string]any) {
+		m["diagram"] = map[string]any{"positions": map[string]any{"sales": pos(0, 0), "customer": pos(-320.5, 1e6)}}
+	}
+	if _, problems := Check(edited(t, ok), true); len(problems) > 0 {
+		t.Fatalf("a diagram with positions: %v", problems)
+	}
+	for _, empty := range []map[string]any{{}, {"positions": map[string]any{}}} {
+		if _, problems := Check(edited(t, func(m map[string]any) { m["diagram"] = empty }), true); len(problems) > 0 {
+			t.Errorf("an empty diagram %v: %v", empty, problems)
+		}
+	}
+
+	for _, c := range []struct {
+		name    string
+		diagram any
+		path    string
+		said    string
+	}{
+		{"not an object", "left", "diagram", "object"},
+		{"another field", map[string]any{"zoom": 2}, "diagram.zoom", "not a field"},
+		{"positions not an object", map[string]any{"positions": []any{}}, "diagram.positions", "must be an object"},
+		{"a table that is not there", map[string]any{"positions": map[string]any{"ghost": pos(1, 1)}}, "diagram.positions.ghost", "no table «ghost»"},
+		{"a position that is not an object", map[string]any{"positions": map[string]any{"sales": "here"}}, "diagram.positions.sales", "object"},
+		{"a coordinate that is not a number", map[string]any{"positions": map[string]any{"sales": pos("1", 0)}}, "diagram.positions.sales.x", "number"},
+		{"a coordinate missing", map[string]any{"positions": map[string]any{"sales": map[string]any{"x": 1}}}, "diagram.positions.sales.y", "number"},
+		{"a coordinate too far", map[string]any{"positions": map[string]any{"sales": pos(0, 1e6+1)}}, "diagram.positions.sales.y", "between"},
+		{"an unknown key of a position", map[string]any{"positions": map[string]any{"sales": map[string]any{"x": 1, "y": 1, "z": 1}}}, "diagram.positions.sales.z", "not a field"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, problems := Check(edited(t, func(m map[string]any) { m["diagram"] = c.diagram }), true)
+			var found *Problem
+			for i := range problems {
+				if problems[i].Path == c.path {
+					found = &problems[i]
+					break
+				}
+			}
+			if found == nil {
+				t.Fatalf("no problem at %s: %v", c.path, problems)
+			}
+			if !strings.Contains(found.Message, c.said) {
+				t.Errorf("the problem at %s says %q, want %q", c.path, found.Message, c.said)
+			}
+		})
+	}
+
+	t.Run("more positions than tables can be", func(t *testing.T) {
+		many := map[string]any{}
+		for i := 0; i <= MaxTables; i++ {
+			many[fmt.Sprintf("t%d", i)] = pos(0, 0)
+		}
+		_, problems := Check(edited(t, func(m map[string]any) { m["diagram"] = map[string]any{"positions": many} }), true)
+		for _, p := range problems {
+			if p.Path == "diagram.positions" && strings.Contains(p.Message, "more than") {
+				return
+			}
+		}
+		t.Fatalf("not refused: %v", problems)
+	})
+}
