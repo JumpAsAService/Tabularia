@@ -8,6 +8,41 @@ exposes at `/system/info` and in the app's settings menu.
 Development on `main` for the next release. 1.5 is the current line; the long-term support
 line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 
+- **Semantic models.** A model says once what the data means: which table holds the facts, which
+  describe them (customers, products, the calendar), how they join, which measures exist
+  («Revenue», «Margin %», «Distinct customers») and how the attributes nest (Year → Quarter →
+  Month). It is an object of a folder, with its versions, found in Explore and in the search;
+  **New → Semantic model** makes one (database revision 0057). Guide:
+  [Semantic models](docs/capabilities/semantic-models.md).
+  - **The designer is a canvas.** Datasources, or tables of a database, are dragged onto it; a join
+    is drawn from the facts' column to the dimension's key; one click turns a column into an
+    attribute (a date one with its year, quarter, month, day and week) or into a measure. The
+    **Question** tab tries the model, measures in Values and attributes in Rows, before it is
+    published. A key that repeats in a dimension is a warning, not a block: sums are inflated, and
+    **Verify** says which table and how many keys.
+  - **A question is answered with the model's authority.** Whoever may view the model asks it
+    without reading its tables; it reads with the rights of whoever published the version, checked
+    again at every question (the draft, with the asker's own). `POST /api/semantic-models/{id}/query`
+    compiles one question to one query on ClickHouse, chDB, BigQuery or DuckDB, with the same
+    answer on each; every question is audited. **Row rules** keep each person to the rows a
+    permissions datasource allows them, closed by default.
+  - **Live or materialized.** A materialized model writes its joined table as a datasource, with
+    **Refresh now**, a schedule of its own, or a **Semantic model** cell in a flow group; a
+    question reads that table only when it was written from the version now published.
+  - **Semi-additive measures.** A stock, a balance or a headcount adds up across products and
+    branches but not across time: a measure can name the attributes it is not added along and
+    what is taken along each (last, first, smallest, largest, average, sum), in an order that is
+    the author's choice.
+  - **The lineage draws a model** between the tables it reads and the table it writes, and the
+    group that refreshes it; it asks the same permissions as every other object. A run of a model
+    is reported to OpenLineage as a SQL script's is. Not yet: time intelligence, many-to-many
+    joins, dashboards, XMLA and data APIs asking a model in its own terms.
+
+- **Explore shows a folder as cards.** A switch beside the filter turns the list into cards: the
+  subfolders in a row on top, then the objects grouped by kind, each with its icon, name and state.
+  The details the list gives in its columns appear on hover or focus (or in the card's menu on a
+  touch screen). The list stays the default; the choice is kept in the browser, for every folder.
+
 - **A bug hunt on the engines, the data APIs, the Bayesian models, statistics, models and the dbt
   export.**
   - Engines: a `foreach` can no longer make a source out of its driver's values (a struct cell,

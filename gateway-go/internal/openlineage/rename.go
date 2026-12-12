@@ -107,7 +107,7 @@ func (e *Emitter) FolderNames(ctx context.Context, q perm.Querier, projectID int
 		ids = append(ids, id)
 	}
 	var refs []Ref
-	for _, kind := range []string{KindFlow, KindDatasource, KindSQLScript, KindSavedScript, KindNotebook, KindFlowGroup} {
+	for _, kind := range []string{KindFlow, KindDatasource, KindSQLScript, KindSavedScript, KindNotebook, KindFlowGroup, KindSemanticModel} {
 		rows, err := q.Query(ctx, fmt.Sprintf(`SELECT id, project_id, name FROM %s WHERE project_id = ANY($1)`, kindTable(kind)), ids)
 		if err != nil {
 			return nil, err

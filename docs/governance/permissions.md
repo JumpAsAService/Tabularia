@@ -228,6 +228,9 @@ See [Scheduling](../capabilities/scheduling.md).
 | Open and run a SQL script | VIEW on its folder; on a connection, CONNECT on it; the datasources it names readable by you |
 | Write a SQL script's datasource, schedule it | RUN on the script's folder and EDIT on the datasource's folder |
 | Save, move, delete a SQL script | EDIT on its folder |
+| Open a semantic model and ask its published version | VIEW on its folder; its tables need not be readable by you, it reads with the rights of whoever published it ([Semantic models](../capabilities/semantic-models.md#with-whose-authority-a-question-reads)) |
+| Ask a semantic model's draft, save, publish, delete it | EDIT on its folder, and read access to the tables the draft names |
+| Write a semantic model's table, schedule it | RUN on the model's folder and EDIT on the table's folder |
 | See a Python or R script | VIEW on its folder and the use of its environment |
 | Run or schedule a Python or R script | RUN on its folder; EDIT where it publishes |
 | Grant permissions, create subfolders, delete a folder | MANAGE on the folder |

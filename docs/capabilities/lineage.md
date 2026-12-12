@@ -1,7 +1,7 @@
 # Lineage
 
 The **Lineage** page draws how the objects of the workspace depend on each other: which
-connection a datasource is imported from, which flows, scripts, SQL scripts, notebooks and
+connection a datasource is imported from, which flows, scripts, SQL scripts, notebooks, semantic models and
 data APIs read it, what each flow publishes or writes, which flow groups refresh, run or
 send what. Use it before changing a table that other work reads, to find what a stale
 number came from, or to see what a scheduled chain touches. It reads only the metadata
@@ -16,8 +16,8 @@ Tabularia keeps: nothing is run, nothing is read from the data.
 | | |
 |---|---|
 | Where | **Lineage** in the navigation. Explore asks the same graph before a delete, to say what would break |
-| What it draws | connections, datasources, flows, saved Python and R scripts, SQL scripts, notebooks, flow groups, data APIs, container images, and the destinations outside Tabularia: database tables, objects on S3, files on SFTP, the Pushmail emails of flow groups |
-| The links | *ingest* (a connection fills a datasource), *reads*, *publishes* (the datasource of a flow, a script or a SQL script), *writes* (a table, an object, a file, an email), *refreshes* and *orchestrates* (what a flow group, or an old flow's Refresh and Run flow nodes, start) |
+| What it draws | connections, datasources, flows, saved Python and R scripts, SQL scripts, notebooks, flow groups, data APIs, semantic models, container images, and the destinations outside Tabularia: database tables, objects on S3, files on SFTP, the Pushmail emails of flow groups |
+| The links | *ingest* (a connection fills a datasource), *reads*, *publishes* (the datasource of a flow, a script, a SQL script or a materialized semantic model), *writes* (a table, an object, a file, an email), *refreshes* and *orchestrates* (what a flow group, or an old flow's Refresh and Run flow nodes, start) |
 | Centred | on one object, **Upstream**, **Downstream** or **Both**, from 1 to 8 steps away (3 by default); or **Whole graph** |
 | Health | each flow's last run; **Stale** on a flow that reads data refreshed after its last successful run, and **Stale inherited** on everything after it |
 | Rights | you see what you may read; an object you may not read, or one removed, shows as an unresolved reference, without its name |
@@ -31,7 +31,7 @@ The graph is computed at every request from what the gateway already stores: the
 definition of every flow (its source nodes and its Output nodes), the source of every
 datasource, the inputs and outputs of saved scripts and SQL scripts, the grid of every
 flow group, the datasources a notebook read in its sessions and the datasource behind
-each data API. Nothing is declared by hand, so it cannot drift from what runs: change a
+each data API, the tables of every semantic model. Nothing is declared by hand, so it cannot drift from what runs: change a
 flow's Output and the next request draws the new destination.
 
 A destination outside Tabularia is a node of its own: the table a flow writes, with its
@@ -49,6 +49,18 @@ its data comes from) or both. **Center here**, on any node, moves the centre the
 Selecting a node opens its panel, where **Downstream impact** counts what a change to it
 would reach along the data, up to 8 steps whatever the view shows: how many flows,
 datasources and destinations.
+
+### Semantic models
+
+A [semantic model](semantic-models.md) is a node with the cube icon. The datasources of its
+tables (the facts, the dimensions, and the permissions of its row rules) are its inputs. When its
+published version is materialized and has been written, the datasource it wrote is its output,
+and the **Semantic model** cell of a [flow group](flow-groups.md) that refreshes it is drawn
+as orchestrating it. The graph follows the published version, and the draft of a model that was
+never published. Its details give the version, whether it is live or materialized, how many
+tables it has and whether it is on a schedule. A table of the model that you may not read is an
+unresolved reference, as for a flow; the permissions datasource of a row rule is left out of your
+graph unless you may read it, since people who ask the model need not.
 
 ### Stale data
 
@@ -95,12 +107,12 @@ curl -s -H "Authorization: Bearer $TABULARIA_TOKEN" \
 
 The answer is `{"nodes": […], "edges": […], "center": …}`. A node has an `id` such as
 `ds:46` or `flow:23`, a `type` (`connection`, `datasource`, `flow`, `script`,
-`sql_script`, `notebook`, `flow_group`, `data_api`, `container`, `db_sink`, `s3_sink`,
+`sql_script`, `notebook`, `flow_group`, `data_api`, `semantic_model`, `container`, `db_sink`, `s3_sink`,
 `sftp_sink`, `email_sink`), its `label`, `restricted` for an unresolved reference, and a
 `meta` with what the page shows (rows, the last run's status, `stale` and its reason). An
 edge has `source`, `target` and `kind` (`ingest`, `read`, `publish`, `write`,
 `refresh`, `orchestrate`). `type` in the query is one of `flow`, `datasource`,
-`connection`, `script`, `sql`, `notebook`, `group` or `dataapi`; without `type` and `id`
+`connection`, `script`, `sql`, `notebook`, `group`, `dataapi` or `semantic`; without `type` and `id`
 the whole graph comes back.
 
 ## Permissions

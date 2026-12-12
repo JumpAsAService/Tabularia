@@ -23,10 +23,10 @@ test('a model opens its page from the recent objects and from a search hit', () 
   assert.equal(S.searchHitTarget({ kind: 'semantic_model', id: 7, name: 'm', project_id: 1, project_name: 'f', detail: '' }), '/semantic-models/7')
 })
 
-test('a model\'s row has no favourite and no lineage', () => {
+test('a model\'s row has no favourite, and its lineage is the graph\'s \'semantic\'', () => {
   const ids = L.rowActions({ kind: 'semantic' }).map((a) => a.id)
   assert.ok(!ids.includes('favourite'))
-  assert.equal(L.lineageType('semantic'), null)
+  assert.equal(L.lineageType('semantic'), 'semantic')
 })
 
 test('the state of a model is read as a key of the catalogs', () => {

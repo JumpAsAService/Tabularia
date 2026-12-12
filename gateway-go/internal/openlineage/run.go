@@ -59,6 +59,7 @@ type Run struct {
 	ID                                              int64
 	Kind, Status, TriggerType                       string
 	FlowID, FlowGroupID, SavedScriptID, SQLScriptID *int64
+	SemanticModelID                                 *int64
 	DatasourceID, ParentRunID, PublishProjectID     *int64
 	RowsWritten                                     *int64
 	PublishName, Destination, Email, Mirror, Script *string
@@ -67,12 +68,12 @@ type Run struct {
 	FinishedAt                                      *time.Time
 }
 
-const runColumns = `id, kind, status, trigger_type, flow_id, flow_group_id, saved_script_id, sql_script_id, datasource_id,
+const runColumns = `id, kind, status, trigger_type, flow_id, flow_group_id, saved_script_id, sql_script_id, semantic_model_id, datasource_id,
 	parent_run_id, publish_project_id, rows_written, publish_name, destination, email, mirror, script, engine, error, started_at, finished_at`
 
 func scanRun(row pgx.Row) (*Run, error) {
 	var r Run
-	err := row.Scan(&r.ID, &r.Kind, &r.Status, &r.TriggerType, &r.FlowID, &r.FlowGroupID, &r.SavedScriptID, &r.SQLScriptID,
+	err := row.Scan(&r.ID, &r.Kind, &r.Status, &r.TriggerType, &r.FlowID, &r.FlowGroupID, &r.SavedScriptID, &r.SQLScriptID, &r.SemanticModelID,
 		&r.DatasourceID, &r.ParentRunID, &r.PublishProjectID, &r.RowsWritten, &r.PublishName, &r.Destination, &r.Email, &r.Mirror,
 		&r.Script, &r.Engine, &r.Error, &r.StartedAt, &r.FinishedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -322,6 +323,41 @@ func (b *Builder) describe(ctx context.Context, r *Run, top bool) (*described, e
 		version, _ := jsonOf(r.Script).Get("version")
 		rf = rf.Set("tabularia", b.runFacet(r, "", version))
 		job, err := b.objectJob(ctx, KindSQLScript, sc, "SQL_SCRIPT", facets)
+		return &described{job, inputs, outputs, rf}, err
+	case r.Kind == "semantic":
+		// the run of a semantic model: what it read (the datasources its record names) and the wide table it wrote
+		if r.SemanticModelID == nil || *r.SemanticModelID == 0 {
+			return nil, nil
+		}
+		m, err := b.GetObject(ctx, KindSemanticModel, *r.SemanticModelID)
+		if err != nil || m == nil {
+			return nil, err
+		}
+		info := jsonOf(r.Script)
+		read, _ := info.Value("datasources").([]any)
+		inputs, err := b.datasourceInputs(ctx, read)
+		if err != nil {
+			return nil, err
+		}
+		if inputs == nil {
+			inputs = []Dataset{}
+		}
+		outputs := []Dataset{}
+		if r.DatasourceID != nil {
+			ds, err := b.GetDatasource(ctx, *r.DatasourceID)
+			if err != nil {
+				return nil, err
+			}
+			if ds != nil {
+				x, err := b.DatasourceDataset(ctx, ds, true, r.RowsWritten)
+				if err != nil {
+					return nil, err
+				}
+				outputs = append(outputs, x)
+			}
+		}
+		rf = rf.Set("tabularia", b.runFacet(r, "", info.Value("version")))
+		job, err := b.objectJob(ctx, KindSemanticModel, m, "SEMANTIC_MODEL", nil)
 		return &described{job, inputs, outputs, rf}, err
 	case r.Kind == "script" || r.Kind == "container":
 		info := jsonOf(r.Script)

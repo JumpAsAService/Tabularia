@@ -44,6 +44,7 @@ there are unsaved changes.
 | Saved script | **Saved scripts** | runs the current version of a saved Python or R script ([Python and R](../scripting.md#saved-scripts)); Kubernetes only |
 | Container | **Container (an image)** | runs an image of a registry granted to you, with no data in and none out ([the Container node](../container-node.md#in-a-flow-group)); Kubernetes only |
 | SQL script | **SQL scripts** | writes the datasource of a SQL script from its current version, as **Refresh now** on its page ([SQL scripts](../sql-scripts.md#in-a-flow-group)) |
+| Semantic model | **Semantic models** | writes the joined table of a [semantic model](semantic-models.md#refreshing-it) published as materialized, as **Refresh now** on its page |
 | Pushmail | **Pushmail (datasources by email)** | sends one email with one `.xlsx` file per datasource through an SMTP connection ([Pushmail](../pushmail.md)) |
 
 A datasource published by a flow cannot be refreshed: put its flow in the group
@@ -113,6 +114,7 @@ person who set the schedule. Every cell checks them again when it runs:
 | Saved script | to see the script (VIEW on its folder and the use of its environment), RUN on its folder, read access to its inputs, EDIT where it publishes |
 | Container | the use of the registry and of the image's repository |
 | SQL script | RUN on its folder, EDIT on the datasource's folder, read access to the datasources it names, CONNECT on its connection |
+| Semantic model | to see it, RUN on its folder, EDIT on the folder it writes to, read access to its tables |
 | Pushmail | CONNECT on the SMTP connection, read access to every datasource, recipients within the connection's allowed domains |
 
 A **scheduled** run checks every cell before the first one starts: if the author of the

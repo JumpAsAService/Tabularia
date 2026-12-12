@@ -29,12 +29,15 @@ const (
 	KindSavedScript = "saved_script"
 	KindNotebook    = "notebook"
 	KindFlowGroup   = "flow_group"
+	// KindSemanticModel is a semantic model: its runs (kind 'semantic') write its wide table.
+	KindSemanticModel = "semantic_model"
 )
 
 // objectKinds is OBJECT_KINDS: the table and the word in the job's name, in their order.
 var objectKinds = []struct{ kind, table, word string }{
 	{KindSQLScript, "sql_scripts", "SQL script"}, {KindSavedScript, "saved_scripts", "script"},
 	{KindNotebook, "notebooks", "notebook"}, {KindFlowGroup, "flow_groups", "flow group"},
+	{KindSemanticModel, "semantic_models", "semantic model"},
 }
 
 func kindWord(kind string) string {
@@ -81,6 +84,9 @@ func (b *Builder) GetObject(ctx context.Context, kind string, id int64) (*Object
 	case KindFlowGroup:
 		err = b.Q.QueryRow(ctx, `SELECT id, project_id, name, description, definition FROM flow_groups WHERE id = $1`, id).
 			Scan(&o.ID, &o.ProjectID, &o.Name, &o.Description, &o.Definition)
+	case KindSemanticModel: // no current_version: the version consumers use is the published one
+		err = b.Q.QueryRow(ctx, `SELECT id, project_id, name, description, coalesce(published_version, 0) FROM semantic_models WHERE id = $1`, id).
+			Scan(&o.ID, &o.ProjectID, &o.Name, &o.Description, &o.CurrentVersion)
 	case KindNotebook:
 		err = b.Q.QueryRow(ctx, `SELECT id, project_id, name, description, current_version FROM notebooks WHERE id = $1`, id).
 			Scan(&o.ID, &o.ProjectID, &o.Name, &o.Description, &o.CurrentVersion)

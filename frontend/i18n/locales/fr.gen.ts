@@ -2303,6 +2303,11 @@ export default {
   },
   "lineage": {
     "nodeStreamConsumer": "Consumer de flux",
+    "nodeSemanticModel": "Modèle sémantique",
+    "semanticNotPublished": "Pas encore publié",
+    "semanticMode_live": "En direct",
+    "semanticMode_materialized": "Matérialisé",
+    "semanticTables": "Tables",
     "streamTopic": "Topic",
     "streamState": "État",
     "both": "Les deux",
@@ -2793,6 +2798,7 @@ export default {
     "confirmDeleteSavedView": "Supprimer la vue « {name} » ? Les données restent : une vue n'est qu'une configuration.",
     "savedViewDeleted": "Vue « {name} » supprimée",
     "depKind_data_api": "{n} API de données | {n} API de données",
+    "depKind_semantic_model": "{n} modèle sémantique | {n} modèles sémantiques",
   },
   "queue": {
     "confirmStopJob": "Arrêter le job {id}… ? L'exécution en cours sera interrompue.",

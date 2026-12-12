@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Lineage tab: the provenance/impact graph among flows, datasources, connections,
-// external destinations, saved scripts, SQL scripts, notebooks, flow groups and data APIs. One chooses an object to centre on (or sees everything);
+// external destinations, saved scripts, SQL scripts, notebooks, flow groups, data APIs and semantic models. One chooses an object to centre on (or sees everything);
 // nothing loads until the user searches an object and applies it, or asks for the
 // whole graph: with many objects the whole graph is the heavy case, not the start.
 // The graph shows upstream (where the data comes from) and downstream (who breaks if I
@@ -13,7 +13,7 @@ import { Controls } from '@vue-flow/controls'
 import {
   Share2, Workflow, Database, Plug, CloudUpload, HardDriveDownload, Search,
   AlertTriangle, Clock, ExternalLink, X, Crosshair, Server, FileCode2, DatabaseSearch, NotebookPen, Rows3,
-  Container as ContainerIcon, Mail, Braces, RadioReceiver,
+  Container as ContainerIcon, Mail, Braces, RadioReceiver, Cuboid,
 } from 'lucide-vue-next'
 import { useApi, errMessage, type LineageGraph, type LineageNode, type LineageEdge } from '~/composables/useApi'
 import { useSearch, type SearchHit } from '~/composables/useSearch'
@@ -33,7 +33,7 @@ const loading = ref(false)
 const error = ref('')
 
 // selection: central object + walking parameters
-type CenterType = 'flow' | 'datasource' | 'connection' | 'script' | 'sql' | 'notebook' | 'group' | 'dataapi'
+type CenterType = 'flow' | 'datasource' | 'connection' | 'script' | 'sql' | 'notebook' | 'group' | 'dataapi' | 'semantic'
 const centerType = ref<CenterType | null>(null)
 const centerId = ref<number | null>(null)
 const direction = ref<'both' | 'upstream' | 'downstream'>('both')
@@ -43,7 +43,7 @@ const selected = ref<LineageNode | null>(null) // node open in the detail panel
 
 // filters by node kind (all on by default)
 const ALL_TYPES = [
-  'flow', 'datasource', 'connection', 'script', 'sql_script', 'notebook', 'flow_group', 'data_api', 'stream_consumer', 'container',
+  'flow', 'datasource', 'connection', 'script', 'sql_script', 'notebook', 'flow_group', 'data_api', 'stream_consumer', 'semantic_model', 'container',
   'db_sink', 's3_sink', 'sftp_sink', 'email_sink',
 ] as const
 const enabledTypes = ref<Set<string>>(new Set(ALL_TYPES))
@@ -64,6 +64,7 @@ const NODE_META = computed<Record<string, { label: string; icon: any; color: str
   flow_group: { label: t('lineage.nodeFlowGroup'), icon: Rows3, color: '#818cf8' },
   data_api: { label: t('lineage.nodeDataApi'), icon: Braces, color: '#e879f9' },
   stream_consumer: { label: t('lineage.nodeStreamConsumer'), icon: RadioReceiver, color: '#22d3ee' },
+  semantic_model: { label: t('lineage.nodeSemanticModel'), icon: Cuboid, color: '#8b5cf6' },
   container: { label: t('lineage.nodeContainer'), icon: ContainerIcon, color: '#94a3b8' },
   db_sink: { label: t('lineage.nodeDbSink'), icon: HardDriveDownload, color: '#fbbf24' },
   s3_sink: { label: t('lineage.nodeS3Sink'), icon: CloudUpload, color: '#38bdf8' },
@@ -83,12 +84,12 @@ const EDGE_META = computed<Record<string, { label: string; color: string; dashed
 // the search's kinds (useSearch) → the centre's type; the node types they are drawn as
 const CENTER_OF_KIND: Record<string, CenterType> = {
   flow: 'flow', datasource: 'datasource', connection: 'connection', script: 'script', sql: 'sql', notebook: 'notebook', group: 'group',
-  dataapi: 'dataapi',
+  dataapi: 'dataapi', semantic_model: 'semantic',
 }
-const NODE_TYPE_OF_KIND: Record<string, string> = { sql: 'sql_script', group: 'flow_group', dataapi: 'data_api' }
+const NODE_TYPE_OF_KIND: Record<string, string> = { sql: 'sql_script', group: 'flow_group', dataapi: 'data_api', semantic_model: 'semantic_model' }
 const NODE_PREFIX: Record<CenterType, string> = {
   flow: 'flow', datasource: 'ds', connection: 'conn', script: 'script', sql: 'sql', notebook: 'notebook', group: 'group',
-  dataapi: 'dataapi',
+  dataapi: 'dataapi', semantic: 'semantic',
 }
 const hits = ref<SearchHit[]>([])
 const searching = ref(false)
@@ -303,8 +304,9 @@ function openNode(n: LineageNode) {
   else if (n.type === 'flow_group') navigateTo(`/flow-group?id=${id}`)
   else if (n.type === 'data_api') navigateTo(`/data-api?id=${id}`)
   else if (n.type === 'stream_consumer') navigateTo(`/stream-consumer?id=${id}`)
+  else if (n.type === 'semantic_model') navigateTo(`/semantic-models/${id}`)
 }
-const OPENABLE = new Set(['flow', 'datasource', 'script', 'sql_script', 'notebook', 'flow_group', 'data_api', 'stream_consumer'])
+const OPENABLE = new Set(['flow', 'datasource', 'script', 'sql_script', 'notebook', 'flow_group', 'data_api', 'stream_consumer', 'semantic_model'])
 // a stream consumer is opened, not recentred on: the graph's centres are the search's kinds
 const canRecenter = (n: LineageNode | null) =>
   !!n && ((OPENABLE.has(n.type) && n.type !== 'stream_consumer') || n.type === 'connection') && !n.restricted
@@ -559,6 +561,12 @@ function nodeIcon(t: string) {
                 <dt>{{ $t('lineage.streamTopic') }}</dt><dd class="mono">{{ selected.meta?.topic ?? '—' }}</dd>
                 <dt>{{ $t('lineage.streamState') }}</dt><dd>{{ selected.meta?.state ? $t(`streamConsumer.state_${selected.meta.state}`) : '—' }}</dd>
               </template>
+              <template v-else-if="selected.type === 'semantic_model'">
+                <dt>{{ $t('lineage.version') }}</dt><dd>{{ selected.meta?.version != null ? `v${selected.meta.version}` : $t('lineage.semanticNotPublished') }}</dd>
+                <dt>{{ $t('lineage.mode') }}</dt><dd>{{ selected.meta?.mode ? $t(`lineage.semanticMode_${selected.meta.mode}`) : '—' }}</dd>
+                <dt>{{ $t('lineage.semanticTables') }}</dt><dd>{{ selected.meta?.tables ?? '—' }}</dd>
+                <dt>{{ $t('lineage.scheduled') }}</dt><dd>{{ selected.meta?.scheduled ? $t('lineage.yes') : $t('lineage.no') }}</dd>
+              </template>
               <template v-else-if="selected.type === 'flow_group'">
                 <dt>{{ $t('lineage.cells') }}</dt><dd>{{ selected.meta?.cells ?? '—' }}</dd>
                 <dt>{{ $t('lineage.scheduled') }}</dt><dd>{{ selected.meta?.scheduled ? $t('lineage.yes') : $t('lineage.no') }}</dd>
@@ -678,6 +686,7 @@ function nodeIcon(t: string) {
 .ln-chip.c-sftp_sink { border-color: rgba(244, 114, 182, 0.4); }
 .ln-chip.c-sql_script { border-color: rgba(45, 212, 191, 0.4); }
 .ln-chip.c-notebook { border-color: rgba(251, 146, 60, 0.4); }
+.ln-chip.c-semantic_model { border-color: rgba(139, 92, 246, 0.4); }
 .ln-chip.c-flow_group { border-color: rgba(129, 140, 248, 0.4); }
 .ln-chip.c-container { border-color: rgba(148, 163, 184, 0.4); }
 .ln-chip.c-email_sink { border-color: rgba(248, 113, 113, 0.4); }
@@ -779,6 +788,7 @@ function nodeIcon(t: string) {
 :deep(.ln-sql_script) { border-left-color: #2dd4bf; }
 :deep(.ln-notebook) { border-left-color: #fb923c; }
 :deep(.ln-flow_group) { border-left-color: #818cf8; }
+:deep(.ln-semantic_model) { border-left-color: #8b5cf6; }
 :deep(.ln-container) { border-left-color: #94a3b8; }
 :deep(.ln-email_sink) { border-left-color: #f87171; }
 .ln-inner { display: flex; align-items: center; gap: 8px; padding: 8px 10px; }

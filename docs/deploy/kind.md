@@ -19,7 +19,8 @@ use there:
 - images of your own run as steps of a flow (the Container node), from that registry;
 - if you like, the sample data of the Docker Compose stack, to play with (step 13), the
   statistical models and a tracking server for them (step 14), and a Git server of the
-  cluster's own, to take flows from a draft to production through Git (step 15).
+  cluster's own, to take flows from a draft to production through Git (step 15), and a
+  semantic model on the sample data (step 16).
 
 It is meant for people who know a terminal and want to try Tabularia as it will run in
 production, or test a change of the chart before a customer does. To simply try
@@ -1225,6 +1226,95 @@ volume holds the repository: deleting it deletes it.
 > installations use its GitLab or GitHub over HTTPS (with `git.caCert` for a certificate of its
 > own authority), a token limited to the one repository, a protected `main`, and two
 > installations: one that writes, one that follows.
+
+## 16. Optional: a semantic model
+
+A [semantic model](../capabilities/semantic-models.md) says once what the data means, and is then
+asked in its own words by people who need not read its tables. This step builds a small one on the
+sample data of step 13, asks it, writes it as a table, and keeps a second person to the rows
+their row rule allows. It needs only the browser, and a second account.
+
+**A folder for the model.** In Explore, open `Sample` and make a folder `Models` in it
+(**New → Folder**). The model and its table will live there, so that the second person can be
+given this folder alone.
+
+**The second person.** In **Administration → Users**, **Create user**: an e-mail you choose, such
+as `colleague@example.com`, and a password of your own. Give it **VIEW** on the `Models` folder
+and on nothing else ([permissions](../governance/permissions.md)). Keep its e-mail: the rule below
+names it.
+
+**The model.** In `Models`, **New → Semantic model**, and rename it «Sales».
+
+1. In the **Diagram** tab, drag `order_rows` (folder `Private tables`) onto the canvas: it is the
+   **facts**. Drag `products`, then `orders`, then `calendar` (folder `Public tables`).
+2. Draw the joins, from a column of the table the join starts at to the key of the other:
+   `prodotto_id` of `order_rows` to `id` of `products`; `ordine_id` of `order_rows` to `id` of
+   `orders`; and, from `orders`, `data_ordine` to `giorno` of `calendar`. Check the pairs of each
+   arrow in the inspector (the dashed ones were guessed).
+3. With the buttons that show on a column, add these **attributes**: `products.categoria` as
+   *Category*, `orders.canale` as *Channel*, `orders.data_ordine` as *Order date* (a date one: it
+   gets its year, quarter, month, day and week), and `calendar.nome_giorno` as *Weekday*. Rename
+   them in the inspector if the buttons named them after their columns.
+4. Add two **measures** (the plus on the measures' list): *Quantity*, `SUM([order_rows.quantita])`,
+   and *Revenue*, `SUM([order_rows.quantita] * [order_rows.prezzo_unitario])`, with the format
+   `#,##0.00 €`. Add a third, *Orders*, `COUNTDISTINCT([order_rows.ordine_id])`.
+5. **Save**, then **Verify**: «The model is fine: no problem, no repeated keys». A repeated key
+   would be a warning naming the table.
+
+**Ask it.** In the **Question** tab put *Revenue* in **Values** and *Category* in **Rows**, and
+**Ask**: one row for each category of the catalogue. Take away *Category*: a single row, the total.
+To check it against the data, write a SQL script on the catalogue in `Models`
+(`SELECT sum(quantita * prezzo_unitario) FROM "order_rows"`): its result is the same number, to
+the cent. Then ask *Revenue* by *Order date.year* and by *Channel* with a filter on the year,
+and see that *Orders* by *Order date.month* adds up to the number of orders in `orders`.
+
+**Publish, and ask as someone who cannot read the tables.** **Publish**, and sign in as the
+second person in another browser (or a private window): they see `Models`, open «Sales» and ask
+the same questions, though `Private tables` is not theirs and `order_rows` is not in their
+Explore. The model reads with the rights of the person who published it. In the audit log, the
+administrator sees one `semantic_model.query` for each question.
+
+**A measure that does not add across time.** The sample has orders, not stocks, but a
+semi-additive measure shows what it does on any measure. Add a measure *Quantity, last day*,
+`SUM([order_rows.quantita])`, and in its inspector, under **Semi-additive**, **Add an attribute**:
+*Order date*, **Last value**. Save and ask *Quantity* and *Quantity, last day* by
+*Order date.month*: the first is the month's total, the second is the quantity of the **last
+day with orders** of the month. Ask them by *Order date.day*: the two columns are equal, since
+each day is its own last day. Add a second item, *Channel*, **Sum**, and see the order of the
+list in the explanation under it: the list is worked from the last item to the first, and
+swapping the two items can change the figure.
+
+**Written as a table.** In the top bar set the mode to **Materialized**, name the output
+«Sales, joined» and choose the `Models` folder, **Publish**, then **Refresh now**. The
+**Materialized table** section shows the run and then the datasource: it is in Explore, in
+`Models`, with one row for each order line. Open **Lineage**, centre it on «Sales» and see its
+four tables on the left, the table it wrote on the right, and, if you have a flow group with a
+**Semantic model** cell, the group above it. Ask a question again: the answer comes from the
+written table (the same figures), until the model is published again.
+
+**A row rule.** The rule needs a table of who may see what, which you make with a SQL script on
+the catalogue, in `Private tables`:
+
+```sql
+SELECT 'you@example.com' AS utente, '*' AS canale
+UNION ALL
+SELECT 'colleague@example.com', 'Online'
+```
+
+with your administrator's e-mail and the colleague's in place of the two examples. In its
+**Datasource** card, name it `model_permissions`, **Save** and **Refresh now**. Back in the
+model, **Add a row rule**: attribute *Channel*, permissions datasource `model_permissions`,
+*who* `utente`, *value* `canale`, and **Publish**. It is refused: the table is written in a
+folder that the colleague can read and the colleague has only `Online`, so the message names them.
+That is the rule that keeps the written table from showing everything to someone who must not
+see it. Set the mode back to **Live**, **Publish**, and ask *Revenue* by *Channel* as each person:
+you see every channel, the colleague only `Online`. Take the colleague's row out of
+`model_permissions` (edit the SQL, **Save**, **Refresh now**): the colleague's next question
+says «No rows are visible to you in this model», with no new publication.
+
+**Remove it.** Delete the model in Explore (it goes to the trash; the table it wrote stays, as
+a datasource), then the datasources `Sales, joined` and `model_permissions`, the SQL scripts and
+the `Models` folder, and the second user in **Administration → Users**.
 
 ## What this cluster shows
 

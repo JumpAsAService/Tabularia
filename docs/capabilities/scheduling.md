@@ -9,7 +9,7 @@ still tell, months later, who is answerable for each job that runs at night.
 
 | | |
 |---|---|
-| What can be scheduled | flows, datasources read from a connection (database, S3, SFTP, API, SharePoint), saved Python or R scripts, SQL scripts that write a datasource, flow groups |
+| What can be scheduled | flows, datasources read from a connection (database, S3, SFTP, API, SharePoint), saved Python or R scripts, SQL scripts that write a datasource, materialized semantic models, flow groups |
 | How | a 5-field cron expression: `minute hour day-of-month month day-of-week` |
 | Time zone | one for the whole installation: `APP__TIMEZONE`, or Administration → Settings → «Time zone of the schedules» |
 | Rights | those of whoever set the schedule, checked again every time it fires |
@@ -25,6 +25,7 @@ still tell, months later, who is answerable for each job that runs at night.
 | Datasource | **Datasources** tab, the datasource's row | «Schedule automatic refresh (cron)» |
 | Saved script | the script's page | **Schedule** |
 | SQL script | the script's page, once it writes a datasource ([SQL scripts](../sql-scripts.md#on-a-schedule)) | **Schedule** |
+| Semantic model | the model's page, once its published version is materialized ([Semantic models](semantic-models.md#refreshing-it)) | **Schedule** |
 | Flow group | the group's page | **Schedule** |
 
 A datasource's schedule runs the refresh of its mode: for one
@@ -89,6 +90,7 @@ those of the person who last edited the object, and they are checked again each 
 | Flow group | RUN on its folder, then the same for every cell ([flow groups](flow-groups.md#with-whose-rights)) |
 | Saved script | to see it and use its environment, RUN on its folder; when the run starts, read access to its inputs and EDIT where it publishes |
 | SQL script | to see it, RUN on its folder; then what a write needs: the datasources it names, EDIT on the datasource's folder, CONNECT on its connection |
+| Semantic model | to see it, RUN on its folder; then EDIT on the folder it writes to and read access to its tables |
 
 ### What switches a schedule off
 

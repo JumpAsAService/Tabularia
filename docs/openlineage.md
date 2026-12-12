@@ -63,11 +63,12 @@ catalog computes durations. A notebook's session is told while it lives (see
 | A SQL script writing its datasource (*Refresh now*, its schedule, a flow group's cell) | `<folder path>/<script name> (SQL script)` | on the catalog, the datasources the SQL names (as resolved when the write started); on a connection, the tables the SQL reads (found with sqlglot, as for a SQL datasource's refresh; a query it cannot parse gives none, its text stays in the `sql` facet) | the datasource |
 | A saved script's run (*Run*, its schedule, a flow group's cell) | `<folder path>/<script name> (script)` | the datasources it declares as inputs | the datasource it publishes, if it does |
 | A notebook's session (the app, or the editor) | `<folder path>/<notebook name> (notebook)` | the datasources it reads with `tabularia.read` | — (notebooks only read) |
+| A semantic model writing its table (*Refresh now*, its schedule, a flow group's cell) | `<folder path>/<model name> (semantic model)` | the datasources the run read: the facts, the dimensions and the permissions of the row rules | the datasource it wrote |
 | A flow group's run | `<folder path>/<group name> (flow group)` | the union of what its cells read | the union of what its cells wrote |
 | A Container cell of a flow group | `<group's job>.container <label>`, child of the group run | — | — |
 | A Pushmail cell of a flow group | `<group's job>.pushmail <label>`, child of the group run | the datasources it attaches | the email (see below) |
 
-The kind in brackets keeps a SQL script, a saved script, a notebook and a flow group
+The kind in brackets keeps a SQL script, a saved script, a notebook, a semantic model and a flow group
 apart from a flow with the same name in the same folder. An Output node's email is a
 dataset like a Pushmail cell's: namespace `smtp://<host>:<port>`, name
 `/<folder path>/<flow name>/email` (one dataset for a flow's emails through one server),

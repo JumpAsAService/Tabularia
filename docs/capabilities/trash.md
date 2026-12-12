@@ -8,7 +8,7 @@ an administrator can put it back **as it was**. After those days it is gone for 
 
 | | |
 |---|---|
-| What goes to the trash | Every object of a folder: flows, flow groups, datasources, connections, saved views, scripts, SQL scripts, notebooks, reports, dashboards, data APIs, Bayesian models, and folders themselves |
+| What goes to the trash | Every object of a folder: flows, flow groups, datasources, connections, saved views, scripts, SQL scripts, notebooks, reports, dashboards, data APIs, Bayesian models, semantic models, and folders themselves |
 | For how long | **7 days**, changed in **Administration → Settings**, under «History kept» (or `TRASH__RETENTION_DAYS`, `trash.retentionDays` in the chart). 0 turns the trash off |
 | Who sees it | **Administrators** (and observers, without the buttons). For everybody else a deleted object is simply gone |
 | Where | **Explore**, under the list of the folder the object was in; **Administration → Trash**, all of it |

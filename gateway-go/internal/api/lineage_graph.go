@@ -3,10 +3,11 @@ package api
 // services/lineage.py: the cross-flow lineage graph among flows, datasources, connections,
 // external destinations, saved scripts, SQL scripts, notebooks and flow groups, derived on
 // demand and filtered by the folders the person can read; and, in the Go gateway only, the data
-// APIs (readers of the datasources they publish).
+// APIs (readers of the datasources they publish) and the semantic models.
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -779,6 +780,88 @@ func buildLineage(ctx context.Context, q perm.Querier, c *perm.Checker, userID i
 		}
 	}
 
+	// semantic models: their tables (the facts, the dimensions and the permissions of the row rules) → the model →
+	// the wide table it writes, when it is materialized (docs/specs/semantic-models.md, «Around it»). What is read is
+	// the published version, the draft of a model never published; a datasource one may not read is a restricted
+	// node, as for the flows and the notebooks, except the permissions' (read by the model with its own authority,
+	// not for askers to see: left out when it is not readable).
+	rows, err = q.Query(ctx, `SELECT m.id, m.name, m.project_id, m.published_version, m.materialized_datasource_id,
+		m.run_schedule, coalesce(v.content, m.draft, '') FROM semantic_models m
+		LEFT JOIN semantic_model_versions v ON v.model_id = m.id AND v.version = m.published_version
+		WHERE m.project_id = ANY($1) ORDER BY m.name, m.id`, readable)
+	if err != nil {
+		return nil, err
+	}
+	type lgModel struct {
+		id, project      int64
+		name, content    string
+		version, written *int64
+		schedule         *string
+	}
+	var models []lgModel
+	for rows.Next() {
+		var x lgModel
+		if err := rows.Scan(&x.id, &x.name, &x.project, &x.version, &x.written, &x.schedule, &x.content); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		models = append(models, x)
+	}
+	rows.Close()
+	semanticIDs := map[int64]bool{}
+	for _, x := range models {
+		semanticIDs[x.id] = true
+		var def struct {
+			Mode  string `json:"mode"`
+			Facts *struct {
+				DatasourceID int64 `json:"datasource_id"`
+			} `json:"facts"`
+			Tables []struct {
+				DatasourceID int64 `json:"datasource_id"`
+			} `json:"tables"`
+			RowRules []struct {
+				Permissions struct {
+					DatasourceID int64 `json:"datasource_id"`
+				} `json:"permissions"`
+			} `json:"row_rules"`
+		}
+		_ = json.Unmarshal([]byte(x.content), &def) // a content that does not read has no tables
+		mid := fmt.Sprintf("semantic:%d", x.id)
+		var version any // the published version, none when never published
+		if x.version != nil {
+			version = *x.version
+		}
+		g.add(mid, pyjson.Object{{Key: "type", Value: "semantic_model"}, {Key: "label", Value: x.name}, {Key: "project_id", Value: x.project},
+			{Key: "meta", Value: pyjson.Object{{Key: "version", Value: version}, {Key: "published", Value: x.version != nil},
+				{Key: "mode", Value: map[bool]string{true: "materialized", false: "live"}[def.Mode == "materialized"]},
+				{Key: "scheduled", Value: x.schedule != nil && *x.schedule != ""}, {Key: "tables", Value: int64(len(def.Tables) + 1)}}}})
+		var tables []int64
+		if def.Facts != nil && def.Facts.DatasourceID != 0 {
+			tables = append(tables, def.Facts.DatasourceID)
+		}
+		for _, t := range def.Tables {
+			tables = append(tables, t.DatasourceID)
+		}
+		seenDS := map[int64]bool{}
+		for _, id := range tables {
+			if id == 0 || seenDS[id] {
+				continue
+			}
+			seenDS[id] = true
+			source, _ := dsRef(id)
+			g.edge(source, mid, edgeRead)
+		}
+		for _, r := range def.RowRules {
+			if id := r.Permissions.DatasourceID; id != 0 && !seenDS[id] && dsByID[id] != nil {
+				seenDS[id] = true
+				g.edge(fmt.Sprintf("ds:%d", id), mid, edgeRead)
+			}
+		}
+		if x.written != nil && def.Mode == "materialized" && dsByID[*x.written] != nil {
+			g.edge(mid, fmt.Sprintf("ds:%d", *x.written), edgePublish)
+		}
+	}
+
 	// flow groups
 	rows, err = q.Query(ctx, `SELECT id, name, project_id, coalesce(definition, ''), run_schedule FROM flow_groups WHERE project_id = ANY($1)`, readable)
 	if err != nil {
@@ -832,6 +915,10 @@ func buildLineage(ctx context.Context, q perm.Querier, c *perm.Checker, userID i
 			case "sql":
 				if sqlIDs[id] {
 					g.edge(gid, fmt.Sprintf("sql:%d", id), edgeOrchestrate)
+				}
+			case "semantic_model":
+				if semanticIDs[id] {
+					g.edge(gid, fmt.Sprintf("semantic:%d", id), edgeOrchestrate)
 				}
 			case "container":
 				data, _ := scFromPyd(cm.Get("container")).(pyjson.Object)

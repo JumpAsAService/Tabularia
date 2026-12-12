@@ -2332,6 +2332,11 @@ export default {
   },
   "lineage": {
     "nodeStreamConsumer": "Stream consumer",
+    "nodeSemanticModel": "Semantic model",
+    "semanticNotPublished": "Not published yet",
+    "semanticMode_live": "Live",
+    "semanticMode_materialized": "Materialized",
+    "semanticTables": "Tables",
     "streamTopic": "Topic",
     "streamState": "State",
     "both": "Both",
@@ -2822,6 +2827,7 @@ export default {
     "groupSteps": "{n} step | {n} steps",
     "kind_group": "Flow groups",
     "depKind_data_api": "{n} data API | {n} data APIs",
+    "depKind_semantic_model": "{n} semantic model | {n} semantic models",
   },
   "queue": {
     "confirmStopJob": "Stop job {id}…? The job in progress will be interrupted.",

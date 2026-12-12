@@ -2303,6 +2303,11 @@ export default {
   },
   "lineage": {
     "nodeStreamConsumer": "Stream-Consumer",
+    "nodeSemanticModel": "Semantisches Modell",
+    "semanticNotPublished": "Noch nicht veröffentlicht",
+    "semanticMode_live": "Live",
+    "semanticMode_materialized": "Materialisiert",
+    "semanticTables": "Tabellen",
     "streamTopic": "Topic",
     "streamState": "Status",
     "both": "Beide",
@@ -2793,6 +2798,7 @@ export default {
     "confirmDeleteSavedView": "Ansicht „{name}“ löschen? Die Daten bleiben: Eine Ansicht ist nur eine Konfiguration.",
     "savedViewDeleted": "Ansicht „{name}“ gelöscht",
     "depKind_data_api": "{n} Daten-API | {n} Daten-APIs",
+    "depKind_semantic_model": "{n} semantisches Modell | {n} semantische Modelle",
   },
   "queue": {
     "confirmStopJob": "Job {id}… stoppen? Die laufende Ausführung wird unterbrochen.",

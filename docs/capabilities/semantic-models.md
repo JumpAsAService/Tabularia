@@ -1,0 +1,468 @@
+# Semantic models
+
+A **semantic model** says once what the data means: which table holds the facts (the order
+lines, the events), which tables describe them (customers, products, the calendar), how they
+join, which measures exist («Revenue», «Margin %», «Distinct customers») and how the attributes
+nest (Year → Quarter → Month). Whoever has the right to ask it then asks in those words, a
+measure by an attribute, without writing a join or a `GROUP BY`, and gets the same answer as
+everybody else.
+
+A model is an object of a folder, like a flow or a SQL script: it has its versions, it is found
+in Explore and in the search, and it is shared through the folder's permissions. It is built on
+a canvas, by dragging tables and drawing the joins, and it is asked in the designer, from the API,
+or, once it is [materialized](#live-or-materialized), as a table that everything else in
+Tabularia reads like any datasource.
+
+## At a glance
+
+| | |
+|---|---|
+| Where | A folder in Explore, **New → Semantic model**; its page is the designer |
+| What it holds | The facts, the dimensions with how they join, the attributes (with the levels of the dates), the hierarchies, the measures, the row rules |
+| Two modes | **Live**: every question is one query over the model's tables. **Materialized**: the joined table is written as a datasource and refreshed |
+| A question | Measures by attributes, with filters, a sort and a limit: in the designer, or `POST /api/semantic-models/{id}/query` |
+| Authority | Whoever may view the model asks it **without reading its tables**: it reads with the rights of whoever published the version |
+| Row rules | Each person sees only the rows a permissions datasource allows them; whoever is not in it sees none |
+| Engines | ClickHouse (external or chDB), BigQuery and DuckDB, the same answer on each; not Polars |
+| Permissions | VIEW on the folder to open and ask it, EDIT to change and publish it, RUN to refresh and schedule it |
+
+## When you need one
+
+A flow answers one question and writes one table. A semantic model is for the questions you
+have not thought of yet: the same facts, asked by region today and by product tomorrow, with the
+same definition of «Revenue» for the sales team and for finance. Use one when:
+
+- many people ask the same data, and each should get the same figures, with the same names;
+- the people who ask should not need the rights to read the tables underneath, or should see
+  only some of their rows;
+- a figure is a ratio, a distinct count or a stock, that cannot be summed from a table that
+  someone already grouped.
+
+For a table computed once for one report, a [flow](flows.md) or a [SQL script](../sql-scripts.md)
+is simpler.
+
+## Making one
+
+1. In a folder of Explore, **New → Semantic model**. It is made empty, under the first free name
+   «New semantic model», and its page opens.
+2. In the **Diagram** tab, add the tables and draw the joins ([below](#the-diagram)).
+3. Turn columns into attributes and measures; try the model in the **Question** tab.
+4. **Verify**, then **Publish**. Until then the model can be asked only in the designer, by whoever
+   may edit it.
+
+The top bar has the name, the state (**Draft**, **Published**, or «Draft changed after v3»),
+**Publish**, **Verify**, the mode (**Live** or **Materialized**), save, copy and delete. The page
+follows the rules of every page: Chrome and Firefox, shortcuts that have a Mac route and one for
+a laptop without function keys, and the five languages.
+
+## The diagram
+
+The **Diagram** tab draws the model as a canvas.
+
+- **On the left, the catalog**: the datasources you may read, by folder, with a search. Drag one
+  onto the canvas, or press its plus button (the same, with no mouse). **From a database…** opens
+  the dialog that makes a datasource of a table of a connection, in the model's folder: the new
+  datasource is a table of the canvas at once, and its columns appear when its first import ends.
+- **In the centre, the canvas**: each table is a card with its alias, its datasource, a **facts**
+  badge for the facts, its problems and its repeated-key warnings, and its columns with their
+  types. A toolbar has the zoom, fit to view, **Arrange** (the automatic layout) and **?** (a
+  short help with the same steps).
+- **On the right**, the measures, the hierarchies and the row rules, and under them the
+  inspector of what is selected: a table, a join, an attribute, a measure, a hierarchy or a rule.
+
+The first datasource dropped is the **facts**: the table that holds what is measured. Every
+other one is a **dimension**, which describes the facts (or another dimension).
+
+### Joins
+
+A join is drawn by **dragging from a column of the table it starts at to the key column of the
+dimension**: the arrow goes from the facts (or from a dimension already joined, such as a price
+list that points to products) to the dimension, which is looked up by its key. Dragging the other
+way round turns the join for you.
+
+- A dimension dropped on the canvas is joined at once on the pair of columns the designer guesses
+  (the same name on both sides, or `<table>_id` against `id`); the arrow is dashed and the
+  inspector says «Check the columns of this join» until you touch it.
+- Dragging onto a dimension that already joins from that table adds a pair of columns (a
+  compound key); onto one that joins from another table asks whether to replace the join.
+- Every join is **many-to-one and a left join**: a fact row whose key finds nothing in the
+  dimension keeps its measures, with empty attributes. There are no cycles, no many-to-many and
+  one path between two tables.
+- Click an arrow to see its pairs, add or remove one, **Reverse** it (when the other table is
+  not the facts and this one has the key columns) or **Remove the join**, which removes the table
+  and what hangs from it, with its attributes, after asking.
+- A **repeated key** (two rows of the dimension with the same key) multiplies fact rows and
+  inflates the sums. It is a **warning, not a block**: see [Verify](#verify).
+
+Without a mouse: add a datasource with the button on its entry, join a column with its **Join
+to…** button, move between the cards and the arrows with Tab, open one with Enter and remove the
+selected join with Delete. Where the cards sit is saved with the model and changes no answer.
+
+## Attributes, dates and hierarchies
+
+An **attribute** is what a question groups and filters by: a column of a table (Region, from the
+customers), or a **formula** that reads, row by row and with no aggregate, the columns of its table
+and of the tables it joins through (`IF([customer.age] < 30, "Under 30", "30 and over")`).
+The button on a column of the diagram adds it as an attribute; **Calculated** adds a formula.
+
+A date attribute with **dates** on has its **levels**: Year, Quarter (1 to 4), Month (1 to 12),
+Day and Week (the Monday of the ISO week). They are asked as `Order date.year`, `Order date.month`
+and so on, and can be dragged from the model's list like any attribute.
+
+A **hierarchy** is an ordered list of attributes (Region → Customer; Year → Quarter → Month). It
+is a hint for drilling down, in the designer and for what asks the model later; a question may
+group by any attributes. An attribute can be **hidden**: it is not offered alone but stays for
+hierarchies, filters and row rules.
+
+Names are unique across attributes and measures. A name with a backslash is refused.
+
+## Measures
+
+A **measure** is an aggregate expression, written in the formula language of the
+[reports](report-functions.md) with the columns as `[alias.column]`:
+
+```
+SUM([order_rows.quantita] * [order_rows.prezzo_unitario])
+ROUND(100 * ([Revenue] - [Cost]) / [Revenue], 1)
+COUNTDISTINCT([orders.cliente_id])
+```
+
+- **Every column sits inside an aggregate**: `SUM`, `AVG`, `MIN`, `MAX`, `COUNT`,
+  `COUNTDISTINCT`, `SUMIF`, `COUNTIF`, with arithmetic and functions around them
+  (`IF(COUNT() > 0, …)`). A measure may use another by its name, `[Revenue] - [Cost]`, with no
+  cycles.
+- **A ratio is a ratio of sums**, computed after the grouping: «Margin %» for a region is its
+  margin over its revenue, not the average of its customers' percentages.
+- **Not allowed**, because a model has no row order and no page: `FIRST`, `LAST`, `PERCENT`,
+  `RUNNING`, `PREVIOUS`, `ROWNUMBER`, `LOOKUP`, `PAGE`, `PAGES`, `REPORT`, `PARAM`.
+- **The functions around the aggregates** are a closed list, the same on every engine:
+  arithmetic and comparisons, `IF`, `IFS`, `ISNULL`, `COALESCE`, `ROUND`, `ABS`, `FLOOR`,
+  `CEILING`, `POWER`, the text functions, `DATE`, `YEAR`, `MONTH`, `DAY`, `WEEKDAY`, `DATEADD`,
+  `DATEDIFF` and `TODAY`. A function outside the list is refused when the model is checked,
+  naming it, with the characters of the formula that carry it. Some differ in small ways from the
+  reports so that every engine agrees (`ROUND` is half away from zero; `DATE(2023, 2, 29)` is
+  empty); the designer's message says which.
+- A measure has a **format** (`#,##0.00 €`, `0.0"%"`, `0%`, or a preset), a description, and two
+  marks: **certified** (a badge, for whoever has EDIT to say «this is the figure to trust») and
+  **hidden**.
+- Time intelligence (the same period last year, year to date) is [not here yet](#not-yet).
+
+A measure that is a stock, a balance or a headcount can be made [semi-additive](#semi-additive-measures).
+
+## Trying it: the Question tab
+
+The **Question** tab asks the model. Beside it are the attributes (a date one with its levels)
+and the measures, to be dragged, or added with their plus button or with Enter, into **Rows** and
+**Values**; above, the **filters** (is one of, is none of, between, is empty, is not empty, and
+the comparisons); the answer is a table below, with **Show chain**, the operations the engine ran.
+
+It asks **the draft as it was saved**, so an edit is tried before it is published, and it says
+when the page holds changes that the answer does not have. A model you can only read shows the
+published version. An answer cut at 1,000 groups says that more exist.
+
+## Verify
+
+**Verify** checks the model without asking anything: the shape (aliases, joins that form a tree,
+unique names), that the datasources exist and that you may read them, and every formula, with the
+problem shown next to the item that has it. With it, the engine **scans the dimensions' keys**:
+
+- A key that repeats is a **warning**: the model is saved, published and answered all the same,
+  and the warning names the table, the key and how many keys repeat. Sums that go through that
+  table are inflated; a question that does not need the table does not meet the repetition.
+- The check runs on demand, at every publication and at every materialization. An answer carries
+  the result of the last check.
+
+A publication whose formulas have a problem is refused, with the problems by item; a key that
+repeats does not refuse it.
+
+## Draft, publishing and versions
+
+Editing changes the **draft**; **Publish** freezes a **version** and points the model at it. What
+consumers, schedules and flow groups use is the published version; the designer asks the draft. A
+model never published is asked only in the designer.
+
+- The page says «Draft changed after v3» when the draft differs from what is published.
+- **Versions** lists them, with the one **in use**; **Restore into the draft** brings an older one
+  back, and what is published stays as it is until you publish again.
+- If someone else saved the draft while you were editing, the page says so and keeps your changes:
+  **Load their draft**, or **Keep mine and save over it**.
+- **Delete** puts the model, with its versions, in the [trash](trash.md). The datasource a
+  materialized model wrote stays, and so do the runs in the history.
+
+## Who can do what
+
+| To | You need |
+|---|---|
+| See the model, read its definition, ask its published version | VIEW on its folder |
+| Ask the draft, show the chain, save, publish, restore, rename, move, duplicate, delete | EDIT on its folder |
+| Refresh the table now, set its schedule | RUN on its folder (and EDIT on the folder it writes to) |
+| Add its tables | read access to each datasource: a model you save names only those you may read |
+
+Administrators see every model.
+
+### With whose authority a question reads
+
+A model is **the governed way in**: one gives people the model, not its tables.
+
+- A question on the **published version** reads **every table of the model with the rights of the
+  person who published it**, checked again at every question. The person asking needs none of those
+  rights. If the publisher no longer reads a table, or has left, the model answers that it must be
+  published again by someone who does, and names no table that the asker cannot see.
+- A question on the **draft** (the designer, EDIT only) reads with **your own rights**: whoever
+  builds a model sees only what they may read.
+- The chain of operations of a published version is shown only to someone who reads every
+  table of the model themselves, because it holds their sources.
+- **Row rules** then decide which rows each asker sees.
+
+Every question is in the audit log as `semantic_model.query`, with the measures, the attributes,
+the filters and the datasources read; so are creating, saving, publishing, restoring, deleting,
+running and scheduling a model.
+
+## Row rules
+
+Row-level security lives in the model, the one place that every question goes through.
+
+A **row rule** names an attribute and a **permissions datasource**: a table, fed by hand or by a
+flow (from an HR registry, say), with a column that says **who**, a person (their e-mail) or a
+group of Tabularia, and a column with an **allowed value** of the attribute. In the designer: **Add
+a row rule**, then the attribute it filters, the datasource, and the two columns.
+
+| In the permissions | The person sees |
+|---|---|
+| a row for them (or one of their groups) with the value `Online` | the rows whose attribute is `Online` |
+| a row for them with the value `*` | every row, empty values included |
+| nothing for them | **no rows**, and the answer says so: «No rows are visible to you in this model» |
+
+- The rule is a **filter added to every question**; it adds no column and multiplies no row. The
+  attribute may be on any table of the model: a rule on the Region of the region table filters the
+  facts through the joins, even for a question that does not ask for the region.
+- Several rules are **combined with and**: a person sees the rows that every rule allows.
+- **Closed by default.** Whoever is not in the permissions sees nothing. Administrators follow the
+  rules like everyone else.
+- A group is matched by its name, together with the asker's e-mail. **A group whose name contains
+  an `@` is ignored**, so that a group made by a single sign-on from a text that looks like a
+  person's address cannot give its members that person's rows.
+- The permissions are read by the model with its own authority: the people who ask it need not
+  read them. Whoever can **write** the permissions datasource decides who sees what: give that
+  datasource's folder fewer editors than the model's.
+- On a [materialized](#live-or-materialized) model the rules are never written into the table: a
+  change to the permissions holds at the next question, with no new run. Read directly (a flow, a
+  report, a notebook), the table has no rules, which is why a model with row rules can write it
+  only [where every reader sees every row](#the-folder-of-a-table-with-row-rules).
+- An answer is never kept for another person: nothing is cached across askers.
+
+Not yet: asking «as» another person to try the rules. To try them, give a test account its row in
+the permissions and sign in as it.
+
+## Live or materialized
+
+In **Live** mode every question is compiled to one query over the model's own tables, joins
+included, and answers with the data as it is.
+
+In **Materialized** mode the model also writes **the joined table** as a datasource, in the
+folder and under the name you choose. The table has the facts' grain (one row for each fact row)
+with every non-hidden attribute as a column, the levels of the dates among them, and the fact
+columns the measures use. It holds no measure values: measures are aggregates, computed when the
+table is asked. The datasource shows in Explore, in the [lineage](lineage.md) as the model's
+output, and anything reads it as it reads any other: flows, reports, dashboards, data APIs, the
+assistant.
+
+To use it: switch the mode in the model, choose the output's name and folder, **Publish**, then
+write the table.
+
+### Refreshing it
+
+- **Refresh now** (RUN only) writes the table from the **published** version, never from the draft.
+  The first write creates the datasource; the next ones add versions to it. One write at a time: a
+  second one answers «already running».
+- **Schedule** sets a cron ([scheduling](scheduling.md)): the scheduler writes the table with the
+  rights of whoever set it, checked again each time. Publishing a version that is not
+  materialized clears the schedule.
+- A **Semantic model** cell in a [flow group](flow-groups.md) refreshes the model after the flows
+  that feed its tables, and waits for it. The group cannot be saved with the cell of a model whose
+  published version is not materialized.
+- The model's page shows the datasource with a link, the last runs (when, how many rows, which
+  version, who or what started them) and the **warnings of the last run**, such as «Keys of
+  customer repeat on 12 values». A run still writes when a key repeats.
+- A write uses the rights of whoever launches it, **not** those of the publisher: RUN on the
+  model's folder, EDIT on the output folder, read access to every table.
+
+### When a question reads the table
+
+A question reads the wide table (one table, no joins) **only when it was written from the version
+now published**. A model published again since is asked live, over its own tables, until the next
+write, so an attribute added meanwhile is never missing from the table it reads. The figure is the
+same either way, within the engines' tolerance for floats.
+
+### The folder of a table with row rules
+
+A model with row rules writes its table **only into a folder whose readers all have `*` on every
+rule**. The readers are every active person with VIEW on that folder, administrators included. If
+not, publishing the materialized version and every write are refused, naming up to five of the
+people who would see too much (and how many more); a write started by a schedule or a group says
+how many, not who. The check runs again at every write, because readers and permissions change.
+
+### Going back to live
+
+Switch the mode back to **Live** and publish. The datasource is kept, as it is the person's to
+delete; nothing refreshes it any more, and the schedule is cleared.
+
+## Semi-additive measures
+
+A stock, a balance or a headcount adds up across products, branches and customers, but **not
+across time**: the stock of March is the stock of its last day, not the sum of its days.
+Ratios, averages and distinct counts need nothing of the kind; a **semi-additive** measure does.
+
+In the inspector of a measure, **Semi-additive** lists the attributes the measure is **not added
+along**, and what is **taken** along each:
+
+| Take | What the measure takes along that attribute |
+|---|---|
+| Last value | the value at the largest value of the attribute that has data |
+| First value | the value at the smallest |
+| Smallest, Largest | the smallest or the largest |
+| Average | the average |
+| Sum | the sum |
+
+«Last» and «first» mean the last or the first value **with data** in the group, not the
+calendar's last day: a month whose last day has no row takes its last day that has rows. A
+day whose figure is empty is not a day with data either.
+
+**The order of the list is part of the meaning.** The measure is first added at the grain of the
+question and of every attribute of the list; then the attributes are collapsed **one at a time,
+from the last of the list to the first**, each with its own take. Take a `Stock` measure,
+`SUM([stock.qty])`:
+
+- **[Warehouse: Sum, Date: Last value]**: the last day of each warehouse is taken first, then the
+  warehouses are added. A warehouse that last had a row last week counts with its figure of
+  last week.
+- **[Date: Last value, Warehouse: Sum]**, the other way round: the warehouses are added day by
+  day, then the last day with data of all of them together is taken. A warehouse with no rows
+  that day drops out.
+
+The designer shows the order and a note that explains why it matters; **Move earlier** and **Move
+later** change it, with no drag, and **Add an attribute** adds the first free attribute, a date
+first, taking the last value.
+
+Which attributes are collapsed depends on the question:
+
+- An attribute **asked at its own grain** is not collapsed: each day shows its own stock.
+- A **coarser level** of the same date (`Date.month`) is collapsed within each month: the stock of
+  each month's last day.
+- An attribute **not asked at all** is collapsed over the whole range the filters leave: the
+  stock «now» is that of the last day.
+
+Only the measure's own aggregate is semi-additive. An arithmetic measure over a semi-additive one
+(`[Stock] * [Average price]`) takes each as computed, at the grain asked. A measure that only
+does arithmetic over other measures has nothing to collapse, and cannot have a list. Renaming an
+attribute renames it in the lists; removing one **leaves** the items that name it, because
+dropping them would turn a stock into a sum over time without a word, and the model cannot be saved
+until they are changed or removed. A materialized model reads its table for these measures like
+any other.
+
+## Engines
+
+A model runs on **ClickHouse** (external, or the embedded chDB), **BigQuery** and **DuckDB**,
+the installation's default engine for questions. The same question gives the same answer on each,
+within the standard tolerance for floating-point numbers; it may differ from a report's total in
+the last digit of a float. **Polars** is left out: a model asked there answers that it needs
+another engine ([engines](engines.md)).
+
+## Asking from outside
+
+`POST /api/semantic-models/{id}/query`, with an [API token](../api.md) or a session. The question
+names measures and attributes by their names in the model:
+
+```bash
+curl -s -X POST "https://tabularia.example.com/api/semantic-models/12/query" \
+  -H "Authorization: Bearer $TABULARIA_TOKEN" -H "Content-Type: application/json" \
+  -d '{"measures": ["Revenue", "Margin %"],
+       "attributes": ["Channel", "Order date.year"],
+       "filters": [{"attribute": "Order date.year", "op": "in", "values": [2025, 2026]},
+                   {"attribute": "Channel", "op": "not_in", "values": ["Online"]}],
+       "sort": [{"by": "Revenue", "direction": "desc"}],
+       "limit": 100}'
+```
+
+```json
+{
+  "columns": [{"name": "Channel", "kind": "text", "format": null},
+              {"name": "Order date.year", "kind": "number", "format": null},
+              {"name": "Revenue", "kind": "number", "format": "#,##0.00 €"},
+              {"name": "Margin %", "kind": "number", "format": "0.0\"%\""}],
+  "rows": [{"Channel": "Supermercati", "Order date.year": 2026, "Revenue": 1204311.5, "Margin %": 31.2}],
+  "truncated": false,
+  "warnings": [],
+  "datasources": [{"id": 41, "name": "order_rows"}],
+  "version": 3,
+  "engine": "duckdb"
+}
+```
+
+(The figures are an illustration.) The fields of the question:
+
+| Field | |
+|---|---|
+| `measures`, `attributes` | names in the model; a date level as `Name.year`, `.quarter`, `.month`, `.day`, `.week`. Up to 200 of each |
+| `filters` | on attributes, combined with and: `=`, `!=`, `in`, `not_in`, `<`, `<=`, `>`, `>=`, `between`, `is_null`, `not_null`. Values are checked against the attribute's kind (a date as `2026-01-31`) and never pasted into SQL text; `!=` and `not_in` leave out the rows where the attribute is empty |
+| `sort` | `by` a measure or attribute, `direction` `asc` or `desc`. Empty values come last |
+| `limit` | 1 to 10,000 (the designer asks 1,000); `truncated` says that more groups existed |
+| `version` | `published` (the default) or `draft` (EDIT) |
+| `explain` | `true` adds the `chain` of operations, for an editor who reads every table of the model |
+
+`warnings` carries the keys that repeat, from the last check. A model never published answers
+409 («not published yet»); someone who does not see the model gets its 404. A read-only API token
+may ask a model; it may not check it. Nothing is cached: the answer says `Cache-Control: private,
+no-store`.
+
+## Example: the sample company
+
+On the sample data of the [Docker Compose stack](../getting-started-docker-compose.md) (or the
+[kind cluster](../deploy/kind.md#16-optional-a-semantic-model)), in the `Sample` folder:
+
+1. **New → Semantic model**, named «Sales».
+2. Drag `order_rows` onto the canvas: it is the facts. Drag `products`, `orders` and `calendar`.
+3. Draw the joins: `prodotto_id` of `order_rows` to `id` of `products`; `ordine_id` to `id` of
+   `orders`; then, from `orders`, `data_ordine` to `giorno` of `calendar`. The calendar joins from
+   `orders` because that is where the date is.
+4. On the column buttons, add the attributes Category (`products.categoria`), Channel
+   (`orders.canale`) and Order date (`orders.data_ordine`, with its date levels).
+5. Add the measures `Quantity` = `SUM([order_rows.quantita])` and `Revenue` =
+   `SUM([order_rows.quantita] * [order_rows.prezzo_unitario])`.
+6. In **Question**, put Revenue in Values and Category in Rows. **Ask**.
+
+Then **Publish**: a colleague with VIEW on the folder asks the same model without reading
+`order_rows`, `products` or `orders`.
+
+## Limits and good to know
+
+- A question reads at most 10,000 groups; the designer shows 1,000.
+- A semi-additive list has up to 8 items.
+- A key that repeats inflates sums: **Verify** says where.
+- The model follows its datasources: a new version of a datasource is read as it comes, and
+  removing a column the model uses makes its check fail, naming the measure or attribute.
+- The materialized table has no row rules when read directly; see
+  [the folder rule](#the-folder-of-a-table-with-row-rules).
+- Dates are held between 1900 and 2299 on every engine; outside that range a constant date is
+  empty.
+
+## Not yet
+
+- **Time intelligence**: the same period last year, year to date.
+- **Many-to-many joins** and **dimensions with several roles** (a calendar joined twice, for the
+  order date and the ship date).
+- **Aggregate tables per grain**, picked automatically.
+- **Consumers that ask a model in its own terms**: dashboards and reports picking measures, the
+  XMLA endpoint, data APIs and the assistant. For now they read its materialized table, a
+  datasource, and the API above asks it directly.
+- Row-level security on datasources themselves (a table read by a flow or a notebook): it holds
+  only through the model.
+- Asking «as» another person to try the row rules; **Git** for models.
+
+## Related
+
+- [Lineage](lineage.md): a model between its tables and the table it writes
+- [Flow groups](flow-groups.md) and [Scheduling](scheduling.md): refreshing a materialized model
+- [Engines](engines.md), [Report functions](report-functions.md): where it runs, the formulas
+- [The trash](trash.md), [OpenLineage](../openlineage.md): deleting a model, and its runs in your catalog
+- [Permissions](../governance/permissions.md)
