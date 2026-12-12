@@ -2764,6 +2764,11 @@ export default {
     "newButton": "Neu",
     "newFolderLabel": "Neuer Ordner hier",
     "inMyFolderLabel": "In meinem Ordner ({name})",
+    "viewLabel": "Ansicht",
+    "viewList": "Listenansicht",
+    "viewCards": "Kartenansicht",
+    "cardDetails": "Details",
+    "cardHideDetails": "Details ausblenden",
     "allSegment": "Alle",
     "kind_folder": "Ordner",
     "kind_flow": "Flows",
@@ -6593,6 +6598,7 @@ export default {
     "history": "Der Ausführungsverlauf eines Flows, auf und zu",
     "new": "Das Menü «Neu»",
     "kindFilter": "Art",
+    "cards": "Von Karte zu Karte",
   },
   "home": {
     "widgets": {

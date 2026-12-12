@@ -64,6 +64,9 @@ import {
   FileJson,
   Upload,
   GitBranch,
+  List,
+  LayoutGrid,
+  Info,
 } from 'lucide-vue-next'
 import { useHomeFavourites } from '~/composables/useHomeFavourites'
 import { errMessage, useApi } from '~/composables/useApi'
@@ -95,6 +98,8 @@ import ConnIcon from '~/components/ui/ConnIcon.vue'
 import ContractDialog from '~/components/ui/ContractDialog.vue'
 import FlowImportDialog from '~/components/FlowImportDialog.vue'
 import { listState, rowActions, primaryAction, keyCommand, stepRow, dependentsOf, lineageType, DEPENDENT_TYPES, type DependentType, type RowAction, type RowFacts } from '~/composables/exploreList'
+import { EXPLORE_KIND_ORDER, cardOrder, exploreViewLoad, exploreViewSave, gridKey, type CardRow, type ExploreView, type GridDir } from '~/composables/exploreCards'
+import ExploreCards from '~/components/explore/ExploreCards.vue'
 import TrashList from '~/components/trash/TrashList.vue'
 import { useTrashDays } from '~/composables/useTrash'
 import Modal from '~/components/ui/Modal.vue'
@@ -280,6 +285,8 @@ interface Row {
   /** a flow this person cannot open (a container registry they have no access to):
    *  listed, greyed out, with the reason; no link, no action */
   locked?: string
+  /** the state the card view shows beside the name (the list tells it inside `meta`) */
+  status?: { text: string; tone: 'neutral' | 'wip' | 'bad' }
   raw: any
 }
 
@@ -332,7 +339,10 @@ const rows = computed<Row[]>(() => {
             .filter(Boolean)
             .join(' · ')
     // `to` is where a new tab goes (Ctrl/⌘, middle click): the Viewer; a plain click opens the panel
-    out.push({ kind: 'datasource', id: d.id, name: d.name, meta, to: `/viewer?ds=${d.id}`, raw: d, progressRun: running && state?.progress ? state : undefined })
+    const status: Row['status'] = running
+      ? { text: t('projectBrowser.importingLabel'), tone: 'wip' }
+      : state?.status === 'FAILURE' ? { text: t('projectBrowser.importFailedLabel'), tone: 'bad' } : undefined
+    out.push({ kind: 'datasource', id: d.id, name: d.name, meta, to: `/viewer?ds=${d.id}`, raw: d, status, progressRun: running && state?.progress ? state : undefined })
   }
   for (const v of savedViews.value) {
     out.push({ kind: 'view', id: v.id, name: v.name, meta: v.datasource_name ?? '', to: `/viewer?view=${v.id}`, raw: v })
@@ -349,11 +359,11 @@ const rows = computed<Row[]>(() => {
     // the compile state is told only once it is something: «compiled the first time it runs» is the usual one
     const compile = b.compile.state !== 'none' ? t(`bayesModels.compile_${b.compile.state}`) : ''
     const meta = [b.family ? t(bayesFamilyKey(b.family)) : '', `v${b.current_version}`, compile, fmtDate(b.updated_at)].filter(Boolean).join(' · ')
-    out.push({ kind: 'bayes', id: b.id, name: b.name, meta, to: `/bayes-model?id=${b.id}`, raw: b })
+    out.push({ kind: 'bayes', id: b.id, name: b.name, meta, to: `/bayes-model?id=${b.id}`, raw: b, status: compile ? { text: compile, tone: 'neutral' } : undefined })
   }
   for (const m of semanticModels.value) {
     const meta = [t(`semanticModels.state_${m.state}`), m.published_version != null ? `v${m.published_version}` : '', fmtDate(m.updated_at)].filter(Boolean).join(' · ')
-    out.push({ kind: 'semantic', id: m.id, name: m.name, meta, to: `/semantic-models/${m.id}`, raw: m })
+    out.push({ kind: 'semantic', id: m.id, name: m.name, meta, to: `/semantic-models/${m.id}`, raw: m, status: { text: t(`semanticModels.state_${m.state}`), tone: 'neutral' } })
   }
   for (const n of notebooks.value) {
     const meta = [n.environment_name ?? '', `v${n.current_version}`, fmtDate(n.updated_at)].filter(Boolean).join(' · ')
@@ -369,11 +379,11 @@ const rows = computed<Row[]>(() => {
   }
   for (const a of dataApis.value) {
     const meta = [t(`dataApi.state_${a.state}`), `/data/${a.slug}/`, `v${a.current_version}`, fmtDate(a.updated_at)].filter(Boolean).join(' · ')
-    out.push({ kind: 'dataapi', id: a.id, name: a.name, meta, to: `/data-api?id=${a.id}`, raw: a })
+    out.push({ kind: 'dataapi', id: a.id, name: a.name, meta, to: `/data-api?id=${a.id}`, raw: a, status: { text: t(`dataApi.state_${a.state}`), tone: 'neutral' } })
   }
   for (const x of streamConsumers.value) {
     const meta = [t(`streamConsumer.state_${x.state}`), x.topic, fmtDate(x.updated_at)].filter(Boolean).join(' · ')
-    out.push({ kind: 'stream', id: x.id, name: x.name, meta, to: `/stream-consumer?id=${x.id}`, raw: x })
+    out.push({ kind: 'stream', id: x.id, name: x.name, meta, to: `/stream-consumer?id=${x.id}`, raw: x, status: { text: t(`streamConsumer.state_${x.state}`), tone: 'neutral' } })
   }
   for (const c of connections.value) {
     out.push({
@@ -404,11 +414,36 @@ const counts = computed(() => {
 const visibleRows = computed(() =>
   kindFilter.value ? matching.value.filter((r) => r.kind === kindFilter.value) : matching.value,
 )
+// The list is the default; the card view is a choice, remembered for this person in this browser, the same
+// in every folder (composables/exploreCards.ts). It is read once the page is in the browser: the server draws
+// the list, so the first frame is the same on both sides.
+const view = ref<ExploreView>('list')
+const cards = computed(() => view.value === 'cards')
+function setView(v: ExploreView) {
+  view.value = v
+  exploreViewSave(user.value?.id, v)
+}
+watch(() => user.value?.id, (id) => { view.value = exploreViewLoad(id) }, { immediate: true })
+// the card view's rows, in the order its groups show them: what the keyboard walks through
+const navRows = computed(() => (cards.value ? cardOrder(visibleRows.value) : visibleRows.value))
+// a device with no hover (a phone, a tablet): a card's detail is in its menu
+const noHover = ref(false)
+const detailKey = ref<string | null>(null)
+let hoverQuery: MediaQueryList | null = null
+const onHoverChange = () => { noHover.value = !!hoverQuery?.matches }
+onMounted(() => {
+  hoverQuery = window.matchMedia('(hover: none)')
+  onHoverChange()
+  hoverQuery.addEventListener('change', onHoverChange)
+})
+onUnmounted(() => hoverQuery?.removeEventListener('change', onHoverChange))
+const cardsEl = ref<{ step: (from: string | null, dir: GridDir) => string | null } | null>(null)
+
 const state = computed(() => listState({
   treeLoaded: treeLoaded.value, folderLoading: loading.value, total: rows.value.length, visible: visibleRows.value.length,
 }))
 const segments = computed(() =>
-  (['folder', 'flow', 'group', 'datasource', 'view', 'script', 'sql', 'bayes', 'semantic', 'notebook', 'report', 'dashboard', 'dataapi', 'stream', 'connection'] as Kind[])
+  (EXPLORE_KIND_ORDER as readonly Kind[])
     .filter((k) => counts.value[k])
     .map((k) => ({ kind: k, n: counts.value[k] })),
 )
@@ -990,7 +1025,7 @@ const rowMenu = ref<{ key: string; row: Row; x: number; y: number; align: 'start
 const rowMenuItems = computed<RowMenuItem[]>(() => {
   const m = rowMenu.value
   if (!m) return []
-  return rowActions(rowFacts(m.row)).map(({ id, sep }) => ({
+  const items: RowMenuItem[] = rowActions(rowFacts(m.row)).map(({ id, sep }) => ({
     id,
     sep,
     label: id === 'favourite' && homeFavs.has(m.row.kind, m.row.id) ? t('home.unpin') : t(ACTION_LABEL[id]),
@@ -998,6 +1033,12 @@ const rowMenuItems = computed<RowMenuItem[]>(() => {
     danger: id === 'delete',
     disabled: (id === 'duplicate' && !!duplicating.value) || (id === 'refresh' && ingestBusy(m.row)),
   }))
+  // the card's detail where nothing hovers: the first command, apart from the row's own
+  if (cards.value && noHover.value) {
+    items.unshift({ id: 'details', label: detailKey.value === m.key ? t('projectBrowser.cardHideDetails') : t('projectBrowser.cardDetails'), icon: Info })
+    if (items[1]) items[1].sep = true
+  }
+  return items
 })
 
 /** Opens a row's menu: under its «⋯» button, or where the right click landed. */
@@ -1026,6 +1067,7 @@ function onRowContext(e: MouseEvent, r: Row) {
 function runAction(id: string, r: Row) {
   const byKey = !!rowMenu.value?.byKey
   rowMenu.value = null
+  if (id === 'details') { detailKey.value = detailKey.value === rowKey(r) ? null : rowKey(r); return }
   switch (id as RowAction) {
     case 'history': runsByKey = byKey; toggleRuns(r.raw); break
     case 'refresh': refreshDatasource(r.raw); break
@@ -1488,7 +1530,7 @@ useKeyGroups(() => [{
   title: t('exploreKeys.group'),
   keys: [
     ['/', t('exploreKeys.filter')],
-    ['↑ ↓', t('exploreKeys.rows')],
+    [cards.value ? '← → ↑ ↓' : '↑ ↓', t(cards.value ? 'exploreKeys.cards' : 'exploreKeys.rows')],
     [kn.ways({ pc: ['Home · End'], mac: [`${kn.chord(kn.mod, '↑')} · ${kn.chord(kn.mod, '↓')}`] }), t('exploreKeys.ends')],
     [kn.enter, t('exploreKeys.open')],
     [`${kn.backspace} · ${kn.chord(kn.alt, '↑')}`, t('exploreKeys.up')],
@@ -1507,7 +1549,7 @@ const activeKey = ref<string | null>(null)
 let pendingFocus: string | null = null
 
 function rowEl(key: string): HTMLElement | null {
-  return document.querySelector<HTMLElement>(`table.rows tr[data-key="${key}"]`)
+  return document.querySelector<HTMLElement>(`table.rows tr[data-key="${key}"], .explore-cards [data-key="${key}"]`)
 }
 /** Makes a row the active one and puts the focus on it (on its name when it has one). */
 function activate(key: string) {
@@ -1519,7 +1561,7 @@ function activate(key: string) {
   tr.scrollIntoView({ block: 'nearest' })
 }
 function onRowsFocus(e: FocusEvent) {
-  const key = (e.target as HTMLElement | null)?.closest?.('tr[data-key]')?.getAttribute('data-key')
+  const key = (e.target as HTMLElement | null)?.closest?.('tr[data-key], .explore-cards [data-key]')?.getAttribute('data-key')
   if (key) activeKey.value = key
 }
 // once a folder is in, the keyboard lands where openFolder asked
@@ -1527,9 +1569,9 @@ watch([state, rows], ([now]) => {
   if (now !== 'rows' || !pendingFocus) return
   const want = pendingFocus
   pendingFocus = null
-  const key = want === 'first' ? (visibleRows.value[0] && rowKey(visibleRows.value[0])) : want
+  const key = want === 'first' ? (navRows.value[0] && rowKey(navRows.value[0])) : want
   if (key && rowEl(key)) activate(key)
-  else if (visibleRows.value[0]) activate(rowKey(visibleRows.value[0]))
+  else if (navRows.value[0]) activate(rowKey(navRows.value[0]))
 }, { flush: 'post' })
 
 function openRow(r: Row) {
@@ -1547,9 +1589,16 @@ function onKey(e: KeyboardEvent) {
   const el = e.target as HTMLElement | null
   const inField = !!el?.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]')
   const onControl = !!el?.closest?.('button, a[href]')
+  // the card view: the four arrows move over the grid, by where the cards are (every other key is the list's)
+  const dir = cards.value ? gridKey({ key: e.key, altKey: e.altKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, inField }) : null
+  if (dir && cardsEl.value && navRows.value.length) {
+    const go = cardsEl.value.step(activeKey.value, dir)
+    if (go) { e.preventDefault(); activate(go) }
+    return
+  }
   const cmd = keyCommand({ key: e.key, altKey: e.altKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, inField, onControl })
   if (!cmd) return
-  const list = visibleRows.value
+  const list = navRows.value
   const at = list.findIndex((r) => rowKey(r) === activeKey.value)
   const row = at >= 0 ? list[at] : null
   switch (cmd) {
@@ -1886,6 +1935,16 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
         </button>
       </span>
 
+      <!-- list or cards: the list is the default, the choice is kept for this person -->
+      <div class="viewtoggle" role="group" :aria-label="$t('projectBrowser.viewLabel')">
+        <button type="button" :class="{ on: !cards }" :aria-pressed="!cards" :title="$t('projectBrowser.viewList')" :aria-label="$t('projectBrowser.viewList')" @click="setView('list')">
+          <List :size="14" />
+        </button>
+        <button type="button" :class="{ on: cards }" :aria-pressed="cards" :title="$t('projectBrowser.viewCards')" :aria-label="$t('projectBrowser.viewCards')" @click="setView('cards')">
+          <LayoutGrid :size="14" />
+        </button>
+      </div>
+
       <button class="mini" :title="$t('projectBrowser.reloadTitle')" :aria-label="$t('projectBrowser.reloadTitle')" @click="loadProjects(); loadFolder(currentId); startBand?.load()">
         <RefreshCw :size="13" />
       </button>
@@ -2050,6 +2109,70 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
       <button v-else-if="state === 'nomatch'" class="everywhere solo" @click="searchEverywhere(q)">
         <Search :size="14" /> {{ $t('projectBrowser.searchEverywhere', { q: q.trim() }) }} <ArrowRight :size="14" />
       </button>
+
+      <ExploreCards
+        v-else-if="cards"
+        ref="cardsEl"
+        v-model:draft="renameDraft"
+        :rows="visibleRows"
+        :icons="KIND_ICON"
+        :active-key="activeKey"
+        :fresh-key="freshKey"
+        :renaming="renaming"
+        :rename-busy="renameBusy"
+        :moving="moving"
+        :menu-key="rowMenu?.key ?? null"
+        :duplicating="duplicating"
+        :detail-key="detailKey"
+        :expanded-flow-id="expandedFlowId"
+        :user-id="user?.id ?? null"
+        :facts="rowFacts"
+        :openable="openable"
+        :refresh-busy="ingestBusy"
+        :personal-label="(r: CardRow) => personalLabel(r.raw)"
+        @focusin="onRowsFocus"
+        @rowclick="rowClick"
+        @context="onRowContext"
+        @open-folder="(r: CardRow, detail: number) => openFolder(r.id, detail === 0 ? 'first' : null)"
+        @open-connection="(r: CardRow) => openConnDialog(r.raw)"
+        @ds-click="onDsLinkClick"
+        @more="onMoreClick"
+        @history="(e: MouseEvent, r: CardRow) => { runsByKey = e.detail === 0; toggleRuns(r.raw) }"
+        @refresh="(r: CardRow) => refreshDatasource(r.raw)"
+        @commit-rename="commitRename"
+        @cancel-rename="cancelRename"
+      >
+        <template #move="{ row }">
+          <Select
+            class="movesel"
+            :model-value="null"
+            :options="moveTargets(row as Row)"
+            searchable
+            auto-open
+            :placeholder="$t('projectBrowser.moveToPlaceholder')"
+            @update:model-value="(v: any) => moveRow(row as Row, v)"
+            @close="endMove(row as Row)"
+          />
+        </template>
+        <template #runs>
+          <p v-if="runsLoading" class="muted runmeta">
+            <LoaderCircle :size="13" class="spin" /> {{ $t('projectBrowser.loadingHistory') }}
+          </p>
+          <p v-else-if="!flowRuns.length" class="muted runmeta">{{ $t('projectBrowser.noRunsForFlow') }}</p>
+          <ul v-else class="runlist">
+            <li v-for="run in flowRuns" :key="run.id" class="runitem">
+              <CheckCircle2 v-if="run.status === 'SUCCESS'" :size="14" class="rok" />
+              <XCircle v-else-if="run.status === 'FAILURE'" :size="14" class="rko" />
+              <LoaderCircle v-else :size="14" class="spin rwip" />
+              <span class="rwhen">{{ fmtDate(run.started_at) }}</span>
+              <span class="muted">{{ fmtDuration(run) }}</span>
+              <span v-if="run.rows_written != null" class="muted">{{ $t('projectBrowser.rowsCount', { n: fmtx.count(run.rows_written) }) }}</span>
+              <span v-if="run.publish_name" class="rpub"><Database :size="12" /> {{ run.publish_name }}</span>
+              <span v-if="run.error" class="rerr" :title="knownError(run.error, t)">{{ knownError(run.error, t).slice(0, 80) }}</span>
+            </li>
+          </ul>
+        </template>
+      </ExploreCards>
 
       <table v-else class="rows" @focusin="onRowsFocus">
         <!-- rows fade in and out only when created, duplicated or deleted here (animateRows):
@@ -2390,6 +2513,13 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
 .searchbox .x.idle { visibility: hidden; }
 /* the bar's controls share one height */
 .bar > button.mini { height: 32px; min-width: 32px; justify-content: center; }
+/* list or cards: two segments of one control */
+.viewtoggle { display: inline-flex; flex-shrink: 0; height: 32px; box-sizing: border-box; border: 1px solid var(--control-border); border-radius: var(--radius-control); overflow: hidden; background: var(--panel-2); }
+.viewtoggle button { display: grid; place-items: center; width: 32px; min-height: 0; padding: 0; border: none; border-radius: 0; background: transparent; color: var(--muted); }
+.viewtoggle button + button { border-left: 1px solid var(--control-border); }
+.viewtoggle button:hover { color: var(--text); box-shadow: none; }
+.viewtoggle button.on { background: var(--tint-accent); color: var(--accent); }
+.viewtoggle button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .newwrap { position: relative; flex-shrink: 0; }
 /* `.btn-link` lives in assets/listpage.css, which is NOT imported here: with scoped
    styles that rule does not arrive, and without this the button would fall on the base

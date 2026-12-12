@@ -2740,6 +2740,11 @@ export default {
     "newButton": "New",
     "newFolderLabel": "New folder here",
     "inMyFolderLabel": "In my folder ({name})",
+    "viewLabel": "View",
+    "viewList": "List view",
+    "viewCards": "Card view",
+    "cardDetails": "Details",
+    "cardHideDetails": "Hide the details",
     "allSegment": "All",
     "kind_folder": "Folders",
     "kind_flow": "Flows",
@@ -6593,6 +6598,7 @@ export default {
     "history": "A flow's run history, open and closed",
     "new": "The «New» menu",
     "kindFilter": "Kind",
+    "cards": "Move between the cards",
   },
   "home": {
     "widgets": {

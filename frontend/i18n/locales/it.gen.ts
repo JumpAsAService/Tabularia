@@ -2740,6 +2740,11 @@ export default {
     "newButton": "Nuovo",
     "newFolderLabel": "Nuova cartella qui",
     "inMyFolderLabel": "Nella mia cartella ({name})",
+    "viewLabel": "Vista",
+    "viewList": "Vista a elenco",
+    "viewCards": "Vista a card",
+    "cardDetails": "Dettagli",
+    "cardHideDetails": "Nascondi i dettagli",
     "allSegment": "Tutto",
     "kind_folder": "Cartelle",
     "kind_flow": "Flussi",
@@ -6593,6 +6598,7 @@ export default {
     "history": "Lo storico delle esecuzioni di un flusso, aperto e chiuso",
     "new": "Il menu «Nuovo»",
     "kindFilter": "Tipo",
+    "cards": "Passa da una card all'altra",
   },
   "home": {
     "widgets": {

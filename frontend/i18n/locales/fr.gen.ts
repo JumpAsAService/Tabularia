@@ -2764,6 +2764,11 @@ export default {
     "newButton": "Nouveau",
     "newFolderLabel": "Nouveau dossier ici",
     "inMyFolderLabel": "Dans mon dossier ({name})",
+    "viewLabel": "Affichage",
+    "viewList": "Affichage en liste",
+    "viewCards": "Affichage en cartes",
+    "cardDetails": "Détails",
+    "cardHideDetails": "Masquer les détails",
     "allSegment": "Tout",
     "kind_folder": "Dossiers",
     "kind_flow": "Flux",
@@ -6593,6 +6598,7 @@ export default {
     "history": "L'historique des exécutions d'un flux, ouvert et fermé",
     "new": "Le menu «Nouveau»",
     "kindFilter": "Type",
+    "cards": "Passer d'une carte à l'autre",
   },
   "home": {
     "widgets": {
