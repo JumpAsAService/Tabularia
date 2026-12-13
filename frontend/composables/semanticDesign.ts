@@ -100,24 +100,40 @@ export function labelOfColumn(column: string): string {
 
 /** The first pair of key columns worth proposing: the same name on both sides (`customer_id` and
  * `customer_id`; never a bare `id`, which is each table's own row), or a column named `<other>_id`
- * and `id`; empty when nothing fits. */
+ * and `id`, the other table named in the plural or not (`products` takes `product_id`); empty when
+ * nothing fits. */
 export function guessJoin(fromColumns: string[], toColumns: string[], toAlias: string): [string, string][] {
   const same = fromColumns.find((c) => c.toLowerCase() !== 'id' && toColumns.includes(c))
   if (same) return [[same, same]]
-  const pointing = fromColumns.find((c) => c.toLowerCase() === `${toAlias.toLowerCase()}_id`)
-  if (pointing && toColumns.includes('id')) return [[pointing, 'id']]
-  return []
+  if (!toColumns.includes('id')) return []
+  const names = singularsOf(toAlias.toLowerCase()).map((n) => `${n}_id`)
+  const pointing = fromColumns.find((c) => names.includes(c.toLowerCase()))
+  return pointing ? [[pointing, 'id']] : []
 }
 
-/** When no name fits: the dimension's first column (its key, as a rule) with the first column of the
- * other table of the same kind (number, date, text) that is not its own `id`; empty when none is. */
+/** A table's name and what it may be in the singular: `categories` → `category`, `boxes` → `box`,
+ * `orders` → `order`. */
+function singularsOf(name: string): string[] {
+  const out = [name]
+  if (name.endsWith('ies')) out.push(`${name.slice(0, -3)}y`)
+  if (name.endsWith('es')) out.push(name.slice(0, -2))
+  if (name.endsWith('s')) out.push(name.slice(0, -1))
+  return out
+}
+
+/** When no name fits: the dimension's first column (its key, as a rule) with a column of the other
+ * table that is not its own `id`: the first of exactly the key's type (an `Int32` key takes the
+ * `Int32` column before an `Int64` one), else the first of the same kind (number, date, text); empty
+ * when none is. */
 export function guessJoinByType(
   fromColumns: { name: string, dtype?: string }[], toColumns: { name: string, dtype?: string }[],
 ): [string, string][] {
   const key = toColumns[0]
   if (!key) return []
   const kind = fieldKind(key.dtype)
-  const match = fromColumns.find((c) => c.name.toLowerCase() !== 'id' && fieldKind(c.dtype) === kind)
+  const others = fromColumns.filter((c) => c.name.toLowerCase() !== 'id')
+  const match = (key.dtype ? others.find((c) => c.dtype === key.dtype) : undefined)
+    ?? others.find((c) => fieldKind(c.dtype) === kind)
   return match ? [[match.name, key.name]] : []
 }
 

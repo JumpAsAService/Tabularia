@@ -1246,7 +1246,8 @@ names it.
 **The model.** In `Models`, **New → Semantic model**, and rename it «Sales».
 
 1. In the **Diagram** tab, drag `order_rows` (folder `Private tables`) onto the canvas: it is the
-   **facts**. Drag `products`, then `orders`, then `calendar` (folder `Public tables`).
+   **facts**. Drag `products` and `orders` (both in `Private tables`), then `calendar` (folder
+   `Public tables`).
 2. Draw the joins, from a column of the table the join starts at to the key of the other:
    `prodotto_id` of `order_rows` to `id` of `products`; `ordine_id` of `order_rows` to `id` of
    `orders`; and, from `orders`, `data_ordine` to `giorno` of `calendar`. Check the pairs of each
@@ -1293,12 +1294,13 @@ four tables on the left, the table it wrote on the right, and, if you have a flo
 written table (the same figures), until the model is published again.
 
 **A row rule.** The rule needs a table of who may see what, which you make with a SQL script on
-the catalogue, in `Private tables`:
+the catalogue, in `Private tables`. A script on the catalogue reads at least one datasource, so
+each line takes its one row from a single day of `calendar`:
 
 ```sql
-SELECT 'you@example.com' AS utente, '*' AS canale
+SELECT 'you@example.com' AS utente, '*' AS canale FROM "calendar" WHERE giorno = DATE '2024-01-01'
 UNION ALL
-SELECT 'colleague@example.com', 'Online'
+SELECT 'colleague@example.com', 'Online' FROM "calendar" WHERE giorno = DATE '2024-01-01'
 ```
 
 with your administrator's e-mail and the colleague's in place of the two examples. In its

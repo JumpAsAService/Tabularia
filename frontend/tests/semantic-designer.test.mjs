@@ -141,6 +141,19 @@ test('a join is proposed from the columns the two tables share, or from «<table
   assert.deepEqual(D.guessJoin(['id', 'customer_id'], ['customer_id', 'name'], 'customer'), [['customer_id', 'customer_id']])
   assert.deepEqual(D.guessJoin(['a', 'customer_id'], ['id', 'name'], 'customer'), [['customer_id', 'id']])
   assert.deepEqual(D.guessJoin(['a'], ['b'], 'customer'), [])
+  // the table named in the plural takes the column named in the singular
+  assert.deepEqual(D.guessJoin(['id', 'order_id', 'product_id'], ['id', 'name'], 'products'), [['product_id', 'id']])
+  assert.deepEqual(D.guessJoin(['category_id'], ['id'], 'categories'), [['category_id', 'id']])
+  assert.deepEqual(D.guessJoin(['box_id'], ['id'], 'boxes'), [['box_id', 'id']])
+})
+
+test('when no name fits, the key takes the column of exactly its type before one of the same kind', () => {
+  const lines = [{ name: 'id', dtype: 'Int64' }, { name: 'ordine_id', dtype: 'Int64' }, { name: 'prodotto_id', dtype: 'Int32' }, { name: 'quantita', dtype: 'Float64' }]
+  assert.deepEqual(D.guessJoinByType(lines, [{ name: 'id', dtype: 'Int32' }, { name: 'nome', dtype: 'String' }]), [['prodotto_id', 'id']])
+  assert.deepEqual(D.guessJoinByType(lines, [{ name: 'id', dtype: 'Int64' }]), [['ordine_id', 'id']])
+  // no column of its exact type: the first of the same kind
+  assert.deepEqual(D.guessJoinByType(lines, [{ name: 'k', dtype: 'UInt16' }]), [['ordine_id', 'k']])
+  assert.deepEqual(D.guessJoinByType(lines, [{ name: 'giorno', dtype: 'Date' }]), [])
 })
 
 test('row rules: add, change the permissions columns, remove', () => {
