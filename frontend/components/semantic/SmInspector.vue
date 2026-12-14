@@ -13,7 +13,7 @@ import {
   addSemiItem, attributesOf, columnsOfTable, formulaFields, hierarchiesOf, isDateType, joinableFrom, levelChoices, measuresOf, moveSemiItem, patchAttribute, patchHierarchy,
   MAX_SEMI_ITEMS, patchSemiItem, removeSemiItem, SEMI_TAKES, semiChoices, semiFocusAfter, semiKeys, semiUses, spotOf,
   addCalculatedAttribute, patchMeasure, patchRowRule, problemOnField, problemsAt, removeAttribute, renameAlias, renameItem, rowRulesOf, allTables, canvasTables, isLoose, setFacts, setJoin, setLooseDatasource, tablesOf,
-  warningText, writersLine,
+  warningText, writersLine, hasDateHierarchy, withDateHierarchy,
   type SmDatasource, type SmModel, type SmSel,
 } from '~/composables/semanticDesign'
 import { useSemanticModels, type SemanticProblem, type SemanticRuleWriters, type SemanticWarning } from '~/composables/useSemanticModels'
@@ -332,6 +332,8 @@ const hid = (s: string) => `${uid}-${s}`
         <span>{{ $t('semanticDesigner.dates') }}</span>
       </label>
       <p v-if="attribute.dates" class="muted small">{{ $t('semanticDesigner.datesHelp') }}</p>
+      <button v-if="attribute.dates && editable && !hasDateHierarchy(model, attribute.name)" type="button" class="plain-b"
+              :title="$t('semanticDesigner.dateHierarchyHelp')" @click="edit(withDateHierarchy(model, attribute!.name))"><Plus :size="13" aria-hidden="true" /> {{ $t('semanticDesigner.dateHierarchyAdd') }}</button>
       <label class="f"><span>{{ $t('semanticModels.descriptionLabel') }}</span>
         <textarea :value="attribute.description ?? ''" rows="2" maxlength="2000" :readonly="!editable" @input="edit(patchAttribute(model, attribute!.name, { description: ($event.target as HTMLTextAreaElement).value }))" />
       </label>

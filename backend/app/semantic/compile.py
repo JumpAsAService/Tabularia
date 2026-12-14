@@ -96,12 +96,19 @@ class Question:
     filters: list[dict]
     sort: list[dict]
     limit: int
+    # the attributes spread into columns (the pivot is made by the service, from the answer at the grain of
+    # the attributes and the columns together)
+    columns: list[str] = field(default_factory=list)
+
+    def long_form(self, limit: int) -> "Question":
+        """The same question with its columns as attributes after the others: the grain the pivot is made from."""
+        return Question(self.measures, [*self.attributes, *self.columns], self.filters, self.sort, limit)
 
 
 def read_question(raw: Any) -> Question:
     if not isinstance(raw, dict):
         raise ModelError("the question must be an object")
-    known = {"measures", "attributes", "filters", "sort", "limit", "version"}
+    known = {"measures", "attributes", "filters", "sort", "limit", "version", "columns"}
     extra = sorted(set(raw) - known)
     if extra:
         raise ModelError(f"«{extra[0]}» is not a part of a question")
@@ -114,9 +121,14 @@ def read_question(raw: Any) -> Question:
             raise ModelError(f"«{key}» names the same thing twice")
         return v
 
-    measures, attributes = names("measures"), names("attributes")
-    if not measures and not attributes:
+    measures, attributes, columns = names("measures"), names("attributes"), names("columns")
+    if not measures and not attributes and not columns:
         raise ModelError("Ask for at least one measure or one attribute")
+    if columns and not measures:
+        raise ModelError("Columns spread the values of a measure: ask for at least one measure")
+    for c in columns:
+        if c in attributes:
+            raise ModelError(f"«{c}» cannot be in the rows and in the columns")
     filters = raw.get("filters") or []
     sort = raw.get("sort") or []
     if not isinstance(filters, list) or not all(isinstance(f, dict) for f in filters):
@@ -128,7 +140,11 @@ def read_question(raw: Any) -> Question:
         limit = DEFAULT_LIMIT
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_LIMIT:
         raise ModelError(f"«limit» is a whole number from 1 to {MAX_LIMIT}")
-    return Question(measures, attributes, filters, sort, limit)
+    if columns:
+        for srt in sort:
+            if srt.get("by") not in attributes:
+                raise ModelError(f"with columns the answer is sorted by the attributes of the rows only, not by «{srt.get('by')}»")
+    return Question(measures, attributes, filters, sort, limit, columns)
 
 
 # ── a measure: its aggregates and what is around them ────────────────────────

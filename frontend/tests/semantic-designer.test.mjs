@@ -25,6 +25,8 @@ const star = () => {
   m = D.addAttribute(m, { table: 'customer', column: 'name', name: 'Cliente' })
   m = D.addAttribute(m, { table: 'region', column: 'name', name: 'Regione' })
   m = D.addAttribute(m, { table: 'sales', column: 'order_date', name: 'Data ordine', dates: true })
+  // the date's own hierarchy (tested on its own): the tests below count the hierarchies they make
+  m = { ...m, hierarchies: [] }
   m = D.addMeasure(m, 'Ricavi', 'SUM([sales.amount])')
   m = D.addMeasure(m, 'Margine', '[Ricavi] - SUM([customer.x])')
   return m
@@ -418,6 +420,18 @@ test('a column dragged from the model onto a loose table joins it, and so does t
   assert.equal(D.looseOf(a.model).some((t) => t.alias === 'products'), false)
 })
 
+test('a loose table does not join a model that already has as many tables as the gateway keeps', () => {
+  let m = D.setFacts(D.emptyModel(), 1, 'f')
+  for (let i = 1; i < D.MAX_TABLES; i++) m = D.addTable(m, { alias: `d${i}`, datasource_id: 100 + i, from: 'f', on: [['k', 'k']] })
+  assert.equal(D.allTables(m).length, D.MAX_TABLES)
+  const full = D.addLoose(m, { alias: 'extra', datasource_id: 999 })
+  assert.equal(C.connectRefusal(full, 'f', 'extra'), 'full')
+  assert.deepEqual(C.connectColumns(full, { table: 'f', column: 'k' }, { table: 'extra', column: 'k' }), { ok: false, reason: 'full' })
+  // one table fewer, and it joins
+  const room = D.addLoose(D.removeTable(m, 'd1').model, { alias: 'extra', datasource_id: 999 })
+  assert.equal(C.connectRefusal(room, 'f', 'extra'), null)
+})
+
 test('two loose tables are not joined to each other, and a table that is not there is not joined at all', () => {
   const base = D.addLoose(D.addLoose(star(), { alias: 'products', datasource_id: 14 }), { alias: 'calendar', datasource_id: 15 })
   assert.equal(C.connectRefusal(base, 'products', 'calendar'), 'loose')
@@ -705,7 +719,7 @@ test('every language has the words of the designer', () => {
   for (const l of D.DATE_LEVELS) assert.ok(langs.en.semanticDesigner[`level_${l}`], l)
   for (const o of ['in', 'not_in', 'between', 'is_null', 'not_null']) assert.ok(langs.en.semanticDesigner[`op_${o}`], o)
   for (const k of ['one', 'list', 'date']) assert.ok(langs.en.semanticDesigner[`valueHint_${k}`], k)
-  for (const r of ['missing', 'same', 'facts', 'cycle', 'duplicate', 'loose']) assert.ok(langs.en.semanticDesigner[`connect_${r}`], r)
+  for (const r of ['missing', 'same', 'facts', 'cycle', 'duplicate', 'loose', 'full']) assert.ok(langs.en.semanticDesigner[`connect_${r}`], r)
   for (const a of C.QUICK_AGGREGATES) assert.ok(langs.en.semanticDesigner[`agg_${a}`], a)
   assert.notEqual(langs.en.semanticDesigner.ask, langs.it.semanticDesigner.ask)
 })
@@ -779,4 +793,37 @@ test('the page and the canvas draw what is loose and widen cards; nothing is gue
   // removing a join leaves the table loose
   assert.match(canvas, /emit\('remove-table', props\.selection\.key, true\)/)
   assert.match(page, /removeTable\(model\.value, alias, \{ toLoose \}\)/)
+})
+
+test('a date comes with its hierarchy, year › month › day, and goes with it', () => {
+  const m = D.addAttribute(D.setFacts(D.emptyModel(), 1, 'f'), { table: 'f', column: 'order_date', name: 'Day', dates: true })
+  assert.deepEqual(D.hierarchiesOf(m), [{ name: 'Day', levels: ['Day.year', 'Day.month', 'Day.day'] }])
+  assert.equal(D.hasDateHierarchy(m, 'Day'), true)
+  // not twice, whatever it is named
+  const renamed = D.patchHierarchy(m, 0, { name: "Calendar" })
+  assert.equal(D.withDateHierarchy(renamed, 'Day'), renamed)
+  // a date no more: its levels go, and the hierarchy with them
+  const off = D.patchAttribute(m, 'Day', { dates: false })
+  assert.deepEqual(D.hierarchiesOf(off), [])
+  // a date again: the hierarchy comes back; a name taken by another hierarchy gets another
+  const on = D.patchAttribute(D.addHierarchy(off, 'Day', ['Day']), 'Day', { dates: true })
+  assert.deepEqual(D.hierarchiesOf(on).map((h) => h.levels), [['Day'], ['Day.year', 'Day.month', 'Day.day']])
+  assert.notEqual(D.hierarchiesOf(on)[1].name, 'Day')
+  // a column that is not a date: nothing
+  assert.deepEqual(D.hierarchiesOf(D.addAttribute(D.emptyModel(), { table: 'f', column: 'name' })), [])
+  // a model with as many hierarchies as it may: nothing more
+  let full = D.setFacts(D.emptyModel(), 1, 'f')
+  for (let i = 0; i < D.MAX_HIERARCHIES; i++) full = D.addHierarchy(full, `h${i}`, ['x'])
+  assert.equal(D.hierarchiesOf(D.addAttribute(full, { table: 'f', column: 'd', dates: true })).length, D.MAX_HIERARCHIES)
+})
+
+test('a hierarchy renamed keeps the drill down it', () => {
+  const m = D.addAttribute(D.setFacts(D.emptyModel(), 1, 'f'), { table: 'f', column: 'order_date', name: 'Day', dates: true })
+  const q = D.placeHierarchy(D.emptyQuestion(), m, 'Day')
+  const next = D.patchHierarchy(m, 0, { name: 'Calendar' })
+  const r = D.hierarchyRenameOf(m, next)
+  assert.deepEqual(r, { from: 'Day', to: 'Calendar' })
+  const q2 = D.pruneQuestion(D.renameHierarchyInQuestion(q, r.from, r.to), next)
+  assert.equal(q2.drills[0].hierarchy, 'Calendar')
+  assert.equal(D.hierarchyRenameOf(m, m), null)
 })

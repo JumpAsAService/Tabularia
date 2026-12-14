@@ -140,8 +140,15 @@ endpoint, data APIs, the assistant) come later, each with its own spec.
   `Mese`, `Giorno` (and `Settimana`), named `<attribute>.<level>`, in the person's
   locale for display and stable internal keys (`year`, `quarter`, `month`, `day`, `week`)
   in the JSON.
-- `hierarchies`: ordered levels, each an attribute. They are navigation hints (drill down
-  for the consumers, the tree in the designer); a question may group by any attributes.
+- `hierarchies`: ordered levels, each an attribute (or a date level). They are navigation hints:
+  the Question tab of the designer drills down them (see «Columns, and hierarchies in the
+  question»); a question may group by any attributes. A level that is `hidden` is not offered alone
+  in the Question tab's list, but it is asked through its hierarchy, and the engine and the gateway
+  answer a question that names it like any other (hidden is not secret).
+  A date (`dates: true`) gets its own hierarchy in the designer when it becomes one: named as the
+  attribute, levels `<name>.year`, `<name>.month`, `<name>.day`; an ordinary hierarchy from then
+  on, that goes with the date's levels when the attribute stops being a date. A date that has none
+  (a model made before) offers a button that adds it. Nothing of this is in the gateway or the engine.
 - `measures[].format`: the report formats; `description`, `certified` (a badge, set by
   whoever has EDIT) optional.
 - `mode`: `live` or `materialized`. `materialized` holds the output's name and folder;
@@ -228,8 +235,9 @@ the place where the query is written by us.
 
 - `filters` on attributes: `=`, `!=`, `in`, `not_in`, `<`, `<=`, `>`, `>=`, `between`,
   `is_null`, `not_null`; ANDed. Values are parameters, never pasted into SQL text.
+- `columns` (optional): attributes whose values become columns (see below).
 - `limit`: at most 10 000 rows (the designer asks 1 000); the answer says when more
-  groups existed.
+  groups existed. With `columns` it counts the rows of the wide answer.
 - `version`: `published` (default) or `draft` (EDIT only).
 - The answer: `columns` (name, kind, format), `rows`, `truncated`, `warnings` (keys that
   repeat, from the last check), `sql` (the compiled query, for the designer's «Mostra
@@ -241,6 +249,50 @@ draft) and the asker's row rules (the asker's login and groups), and sends the e
 `{"type": "semantic", "params": {"model": …, "question": …, "rules": …, "tables": {alias:
 {"source": {bucket, key}}}}}`. Only the `tables` the gateway resolved can be read, the
 permissions datasource among them.
+
+### Columns, and hierarchies in the question
+
+`"columns": ["Canale"]` spreads the values of those attributes into columns, as the flows' pivot
+does, with the same standard (`MAX_PIVOT_COLUMNS`, `pivot_label`, the cross-engine rules of
+`backend/app/engine/operations.py`):
+
+- At most 500 distinct combinations of the columns' values (those that exist, with the
+  filters and the asker's row rules applied); more is an error that says so.
+- A column is named by its combination's label: a NULL is `null`, a condition `true` or `false`,
+  a date its ISO text, several attributes are joined with `_`; the columns come in the order of
+  their labels' text. With one measure there is one column for each combination, with several one
+  for each (combination, measure), named `<label>_<measure>`. A name that two columns would share
+  (with an attribute of the rows too) is an error.
+- The measures are computed at the grain of rows × columns as any question is, so the semi-additive
+  measures, the row rules and the materialized table behave as they do without columns; a
+  combination that a group of rows has no row for is NULL, whatever the measure.
+- An attribute is in `attributes` or in `columns`, not both; columns need at least one measure; the
+  `sort` names attributes of the rows only (a sort by a measure or by a column is refused). With no
+  attribute in the rows the answer is one row.
+- `limit` counts the rows of the answer (the groups of rows); `truncated` says that more existed.
+  The engine reads the answer «long» (one row for each group × combination) cut at `limit` × the
+  combinations, at most 200 000 rows, and spread into at most 1 000 000 cells (groups × combinations ×
+  measures): a question that would need more gives the whole groups that fit, with `truncated`.
+- The columns follow the values of the combinations (a month 2 before a month 10, each attribute in
+  turn), NULL last. Two combinations with the same label (a NULL and a text `null`) are an error.
+- In the answer, each column that holds a measure for a combination has `pivot`:
+  `{"attributes": [...], "values": [labels of the combination], "measure": "<measure>"}`, with the
+  measure's `kind` and `format`, to draw a header of two lines. The other keys of the answer are as
+  without columns.
+
+The gateway only passes `columns` on (bounded as `attributes` are: 200 names of 300 characters)
+and writes them in the audit entry; `/semantic/compile` of a question with columns gives the chain
+at the grain the pivot is made from.
+
+**The hierarchies** are the model's, and the question asks for plain attributes; the Question tab
+makes them a way to go down. A hierarchy dragged to the rows (or added with its button, or Enter)
+puts its first level there and keeps a drill state in the page: the levels asked so far, each with
+the value chosen. A click on a value of that column asks `level = value` (a NULL as `is_null`;
+the value as the answer gave it, so a year stays a number and a date its ISO text) and puts the
+next level in the column's place; the last level goes no further. The path above the answer
+(`All › 2025 › 2`) goes back to any step: the filters of the steps below go and that level is
+shown again. These filters are the page's, kept apart from the person's own, and they are sent
+as ordinary filters: the engine sees none of this. The drill ends when the level leaves the rows.
 
 ## Compiling
 
@@ -794,14 +846,35 @@ Decided with the owner on 2026-12-12; the gateway (`api/semantic_models_ask.go`,
 - **The page's failures.** A failed first read shows its words and a **Try again** button. A 403 on a save, a check or a publication
   turns the page read-only with a message (what was typed stays on screen).
 
+## Aggregates (next step, after the question's columns and drill-down)
+
+Decided 2026-12-14. A question on the live model or on the wide table reads every fact row
+each time: on 42 million rows that is 8–23 s, nearly all of it reading the files. An
+**aggregate** is the model summed at a grain the author chooses, a table of thousands of
+rows that answers in well under a second.
+
+- **Defined in the model:** `aggregates: [{name, grain: [attribute or level…]}]`, edited in
+  the designer. Written by the same run as the materialized table (Refresh now, the
+  schedule, the flow group's cell), one Parquet file each, recorded with the version they
+  were written from; a new publication makes them stale until written again.
+- **Chosen by itself:** a question goes to the smallest written aggregate of the published
+  version that covers it (every attribute in rows, columns and filters is in the grain, every
+  measure can be rebuilt from it), else it reads the tables as today. The answer is the same
+  either way: parity tests compare the two on every engine. `explain` says which was read.
+- **What can be rebuilt:** sums and counts from a finer grain; averages from the sum and the
+  count kept beside them; measures computed after the grouping from their parts.
+  `COUNTDISTINCT` only at the exact grain (no approximate counts without saying so).
+  Semi-additive measures only when the grain holds their attributes. Row rules only when
+  the grain holds the attribute each rule filters; otherwise the aggregate is not used.
+- **Later:** grains suggested from the questions the audit log records most.
+
 ## Not in this spec
 
 - **Consumers** asking a model in its own terms: dashboards and reports picking measures,
   the XMLA endpoint serving a model as a cube, data APIs, the assistant. Each later, on
   the `query` route. The materialized table is usable by all of them already, as a
   datasource.
-- **Aggregate tables** per grain (the full MOLAP: precomputed sums by Regione × Mese,
-  picked automatically). Phase 2.
+- **Aggregate tables** per grain: decided as the next step, see «Aggregates» above.
 - **Time intelligence**, many-to-many joins, role-playing dimensions (the same calendar
   joined twice).
 - **Row-level security on datasources** themselves (on every path to a parquet: flows,

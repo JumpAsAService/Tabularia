@@ -231,6 +231,9 @@ export function positionsOf(m: SmModel): Record<string, SmPoint> {
 }
 
 /** The narrowest and the widest a card may be made (the gateway accepts a wider range). */
+/** The tables of a model, the facts included, and the loose ones on its canvas: the gateway's limits. */
+export const MAX_TABLES = 64
+export const MAX_LOOSE = 64
 export const MIN_CARD_W = 200
 export const MAX_CARD_W = 640
 
@@ -362,6 +365,29 @@ export function addAttribute(m: SmModel, a: { table: string, column: string, dat
   const next = clone(m)
   const name = uniqueName(a.name ?? labelOfColumn(a.column), itemNames(next))
   next.attributes = [...attributesOf(next), { name, table: a.table, column: a.column, ...(a.dates ? { dates: true } : {}) }]
+  return a.dates ? withDateHierarchy(next, name) : next
+}
+
+/** The levels of a date's own hierarchy: from the year down to the day. */
+export const DATE_HIERARCHY_LEVELS = ['year', 'month', 'day'] as const
+/** The hierarchies a model may have (the gateway's limit). */
+export const MAX_HIERARCHIES = 100
+
+/** Whether a date has its hierarchy, year › month › day (whatever it is named). */
+export const hasDateHierarchy = (m: SmModel, attribute: string): boolean => {
+  const levels = JSON.stringify(DATE_HIERARCHY_LEVELS.map((l) => `${attribute}.${l}`))
+  return hierarchiesOf(m).some((h) => JSON.stringify(h.levels) === levels)
+}
+
+/** A date comes with its hierarchy, year › month › day, named as the date: the question goes down it at once.
+ * Nothing is added when a hierarchy with those levels is there already, or when the model has as many
+ * hierarchies as it may. It is an ordinary hierarchy: renamed, changed or removed as any other. */
+export function withDateHierarchy(m: SmModel, attribute: string): SmModel {
+  const levels = DATE_HIERARCHY_LEVELS.map((l) => `${attribute}.${l}`)
+  const have = hierarchiesOf(m)
+  if (have.length >= MAX_HIERARCHIES || hasDateHierarchy(m, attribute)) return m
+  const next = clone(m)
+  next.hierarchies = [...have, { name: uniqueName(attribute, have.map((h) => h.name)), levels }]
   return next
 }
 
@@ -429,9 +455,12 @@ export function renameItem(m: SmModel, from: string, to: string): SmModel {
 export function patchAttribute(m: SmModel, name: string, patch: Partial<SmAttribute>): SmModel {
   const next = clone(m)
   const a = attributesOf(next).find((x) => x.name === name)
+  const was = attributesOf(m).find((x) => x.name === name)
   if (a) Object.assign(a, patch)
-  // a date's levels are named after it: the ones in use go when it stops being a date
-  return patch.dates === false ? dropAttributeUses(next, DATE_LEVELS.map((l) => `${name}.${l}`)) : next
+  // a date's levels are named after it: the ones in use go when it stops being a date (its hierarchy with
+  // them), and it gets its hierarchy when it becomes one
+  if (patch.dates === false) return dropAttributeUses(next, DATE_LEVELS.map((l) => `${name}.${l}`))
+  return patch.dates === true && a && !was?.dates ? withDateHierarchy(next, name) : next
 }
 
 // ── semi-additive measures: the list of attributes a measure is not added along ──
@@ -659,34 +688,56 @@ export function splitValues(text: string): string[] {
 /** A filter of the panel: what is typed, not yet what is sent. */
 export interface PanelFilter { attribute: string, op: SemanticFilter['op'], text: string, to?: string }
 
+/** What a drill step remembers of the value clicked: the cell as the answer gave it. */
+export type DrillValue = string | number | boolean | null
+/** A step down a hierarchy: the level that was open and the value of it that was chosen. */
+export interface DrillStep { level: string, value: DrillValue }
+/** A hierarchy added to the rows: `level` is the level the rows show now (the one after the steps in
+ * `path`), and each step of `path` is a filter `level = value` the question asks besides the person's own. */
+export interface PanelDrill { hierarchy: string, level: string, path: DrillStep[] }
+
 /** The question the panel makes. */
 export interface PanelQuestion {
   /** attributes, in order: the «Righe» */
   rows: string[]
   /** measures, in order: the «Valori» */
   values: string[]
+  /** attributes spread into columns: the «Colonne» (an attribute is in the rows or in the columns, not both) */
+  columns: string[]
   filters: PanelFilter[]
   sort: { by: string, direction: 'asc' | 'desc' } | null
+  /** the hierarchies added to the rows, each at the level it is drilled to */
+  drills: PanelDrill[]
 }
 
-export const emptyQuestion = (): PanelQuestion => ({ rows: [], values: [], filters: [], sort: null })
+export type PanelArea = 'rows' | 'values' | 'columns'
 
-/** Puts a name on one of the two areas (at `at`, or last); one name is on a single area once, a
- * measure only among the values and an attribute only among the rows. */
-export function placeField(q: PanelQuestion, area: 'rows' | 'values', name: string, at?: number): PanelQuestion {
+export const emptyQuestion = (): PanelQuestion => ({ rows: [], values: [], columns: [], filters: [], sort: null, drills: [] })
+
+/** Puts a name on one of the areas (at `at`, or last); one name is on a single area once, a measure
+ * only among the values and an attribute among the rows or the columns. A sort by a measure goes when
+ * columns come (the answer is sorted by the rows' attributes only then). */
+export function placeField(q: PanelQuestion, area: PanelArea, name: string, at?: number): PanelQuestion {
   const list = q[area].filter((x) => x !== name)
   const i = at === undefined ? list.length : Math.max(0, Math.min(at, list.length))
   list.splice(i, 0, name)
-  return { ...q, [area]: list }
+  const next: PanelQuestion = { ...q, [area]: list }
+  if (area === 'rows') next.columns = q.columns.filter((x) => x !== name)
+  if (area === 'columns') {
+    next.rows = q.rows.filter((x) => x !== name)
+    next.drills = q.drills.filter((d) => d.level !== name)
+  }
+  return next.columns.length && next.sort && !next.rows.includes(next.sort.by) ? { ...next, sort: null } : next
 }
 
-export function dropField(q: PanelQuestion, area: 'rows' | 'values', name: string): PanelQuestion {
+export function dropField(q: PanelQuestion, area: PanelArea, name: string): PanelQuestion {
   const next = { ...q, [area]: q[area].filter((x) => x !== name) }
+  if (area === 'rows') next.drills = q.drills.filter((d) => d.level !== name)
   return next.sort && next.sort.by === name ? { ...next, sort: null } : next
 }
 
 /** Moves a name one place up or down on its area (the keyboard's way of ordering). */
-export function moveField(q: PanelQuestion, area: 'rows' | 'values', name: string, by: -1 | 1): PanelQuestion {
+export function moveField(q: PanelQuestion, area: PanelArea, name: string, by: -1 | 1): PanelQuestion {
   const i = q[area].indexOf(name)
   if (i < 0) return q
   return placeField(q, area, name, i + by)
@@ -698,13 +749,82 @@ export function pruneQuestion(q: PanelQuestion, m: SmModel): PanelQuestion {
   const measures = new Set(measuresOf(m).map((x) => x.name))
   const rows = q.rows.filter((a) => attrs.has(a))
   const values = q.values.filter((x) => measures.has(x))
+  const columns = q.columns.filter((a) => attrs.has(a) && !rows.includes(a))
   const filters = q.filters.filter((f) => attrs.has(f.attribute))
-  const sort = q.sort && (rows.includes(q.sort.by) || values.includes(q.sort.by)) ? q.sort : null
-  const same = rows.length === q.rows.length && values.length === q.values.length && filters.length === q.filters.length && sort === q.sort
-  return same ? q : { rows, values, filters, sort }
+  const drills = q.drills.filter((d) => {
+    const levels = hierarchyLevels(m, d.hierarchy)
+    return rows.includes(d.level) && levels[d.path.length] === d.level && d.path.every((s, i) => s.level === levels[i])
+  })
+  const sorts = (n: string) => rows.includes(n) || (!columns.length && values.includes(n))
+  const sort = q.sort && sorts(q.sort.by) ? q.sort : null
+  const same = rows.length === q.rows.length && values.length === q.values.length && columns.length === q.columns.length
+    && filters.length === q.filters.length && drills.length === q.drills.length && sort === q.sort
+  return same ? q : { rows, values, columns, filters, sort, drills }
 }
 
-export const isAskable = (q: PanelQuestion) => q.rows.length > 0 || q.values.length > 0
+// ── hierarchies in the question: drilling down ───────────────────────────────
+
+export const hierarchyLevels = (m: SmModel, name: string): string[] => hierarchiesOf(m).find((h) => h.name === name)?.levels ?? []
+
+/** The hierarchy that shows `row` as its current level, if the rows have one. */
+export const drillAt = (q: PanelQuestion, row: string): PanelDrill | undefined => q.drills.find((d) => d.level === row)
+
+/** Whether a click on a value of the column `row` goes down: it is a hierarchy's level and not its last. */
+export function canDrillDown(q: PanelQuestion, m: SmModel, row: string): boolean {
+  const d = drillAt(q, row)
+  return !!d && d.path.length + 1 < hierarchyLevels(m, d.hierarchy).length
+}
+
+/** Adds a hierarchy to the rows at its first level, drilled to nothing (the first level of another
+ * hierarchy, or the hierarchy itself again, is replaced: a row shows one level of one hierarchy). */
+export function placeHierarchy(q: PanelQuestion, m: SmModel, name: string, at?: number): PanelQuestion {
+  const first = hierarchyLevels(m, name)[0]
+  if (!first) return q
+  const again = q.drills.find((d) => d.hierarchy === name)
+  const base: PanelQuestion = {
+    ...q, rows: again ? q.rows.filter((r) => r !== again.level) : q.rows,
+    drills: q.drills.filter((d) => d.hierarchy !== name && d.level !== first),
+  }
+  const placed = placeField(base, 'rows', first, again && at === undefined ? Math.min(q.rows.indexOf(again.level), base.rows.length) : at)
+  return { ...placed, drills: [...placed.drills, { hierarchy: name, level: first, path: [] }] }
+}
+
+/** Shows another level of a drilled hierarchy in the place of the one on screen, with the steps of `path`. */
+function showLevel(q: PanelQuestion, m: SmModel, d: PanelDrill, path: DrillStep[]): PanelQuestion {
+  const next = hierarchyLevels(m, d.hierarchy)[path.length]
+  const at = q.rows.indexOf(d.level)
+  if (!next || at < 0) return q
+  const rows = q.rows.map((r) => (r === d.level ? next : r)).filter((r, i) => r !== next || i === at)
+  return {
+    ...q, rows, columns: q.columns.filter((c) => c !== next),
+    sort: q.sort && q.sort.by === d.level ? { ...q.sort, by: next } : q.sort,
+    drills: q.drills.filter((x) => x === d || x.level !== next).map((x) => (x === d ? { ...d, level: next, path } : x)),
+  }
+}
+
+/** A click on `value` in the column of a drilled level: the filter `level = value`, and the next level in its place. */
+export function drillDown(q: PanelQuestion, m: SmModel, row: string, value: DrillValue): PanelQuestion {
+  const d = drillAt(q, row)
+  if (!d || !canDrillDown(q, m, row)) return q
+  return showLevel(q, m, d, [...d.path, { level: row, value }])
+}
+
+/** Back to `depth` steps (0: the top level, nothing chosen): the filters of the steps below go, that level is shown again. */
+export function drillTo(q: PanelQuestion, m: SmModel, hierarchy: string, depth: number): PanelQuestion {
+  const d = q.drills.find((x) => x.hierarchy === hierarchy)
+  if (!d || depth < 0 || depth >= d.path.length) return q
+  return showLevel(q, m, d, d.path.slice(0, depth))
+}
+
+/** The path above the answer, one list for each drilled hierarchy: «All» and a step for each value chosen; the
+ * last item is where the rows are now (not a button), the ones before it go back. */
+export interface DrillCrumb { depth: number, value?: DrillValue, level?: string }
+export function drillTrail(d: PanelDrill): DrillCrumb[] {
+  return [{ depth: 0 }, ...d.path.map((s, i) => ({ depth: i + 1, value: s.value, level: s.level }))]
+}
+
+/** Columns spread the values of a measure: with columns and no measure there is nothing to ask. */
+export const isAskable = (q: PanelQuestion) => (q.rows.length > 0 || q.values.length > 0) && !(q.columns.length > 0 && q.values.length === 0)
 
 /** The filters that are whole: an operator that needs a value has it (and between has both). */
 export function readyFilters(q: PanelQuestion): PanelFilter[] {
@@ -732,14 +852,53 @@ export function buildAsk(
     else if (n === 2) filters.push({ attribute: f.attribute, op: f.op, values: [one(f.text), one(f.to ?? '')] })
     else filters.push({ attribute: f.attribute, op: f.op, values: splitValues(f.text).map(one) })
   }
+  // the steps of a drilled hierarchy are filters of their own, after the person's
+  for (const d of q.drills ?? []) {
+    for (const step of d.path) {
+      if (step.value === null) { filters.push({ attribute: step.level, op: 'is_null' }); continue }
+      const kind = attributeKind(m, step.level, columnType)
+      const v = typeof step.value === 'string' && (kind === 'number' || kind === 'boolean') ? coerceValue(step.value, kind) ?? step.value : step.value
+      filters.push({ attribute: step.level, op: '=', value: v })
+    }
+  }
+  // with columns the answer is sorted by the rows' attributes only
+  const columns = q.columns ?? []
+  const sort = q.sort && (!columns.length || q.rows.includes(q.sort.by)) ? q.sort : null
   const ask: SemanticAsk = {
     measures: q.values, attributes: q.rows, limit: opts.limit ?? 1000, version: opts.version,
+    ...(columns.length ? { columns } : {}),
     ...(filters.length ? { filters } : {}),
-    ...(q.sort ? { sort: [q.sort] } : {}),
+    ...(sort ? { sort: [sort] } : {}),
   }
   if (opts.explain) ask.explain = true
   if (opts.as) ask.as = opts.as.kind === 'user' ? { user_id: opts.as.id } : { group_id: opts.as.id }
   return ask
+}
+
+// ── the answer's header ──────────────────────────────────────────────────────
+
+export interface HeaderCell { text: string, colspan: number, rowspan: number, /** the column a leaf cell names */ column?: string }
+
+/** The header of an answer: one line, or two when columns hold measures for several combinations (the
+ * combination over the measure). A column that is not a pivot's spans both lines; with one measure the
+ * combination alone is the header. A combination with several attributes reads `a · b`. */
+export function answerHeader(columns: { name: string, pivot?: { values: string[], measure: string } }[]): HeaderCell[][] {
+  const measures = new Set(columns.filter((c) => c.pivot).map((c) => c.pivot!.measure))
+  const two = measures.size > 1
+  const top: HeaderCell[] = []
+  const bottom: HeaderCell[] = []
+  let last = ''
+  for (const c of columns) {
+    if (!c.pivot) { top.push({ text: c.name, colspan: 1, rowspan: two ? 2 : 1, column: c.name }); last = ''; continue }
+    const combo = c.pivot.values.join(' · ')
+    if (!two) { top.push({ text: combo, colspan: 1, rowspan: 1, column: c.name }); continue }
+    const same = last === c.pivot.values.join('\u0000') && top.length > 0
+    if (same) top[top.length - 1].colspan += 1
+    else top.push({ text: combo, colspan: 1, rowspan: 1 })
+    last = c.pivot.values.join('\u0000')
+    bottom.push({ text: c.pivot.measure, colspan: 1, rowspan: 1, column: c.name })
+  }
+  return two ? [top, bottom] : [top]
 }
 
 /** Who a question is asked as in the designer: a person or a group (null: the asker themselves). */
@@ -997,13 +1156,31 @@ export function spotOfSelection(m: SmModel, sel: SmSel): { kind: ProblemSpot['ki
   return { kind: 'row_rules', index: sel.key }
 }
 
+/** A hierarchy renamed in an edit: the same place, the same levels, another name. */
+export function hierarchyRenameOf(was: SmModel, now: SmModel): { from: string, to: string } | null {
+  const a = was.hierarchies ?? []
+  const b = now.hierarchies ?? []
+  if (a.length !== b.length) return null
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].name !== b[i].name && JSON.stringify(a[i].levels) === JSON.stringify(b[i].levels)) return { from: a[i].name, to: b[i].name }
+  }
+  return null
+}
+
+/** The question after a hierarchy was renamed: the drill down it keeps its path. */
+export function renameHierarchyInQuestion(q: PanelQuestion, from: string, to: string): PanelQuestion {
+  if (!q.drills.some((d) => d.hierarchy === from)) return q
+  return { ...q, drills: q.drills.map((d) => (d.hierarchy === from ? { ...d, hierarchy: to } : d)) }
+}
+
 /** The question after an attribute or a measure was renamed: its name (and the levels of a date
  * attribute) are written again where the question had it. */
 export function renameInQuestion(q: PanelQuestion, from: string, to: string): PanelQuestion {
   const r = (n: string) => (n === from ? to : n.startsWith(`${from}.`) ? `${to}${n.slice(from.length)}` : n)
   return {
-    rows: q.rows.map(r), values: q.values.map(r),
+    rows: q.rows.map(r), values: q.values.map(r), columns: q.columns.map(r),
     filters: q.filters.map((f) => ({ ...f, attribute: r(f.attribute) })),
     sort: q.sort ? { ...q.sort, by: r(q.sort.by) } : null,
+    drills: q.drills.map((d) => ({ ...d, level: r(d.level), path: d.path.map((s) => ({ ...s, level: r(s.level) })) })),
   }
 }

@@ -1268,7 +1268,13 @@ names it.
 To check it against the data, write a SQL script on the catalogue in `Models`
 (`SELECT sum(quantita * prezzo_unitario) FROM "order_rows"`): its result is the same number, to
 the cent. Then ask *Revenue* by *Order date.year* and by *Channel* with a filter on the year,
-and see that *Orders* by *Order date.month* adds up to the number of orders in `orders`.
+and see that *Orders* by *Order date.month* adds up to the number of orders in `orders`. Put
+*Channel* in **Columns** and *Category* in **Rows**: *Revenue* becomes a grid, a column for each
+channel, empty where a category was not sold through one; each row's cells, added up, give that
+category's *Revenue* in the question without columns. The date *Order date* came with its
+hierarchy, *Order date* (year › month › day, in the model's **Hierarchies**): drag it from the
+list in the Question tab into **Rows** and click a year in the answer to go down to its months,
+then a month to its days (the path above the answer, *All › 2026 › 3*, goes back up).
 
 **Publish, and ask as someone who cannot read the tables.** **Publish**, and sign in as the
 second person in another browser (or a private window): they see `Models`, open «Sales» and ask

@@ -92,13 +92,15 @@ const (
 
 // semanticAskIn is the body of a question (spec «Asking a question»).
 type semanticAskIn struct {
-	Measures   []string          `json:"measures"`
-	Attributes []string          `json:"attributes"`
-	Filters    []json.RawMessage `json:"filters"`
-	Sort       []json.RawMessage `json:"sort"`
-	Limit      *int64            `json:"limit"`
-	Version    *string           `json:"version"`
-	Explain    bool              `json:"explain"`
+	Measures   []string `json:"measures"`
+	Attributes []string `json:"attributes"`
+	// Columns are the attributes spread into columns (the pivot); the engine checks them
+	Columns []string          `json:"columns"`
+	Filters []json.RawMessage `json:"filters"`
+	Sort    []json.RawMessage `json:"sort"`
+	Limit   *int64            `json:"limit"`
+	Version *string           `json:"version"`
+	Explain bool              `json:"explain"`
 	// As asks as someone else, to try the row rules (EDIT only): exactly one of a person or a group.
 	As *semanticAsIn `json:"as"`
 }
@@ -562,7 +564,7 @@ func askSemanticModel(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.P
 	for _, names := range []struct {
 		what string
 		list []string
-	}{{"measures", in.Measures}, {"attributes", in.Attributes}} {
+	}{{"measures", in.Measures}, {"attributes", in.Attributes}, {"columns", in.Columns}} {
 		if len(names.list) > smAskNames {
 			detail(w, http.StatusUnprocessableEntity, fmt.Sprintf("A question names at most %d %s", smAskNames, names.what))
 			return
@@ -738,7 +740,7 @@ func (s *smAsk) answer() {
 	}
 	tables, perms := semanticTables(res)
 	question := map[string]any{"measures": smStrings(s.in.Measures), "attributes": smStrings(s.in.Attributes),
-		"filters": smRaws(s.in.Filters), "sort": smRaws(s.in.Sort)}
+		"columns": smStrings(s.in.Columns), "filters": smRaws(s.in.Filters), "sort": smRaws(s.in.Sort)}
 	if s.in.Limit != nil {
 		question["limit"] = *s.in.Limit
 	}
@@ -909,7 +911,11 @@ func (s *smAsk) audit(outcome string) {
 	for _, v := range s.in.Attributes {
 		attributes = append(attributes, v)
 	}
-	info := pyjson.Object{{Key: "measures", Value: smAuditList(measures)}, {Key: "attributes", Value: smAuditList(attributes)},
+	columns := []any{}
+	for _, v := range s.in.Columns {
+		columns = append(columns, v)
+	}
+	info := pyjson.Object{{Key: "measures", Value: smAuditList(measures)}, {Key: "attributes", Value: smAuditList(attributes)}, {Key: "columns", Value: smAuditList(columns)},
 		{Key: "filters", Value: smAuditList(filters)}, {Key: "version", Value: version}, {Key: "explain", Value: s.in.Explain},
 		{Key: "engine", Value: s.engineName}, {Key: "datasources", Value: smAuditList(read)}, {Key: "rows", Value: int64(s.rows)}}
 	// who was asked as (a question that asked as someone, on a model that has row rules)

@@ -105,13 +105,14 @@ func init() {
 		apidocs.Op{
 			Method: "POST", Path: "/semantic-models/{model_id}/query", Tag: tag, Summary: "Ask Semantic Model",
 			Description: "Asks the model a question in its own terms: `measures` and `attributes` by name (a date level as `Attribute.year`), " +
-				"`filters` (`attribute`, `op`, `value` or `values`), `sort`, `limit` (1 to 10000, default 1000). " +
+				"`columns`, attributes whose values become columns (a pivot: at most 500 distinct combinations, labelled as the flows' pivot; they need a measure, an attribute is in the rows or in the columns, and the sort may name only attributes of the rows; the answer's `columns` then carry a `pivot` with the combination and the measure they hold), " +
+				"`filters` (`attribute`, `op`, `value` or `values`), `sort`, `limit` (1 to 10000, default 1000; with columns it counts the rows of the answer). " +
 				"`version` is `published` (the default: needs VIEW, and a model published at least once) or `draft` (needs EDIT). " +
 				"`as` (needs EDIT: `{\"user_id\": N}` or `{\"group_id\": N}`) asks as a person or a group of the catalog to try the row rules: the tables are read with the authority " +
 				"they always are, only the identity the row rules see changes (a person's login, e-mail and groups, or that group alone); the answer says whose rules it applied (`as`), " +
 				"and the audit records it. A model with no row rules ignores it. A person who is not active, a group that does not exist or whose name contains an @ are a 422. " +
 				"`explain` (needs EDIT, and for a published version that the caller reads every table it reads) also answers the engine's `chain`. " +
-				"`measures` and `attributes` take at most 200 names of at most 300 characters each. A read-only token may ask. A published version reads its tables with the rights of whoever " +
+				"`measures`, `attributes` and `columns` take at most 200 names of at most 300 characters each. A read-only token may ask. A published version reads its tables with the rights of whoever " +
 				"published it, checked at every question: when they can no longer read one, the answer is a 422 that says to publish again " +
 				"and names no table. The draft reads with the caller's own rights. The caller's login, e-mail and groups reach the engine for " +
 				"the row rules (a group named like an e-mail is not sent). `warnings` carry those of the engine and the keys that repeat in the part of `last_check` that looked at what is asked (the published version's, or the very draft's). When the caller does not read every table of a published version only the engine's words about the model and the question are passed on. " +

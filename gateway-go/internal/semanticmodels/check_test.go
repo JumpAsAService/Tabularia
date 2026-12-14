@@ -417,7 +417,7 @@ func TestTheDiagramIsOnlyLayoutAndIsChecked(t *testing.T) {
 
 	t.Run("more positions than tables can be", func(t *testing.T) {
 		many := map[string]any{}
-		for i := 0; i <= MaxTables; i++ {
+		for i := 0; i <= 2*MaxTables; i++ {
 			many[fmt.Sprintf("t%d", i)] = pos(0, 0)
 		}
 		_, problems := Check(edited(t, func(m map[string]any) { m["diagram"] = map[string]any{"positions": many} }), true)
@@ -453,6 +453,18 @@ func TestLooseTablesLiveInTheDiagram(t *testing.T) {
 	if _, problems := Check(edited(t, func(m map[string]any) { m["diagram"] = map[string]any{"loose": []any{}} }), true); len(problems) > 0 {
 		t.Errorf("an empty list of loose tables: %v", problems)
 	}
+	t.Run("every loose table has its place, beyond the tables of the model", func(t *testing.T) {
+		loose, places := []any{}, map[string]any{"sales": pos(0, 0)}
+		for i := 0; i < MaxTables; i++ {
+			a := fmt.Sprintf("t%d", i)
+			loose = append(loose, map[string]any{"alias": a, "datasource_id": 1})
+			places[a] = pos(i, i)
+		}
+		_, problems := Check(edited(t, func(m map[string]any) { m["diagram"] = map[string]any{"loose": loose, "positions": places} }), true)
+		if len(problems) > 0 {
+			t.Fatalf("%d loose tables with their places: %v", MaxTables, problems)
+		}
+	})
 	t.Run("more loose tables than tables can be", func(t *testing.T) {
 		many := []any{}
 		for i := 0; i <= MaxTables; i++ {

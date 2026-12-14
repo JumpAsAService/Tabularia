@@ -690,8 +690,9 @@ func (c *checker) diagram(o map[string]any, aliases map[string]bool) {
 		c.add("diagram.positions", "The diagram", "«positions» must be an object that gives each table its place")
 		return
 	}
-	if len(positions) > MaxTables {
-		c.add("diagram.positions", "The diagram", "There are more than %d positions in «positions»", MaxTables)
+	// one place for each table drawn: the model's (at most MaxTables) and the loose ones (as many)
+	if len(positions) > 2*MaxTables {
+		c.add("diagram.positions", "The diagram", "There are more than %d positions in «positions»", 2*MaxTables)
 		return
 	}
 	for _, alias := range sortedKeys(positions) {

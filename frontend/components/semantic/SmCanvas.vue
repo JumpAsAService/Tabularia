@@ -19,7 +19,7 @@ import {
 } from '~/composables/semanticCanvas'
 import { SM_CANVAS_VIEW, type SmNodeView } from '~/composables/semanticCanvasView'
 import {
-  addAttribute, attributesOf, canvasTables, columnsOfTable, tablesOf, isDateType, isLoose, measuresOf, positionsOf, problemCounts, setPosition, setPositions, setWidth, tableDatasource,
+  addAttribute, attributesOf, canvasTables, columnsOfTable, fitWidth, MAX_TABLES, tablesOf, isDateType, isLoose, measuresOf, positionsOf, problemCounts, setPosition, setPositions, setWidth, tableDatasource,
   warningText, type SmDatasource, type SmModel, type SmPoint, type SmSel,
 } from '~/composables/semanticDesign'
 import { datasourceDragOf, draggedDatasource, endDatasourceDrag } from '~/composables/semanticDrag'
@@ -80,9 +80,12 @@ function namedColumns(alias: string): string[] {
   return [...out]
 }
 
+// the tables drawn: a loose one is the editor's work in progress, not part of the model a reader reads
+const drawn = () => canvasTables(props.model).filter((tb) => props.editable || !isLoose(props.model, tb.alias))
+
 const views = computed(() => {
   const out = new Map<string, SmNodeView>()
-  const tables = canvasTables(props.model)
+  const tables = drawn()
   for (let i = 0; i < tables.length; i++) {
     const tb = tables[i]
     const isFacts = props.model.facts?.alias === tb.alias
@@ -114,9 +117,9 @@ const shownColumns = (alias: string) => (views.value.get(alias)?.columns ?? []).
 const heightOf = (alias: string) => nodeHeight(shownColumns(alias).length)
 
 const at = computed(() => positionsFor(props.model, heightOf))
-const tableCount = computed(() => canvasTables(props.model).length)
-const shape = computed(() => JSON.stringify([props.editable, canvasTables(props.model).map((x) => [x.alias, at.value[x.alias]?.x, at.value[x.alias]?.y, widthOf(props.model, x.alias), views.value.get(x.alias)?.datasourceName])]))
-const draw = () => canvasTables(props.model).map((x) => ({
+const tableCount = computed(() => drawn().length)
+const shape = computed(() => JSON.stringify([props.editable, drawn().map((x) => [x.alias, at.value[x.alias]?.x, at.value[x.alias]?.y, widthOf(props.model, x.alias), views.value.get(x.alias)?.datasourceName])]))
+const draw = () => drawn().map((x) => ({
   id: x.alias,
   type: 'sm',
   position: { x: at.value[x.alias]?.x ?? 0, y: at.value[x.alias]?.y ?? 0 },
@@ -128,7 +131,10 @@ const draw = () => canvasTables(props.model).map((x) => ({
   selectable: true,
   focusable: true,
   // the card's name for a screen reader is on the element that takes the focus, Vue Flow's own
-  ariaLabel: t('semanticDesigner.nodeLabel', { alias: x.alias, datasource: views.value.get(x.alias)?.datasourceName || '…' }),
+  ariaLabel: [
+    t('semanticDesigner.nodeLabel', { alias: x.alias, datasource: views.value.get(x.alias)?.datasourceName || '…' }),
+    ...(views.value.get(x.alias)?.loose ? [t('semanticDesigner.looseNote')] : []),
+  ].join('. '),
   data: {},
   selected: props.selection?.kind === 'table' && props.selection.key === x.alias,
 }))
@@ -242,6 +248,9 @@ function resized(alias: string, width: number) {
   for (const n of getNodes.value) if (!have[n.id]) next = setPosition(next, n.id, n.position)
   const n = findNode(alias)
   if (!n) return
+  // a click on the edge that pulled nothing: no change, the draft stays as it was
+  const was = positionsOf(props.model)[alias]
+  if (fitWidth(width) === widthOf(props.model, alias) && was && was.x === Math.round(n.position.x) && was.y === Math.round(n.position.y)) return
   next = setPosition(next, alias, n.position)
   next = setWidth(next, alias, width)
   emit('layout', next)
@@ -265,7 +274,7 @@ async function link(from: { table: string, column: string }, to: { table: string
     r = connectColumns(props.model, from, to, { replace: true })
   }
   if (!r.ok) {
-    toast.error(t(`semanticDesigner.connect_${r.reason}`, { table: to.table, from: from.table }))
+    toast.error(t(`semanticDesigner.connect_${r.reason}`, { table: to.table, from: from.table, n: MAX_TABLES }))
     return
   }
   emit('edit', r.model, true, { kind: 'join', key: r.table })

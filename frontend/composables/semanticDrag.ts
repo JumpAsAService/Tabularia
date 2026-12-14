@@ -1,4 +1,4 @@
-// An item of the semantic model designer being dragged from the model (left) to «Righe» or «Valori»
+// An item of the semantic model designer being dragged from the model (left) to «Righe», «Colonne» or «Valori»
 // (centre). An HTML5 drag, as the Viewer's fields (fieldDrag.ts): its data cannot be read until the
 // drop, so what is dragged is kept here for the areas to say whether they take it. Clicking an item's
 // «add» button, or Enter on it, does the same without a pointer.
@@ -6,7 +6,7 @@ import { ref } from 'vue'
 
 export const SEMANTIC_DRAG_TYPE = 'application/x-tabularia-semantic'
 
-export interface SemanticDragged { kind: 'attribute' | 'measure', name: string }
+export interface SemanticDragged { kind: 'attribute' | 'measure' | 'hierarchy', name: string }
 
 export const draggedSemantic = ref<SemanticDragged | null>(null)
 

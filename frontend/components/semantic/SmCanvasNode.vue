@@ -64,12 +64,12 @@ const usedText = (names: string[]) => t('semanticDesigner.colUsed', { name: name
     </div>
     <div class="smn-ds" :title="v.datasourceName">{{ v.datasourceName || t('semanticDesigner.datasourceGone') }}</div>
 
-    <p v-if="v.loose" class="smn-loose">{{ t('semanticDesigner.looseNote') }}</p>
+    <p v-if="v.loose && editable" class="smn-loose">{{ t('semanticDesigner.looseNote') }}</p>
 
     <div class="smn-body nowheel">
       <p v-if="v.loading" class="note"><LoaderCircle :size="12" class="spin" aria-hidden="true" /> {{ t('semanticDesigner.loadingColumns') }}</p>
       <p v-else-if="!v.columns.length" class="note">{{ v.gone ? t('semanticDesigner.datasourceGone') : t('semanticDesigner.noColumnsYet') }}</p>
-      <div v-for="c in v.columns" :key="c.name" class="col" :class="{ used: c.used.length > 0 }">
+      <div v-for="c in v.columns" :key="c.name" class="col" :class="{ used: c.used.length > 0, ed: editable }">
         <Handle :id="handleId('l', c.name)" type="source" :position="Position.Left" :connectable="editable" />
         <component :is="kindIcon(c.dtype)" :size="12" class="kic" aria-hidden="true" />
         <span class="nm" :title="c.dtype ? `${c.name} · ${c.dtype}` : c.name">{{ c.name }}</span>
@@ -121,13 +121,16 @@ const usedText = (names: string[]) => t('semanticDesigner.colUsed', { name: name
 .col:hover, .col:focus-within { background: var(--row-hover); }
 .kic { color: var(--muted); flex: none; }
 .nm { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; }
-.ty { flex: none; font-size: 10.5px; color: var(--muted); max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ty { flex: none; font-size: 10.5px; color: var(--muted); max-width: 84px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mark { color: var(--accent-2); display: inline-grid; place-items: center; flex: none; }
-/* see-through, not gone: Tab still reaches them, and they show when their row has the focus; their room is kept */
-.acts { flex: none; display: inline-flex; align-items: center; gap: 1px; opacity: 0; pointer-events: none; }
-.col:hover .acts, .col:focus-within .acts { opacity: 1; pointer-events: auto; }
-/* with no pointer that hovers (touch), they are always there */
-@media (hover: none) { .acts { opacity: 1; pointer-events: auto; } }
+/* the buttons take no room until their row is pointed at or has the focus: then they take the type's
+   place (the type is in the name's tooltip). Zero wide, not gone: Tab still reaches them, and a button
+   that gets the focus opens its row. */
+.acts { flex: none; display: inline-flex; align-items: center; gap: 1px; width: 0; overflow: hidden; opacity: 0; pointer-events: none; }
+.col.ed:hover .acts, .col.ed:focus-within .acts { width: auto; overflow: visible; opacity: 1; pointer-events: auto; }
+.col.ed:hover .ty, .col.ed:focus-within .ty { display: none; }
+/* with no pointer that hovers (touch), they are always there, and the type gives them its place */
+@media (hover: none) { .col.ed .acts { width: auto; overflow: visible; opacity: 1; pointer-events: auto; } .col.ed .ty { display: none; } }
 .acts button { border: 0; background: transparent; box-shadow: none; padding: 3px; color: var(--muted); display: inline-grid; place-items: center; border-radius: var(--radius-small); }
 .acts button:hover { color: var(--text); background: var(--panel-2); box-shadow: none; }
 .acts button:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }

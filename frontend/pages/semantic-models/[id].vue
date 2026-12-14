@@ -28,8 +28,8 @@ import { useTrashDays } from '~/composables/useTrash'
 import { dropDatasource, freeSpot, nodeHeight, positionsFor, widthOf } from '~/composables/semanticCanvas'
 import { datasourceDragOf } from '~/composables/semanticDrag'
 import {
-  allTables, askFailureAction, attributeKind, attributesOf, askAsOffered, buildAsk, canonical, classifyFailure, lostEditing, isFinalFailure, columnTypeIn, columnsOfTable, emptyQuestion, isAskable, isLoose, looseOf, canvasTables,
-  keyWarningsByTable, keyWarningsOf, modelForSave, placeField, positionsOf, pruneQuestion, removeTable, renameInQuestion, renameOf, selectionIn,
+  askFailureAction, hierarchyRenameOf, renameHierarchyInQuestion, attributeKind, attributesOf, askAsOffered, buildAsk, canonical, classifyFailure, lostEditing, isFinalFailure, columnTypeIn, columnsOfTable, emptyQuestion, isAskable, isLoose, looseOf, canvasTables, MAX_LOOSE,
+  keyWarningsByTable, keyWarningsOf, modelForSave, placeField, placeHierarchy, positionsOf, pruneQuestion, removeTable, renameInQuestion, renameOf, selectionIn,
   setMaterialized, setMode, setPosition, spotOfSelection, tablesOf, withoutDiagram, withoutProblems,
   type PanelQuestion, type SmAskAs, type SmDatasource, type SmModel, type SmPoint, type SmSel,
 } from '~/composables/semanticDesign'
@@ -184,16 +184,26 @@ function onEdit(next: SmModel, structural: boolean, sel?: SmSel) {
   // a structural edit moves the places the problems were found at: they are no use any more
   problems.value = structural ? [] : spot ? withoutProblems(problems.value, spot.kind, spot.index) : problems.value
   if (renamed && renamed.kind !== 'table') question.value = renameInQuestion(question.value, renamed.from, renamed.to)
+  const hRenamed = hierarchyRenameOf(model.value, next)
+  if (hRenamed) question.value = renameHierarchyInQuestion(question.value, hRenamed.from, hRenamed.to)
   model.value = next
   if (sel !== undefined) selection.value = sel
   question.value = pruneQuestion(question.value, next)
+}
+/** A loose table come or gone: out of the model, so the problems keep their places and the question stands. */
+function onLooseEdit(next: SmModel, sel?: SmSel) {
+  model.value = next
+  if (sel !== undefined) selection.value = sel
 }
 /** Only where the cards are changed: the problems stay where they were found, and no new question is made. */
 function onLayout(next: SmModel) {
   model.value = next
 }
-function place(area: 'rows' | 'values', n: string) {
+function place(area: 'rows' | 'values' | 'columns', n: string) {
   question.value = placeField(question.value, area, n)
+}
+function placeLevels(name: string) {
+  question.value = placeHierarchy(question.value, model.value, name)
 }
 
 const keyWarnings = ref<Record<string, SemanticWarning[]>>({})
@@ -621,7 +631,7 @@ const colNamesOf = (m: SmModel) => (alias: string) => columnsOfTable(m, datasour
 const heightsOf = (m: SmModel) => (alias: string) => nodeHeight(columnsOfTable(m, datasources.value, alias).length)
 const uses = computed(() => {
   const out: Record<number, number> = {}
-  for (const tb of allTables(model.value)) out[tb.datasource_id] = (out[tb.datasource_id] ?? 0) + 1
+  for (const tb of canvasTables(model.value)) out[tb.datasource_id] = (out[tb.datasource_id] ?? 0) + 1
   return out
 })
 const loadingIds = ref<number[]>([])
@@ -632,6 +642,8 @@ function addDatasource(dsId: number, _onto: string | null = null, at: SmPoint | 
   if (!editable.value) return
   const ds = datasources.value.find((d) => d.id === dsId)
   if (!ds) return
+  // the gateway keeps at most so many loose tables: said here, not at the save
+  if (model.value.facts && looseOf(model.value).length >= MAX_LOOSE) { toast.error(t('semanticDesigner.looseFull', { n: MAX_LOOSE })); return }
   let base = model.value
   // where the cards are is fixed as soon as one is: the others do not move when another comes
   const keep = !!at || Object.keys(positionsOf(base)).length > 0
@@ -647,7 +659,8 @@ function addDatasource(dsId: number, _onto: string | null = null, at: SmPoint | 
     const taken = Object.entries(positionsOf(base)).map(([a, p]) => ({ x: p.x, y: p.y, w: widthOf(base, a), h: h(a) }))
     next = setPosition(next, r.alias, at ? freeSpot(taken, at, widthOf(next, r.alias), h(r.alias)) : positionsFor(next, h)[r.alias])
   }
-  onEdit(next, true, { kind: 'table', key: r.alias })
+  if (isLoose(next, r.alias)) onLooseEdit(next, { kind: 'table', key: r.alias })
+  else onEdit(next, true, { kind: 'table', key: r.alias })
   if (ds.columns.length === 0) void watchColumns(ds.id)
   drawer.value = null
 }
@@ -659,7 +672,7 @@ function removeTableAsked(alias: string, toLoose = false) {
     if (!editable.value) return
     if (isLoose(model.value, alias)) {
       const sel = selection.value
-      onEdit(removeTable(model.value, alias).model, true, sel?.kind === 'table' && sel.key === alias ? null : undefined)
+      onLooseEdit(removeTable(model.value, alias).model, sel?.kind === 'table' && sel.key === alias ? null : undefined)
       return
     }
     const r = removeTable(model.value, alias, { toLoose })
@@ -972,7 +985,7 @@ const published = computed(() => detail.value?.published_version ?? null)
 
         <div v-else id="smpanel-question" class="work question" role="tabpanel" aria-labelledby="smtab-question">
           <aside class="band" :aria-label="$t('semanticDesigner.fieldsBand')">
-            <SmFields :model="model" @place="place" />
+            <SmFields :model="model" @place="place" @place-hierarchy="placeLevels" />
           </aside>
           <section class="band centre" :aria-label="$t('semanticDesigner.questionBand')">
             <SmQuestion v-model:question="question" :model="model" :answer="answer" :loading="asking" :error="askError" :unpublished="unpublished" :behind="behind"
@@ -1012,7 +1025,9 @@ const published = computed(() => detail.value?.published_version ?? null)
 .where { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 220px; }
 .tag { font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; padding: 1px 7px; white-space: nowrap; border-radius: var(--radius-control); background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); }
 .tag.st.published { color: var(--accent-2); border-color: color-mix(in srgb, var(--accent-2) 45%, var(--border)); }
-.loosewarn { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--warning); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* a basis of nothing: the warning takes the room left on the line and is cut, it never pushes the buttons to another */
+.loosewarn { display: block; flex: 1 1 0; min-width: 20px; font-size: 12px; color: var(--warning); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.loosewarn svg { vertical-align: -2px; margin-right: 4px; }
 .tag.st.modified, .tag.unsaved { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 45%, var(--border)); }
 .seg { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-control); overflow: hidden; }
 .seg button { border: 0; border-radius: 0; box-shadow: none; background: transparent; font-size: 12px; padding: 5px 11px; color: var(--muted); }

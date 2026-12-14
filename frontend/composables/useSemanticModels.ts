@@ -146,6 +146,8 @@ export interface SemanticFilter {
 export interface SemanticAsk {
   measures: string[]
   attributes: string[]
+  /** attributes whose values become columns (a pivot: at most 500 combinations, needs a measure) */
+  columns?: string[]
   filters?: SemanticFilter[]
   sort?: { by: string, direction: 'asc' | 'desc' }[]
   limit?: number
@@ -166,7 +168,9 @@ export interface SemanticAnsweredAs {
   label: string
 }
 
-export interface SemanticAnswerColumn { name: string, kind: string, format: string | null }
+/** A column that holds a measure for one combination of the question's `columns`: the header's two lines. */
+export interface SemanticPivotColumn { attributes: string[], values: string[], measure: string }
+export interface SemanticAnswerColumn { name: string, kind: string, format: string | null, pivot?: SemanticPivotColumn }
 
 export interface SemanticAnswer {
   columns: SemanticAnswerColumn[]

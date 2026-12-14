@@ -930,6 +930,30 @@ func TestTheEnginesOwnWordsAreNotToldToWhoDoesNotReadTheTables(t *testing.T) {
 	}
 }
 
+func TestTheColumnsOfAQuestionReachTheEngineAndAreAudited(t *testing.T) {
+	w := newSemanticWorld(t)
+	m := w.create(w.editor, w.folder, "Sales", w.model(nil))
+	w.publish(w.editor, m.ID)
+	if rec, _ := w.ask(w.viewer, m.ID, map[string]any{"measures": []string{"Ricavi"}, "attributes": []string{"Cliente"}, "columns": []string{"Regione"}}); rec.Code != http.StatusOK {
+		t.Fatalf("ask: %d %s", rec.Code, rec.Body)
+	}
+	q := w.eng.last(t, "/semantic/query").Body["question"].(map[string]any)
+	if fmt.Sprint(q["columns"]) != "[Regione]" || fmt.Sprint(q["attributes"]) != "[Cliente]" {
+		t.Errorf("the question the engine got: %v", q)
+	}
+	// a question without columns says so: an empty list, as the other parts
+	if rec, _ := w.ask(w.viewer, m.ID, map[string]any{"measures": []string{"Ricavi"}}); rec.Code != http.StatusOK {
+		t.Fatalf("ask: %d %s", rec.Code, rec.Body)
+	}
+	if q := w.eng.last(t, "/semantic/query").Body["question"].(map[string]any); fmt.Sprint(q["columns"]) != "[]" {
+		t.Errorf("no columns: %v", q["columns"])
+	}
+	det := w.audited("semantic_model.query")[0]["detail"].(map[string]any)
+	if fmt.Sprint(det["columns"]) != "[Regione]" {
+		t.Errorf("the audit: %v", det)
+	}
+}
+
 func TestAQuestionsNamesAreBoundedAndTheAuditIsShort(t *testing.T) {
 	w := newSemanticWorld(t)
 	m := w.create(w.editor, w.folder, "Sales", w.model(nil))
@@ -941,7 +965,7 @@ func TestAQuestionsNamesAreBoundedAndTheAuditIsShort(t *testing.T) {
 		}
 		return out
 	}
-	for _, bad := range []map[string]any{{"measures": many(201, 5)}, {"attributes": many(201, 5)}, {"measures": many(1, 301)}, {"attributes": []string{strings.Repeat("è", 301)}}} {
+	for _, bad := range []map[string]any{{"measures": many(201, 5)}, {"attributes": many(201, 5)}, {"measures": many(1, 301)}, {"attributes": []string{strings.Repeat("è", 301)}}, {"columns": many(201, 5)}, {"columns": many(1, 301)}} {
 		if rec, _ := w.ask(w.viewer, m.ID, bad); rec.Code != http.StatusUnprocessableEntity {
 			t.Errorf("%d names: %d %s", len(bad), rec.Code, rec.Body)
 		}

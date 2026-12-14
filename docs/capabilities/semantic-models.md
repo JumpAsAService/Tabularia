@@ -112,9 +112,9 @@ Day and Week (the Monday of the ISO week). They are asked as `Order date.year`, 
 and so on, and can be dragged from the model's list like any attribute.
 
 A **hierarchy** is an ordered list of attributes (Region → Customer; Year → Quarter → Month). It
-is a hint for drilling down, in the designer and for what asks the model later; a question may
-group by any attributes. An attribute can be **hidden**: it is not offered alone but stays for
-hierarchies, filters and row rules.
+is a way to drill down in the Question tab (see below); a question may group by any attributes. An
+attribute can be **hidden**: it is not offered alone but stays for hierarchies, filters and row
+rules, and a hierarchy's hidden levels are asked through the hierarchy.
 
 Names are unique across attributes and measures. A name with a backslash is refused.
 
@@ -157,6 +157,24 @@ The **Question** tab asks the model. Beside it are the attributes (a date one wi
 and the measures, to be dragged, or added with their plus button or with Enter, into **Rows** and
 **Values**; above, the **filters** (is one of, is none of, between, is empty, is not empty, and
 the comparisons); the answer is a table below, with **Show chain**, the operations the engine ran.
+
+**Columns.** The **Columns** area beside Rows spreads the values of its attributes into columns:
+*Revenue* with *Category* in Rows and *Channel* in Columns is a grid with a column for each channel,
+and empty where a category has no sales through it. A column is named after its value (an empty value
+is `null`, several attributes are joined with `_`); with several measures the header has two lines,
+the value over the measure. As in a flow's pivot there are at most **500** columns, only the
+combinations that exist are made, and more is an error. Columns need a measure, an attribute is in
+Rows or in Columns, and the sort can only name attributes of the Rows. The limit counts the rows of
+the grid.
+
+**Hierarchies.** The list has a **Hierarchies** group: drag one to Rows (or use its plus button, or
+Enter): its first level goes there, even a hidden one. A value of that column is a button: a click
+keeps that value and shows the next level in its place, and the path above the answer (*All › 2025
+› 2*) goes back to any step. The clicked values are filters of the path, apart from the filters you
+add yourself. The last level goes no further, and a level of a date works like any other.
+Every date comes with its hierarchy, year › month › day, named as the date: drag it to Rows and
+click a year to see its months, a month to see its days. For a date added before this, the
+inspector of the attribute has **Add its hierarchy**.
 
 It asks **the draft as it was saved**, so an edit is tried before it is published, and it says
 when the page holds changes that the answer does not have. A model you can only read shows the
@@ -427,6 +445,7 @@ curl -s -X POST "https://tabularia.example.com/api/semantic-models/12/query" \
 | Field | |
 |---|---|
 | `measures`, `attributes` | names in the model; a date level as `Name.year`, `.quarter`, `.month`, `.day`, `.week`. Up to 200 of each |
+| `columns` | attributes whose values become columns, as a flow's pivot: at most 500 distinct combinations (more is a 422), named after their values (`null` for empty, several joined with `_`); needs a measure; an attribute is in `attributes` or in `columns`; `sort` then names attributes of `attributes` only. The answer's columns for them carry `pivot` (`attributes`, `values`, `measure`); `limit` counts the rows of the answer |
 | `filters` | on attributes, combined with and: `=`, `!=`, `in`, `not_in`, `<`, `<=`, `>`, `>=`, `between`, `is_null`, `not_null`. Values are checked against the attribute's kind (a date as `2026-01-31`) and never pasted into SQL text; `!=` and `not_in` leave out the rows where the attribute is empty |
 | `sort` | `by` a measure or attribute, `direction` `asc` or `desc`. Empty values come last |
 | `limit` | 1 to 10,000 (the designer asks 1,000); `truncated` says that more groups existed |

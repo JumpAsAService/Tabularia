@@ -3,7 +3,7 @@
 // the tables are drawn when nobody put them anywhere, what a datasource dropped on the canvas
 // becomes, and the arcs the joins make. Every edit returns a new model, as semanticDesign.ts's do.
 import {
-  addLoose, addMeasure, aliasFor, allTables, branchOf, canvasTables, isLoose, joinLoose, looseOf, positionsOf, setFacts, setJoin, tablesOf, widthsOf,
+  addLoose, addMeasure, aliasFor, allTables, branchOf, canvasTables, fitWidth, isLoose, MAX_TABLES, joinLoose, looseOf, positionsOf, setFacts, setJoin, tablesOf, widthsOf,
   type SmModel, type SmPoint,
 } from '~/composables/semanticDesign'
 
@@ -12,7 +12,7 @@ import {
 /** The width of a card nobody has widened. */
 export const NODE_W = 260
 /** The width of a table's card: the one the person gave it, else `NODE_W`. */
-export const widthOf = (m: SmModel, alias: string) => widthsOf(m)[alias] ?? NODE_W
+export const widthOf = (m: SmModel, alias: string) => { const w = widthsOf(m)[alias]; return w == null ? NODE_W : fitWidth(w) }
 const NODE_HEAD_H = 56
 export const ROW_H = 28
 /** Rows a card shows before its body scrolls. */
@@ -26,7 +26,7 @@ export const nodeHeight = (columns: number) => NODE_HEAD_H + Math.max(1, Math.mi
 // ── linking two columns ──────────────────────────────────────────────────────
 
 export interface ConnectEnd { table: string, column: string }
-export type ConnectRefusal = 'missing' | 'same' | 'facts' | 'cycle' | 'duplicate' | 'loose'
+export type ConnectRefusal = 'missing' | 'same' | 'facts' | 'cycle' | 'duplicate' | 'loose' | 'full'
 
 export type ConnectResult =
   | { ok: true, model: SmModel, table: string, did: 'join' | 'pair' | 'replaced' }
@@ -42,7 +42,8 @@ export function connectRefusal(m: SmModel, from: string, to: string): ConnectRef
   if (!have.includes(from) || !have.includes(to)) return 'missing'
   if (from === to) return 'same'
   if (isLoose(m, from) && isLoose(m, to)) return 'loose'
-  if (isLoose(m, from) || isLoose(m, to)) return null
+  // a loose table that joins makes one more table of the model, which has its limit
+  if (isLoose(m, from) || isLoose(m, to)) return allTables(m).length >= MAX_TABLES ? 'full' : null
   if (m.facts?.alias === to) return 'facts'
   // the dimension's branch hangs from it: joining it from one of its own would close a circle
   if (branchOf(m, to).includes(from)) return 'cycle'
@@ -81,11 +82,12 @@ export function connectColumns(
 }
 
 /** Where a column of `from` may be linked to: every column of every table the link could be made to
- * (the dimensions and the loose tables; the tables of the model when `from` is a loose one), those
- * named as the column first. */
+ * (the loose tables first, then the dimensions; the tables of the model when `from` is a loose
+ * one), those named as the column first. The loose tables lead: with no join guessed any more,
+ * joining them is what the menu is mostly for, and a long list is cut. */
 export function joinTargets(m: SmModel, from: ConnectEnd, columnsOf: (alias: string) => string[]): (ConnectEnd & { same: boolean })[] {
   const out: (ConnectEnd & { same: boolean })[] = []
-  const candidates = isLoose(m, from.table) ? allTables(m) : [...tablesOf(m), ...looseOf(m)]
+  const candidates = isLoose(m, from.table) ? allTables(m) : [...looseOf(m), ...tablesOf(m)]
   for (const t of candidates) {
     if (connectRefusal(m, from.table, t.alias)) continue
     for (const c of columnsOf(t.alias)) out.push({ table: t.alias, column: c, same: c === from.column })

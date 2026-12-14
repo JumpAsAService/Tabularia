@@ -14,6 +14,7 @@ from datetime import datetime
 from typing import Any, Callable
 
 from app.engine.base import DataSource
+from app.engine.operations import MAX_PIVOT_COLUMNS, PIVOT_LABEL_SEP, pivot_label
 from app.semantic import check as semcheck
 from app.semantic import compile as semcompile
 from app.semantic import model as semmodel
@@ -24,6 +25,11 @@ from app.semantic.model import Model, ModelError, NoRowsVisible, Schema
 logger = logging.getLogger(__name__)
 
 MAX_PERMISSION_VALUES = 10_000
+# the most rows of the answer at the grain of rows × columns that a pivot is made from
+MAX_PIVOT_LONG_ROWS = 200_000
+# the cells of an answer with columns once spread (groups × combinations × measures): a bound on what is built in
+# memory and sent, below the gateway's own bound on an answer's size
+MAX_PIVOT_CELLS = 1_000_000
 NO_ROWS = "No rows are visible to you in this model"
 
 Engines = Callable[[str], Any]
@@ -157,8 +163,10 @@ def _now(payload: dict) -> datetime:
         raise ModelError("«now» is a date-time, as 2025-01-31T10:30:00") from None
 
 
-def compile_payload(payload: dict, engines: Engines = default_engines) -> dict:
-    """POST /semantic/compile: the chain of a question, or of the `flatten` form."""
+def compile_payload(payload: dict, engines: Engines = default_engines, question: semcompile.Question | None = None) -> dict:
+    """POST /semantic/compile: the chain of a question, or of the `flatten` form. A question with columns
+    compiles at the grain the pivot is made from: its columns are attributes, the limit is the most cells a
+    pivot may be made of (`question`: the one already read, or made by the caller)."""
     model, engine = _read(payload)
     engine_impl = engines(engine)
     tables = _tables(payload, model) if not payload.get("flat") else payload.get("tables") or {}
@@ -178,7 +186,10 @@ def compile_payload(payload: dict, engines: Engines = default_engines) -> dict:
             raise ModelError("The wide table is for the model's run: a person is shown the answer to a question")
         plan = semcompile.compile_flatten(model, schemas, sources, engine=engine, now=now)
         return {"empty": False, "plan": plan.to_json()}
-    question = semcompile.read_question(payload.get("question"))
+    if question is None:
+        question = semcompile.read_question(payload.get("question"))
+        if question.columns:
+            question = question.long_form(min(question.limit * MAX_PIVOT_COLUMNS, MAX_PIVOT_LONG_ROWS))
     try:
         rules = resolve_rules(payload, model, engine_impl, engine)
         plan = semcompile.compile_question(model, schemas, sources, question, engine=engine, now=now, rules=rules, flat=flat)
@@ -208,7 +219,10 @@ def query_payload(payload: dict, engines: Engines = default_engines) -> dict:
         raise ModelError("A query is a question: {measures, attributes, filters, sort, limit}")
     if payload.get("form") not in (None, "question"):
         raise ModelError("A query answers a question; the wide table is compiled, not queried")
-    compiled = compile_payload({**payload, "form": "question"}, engines)
+    question = semcompile.read_question(payload["question"])
+    if question.columns:
+        return _query_pivot(payload, question, engines)
+    compiled = compile_payload({**payload, "form": "question"}, engines, question)
     explain = payload.get("explain") is True
     if compiled["empty"]:
         out = {"columns": compiled["columns"], "rows": [], "truncated": False, "warnings": compiled["warnings"], "tables": []}
@@ -217,11 +231,105 @@ def query_payload(payload: dict, engines: Engines = default_engines) -> dict:
         return out
     plan = compiled["plan"]
     engine = semcompile.check_engine(payload.get("engine"))
-    question = semcompile.read_question(payload["question"])
     result = engines(engine).preview(DataSource(bucket=plan["bucket"], key=plan["input_key"]), plan["operations"],
                                      limit=question.limit, use_cache=False)
     out = {"columns": plan["columns"], "rows": result.rows, "truncated": bool(result.truncated),
            "warnings": plan["warnings"], "tables": plan["tables"]}
+    if explain:
+        out["chain"] = plan["operations"]
+    return out
+
+
+def _values_order(combo: tuple) -> tuple:
+    """Sorts combinations by their values, each attribute in turn, a NULL after every value."""
+    return tuple((v is None, v if v is not None else 0) for v in combo)
+
+
+def _query_pivot(payload: dict, question: semcompile.Question, engines: Engines) -> dict:
+    """A question with columns. The measures are computed at the grain of rows × columns, as any question is (the
+    semi-additive ones, the row rules, the materialized table, all as they are), and the answer is spread in
+    width here. First the distinct combinations of the columns that exist (as many as the pivot of the flows
+    allows: MAX_PIVOT_COLUMNS), then the answer «long» (one row for each group of rows × combination) cut at
+    the groups asked, then each group is one row, a column for each (combination, measure). A combination
+    the group has no row for is NULL, whatever the measure."""
+    explain = payload.get("explain") is True
+    base = {**payload, "form": "question"}
+    engine_impl = engines(semcompile.check_engine(payload.get("engine")))
+
+    def no_rows(compiled: dict) -> dict:
+        model = semmodel.parse(payload.get("model"))
+        cols = _empty_columns(model, semcompile.Question([], question.attributes, [], [], 1))
+        out = {"columns": cols, "rows": [], "truncated": False, "warnings": compiled["warnings"], "tables": []}
+        if explain:
+            out["chain"] = None
+        return out
+
+    # 1. which combinations of the columns exist (with the filters and the rules of the question)
+    found = compile_payload(base, engines, semcompile.Question([], question.columns, question.filters, [], MAX_PIVOT_COLUMNS + 1))
+    if found["empty"]:
+        return no_rows(found)
+    plan = found["plan"]
+    seen = engine_impl.preview(DataSource(bucket=plan["bucket"], key=plan["input_key"]), plan["operations"],
+                               limit=MAX_PIVOT_COLUMNS + 1, use_cache=False)
+    if len(seen.rows) > MAX_PIVOT_COLUMNS:
+        raise ModelError(f"The columns «{'», «'.join(question.columns)}» have more than {MAX_PIVOT_COLUMNS} distinct combinations, "
+                         f"that is more than {MAX_PIVOT_COLUMNS} new columns (maximum {MAX_PIVOT_COLUMNS}). Are these the right columns?")
+    # in the order of their values (a month 2 before a month 10), NULL last; a label stands for one combination
+    raw = sorted({tuple(r[c] for c in question.columns) for r in seen.rows}, key=_values_order)
+    labelled = [tuple(pivot_label(v) for v in combo) for combo in raw]
+    joined = [PIVOT_LABEL_SEP.join(lab) for lab in labelled]
+    if len(set(joined)) != len(joined):
+        raise ModelError("Two combinations of the columns have the same label: choose other columns, or one column of them")
+
+    # 2. the answer at the grain of rows × columns, as many rows as the groups asked need (and as fit once spread)
+    wanted = question.limit if question.attributes else 1
+    wanted = max(1, min(wanted, MAX_PIVOT_CELLS // max(len(labelled) * len(question.measures), 1)))
+    cells = wanted * max(len(labelled), 1)
+    long_limit = min(cells, MAX_PIVOT_LONG_ROWS)
+    compiled = compile_payload(base, engines, question.long_form(long_limit))
+    if compiled["empty"]:
+        return no_rows(compiled)
+    plan = compiled["plan"]
+    long = engine_impl.preview(DataSource(bucket=plan["bucket"], key=plan["input_key"]), plan["operations"],
+                               limit=long_limit, use_cache=False)
+
+    # 3. one row for each group (they come together: the rows are sorted by the rows' attributes first)
+    groups: dict[tuple, list[dict]] = {}
+    for r in long.rows:
+        groups.setdefault(tuple(r[a] for a in question.attributes), []).append(r)
+    keys = list(groups)
+    truncated = bool(long.truncated)
+    if len(keys) > wanted:
+        keys, truncated = keys[:wanted], True
+    elif long.truncated and long_limit < cells and len(keys) > 1:
+        # the last group may have been cut in the middle: the whole ones are the answer, and there are more
+        keys, truncated = keys[:-1], True
+    index = {combo: i for i, combo in enumerate(raw)}
+    meta = {c["name"]: c for c in plan["columns"]}
+    cols = [meta[a] for a in question.attributes]
+    named: list[tuple[str, str, int]] = []  # (name, measure, combination)
+    for i, lab in enumerate(labelled):
+        for m in question.measures:
+            name = joined[i] if len(question.measures) == 1 else f"{joined[i]}{PIVOT_LABEL_SEP}{m}"
+            named.append((name, m, i))
+            cols.append({"name": name, "kind": meta[m]["kind"], "format": meta[m]["format"],
+                         "pivot": {"attributes": question.columns, "values": list(lab), "measure": m}})
+    names = [c["name"] for c in cols]
+    if len(set(names)) != len(names):
+        dup = next(n for n in names if names.count(n) > 1)
+        raise ModelError(f"Two columns of the answer would be named «{dup}»: choose other attributes or measures")
+    rows = []
+    for key in keys:
+        row: dict[str, Any] = dict(zip(question.attributes, key))
+        row.update({name: None for name, _, _ in named})
+        for r in groups[key]:
+            i = index.get(tuple(r[c] for c in question.columns))
+            if i is None:
+                continue  # a combination that was not there a moment ago: the data moved between the two readings
+            for m in question.measures:
+                row[(joined[i] if len(question.measures) == 1 else f"{joined[i]}{PIVOT_LABEL_SEP}{m}")] = r[m]
+        rows.append(row)
+    out = {"columns": cols, "rows": rows, "truncated": truncated, "warnings": plan["warnings"], "tables": plan["tables"]}
     if explain:
         out["chain"] = plan["operations"]
     return out
