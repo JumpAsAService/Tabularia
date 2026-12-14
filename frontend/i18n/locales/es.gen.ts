@@ -10076,6 +10076,8 @@ export default {
     "sortNone": "Orden predeterminado",
     "sortDirection": "Invertir el orden",
     "ask": "Preguntar",
+    "stopAsking": "Detener",
+    "askStopped": "La pregunta se detuvo. Vuelva a hacerla con «Preguntar».",
     "askingDraft": "Se pregunta al borrador guardado: un cambio se prueba aquí antes de publicarlo.",
     "askingPublished": "Se pregunta a la versión publicada, la que usan los consumidores.",
     "behind": "Hay cambios sin guardar: esta respuesta no los tiene.",

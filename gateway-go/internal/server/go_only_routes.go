@@ -165,7 +165,8 @@ var goOnlyRoutes = []struct {
 	{after: "/semantic-models/{model_id}/versions/{version}", route: pyRoute{path: "/semantic-models/{model_id}/versions/{version}/restore", methods: []string{"POST"}, regex: `^/semantic\-models/(?P<model_id>[^/]+)/versions/(?P<version>[^/]+)/restore$`}},
 	// asked and checked (api/semantic_models_ask.go)
 	{after: "/semantic-models/{model_id}/versions/{version}/restore", route: pyRoute{path: "/semantic-models/{model_id}/query", methods: []string{"POST"}, regex: `^/semantic\-models/(?P<model_id>[^/]+)/query$`}},
-	{after: "/semantic-models/{model_id}/query", route: pyRoute{path: "/semantic-models/{model_id}/check", methods: []string{"POST"}, regex: `^/semantic\-models/(?P<model_id>[^/]+)/check$`}},
+	{after: "/semantic-models/{model_id}/query", route: pyRoute{path: "/semantic-models/{model_id}/query/cancel", methods: []string{"POST"}, regex: `^/semantic\-models/(?P<model_id>[^/]+)/query/cancel$`}},
+	{after: "/semantic-models/{model_id}/query/cancel", route: pyRoute{path: "/semantic-models/{model_id}/check", methods: []string{"POST"}, regex: `^/semantic\-models/(?P<model_id>[^/]+)/check$`}},
 	// written to a datasource, on a schedule (api/semantic_models_run.go)
 	{after: "/semantic-models/{model_id}/check", route: pyRoute{path: "/semantic-models/{model_id}/run", methods: []string{"POST"}, regex: `^/semantic\-models/(?P<model_id>[^/]+)/run$`}},
 	{after: "/semantic-models/{model_id}/run", route: pyRoute{path: "/semantic-models/{model_id}/runs", methods: []string{"GET"}, regex: `^/semantic\-models/(?P<model_id>[^/]+)/runs$`}},

@@ -131,6 +131,16 @@ func init() {
 				apidocs.Err(500, "Internal Server Error")},
 		},
 		apidocs.Op{
+			Method: "POST", Path: "/semantic-models/{model_id}/query/cancel", Tag: tag, Summary: "Stop Semantic Model Question",
+			Description: "Stops the caller's own question to the model that is still running (`version`: `published`, the default, or `draft`): " +
+				"the engine stops it too, and the question answers 409. Only the caller's question is reached; with none running nothing happens " +
+				"(`cancelled` is false).",
+			Body: semanticCancelIn{},
+			Responses: []apidocs.Resp{apidocs.OK(cancelledOut{}), notFound,
+				apidocs.Err(400, "The request could not be read"), apidocs.Err(422, "The version is not valid"),
+				apidocs.Err(502, "The engine failed"), apidocs.Err(503, "The engine is not answering"), apidocs.Err(500, "Internal Server Error")},
+		},
+		apidocs.Op{
 			Method: "POST", Path: "/semantic-models/{model_id}/check", Tag: tag, Summary: "Check Semantic Model",
 			Description: "Checks the draft (`version`: `draft`, the default) or a version (its number): the problems of its formulas and its " +
 				"attributes, one per element with its path in the model (the shape of a refused save's `problems`), or the datasources it " +

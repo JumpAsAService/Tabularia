@@ -10076,6 +10076,8 @@ export default {
     "sortNone": "Ordre par défaut",
     "sortDirection": "Inverser le tri",
     "ask": "Demander",
+    "stopAsking": "Arrêter",
+    "askStopped": "La question a été arrêtée. Posez-la de nouveau avec «Demander».",
     "askingDraft": "Interroge le brouillon enregistré : une modification s'essaie ici avant d'être publiée.",
     "askingPublished": "Interroge la version publiée, celle que les consommateurs utilisent.",
     "behind": "Des modifications ne sont pas enregistrées : cette réponse ne les contient pas.",

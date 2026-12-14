@@ -40,6 +40,7 @@ func init() {
 		}
 		return []server.Route{
 			route(http.MethodPost, "/semantic-models/{model_id}/query", askSemanticModel),
+			route(http.MethodPost, "/semantic-models/{model_id}/query/cancel", cancelSemanticQuery),
 			route(http.MethodPost, "/semantic-models/{model_id}/check", checkSemanticModel),
 		}
 	})
@@ -595,6 +596,50 @@ func askSemanticModel(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.P
 	s.answer()
 }
 
+// smAskSlot is the place of one person's question to one model on the preview worker: a newer question on it
+// stops the one before, and «Stop» stops it (cancelSemanticQuery).
+func smAskSlot(userID, modelID int64, draft bool) string {
+	slot := fmt.Sprintf("u%d:sem:%d", userID, modelID)
+	if draft {
+		slot += ":draft"
+	}
+	return slot
+}
+
+// semanticCancelIn is the body of a question stopped: which version it asked.
+type semanticCancelIn struct {
+	Version *string `json:"version"`
+}
+
+// cancelSemanticQuery is POST /semantic-models/{model_id}/query/cancel: «Stop» on a question that takes long.
+// The question running is stopped on the engine too (its query on the server with it), not only left
+// unread. Only the caller's own question: the place is theirs. Nothing running is no error.
+func cancelSemanticQuery(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	ids, ok := pathInts(w, r, "model_id")
+	if !ok {
+		return
+	}
+	c := perm.For(d.DB, &p.User)
+	m, ok := semanticVisible(d, w, r, c, ids[0])
+	if !ok {
+		return
+	}
+	var in semanticCancelIn
+	if !semanticDecode(w, r, 4096, &in) {
+		return
+	}
+	version := smVersionPublished
+	if in.Version != nil {
+		version = *in.Version
+	}
+	if version != smVersionPublished && version != smVersionDraft {
+		detail(w, http.StatusUnprocessableEntity, "The version is \"published\" or \"draft\"")
+		return
+	}
+	body, _ := json.Marshal(map[string]string{"slot": smAskSlot(p.User.ID, m.ID, version == smVersionDraft)})
+	d.forward(w, r, http.MethodPost, "/tasks/preview/cancel", body, false)
+}
+
 // readsAll says whether the asker may read every one of the sources themselves.
 func (s *smAsk) readsAll(sources []semanticmodels.Source) (bool, error) {
 	may := map[int64]bool{}
@@ -749,10 +794,7 @@ func (s *smAsk) answer() {
 	if s.in.Limit != nil {
 		question["limit"] = *s.in.Limit
 	}
-	slot := fmt.Sprintf("u%d:sem:%d", s.p.User.ID, m.ID)
-	if s.draft {
-		slot += ":draft"
-	}
+	slot := smAskSlot(s.p.User.ID, m.ID, s.draft)
 	req := map[string]any{"model": json.RawMessage(content), "tables": tables, "permissions": perms, "question": question,
 		"asker": asker, "engine": s.engineName, "slot": slot, "explain": s.in.Explain}
 	if flat != nil {

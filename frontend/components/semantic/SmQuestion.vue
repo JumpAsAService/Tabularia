@@ -6,7 +6,7 @@
 // below, with «Show chain» (what the engine ran) for whoever may see it.
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronRight, CircleAlert, Columns3, Filter, ListTree, LoaderCircle, Play, Ruler, Hash, UserRound, Users, X } from 'lucide-vue-next'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronRight, CircleAlert, Columns3, Filter, ListTree, LoaderCircle, Play, Ruler, Square, Hash, UserRound, Users, X } from 'lucide-vue-next'
 import DataGrid from '~/components/ui/DataGrid.vue'
 import Select from '~/components/ui/Select.vue'
 import SmAnswerTable from '~/components/semantic/SmAnswerTable.vue'
@@ -44,6 +44,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'update:question', q: PanelQuestion): void
   (e: 'ask'): void
+  (e: 'stop'): void
   (e: 'explain', on: boolean): void
   (e: 'update:askAs', v: SmAskAsValue | null): void
 }>()
@@ -222,8 +223,12 @@ const sortBy = computed(() => props.question.sort?.by ?? null)
             <ArrowUp v-if="question.sort.direction === 'asc'" :size="13" /><ArrowDown v-else :size="13" />
           </button>
         </template>
-        <button type="button" class="ask" :disabled="!askable || loading || unpublished" :title="keyHint" @click="emit('ask')">
-          <LoaderCircle v-if="loading" :size="13" class="spin" /><Play v-else :size="13" /> {{ $t('semanticDesigner.ask') }}
+        <!-- a question that takes long is stopped here: on the engine too, not only left unread -->
+        <button v-if="loading" type="button" class="ask stop" data-stop @click="emit('stop')">
+          <LoaderCircle :size="13" class="spin" aria-hidden="true" /><Square :size="11" aria-hidden="true" /> {{ $t('semanticDesigner.stopAsking') }}
+        </button>
+        <button v-else type="button" class="ask" :disabled="!askable || unpublished" :title="keyHint" @click="emit('ask')">
+          <Play :size="13" /> {{ $t('semanticDesigner.ask') }}
         </button>
       </div>
     </section>

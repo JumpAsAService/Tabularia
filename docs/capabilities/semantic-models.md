@@ -178,7 +178,9 @@ inspector of the attribute has **Add its hierarchy**.
 
 It asks **the draft as it was saved**, so an edit is tried before it is published, and it says
 when the page holds changes that the answer does not have. A model you can only read shows the
-published version. An answer cut at 1,000 groups says that more exist.
+published version. An answer cut at 1,000 groups says that more exist. While a question runs,
+**Ask** becomes **Stop**: it stops the question on the engine too, not only on the page (a newer
+question stops the one before by itself).
 
 ## Verify
 

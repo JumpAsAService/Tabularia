@@ -304,6 +304,9 @@ export function useSemanticModels() {
     /** asks the model in its own terms; `version: 'draft'` needs EDIT */
     query: (id: number, body: SemanticAsk, signal?: AbortSignal) =>
       apiFetch<SemanticAnswer>(`/semantic-models/${id}/query`, { method: 'POST', body, signal }),
+    /** stops the caller's own question that is still running, on the engine too */
+    cancelQuery: (id: number, version: 'draft' | 'published') =>
+      apiFetch<{ cancelled: boolean }>(`/semantic-models/${id}/query/cancel`, { method: 'POST', body: { version } }),
     /** checks the model's formulas and the datasources it names, and with `keys` scans the dimensions (EDIT) */
     check: (id: number, body: SemanticCheckAsk, signal?: AbortSignal) =>
       apiFetch<SemanticChecked>(`/semantic-models/${id}/check`, { method: 'POST', body, signal }),

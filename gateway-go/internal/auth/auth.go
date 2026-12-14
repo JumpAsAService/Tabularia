@@ -258,6 +258,8 @@ var readingPosts = map[string]bool{
 	"/dashboards/{dashboard_id}/render": true,
 	// a semantic model's question reads (the audit apart); its check writes last_check, so it is not here
 	"/semantic-models/{model_id}/query": true,
+	// and stopping one's own question that is still running
+	"/semantic-models/{model_id}/query/cancel": true,
 }
 
 // ReadingPost says whether a POST to the route only reads: a read-only token may make it.

@@ -608,6 +608,18 @@ async function ask() {
   }
 }
 
+/** Stop: the question running is let go here and stopped on the engine; its answer would be of a question
+ * nobody waits for, so none is shown. */
+function stopAsk() {
+  if (askTimer) { clearTimeout(askTimer); askTimer = null }
+  controller?.abort()
+  controller = null
+  asking.value = false
+  answer.value = null
+  askError.value = t('semanticDesigner.askStopped')
+  void api.cancelQuery(id, version.value === 'draft' ? 'draft' : 'published').catch(() => {})
+}
+
 /** Ask now: with changes not saved yet, they are saved first (the draft is what is asked). */
 async function askNow() {
   if (editable.value && dirty.value && !(await save())) return
@@ -995,7 +1007,7 @@ const published = computed(() => detail.value?.published_version ?? null)
           <section class="band centre" :aria-label="$t('semanticDesigner.questionBand')">
             <SmQuestion v-model:question="question" :model="model" :answer="answer" :loading="asking" :error="askError" :unpublished="unpublished" :behind="behind"
                         :can-explain="editable" :version="version" :key-hint="askHint" :kind-of="kindOf"
-                        :can-ask-as="canAskAs" :ask-as="askAs" :find-ask-as="findAskAs" @update:ask-as="askAs = $event" @ask="askNow" @explain="explain" />
+                        :can-ask-as="canAskAs" :ask-as="askAs" :find-ask-as="findAskAs" @update:ask-as="askAs = $event" @ask="askNow" @stop="stopAsk" @explain="explain" />
           </section>
         </div>
 

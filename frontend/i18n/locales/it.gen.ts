@@ -10076,6 +10076,8 @@ export default {
     "sortNone": "Ordine predefinito",
     "sortDirection": "Inverti l'ordinamento",
     "ask": "Chiedi",
+    "stopAsking": "Ferma",
+    "askStopped": "La domanda è stata fermata. Rifalla con «Chiedi».",
     "askingDraft": "Si interroga la bozza salvata: una modifica si prova qui prima di pubblicarla.",
     "askingPublished": "Si interroga la versione pubblicata, quella che usa chi consuma il modello.",
     "behind": "Ci sono modifiche non salvate: questa risposta non le contiene.",

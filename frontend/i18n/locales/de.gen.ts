@@ -10076,6 +10076,8 @@ export default {
     "sortNone": "Standardreihenfolge",
     "sortDirection": "Sortierrichtung umkehren",
     "ask": "Fragen",
+    "stopAsking": "Anhalten",
+    "askStopped": "Die Frage wurde angehalten. Stellen Sie sie mit «Fragen» erneut.",
     "askingDraft": "Gefragt wird der gespeicherte Entwurf: Eine Änderung wird hier vor der Veröffentlichung ausprobiert.",
     "askingPublished": "Gefragt wird die veröffentlichte Version, die auch die Nutzer verwenden.",
     "behind": "Es gibt ungespeicherte Änderungen: Diese Antwort enthält sie nicht.",

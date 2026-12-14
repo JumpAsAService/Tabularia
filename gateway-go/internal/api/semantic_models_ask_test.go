@@ -93,6 +93,8 @@ func (e *semanticEngine) defaults(a semanticAsked) (int, string) {
 		return 200, `{"empty": false, "plan": {"bucket": "data-prep", "input_key": "datasets/sales.parquet",
 			"operations": [{"type": "select", "params": {"columns": ["Cliente"]}}], "columns": [{"name": "Cliente", "kind": "text", "format": ""}],
 			"tables": ["sales", "customer"], "warnings": []}}`
+	case a.Path == "/tasks/preview/cancel":
+		return 200, `{"cancelled": true}`
 	case a.Path == "/semantic/readers":
 		return 200, `{"rules": 1, "readers": 1, "lacking_count": 0, "lacking": []}`
 	case a.Path == "/tasks/transform-data":
@@ -1549,5 +1551,49 @@ func TestAskingAsAServiceAccountIsRefusedAndAnObserverReadsTheEmailMasked(t *tes
 	}
 	if strings.Contains(rec.Body.String(), w.viewer.Email) {
 		t.Errorf("an observer reads the e-mail in clear: %s", rec.Body)
+	}
+}
+
+func TestStopReachesTheEngineOnTheSlotOfTheCallersOwnQuestion(t *testing.T) {
+	w := newSemanticWorld(t)
+	m := w.create(w.editor, w.folder, "Sales", w.model(nil))
+	w.publish(w.editor, m.ID)
+	cancel := func(u *auth.User, body map[string]any) *httptest.ResponseRecorder {
+		return w.call(u, http.MethodPost, w.path(m.ID, "/query/cancel"), body)
+	}
+	// the place stopped is the very one the question took: the draft's, and the published version's
+	for _, c := range []struct {
+		body  map[string]any
+		draft bool
+	}{{map[string]any{"version": "draft"}, true}, {nil, false}, {map[string]any{"version": "published"}, false}} {
+		ask := map[string]any{"measures": []string{"Ricavi"}}
+		if c.draft {
+			ask["version"] = "draft"
+		}
+		w.ask(w.editor, m.ID, ask)
+		slot := fmt.Sprint(w.eng.last(t, "/semantic/query").Body["slot"])
+		rec := cancel(w.editor, c.body)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"cancelled"`) {
+			t.Fatalf("stop %v: %d %s", c.body, rec.Code, rec.Body)
+		}
+		if got := fmt.Sprint(w.eng.last(t, "/tasks/preview/cancel").Body["slot"]); got != slot {
+			t.Fatalf("stop %v reached the slot %q, the question was on %q", c.body, got, slot)
+		}
+	}
+	// a person stops only their own question: the viewer's place is not the editor's
+	cancel(w.viewer, nil)
+	if got := fmt.Sprint(w.eng.last(t, "/tasks/preview/cancel").Body["slot"]); !strings.HasPrefix(got, fmt.Sprintf("u%d:", w.viewer.ID)) {
+		t.Fatalf("the viewer's stop reached %q", got)
+	}
+	// a version that is not one, and a model that is not seen, are refused before the engine
+	before := len(w.eng.calls("/tasks/preview/cancel"))
+	if rec := cancel(w.editor, map[string]any{"version": "3"}); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("a wrong version: %d %s", rec.Code, rec.Body)
+	}
+	if rec := cancel(w.stranger, nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("a stranger: %d %s", rec.Code, rec.Body)
+	}
+	if n := len(w.eng.calls("/tasks/preview/cancel")); n != before {
+		t.Fatalf("the engine was asked to stop %d times more", n-before)
 	}
 }
