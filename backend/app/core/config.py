@@ -554,6 +554,26 @@ class IngestSettings(BaseModel):
     max_parts: int = Field(default=64, ge=1, le=1024)
 
 
+class EngineSettings(BaseModel):
+    """How the DuckDB engine writes its outputs and what it keeps on the pod's disk."""
+
+    # env: ENGINE__OUTPUT_ROW_GROUP_ROWS — the most rows per row group of the parquet a DuckDB run (and the
+    # step cache) writes, which is also zstd-compressed. A CEILING: DuckDB holds a row group in memory
+    # while it writes it, outside its memory limit (~20 bytes a cell), so the engine cuts a wide table's
+    # groups to ~10M cells (app/engine/duckdb_engine.py: row_group_rows), never below DuckDB's own ~123k.
+    # Not `ingest.parquet_row_group_rows`, which is tuned for the ingest. 1M rows against DuckDB's
+    # default: the same question on a 42M rows table went from 10.6 s to 6.4 s read from the object
+    # storage, with files half the size.
+    output_row_group_rows: int = Field(default=1_000_000, ge=1, le=20_000_000)
+    # env: ENGINE__PARQUET_CACHE_DIR — a directory on the pod's local disk where the previews, counts
+    # and profiles keep the parquet files they read (app/engine/parquet_cache.py). Empty = off, and
+    # everything is read in place on the object storage as before. In the chart this is an emptyDir.
+    parquet_cache_dir: str = ""
+    # env: ENGINE__PARQUET_CACHE_MAX_BYTES — the most the cache keeps; the least recently used files
+    # go first, and a file larger than this is never kept. 0 = off.
+    parquet_cache_max_bytes: int = Field(default=0, ge=0)
+
+
 class ExportSettings(BaseModel):
     """Downloading a result (CSV/Excel) from the editor, the viewer and the chat."""
 
@@ -706,6 +726,7 @@ class Settings(BaseSettings):
     clickhouse_external: ClickHouseExternalSettings = Field(default_factory=ClickHouseExternalSettings)
     bigquery: BigQuerySettings = Field(default_factory=BigQuerySettings)
     ingest: IngestSettings = Field(default_factory=IngestSettings)
+    engine: EngineSettings = Field(default_factory=EngineSettings)
     export: ExportSettings = Field(default_factory=ExportSettings)
     upload: UploadSettings = Field(default_factory=UploadSettings)
     smtp: SmtpSettings = Field(default_factory=SmtpSettings)

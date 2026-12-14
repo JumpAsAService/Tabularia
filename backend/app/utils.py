@@ -2,6 +2,7 @@ import logging
 import os
 
 import boto3
+from boto3.s3.transfer import S3Transfer
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
@@ -87,6 +88,13 @@ def transfer_config(size_bytes: int | None, **kw):
     from boto3.s3.transfer import TransferConfig
 
     return TransferConfig(multipart_chunksize=part_size(size_bytes), **kw)
+
+
+# GetObject takes `IfMatch` and the transfer manager uses it itself between the parts of a download, but
+# boto3 does not let a caller pass it (its list of allowed arguments omits it). Allowed here once, so a
+# download of a version that is no longer there fails instead of mixing two.
+if "IfMatch" not in S3Transfer.ALLOWED_DOWNLOAD_ARGS:
+    S3Transfer.ALLOWED_DOWNLOAD_ARGS.append("IfMatch")
 
 
 class StorageService:
@@ -202,7 +210,7 @@ class StorageService:
         self.client.upload_fileobj(file_obj, bucket, object_key, Config=transfer_config(size))
         return {"bucket": bucket, "key": object_key, "status": "uploaded"}
 
-    def download_file(self, bucket: str, object_key: str, file_path: str) -> dict:
+    def download_file(self, bucket: str, object_key: str, file_path: str, etag: str | None = None) -> dict:
         """
         Downloads a file.
 
@@ -210,11 +218,13 @@ class StorageService:
             bucket: the S3 bucket's name
             object_key: the key of the object in the bucket
             file_path: the local path to save the file to
+            etag: when given, the download fails (precondition failed) if the object is no longer that one
 
         Returns:
             A dict describing the download
         """
-        self.client.download_file(bucket, object_key, file_path, Config=self._download_config)
+        extra = {"IfMatch": etag} if etag else None  # the ETag as the storage said it, quotes included
+        self.client.download_file(bucket, object_key, file_path, ExtraArgs=extra, Config=self._download_config)
         return {"bucket": bucket, "key": object_key, "status": "downloaded"}
 
     def download_fileobj(self, bucket: str, object_key: str, file_obj) -> dict:

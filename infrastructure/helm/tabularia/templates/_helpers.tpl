@@ -7,6 +7,19 @@ deployment template. Keeping them identical is deliberate — they run the same
 image and must see the same configuration.
 */}}
 
+{{/*
+The cap of a role's parquet cache, in bytes, as a whole number ("0" when off). A number written
+as a quantity ("4Gi") would read as 0 and switch the cache off without a word: it fails instead.
+*/}}
+{{- define "tabularia.parquetCacheBytes" -}}
+{{- $raw := "0" -}}
+{{- if .parquetCache }}{{- $raw = (.parquetCache.maxBytes | default 0 | toString) -}}{{- end -}}
+{{- if not (regexMatch `^[0-9]+(\.[0-9]+)?(e\+?[0-9]+)?$` $raw) -}}
+{{- fail (printf "parquetCache.maxBytes must be a number of bytes (4294967296 for 4 GiB), not %q" $raw) -}}
+{{- end -}}
+{{- printf "%d" (int64 (float64 $raw)) -}}
+{{- end }}
+
 {{- define "tabularia.name" -}}
 {{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
@@ -220,6 +233,13 @@ spec:
             # past the size of /tmp the kubelet evicts the pod at once: DuckDB spills within it
             - name: TMP_SIZE_LIMIT
               value: {{ $cfg.tmpSizeLimit | quote }}
+            {{- if (include "tabularia.parquetCacheBytes" $cfg | int64) }}
+            # the parquet files the previews read, kept on the pod's disk (see parquetCache in values.yaml)
+            - name: ENGINE__PARQUET_CACHE_DIR
+              value: /parquet-cache
+            - name: ENGINE__PARQUET_CACHE_MAX_BYTES
+              value: {{ include "tabularia.parquetCacheBytes" $cfg | quote }}
+            {{- end }}
             {{- if .chartRenderer }}
             # the reports' charts: the sidecar above, or none (a report with a chart then fails, saying so)
             - name: REPORTS__CHART_URL
@@ -231,12 +251,23 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- if (include "tabularia.parquetCacheBytes" $cfg | int64) }}
+            - name: parquet-cache
+              mountPath: /parquet-cache
+            {{- end }}
       volumes:
         # The image runs with a read-only root filesystem, so every scratch write
         # goes here. Size it for the largest dataset this role handles.
         - name: tmp
           emptyDir:
             sizeLimit: {{ $cfg.tmpSizeLimit }}
+        {{- if (include "tabularia.parquetCacheBytes" $cfg | int64) }}
+        # The cap plus a gigabyte: a file used a moment ago is not evicted even over the cap,
+        # and past the volume's limit the kubelet evicts the pod at once.
+        - name: parquet-cache
+          emptyDir:
+            sizeLimit: {{ add (include "tabularia.parquetCacheBytes" $cfg | int64) 1073741824 | int64 }}
+        {{- end }}
       {{- with $cfg.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

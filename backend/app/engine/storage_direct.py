@@ -19,6 +19,9 @@ store client, with the keys as options of the scan; a flow's run and an export, 
 read their source whole, still download it first (a file on disk is read at the
 disk's pace, and no connection is held for the minutes a run may last).
 
+What a person waits for (previews, counts, profiles) may be read from the pod's own disk instead,
+when `ENGINE__PARQUET_CACHE_DIR` is set: engine/parquet_cache.py keeps the whole files there.
+
 Neither the Execute-SQL node nor a computed column can reach the storage: their
 checks refuse table functions (app/engine/sql_guard.py, app/engine/expressions.py),
 and DuckDB's SQL sandbox has no network at all.

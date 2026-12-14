@@ -25,7 +25,8 @@ import duckdb
 import polars as pl
 from botocore.exceptions import ClientError
 
-from app.engine import duckdb_budget, parts, storage_direct
+from app.core.config import get_settings
+from app.engine import duckdb_budget, parts, parquet_cache, storage_direct
 from app.engine.base import DataSource, Engine, Operation, PreviewResult, RunResult, preview_rows
 from app.engine.cache import StepCache, plan_hashes, source_fingerprint
 from app.engine.duckdb_ops import _qi, get_duck_operation
@@ -39,14 +40,48 @@ logger = logging.getLogger(__name__)
 _NOT_FOUND_CODES = {"404", "NoSuchKey", "NoSuchBucket"}
 
 
+# What DuckDB holds in memory, outside its memory_limit, while it writes a row group: about 20 bytes a
+# cell (measured: 50 columns x 1M rows peaked at 1.0 GB, 100 x 1M at 2.0 GB, 20 x 1M at 0.45 GB). A
+# row group is cut by cells too, so a wide table does not hold half a gigabyte for one group (see
+# parts_write.ROW_GROUP_ROWS). ~200 MB.
+ROW_GROUP_CELLS = 10_000_000
+# DuckDB's own row group: never smaller, a wide table is written as it was before
+MIN_ROW_GROUP_ROWS = 122_880
+
+
+def row_group_rows(columns: int) -> int:
+    """Rows per row group for a table of `columns`: the setting, as a ceiling, cut so that a group has
+    at most ROW_GROUP_CELLS cells (and at least DuckDB's own row group)."""
+    ceiling = get_settings().engine.output_row_group_rows
+    return max(min(ceiling, ROW_GROUP_CELLS // max(1, columns)), min(ceiling, MIN_ROW_GROUP_ROWS))
+
+
+def write_parquet(rel, path: str) -> None:
+    """Writes `rel` as the engine's persistent parquet: zstd and big row groups.
+
+    Read back from the object storage, a file is the slow part of a question (~40 MB/s): zstd
+    halves what is read, and row groups of up to 1M rows (DuckDB's default is ~123k) make fewer, larger
+    requests. 10.6 s -> 6.4 s on the same question over 42M rows. The price is some CPU here, once,
+    when what is written is read many times: the outputs and the step cache. Files written before
+    stay as they are (snappy): they are replaced by the next run.
+
+    `row_group_size_bytes` would bound a group by its bytes, but DuckDB refuses it while it preserves
+    the insertion order, and a sorted output must keep its order."""
+    rel.write_parquet(path, compression="zstd", row_group_size=row_group_rows(len(rel.columns)))
+
+
 class DuckContext:
     """The state of a running DuckDB chain: connection, storage, temporary files and a
     generator of UNIQUE names (the operations' aliases, the registered views). The
     multi-input operations (join/union) use it to build the right side from the nested
     source."""
 
-    def __init__(self, con, storage, tmp: list[str], preview_limit: int | None = None, direct: bool = False):
+    def __init__(self, con, storage, tmp: list[str], preview_limit: int | None = None, direct: bool = False,
+                 local_cache: bool = False):
         self.con = con
+        # someone is waiting (a preview, a count, a profile): the files read are kept on the pod's
+        # disk when it has a cache for them (engine/parquet_cache.py). A flow's run reads once and does not.
+        self.local_cache = local_cache
         self.storage = storage
         self.tmp = tmp
         # sources read in place on the object storage (see storage_direct)
@@ -73,8 +108,11 @@ class DuckContext:
         # one file, or the parts of a datasource kept in parts (engine/parts.py): read together
         # as one table, in the order they were added
         keys = parts.keys_of(self.storage, source)
-        addresses = storage_direct.duckdb_urls(source.bucket, keys) if self.direct else None
-        if addresses is not None:
+        kept = parquet_cache.local_paths(self.storage, source.bucket, keys, self.tmp) if self.local_cache else None
+        addresses = storage_direct.duckdb_urls(source.bucket, keys) if self.direct and kept is None else None
+        if kept is not None:
+            rel = self.con.read_parquet(kept[0] if len(kept) == 1 else kept)
+        elif addresses is not None:
             # by ranges: the footer, then only the columns and row groups the query needs
             try:
                 rel = self.con.read_parquet(addresses[0] if len(addresses) == 1 else addresses)
@@ -320,7 +358,7 @@ class DuckDBEngine(DeferredStepCache, Engine):
                 if self._too_big(ctx, rel, final):
                     return
                 path = ctx.tempfile()
-                rel.write_parquet(path)
+                write_parquet(rel, path)
                 rows, over = -1, False
             else:
                 # a chain that must be computed whole to give its first row (an aggregation, a
@@ -340,7 +378,7 @@ class DuckDBEngine(DeferredStepCache, Engine):
 
         cap = max_step_rows()
         path = ctx.tempfile()
-        (rel.limit(cap + 1) if cap > 0 else rel).write_parquet(path)
+        write_parquet(rel.limit(cap + 1) if cap > 0 else rel, path)
         rows = int(pq.read_metadata(path).num_rows)
         return path, rows, cap > 0 and rows > cap
 
@@ -394,7 +432,7 @@ class DuckDBEngine(DeferredStepCache, Engine):
             return  # being written elsewhere
         try:
             path = ctx.tempfile()
-            held.write_parquet(path)
+            write_parquet(held, path)
             self._keep_copy(final, path, -1, False)
         except Exception as e:  # noqa: BLE001
             if was_interrupted(e):
@@ -427,7 +465,7 @@ class DuckDBEngine(DeferredStepCache, Engine):
         tmp: list[str] = []
         con = self._connection(tmp)
         try:
-            yield DuckContext(con, self.storage, tmp, direct=self.direct)
+            yield DuckContext(con, self.storage, tmp, direct=self.direct, local_cache=True)
         finally:
             con.close()
             self._cleanup(tmp)
@@ -450,7 +488,7 @@ class DuckDBEngine(DeferredStepCache, Engine):
         tmp: list[str] = []
         con = self._connection(tmp, whole_scan=not stops_early(ops))
         try:
-            ctx = DuckContext(con, self.storage, tmp, preview_limit=limit + 1, direct=self.direct)
+            ctx = DuckContext(con, self.storage, tmp, preview_limit=limit + 1, direct=self.direct, local_cache=True)
             # materializes the PARENT: while one iterates on the last node's parameters,
             # the next previews start from its cache (Viewer: use_cache=False)
             if use_cache:
@@ -525,7 +563,7 @@ class DuckDBEngine(DeferredStepCache, Engine):
         try:
             if count_is_order_free(ops):
                 con.execute("SET preserve_insertion_order = false")  # see _ORDER_FREE
-            ctx = DuckContext(con, self.storage, tmp, preview_limit=at_most + 1, direct=self.direct)
+            ctx = DuckContext(con, self.storage, tmp, preview_limit=at_most + 1, direct=self.direct, local_cache=True)
             hashes = plan_hashes(self._source_id(source), [op.model_dump() for op in ops])
             try:
                 rel = self._rel_from_cache(ctx, source, ops, hashes, use_cache=use_cache)
@@ -556,7 +594,7 @@ class DuckDBEngine(DeferredStepCache, Engine):
         tmp: list[str] = []
         con = self._connection(tmp, whole_scan=not stops_early(ops))  # a profile reads a sample: the first rows
         try:
-            ctx = DuckContext(con, self.storage, tmp, preview_limit=sample, direct=self.direct)
+            ctx = DuckContext(con, self.storage, tmp, preview_limit=sample, direct=self.direct, local_cache=True)
             hashes = plan_hashes(self._source_id(source), [op.model_dump() for op in ops])
             try:
                 rel = self._rel_from_cache(ctx, source, ops, hashes, use_cache=use_cache).limit(sample)
@@ -620,7 +658,7 @@ class DuckDBEngine(DeferredStepCache, Engine):
             rel = self._rel_from_cache(ctx, source, ops, hashes, record=True, use_cache=use_cache)
             out_path = ctx.tempfile()
             try:
-                rel.write_parquet(out_path)  # streaming, spill su disco
+                write_parquet(rel, out_path)  # streaming, spill su disco
             except EngineError:
                 raise
             except Exception as e:

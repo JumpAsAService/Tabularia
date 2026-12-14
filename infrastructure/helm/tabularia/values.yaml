@@ -681,6 +681,15 @@ previewWorker:
     requests: { cpu: 250m, memory: 512Mi }
     limits: { memory: 4Gi }
   tmpSizeLimit: 20Gi
+  # The parquet files the previews, counts and profiles read (a question to a semantic model
+  # included), kept on the pod's local disk: each pod reads a file from the object storage once
+  # and then from its disk, which is several times faster (a HEAD per read checks the file is
+  # still the same). Least recently used files go first; a file larger than the cap is read in
+  # place. 0 = off. It is an emptyDir of the cap plus 1 GiB, on the node: size it with the disk
+  # the nodes have, per replica (a small local cluster: 4 GiB = 4294967296: a number of bytes,
+  # not "4Gi"; a quantity is refused). Runs of flows do not use it.
+  parquetCache:
+    maxBytes: 0
   terminationGracePeriodSeconds: 120
   autoscaling:
     enabled: false
