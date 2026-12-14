@@ -1064,7 +1064,8 @@ const published = computed(() => detail.value?.published_version ?? null)
 .seg { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-control); overflow: hidden; }
 .seg button { border: 0; border-radius: 0; box-shadow: none; background: transparent; font-size: 12px; padding: 5px 11px; color: var(--muted); }
 .seg button.on { background: var(--tint-accent); color: var(--text); }
-.bar .engine { flex: none; width: 170px; }
+/* as wide as its words, as low as the mode buttons: the bar keeps the actions on its line */
+.bar .engine { flex: none; width: auto; font-size: 12px; padding: 4px 9px; }
 .seg button:disabled { opacity: 1; cursor: default; }
 .acts { display: flex; align-items: center; gap: 8px; margin-left: auto; flex-wrap: wrap; }
 .acts button { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
