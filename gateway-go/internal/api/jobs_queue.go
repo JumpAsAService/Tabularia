@@ -840,6 +840,9 @@ func (q *queue) stopSteps(ctx context.Context, id int64) int64 {
 				switch {
 				case run.Kind == "compact":
 					return req.dropObject(tx, run.OutputBucket, run.OutputKey, reason)
+				case run.Kind == "semantic":
+					// the aggregate files its task may have written
+					return req.closeSemanticAggregates(tx, run, false, nil)
 				case (run.Kind == "ingest" || run.Kind == "flow") && runlaunch.InParts(run.OutputKey):
 					return req.dropRunOutput(tx, run, reason)
 				}

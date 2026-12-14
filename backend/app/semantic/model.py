@@ -20,6 +20,8 @@ MAX_TABLES = 64
 MAX_ITEMS = 500
 MAX_SEMI = 8  # attributes a measure may be non-additive along
 TAKES = ("last", "first", "min", "max", "avg", "sum")
+MAX_AGGREGATES = 20  # aggregate tables a model may have (each one is a file written at every run)
+MAX_GRAIN = 16  # attributes (or date levels) in one aggregate's grain
 
 
 class ModelError(ValueError):
@@ -71,6 +73,14 @@ class RowRule:
     datasource_id: int | None = None
 
 
+@dataclass(frozen=True)
+class Aggregate:
+    """The model summed at a grain the author chose: `grain` is attributes and date levels (`Attr.year`)."""
+
+    name: str
+    grain: tuple[str, ...]
+
+
 @dataclass
 class Model:
     facts: Table | None
@@ -79,6 +89,7 @@ class Model:
     measures: list[Measure]
     hierarchies: list[tuple[str, tuple[str, ...]]] = field(default_factory=list)
     row_rules: list[RowRule] = field(default_factory=list)
+    aggregates: list[Aggregate] = field(default_factory=list)
 
     def all_tables(self) -> list[Table]:
         return ([self.facts] if self.facts else []) + self.tables
@@ -91,6 +102,9 @@ class Model:
 
     def measure(self, name: str) -> Measure | None:
         return next((m for m in self.measures if m.name == name), None)
+
+    def aggregate(self, name: str) -> Aggregate | None:
+        return next((a for a in self.aggregates if a.name == name), None)
 
     def path(self, alias: str) -> list[str]:
         """The tables from `alias` up to the facts, `alias` first and the facts last."""
@@ -205,10 +219,20 @@ def parse(raw: Any) -> Model:
         po = _obj(ro.get("permissions"), f"{what}: «permissions»")
         rules.append(RowRule(_str(ro, "attribute", what), _str(po, "who", what), _str(po, "value", what),
                              _int_or_none(po.get("datasource_id"))))
+    aggregates = []
+    for i, g in enumerate(_list(o, "aggregates", MAX_AGGREGATES)):
+        what = f"aggregates[{i}]"
+        go = _obj(g, what)
+        grain = go.get("grain") or []
+        if not (isinstance(grain, list) and all(isinstance(x, str) and x for x in grain)):
+            raise ModelError(f"{what}: «grain» is a list of attribute names")
+        if len(grain) > MAX_GRAIN:
+            raise ModelError(f"{what}: «grain» has more than {MAX_GRAIN} elements")
+        aggregates.append(Aggregate(_str(go, "name", what), tuple(grain)))
     names = [a.name for a in attributes] + [m.name for m in measures]
     if len(set(names)) != len(names):
         raise ModelError("an attribute and a measure, or two of either, have the same name")
-    return Model(facts, tables, attributes, measures, hierarchies, rules)
+    return Model(facts, tables, attributes, measures, hierarchies, rules, aggregates)
 
 
 # ── the schemas ──────────────────────────────────────────────────────────────

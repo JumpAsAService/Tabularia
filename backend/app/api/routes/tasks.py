@@ -58,6 +58,9 @@ def submit_transform_data_task(request: TransformDataRequest):
             raise HTTPException(status_code=422, detail="A delete and insert needs the key's columns")
         publish_parts = spec.model_dump()
 
+    side_outputs = [{**o.model_dump(), "operations": [op.model_dump() for op in o.operations]} for o in request.side_outputs] \
+        if request.side_outputs else None
+
     # OPTIONAL kwargs are sent only when set. Celery serializes by name: an upgraded
     # API that sends a parameter the still-old worker lacks in its signature makes it
     # die of TypeError BEFORE starting — every run failed for the whole window of a
@@ -75,6 +78,8 @@ def submit_transform_data_task(request: TransformDataRequest):
             ("contract", request.contract),
             # a worker that does not know it refuses the task: never the output whole instead
             ("publish_parts", publish_parts),
+            # likewise: a worker that does not know it must not write the output and leave out the files that go with it
+            ("side_outputs", side_outputs),
         )
         if v is not None
     }

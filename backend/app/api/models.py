@@ -42,6 +42,17 @@ class TransformDataRequest(BaseModel):
     # the Output publishes into its datasource by append or delete_insert: `output_key` is the
     # new part of `manifest_key` (docs/specs/delete-insert.md)
     publish_parts: Optional["PublishParts"] = Field(default=None, description="Publishing into the datasource's parts")
+    # more files the same run writes, each from its own chain (a semantic model's aggregates): they are not
+    # published as datasources, the gateway records where they are. All or none: one that fails fails the task.
+    side_outputs: Optional[list["SideOutput"]] = Field(default=None, max_length=50, description="More parquet files this run writes")
+
+
+class SideOutput(BaseModel):
+    """A file written by the same task as the output, from its own chain of operations."""
+    name: str = Field(default="", max_length=300)
+    input_key: str
+    output_key: str
+    operations: list[TransformOperation]
 
 
 class PublishParts(BaseModel):

@@ -63,6 +63,11 @@ func (d *Deps) trashRestored(ctx context.Context, tx pgx.Tx, back *trash.Listed)
 	if back.Kind == "data_api" {
 		return d.dataAPIRestored(ctx, tx, back)
 	}
+	if back.Kind == "semantic_model" {
+		// its aggregate files leave the queue; ones already deleted are rewritten by the next run
+		_, err := tx.Exec(ctx, `DELETE FROM pending_blob_deletions WHERE reason = $1`, semanticFilesReason(back.ObjectID))
+		return nil, err
+	}
 	if back.Kind == "flow" {
 		// its tests' rows stay in the storage
 		_, err := tx.Exec(ctx, `DELETE FROM pending_blob_deletions WHERE reason = $1`, flowTestsReason(back.ObjectID))
@@ -156,6 +161,8 @@ func (d *Deps) trashPurged(ctx context.Context, tx pgx.Tx, gone *trash.Listed, n
 		reason = trashFileReason(gone.ObjectID)
 	case "flow":
 		reason = flowTestsReason(gone.ObjectID)
+	case "semantic_model":
+		reason = semanticFilesReason(gone.ObjectID)
 	default:
 		return nil
 	}

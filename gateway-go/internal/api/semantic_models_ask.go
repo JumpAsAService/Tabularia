@@ -136,7 +136,10 @@ type semanticAnswerOut struct {
 	Version     *int64                  `json:"version"`
 	Engine      string                  `json:"engine"`
 	Chain       json.RawMessage         `json:"chain,omitempty"`
-	As          *semanticAsOut          `json:"as,omitempty"`
+	// Aggregate is the aggregate the answer was read from (only with `explain`, as the chain is); absent when
+	// the tables were read.
+	Aggregate string         `json:"aggregate,omitempty"`
+	As        *semanticAsOut `json:"as,omitempty"`
 }
 
 // semanticCheckIn is the body of a check: Version is "draft" (the default) or the number of a version.
@@ -528,6 +531,8 @@ type smAsk struct {
 	restricted bool
 	// asAs is who the question was asked as, once the model's row rules took it
 	asAs *semanticAsOut
+	// aggregate is the one the answer was read from, when one was
+	aggregate string
 }
 
 // askSemanticModel is POST /semantic-models/{model_id}/query: the model asked a question in its
@@ -752,6 +757,18 @@ func (s *smAsk) answer() {
 		"asker": asker, "engine": s.engineName, "slot": slot, "explain": s.in.Explain}
 	if flat != nil {
 		req["flat"] = map[string]any{"bucket": flat.Source.Bucket, "key": flat.Source.Key, "columns": flat.Columns}
+		// the aggregates the same run wrote: the engine picks the smallest that covers the question, or none
+		if len(flat.Aggregates) > 0 {
+			offered := make([]map[string]any, 0, len(flat.Aggregates))
+			for _, a := range flat.Aggregates {
+				o := map[string]any{"name": a.Name, "bucket": flat.Source.Bucket, "key": a.Key, "parts": a.Parts}
+				if a.Rows != nil {
+					o["rows"] = *a.Rows
+				}
+				offered = append(offered, o)
+			}
+			req["aggregates"] = offered
+		}
 	}
 	raw, err := d.semanticEngineCall(ctx, "/semantic/query", req, s.restricted)
 	if err != nil {
@@ -764,6 +781,7 @@ func (s *smAsk) answer() {
 		Truncated bool              `json:"truncated"`
 		Warnings  []json.RawMessage `json:"warnings"`
 		Chain     json.RawMessage   `json:"chain"`
+		Aggregate string            `json:"aggregate"`
 	}
 	if err := json.Unmarshal(raw, &ans); err != nil {
 		s.failed(fmt.Errorf("the engine's answer: %w: %.200s", err, raw))
@@ -782,8 +800,9 @@ func (s *smAsk) answer() {
 	}
 	out := semanticAnswerOut{Columns: ans.Columns, Rows: ans.Rows.Raw, Truncated: ans.Truncated, Warnings: ans.Warnings,
 		Datasources: seen, Version: s.version, Engine: s.engineName, As: s.asAs}
+	s.aggregate = ans.Aggregate
 	if s.in.Explain {
-		out.Chain = ans.Chain
+		out.Chain, out.Aggregate = ans.Chain, ans.Aggregate
 	}
 	s.audit("success")
 	server.JSON(w, http.StatusOK, out)
@@ -918,6 +937,9 @@ func (s *smAsk) audit(outcome string) {
 	info := pyjson.Object{{Key: "measures", Value: smAuditList(measures)}, {Key: "attributes", Value: smAuditList(attributes)}, {Key: "columns", Value: smAuditList(columns)},
 		{Key: "filters", Value: smAuditList(filters)}, {Key: "version", Value: version}, {Key: "explain", Value: s.in.Explain},
 		{Key: "engine", Value: s.engineName}, {Key: "datasources", Value: smAuditList(read)}, {Key: "rows", Value: int64(s.rows)}}
+	if s.aggregate != "" {
+		info = append(info, pyjson.KV{Key: "aggregate", Value: s.aggregate})
+	}
 	// who was asked as (a question that asked as someone, on a model that has row rules)
 	if s.asAs != nil {
 		who := pyjson.Object{{Key: "kind", Value: s.asAs.Kind}, {Key: "label", Value: s.asAs.Label}}

@@ -825,3 +825,218 @@ func TestARunDoesNotWriteOverATableTheModelReads(t *testing.T) {
 		t.Fatalf("the engine was given %d writes", n)
 	}
 }
+
+// ── the aggregates (docs/specs/semantic-models.md, «Aggregates») ────────────────────────────────────────────
+
+// withSideOutputs makes the engine answer a finished task with the files of the side outputs it was given, each with
+// `rows` rows, as the worker does.
+func (w *semanticWorld) withSideOutputs(rows int) {
+	w.eng.on(func(a semanticAsked) (int, string) {
+		if !strings.HasPrefix(a.Path, "/tasks/task-") {
+			return w.eng.defaults(a)
+		}
+		w.eng.mu.Lock()
+		status := w.eng.taskStatus
+		w.eng.mu.Unlock()
+		if status != "SUCCESS" {
+			return w.eng.defaults(a)
+		}
+		var out []string
+		for _, call := range w.eng.calls("/tasks/transform-data") {
+			if side, ok := call.Body["side_outputs"].([]any); ok {
+				out = nil
+				for _, s := range side {
+					o := s.(map[string]any)
+					out = append(out, fmt.Sprintf(`{"name": %q, "key": %q, "rows": %d}`, o["name"], o["output_key"], rows))
+				}
+			}
+		}
+		return 200, `{"status": "SUCCESS", "result": {"rows_written": 3, "columns": [{"name": "Cliente", "dtype": "String"}], "side_outputs": [` +
+			strings.Join(out, ",") + `]}}`
+	})
+}
+
+func aggregatesOf(w *semanticWorld, runID int64) []semanticmodels.RunAggregate {
+	w.t.Helper()
+	rec := semanticmodels.ParseRunRecord(&[]string{w.text(`SELECT script FROM runs WHERE id = $1`, runID)}[0])
+	if rec == nil {
+		w.t.Fatalf("run %d has no record", runID)
+	}
+	return rec.Aggregates
+}
+
+func TestAModelWritesItsAggregatesBesideTheTableAndAsksThemWhileTheyAreFromTheVersion(t *testing.T) {
+	w := newSemanticWorld(t)
+	two := []any{map[string]any{"name": "per cliente", "grain": []any{"Cliente"}}, map[string]any{"name": "totale", "grain": []any{"Cliente", "Cliente"}}}
+	// the second is a mistake the model is refused for
+	rec := w.call(w.editor, http.MethodPost, "/projects/"+fmt.Sprint(w.folder)+"/semantic-models", map[string]any{"name": "Bad", "model": w.materialized(w.folder, map[string]any{"aggregates": two})})
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "aggregates[1].grain[1]") {
+		t.Fatalf("a grain with an attribute twice: %d %s", rec.Code, rec.Body)
+	}
+	// published live, aggregates have nothing to write them
+	live := w.create(w.editor, w.folder, "Live", w.model(map[string]any{"aggregates": two[:1]}))
+	if rec := w.call(w.editor, http.MethodPost, w.path(live.ID, "/publish"), nil); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "materialized") {
+		t.Fatalf("publishing aggregates of a live model: %d %s", rec.Code, rec.Body)
+	}
+
+	m := w.create(w.editor, w.folder, "Sales", w.materialized(w.folder, map[string]any{"aggregates": two[:1]}))
+	w.publish(w.editor, m.ID)
+	w.withSideOutputs(42)
+	run, code, body := w.run(w.editor, m.ID)
+	if code != http.StatusAccepted {
+		t.Fatalf("%d %s", code, body)
+	}
+	// the aggregate compiled for the run, and written by the same task as the table
+	var compiled []string
+	for _, c := range w.eng.calls("/semantic/compile") {
+		compiled = append(compiled, fmt.Sprint(c.Body["form"], ":", c.Body["aggregate"]))
+	}
+	if strings.Join(compiled, ",") != "flatten:<nil>,aggregate:per cliente" {
+		t.Errorf("the compilations: %v", compiled)
+	}
+	write := w.eng.last(t, "/tasks/transform-data").Body
+	side, _ := write["side_outputs"].([]any)
+	if len(side) != 1 {
+		t.Fatalf("the side outputs of the write: %v", write["side_outputs"])
+	}
+	one := side[0].(map[string]any)
+	if one["name"] != "per cliente" || one["input_key"] != write["output_key"] || !strings.HasPrefix(fmt.Sprint(one["output_key"]), fmt.Sprintf("semantic/%d/", m.ID)) {
+		t.Errorf("the side output: %v", one)
+	}
+	if ops, isList := one["operations"].([]any); !isList || len(ops) == 0 {
+		t.Errorf("the chain of an aggregate is %T, not a list", one["operations"])
+	}
+	// until the run closes the files are not offered
+	w.ask(w.viewer, m.ID, map[string]any{"measures": []string{"Ricavi"}})
+	if w.eng.last(t, "/semantic/query").Body["aggregates"] != nil {
+		t.Errorf("aggregates offered before the run closed")
+	}
+	// the run's record: where each one is; once closed, its rows
+	if got := aggregatesOf(w, run.RunID); len(got) != 1 || got[0].Name != "per cliente" || got[0].Rows != nil || strings.Join(got[0].Grain, "|") != "Cliente" || got[0].Parts != "sig-1" {
+		t.Errorf("the record at launch: %+v", got)
+	}
+	w.finish(w.editor, run.RunID)
+	first := aggregatesOf(w, run.RunID)
+	if len(first) != 1 || first[0].Rows == nil || *first[0].Rows != 42 || first[0].Key != one["output_key"] {
+		t.Fatalf("the record once closed: %+v", first)
+	}
+	// the runs list says what each run wrote
+	rec = w.call(w.editor, http.MethodGet, w.path(m.ID, "/runs"), nil)
+	if !strings.Contains(rec.Body.String(), `"aggregates":[{"name":"per cliente","rows":42}]`) {
+		t.Errorf("the runs: %s", rec.Body)
+	}
+
+	// asked: the engine is offered the files of the run the table comes from
+	w.ask(w.viewer, m.ID, map[string]any{"measures": []string{"Ricavi"}})
+	offered, _ := w.eng.last(t, "/semantic/query").Body["aggregates"].([]any)
+	if len(offered) != 1 {
+		t.Fatalf("aggregates offered: %v", offered)
+	}
+	o := offered[0].(map[string]any)
+	if o["name"] != "per cliente" || o["parts"] != "sig-1" || o["key"] != first[0].Key || o["bucket"] == "" || fmt.Sprint(o["rows"]) != "42" {
+		t.Errorf("the aggregate offered: %v", o)
+	}
+	// the draft is never answered from them
+	w.ask(w.editor, m.ID, map[string]any{"measures": []string{"Ricavi"}, "version": "draft"})
+	if w.eng.last(t, "/semantic/query").Body["aggregates"] != nil {
+		t.Errorf("the draft was offered aggregates")
+	}
+	// the audit says which aggregate answered
+	w.eng.on(func(a semanticAsked) (int, string) {
+		if a.Path == "/semantic/query" {
+			return 200, `{"columns": [], "rows": [], "truncated": false, "warnings": [], "tables": [], "aggregate": "per cliente"}`
+		}
+		return w.eng.defaults(a)
+	})
+	w.ask(w.viewer, m.ID, map[string]any{"measures": []string{"Ricavi"}})
+	if got := w.audited("semantic_model.query"); len(got) == 0 || got[len(got)-1]["detail"].(map[string]any)["aggregate"] != "per cliente" {
+		t.Errorf("the audit does not say the aggregate: %v", got)
+	}
+	// explain says which was read, and the answer without it does not
+	w.eng.on(func(a semanticAsked) (int, string) {
+		if a.Path == "/semantic/query" {
+			return 200, `{"columns": [], "rows": [], "truncated": false, "warnings": [], "tables": [], "aggregate": "per cliente", "chain": [{"type": "group_by"}]}`
+		}
+		return w.eng.defaults(a)
+	})
+	explained := w.call(w.editor, http.MethodPost, w.path(m.ID, "/query"), map[string]any{"measures": []string{"Ricavi"}, "explain": true})
+	if !strings.Contains(explained.Body.String(), `"aggregate":"per cliente"`) {
+		t.Errorf("explain: %s", explained.Body)
+	}
+	if plain := w.call(w.viewer, http.MethodPost, w.path(m.ID, "/query"), map[string]any{"measures": []string{"Ricavi"}}); strings.Contains(plain.Body.String(), "aggregate") {
+		t.Errorf("an answer without explain names the aggregate: %s", plain.Body)
+	}
+
+	// the next run replaces the files: the old ones are queued for deletion, and a new publication makes them stale
+	w.withSideOutputs(50)
+	again, code, body := w.run(w.editor, m.ID)
+	if code != http.StatusAccepted {
+		t.Fatalf("%d %s", code, body)
+	}
+	w.finish(w.editor, again.RunID)
+	if n := w.count(`SELECT count(*) FROM pending_blob_deletions WHERE key = $1`, first[0].Key); n != 1 {
+		t.Errorf("the files of the run before are not queued for deletion: %d", n)
+	}
+	body2 := w.read(w.call(w.editor, http.MethodGet, w.path(m.ID, ""), nil).Body)
+	if rec := w.call(w.editor, http.MethodPatch, w.path(m.ID, ""), map[string]any{"model": w.materialized(w.folder, map[string]any{
+		"aggregates": []any{map[string]any{"name": "per cliente", "grain": []any{"Cliente"}}},
+		"measures":   []any{map[string]any{"name": "Costi", "expression": "SUM([sales.cost])"}}}), "base_hash": body2.DraftHash}); rec.Code != http.StatusOK {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	w.publish(w.editor, m.ID)
+	w.ask(w.viewer, m.ID, map[string]any{"measures": []string{"Costi"}})
+	if got := w.eng.last(t, "/semantic/query").Body; got["aggregates"] != nil || got["flat"] != nil {
+		t.Errorf("a new publication is asked from the files of the version before: %v", got)
+	}
+}
+
+func TestTheAggregatesOfARunThatFailedAreQueuedForDeletion(t *testing.T) {
+	w := newSemanticWorld(t)
+	m := w.create(w.editor, w.folder, "Sales", w.materialized(w.folder, map[string]any{"aggregates": []any{map[string]any{"name": "a", "grain": []any{"Cliente"}}}}))
+	w.publish(w.editor, m.ID)
+	run, code, body := w.run(w.editor, m.ID)
+	if code != http.StatusAccepted {
+		t.Fatalf("%d %s", code, body)
+	}
+	key := aggregatesOf(w, run.RunID)[0].Key
+	w.eng.tasksAre("FAILURE")
+	if rec := w.call(w.editor, http.MethodGet, fmt.Sprintf("/runs/%d", run.RunID), nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "FAILURE") {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if n := w.count(`SELECT count(*) FROM pending_blob_deletions WHERE key = $1`, key); n != 1 {
+		t.Errorf("the file of a failed run is not queued for deletion: %d", n)
+	}
+	// and nothing is offered from it
+	w.ask(w.viewer, m.ID, map[string]any{"measures": []string{"Ricavi"}})
+	if w.eng.last(t, "/semantic/query").Body["aggregates"] != nil {
+		t.Errorf("offered the aggregates of a failed run")
+	}
+}
+
+func TestAnAggregateFilesFollowTheModelIntoTheTrashAndOut(t *testing.T) {
+	w := newSemanticWorld(t)
+	m := w.create(w.editor, w.folder, "Sales", w.materialized(w.folder, map[string]any{"aggregates": []any{map[string]any{"name": "a", "grain": []any{"Cliente"}}}}))
+	w.publish(w.editor, m.ID)
+	w.withSideOutputs(7)
+	run, code, body := w.run(w.editor, m.ID)
+	if code != http.StatusAccepted {
+		t.Fatalf("%d %s", code, body)
+	}
+	w.finish(w.editor, run.RunID)
+	key := aggregatesOf(w, run.RunID)[0].Key
+	// a person who cannot see the table does not read the rows of its aggregate (they count the model's groups over every row)
+	if _, err := w.db.Exec(w.ctx, `UPDATE datasources SET project_id = $1 WHERE project_id = $2 AND name = 'Wide'`, w.folderOf("Elsewhere"), w.folder); err != nil {
+		t.Fatal(err)
+	}
+	rec := w.call(w.viewer, http.MethodGet, w.path(m.ID, "/runs"), nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"aggregates":[{"name":"a","rows":null}]`) {
+		t.Errorf("the rows of an aggregate to someone who does not see the table: %d %s", rec.Code, rec.Body)
+	}
+	// deleted: its files are queued for as long as the trash keeps it, and a restore takes them out of the queue
+	if rec := w.call(w.editor, http.MethodDelete, w.path(m.ID, ""), nil); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete: %d %s", rec.Code, rec.Body)
+	}
+	if n := w.count(`SELECT count(*) FROM pending_blob_deletions WHERE key = $1 AND reason = $2`, key, semanticFilesReason(m.ID)); n != 1 {
+		t.Fatalf("the files of a deleted model are not queued: %d", n)
+	}
+}

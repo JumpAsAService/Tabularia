@@ -6,7 +6,7 @@ The engine compiles the model's formulas and the question into a chain of the fl
 it on the preview worker, as `/tasks/preview` runs a chain. See app/semantic/__init__.py for the JSON.
 
 - POST /semantic/check: the problems of a model, item by item, and with `keys` the keys that repeat.
-- POST /semantic/compile: the chain of a question, or of the `flatten` form (the wide table).
+- POST /semantic/compile: the chain of a question, or of the `flatten` form (the wide table), or of an `aggregate`.
 - POST /semantic/query: compiles and runs a question: columns, rows, truncated, warnings (`chain` with `explain`).
 - POST /semantic/readers: of the people who may read a folder, those who would not see every row of the written table.
 """
@@ -35,8 +35,12 @@ class SemanticCheck(SemanticRequest):
 
 
 class SemanticCompile(SemanticRequest):
-    form: Literal["question", "flatten"] = Field(..., description="question, or flatten (the wide table, for the model's run)")
+    form: Literal["question", "flatten", "aggregate"] = Field(
+        ..., description="question, flatten (the wide table, for the model's run) or aggregate (one aggregate's writing)")
     question: Optional[dict] = None
+    aggregate: Optional[str] = Field(default=None, max_length=300, description="With form=aggregate: the aggregate's name")
+    wide: Optional[dict] = Field(default=None, description="With form=aggregate: where the wide table the aggregate is worked out from is written, {bucket, key}")
+    aggregates: Optional[list[dict]] = Field(default=None, max_length=100, description="A question may be asked of one of these written aggregates: [{name, bucket, key, rows?, parts}]")
     asker: Optional[dict[str, Any]] = Field(default=None, description="Who asks, for the row rules: {login, email, groups}")
     now: Optional[str] = Field(default=None, max_length=40, description="ISO date-time TODAY() reads (default: the engine's clock)")
     flat: Optional[dict] = Field(default=None, description="Ask the materialized table: {bucket, key, columns: [{name, dtype}]}")
@@ -48,6 +52,7 @@ class SemanticQuery(SemanticRequest):
     asker: Optional[dict[str, Any]] = Field(default=None, description="Who asks, for the row rules: {login, email, groups}")
     now: Optional[str] = Field(default=None, max_length=40, description="ISO date-time TODAY() reads (default: the engine's clock)")
     flat: Optional[dict] = Field(default=None, description="Ask the materialized table: {bucket, key, columns: [{name, dtype}]}")
+    aggregates: Optional[list[dict]] = Field(default=None, max_length=100, description="A question may be asked of one of these written aggregates: [{name, bucket, key, rows?}]")
     explain: bool = Field(default=False, description="Also answer `chain`: the operations, with sources and the rules' values")
 
 

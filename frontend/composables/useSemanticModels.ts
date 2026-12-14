@@ -76,6 +76,8 @@ export interface SemanticRun {
   /** the published version it wrote */
   version: number | null
   warnings: SemanticWarning[]
+  /** the aggregate files a successful run wrote, with their rows */
+  aggregates?: { name: string, rows: number | null }[]
 }
 
 /** A published version in the list of versions: no model. */

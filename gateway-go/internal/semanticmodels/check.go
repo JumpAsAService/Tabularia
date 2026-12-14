@@ -28,6 +28,11 @@ const (
 	MaxLevels      = 20
 	MaxKeyPairs    = 8
 	MaxRowRules    = 20
+	// MaxAggregates is how many aggregate tables a model may have: each is a file written at every run and a
+	// candidate the engine looks at for every question.
+	MaxAggregates = 20
+	// MaxGrain is how many attributes (or date levels) one aggregate's grain may hold.
+	MaxGrain = 16
 	// MaxSemiAdditive is how many attributes a measure may be non-additive along (time, a scenario,
 	// a snapshot…): a handful; each one adds a step to the engine's chain.
 	MaxSemiAdditive = 8
@@ -92,6 +97,14 @@ type Definition struct {
 	Mode         string
 	Materialized *Materialized
 	RowRules     []RowRule
+	Aggregates   []Aggregate
+}
+
+// Aggregate is the model summed at a grain: a table of the grain's attributes and the parts of the measures,
+// written by the run that writes the materialized table and read by the questions it can answer.
+type Aggregate struct {
+	Name  string
+	Grain []string
 }
 
 // Table is the facts' or a dimension's: an alias, a datasource of the catalog and, for a
@@ -380,7 +393,7 @@ func Check(raw []byte, publish bool) (*Definition, []Problem) {
 
 func (c *checker) definition(top any, publish bool) *Definition {
 	o, _ := c.object(top, "", "The model", "format", "facts", "tables", "attributes", "hierarchies", "measures", "mode",
-		"materialized", "row_rules", "diagram")
+		"materialized", "row_rules", "aggregates", "diagram")
 	if o == nil {
 		return nil
 	}
@@ -632,7 +645,60 @@ func (c *checker) definition(top any, publish bool) *Definition {
 		}
 		def.RowRules = append(def.RowRules, r)
 	}
+	c.aggregates(o, def, attrByName, publish)
 	return def
+}
+
+// aggregates checks the model's aggregates: each has a name of its own and a grain that is not empty, made of
+// attributes of the model or date levels (`Attribute.year`), each once. They are written by the run that writes the
+// table, so a published version that has them is materialized.
+func (c *checker) aggregates(o map[string]any, def *Definition, attrs map[string]Attribute, publish bool) {
+	names := map[string]bool{}
+	for i, av := range c.list(o, "aggregates", "", "The model", MaxAggregates) {
+		path := index("aggregates", i)
+		ao, _ := c.object(av, path, "An aggregate", "name", "grain")
+		if ao == nil {
+			continue
+		}
+		a := Aggregate{Name: c.name(ao, path, "An aggregate")}
+		it := "An aggregate"
+		if a.Name != "" {
+			it = "aggregate «" + a.Name + "»"
+			if names[a.Name] {
+				c.add(join(path, "name"), it, "The name «%s» is already used by another aggregate", a.Name)
+			}
+			names[a.Name] = true
+		}
+		grain := c.list(ao, "grain", path, it, MaxGrain)
+		if len(grain) == 0 {
+			c.add(join(path, "grain"), it, "An aggregate needs at least one attribute in its grain")
+		}
+		seen := map[string]bool{}
+		for k, gv := range grain {
+			gp := index(join(path, "grain"), k)
+			s, isStr := gv.(string)
+			if !isStr || s == "" {
+				c.add(gp, it, "A grain is made of names of attributes")
+				continue
+			}
+			if seen[s] {
+				c.add(gp, it, "«%s» is in the grain twice", s)
+			}
+			seen[s] = true
+			if !levelExists(s, attrs) {
+				c.add(gp, it, "«%s» is no attribute of the model, nor a date level of one that has «dates»: a date level is written <attribute>.<%s>",
+					s, strings.Join(DateLevels, "|"))
+			}
+			a.Grain = append(a.Grain, s)
+		}
+		def.Aggregates = append(def.Aggregates, a)
+	}
+	if publish && len(def.Aggregates) > 0 && def.Mode != ModeMaterialized {
+		c.add("aggregates", "The model", "Aggregates are written by the run that writes the materialized table: make the model materialized, or take them out")
+	}
+	if def.Aggregates == nil {
+		def.Aggregates = []Aggregate{}
+	}
 }
 
 // MaxDiagramCoord bounds a position of the canvas: far beyond anything drawn, short of what a

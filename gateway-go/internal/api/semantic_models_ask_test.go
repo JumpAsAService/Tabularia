@@ -84,6 +84,11 @@ func (e *semanticEngine) defaults(a semanticAsked) (int, string) {
 	}
 	// piece 6: the wide table's chain, the readers of a folder and the engine's tasks
 	switch {
+	case a.Path == "/semantic/compile" && a.Body["form"] == "aggregate":
+		// an aggregate is worked out from the wide table the same task writes
+		wide, _ := a.Body["wide"].(map[string]any)
+		return 200, fmt.Sprintf(`{"empty": false, "plan": {"bucket": %q, "input_key": %q, "operations": [{"type": "group_by", "params": {}}],
+			"columns": [], "tables": [], "warnings": [], "aggregate": %q, "parts": "sig-1"}}`, wide["bucket"], wide["key"], a.Body["aggregate"])
 	case a.Path == "/semantic/compile":
 		return 200, `{"empty": false, "plan": {"bucket": "data-prep", "input_key": "datasets/sales.parquet",
 			"operations": [{"type": "select", "params": {"columns": ["Cliente"]}}], "columns": [{"name": "Cliente", "kind": "text", "format": ""}],

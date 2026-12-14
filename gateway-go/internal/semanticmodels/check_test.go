@@ -59,6 +59,37 @@ func list(m map[string]any, key string) []any      { return m[key].([]any) }
 func obj(v any) map[string]any                     { return v.(map[string]any) }
 func table(m map[string]any, i int) map[string]any { return obj(list(m, "tables")[i]) }
 
+func TestAnAggregateIsReadAndKeepsItsGrainInOrder(t *testing.T) {
+	def, problems := Check(edited(t, func(m map[string]any) {
+		m["aggregates"] = []any{map[string]any{"name": "per regione", "grain": []any{"Regione", "Data ordine.year"}},
+			map[string]any{"name": "per cliente", "grain": []any{"Cliente"}}}
+	}), true)
+	if len(problems) > 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	if len(def.Aggregates) != 2 || def.Aggregates[0].Name != "per regione" || strings.Join(def.Aggregates[0].Grain, "|") != "Regione|Data ordine.year" {
+		t.Errorf("read wrong: %+v", def.Aggregates)
+	}
+	if d, _ := Check([]byte(valid), true); d.Aggregates == nil || len(d.Aggregates) != 0 {
+		t.Errorf("a model with none has an empty list: %+v", d.Aggregates)
+	}
+}
+
+func TestAggregatesOfALiveDraftAreKeptAndOnlyAPublicationRefusesThem(t *testing.T) {
+	live := edited(t, func(m map[string]any) {
+		m["mode"] = "live"
+		delete(m, "materialized")
+		delete(m, "row_rules")
+		m["aggregates"] = []any{map[string]any{"name": "a", "grain": []any{"Regione"}}}
+	})
+	if _, problems := Check(live, false); len(problems) > 0 {
+		t.Errorf("a draft may be switched to live and back without losing its aggregates: %v", problems)
+	}
+	if _, problems := Check(live, true); len(problems) == 0 {
+		t.Error("a published live model with aggregates has nothing to write them")
+	}
+}
+
 func TestTheSpecsOwnModelIsValid(t *testing.T) {
 	def, problems := Check([]byte(valid), true)
 	if len(problems) > 0 {
@@ -253,6 +284,47 @@ func TestEachWayAModelCanBeWrong(t *testing.T) {
 			}
 			m["measures"] = ms
 		}, "measures", "more than"},
+		{"an aggregate with no name", func(m map[string]any) { m["aggregates"] = []any{map[string]any{"grain": []any{"Regione"}}} },
+			"aggregates[0].name", "needed"},
+		{"two aggregates of one name", func(m map[string]any) {
+			m["aggregates"] = []any{map[string]any{"name": "a", "grain": []any{"Regione"}}, map[string]any{"name": "a", "grain": []any{"Cliente"}}}
+		}, "aggregates[1].name", "already used"},
+		{"an aggregate with no grain", func(m map[string]any) { m["aggregates"] = []any{map[string]any{"name": "a", "grain": []any{}}} },
+			"aggregates[0].grain", "at least one"},
+		{"an aggregate of an attribute that is not there", func(m map[string]any) {
+			m["aggregates"] = []any{map[string]any{"name": "a", "grain": []any{"Regione", "Paese"}}}
+		}, "aggregates[0].grain[1]", "no attribute"},
+		{"a date level of an attribute with no dates", func(m map[string]any) {
+			m["aggregates"] = []any{map[string]any{"name": "a", "grain": []any{"Cliente.year"}}}
+		}, "aggregates[0].grain[0]", "no attribute"},
+		{"an attribute twice in a grain", func(m map[string]any) {
+			m["aggregates"] = []any{map[string]any{"name": "a", "grain": []any{"Regione", "Regione"}}}
+		}, "aggregates[0].grain[1]", "twice"},
+		{"a grain that is not names", func(m map[string]any) { m["aggregates"] = []any{map[string]any{"name": "a", "grain": []any{3}}} },
+			"aggregates[0].grain[0]", "names of attributes"},
+		{"an aggregate with an unknown field", func(m map[string]any) {
+			m["aggregates"] = []any{map[string]any{"name": "a", "grain": []any{"Regione"}, "rows": 3}}
+		}, "aggregates[0].rows", "not a field"},
+		{"a grain too large", func(m map[string]any) {
+			var g []any
+			for i := 0; i <= MaxGrain; i++ {
+				g = append(g, "Regione")
+			}
+			m["aggregates"] = []any{map[string]any{"name": "a", "grain": g}}
+		}, "aggregates[0].grain", "more than"},
+		{"too many aggregates", func(m map[string]any) {
+			var as []any
+			for i := 0; i <= MaxAggregates; i++ {
+				as = append(as, map[string]any{"name": fmt.Sprintf("a%d", i), "grain": []any{"Regione"}})
+			}
+			m["aggregates"] = as
+		}, "aggregates", "more than"},
+		{"aggregates on a live model that is published", func(m map[string]any) {
+			m["mode"] = "live"
+			delete(m, "materialized")
+			delete(m, "row_rules")
+			m["aggregates"] = []any{map[string]any{"name": "a", "grain": []any{"Regione"}}}
+		}, "aggregates", "materialized"},
 		{"tables that is not a list", func(m map[string]any) { m["tables"] = "none" }, "tables", "must be a list"},
 		{"facts that is not an object", func(m map[string]any) { m["facts"] = "sales" }, "facts", "object"},
 	} {

@@ -3,12 +3,12 @@
 // and the row rules, each with its problems, a button to add one and one to remove it. An item is
 // opened in the inspector below by clicking it.
 import { useI18n } from 'vue-i18n'
-import { CircleAlert, ListTree, Plus, Ruler, ShieldCheck, X } from 'lucide-vue-next'
+import { CircleAlert, Layers, ListTree, Plus, Ruler, ShieldCheck, X } from 'lucide-vue-next'
 import {
-  addHierarchy, addMeasure, addRowRule, hierarchiesOf, isSemiAdditive, measuresOf, problemsAt, removeHierarchy, removeMeasure, removeRowRule, rowRulesOf, sameSel,
+  addAggregate, addHierarchy, addMeasure, addRowRule, aggregateState, aggregatesOf, hierarchiesOf, isSemiAdditive, measuresOf, problemsAt, removeAggregate, removeHierarchy, removeMeasure, removeRowRule, rowRulesOf, sameSel,
   type SmDatasource, type SmModel, type SmSel,
 } from '~/composables/semanticDesign'
-import type { SemanticProblem } from '~/composables/useSemanticModels'
+import type { SemanticProblem, SemanticRun } from '~/composables/useSemanticModels'
 
 const props = defineProps<{
   model: SmModel
@@ -16,6 +16,11 @@ const props = defineProps<{
   problems: SemanticProblem[]
   editable: boolean
   selection: SmSel
+  /** the published version and the runs of the model (newest first), to say which aggregates are written */
+  publishedVersion?: number | null
+  /** the aggregates of the published version (the runs write those, not the draft's) */
+  publishedAggregates?: { name: string, grain: string[] }[]
+  runs?: SemanticRun[]
 }>()
 const emit = defineEmits<{
   (e: 'edit', model: SmModel, structural: boolean): void
@@ -47,6 +52,15 @@ function dropHierarchy(i: number) {
   edit(removeHierarchy(props.model, i), true)
   if (props.selection?.kind === 'hierarchy') select(null)
 }
+function newAggregate() {
+  const next = addAggregate(props.model, t('semanticDesigner.newAggregate'))
+  edit(next, true)
+  select({ kind: 'aggregate', key: aggregatesOf(next).length - 1 })
+}
+function dropAggregate(i: number) {
+  edit(removeAggregate(props.model, i), true)
+  if (props.selection?.kind === 'aggregate') select(null)
+}
 function newRule() {
   const next = addRowRule(props.model)
   edit(next, true)
@@ -58,9 +72,18 @@ function dropRule(i: number) {
 }
 
 // a problem or a warning on an element, in words
-const badge = (kind: 'measures' | 'hierarchies' | 'row_rules', index: number) => problemsAt(props.problems, kind, index)
+const badge = (kind: 'measures' | 'hierarchies' | 'row_rules' | 'aggregates', index: number) => problemsAt(props.problems, kind, index)
 const semiTitle = (x: { semi_additive?: { attribute: string, take: string }[] }) =>
   t('semanticDesigner.semiBadgeTitle', { list: (x.semi_additive ?? []).map((i) => `${i.attribute}: ${t(`semanticDesigner.semiTake_${i.take}`)}`).join(' → ') })
+/** Whether the aggregate is written for the published version, in words. */
+function stateText(a: { name: string, grain: string[] }): string {
+  const s = aggregateState(props.model, props.publishedVersion ?? null, props.runs ?? [], a, props.publishedAggregates ?? [])
+  if (s.state === 'notPublished') return t('semanticDesigner.aggregateNotPublished')
+  if (s.state === 'changed') return t('semanticDesigner.aggregateChanged')
+  if (s.state === 'needsMaterialized') return t('semanticDesigner.aggregateNeedsMaterialized')
+  if (s.state === 'written') return s.rows == null ? t('semanticDesigner.aggregateWrittenUncounted', { version: s.version }) : t('semanticDesigner.aggregateWritten', { version: s.version, rows: s.rows }, s.rows)
+  return s.version == null ? t('semanticDesigner.aggregateToWriteUnpublished') : t('semanticDesigner.aggregateToWrite', { version: s.version })
+}
 const measureIndex = (name: string) => measuresOf(props.model).findIndex((x) => x.name === name)
 
 </script>
@@ -103,6 +126,25 @@ const measureIndex = (name: string) => measuresOf(props.model).findIndex((x) => 
         </li>
       </ul>
       <button v-if="editable" type="button" class="link" @click="newHierarchy"><Plus :size="12" /> {{ $t('semanticDesigner.addHierarchy') }}</button>
+    </section>
+
+    <section class="grp" :aria-label="$t('semanticDesigner.aggregates')">
+      <h2><Layers :size="14" aria-hidden="true" /> {{ $t('semanticDesigner.aggregates') }}</h2>
+      <ul class="flat">
+        <li v-for="(a, i) in aggregatesOf(model)" :key="i" class="row">
+          <div class="item" :class="{ on: open({ kind: 'aggregate', key: i }) }" role="button" tabindex="0" @click="select({ kind: 'aggregate', key: i })"
+               @keydown.enter.self.prevent="select({ kind: 'aggregate', key: i })" @keydown.space.self.prevent="select({ kind: 'aggregate', key: i })">
+            <span class="nm">{{ a.name }}</span>
+            <span class="src muted">{{ a.grain.join(', ') }}</span>
+            <CircleAlert v-if="badge('aggregates', i).length" :size="13" class="badge" />
+          </div>
+          <button v-if="editable" type="button" class="ico" :aria-label="$t('semanticDesigner.removeAggregate') + ': ' + a.name" @click="dropAggregate(i)"><X :size="13" /></button>
+          <p class="state muted">{{ stateText(a) }}</p>
+          <p v-for="(p, j) in badge('aggregates', i)" :key="j" class="bad" role="alert">{{ p.message }}</p>
+        </li>
+      </ul>
+      <p v-if="!aggregatesOf(model).length" class="muted small">{{ $t('semanticDesigner.noAggregates') }}</p>
+      <button v-if="editable" type="button" class="link" @click="newAggregate"><Plus :size="12" /> {{ $t('semanticDesigner.addAggregate') }}</button>
     </section>
 
     <section class="grp" :aria-label="$t('semanticDesigner.rowRules')">
@@ -149,6 +191,7 @@ const measureIndex = (name: string) => measuresOf(props.model).findIndex((x) => 
 .item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .ico:hover { color: var(--text); background: var(--panel-2); box-shadow: none; }
 .badge { color: var(--danger); flex: none; }
+.state { flex-basis: 100%; margin: 0 0 2px 6px; font-size: 11px; line-height: 1.35; overflow-wrap: anywhere; }
 .bad { margin: 2px 0 2px 24px; font-size: 11.5px; color: var(--danger); line-height: 1.35; overflow-wrap: anywhere; }
 .link { border: 0; background: transparent; box-shadow: none; color: var(--accent-hi); font-size: 12px; padding: 2px 0; display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; }
 .link:hover { box-shadow: none; text-decoration: underline; text-underline-offset: 2px; }

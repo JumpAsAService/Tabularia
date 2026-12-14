@@ -137,7 +137,7 @@ def test_the_service_refuses_what_is_not_a_question_with_a_message_not_a_500(wor
         service.query_payload({**p, "form": "flatten"}, worker.engines)
     with pytest.raises(ModelError, match="A query is a question"):
         service.query_payload(worker.payload(), worker.engines)
-    with pytest.raises(ModelError, match="«form» is question or flatten"):
+    with pytest.raises(ModelError, match="«form» is question, flatten or aggregate"):
         service.compile_payload({k: v for k, v in p.items() if k != "form"}, worker.engines)
     with pytest.raises(ModelError, match="for the model's run"):
         service.compile_payload(worker.payload(form="flatten", asker={"login": "x"}), worker.engines)

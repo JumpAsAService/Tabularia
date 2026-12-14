@@ -1300,6 +1300,16 @@ four tables on the left, the table it wrote on the right, and, if you have a flo
 **Semantic model** cell, the group above it. Ask a question again: the answer comes from the
 written table (the same figures), until the model is published again.
 
+**An aggregate.** In the **Aggregates** group of the model, **Add an aggregate**, name it
+«By category» and give it the grain *Category*. **Publish**, then **Refresh now**: the group says
+«Written for version N» with a few rows (one for each category), written by the same run as the
+table. Ask *Revenue* by *Category* as before, with **Show chain**: it says the question was read
+from the aggregate «By category», with the figure of the question without it. Ask *Revenue* by
+*Channel*: *Channel* is not in the grain, so the table is read and the chain names no aggregate.
+Ask *Orders* by *Category* (a distinct count at exactly the grain) and then *Orders* with no
+attribute: the first is read from the aggregate, the second from the table, since distinct counts
+cannot be added across categories.
+
 **A row rule.** The rule needs a table of who may see what, which you make with a SQL script on
 the catalogue, in `Private tables`. A script on the catalogue reads at least one datasource, so
 each line takes its one row from a single day of `calendar`:

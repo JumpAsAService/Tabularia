@@ -37,6 +37,11 @@ export const SEMI_TAKES: readonly SmSemiTake[] = ['last', 'first', 'min', 'max',
 /** The longest list a measure may have (the gateway's own limit). */
 export const MAX_SEMI_ITEMS = 8
 export interface SmHierarchy { name: string, levels: string[] }
+/** The model summed at a grain: attributes and date levels (`Date.year`), in the order the author gave them. */
+export interface SmAggregate { name: string, grain: string[] }
+/** The most aggregates a model may have, and the most names in a grain (the gateway's own limits). */
+export const MAX_AGGREGATES = 20
+export const MAX_GRAIN = 16
 export interface SmRowRule { attribute: string, permissions: { datasource_id: number | null, who: string, value: string } }
 
 /** The stable keys of the levels `dates: true` adds, in the model's JSON. */
@@ -55,6 +60,7 @@ export const attributesOf = (m: SmModel): SmAttribute[] => list(m, 'attributes')
 export const measuresOf = (m: SmModel): SmMeasure[] => list(m, 'measures')
 export const hierarchiesOf = (m: SmModel): SmHierarchy[] => list(m, 'hierarchies')
 export const rowRulesOf = (m: SmModel): SmRowRule[] => list(m, 'row_rules')
+export const aggregatesOf = (m: SmModel): SmAggregate[] => list(m, 'aggregates')
 
 /** Every table of the model, the facts first. */
 export function allTables(m: SmModel): SmTable[] {
@@ -414,6 +420,8 @@ function dropAttributeUses(m: SmModel, names: string[]): SmModel {
   if (!names.length) return m
   const gone = (lvl: string) => names.includes(lvl) || names.some((n) => lvl.startsWith(`${n}.`))
   m.hierarchies = hierarchiesOf(m).map((h) => ({ ...h, levels: h.levels.filter((l) => !gone(l)) })).filter((h) => h.levels.length)
+  // an aggregate loses that name from its grain (one left with none is refused by the check, until it is changed or removed)
+  if (aggregatesOf(m).length) m.aggregates = aggregatesOf(m).map((a) => ({ ...a, grain: a.grain.filter((g) => !gone(g)) }))
   // the row rules stay: a rule taken out with its attribute would open the rows to everyone. One naming
   // an attribute that is gone is refused by the check, so the person changes it or removes it themselves.
   return m
@@ -448,6 +456,7 @@ export function renameItem(m: SmModel, from: string, to: string): SmModel {
     for (const i of x.semi_additive ?? []) if (i.attribute === from) i.attribute = name
   }
   for (const h of hierarchiesOf(next)) h.levels = h.levels.map((l) => (l === from ? name : l.startsWith(`${from}.`) ? `${name}${l.slice(from.length)}` : l))
+  for (const a of aggregatesOf(next)) a.grain = a.grain.map((l) => (l === from ? name : l.startsWith(`${from}.`) ? `${name}${l.slice(from.length)}` : l))
   for (const r of rowRulesOf(next)) if (r.attribute === from) r.attribute = name
   return next
 }
@@ -572,6 +581,57 @@ export function removeHierarchy(m: SmModel, index: number): SmModel {
   const next = clone(m)
   next.hierarchies = hierarchiesOf(next).filter((_, i) => i !== index)
   return next
+}
+
+// ── aggregates ───────────────────────────────────────────────────────────────
+
+export function addAggregate(m: SmModel, name: string, grain: string[] = []): SmModel {
+  const next = clone(m)
+  next.aggregates = [...aggregatesOf(next), { name: uniqueName(name, aggregatesOf(next).map((a) => a.name)), grain }]
+  return next
+}
+
+export function patchAggregate(m: SmModel, index: number, patch: Partial<SmAggregate>): SmModel {
+  const next = clone(m)
+  const a = aggregatesOf(next)[index]
+  if (a) Object.assign(a, patch)
+  return next
+}
+
+/** Takes an aggregate out; a model with none has no `aggregates` key. */
+export function removeAggregate(m: SmModel, index: number): SmModel {
+  const next = clone(m)
+  next.aggregates = aggregatesOf(next).filter((_, i) => i !== index)
+  if (!next.aggregates.length) delete next.aggregates
+  return next
+}
+
+/** What the designer says of an aggregate, from the PUBLISHED version (what the runs write) and the runs (newest
+ * first), not from the draft on screen: `written` (the published version has it, with this grain, and the latest
+ * successful run wrote it for that version, with its rows when it says), `toWrite` (the published version has it and
+ * no run wrote it yet: published again since, or never run), `notPublished` (the draft has it and the published
+ * version does not), `changed` (the published version has one of that name with another grain) or
+ * `needsMaterialized` (the draft is live: nothing writes them). The runs are what the gateway lists, so a list that
+ * is short of the one that wrote it says `toWrite`: a hint, never a block. */
+export type SmAggregateState =
+  | { state: 'written', version: number, rows: number | null }
+  | { state: 'toWrite', version: number | null }
+  | { state: 'notPublished' }
+  | { state: 'changed' }
+  | { state: 'needsMaterialized' }
+
+export function aggregateState(
+  model: SmModel, publishedVersion: number | null, runs: { status: string, version: number | null, aggregates?: { name: string, rows: number | null }[] }[],
+  aggregate: SmAggregate, published: SmAggregate[],
+): SmAggregateState {
+  if (model.mode !== 'materialized') return { state: 'needsMaterialized' }
+  if (publishedVersion == null) return { state: 'toWrite', version: null }
+  const there = published.find((a) => a.name === aggregate.name)
+  if (!there) return { state: 'notPublished' }
+  if (JSON.stringify([...there.grain].sort()) !== JSON.stringify([...aggregate.grain].sort())) return { state: 'changed' }
+  const last = runs.find((r) => r.status === 'SUCCESS')
+  const hit = last && last.version === publishedVersion ? (last.aggregates ?? []).find((a) => a.name === aggregate.name) : undefined
+  return hit ? { state: 'written', version: publishedVersion, rows: hit.rows } : { state: 'toWrite', version: publishedVersion }
 }
 
 // ── row rules ────────────────────────────────────────────────────────────────
@@ -927,11 +987,11 @@ export function lostEditing(f: SmFailure): boolean {
 // ── problems by element ──────────────────────────────────────────────────────
 
 /** Where a problem is: a kind of element and its place in the list, or the model as a whole. */
-export interface ProblemSpot { kind: 'facts' | 'tables' | 'attributes' | 'measures' | 'hierarchies' | 'row_rules' | 'materialized' | 'model', index: number | null, field: string }
+export interface ProblemSpot { kind: 'facts' | 'tables' | 'attributes' | 'measures' | 'hierarchies' | 'row_rules' | 'aggregates' | 'materialized' | 'model', index: number | null, field: string }
 
 /** `tables[1].join.from` is the `join.from` of table 1; `facts.datasource_id` the facts'. */
 export function spotOf(path: string): ProblemSpot {
-  const m = /^(tables|attributes|measures|hierarchies|row_rules)\[(\d+)\]\.?(.*)$/.exec(path)
+  const m = /^(tables|attributes|measures|hierarchies|row_rules|aggregates)\[(\d+)\]\.?(.*)$/.exec(path)
   if (m) return { kind: m[1] as ProblemSpot['kind'], index: Number(m[2]), field: m[3] }
   const w = /^(facts|materialized)\.?(.*)$/.exec(path)
   if (w) return { kind: w[1] as ProblemSpot['kind'], index: null, field: w[2] }
@@ -1085,6 +1145,7 @@ export type SmSel =
   | { kind: 'measure', key: string }
   | { kind: 'hierarchy', key: number }
   | { kind: 'rule', key: number }
+  | { kind: 'aggregate', key: number }
   | null
 
 export const sameSel = (a: SmSel, b: SmSel) => !!a && !!b && a.kind === b.kind && a.key === b.key
@@ -1100,6 +1161,7 @@ export function selectionIn(m: SmModel, sel: SmSel): SmSel {
     case 'measure': return measuresOf(m).some((x) => x.name === sel.key) ? sel : null
     case 'hierarchy': return sel.key >= 0 && sel.key < hierarchiesOf(m).length ? sel : null
     case 'rule': return sel.key >= 0 && sel.key < rowRulesOf(m).length ? sel : null
+    case 'aggregate': return sel.key >= 0 && sel.key < aggregatesOf(m).length ? sel : null
   }
   return null
 }
@@ -1153,6 +1215,7 @@ export function spotOfSelection(m: SmModel, sel: SmSel): { kind: ProblemSpot['ki
   if (sel.kind === 'attribute') return { kind: 'attributes', index: attributesOf(m).findIndex((a) => a.name === sel.key) }
   if (sel.kind === 'measure') return { kind: 'measures', index: measuresOf(m).findIndex((x) => x.name === sel.key) }
   if (sel.kind === 'hierarchy') return { kind: 'hierarchies', index: sel.key }
+  if (sel.kind === 'aggregate') return { kind: 'aggregates', index: sel.key }
   return { kind: 'row_rules', index: sel.key }
 }
 

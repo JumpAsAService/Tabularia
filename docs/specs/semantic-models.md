@@ -149,6 +149,8 @@ endpoint, data APIs, the assistant) come later, each with its own spec.
   attribute, levels `<name>.year`, `<name>.month`, `<name>.day`; an ordinary hierarchy from then
   on, that goes with the date's levels when the attribute stops being a date. A date that has none
   (a model made before) offers a button that adds it. Nothing of this is in the gateway or the engine.
+- `aggregates`: `[{"name": "…", "grain": ["Regione", "Data ordine.year"]}]`, the model summed at a grain, written by
+  the run of a materialized model and read by the questions it can answer (see «Aggregates»).
 - `measures[].format`: the report formats; `description`, `certified` (a badge, set by
   whoever has EDIT) optional.
 - `mode`: `live` or `materialized`. `materialized` holds the output's name and folder;
@@ -846,9 +848,9 @@ Decided with the owner on 2026-12-12; the gateway (`api/semantic_models_ask.go`,
 - **The page's failures.** A failed first read shows its words and a **Try again** button. A 403 on a save, a check or a publication
   turns the page read-only with a message (what was typed stays on screen).
 
-## Aggregates (next step, after the question's columns and drill-down)
+## Aggregates
 
-Decided 2026-12-14. A question on the live model or on the wide table reads every fact row
+Decided 2026-12-14, built the same day. A question on the live model or on the wide table reads every fact row
 each time: on 42 million rows that is 8–23 s, nearly all of it reading the files. An
 **aggregate** is the model summed at a grain the author chooses, a table of thousands of
 rows that answers in well under a second.
@@ -868,13 +870,95 @@ rows that answers in well under a second.
   the grain holds the attribute each rule filters; otherwise the aggregate is not used.
 - **Later:** grains suggested from the questions the audit log records most.
 
+### Aggregates: what was decided
+
+Where the text above was silent, the gateway (`semanticmodels/check.go`, `api/semantic_models_run.go`,
+`api/semantic_models_aggregates.go`, `api/runs_reconcile.go`), the engine (`app/semantic/aggregates.py`, `compile.py`,
+`service.py`, `tasks/jobs.py`) and the designer do this. **No migration:** the aggregates are recorded in the run's own
+record, `runs.script`, which already holds the version the run wrote.
+
+**The model**
+
+- `aggregates: [{name, grain}]`, at most 20, each with a name of its own (the rules of any name; unique among the
+  aggregates) and a `grain` of 1 to 16 names, each an attribute or a date level `<attribute>.<level>`, each once. The gateway
+  refuses what does not fit, with the problem at `aggregates[i].name`, `.grain` or `.grain[j]`; the engine's check says
+  the same of a grain that names something the model has not. A draft may have aggregates in any mode (so that the mode
+  can be switched without losing them); **publishing** a model that has aggregates and is not materialized is refused
+  (path `aggregates`): they are written by the run that writes the table, and a run is only for a materialized version.
+  Aggregates of a live model are a later step.
+
+**What is written**
+
+- One file for each aggregate, at the grain: one column for each name of the grain (named as the attributes and the date levels
+  are named in a question), and the **parts** of the measures. A part is a plain aggregate of the facts' rows at that grain, kept once
+  however many measures use it: `SUM(x)`, `COUNT(x)`, `MIN(x)`, `MAX(x)`, `COUNTDISTINCT(x)`, and for `AVG(x)` both its `SUM(x)`
+  and its `COUNT(x)`; `COUNT()` is always there. SUMIF and COUNTIF are the SUM and the COUNT of an `IF`. The columns are
+  `__tab_p<i>`, `i` the order the parts are found in, going over the measures of the version in order: the file and the question
+  that reads it agree on which is which by the model alone. A measure that does not read is left out (the check says why).
+- The chain is worked out **from the wide table** the same task has just written (`/semantic/compile` with `form: "aggregate"`, the
+  aggregate's name and `wide: {bucket, key}`, the key being the task's own output): one grouping by the grain with the parts, over the
+  wide table's columns. So an aggregate agrees with the table a question over a materialized model reads **by construction**, a repeated
+  key included, and the tables are read once for the run, not once more for each of up to 20 aggregates. There are no row rules and no
+  filters: an aggregate holds every row at its grain, and the rules are applied when it is read.
+- **Parts that depend on the moment are not stored.** A part whose argument calls `TODAY()` would freeze the day of the writing; it is left
+  out, and a question that needs it (every measure that uses it) is read from the table. The signature below leaves it out too.
+- **The signature of the parts.** The compile answers `parts`, a short hash of the parts in order (column and canonical key). The run
+  records it with the aggregate and the gateway offers it back with the file; the engine reads the file only when the model would write the
+  same parts now, so that an upgrade that changes their order or their form never makes a question read a column by position wrongly.
+- **The same task as the table.** The gateway puts each chain in the `side_outputs` of the `/tasks/transform-data` that
+  writes the wide table (a file each, under `semantic/<model>/<moment>-<random>-<i>.parquet` in the same bucket), and the
+  worker writes them after the table with the same engine, **streamed to the file as the table is, never through memory or
+  the gateway**. All or none: one that fails fails the task and the files already written are taken off the storage. The run's
+  record gets `aggregates: [{name, grain, key}]` at launch and, when the run closes, the engine's `rows` of each. The files of
+  a run that failed, was stopped (with its orchestration), left queued too long, or whose table the data contract refused are queued for deletion
+  with the grace the table's are; those of the successful run before are queued when a new one succeeds. When a model is deleted its latest run's
+  files are queued for the trash's days plus the grace (a restore takes them out of the queue, «delete now» makes them due; a model restored after they
+  went is asked from its table until its next run).
+- **Registered where the table is.** A question is offered the aggregates of the run the materialized datasource comes from
+  (`snapshot_run_id`), under the same conditions the table is asked under (that run is a success of this model and wrote exactly
+  the version published now; the model's authority reads the datasource). So a new publication makes them stale at once, with no
+  new bookkeeping, and the designer lists, for each, whether the latest successful run wrote it for the published version
+  (`GET /semantic-models/{id}/runs` carries `aggregates: [{name, rows}]`).
+
+**Which one answers**
+
+- The gateway offers `aggregates: [{name, bucket, key, rows}]` to `/semantic/query` with the `flat` it already sends; the engine
+  chooses, because only it knows the formulas. The candidates are tried **smallest first** (by `rows`, then by the grain's size,
+  then by name); one whose file cannot be read, or lacks a column, is passed over. None covers: the table is asked, as before.
+- **Covers**, exactly: (1) every attribute of the rows, the columns and the filters is a name of the grain, or a level of a date
+  that is (the level is computed from the date: `Data.year` from `Data`); (2) for each row rule that is **not `*`** for the asker
+  (an asker that is «ask as» too: the rules are the identity's they are read for), its attribute is itself in the grain; (3) each
+  aggregate of each measure has its part(s) in the file; (4) `COUNTDISTINCT` only when the question's groups (rows and columns) are
+  **exactly** the grain; (5) a semi-additive measure only when every attribute of its list is in the grain and its aggregate is
+  a sum, count, minimum or maximum (an average, or a distinct count, along an attribute would need parts at that attribute that are
+  not kept).
+- **Rebuilt as:** `SUM` as the sum of the sums, `COUNT` as the sum of the counts, `MIN` and `MAX` again, `AVG` as the sum of the
+  sums over the sum of the counts (the division of the language: NULL when there is no count), `COUNTDISTINCT` as it is (the groups
+  are the grain's). The arithmetic around the aggregates is computed after, as always, and a semi-additive measure goes through the same
+  two steps of the chain over the file. The kinds of the columns are those of the tables' answer.
+- **The same answer.** An aggregate is worked out from the wide table, and the tests ask every kind of measure, filters, columns, sorts, row rules and
+  semi-additive measures twice on DuckDB and chDB, over the aggregates and over the wide table, and compare the columns (kind and format) and the rows
+  (floats within 1e-9). **There is no difference, repeated keys included**: both carry the repetition the wide table has. (A model asked over its own
+  tables, with no wide table, is not asked from aggregates: they are offered with the table only.) An aggregate may differ from the table in the last digit of a float, as a sum in another order does.
+- The answer carries `aggregate` (the name) only with `explain`, as the chain is; the engine's own answer carries it whenever one was read.
+  The draft is never answered from an aggregate (it has no run), and neither is a published version whose table is not from it. The
+  audit of `semantic_model.query` carries `aggregate` (the name) when one answered.
+- `GET /semantic-models/{id}/runs` shows `aggregates` with their rows only to whoever may see the written datasource: the rows of an aggregate count
+  the model's groups over every row, which the row rules may hide.
+
+**The designer.** The model's side has an **Aggregates** group beside the hierarchies and the rules: add, rename, remove, and in the
+inspector the grain as a list (add from the attributes and the date levels, move, remove). Each aggregate says what the PUBLISHED version and the runs say of it, not what the draft does:
+«Written for version N: R rows», «To be written…» (published again since, or not run yet), «Not in the published version yet», «The
+published version has one of that name with another grain», or «Written only when the model is materialized». An attribute renamed
+is renamed in the grains; one removed leaves them, and a grain left empty is refused by the check.
+
 ## Not in this spec
 
 - **Consumers** asking a model in its own terms: dashboards and reports picking measures,
   the XMLA endpoint serving a model as a cube, data APIs, the assistant. Each later, on
   the `query` route. The materialized table is usable by all of them already, as a
   datasource.
-- **Aggregate tables** per grain: decided as the next step, see «Aggregates» above.
+- **Aggregates of a live model**, and grains suggested from the audit log: later; see «Aggregates» above.
 - **Time intelligence**, many-to-many joins, role-playing dimensions (the same calendar
   joined twice).
 - **Row-level security on datasources** themselves (on every path to a parquet: flows,

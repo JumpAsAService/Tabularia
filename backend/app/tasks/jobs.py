@@ -352,6 +352,32 @@ def materialize_step_task(self, engine: str, bucket: str, key: str, operations: 
             pass
 
 
+def _write_side_outputs(engine_impl, bucket: str, specs: list[dict[str, Any]], main_key: str) -> list[dict[str, Any]]:
+    """Each side output written by the engine, streamed to its file as the output is. All or none: when one fails,
+    the output and the side files already written are taken off the storage (nothing points at them), and the
+    error goes on up."""
+    written: list[dict[str, Any]] = []
+    current = ""
+    try:
+        for spec in specs:
+            current = spec["output_key"]
+            result = engine_impl.run(
+                source=DataSource(bucket=bucket, key=spec["input_key"]),
+                operations=spec["operations"],
+                destination=DataSource(bucket=bucket, key=current),
+            )
+            written.append({"name": spec.get("name", ""), "key": current, "rows": result.rows_written})
+    except BaseException:
+        storage = get_storage_service()
+        for key in dict.fromkeys([main_key, *(w["key"] for w in written), current]):
+            try:
+                storage.delete_object(bucket, key)
+            except Exception:  # noqa: BLE001 — a file that is not there, or a storage that is down: the original error matters
+                pass
+        raise
+    return written
+
+
 @celery_app.task(name="app.tasks.jobs.transform_data_task")
 def transform_data_task(
     bucket: str,
@@ -364,9 +390,14 @@ def transform_data_task(
     engine: str | None = None,
     contract: dict[str, Any] | None = None,
     publish_parts: dict[str, Any] | None = None,
+    side_outputs: list[dict[str, Any]] | None = None,
 ) -> dict:
     """
     Runs a transformation flow (a whole run) on a parquet of the storage.
+
+    `side_outputs` (`[{name, input_key, output_key, operations}]`): more files the same task writes, each from its
+    own chain over the same bucket (the aggregates of a semantic model). They are written after the output and
+    answered as `side_outputs: [{name, key, rows}]`; one that fails fails the task, and none stays on the storage.
 
     `publish_parts` (`{key, manifest_key, mode, keys, compact_to, sort_keys}`): the Output
     publishes into its datasource by `append` or `delete_insert` (docs/specs/delete-insert.md):
@@ -417,6 +448,9 @@ def transform_data_task(
         "columns": [c.model_dump() for c in result.columns],
         "processed_at": time.time(),
     }
+
+    if side_outputs:
+        out["side_outputs"] = _write_side_outputs(engine_impl, bucket, side_outputs, output_key)
 
     if publish_parts:
         from app.engine import parts_write

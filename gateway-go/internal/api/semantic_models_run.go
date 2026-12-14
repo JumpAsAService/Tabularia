@@ -326,12 +326,20 @@ func (d *Deps) semanticLaunch(ctx context.Context, user *auth.User, model *seman
 		return 0, err
 	}
 	outputKey := runlaunch.SnapshotKey(targetID)
+	// the aggregates, written by the same task as side files, each worked out from the wide table the task has just written
+	side, written, err := d.semanticAggregateChains(ctx, def, content, tables, engineName, user.ID, m.ID, compiled.Plan.Bucket, outputKey)
+	if err != nil {
+		return 0, err
+	}
 	project, _ := sqlscripts.OutputProject(plan.output)
 	body := pyjson.Object{{Key: "bucket", Value: compiled.Plan.Bucket}, {Key: "input_key", Value: compiled.Plan.InputKey},
 		{Key: "operations", Value: operations}, {Key: "output_key", Value: outputKey},
 		{Key: "engine", Value: engineName}}
 	if contract != nil {
 		body = append(body, pyjson.KV{Key: "contract", Value: contract})
+	}
+	if len(side) > 0 {
+		body = append(body, pyjson.KV{Key: "side_outputs", Value: side})
 	}
 	env := d.flowEnv()
 	tx, err := d.DB.Begin(ctx)
@@ -368,7 +376,7 @@ func (d *Deps) semanticLaunch(ctx context.Context, user *auth.User, model *seman
 		warnings = warnings[:smRunWarningsKept]
 	}
 	record := pyjson.Object{{Key: "version", Value: version}, {Key: "datasources", Value: sourceIDs(res.Sources)},
-		{Key: "warnings", Value: rawValues(warnings)}}
+		{Key: "warnings", Value: rawValues(warnings)}, {Key: "aggregates", Value: written}}
 	script, _ := pyjson.Dumps(record, pyjson.Options{EnsureASCII: true})
 	description := fmt.Sprintf("Written by the semantic model «%s»", m.Name)
 	if plan.target != nil && plan.target.Description != "" {
@@ -402,6 +410,50 @@ func (d *Deps) semanticLaunch(ctx context.Context, user *auth.User, model *seman
 			{Key: "datasource", Value: pyjson.Object{{Key: "name", Value: plan.output.Value("name")}, {Key: "project_id", Value: plan.output.Value("project_id")}}},
 			{Key: "datasources", Value: named}, {Key: "key_warnings", Value: int64(semanticKeyWarnings(checked))}}})
 	return runID, nil
+}
+
+// semanticAggregateChains compiles every aggregate of the published version into the chain the run's task writes it
+// with (`side_outputs` of /tasks/transform-data), and the record the run keeps of where each one goes. Each is worked
+// out from the wide table the same task writes first (`wideKey`), so that it agrees with that table by construction and
+// the tables are read once, not once more for each aggregate. The engine writes them as it writes the table: streamed,
+// never through the gateway.
+func (d *Deps) semanticAggregateChains(ctx context.Context, def *semanticmodels.Definition, content string, tables map[string]any,
+	engineName string, userID, modelID int64, bucket, wideKey string) (side []any, written []any, err error) {
+	side, written = []any{}, []any{}
+	stamp := jobs.Now().Format("20060102T150405Z") + "-" + runlaunch.Hex8()
+	for i, a := range def.Aggregates {
+		raw, err := d.semanticEngineCall(ctx, "/semantic/compile", map[string]any{"model": json.RawMessage(content), "tables": tables,
+			"engine": engineName, "slot": fmt.Sprintf("u%d:sema:%d", userID, modelID), "form": "aggregate", "aggregate": a.Name,
+			"wide": map[string]any{"bucket": bucket, "key": wideKey}}, false)
+		if err != nil {
+			return nil, nil, err
+		}
+		var compiled struct {
+			Empty bool `json:"empty"`
+			Plan  struct {
+				InputKey   string          `json:"input_key"`
+				Operations json.RawMessage `json:"operations"`
+				Parts      string          `json:"parts"`
+			} `json:"plan"`
+		}
+		if err := json.Unmarshal(raw, &compiled); err != nil || compiled.Empty || compiled.Plan.InputKey != wideKey || compiled.Plan.Parts == "" || len(compiled.Plan.Operations) == 0 {
+			return nil, nil, fmt.Errorf("the engine's compilation of the aggregate «%s»: %v: %.200s", a.Name, err, raw)
+		}
+		operations, err := pyjson.Loads(string(compiled.Plan.Operations))
+		if err != nil {
+			return nil, nil, fmt.Errorf("the engine's compilation of the aggregate «%s»: %v", a.Name, err)
+		}
+		key := fmt.Sprintf("semantic/%d/%s-%d.parquet", modelID, stamp, i)
+		side = append(side, pyjson.Object{{Key: "name", Value: a.Name}, {Key: "input_key", Value: compiled.Plan.InputKey},
+			{Key: "output_key", Value: key}, {Key: "operations", Value: operations}})
+		grain := make([]any, len(a.Grain))
+		for g, name := range a.Grain {
+			grain[g] = name
+		}
+		written = append(written, pyjson.Object{{Key: "name", Value: a.Name}, {Key: "grain", Value: grain}, {Key: "key", Value: key},
+			{Key: "parts", Value: compiled.Plan.Parts}})
+	}
+	return side, written, nil
 }
 
 func sourceIDs(sources []semanticmodels.Source) []any {
@@ -471,15 +523,29 @@ type semanticRunOut struct {
 	ParentRunID  *int64            `json:"parent_run_id"`
 	Version      *int64            `json:"version"`
 	Warnings     []json.RawMessage `json:"warnings"`
+	// Aggregates are the aggregate files the run wrote, with their rows once it has closed (a run that failed
+	// has none to show: they were not kept).
+	Aggregates []semanticRunAggregateOut `json:"aggregates"`
+}
+
+// semanticRunAggregateOut is one aggregate a run wrote: its name and its rows.
+type semanticRunAggregateOut struct {
+	Name string `json:"name"`
+	Rows *int64 `json:"rows"`
 }
 
 func semanticRunOf(run *runRow) semanticRunOut {
 	o := semanticRunOut{RunID: run.ID, Status: run.Status, TriggerType: run.TriggerType, StartedAt: isoPtr(&run.StartedAt),
 		FinishedAt: isoPtr(run.FinishedAt), Error: run.Error, Rows: run.RowsWritten, DatasourceID: run.DatasourceID,
-		ParentRunID: run.ParentRunID, Warnings: []json.RawMessage{}}
+		ParentRunID: run.ParentRunID, Warnings: []json.RawMessage{}, Aggregates: []semanticRunAggregateOut{}}
 	if rec := semanticmodels.ParseRunRecord(run.Script); rec != nil {
 		v := rec.Version
 		o.Version, o.Warnings = &v, rec.Warnings
+		if run.Status == "SUCCESS" {
+			for _, a := range rec.Aggregates {
+				o.Aggregates = append(o.Aggregates, semanticRunAggregateOut{Name: a.Name, Rows: a.Rows})
+			}
+		}
 	}
 	return o
 }
@@ -609,6 +675,10 @@ func listSemanticModelRuns(d *Deps, w http.ResponseWriter, r *http.Request, p *a
 		}
 		if !sees {
 			o.Rows, o.DatasourceID = nil, nil
+			// the rows of an aggregate say how many groups the model has over every row, which rules may hide from a person
+			for i := range o.Aggregates {
+				o.Aggregates[i].Rows = nil
+			}
 		}
 		out = append(out, o)
 	}

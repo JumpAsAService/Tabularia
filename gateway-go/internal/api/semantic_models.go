@@ -727,12 +727,21 @@ func deleteSemanticModel(d *Deps, w http.ResponseWriter, r *http.Request, p *aut
 	if !ok || !scEnsure(d, w, ctx, c, m.ProjectID, perm.Edit) {
 		return
 	}
-	err := d.semanticStore().DeleteKeeping(ctx, m.ID, m.ProjectID, func(ctx context.Context, tx pgx.Tx) (*trash.Keeper, error) {
+	// the aggregate files of its latest run: nothing points at them once it is gone
+	filesBucket, files, err := d.semanticAggregateFiles(ctx, m.ID)
+	if err != nil {
+		fail(d, w, "semantic models: the aggregate files", err)
+		return
+	}
+	err = d.semanticStore().DeleteKeeping(ctx, m.ID, m.ProjectID, func(ctx context.Context, tx pgx.Tx) (*trash.Keeper, error) {
 		return d.trashOpen(ctx, tx, &p.User, "semantic_model", m.ID, m.Name, &m.ProjectID)
 	})
 	if err != nil {
 		semanticFailure(d, w, "semantic models: deleting the model", err, smNameClash)
 		return
+	}
+	if err := d.queueSemanticFiles(ctx, m.ID, filesBucket, files, d.trashDays() > 0); err != nil {
+		d.Log.Warn("semantic models: the aggregate files of a deleted model were not queued", "model", m.ID, "err", err)
 	}
 	audit.Record(ctx, d.DB, d.Log, audit.Event{Actor: &p.User, Action: "semantic_model.delete", TargetType: scPtrStr("semantic_model"),
 		TargetID: scPtrInt(m.ID), TargetLabel: scPtrStr(m.Name), Detail: pyjson.Object{{Key: "project_id", Value: m.ProjectID}}})

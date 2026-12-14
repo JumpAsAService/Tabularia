@@ -10,7 +10,7 @@ import RdExprInput from '~/components/report/designer/RdExprInput.vue'
 import Select from '~/components/ui/Select.vue'
 import { reverseJoin } from '~/composables/semanticCanvas'
 import {
-  addSemiItem, attributesOf, columnsOfTable, formulaFields, hierarchiesOf, isDateType, joinableFrom, levelChoices, measuresOf, moveSemiItem, patchAttribute, patchHierarchy,
+  addSemiItem, aggregatesOf, attributesOf, columnsOfTable, formulaFields, hierarchiesOf, isDateType, MAX_GRAIN, patchAggregate, joinableFrom, levelChoices, measuresOf, moveSemiItem, patchAttribute, patchHierarchy,
   MAX_SEMI_ITEMS, patchSemiItem, removeSemiItem, SEMI_TAKES, semiChoices, semiFocusAfter, semiKeys, semiUses, spotOf,
   addCalculatedAttribute, patchMeasure, patchRowRule, problemOnField, problemsAt, removeAttribute, renameAlias, renameItem, rowRulesOf, allTables, canvasTables, isLoose, setFacts, setJoin, setLooseDatasource, tablesOf,
   warningText, writersLine, hasDateHierarchy, withDateHierarchy,
@@ -45,6 +45,7 @@ const attributeIndex = computed(() => attributesOf(props.model).findIndex((a) =>
 const measure = computed(() => (props.selection.kind === 'measure' ? measuresOf(props.model).find((x) => x.name === props.selection.key) ?? null : null))
 const measureIndex = computed(() => measuresOf(props.model).findIndex((x) => x.name === props.selection.key))
 const hierarchy = computed(() => (props.selection.kind === 'hierarchy' ? hierarchiesOf(props.model)[props.selection.key as number] ?? null : null))
+const aggregate = computed(() => (props.selection.kind === 'aggregate' ? aggregatesOf(props.model)[props.selection.key as number] ?? null : null))
 const rule = computed(() => (props.selection.kind === 'rule' ? rowRulesOf(props.model)[props.selection.key as number] ?? null : null))
 const table = computed(() => (props.selection.kind === 'table' ? canvasTables(props.model).find((x) => x.alias === props.selection.key) ?? null : null))
 // the join of a dimension: the arc selected on the canvas
@@ -105,7 +106,7 @@ const aliasOptions = computed(() => (joined.value ? joinableFrom(props.model, jo
 // a name is renamed when the person leaves the field, not at every key: a rename rewrites the
 // formulas that name it
 const nameText = ref('')
-const nameFor = computed(() => (props.selection.kind === 'hierarchy' ? hierarchy.value?.name ?? '' : props.selection.kind === 'rule' ? '' : String(props.selection.key)))
+const nameFor = computed(() => (props.selection.kind === 'hierarchy' ? hierarchy.value?.name ?? '' : props.selection.kind === 'aggregate' ? aggregate.value?.name ?? '' : props.selection.kind === 'rule' ? '' : String(props.selection.key)))
 watch([nameFor, () => props.selection], () => { nameText.value = nameFor.value }, { immediate: true })
 function commitName() {
   const to = nameText.value.trim()
@@ -120,6 +121,8 @@ function commitName() {
     emit('edit', next, true, { kind: sel.kind, key: to })
   } else if (sel.kind === 'hierarchy') {
     if (to && to !== hierarchy.value?.name) emit('edit', patchHierarchy(props.model, sel.key, { name: to }), false)
+  } else if (sel.kind === 'aggregate') {
+    if (to && to !== aggregate.value?.name) emit('edit', patchAggregate(props.model, sel.key, { name: to }), false)
   }
 }
 
@@ -131,7 +134,7 @@ const exprProblem = computed(() => {
   return p ? { message: p.message, pos: p.pos ?? null, length: p.length ?? 0 } : null
 })
 const otherProblems = computed(() => {
-  const kind = ({ attribute: 'attributes', measure: 'measures', hierarchy: 'hierarchies', rule: 'row_rules', table: 'tables', join: 'tables' } as const)[props.selection.kind]
+  const kind = ({ attribute: 'attributes', measure: 'measures', hierarchy: 'hierarchies', rule: 'row_rules', aggregate: 'aggregates', table: 'tables', join: 'tables' } as const)[props.selection.kind]
   const idx = props.selection.kind === 'attribute' ? attributeIndex.value : props.selection.kind === 'measure' ? measureIndex.value
     : props.selection.kind === 'table' || props.selection.kind === 'join' ? tablesOf(props.model).findIndex((x) => x.alias === props.selection.key) : (props.selection.key as number)
   // the problems of a semi-additive item are said beside its row
@@ -239,6 +242,15 @@ function moveLevel(i: number, by: -1 | 1) {
   ;[levels[i], levels[i + by]] = [levels[i + by], levels[i]]
   emit('edit', patchHierarchy(props.model, props.selection.key as number, { levels }), false)
 }
+// the grain: attributes and date levels, in the author's order; what is in it already is not offered again
+function moveGrain(i: number, by: -1 | 1) {
+  const a = aggregate.value
+  if (!a || i + by < 0 || i + by >= a.grain.length) return
+  const grain = [...a.grain]
+  ;[grain[i], grain[i + by]] = [grain[i + by], grain[i]]
+  emit('edit', patchAggregate(props.model, props.selection.key as number, { grain }), false)
+}
+const grainOptions = computed(() => levelOptions.value.filter((o: { value: string }) => !aggregate.value?.grain.includes(o.value)))
 const hid = (s: string) => `${uid}-${s}`
 </script>
 
@@ -422,6 +434,30 @@ const hid = (s: string) => `${uid}-${s}`
         <Select v-if="editable" :model-value="null" :options="levelOptions" searchable :placeholder="$t('semanticDesigner.addLevel')" :aria-label="$t('semanticDesigner.addLevel')"
                 @update:model-value="(v: string) => edit(patchHierarchy(model, selection.key as number, { levels: [...hierarchy!.levels, v] }))" />
         <p class="muted small"><Plus :size="11" aria-hidden="true" /> {{ $t('semanticDesigner.levelsHelp') }}</p>
+      </div>
+    </template>
+
+    <!-- an aggregate -->
+    <template v-else-if="aggregate">
+      <h2>{{ $t('semanticDesigner.aggregateTitle') }}</h2>
+      <p class="muted small">{{ $t('semanticDesigner.aggregateHelp') }}</p>
+      <label class="f"><span>{{ $t('semanticModels.nameLabel') }}</span>
+        <input v-model="nameText" type="text" maxlength="120" :readonly="!editable" @blur="commitName" @keydown.enter.prevent="commitName">
+      </label>
+      <div class="f">
+        <span>{{ $t('semanticDesigner.aggregateGrain') }}</span>
+        <ol class="lv">
+          <li v-for="(l, i) in aggregate.grain" :key="`${i}-${l}`">
+            <span class="ln">{{ l }}</span>
+            <button v-if="editable" type="button" class="ib" :disabled="i === 0" :aria-label="$t('semanticDesigner.moveUp') + ': ' + l" @click="moveGrain(i, -1)"><ArrowUp :size="12" /></button>
+            <button v-if="editable" type="button" class="ib" :disabled="i === aggregate.grain.length - 1" :aria-label="$t('semanticDesigner.moveDown') + ': ' + l" @click="moveGrain(i, 1)"><ArrowDown :size="12" /></button>
+            <button v-if="editable" type="button" class="ib" :aria-label="$t('semanticDesigner.removeGrain') + ': ' + l"
+                    @click="edit(patchAggregate(model, selection.key as number, { grain: aggregate!.grain.filter((_, j) => j !== i) }))"><X :size="12" /></button>
+          </li>
+        </ol>
+        <Select v-if="editable && aggregate.grain.length < MAX_GRAIN" :model-value="null" :options="grainOptions" searchable :placeholder="$t('semanticDesigner.addGrain')" :aria-label="$t('semanticDesigner.addGrain')"
+                @update:model-value="(v: string) => edit(patchAggregate(model, selection.key as number, { grain: [...aggregate!.grain, v] }))" />
+        <p class="muted small"><Plus :size="11" aria-hidden="true" /> {{ $t('semanticDesigner.grainHelp') }}</p>
       </div>
     </template>
 

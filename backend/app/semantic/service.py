@@ -15,6 +15,7 @@ from typing import Any, Callable
 
 from app.engine.base import DataSource
 from app.engine.operations import MAX_PIVOT_COLUMNS, PIVOT_LABEL_SEP, pivot_label
+from app.semantic import aggregates as semagg
 from app.semantic import check as semcheck
 from app.semantic import compile as semcompile
 from app.semantic import model as semmodel
@@ -164,27 +165,31 @@ def _now(payload: dict) -> datetime:
 
 
 def compile_payload(payload: dict, engines: Engines = default_engines, question: semcompile.Question | None = None) -> dict:
-    """POST /semantic/compile: the chain of a question, or of the `flatten` form. A question with columns
-    compiles at the grain the pivot is made from: its columns are attributes, the limit is the most cells a
-    pivot may be made of (`question`: the one already read, or made by the caller)."""
+    """POST /semantic/compile: the chain of a question, or of the `flatten` form, or of an `aggregate`'s writing.
+    A question with columns compiles at the grain the pivot is made from: its columns are attributes, the limit
+    is the most cells a pivot may be made of (`question`: the one already read, or made by the caller).
+    A question is asked of an aggregate when `aggregates` offers one that covers it (aggregates.py)."""
     model, engine = _read(payload)
     engine_impl = engines(engine)
-    tables = _tables(payload, model) if not payload.get("flat") else payload.get("tables") or {}
     flat = _flat(payload)
-    schemas = {} if flat else resolve_schemas(tables, engine_impl)
-    sources = {} if flat else sources_of(tables)
-    now = _now(payload)
     form = payload.get("form")
-    if form not in ("question", "flatten"):
-        raise ModelError("«form» is question or flatten")
-    if form == "flatten":
+    if form not in ("question", "flatten", "aggregate"):
+        raise ModelError("«form» is question, flatten or aggregate")
+    tables = _tables(payload, model) if not flat and form != "question" else payload.get("tables") or {}
+    now = _now(payload)
+    if form in ("flatten", "aggregate"):
         if flat:
-            raise ModelError("The wide table is made from the model's own tables")
+            raise ModelError("The wide table and the aggregates are made from the model's own tables")
         if payload.get("asker") is not None:
-            # the wide table is the model's own, for its run; it has no row rules, and what it holds is never shown
+            # they are the model's own, for its run; they have no row rules, and what they hold is never shown
             # to a person: a question is what a person is shown, and a question has the rules
-            raise ModelError("The wide table is for the model's run: a person is shown the answer to a question")
-        plan = semcompile.compile_flatten(model, schemas, sources, engine=engine, now=now)
+            raise ModelError("The wide table and the aggregates are for the model's run: a person is shown the answer to a question")
+        schemas = resolve_schemas(tables, engine_impl)
+        if form == "aggregate":
+            plan = semcompile.compile_aggregate(model, schemas, sources_of(tables), str(payload.get("aggregate") or ""),
+                                                payload.get("wide"), engine=engine, now=now)
+        else:
+            plan = semcompile.compile_flatten(model, schemas, sources_of(tables), engine=engine, now=now)
         return {"empty": False, "plan": plan.to_json()}
     if question is None:
         question = semcompile.read_question(payload.get("question"))
@@ -192,7 +197,12 @@ def compile_payload(payload: dict, engines: Engines = default_engines, question:
             question = question.long_form(min(question.limit * MAX_PIVOT_COLUMNS, MAX_PIVOT_LONG_ROWS))
     try:
         rules = resolve_rules(payload, model, engine_impl, engine)
-        plan = semcompile.compile_question(model, schemas, sources, question, engine=engine, now=now, rules=rules, flat=flat)
+        chosen = semagg.choose(model, payload.get("aggregates"), question, rules, lambda src: read_schema(engine_impl, src))
+        if chosen is None and not flat:
+            tables = _tables(payload, model)
+        schemas = {} if flat or chosen else resolve_schemas(tables, engine_impl)
+        sources = {} if flat or chosen else sources_of(tables)
+        plan = semcompile.compile_question(model, schemas, sources, question, engine=engine, now=now, rules=rules, flat=flat, agg=chosen)
     except NoRowsVisible:
         return {"empty": True, "plan": None, "columns": _empty_columns(model, question), "warnings": [_no_rows()]}
     return {"empty": False, "plan": plan.to_json()}
@@ -235,6 +245,8 @@ def query_payload(payload: dict, engines: Engines = default_engines) -> dict:
                                      limit=question.limit, use_cache=False)
     out = {"columns": plan["columns"], "rows": result.rows, "truncated": bool(result.truncated),
            "warnings": plan["warnings"], "tables": plan["tables"]}
+    if plan.get("aggregate"):
+        out["aggregate"] = plan["aggregate"]  # said only when an aggregate was read, as `chain` is only with `explain`
     if explain:
         out["chain"] = plan["operations"]
     return out
@@ -330,6 +342,8 @@ def _query_pivot(payload: dict, question: semcompile.Question, engines: Engines)
                 row[(joined[i] if len(question.measures) == 1 else f"{joined[i]}{PIVOT_LABEL_SEP}{m}")] = r[m]
         rows.append(row)
     out = {"columns": cols, "rows": rows, "truncated": truncated, "warnings": plan["warnings"], "tables": plan["tables"]}
+    if plan.get("aggregate"):
+        out["aggregate"] = plan["aggregate"]
     if explain:
         out["chain"] = plan["operations"]
     return out

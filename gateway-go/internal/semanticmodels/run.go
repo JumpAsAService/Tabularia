@@ -27,6 +27,21 @@ type RunRecord struct {
 	Version     int64             `json:"version"`
 	Datasources []int64           `json:"datasources"`
 	Warnings    []json.RawMessage `json:"warnings"`
+	// Aggregates are the files the run wrote besides the table, one for each aggregate of the version
+	// (docs/specs/semantic-models.md, «Aggregates»); a run of a model with none has none.
+	Aggregates []RunAggregate `json:"aggregates"`
+}
+
+// RunAggregate is an aggregate file a run wrote: which aggregate of the version, its grain (as the version said it),
+// where it is, and how many rows it has (the engine's count, put there when the run closes).
+type RunAggregate struct {
+	Name  string   `json:"name"`
+	Grain []string `json:"grain"`
+	Key   string   `json:"key"`
+	Rows  *int64   `json:"rows,omitempty"`
+	// Parts is the engine's signature of the parts the file holds (which column is which): a question is offered it back,
+	// and the engine reads the file only if the model would write the same parts now.
+	Parts string `json:"parts,omitempty"`
 }
 
 // ParseRunRecord reads a run's `script`; nil when it holds none that reads.
@@ -43,6 +58,9 @@ func ParseRunRecord(script *string) *RunRecord {
 	}
 	if r.Warnings == nil {
 		r.Warnings = []json.RawMessage{}
+	}
+	if r.Aggregates == nil {
+		r.Aggregates = []RunAggregate{}
 	}
 	return &r
 }
@@ -187,6 +205,9 @@ func Readers(ctx context.Context, c *perm.Checker, q perm.Querier, folder int64)
 type Flat struct {
 	Source  Source
 	Columns []map[string]string
+	// Aggregates are the aggregate files the same run wrote (in the table's bucket): a question may be answered
+	// from one of them instead of the table.
+	Aggregates []RunAggregate
 }
 
 // FlatFor finds the wide table a published version of a model may be asked over: the datasource the
@@ -235,5 +256,5 @@ func FlatFor(ctx context.Context, c *perm.Checker, q perm.Querier, m *Model, ver
 	if !ok {
 		return nil, nil
 	}
-	return &Flat{Source: src, Columns: cols}, nil
+	return &Flat{Source: src, Columns: cols, Aggregates: rec.Aggregates}, nil
 }

@@ -464,6 +464,11 @@ func (q *request) reconcile(run *runRow, progress progressOf) (*runRow, error) {
 			if err != nil {
 				return err
 			}
+			if after.Kind == "semantic" {
+				if err := q.closeSemanticAggregates(tx, after, newStatus == "SUCCESS" && !refused, res2); err != nil {
+					return err
+				}
+			}
 			if refused {
 				if err := q.refuseSnapshot(tx, after, report); err != nil {
 					return err
@@ -564,6 +569,9 @@ func (q *request) closeIfQueuedTooLong(run *runRow) (*runRow, error) {
 		closed = true
 		after, err := scanRunTx(q.ctx, tx, run.ID)
 		if err != nil {
+			return err
+		}
+		if err := q.closeSemanticAggregates(tx, after, false, nil); err != nil {
 			return err
 		}
 		return q.enqueueWebhooks(tx, after)

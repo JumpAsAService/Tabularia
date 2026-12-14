@@ -190,7 +190,29 @@ def check_model(model: Model, schemas: dict[str, Schema | None], permissions: li
             for key, col in (("who", r.who), ("value", r.value)):
                 if col not in perm.columns:
                     c.add(f"row_rules[{i}].permissions.{key}", item, f"There is no column «{col}» in the permissions datasource")
+    _check_aggregates(c, model)
     return sorted(c.problems, key=lambda p: p.path)
+
+
+def _check_aggregates(c: Checked, model: Model) -> None:
+    """The aggregates: a name each, a grain that is not empty and names attributes (or their date levels) once."""
+    seen: set[str] = set()
+    for i, ag in enumerate(model.aggregates):
+        item = f"aggregate «{ag.name}»"
+        if ag.name in seen:
+            c.add(f"aggregates[{i}].name", item, f"The name «{ag.name}» is used by another aggregate")
+        seen.add(ag.name)
+        if not ag.grain:
+            c.add(f"aggregates[{i}].grain", item, "An aggregate needs at least one attribute in its grain")
+        done: set[str] = set()
+        for j, g in enumerate(ag.grain):
+            try:
+                model.level(g)
+            except ModelError as e:
+                c.add(f"aggregates[{i}].grain[{j}]", item, str(e))
+            if g in done:
+                c.add(f"aggregates[{i}].grain[{j}]", item, f"«{g}» is in the grain twice")
+            done.add(g)
 
 
 def _check_semi_additive(c: Checked, model: Model, m, i: int, kinds: dict[str, str]) -> None:

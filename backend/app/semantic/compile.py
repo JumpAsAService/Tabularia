@@ -24,6 +24,7 @@ from typing import Any
 
 from app.reports import expressions as ex
 from app.reports import sql as rsql
+from app.semantic import aggregates as semagg
 from app.semantic import check as semcheck
 from app.semantic import formulas, sqltext
 from app.semantic.model import DATE_LEVELS, TAKES, Model, ModelError, NoRowsVisible, Schema
@@ -83,10 +84,13 @@ class Plan:
     tables: list[str]  # the aliases read, the facts first
     limit: int | None = None  # the groups asked for (the chain asks one more)
     warnings: list[dict] = field(default_factory=list)
+    aggregate: str | None = None  # the aggregate the chain reads, when it does not read the tables
+    parts: str | None = None  # of an aggregate's writing: the signature of the parts it holds (aggregates.parts_signature)
 
     def to_json(self) -> dict:
         return {"bucket": self.bucket, "input_key": self.input_key, "operations": self.operations,
-                "columns": [c.to_json() for c in self.columns], "tables": self.tables, "warnings": self.warnings}
+                "columns": [c.to_json() for c in self.columns], "tables": self.tables, "warnings": self.warnings,
+                "aggregate": self.aggregate, "parts": self.parts}
 
 
 @dataclass
@@ -269,8 +273,12 @@ class _Build:
         """The name of the column that holds the attribute (or its date level) in the chain."""
         a, level = self.model.level(name)
         if self.flat is not None:
-            if name not in self.kinds:
+            if name in self.kinds:
+                return name
+            # an aggregate holds a date and not each of its levels: the level is computed from the date
+            if level is None or a.name not in self.kinds or self.kinds[a.name] not in (rsql.DATE, rsql.DATETIME):
                 raise ModelError(f"The materialized table has no column «{name}»: run the model again")
+            self.compute(name, formulas.parse(formulas.level_formula(level, a.name, self.kinds[a.name])))
             return name
         if a.name not in self.kinds:
             if a.column:
@@ -506,6 +514,19 @@ def _expanded(model: Model, name: str) -> ex.Node:
     return tree
 
 
+def _arg_column(b: "_Build", arg: ex.Node | None, n: int) -> tuple[str, str]:
+    """The column an aggregate reads: the rows' constant, a field of the chain, or a computed column
+    named by `n` (its place among the aggregates). Returns the column and its kind."""
+    if arg is None:
+        b.compute(ONE, ex.Lit(0, 0, 1))
+        return ONE, rsql.INT
+    if isinstance(arg, ex.Field):
+        b.require(arg)
+        return arg.name, b.kinds[arg.name]
+    col = f"__tab_a{n}"
+    return col, b.compute(col, arg)
+
+
 def _setup(model: Model, schemas: dict[str, Schema | None], sources: dict[str, dict], engine: str | None,
            now: datetime | None, flat: dict | None) -> _Build:
     if model.facts is None:
@@ -515,10 +536,13 @@ def _setup(model: Model, schemas: dict[str, Schema | None], sources: dict[str, d
 
 def compile_question(model: Model, schemas: dict[str, Schema | None], sources: dict[str, dict], question: Question, *,
                      engine: str | None = None, now: datetime | None = None, rules: list[RuleValues] | None = None,
-                     flat: dict | None = None) -> Plan:
+                     flat: dict | None = None, agg: "semagg.AggInput | None" = None) -> Plan:
     """The chain of a question. `sources`: alias → {bucket, key}. `rules`: for each row rule of the
     model, what the asker may see of it (a rule with no value is for the caller to answer: no rows).
-    `flat`: ask the materialized table {bucket, key, columns} instead of the model's tables."""
+    `flat`: ask the materialized table {bucket, key, columns} instead of the model's tables.
+    `agg`: ask an aggregate instead (aggregates.py: the caller has found that it covers the question)."""
+    if agg is not None:
+        flat = agg.as_flat()
     for name in [*question.attributes, *question.measures]:
         if "\\" in name:
             raise ModelError(f"«{name}» has a backslash: a name cannot hold one (the engines do not write it alike)")
@@ -541,26 +565,28 @@ def compile_question(model: Model, schemas: dict[str, Schema | None], sources: d
     measures = []
     for name in question.measures:
         tree = _expanded(model, name)
-        for f in formulas.aggregate_fields(tree):
-            parts = semcheck.split_field(f)
-            if parts is None or model.table(parts[0]) is None:
-                raise ModelError(f"measure «{name}»: [{f}] is no column of any table of the model")
-            b.use(*parts)
+        if agg is None:
+            for f in formulas.aggregate_fields(tree):
+                parts = semcheck.split_field(f)
+                if parts is None or model.table(parts[0]) is None:
+                    raise ModelError(f"measure «{name}»: [{f}] is no column of any table of the model")
+                b.use(*parts)
         measures.append((name, formulas.split(tree, aggregates, index)))
 
     # the arguments of the aggregates become columns, and the aggregates the group_by's
     agg_out: list[dict] = []
     agg_kinds: dict[str, str] = {}
+    if agg is not None:
+        aggregates, measures = _from_parts(agg, aggregates, measures)
     for a in aggregates:
-        if a.arg is None:
-            b.compute(ONE, ex.Lit(0, 0, 1))
-            col, arg_kind = ONE, rsql.INT
-        elif isinstance(a.arg, ex.Field):
-            b.require(a.arg)
-            col, arg_kind = a.arg.name, b.kinds[a.arg.name]
-        else:
-            col = f"__tab_a{len(agg_out)}"
-            arg_kind = b.compute(col, a.arg)
+        if agg is not None:
+            # the parts the aggregate holds, taken up again at the grain asked
+            part = agg.part(a.func, a.arg)
+            func = semagg.REAGGREGATE[a.func]
+            agg_out.append({"column": part.column, "func": func, "alias": a.column})
+            agg_kinds[a.column] = _agg_kind(func, b.kinds.get(part.column))
+            continue
+        col, arg_kind = _arg_column(b, a.arg, len(agg_out))
         agg_out.append({"column": col, "func": a.func, "alias": a.column})
         agg_kinds[a.column] = _agg_kind(a.func, arg_kind)
     by = [col for _, col in attrs]
@@ -624,7 +650,23 @@ def compile_question(model: Model, schemas: dict[str, Schema | None], sources: d
     if keys:
         ops.append({"type": "sort", "params": {"by": [k for k, _ in keys], "descending": [d for _, d in keys]}})
     ops.append({"type": "limit", "params": {"n": question.limit + 1}})
-    return Plan(bucket, key, ops, columns, tables, question.limit, b.warnings)
+    return Plan(bucket, key, ops, columns, tables, question.limit, b.warnings, agg.name if agg is not None else None)
+
+
+def _from_parts(agg: "semagg.AggInput", aggregates: list[formulas.Aggregate],
+                measures: list[tuple[str, ex.Node]]) -> tuple[list[formulas.Aggregate], list[tuple[str, ex.Node]]]:
+    """The aggregates of a question as an aggregate table gives them: an average is two (its sum and its
+    count, `<column>__s` and `<column>__n`) and the formula around it divides them."""
+    out: list[formulas.Aggregate] = []
+    ratios: dict[str, ex.Node] = {}
+    for a in aggregates:
+        if a.func == "mean":
+            out.append(formulas.Aggregate(f"{a.column}__s", "sum", a.arg, a.semi))
+            out.append(formulas.Aggregate(f"{a.column}__n", "count", a.arg, a.semi))
+            ratios[a.column] = semagg.mean_of(a.column)
+        else:
+            out.append(a)
+    return out, [(name, semagg.substitute(node, ratios)) for name, node in measures]
 
 
 @dataclass
@@ -754,3 +796,43 @@ def compile_flatten(model: Model, schemas: dict[str, Schema | None], sources: di
     bucket, key, ops, tables = b.chain()
     ops.append({"type": "select", "params": {"columns": names}})
     return Plan(bucket, key, ops, columns, tables)
+
+
+_KIND_OF_NAME = {v: k for k, v in _KIND_NAME.items() if k != rsql.NUM}
+
+
+def compile_aggregate(model: Model, schemas: dict[str, Schema | None], sources: dict[str, dict], name: str, wide: dict, *,
+                      engine: str | None = None, now: datetime | None = None) -> Plan:
+    """The chain an aggregate of the model is written with. It is worked out FROM THE WIDE TABLE the same task has just
+    written (`wide`: {bucket, key}), with the columns `compile_flatten` gives it: one grouping by the grain with every
+    part of the measures (aggregates.py), the grain's columns named as the attributes and the date levels are, the
+    parts `__tab_p<i>`. The wide table is what a question over a materialized model reads, so an aggregate agrees
+    with it by construction (a key that repeats included), and the tables are read once for the run, not once more
+    for each aggregate. No row rules and no filters: they are applied when it is read."""
+    ag = model.aggregate(name)
+    if ag is None:
+        raise ModelError(f"there is no aggregate «{name}» in the model")
+    if not ag.grain:
+        raise ModelError(f"the aggregate «{name}» has no grain")
+    if not (isinstance(wide, dict) and wide.get("bucket") and wide.get("key")):
+        raise ModelError("An aggregate is written from the wide table: say where it is, as {bucket, key}")
+    flat_plan = compile_flatten(model, schemas, sources, engine=engine, now=now)
+    b = _setup(model, schemas, sources, engine, now, {"bucket": wide["bucket"], "key": wide["key"], "columns": {}})
+    for c in flat_plan.columns:
+        b.kinds[c.name] = _KIND_OF_NAME.get(c.kind, rsql.TEXT)
+    by = [b.attribute(g) for g in ag.grain]
+    if len(set(by)) != len(by):
+        raise ModelError(f"the grain of «{name}» names the same column twice")
+    parts = semagg.stored_parts(model)
+    agg_out: list[dict] = []
+    kinds: dict[str, str] = {}
+    for p in parts:
+        col, arg_kind = _arg_column(b, p.arg, len(agg_out))
+        agg_out.append({"column": col, "func": p.func, "alias": p.column})
+        kinds[p.column] = _agg_kind(p.func, arg_kind)
+    bucket, key, ops, tables = b.chain()
+    ops.append({"type": "group_by", "params": {"by": by, "aggregations": agg_out}})
+    names = [*by, *(p.column for p in parts)]
+    ops.append({"type": "select", "params": {"columns": names}})
+    columns = [Column(n, kind_name(b.kinds[n])) for n in by] + [Column(p.column, kind_name(kinds[p.column])) for p in parts]
+    return Plan(bucket, key, ops, columns, tables, None, b.warnings, name, semagg.parts_signature(model))

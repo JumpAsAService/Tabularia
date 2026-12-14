@@ -18,7 +18,7 @@ Tabularia reads like any datasource.
 | | |
 |---|---|
 | Where | A folder in Explore, **New → Semantic model**; its page is the designer |
-| What it holds | The facts, the dimensions with how they join, the attributes (with the levels of the dates), the hierarchies, the measures, the row rules |
+| What it holds | The facts, the dimensions with how they join, the attributes (with the levels of the dates), the hierarchies, the measures, the row rules, the aggregates |
 | Two modes | **Live**: every question is one query over the model's tables. **Materialized**: the joined table is written as a datasource and refreshed |
 | A question | Measures by attributes, with filters, a sort and a limit: in the designer, or `POST /api/semantic-models/{id}/query` |
 | Authority | Whoever may view the model asks it **without reading its tables**: it reads with the rights of whoever published the version |
@@ -348,6 +348,50 @@ how many, not who. The check runs again at every write, because readers and perm
 Switch the mode back to **Live** and publish. The datasource is kept, as it is the person's to
 delete; nothing refreshes it any more, and the schedule is cleared.
 
+## Aggregates
+
+A question that reads every row of the facts can take seconds when they are millions. An
+**aggregate** is the model summed at a grain you choose: a table of the grain's attributes with the
+measures' parts, thousands of rows instead of millions, written beside the materialized table and
+read in its place by the questions it can answer. The answer is the same.
+
+In the model's **Aggregates** group, **Add an aggregate**, name it and pick its **grain** from the
+attributes and the levels of the dates (`Order date.year`). Aggregates belong to **materialized**
+models: they are written by the same run that writes the table (Refresh now, the schedule, the
+cell of a flow group) for the **published version**, and the group says for each one «Written for
+version 3: 120 rows» or «To be written». A model published again makes the written ones stale until
+the next run, and then it is asked as before.
+
+**Which one answers.** Automatically, with no choice to make: a question goes to the **smallest**
+written aggregate of the published version that covers it, else it reads the table or the
+tables as it always did. An aggregate covers a question when:
+
+- every attribute in the rows, the columns and the filters is in its grain (a date level is found
+  when the grain holds the date itself);
+- every measure can be rebuilt from it: sums and counts are added up, minima and maxima taken again,
+  an average comes from the sum and the count kept beside it, and a measure computed around
+  aggregates (a ratio of sums) from its parts;
+- a **distinct count** is asked at **exactly** the grain: distinct values of two groups cannot be
+  added, and there are no approximate counts;
+- a **semi-additive** measure has every attribute of its list in the grain, and is a sum, count,
+  minimum or maximum (an average along an attribute is read from the tables);
+- the asker's **row rules**, those that are not `*` for them (also when an editor asks as someone
+  else), are on attributes that are in the grain: the rule filters rows, and the aggregate needs the
+  attribute to filter.
+
+A question that is none of these is not an error: it is read from the tables. **Explain** (the
+designer's «Show chain») says which aggregate was read, and the audit of the question too. The draft
+is never answered from an aggregate.
+
+The files are written by the engine as the table is, never through the gateway and never all in
+memory, and each one is worked out **from the wide table** the same run has just written: an aggregate
+and the table give the same figures, even when a key repeats. A measure that depends on the day
+(`TODAY()`) is not stored in an aggregate; a question that uses it reads the table. A run that fails
+leaves none of the files, and a run that succeeds replaces those of the one before. An aggregate is
+only as fresh as the run that wrote it, as the table is. The group says what the **published**
+version has: an aggregate added or changed in the draft is «not in the published version» until
+published and run.
+
 ## Semi-additive measures
 
 A stock, a balance or a headcount adds up across products, branches and customers, but **not
@@ -482,6 +526,8 @@ Then **Publish**: a colleague with VIEW on the folder asks the same model withou
 
 - A question reads at most 10,000 groups; the designer shows 1,000.
 - A semi-additive list has up to 8 items.
+- A model has up to 20 aggregates, with up to 16 attributes in a grain; aggregates are written
+  only by a materialized model.
 - A key that repeats inflates sums: **Verify** says where.
 - The model follows its datasources: a new version of a datasource is read as it comes, and
   removing a column the model uses makes its check fail, naming the measure or attribute.
@@ -495,7 +541,8 @@ Then **Publish**: a colleague with VIEW on the folder asks the same model withou
 - **Time intelligence**: the same period last year, year to date.
 - **Many-to-many joins** and **dimensions with several roles** (a calendar joined twice, for the
   order date and the ship date).
-- **Aggregate tables per grain**, picked automatically.
+- **Aggregates for a live model** (they are written with the materialized table), and grains
+  suggested from the questions people ask most.
 - **Consumers that ask a model in its own terms**: dashboards and reports picking measures, the
   XMLA endpoint, data APIs and the assistant. For now they read its materialized table, a
   datasource, and the API above asks it directly.
