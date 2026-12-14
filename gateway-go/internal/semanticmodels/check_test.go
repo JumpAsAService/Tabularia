@@ -383,6 +383,19 @@ func TestTheDiagramIsOnlyLayoutAndIsChecked(t *testing.T) {
 		{"a coordinate missing", map[string]any{"positions": map[string]any{"sales": map[string]any{"x": 1}}}, "diagram.positions.sales.y", "number"},
 		{"a coordinate too far", map[string]any{"positions": map[string]any{"sales": pos(0, 1e6+1)}}, "diagram.positions.sales.y", "between"},
 		{"an unknown key of a position", map[string]any{"positions": map[string]any{"sales": map[string]any{"x": 1, "y": 1, "z": 1}}}, "diagram.positions.sales.z", "not a field"},
+		{"a width that is not a number", map[string]any{"positions": map[string]any{"sales": map[string]any{"x": 1, "y": 1, "w": "wide"}}}, "diagram.positions.sales.w", "between 120 and 2000"},
+		{"a width too small", map[string]any{"positions": map[string]any{"sales": map[string]any{"x": 1, "y": 1, "w": 119}}}, "diagram.positions.sales.w", "between 120 and 2000"},
+		{"a width too large", map[string]any{"positions": map[string]any{"sales": map[string]any{"x": 1, "y": 1, "w": 2001}}}, "diagram.positions.sales.w", "between 120 and 2000"},
+		{"loose not a list", map[string]any{"loose": map[string]any{}}, "diagram.loose", "must be a list"},
+		{"a loose table that is not an object", map[string]any{"loose": []any{"x"}}, "diagram.loose[0]", "object"},
+		{"a loose table with another key", map[string]any{"loose": []any{map[string]any{"alias": "a", "datasource_id": 1, "join": 1}}}, "diagram.loose[0].join", "not a field"},
+		{"a loose table with no alias", map[string]any{"loose": []any{map[string]any{"datasource_id": 1}}}, "diagram.loose[0].alias", "needed"},
+		{"a loose alias that is not an alias", map[string]any{"loose": []any{map[string]any{"alias": "a b", "datasource_id": 1}}}, "diagram.loose[0].alias", "letters, digits"},
+		{"a loose alias of a table of the model", map[string]any{"loose": []any{map[string]any{"alias": "sales", "datasource_id": 1}}}, "diagram.loose[0].alias", "already used"},
+		{"a loose alias twice", map[string]any{"loose": []any{map[string]any{"alias": "a", "datasource_id": 1}, map[string]any{"alias": "a", "datasource_id": 2}}}, "diagram.loose[1].alias", "already used"},
+		{"a loose table with no datasource", map[string]any{"loose": []any{map[string]any{"alias": "a"}}}, "diagram.loose[0].datasource_id", "needed"},
+		{"a loose datasource that is not positive", map[string]any{"loose": []any{map[string]any{"alias": "a", "datasource_id": 0}}}, "diagram.loose[0].datasource_id", "whole number"},
+		{"a loose datasource that is not whole", map[string]any{"loose": []any{map[string]any{"alias": "a", "datasource_id": 1.5}}}, "diagram.loose[0].datasource_id", "whole number"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, problems := Check(edited(t, func(m map[string]any) { m["diagram"] = c.diagram }), true)
@@ -410,6 +423,44 @@ func TestTheDiagramIsOnlyLayoutAndIsChecked(t *testing.T) {
 		_, problems := Check(edited(t, func(m map[string]any) { m["diagram"] = map[string]any{"positions": many} }), true)
 		for _, p := range problems {
 			if p.Path == "diagram.positions" && strings.Contains(p.Message, "more than") {
+				return
+			}
+		}
+		t.Fatalf("not refused: %v", problems)
+	})
+}
+
+// A table put on the canvas and not joined yet is kept in the diagram: it has a place and a width like the
+// others, and the engine never sees it.
+func TestLooseTablesLiveInTheDiagram(t *testing.T) {
+	pos := func(x, y any) map[string]any { return map[string]any{"x": x, "y": y} }
+	m := edited(t, func(m map[string]any) {
+		m["diagram"] = map[string]any{
+			"loose":     []any{map[string]any{"alias": "stores", "datasource_id": 7}, map[string]any{"alias": "region_2", "datasource_id": 8}},
+			"positions": map[string]any{"sales": map[string]any{"x": 0, "y": 0, "w": 120}, "stores": map[string]any{"x": 5, "y": 5, "w": 2000}, "region_2": pos(1, 1)},
+		}
+	})
+	def, problems := Check(m, true)
+	if len(problems) > 0 {
+		t.Fatalf("a diagram with loose tables and widths: %v", problems)
+	}
+	for _, tb := range def.Tables {
+		if tb.Alias == "stores" || tb.Alias == "region_2" {
+			t.Errorf("a loose table is in the definition: %v", def.Tables)
+		}
+	}
+	// no loose table at all is as good as none
+	if _, problems := Check(edited(t, func(m map[string]any) { m["diagram"] = map[string]any{"loose": []any{}} }), true); len(problems) > 0 {
+		t.Errorf("an empty list of loose tables: %v", problems)
+	}
+	t.Run("more loose tables than tables can be", func(t *testing.T) {
+		many := []any{}
+		for i := 0; i <= MaxTables; i++ {
+			many = append(many, map[string]any{"alias": fmt.Sprintf("t%d", i), "datasource_id": 1})
+		}
+		_, problems := Check(edited(t, func(m map[string]any) { m["diagram"] = map[string]any{"loose": many} }), true)
+		for _, p := range problems {
+			if p.Path == "diagram.loose" && strings.Contains(p.Message, "more than") {
 				return
 			}
 		}

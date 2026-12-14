@@ -3,13 +3,16 @@
 // the tables are drawn when nobody put them anywhere, what a datasource dropped on the canvas
 // becomes, and the arcs the joins make. Every edit returns a new model, as semanticDesign.ts's do.
 import {
-  addMeasure, addTable, aliasFor, allTables, branchOf, guessJoin, guessJoinByType, positionsOf, setFacts, setJoin, tablesOf,
+  addLoose, addMeasure, aliasFor, allTables, branchOf, canvasTables, isLoose, joinLoose, looseOf, positionsOf, setFacts, setJoin, tablesOf, widthsOf,
   type SmModel, type SmPoint,
 } from '~/composables/semanticDesign'
 
 // ── the size of a card ───────────────────────────────────────────────────────
 
+/** The width of a card nobody has widened. */
 export const NODE_W = 260
+/** The width of a table's card: the one the person gave it, else `NODE_W`. */
+export const widthOf = (m: SmModel, alias: string) => widthsOf(m)[alias] ?? NODE_W
 const NODE_HEAD_H = 56
 export const ROW_H = 28
 /** Rows a card shows before its body scrolls. */
@@ -23,7 +26,7 @@ export const nodeHeight = (columns: number) => NODE_HEAD_H + Math.max(1, Math.mi
 // ── linking two columns ──────────────────────────────────────────────────────
 
 export interface ConnectEnd { table: string, column: string }
-export type ConnectRefusal = 'missing' | 'same' | 'facts' | 'cycle' | 'duplicate'
+export type ConnectRefusal = 'missing' | 'same' | 'facts' | 'cycle' | 'duplicate' | 'loose'
 
 export type ConnectResult =
   | { ok: true, model: SmModel, table: string, did: 'join' | 'pair' | 'replaced' }
@@ -32,11 +35,14 @@ export type ConnectResult =
   | { ok: false, reason: 'replace', from: string }
 
 /** Why `from` cannot be linked to `to` (a table joins from a table already in the model, and the facts
- * join from nowhere), or null when it can. */
+ * join from nowhere), or null when it can. A loose table is linked to a table of the model, in either
+ * direction; two loose tables are not linked to each other. */
 export function connectRefusal(m: SmModel, from: string, to: string): ConnectRefusal | null {
-  const have = allTables(m).map((t) => t.alias)
+  const have = canvasTables(m).map((t) => t.alias)
   if (!have.includes(from) || !have.includes(to)) return 'missing'
   if (from === to) return 'same'
+  if (isLoose(m, from) && isLoose(m, to)) return 'loose'
+  if (isLoose(m, from) || isLoose(m, to)) return null
   if (m.facts?.alias === to) return 'facts'
   // the dimension's branch hangs from it: joining it from one of its own would close a circle
   if (branchOf(m, to).includes(from)) return 'cycle'
@@ -46,9 +52,10 @@ export function connectRefusal(m: SmModel, from: string, to: string): ConnectRef
 /** Drops a column on another: the first is the key of the table the join starts from (the facts, or a
  * dimension already linked), the second the key of the dimension. The dimension joins from the first
  * table; when it already does, the pair is added to its key; when it joins from another table with
- * keys, nothing changes until `replace` says the old join may go. */
+ * keys, nothing changes until `replace` says the old join may go. A loose table takes the dimension's
+ * place whichever end it was dragged from: it joins the model from the table at the other end. */
 export function connectColumns(
-  m: SmModel, from: ConnectEnd, to: ConnectEnd, opts: { replace?: boolean, guessed?: readonly string[] } = {},
+  m: SmModel, from: ConnectEnd, to: ConnectEnd, opts: { replace?: boolean } = {},
 ): ConnectResult {
   const refusal = connectRefusal(m, from.table, to.table)
   if (refusal) {
@@ -56,13 +63,13 @@ export function connectColumns(
     if ((refusal === 'facts' || refusal === 'cycle') && !connectRefusal(m, to.table, from.table)) return connectColumns(m, to, from, opts)
     return { ok: false, reason: refusal }
   }
+  if (isLoose(m, from.table) || isLoose(m, to.table)) {
+    const [start, dim] = isLoose(m, to.table) ? [from, to] : [to, from]
+    return { ok: true, model: joinLoose(m, dim.table, start.table, [[start.column, dim.column]]), table: dim.table, did: 'join' }
+  }
   const dim = tablesOf(m).find((t) => t.alias === to.table)
   if (!dim) return { ok: false, reason: 'missing' }
   const pair: [string, string] = [from.column, to.column]
-  // a join guessed when the table was dropped is the person's own as soon as they link a column
-  if (opts.guessed?.includes(to.table)) {
-    return { ok: true, model: setJoin(m, to.table, { from: from.table, on: [pair] }), table: to.table, did: 'replaced' }
-  }
   if (dim.join?.from === from.table) {
     if (dim.join.on.some((p) => p[0] === pair[0] && p[1] === pair[1])) return { ok: false, reason: 'duplicate' }
     return { ok: true, model: setJoin(m, to.table, { on: [...dim.join.on, pair] }), table: to.table, did: dim.join.on.length ? 'pair' : 'join' }
@@ -73,11 +80,13 @@ export function connectColumns(
   return { ok: true, model: setJoin(m, to.table, { from: from.table, on: [pair] }), table: to.table, did: replaced ? 'replaced' : 'join' }
 }
 
-/** Where a column of `from` may be linked to: every column of every dimension the link could be made
- * to, those named as the column first. */
+/** Where a column of `from` may be linked to: every column of every table the link could be made to
+ * (the dimensions and the loose tables; the tables of the model when `from` is a loose one), those
+ * named as the column first. */
 export function joinTargets(m: SmModel, from: ConnectEnd, columnsOf: (alias: string) => string[]): (ConnectEnd & { same: boolean })[] {
   const out: (ConnectEnd & { same: boolean })[] = []
-  for (const t of tablesOf(m)) {
+  const candidates = isLoose(m, from.table) ? allTables(m) : [...tablesOf(m), ...looseOf(m)]
+  for (const t of candidates) {
     if (connectRefusal(m, from.table, t.alias)) continue
     for (const c of columnsOf(t.alias)) out.push({ table: t.alias, column: c, same: c === from.column })
   }
@@ -104,37 +113,22 @@ export function reverseJoin(m: SmModel, dim: string, columnsOf: (alias: string) 
 // ── a datasource dropped on the canvas ───────────────────────────────────────
 
 export interface DroppedDatasource { id: number, name: string, columns: { name: string, dtype?: string }[] }
-export interface DropResult { model: SmModel, alias: string, as: 'facts' | 'dimension', guessed: boolean }
+export interface DropResult { model: SmModel, alias: string, as: 'facts' | 'loose' }
 
-/** What a datasource dropped on the canvas becomes: the facts when the model has none, else a
- * dimension that joins from the table it was dropped on (the facts when dropped on the empty
- * canvas), on the pair of columns `guessJoin` finds, or the first of each when none fits: the model
- * stays whole enough to save, and the person is told to look at the pair. */
-export function dropDatasource(
-  m: SmModel, ds: DroppedDatasource,
-  opts: { onto?: string | null, columnsOf: (alias: string) => string[], typedColumnsOf?: (alias: string) => { name: string, dtype?: string }[] },
-): DropResult {
-  const aliases = allTables(m).map((t) => t.alias)
-  if (!m.facts) {
-    const alias = aliasFor(ds.name, aliases)
-    return { model: setFacts(m, ds.id, alias), alias, as: 'facts', guessed: false }
-  }
-  const from = opts.onto && aliases.includes(opts.onto) ? opts.onto : String(m.facts.alias)
-  const alias = aliasFor(ds.name, aliases)
-  const mine = ds.columns.map((c) => c.name)
-  const theirs = opts.columnsOf(from)
-  let on = guessJoin(theirs, mine, alias)
-  if (!on.length && opts.typedColumnsOf) on = guessJoinByType(opts.typedColumnsOf(from), ds.columns)
-  if (!on.length && theirs.length && mine.length) on = [[theirs[0], mine[0]]]
-  return { model: addTable(m, { alias, datasource_id: ds.id, from, on }), alias, as: 'dimension', guessed: true }
+/** What a datasource dropped on the canvas becomes: the facts when the model has none, else a loose
+ * table: on the canvas, joined to nothing, until the person drags a column onto one of its own. */
+export function dropDatasource(m: SmModel, ds: DroppedDatasource): DropResult {
+  const alias = aliasFor(ds.name, canvasTables(m).map((t) => t.alias))
+  if (!m.facts) return { model: setFacts(m, ds.id, alias), alias, as: 'facts' }
+  return { model: addLoose(m, { alias, datasource_id: ds.id }), alias, as: 'loose' }
 }
 
 // ── a column becomes a measure ───────────────────────────────────────────────
 
-export const QUICK_AGGREGATES = ['SUM', 'AVG', 'MIN', 'MAX', 'COUNTDISTINCT'] as const
+export const QUICK_AGGREGATES = ['SUM', 'AVG', 'MIN', 'MAX', 'COUNT', 'COUNTDISTINCT'] as const
 export type QuickAggregate = typeof QUICK_AGGREGATES[number]
 
-/** The formula of a quick measure: `SUM([sales.amount])`. */
+/** The formula of a quick measure: `SUM([table.column])`. */
 export const quickFormula = (agg: QuickAggregate, table: string, column: string) => `${agg}([${table}.${column}])`
 
 export function addColumnMeasure(m: SmModel, agg: QuickAggregate, table: string, column: string, name: string): SmModel {
@@ -153,8 +147,9 @@ export interface Rect { x: number, y: number, w: number, h: number }
 export const overlaps = (a: Rect, b: Rect, pad = 0) => a.x < b.x + b.w + pad && b.x < a.x + a.w + pad && a.y < b.y + b.h + pad && b.y < a.y + a.h + pad
 
 /** Every table in a place: the facts in the middle, each branch of the facts a column further out, the
- * branches taking turns on the right and on the left, the tables of a column one under the other.
- * Nothing overlaps. `heights` says how tall each card is. */
+ * branches taking turns on the right and on the left, the tables of a column one under the other, the
+ * loose tables in a column of their own beyond the last one on the right. Nothing overlaps, whatever
+ * width the cards were given. `heights` says how tall each card is. */
 export function autoLayout(m: SmModel, heights: (alias: string) => number): Record<string, SmPoint> {
   const out: Record<string, SmPoint> = {}
   const dims = tablesOf(m)
@@ -175,15 +170,29 @@ export function autoLayout(m: SmModel, heights: (alias: string) => number): Reco
   }
   // what the walk did not reach (a join from a table that is not there) goes in the first column
   for (const t of dims) if (!seen.has(t.alias)) put(t.alias, 1, 1)
+  const loose = looseOf(m).map((t) => t.alias)
+  if (loose.length) {
+    const deepest = Math.max(0, ...[...columns.keys()].filter((k) => k.startsWith('1:')).map((k) => Number(k.split(':')[1])))
+    columns.set(`1:${deepest + 1}`, loose)
+  }
 
-  const step = NODE_W + GAP_X
+  const w = (alias: string) => widthOf(m, alias)
+  // how wide each column is (the widest card in it), so that the next one starts after it
+  const colWidth = (side: number, depth: number) => Math.max(0, ...(columns.get(`${side}:${depth}`) ?? []).map(w))
+  const rootW = root ? w(root) : NODE_W
+  const xOf = (side: number, depth: number) => {
+    let x = side === 1 ? rootW + GAP_X : -(GAP_X + colWidth(-1, 1))
+    for (let d = 1; d < depth; d++) x += side === 1 ? colWidth(1, d) + GAP_X : -(colWidth(-1, d + 1) + GAP_X)
+    return x
+  }
   if (root) out[root] = { x: 0, y: -Math.round(heights(root) / 2) }
   for (const [k, list] of columns) {
     const [side, depth] = k.split(':').map(Number)
     const total = list.reduce((n, a) => n + heights(a), 0) + GAP_Y * (list.length - 1)
     let y = -Math.round(total / 2)
+    const x = xOf(side, depth)
     for (const a of list) {
-      out[a] = { x: side * depth * step, y }
+      out[a] = { x, y }
       y += heights(a) + GAP_Y
     }
   }
@@ -195,7 +204,7 @@ export function autoLayout(m: SmModel, heights: (alias: string) => number): Reco
  * none anywhere). */
 export function positionsFor(m: SmModel, heights: (alias: string) => number): Record<string, SmPoint> {
   const mine = positionsOf(m)
-  const tables = allTables(m)
+  const tables = canvasTables(m)
   const auto = autoLayout(m, heights)
   const placed = tables.filter((t) => mine[t.alias])
   if (!placed.length) return auto
@@ -203,16 +212,16 @@ export function positionsFor(m: SmModel, heights: (alias: string) => number): Re
   const taken: Rect[] = []
   for (const t of placed) {
     out[t.alias] = { x: mine[t.alias].x, y: mine[t.alias].y }
-    taken.push({ x: mine[t.alias].x, y: mine[t.alias].y, w: NODE_W, h: heights(t.alias) })
+    taken.push({ x: mine[t.alias].x, y: mine[t.alias].y, w: widthOf(m, t.alias), h: heights(t.alias) })
   }
   for (const t of tables) {
     if (out[t.alias]) continue
     const parent = t.join?.from
     const near = parent ? out[parent] : undefined
-    const wanted = near ? { x: near.x + NODE_W + GAP_X, y: near.y } : auto[t.alias] ?? { x: 0, y: 0 }
-    const at = freeSpot(taken, wanted, NODE_W, heights(t.alias))
+    const wanted = near && parent ? { x: near.x + widthOf(m, parent) + GAP_X, y: near.y } : auto[t.alias] ?? { x: 0, y: 0 }
+    const at = freeSpot(taken, wanted, widthOf(m, t.alias), heights(t.alias))
     out[t.alias] = at
-    taken.push({ ...at, w: NODE_W, h: heights(t.alias) })
+    taken.push({ ...at, w: widthOf(m, t.alias), h: heights(t.alias) })
   }
   return out
 }
@@ -268,7 +277,7 @@ export const edgeTable = (id: string) => id.slice(0, Math.max(0, id.lastIndexOf(
 export function joinEdges(
   m: SmModel, at: Record<string, SmPoint>, columnsOf: (alias: string) => string[],
 ): CanvasEdge[] {
-  const centre = (alias: string) => (at[alias]?.x ?? 0) + NODE_W / 2
+  const centre = (alias: string) => (at[alias]?.x ?? 0) + widthOf(m, alias) / 2
   const out: CanvasEdge[] = []
   for (const t of tablesOf(m)) {
     const j = t.join

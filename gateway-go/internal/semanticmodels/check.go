@@ -639,18 +639,47 @@ func (c *checker) definition(top any, publish bool) *Definition {
 // browser cannot place.
 const MaxDiagramCoord = 1e6
 
-// diagram checks the layout of the canvas: `{"positions": {"<alias>": {"x": n, "y": n}}}`. It is
-// only where the tables are drawn (the engine ignores it), but it is checked as strictly as the
-// rest, so that it cannot grow without bound: only aliases of the model's tables, finite numbers
-// of reasonable size.
+// MinCardWidth and MaxCardWidth bound the width a person gave a card: wider than the designer
+// lets it be made, and still something a browser draws.
+const (
+	MinCardWidth = 120
+	MaxCardWidth = 2000
+)
+
+// diagram checks the layout of the canvas:
+// `{"positions": {"<alias>": {"x": n, "y": n, "w": n}}, "loose": [{"alias": "a", "datasource_id": 1}]}`.
+// It is only how the tables are drawn (the engine ignores it), but it is checked as strictly as the
+// rest, so that it cannot grow without bound: positions only for tables of the model or loose ones,
+// finite numbers of reasonable size, and a limited number of loose tables. A loose table is one put
+// on the canvas that is not joined to the model yet: it has an alias (not used by a table of the model,
+// nor by another loose one) and a datasource, and no more.
 func (c *checker) diagram(o map[string]any, aliases map[string]bool) {
 	v, present := o["diagram"]
 	if !present || v == nil {
 		return
 	}
-	d, _ := c.object(v, "diagram", "The diagram", "positions")
+	d, _ := c.object(v, "diagram", "The diagram", "positions", "loose")
 	if d == nil {
 		return
+	}
+	drawn := map[string]bool{}
+	for a := range aliases {
+		drawn[a] = true
+	}
+	for i, lv := range c.list(d, "loose", "diagram", "The diagram", MaxTables) {
+		path := index("diagram.loose", i)
+		lo, _ := c.object(lv, path, "The diagram", "alias", "datasource_id")
+		if lo == nil {
+			continue
+		}
+		alias := c.alias(lo, path, "The diagram")
+		if alias != "" {
+			if drawn[alias] {
+				c.add(join(path, "alias"), "The diagram", "The alias «%s» is already used by another table", alias)
+			}
+			drawn[alias] = true
+		}
+		c.integer(lo, "datasource_id", path, "The diagram")
 	}
 	pv, present := d["positions"]
 	if !present || pv == nil {
@@ -667,11 +696,11 @@ func (c *checker) diagram(o map[string]any, aliases map[string]bool) {
 	}
 	for _, alias := range sortedKeys(positions) {
 		path := join("diagram.positions", alias)
-		if !aliases[alias] {
+		if !drawn[alias] {
 			c.add(path, "The diagram", "There is no table «%s» in the model: remove its position", alias)
 			continue
 		}
-		po, _ := c.object(positions[alias], path, "The diagram", "x", "y")
+		po, _ := c.object(positions[alias], path, "The diagram", "x", "y", "w")
 		if po == nil {
 			continue
 		}
@@ -683,6 +712,17 @@ func (c *checker) diagram(o map[string]any, aliases map[string]bool) {
 			}
 			if !isNum || err != nil || math.IsNaN(f) || math.IsInf(f, 0) || math.Abs(f) > MaxDiagramCoord {
 				c.add(join(path, axis), "The diagram", "«%s» must be a number between -%.0f and %.0f", axis, MaxDiagramCoord, MaxDiagramCoord)
+			}
+		}
+		// the width is optional: a card nobody widened has none
+		if wv, has := po["w"]; has && wv != nil {
+			n, isNum := wv.(json.Number)
+			f, err := 0.0, error(nil)
+			if isNum {
+				f, err = n.Float64()
+			}
+			if !isNum || err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f < MinCardWidth || f > MaxCardWidth {
+				c.add(join(path, "w"), "The diagram", "«w» must be a number between %d and %d", MinCardWidth, MaxCardWidth)
 			}
 		}
 	}

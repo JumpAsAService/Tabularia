@@ -1247,11 +1247,12 @@ names it.
 
 1. In the **Diagram** tab, drag `order_rows` (folder `Private tables`) onto the canvas: it is the
    **facts**. Drag `products` and `orders` (both in `Private tables`), then `calendar` (folder
-   `Public tables`).
-2. Draw the joins, from a column of the table the join starts at to the key of the other:
-   `prodotto_id` of `order_rows` to `id` of `products`; `ordine_id` of `order_rows` to `id` of
-   `orders`; and, from `orders`, `data_ordine` to `giorno` of `calendar`. Check the pairs of each
-   arrow in the inspector (the dashed ones were guessed).
+   `Public tables`): they stay loose (dashed edge, «Not joined») until you join them.
+2. Draw each join by dragging a column of a table of the model onto a column of a loose one:
+   `prodotto_id` of `order_rows` onto `id` of `products`; `ordine_id` of `order_rows` onto `id` of
+   `orders`; and, from `orders`, `data_ordine` onto `giorno` of `calendar`. Nothing is joined
+   for you: the warning next to **Verify** counts the tables still loose. Check the pairs of each
+   arrow in the inspector.
 3. With the buttons that show on a column, add these **attributes**: `products.categoria` as
    *Category*, `orders.canale` as *Channel*, `orders.data_ordine` as *Order date* (a date one: it
    gets its year, quarter, month, day and week), and `calendar.nome_giorno` as *Weekday*. Rename

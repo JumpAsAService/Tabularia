@@ -1,8 +1,9 @@
 <script setup lang="ts">
 // The canvas of a semantic model (docs/specs/semantic-models.md, «The designer»): the tables as cards
 // with their columns, the joins as arrows from the table a join starts at to the dimension. A join is
-// drawn by dragging a column onto the key column of a dimension (or with a column's «Join to…» menu,
-// for whoever does not drag); a datasource dragged from the catalog onto the canvas becomes a table.
+// drawn by dragging a column onto a column of another table (or with a column's «Join to…» menu, for
+// whoever does not drag); a datasource dragged from the catalog onto the canvas becomes the facts, then
+// loose tables: on the canvas, out of the model, until a column is dragged between them and the model.
 // The model is the truth and this draws it: every gesture is told to the page, which changes the model.
 // Moving a card is a change of layout only (`layout`): it is no new question and clears no problem.
 import { computed, nextTick, provide, ref, watch } from 'vue'
@@ -14,11 +15,11 @@ import SmCanvasNode from '~/components/semantic/SmCanvasNode.vue'
 import RowMenu, { type RowMenuItem } from '~/components/ui/RowMenu.vue'
 import {
   NODE_W, QUICK_AGGREGATES, addColumnMeasure, attributesOfColumn, autoLayout, connectColumns, connectRefusal, edgeTable, joinEdges, joinTargets,
-  nodeHeight, parseHandle, positionsFor, type QuickAggregate,
+  nodeHeight, parseHandle, positionsFor, widthOf, type QuickAggregate,
 } from '~/composables/semanticCanvas'
 import { SM_CANVAS_VIEW, type SmNodeView } from '~/composables/semanticCanvasView'
 import {
-  addAttribute, allTables, attributesOf, columnsOfTable, tablesOf, isDateType, measuresOf, positionsOf, problemCounts, setPosition, setPositions, tableDatasource,
+  addAttribute, attributesOf, canvasTables, columnsOfTable, tablesOf, isDateType, isLoose, measuresOf, positionsOf, problemCounts, setPosition, setPositions, setWidth, tableDatasource,
   warningText, type SmDatasource, type SmModel, type SmPoint, type SmSel,
 } from '~/composables/semanticDesign'
 import { datasourceDragOf, draggedDatasource, endDatasourceDrag } from '~/composables/semanticDrag'
@@ -32,8 +33,6 @@ const props = defineProps<{
   keyWarnings: Record<string, SemanticWarning[]>
   editable: boolean
   selection: SmSel
-  /** the dimensions whose join was guessed when they were dropped, and not touched since */
-  guessed: string[]
   /** datasources whose first ingestion is not over: their columns come later */
   loadingIds: number[]
   /** a narrow screen: the catalog and the panel are drawers, opened from here */
@@ -45,7 +44,8 @@ const emit = defineEmits<{
   (e: 'layout', model: SmModel): void
   (e: 'select', sel: SmSel): void
   (e: 'drop-datasource', id: number, onto: string | null, at: SmPoint): void
-  (e: 'remove-table', alias: string): void
+  /** `toLoose`: the join goes and the table stays on the canvas, loose; else the table goes */
+  (e: 'remove-table', alias: string, toLoose?: boolean): void
   (e: 'open-catalog'): void
   (e: 'open-panel'): void
 }>()
@@ -82,7 +82,7 @@ function namedColumns(alias: string): string[] {
 
 const views = computed(() => {
   const out = new Map<string, SmNodeView>()
-  const tables = allTables(props.model)
+  const tables = canvasTables(props.model)
   for (let i = 0; i < tables.length; i++) {
     const tb = tables[i]
     const isFacts = props.model.facts?.alias === tb.alias
@@ -95,6 +95,7 @@ const views = computed(() => {
       gone: !ds,
       loading: !!ds && ds.columns.length === 0 && props.loadingIds.includes(ds.id),
       isFacts,
+      loose: isLoose(props.model, tb.alias),
       // a datasource the person does not read: the columns the model itself names (joins, attributes)
       columns: (ds?.columns ?? namedColumns(tb.alias).map((name) => ({ name, dtype: '' })))
         .map((c) => ({ name: c.name, dtype: c.dtype, used: attributesOfColumn(props.model, tb.alias, c.name), isDate: isDateType(c.dtype) })),
@@ -113,12 +114,14 @@ const shownColumns = (alias: string) => (views.value.get(alias)?.columns ?? []).
 const heightOf = (alias: string) => nodeHeight(shownColumns(alias).length)
 
 const at = computed(() => positionsFor(props.model, heightOf))
-const tableCount = computed(() => allTables(props.model).length)
-const shape = computed(() => JSON.stringify([props.editable, allTables(props.model).map((x) => [x.alias, at.value[x.alias]?.x, at.value[x.alias]?.y, views.value.get(x.alias)?.datasourceName])]))
-const draw = () => allTables(props.model).map((x) => ({
+const tableCount = computed(() => canvasTables(props.model).length)
+const shape = computed(() => JSON.stringify([props.editable, canvasTables(props.model).map((x) => [x.alias, at.value[x.alias]?.x, at.value[x.alias]?.y, widthOf(props.model, x.alias), views.value.get(x.alias)?.datasourceName])]))
+const draw = () => canvasTables(props.model).map((x) => ({
   id: x.alias,
   type: 'sm',
   position: { x: at.value[x.alias]?.x ?? 0, y: at.value[x.alias]?.y ?? 0 },
+  // the card's width: the one the person gave it (the height is its columns')
+  style: { width: `${widthOf(props.model, x.alias)}px` },
   // the card is dragged by its head: its body holds buttons, a scroll and the handles
   dragHandle: '.smn-head',
   draggable: props.editable,
@@ -140,7 +143,7 @@ const badTables = computed(() => {
 })
 const edges = computed(() => joinEdges(props.model, at.value, shownColumns).map((e) => {
   const on = props.selection?.kind === 'join' && props.selection.key === e.table
-  const classes = [on ? 'sel' : '', props.guessed.includes(e.table) ? 'guessed' : '', badTables.value.has(e.table) ? 'bad' : ''].filter(Boolean).join(' ')
+  const classes = [on ? 'sel' : '', badTables.value.has(e.table) ? 'bad' : ''].filter(Boolean).join(' ')
   return {
     id: e.id,
     source: e.source,
@@ -207,7 +210,8 @@ function onKeyDown(e: KeyboardEvent) {
   const el = e.target as HTMLElement | null
   if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return
   e.preventDefault()
-  emit('remove-table', props.selection.key)
+  // the join goes, the table stays on the canvas, loose
+  emit('remove-table', props.selection.key, true)
 }
 
 // ── moving a card ────────────────────────────────────────────────────────────
@@ -230,6 +234,19 @@ onNodesChange((changes) => {
   if (Object.keys(at).length) moved(at)
 })
 
+/** A card widened (its left edge pulled moves it too): its place and its width are kept, as a move is. */
+function resized(alias: string, width: number) {
+  if (!props.editable) return
+  let next = props.model
+  const have = positionsOf(next)
+  for (const n of getNodes.value) if (!have[n.id]) next = setPosition(next, n.id, n.position)
+  const n = findNode(alias)
+  if (!n) return
+  next = setPosition(next, alias, n.position)
+  next = setWidth(next, alias, width)
+  emit('layout', next)
+}
+
 function arrange() {
   if (!props.editable) return
   emit('layout', setPositions(props.model, autoLayout(props.model, heightOf)))
@@ -242,10 +259,10 @@ async function link(from: { table: string, column: string }, to: { table: string
   // dragged from the dimension's key to the other table: the ends are swapped (the messages name them right)
   const wrong = connectRefusal(props.model, from.table, to.table)
   if ((wrong === 'facts' || wrong === 'cycle') && !connectRefusal(props.model, to.table, from.table)) [from, to] = [to, from]
-  let r = connectColumns(props.model, from, to, { guessed: props.guessed })
+  let r = connectColumns(props.model, from, to)
   if (!r.ok && r.reason === 'replace') {
     if (!(await confirmAction(t('semanticDesigner.replaceJoin', { table: to.table, from: r.from, newFrom: from.table }), 'replace'))) return
-    r = connectColumns(props.model, from, to, { replace: true, guessed: props.guessed })
+    r = connectColumns(props.model, from, to, { replace: true })
   }
   if (!r.ok) {
     toast.error(t(`semanticDesigner.connect_${r.reason}`, { table: to.table, from: from.table }))
@@ -337,6 +354,8 @@ provide(SM_CANVAS_VIEW, {
   addAttribute: addColumnAttribute,
   measureMenu,
   joinMenu,
+  removeLoose: (alias) => emit('remove-table', alias, false),
+  resized,
 })
 
 // ── help ─────────────────────────────────────────────────────────────────────
@@ -445,11 +464,12 @@ defineExpose({ fit })
 .empty li::before { content: counter(step); flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 600; border: 1px solid var(--border); color: var(--text); background: var(--panel); }
 .smc :deep(.vue-flow__background pattern circle) { fill: var(--border-soft); }
 .smc :deep(.vue-flow__node-sm) { padding: 0; border: 0; background: none; box-shadow: none; border-radius: var(--radius-control); }
+/* the resizer writes a height too: the card's is its columns', whatever was pulled */
+.smc :deep(.vue-flow__node-sm) { height: auto !important; }
 .smc :deep(.vue-flow__node:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
 .smc :deep(.vue-flow__edge .vue-flow__edge-path) { stroke: var(--sm-edge); stroke-width: 1.5; transition: stroke var(--dur-hover); }
 @media (hover: hover) and (pointer: fine) { .smc :deep(.vue-flow__edge:hover .vue-flow__edge-path) { stroke: var(--accent); } }
 .smc :deep(.vue-flow__edge.sel .vue-flow__edge-path), .smc :deep(.vue-flow__edge.selected .vue-flow__edge-path) { stroke: var(--accent); stroke-width: 2.6; }
-.smc :deep(.vue-flow__edge.guessed .vue-flow__edge-path) { stroke-dasharray: 6 4; }
 .smc :deep(.vue-flow__edge.bad .vue-flow__edge-path) { stroke: var(--danger); }
 .smc :deep(.vue-flow__edge:focus-visible) { outline: none; }
 .smc :deep(.vue-flow__edge:focus-visible .vue-flow__edge-path) { stroke: var(--accent); stroke-width: 2.6; }

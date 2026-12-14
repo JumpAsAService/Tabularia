@@ -61,8 +61,24 @@ export function allTables(m: SmModel): SmTable[] {
   return [...(m.facts ? [m.facts as SmTable] : []), ...tablesOf(m)]
 }
 
+/** A table that is on the canvas but not in the model: it joins to nothing yet, and neither the engine
+ * nor a question sees it (the gateway keeps it in `diagram.loose`, next to where the cards are). */
+export interface SmLoose { alias: string, datasource_id: number }
+
+export function looseOf(m: SmModel): SmLoose[] {
+  const l = m.diagram?.loose
+  return Array.isArray(l) ? l : []
+}
+
+export const isLoose = (m: SmModel, alias: string) => looseOf(m).some((t) => t.alias === alias)
+
+/** Every table the canvas draws: the model's (the facts first), then the loose ones. */
+export function canvasTables(m: SmModel): SmTable[] {
+  return [...allTables(m), ...looseOf(m).map((t) => ({ alias: t.alias, datasource_id: t.datasource_id }))]
+}
+
 export function tableDatasource(m: SmModel, alias: string): number | null {
-  return allTables(m).find((t) => t.alias === alias)?.datasource_id ?? null
+  return canvasTables(m).find((t) => t.alias === alias)?.datasource_id ?? null
 }
 
 // ── names ────────────────────────────────────────────────────────────────────
@@ -97,45 +113,6 @@ export function labelOfColumn(column: string): string {
 }
 
 // ── the tables ───────────────────────────────────────────────────────────────
-
-/** The first pair of key columns worth proposing: the same name on both sides (`customer_id` and
- * `customer_id`; never a bare `id`, which is each table's own row), or a column named `<other>_id`
- * and `id`, the other table named in the plural or not (`products` takes `product_id`); empty when
- * nothing fits. */
-export function guessJoin(fromColumns: string[], toColumns: string[], toAlias: string): [string, string][] {
-  const same = fromColumns.find((c) => c.toLowerCase() !== 'id' && toColumns.includes(c))
-  if (same) return [[same, same]]
-  if (!toColumns.includes('id')) return []
-  const names = singularsOf(toAlias.toLowerCase()).map((n) => `${n}_id`)
-  const pointing = fromColumns.find((c) => names.includes(c.toLowerCase()))
-  return pointing ? [[pointing, 'id']] : []
-}
-
-/** A table's name and what it may be in the singular: `categories` → `category`, `boxes` → `box`,
- * `orders` → `order`. */
-function singularsOf(name: string): string[] {
-  const out = [name]
-  if (name.endsWith('ies')) out.push(`${name.slice(0, -3)}y`)
-  if (name.endsWith('es')) out.push(name.slice(0, -2))
-  if (name.endsWith('s')) out.push(name.slice(0, -1))
-  return out
-}
-
-/** When no name fits: the dimension's first column (its key, as a rule) with a column of the other
- * table that is not its own `id`: the first of exactly the key's type (an `Int32` key takes the
- * `Int32` column before an `Int64` one), else the first of the same kind (number, date, text); empty
- * when none is. */
-export function guessJoinByType(
-  fromColumns: { name: string, dtype?: string }[], toColumns: { name: string, dtype?: string }[],
-): [string, string][] {
-  const key = toColumns[0]
-  if (!key) return []
-  const kind = fieldKind(key.dtype)
-  const others = fromColumns.filter((c) => c.name.toLowerCase() !== 'id')
-  const match = (key.dtype ? others.find((c) => c.dtype === key.dtype) : undefined)
-    ?? others.find((c) => fieldKind(c.dtype) === kind)
-  return match ? [[match.name, key.name]] : []
-}
 
 export function setFacts(m: SmModel, datasourceId: number, alias: string): SmModel {
   const next = clone(m)
@@ -176,13 +153,21 @@ export interface Removal {
  * hierarchies that named an attribute that went lose that level, or go; the row rules stay (see
  * `dropAttributeUses`). The
  * measures are left alone: the next check says which of them read a column that is gone. */
-export function removeTable(m: SmModel, alias: string): Removal {
+export function removeTable(m: SmModel, alias: string, opts: { toLoose?: boolean } = {}): Removal {
+  // a loose table is not in the model: it only leaves the canvas
+  if (isLoose(m, alias)) return { model: removeLoose(m, alias), tables: [alias], attributes: [], rules: 0, semi: 0 }
   const gone = branchOf(m, alias)
   const next = clone(m)
   next.tables = tablesOf(next).filter((t) => !gone.includes(t.alias))
   const lost = attributesOf(next).filter((a) => gone.includes(a.table)).map((a) => a.name)
   next.attributes = attributesOf(next).filter((a) => !gone.includes(a.table))
-  dropPositions(next, gone)
+  if (opts.toLoose) {
+    // they stay on the canvas where they were, with no join: the person may join them again
+    const ds = new Map(tablesOf(m).map((t) => [t.alias, t.datasource_id]))
+    next.diagram = { ...(next.diagram ?? {}), loose: [...looseOf(next), ...gone.filter((a) => ds.has(a)).map((a) => ({ alias: a, datasource_id: ds.get(a)! }))] }
+  } else {
+    dropPositions(next, gone)
+  }
   const rules = rowRulesOf(m).filter((r) => lost.includes(r.attribute)).length
   const semi = lost.reduce((n, a) => n + semiUses(m, a), 0)
   return { model: dropAttributeUses(next, lost), tables: gone, attributes: lost, rules, semi }
@@ -208,9 +193,10 @@ export function joinableFrom(m: SmModel, alias: string): string[] {
  * of a formula. Refused (the model unchanged) when the new alias is taken or not letters, digits
  * and `_`. */
 export function renameAlias(m: SmModel, from: string, to: string): SmModel {
-  if (from === to || !/^[A-Za-z0-9_]+$/.test(to) || allTables(m).some((t) => t.alias === to)) return m
+  if (from === to || !/^[A-Za-z0-9_]+$/.test(to) || canvasTables(m).some((t) => t.alias === to)) return m
   const next = clone(m)
   if (next.facts?.alias === from) next.facts.alias = to
+  for (const l of looseOf(next)) if (l.alias === from) l.alias = to
   for (const t of tablesOf(next)) {
     if (t.alias === from) t.alias = to
     if (t.join?.from === from) t.join.from = to
@@ -223,8 +209,9 @@ export function renameAlias(m: SmModel, from: string, to: string): SmModel {
   for (const x of measuresOf(next)) x.expression = rewrite(x.expression)
   const at = positionsOf(next)[from]
   if (at) {
-    dropPositions(next, [from])
-    next.diagram = { ...(next.diagram ?? {}), positions: { ...positionsOf(next), [to]: at } }
+    const kept = { ...positionsOf(next) }
+    delete kept[from]
+    next.diagram = { ...(next.diagram ?? {}), positions: { ...kept, [to]: at } }
   }
   return next
 }
@@ -243,39 +230,122 @@ export function positionsOf(m: SmModel): Record<string, SmPoint> {
   return p && typeof p === 'object' && !Array.isArray(p) ? p : {}
 }
 
+/** The narrowest and the widest a card may be made (the gateway accepts a wider range). */
+export const MIN_CARD_W = 200
+export const MAX_CARD_W = 640
+
+/** `diagram.positions[alias].w`: the width the person gave a card, for those that have one. */
+export function widthsOf(m: SmModel): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (const [a, p] of Object.entries(positionsOf(m))) {
+    const w = (p as { w?: unknown }).w
+    if (typeof w === 'number' && Number.isFinite(w)) out[a] = w
+  }
+  return out
+}
+
+/** The diagram with whatever is left of it: no empty `positions`, no empty `loose`, and no `diagram` at all
+ * when nothing is. */
+function tidyDiagram(m: SmModel) {
+  const d = m.diagram
+  if (!d) return
+  if (d.positions && !Object.keys(d.positions).length) delete d.positions
+  if (d.loose && !d.loose.length) delete d.loose
+  if (!Object.keys(d).length) delete m.diagram
+}
+
 function dropPositions(m: SmModel, aliases: string[]) {
   const p = m.diagram?.positions
   if (!p) return
   for (const a of aliases) delete p[a]
-  if (!Object.keys(p).length) delete m.diagram
+  tidyDiagram(m)
 }
 
-/** Where a table is put (rounded; kept inside what the gateway accepts). */
+const fitCoord = (n: number) => Math.max(-MAX_DIAGRAM_COORD, Math.min(MAX_DIAGRAM_COORD, Math.round(Number.isFinite(n) ? n : 0)))
+export const fitWidth = (w: number) => Math.max(MIN_CARD_W, Math.min(MAX_CARD_W, Math.round(Number.isFinite(w) ? w : MIN_CARD_W)))
+
+/** Where a table is put (rounded; kept inside what the gateway accepts). Its width, if it has one, stays. */
 export function setPosition(m: SmModel, alias: string, at: SmPoint): SmModel {
   const next = clone(m)
-  const fit = (n: number) => Math.max(-MAX_DIAGRAM_COORD, Math.min(MAX_DIAGRAM_COORD, Math.round(Number.isFinite(n) ? n : 0)))
-  next.diagram = { ...(next.diagram ?? {}), positions: { ...positionsOf(next), [alias]: { x: fit(at.x), y: fit(at.y) } } }
+  const w = widthsOf(next)[alias]
+  next.diagram = { ...(next.diagram ?? {}), positions: { ...positionsOf(next), [alias]: { x: fitCoord(at.x), y: fitCoord(at.y), ...(w !== undefined ? { w } : {}) } } }
   return next
 }
 
-/** All the places at once (the «Arrange» button): the old ones are replaced. */
-export function setPositions(m: SmModel, at: Record<string, SmPoint>): SmModel {
-  let next = clone(m)
-  delete next.diagram
-  for (const [alias, p] of Object.entries(at)) next = setPosition(next, alias, p)
-  return next
-}
-
-/** The model without a place for a table that is not in it (the gateway refuses those), and no
- * empty `diagram`. */
-export function prunePositions(m: SmModel): SmModel {
-  const have = new Set(allTables(m).map((t) => t.alias))
-  const stale = Object.keys(positionsOf(m)).filter((a) => !have.has(a))
-  if (!stale.length && !(m.diagram && !Object.keys(positionsOf(m)).length)) return m
+/** The width of a table's card (kept between `MIN_CARD_W` and `MAX_CARD_W`). It is kept with the place the
+ * card has, `at` when it has none yet. */
+export function setWidth(m: SmModel, alias: string, w: number, at?: SmPoint): SmModel {
+  const have = positionsOf(m)[alias]
+  const spot = have ?? at
+  if (!spot) return m
   const next = clone(m)
-  dropPositions(next, stale)
-  if (next.diagram && !Object.keys(positionsOf(next)).length) delete next.diagram
+  next.diagram = { ...(next.diagram ?? {}), positions: { ...positionsOf(next), [alias]: { x: fitCoord(spot.x), y: fitCoord(spot.y), w: fitWidth(w) } } }
   return next
+}
+
+/** All the places at once (the «Arrange» button): the old ones are replaced, the widths and the loose tables stay. */
+export function setPositions(m: SmModel, at: Record<string, SmPoint>): SmModel {
+  const widths = widthsOf(m)
+  let next = clone(m)
+  const loose = looseOf(m)
+  delete next.diagram
+  if (loose.length) next.diagram = { loose }
+  for (const [alias, p] of Object.entries(at)) next = setPosition(next, alias, p)
+  for (const [alias, w] of Object.entries(widths)) if (at[alias]) next = setWidth(next, alias, w)
+  return next
+}
+
+/** The model without a place for a table that is not on the canvas (the gateway refuses those), without a
+ * loose table that is in the model too, and no empty `diagram`. */
+export function prunePositions(m: SmModel): SmModel {
+  const inModel = new Set(allTables(m).map((t) => t.alias))
+  const loose = looseOf(m)
+  const doubled = loose.filter((t) => inModel.has(t.alias))
+  const have = new Set(canvasTables(m).map((t) => t.alias))
+  const stale = Object.keys(positionsOf(m)).filter((a) => !have.has(a))
+  const empty = !!m.diagram && ((m.diagram.positions && !Object.keys(m.diagram.positions).length) || (m.diagram.loose && !m.diagram.loose.length) || !Object.keys(m.diagram).length)
+  if (!stale.length && !doubled.length && !empty) return m
+  const next = clone(m)
+  if (doubled.length) next.diagram.loose = loose.filter((t) => !inModel.has(t.alias))
+  dropPositions(next, stale)
+  tidyDiagram(next)
+  return next
+}
+
+// ── the tables that are on the canvas and not in the model ───────────────────
+
+/** A table put on the canvas with no join: it stays out of the model until a column is dragged onto it. */
+export function addLoose(m: SmModel, t: SmLoose): SmModel {
+  const next = clone(m)
+  next.diagram = { ...(next.diagram ?? {}), loose: [...looseOf(next), { alias: t.alias, datasource_id: t.datasource_id }] }
+  return next
+}
+
+/** A loose table taken off the canvas, with its place. */
+export function removeLoose(m: SmModel, alias: string): SmModel {
+  const next = clone(m)
+  if (next.diagram?.loose) next.diagram.loose = looseOf(next).filter((t) => t.alias !== alias)
+  dropPositions(next, [alias])
+  tidyDiagram(next)
+  return next
+}
+
+/** The datasource of a loose table changed. */
+export function setLooseDatasource(m: SmModel, alias: string, datasourceId: number): SmModel {
+  const next = clone(m)
+  const t = looseOf(next).find((x) => x.alias === alias)
+  if (t) t.datasource_id = datasourceId
+  return next
+}
+
+/** A loose table joins the model as a dimension that joins from `from`, on the pairs given; it stops being loose. */
+export function joinLoose(m: SmModel, alias: string, from: string, on: [string, string][]): SmModel {
+  const t = looseOf(m).find((x) => x.alias === alias)
+  if (!t) return m
+  const next = clone(m)
+  next.diagram.loose = looseOf(next).filter((x) => x.alias !== alias)
+  tidyDiagram(next)
+  return addTable(next, { alias, datasource_id: t.datasource_id, from, on })
 }
 
 /** The model without its layout: what a question can tell apart (a table moved is no new question). */
@@ -865,7 +935,7 @@ export const sameSel = (a: SmSel, b: SmSel) => !!a && !!b && a.kind === b.kind &
 export function selectionIn(m: SmModel, sel: SmSel): SmSel {
   if (!sel) return null
   switch (sel.kind) {
-    case 'table': return allTables(m).some((t) => t.alias === sel.key) ? sel : null
+    case 'table': return canvasTables(m).some((t) => t.alias === sel.key) ? sel : null
     case 'join': return tablesOf(m).some((t) => t.alias === sel.key) ? sel : null
     case 'attribute': return attributesOf(m).some((a) => a.name === sel.key) ? sel : null
     case 'measure': return measuresOf(m).some((x) => x.name === sel.key) ? sel : null
@@ -882,7 +952,7 @@ export function renameOf(before: SmModel, after: SmModel, was: SmSel, now: SmSel
   { kind: 'table' | 'attribute' | 'measure', from: string, to: string } | null {
   if (!was || !now || was.kind !== now.kind || was.key === now.key) return null
   if (was.kind !== 'table' && was.kind !== 'attribute' && was.kind !== 'measure') return null
-  const names = (m: SmModel) => (was.kind === 'table' ? allTables(m).map((t) => t.alias)
+  const names = (m: SmModel) => (was.kind === 'table' ? canvasTables(m).map((t) => t.alias)
     : was.kind === 'attribute' ? attributesOf(m).map((a) => a.name) : measuresOf(m).map((x) => x.name))
   const from = String(was.key)
   const to = String(now.key)

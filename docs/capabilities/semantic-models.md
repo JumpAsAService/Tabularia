@@ -65,32 +65,34 @@ The **Diagram** tab draws the model as a canvas.
   datasource is a table of the canvas at once, and its columns appear when its first import ends.
 - **In the centre, the canvas**: each table is a card with its alias, its datasource, a **facts**
   badge for the facts, its problems and its repeated-key warnings, and its columns with their
-  types. A toolbar has the zoom, fit to view, **Arrange** (the automatic layout) and **?** (a
+  types. Pull a card's left or right edge to make it wider. A toolbar has the zoom, fit to view, **Arrange** (the automatic layout) and **?** (a
   short help with the same steps).
 - **On the right**, the measures, the hierarchies and the row rules, and under them the
   inspector of what is selected: a table, a join, an attribute, a measure, a hierarchy or a rule.
 
 The first datasource dropped is the **facts**: the table that holds what is measured. Every
-other one is a **dimension**, which describes the facts (or another dimension).
+other one stays **loose**: it is on the canvas, drawn with a dashed edge, and is not part of the
+model until you join it, when it becomes a **dimension**, which describes the facts (or another
+dimension). Nothing is joined for you: you decide each relation by dragging.
 
 ### Joins
 
-A join is drawn by **dragging from a column of the table it starts at to the key column of the
-dimension**: the arrow goes from the facts (or from a dimension already joined, such as a price
-list that points to products) to the dimension, which is looked up by its key. Dragging the other
-way round turns the join for you.
+A join is drawn by **dragging from a column of a table of the model to a column of a loose table**
+(or the other way round): the loose table enters the model as a dimension joined on those two
+columns, and the arrow goes from the table where you started to the dimension, which is looked up
+by its key. A dimension already in the model is joined to another the same way.
 
-- A dimension dropped on the canvas is joined at once on the pair of columns the designer guesses
-  (the same name on both sides, or `<table>_id` against `id`); the arrow is dashed and the
-  inspector says «Check the columns of this join» until you touch it.
+- Two loose tables are not joined to each other: join one of them to the model first. Next to
+  **Verify** the page says how many tables are not joined; it does not stop you from saving or
+  publishing, and a loose table is not part of the model. Take one off the canvas with its X.
 - Dragging onto a dimension that already joins from that table adds a pair of columns (a
   compound key); onto one that joins from another table asks whether to replace the join.
 - Every join is **many-to-one and a left join**: a fact row whose key finds nothing in the
   dimension keeps its measures, with empty attributes. There are no cycles, no many-to-many and
   one path between two tables.
 - Click an arrow to see its pairs, add or remove one, **Reverse** it (when the other table is
-  not the facts and this one has the key columns) or **Remove the join**, which removes the table
-  and what hangs from it, with its attributes, after asking.
+  not the facts and this one has the key columns) or **Remove the join**: the table and what hangs
+  from it leave the model, with their attributes, and stay on the canvas, loose, after asking.
 - A **repeated key** (two rows of the dimension with the same key) multiplies fact rows and
   inflates the sums. It is a **warning, not a block**: see [Verify](#verify).
 
@@ -442,9 +444,11 @@ On the sample data of the [Docker Compose stack](../getting-started-docker-compo
 [kind cluster](../deploy/kind.md#16-optional-a-semantic-model)), in the `Sample` folder:
 
 1. **New → Semantic model**, named «Sales».
-2. Drag `order_rows` onto the canvas: it is the facts. Drag `products`, `orders` and `calendar`.
-3. Draw the joins: `prodotto_id` of `order_rows` to `id` of `products`; `ordine_id` to `id` of
-   `orders`; then, from `orders`, `data_ordine` to `giorno` of `calendar`. The calendar joins from
+2. Drag `order_rows` onto the canvas: it is the facts. Drag `products`, `orders` and `calendar`:
+   they stay loose until you join them.
+3. Draw the joins, each by dragging a column onto a column of the loose table: `prodotto_id` of
+   `order_rows` to `id` of `products`; `ordine_id` to `id` of `orders`; then, from `orders`,
+   `data_ordine` to `giorno` of `calendar`. The calendar joins from
    `orders` because that is where the date is.
 4. On the column buttons, add the attributes Category (`products.categoria`), Channel
    (`orders.canale`) and Order date (`orders.data_ordine`, with its date levels).

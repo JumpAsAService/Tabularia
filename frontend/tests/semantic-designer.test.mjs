@@ -137,25 +137,6 @@ test('a rename reaches the formulas, the hierarchies and the rules; one that cla
   assert.equal(D.renameAlias(m, 'customer', 'no good'), m)
 })
 
-test('a join is proposed from the columns the two tables share, or from «<table>_id» to «id»', () => {
-  assert.deepEqual(D.guessJoin(['id', 'customer_id'], ['customer_id', 'name'], 'customer'), [['customer_id', 'customer_id']])
-  assert.deepEqual(D.guessJoin(['a', 'customer_id'], ['id', 'name'], 'customer'), [['customer_id', 'id']])
-  assert.deepEqual(D.guessJoin(['a'], ['b'], 'customer'), [])
-  // the table named in the plural takes the column named in the singular
-  assert.deepEqual(D.guessJoin(['id', 'order_id', 'product_id'], ['id', 'name'], 'products'), [['product_id', 'id']])
-  assert.deepEqual(D.guessJoin(['category_id'], ['id'], 'categories'), [['category_id', 'id']])
-  assert.deepEqual(D.guessJoin(['box_id'], ['id'], 'boxes'), [['box_id', 'id']])
-})
-
-test('when no name fits, the key takes the column of exactly its type before one of the same kind', () => {
-  const lines = [{ name: 'id', dtype: 'Int64' }, { name: 'ordine_id', dtype: 'Int64' }, { name: 'prodotto_id', dtype: 'Int32' }, { name: 'quantita', dtype: 'Float64' }]
-  assert.deepEqual(D.guessJoinByType(lines, [{ name: 'id', dtype: 'Int32' }, { name: 'nome', dtype: 'String' }]), [['prodotto_id', 'id']])
-  assert.deepEqual(D.guessJoinByType(lines, [{ name: 'id', dtype: 'Int64' }]), [['ordine_id', 'id']])
-  // no column of its exact type: the first of the same kind
-  assert.deepEqual(D.guessJoinByType(lines, [{ name: 'k', dtype: 'UInt16' }]), [['ordine_id', 'k']])
-  assert.deepEqual(D.guessJoinByType(lines, [{ name: 'giorno', dtype: 'Date' }]), [])
-})
-
 test('row rules: add, change the permissions columns, remove', () => {
   let m = D.addRowRule(star(), 'Regione')
   m = D.patchRowRule(m, 0, { datasource_id: 77, who: 'utente', value: 'regione' })
@@ -389,12 +370,153 @@ test('a link dragged the wrong way round is turned; the same table and a missing
   assert.equal(why({ table: 'sales', column: 'a' }, { table: 'ghost', column: 'id' }), 'missing')
 })
 
-test('the first link on a guessed join takes its place, without asking', () => {
-  const m = star()
-  const r = C.connectColumns(m, { table: 'sales', column: 'product_id' }, { table: 'customer', column: 'id' }, { guessed: ['customer'] })
-  assert.equal(r.ok, true)
-  assert.equal(r.did, 'replaced')
-  assert.deepEqual(D.tablesOf(r.model).find((t) => t.alias === 'customer').join, { from: 'sales', on: [['product_id', 'id']] })
+test('a table dragged onto the canvas after the facts is loose: on the canvas, out of the model', () => {
+  const ds = (id, name, cols) => ({ id, name, columns: cols.map((name) => ({ name })) })
+  const first = C.dropDatasource(D.emptyModel(), ds(41, 'Sales 2026', COLS.sales))
+  assert.deepEqual([first.as, first.alias], ['facts', 'sales_2026'])
+  assert.deepEqual(first.model.facts, { alias: 'sales_2026', datasource_id: 41 })
+
+  const m = D.setFacts(D.emptyModel(), 41, 'sales')
+  const second = C.dropDatasource(m, ds(12, 'customer', COLS.customer))
+  assert.deepEqual([second.as, second.alias], ['loose', 'customer'])
+  // no join, not a table of the model: only the diagram knows it
+  assert.deepEqual(D.tablesOf(second.model), [])
+  assert.deepEqual(D.looseOf(second.model), [{ alias: 'customer', datasource_id: 12 }])
+  assert.deepEqual(D.canvasTables(second.model).map((t) => t.alias), ['sales', 'customer'])
+  assert.equal(D.tableDatasource(second.model, 'customer'), 12)
+  // a name already on the canvas (loose ones too) gets another alias
+  const twice = C.dropDatasource(second.model, ds(14, 'customer', COLS.customer))
+  assert.equal(twice.alias, 'customer_2')
+  // the dropped model is a new one
+  assert.deepEqual(D.looseOf(m), [])
+  // the model the engine reads is the same with or without them
+  assert.ok(D.sameModel(D.withoutDiagram(second.model), m))
+})
+
+test('a column dragged from the model onto a loose table joins it, and so does the other way round', () => {
+  const base = D.addLoose(D.addLoose(star(), { alias: 'products', datasource_id: 14 }), { alias: 'calendar', datasource_id: 15 })
+  const joined = { from: 'sales', on: [['product_id', 'id']] }
+  // from a table of the model to the loose one: it joins from where the drag started
+  const a = C.connectColumns(base, { table: 'sales', column: 'product_id' }, { table: 'products', column: 'id' })
+  assert.equal(a.ok, true)
+  assert.equal(a.table, 'products')
+  assert.deepEqual(D.tablesOf(a.model).find((t) => t.alias === 'products'), { alias: 'products', datasource_id: 14, join: joined })
+  assert.deepEqual(D.looseOf(a.model).map((t) => t.alias), ['calendar'])
+  // from the loose one to the model: turned round, the loose one is the one that enters
+  const b = C.connectColumns(base, { table: 'products', column: 'id' }, { table: 'sales', column: 'product_id' })
+  assert.equal(b.ok, true)
+  assert.equal(b.table, 'products')
+  assert.deepEqual(D.tablesOf(b.model).find((t) => t.alias === 'products').join, joined)
+  // from a dimension of the model, not only from the facts
+  const c = C.connectColumns(base, { table: 'region', column: 'code' }, { table: 'calendar', column: 'day' })
+  assert.deepEqual(D.tablesOf(c.model).find((t) => t.alias === 'calendar').join, { from: 'region', on: [['code', 'day']] })
+  // it stays where the person put it
+  const placed = D.setPosition(D.setWidth(D.setPosition(base, 'products', { x: 7, y: 8 }), 'products', 333), 'products', { x: 7, y: 8 })
+  const d = C.connectColumns(placed, { table: 'sales', column: 'product_id' }, { table: 'products', column: 'id' })
+  assert.deepEqual(D.positionsOf(d.model).products, { x: 7, y: 8, w: 333 })
+  // the model that results is a whole one: nothing of the diagram but the layout is left of it
+  assert.equal(D.looseOf(a.model).some((t) => t.alias === 'products'), false)
+})
+
+test('two loose tables are not joined to each other, and a table that is not there is not joined at all', () => {
+  const base = D.addLoose(D.addLoose(star(), { alias: 'products', datasource_id: 14 }), { alias: 'calendar', datasource_id: 15 })
+  assert.equal(C.connectRefusal(base, 'products', 'calendar'), 'loose')
+  assert.deepEqual(C.connectColumns(base, { table: 'products', column: 'id' }, { table: 'calendar', column: 'day' }), { ok: false, reason: 'loose' })
+  assert.equal(C.connectRefusal(base, 'products', 'ghost'), 'missing')
+  assert.equal(C.connectRefusal(base, 'products', 'products'), 'same')
+  // the «Join to…» menu: a column of the model offers the loose tables' columns, a loose one the model's tables
+  const cols = (a) => ({ ...COLS, calendar: ['day'], products: ['id'] })[a] ?? []
+  const fromModel = C.joinTargets(base, { table: 'sales', column: 'product_id' }, cols).map((x) => `${x.table}.${x.column}`)
+  assert.ok(fromModel.includes('products.id') && fromModel.includes('calendar.day'))
+  const fromLoose = C.joinTargets(base, { table: 'products', column: 'id' }, cols).map((x) => x.table)
+  assert.ok(fromLoose.includes('sales') && fromLoose.includes('customer') && !fromLoose.includes('calendar'))
+  assert.equal(C.joinTargets(base, { table: 'products', column: 'id' }, cols)[0].same, true, 'a column named the same comes first')
+})
+
+test('a loose table leaves the canvas with its place; a join removed leaves its tables loose', () => {
+  let m = D.addLoose(star(), { alias: 'products', datasource_id: 14 })
+  m = D.setPosition(m, 'products', { x: 5, y: 6 })
+  const gone = D.removeTable(m, 'products')
+  assert.deepEqual(D.looseOf(gone.model), [])
+  assert.deepEqual(gone.tables, ['products'])
+  assert.equal('products' in D.positionsOf(gone.model), false)
+  assert.equal('diagram' in gone.model, false, 'nothing left of the diagram')
+  // a join removed: the table and what hangs from it stay on the canvas, loose, where they were; their attributes go
+  let s = D.setPositions(star(), { sales: { x: 0, y: 0 }, customer: { x: 400, y: 0 }, region: { x: 800, y: 0 } })
+  s = D.setWidth(s, 'customer', 300)
+  const cut = D.removeTable(s, 'customer', { toLoose: true })
+  assert.deepEqual(D.tablesOf(cut.model), [])
+  assert.deepEqual(D.looseOf(cut.model), [{ alias: 'customer', datasource_id: 12 }, { alias: 'region', datasource_id: 13 }])
+  assert.deepEqual(cut.attributes.sort(), ['Cliente', 'Regione'])
+  assert.equal(D.attributesOf(cut.model).some((x) => x.table !== 'sales'), false)
+  assert.deepEqual(D.positionsOf(cut.model).customer, { x: 400, y: 0, w: 300 })
+  assert.deepEqual(D.positionsOf(cut.model).region, { x: 800, y: 0 })
+  // and they can be joined again
+  const again = C.connectColumns(cut.model, { table: 'sales', column: 'customer_id' }, { table: 'customer', column: 'id' })
+  assert.equal(again.ok, true)
+  // removed for good, a table takes its place with it
+  const away = D.removeTable(s, 'customer')
+  assert.deepEqual(D.looseOf(away.model), [])
+  assert.equal('customer' in D.positionsOf(away.model), false)
+  // an alias is not used twice on the canvas, loose ones included; a loose one is renamed with its place
+  const withLoose = D.setPosition(D.addLoose(star(), { alias: 'products', datasource_id: 14 }), 'products', { x: 1, y: 2 })
+  assert.equal(D.renameAlias(withLoose, 'customer', 'products'), withLoose)
+  const renamed = D.renameAlias(withLoose, 'products', 'items')
+  assert.deepEqual(D.looseOf(renamed), [{ alias: 'items', datasource_id: 14 }])
+  assert.deepEqual(D.positionsOf(renamed).items, { x: 1, y: 2 })
+  // what is selected on the canvas may be a loose table
+  assert.deepEqual(D.selectionIn(withLoose, { kind: 'table', key: 'products' }), { kind: 'table', key: 'products' })
+})
+
+test('the width of a card is kept with its place, between the limits; a move and «Arrange» leave it be', () => {
+  let m = D.setPosition(star(), 'customer', { x: 10, y: 20 })
+  assert.equal(D.setWidth(m, 'region', 300), m, 'no place yet, no width')
+  assert.deepEqual(D.positionsOf(D.setWidth(m, 'region', 300, { x: 5, y: 6 })).region, { x: 5, y: 6, w: 300 })
+  m = D.setWidth(m, 'customer', 400.4)
+  assert.deepEqual(D.positionsOf(m).customer, { x: 10, y: 20, w: 400 })
+  assert.equal(D.positionsOf(D.setWidth(m, 'customer', 10)).customer.w, D.MIN_CARD_W)
+  assert.equal(D.positionsOf(D.setWidth(m, 'customer', 1e6)).customer.w, D.MAX_CARD_W)
+  assert.equal(D.positionsOf(D.setWidth(m, 'customer', NaN)).customer.w, D.MIN_CARD_W)
+  assert.deepEqual(D.widthsOf(m), { customer: 400 })
+  // moved: the width stays
+  assert.deepEqual(D.positionsOf(D.setPosition(m, 'customer', { x: 99, y: 98 })).customer, { x: 99, y: 98, w: 400 })
+  // arranged: new places, the same widths, and the loose tables stay loose
+  const loose = D.addLoose(m, { alias: 'products', datasource_id: 14 })
+  const arranged = D.setPositions(loose, C.autoLayout(loose, sizeOf))
+  assert.equal(D.positionsOf(arranged).customer.w, 400)
+  assert.deepEqual(D.looseOf(arranged), [{ alias: 'products', datasource_id: 14 }])
+  assert.ok(D.positionsOf(arranged).products, 'the loose table has a place too')
+  // saved: a width of a table that is not on the canvas goes with the place
+  const stale = { ...m, diagram: { positions: { ...D.positionsOf(m), ghost: { x: 1, y: 1, w: 300 } } } }
+  assert.deepEqual(Object.keys(D.positionsOf(D.modelForSave(stale))).sort(), ['customer'])
+  // a loose table that the model has too is the model's
+  const doubled = D.addLoose(star(), { alias: 'customer', datasource_id: 12 })
+  assert.deepEqual(D.looseOf(D.modelForSave(doubled)), [])
+  assert.equal('diagram' in D.modelForSave(doubled), false)
+  // loose tables with places are all the diagram is worth keeping
+  assert.deepEqual(D.looseOf(D.modelForSave(loose)), [{ alias: 'products', datasource_id: 14 }])
+})
+
+test('the layout leaves room for the widths the cards were given, and puts loose tables beyond the last column', () => {
+  let m = star()
+  m = D.setWidth(D.setPosition(m, 'sales', { x: 0, y: 0 }), 'sales', 400)
+  m = D.addLoose(m, { alias: 'products', datasource_id: 14 })
+  m = D.setWidth(D.setPosition(m, 'customer', { x: 900, y: 0 }), 'customer', 500)
+  const at = C.autoLayout(m, sizeOf)
+  const w = (a) => C.widthOf(m, a)
+  const rects = D.canvasTables(m).map((t) => ({ alias: t.alias, x: at[t.alias].x, y: at[t.alias].y, w: w(t.alias), h: sizeOf(t.alias) }))
+  noOverlap(rects)
+  // customer is on the right of sales, which is 400 wide; region hangs from customer, further right; the loose table beyond all
+  assert.ok(at.customer.x >= at.sales.x + 400, 'after the facts')
+  assert.ok(at.region.x >= at.customer.x + 500, 'after the card that is 500 wide')
+  assert.ok(at.products.x >= at.region.x + C.NODE_W, 'loose tables further out')
+  // drawn where the person put them; the card not placed finds a place that touches no other
+  const drawn = C.positionsFor(m, sizeOf)
+  assert.deepEqual(drawn.customer, { x: 900, y: 0 })
+  noOverlap(D.canvasTables(m).map((t) => ({ alias: t.alias, x: drawn[t.alias].x, y: drawn[t.alias].y, w: w(t.alias), h: sizeOf(t.alias) })))
+  // the arcs end at the middle of a card as wide as it is
+  const e = C.joinEdges(m, { sales: { x: 0, y: 0 }, customer: { x: 100, y: 0 }, region: { x: 900, y: 0 } }, () => ['id'])
+  assert.equal(e[0].sourceHandle.startsWith('r'), true)
 })
 
 test('a dimension that joins from another table is replaced only when the person says so', () => {
@@ -499,46 +621,13 @@ test('the places follow a rename and go with a removed branch, and the model nev
   assert.deepEqual(Object.keys(D.positionsOf(D.setPositions(m, { sales: { x: 1, y: 2 } }))), ['sales'])
 })
 
-test('the first datasource dropped is the facts, the others are dimensions joined on a guessed pair', () => {
-  const ds = (id, name, cols) => ({ id, name, columns: cols.map((name) => ({ name })) })
-  const first = C.dropDatasource(D.emptyModel(), ds(41, 'Sales 2026', COLS.sales), { columnsOf })
-  assert.deepEqual([first.as, first.alias, first.guessed], ['facts', 'sales_2026', false])
-  assert.deepEqual(first.model.facts, { alias: 'sales_2026', datasource_id: 41 })
-
-  let m = D.setFacts(D.emptyModel(), 41, 'sales')
-  const onFacts = C.dropDatasource(m, ds(12, 'customer', COLS.customer), { columnsOf })
-  assert.deepEqual([onFacts.as, onFacts.guessed], ['dimension', true])
-  // never `id` with `id` (each table's own row): the key named after the table is found
-  assert.deepEqual(D.tablesOf(onFacts.model)[0].join, { from: 'sales', on: [['customer_id', 'id']] })
-  // dropped on another table, it joins from that one
-  m = onFacts.model
-  const onCustomer = C.dropDatasource(m, ds(13, 'region', COLS.region), { onto: 'customer', columnsOf })
-  assert.deepEqual(D.tablesOf(onCustomer.model)[1].join, { from: 'customer', on: [['name', 'name']] })
-  // a table named as one the model has gets another alias
-  const twice = C.dropDatasource(m, ds(14, 'customer', COLS.customer), { columnsOf })
-  assert.equal(twice.alias, 'customer_2')
-  // a key named after the table is found
-  const byName = C.dropDatasource(m, ds(15, 'products', COLS.products), { onto: 'sales', columnsOf: (a) => (a === 'sales' ? ['products_id', 'amount'] : columnsOf(a)) })
-  assert.deepEqual(D.tablesOf(byName.model)[1].join.on, [['products_id', 'id']])
-  // nothing fits: the first column of each, so the model can be saved; a datasource with no column yet has no pair
-  const odd = C.dropDatasource(D.setFacts(D.emptyModel(), 1, 'a'), ds(2, 'b', ['x', 'y']), { columnsOf: () => ['p', 'q'] })
-  assert.deepEqual(D.tablesOf(odd.model)[0].join.on, [['p', 'x']])
-  // with the types known, the dimension's first column meets a column of the same kind (not the other's id)
-  const typed = (cols) => cols.map(([name, dtype]) => ({ name, dtype }))
-  const dated = C.dropDatasource(D.setFacts(D.emptyModel(), 1, 'a'), { id: 2, name: 'calendar', columns: typed([['day', 'Date'], ['year', 'Int32']]) },
-    { columnsOf: () => ['id', 'product_id', 'valid_from'], typedColumnsOf: () => typed([['id', 'Int32'], ['product_id', 'Int32'], ['valid_from', 'Date']]) })
-  assert.deepEqual(D.tablesOf(dated.model)[0].join.on, [['valid_from', 'day']])
-  assert.deepEqual(D.guessJoin(['id', 'x'], ['id', 'y'], 'b'), [])
-  const loading = C.dropDatasource(D.setFacts(D.emptyModel(), 1, 'a'), ds(2, 'b', []), { columnsOf: () => ['p'] })
-  assert.deepEqual(D.tablesOf(loading.model)[0].join.on, [])
-  // the dropped model is a new one
-  assert.equal(D.tablesOf(m).length, 1)
-})
-
 test('a column becomes a measure with the formula the aggregate makes, and an attribute is told from a column', () => {
   const m = C.addColumnMeasure(star(), 'COUNTDISTINCT', 'sales', 'customer_id', 'Customers')
   assert.deepEqual(D.measuresOf(m).at(-1), { name: 'Customers', expression: 'COUNTDISTINCT([sales.customer_id])' })
-  assert.deepEqual(C.QUICK_AGGREGATES, ['SUM', 'AVG', 'MIN', 'MAX', 'COUNTDISTINCT'])
+  assert.deepEqual(C.QUICK_AGGREGATES, ['SUM', 'AVG', 'MIN', 'MAX', 'COUNT', 'COUNTDISTINCT'])
+  // COUNT counts the values that are not empty
+  assert.equal(C.quickFormula('COUNT', 'sales', 'customer_id'), 'COUNT([sales.customer_id])')
+  assert.deepEqual(D.measuresOf(C.addColumnMeasure(star(), 'COUNT', 'sales', 'customer_id', 'Lines')).at(-1), { name: 'Lines', expression: 'COUNT([sales.customer_id])' })
   assert.deepEqual(C.attributesOfColumn(star(), 'customer', 'name'), ['Cliente'])
   assert.deepEqual(C.attributesOfColumn(star(), 'customer', 'id'), [])
 })
@@ -616,7 +705,7 @@ test('every language has the words of the designer', () => {
   for (const l of D.DATE_LEVELS) assert.ok(langs.en.semanticDesigner[`level_${l}`], l)
   for (const o of ['in', 'not_in', 'between', 'is_null', 'not_null']) assert.ok(langs.en.semanticDesigner[`op_${o}`], o)
   for (const k of ['one', 'list', 'date']) assert.ok(langs.en.semanticDesigner[`valueHint_${k}`], k)
-  for (const r of ['missing', 'same', 'facts', 'cycle', 'duplicate']) assert.ok(langs.en.semanticDesigner[`connect_${r}`], r)
+  for (const r of ['missing', 'same', 'facts', 'cycle', 'duplicate', 'loose']) assert.ok(langs.en.semanticDesigner[`connect_${r}`], r)
   for (const a of C.QUICK_AGGREGATES) assert.ok(langs.en.semanticDesigner[`agg_${a}`], a)
   assert.notEqual(langs.en.semanticDesigner.ask, langs.it.semanticDesigner.ask)
 })
@@ -649,4 +738,45 @@ test('the page draws the diagram, keeps a moved card out of the question and ask
     const src = read(`../components/semantic/${f}.vue`)
     for (const item of src.split('role="button"').slice(1)) assert.ok(!item.split('</div>')[0].includes('<button'), `${f}: a button inside an item`)
   }
+})
+
+test('the designer\'s words give no example of a domain, and no join is said to be guessed', () => {
+  const words = /\b(sales|orders|events|customers?|products?|warehouse|stock|balance|headcount|price list|vendite|ordini|giacenza|saldo|organico|magazzino|listino|prodotti|Verkäufe|Bestellungen|Bestand|Lager|Preisliste|ventes|commandes|entrepôt|tarif|ventas|pedidos|existencia|almacén)\b/i
+  for (const [lang, cat] of Object.entries(langs)) {
+    for (const [k, v] of Object.entries(cat.semanticDesigner)) {
+      assert.doesNotMatch(v, words, `${lang}: semanticDesigner.${k}`)
+      assert.doesNotMatch(v, /\[sales\.|\be\.g\.|\bp\. ej|\bz\. B\.|\bp\. ex|(^|\s)es\. [A-Z]/, `${lang}: semanticDesigner.${k} has an example`)
+    }
+    assert.equal('joinGuessed' in cat.semanticDesigner, false)
+    for (const k of ['looseNote', 'looseWarning', 'looseRemove', 'looseInfo', 'connect_loose', 'agg_COUNT', 'unjoinConfirm', 'unjoinConfirmMore']) assert.ok(cat.semanticDesigner[k], `${lang}: ${k}`)
+  }
+  // the warning has its two forms, the count in both
+  for (const cat of Object.values(langs)) assert.equal(cat.semanticDesigner.looseWarning.split(' | ').length, 2)
+})
+
+test('the page and the canvas draw what is loose and widen cards; nothing is guessed', () => {
+  const page = read('../pages/semantic-models/[id].vue')
+  const canvas = read('../components/semantic/SmCanvas.vue')
+  const node = read('../components/semantic/SmCanvasNode.vue')
+  assert.doesNotMatch(page + canvas + read('../components/semantic/SmInspector.vue'), /guess/i)
+  // an alert next to Verify and Publish when tables are loose; it blocks nothing
+  assert.match(page, /looseCount/)
+  assert.match(page, /semanticDesigner\.looseWarning/)
+  assert.doesNotMatch(page, /:disabled="[^"]*looseCount/)
+  // a loose card is dashed, says how to join it, and has its own X
+  assert.match(node, /loose: v\.loose/)
+  assert.match(node, /semanticDesigner\.looseNote/)
+  assert.match(node, /canvas\.removeLoose/)
+  // the card is widened by its side edges, between the limits, and what it writes is the width
+  assert.match(node, /NodeResizer/)
+  assert.match(node, /MIN_CARD_W/)
+  assert.match(canvas, /setWidth\(next, alias, width\)/)
+  assert.match(canvas, /widthOf\(props\.model, x\.alias\)/)
+  // the row of a column: the name gives way (an ellipsis), the type, the mark and the buttons keep their size
+  assert.match(node, /\.nm \{[^}]*flex: 1 1 0[^}]*min-width: 0[^}]*text-overflow: ellipsis/)
+  assert.match(node, /\.ty \{ flex: none;/)
+  assert.doesNotMatch(node, /\.acts \{[^}]*position: absolute/)
+  // removing a join leaves the table loose
+  assert.match(canvas, /emit\('remove-table', props\.selection\.key, true\)/)
+  assert.match(page, /removeTable\(model\.value, alias, \{ toLoose \}\)/)
 })

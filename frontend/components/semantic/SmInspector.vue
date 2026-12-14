@@ -12,7 +12,7 @@ import { reverseJoin } from '~/composables/semanticCanvas'
 import {
   addSemiItem, attributesOf, columnsOfTable, formulaFields, hierarchiesOf, isDateType, joinableFrom, levelChoices, measuresOf, moveSemiItem, patchAttribute, patchHierarchy,
   MAX_SEMI_ITEMS, patchSemiItem, removeSemiItem, SEMI_TAKES, semiChoices, semiFocusAfter, semiKeys, semiUses, spotOf,
-  addCalculatedAttribute, patchMeasure, patchRowRule, problemOnField, problemsAt, removeAttribute, renameAlias, renameItem, rowRulesOf, allTables, setFacts, setJoin, tablesOf,
+  addCalculatedAttribute, patchMeasure, patchRowRule, problemOnField, problemsAt, removeAttribute, renameAlias, renameItem, rowRulesOf, allTables, canvasTables, isLoose, setFacts, setJoin, setLooseDatasource, tablesOf,
   warningText, writersLine,
   type SmDatasource, type SmModel, type SmSel,
 } from '~/composables/semanticDesign'
@@ -29,13 +29,11 @@ const props = defineProps<{
   editable: boolean
   /** the keys that repeat, by table alias */
   keyWarnings?: Record<string, SemanticWarning[]>
-  /** the dimensions whose join was guessed and not touched since */
-  guessed?: string[]
 }>()
 const emit = defineEmits<{
   (e: 'edit', model: SmModel, structural: boolean, selection?: SmSel): void
   (e: 'select', selection: SmSel): void
-  (e: 'remove-table', alias: string): void
+  (e: 'remove-table', alias: string, toLoose?: boolean): void
 }>()
 const { t } = useI18n()
 const { confirmAction } = useConfirm()
@@ -48,9 +46,10 @@ const measure = computed(() => (props.selection.kind === 'measure' ? measuresOf(
 const measureIndex = computed(() => measuresOf(props.model).findIndex((x) => x.name === props.selection.key))
 const hierarchy = computed(() => (props.selection.kind === 'hierarchy' ? hierarchiesOf(props.model)[props.selection.key as number] ?? null : null))
 const rule = computed(() => (props.selection.kind === 'rule' ? rowRulesOf(props.model)[props.selection.key as number] ?? null : null))
-const table = computed(() => (props.selection.kind === 'table' ? allTables(props.model).find((x) => x.alias === props.selection.key) ?? null : null))
+const table = computed(() => (props.selection.kind === 'table' ? canvasTables(props.model).find((x) => x.alias === props.selection.key) ?? null : null))
 // the join of a dimension: the arc selected on the canvas
 const joined = computed(() => (props.selection.kind === 'join' ? tablesOf(props.model).find((x) => x.alias === props.selection.key) ?? null : null))
+const isLooseTable = computed(() => !!table.value && isLoose(props.model, table.value.alias))
 const isFacts = computed(() => !!table.value && props.model.facts?.alias === table.value.alias)
 const tableWarning = computed(() => (table.value ? (props.keyWarnings?.[table.value.alias] ?? []).map(warningText).join(' ') : ''))
 const colNames = (alias: string) => columnsOfTable(props.model, props.datasources, alias).map((c) => c.name)
@@ -58,7 +57,7 @@ const reversed = computed(() => (joined.value ? reverseJoin(props.model, joined.
 function setDatasource(v: number) {
   const t = table.value
   if (!t) return
-  emit('edit', isFacts.value ? setFacts(props.model, v, t.alias) : setJoin(props.model, t.alias, { datasource_id: v }), false)
+  emit('edit', isFacts.value ? setFacts(props.model, v, t.alias) : isLooseTable.value ? setLooseDatasource(props.model, t.alias, v) : setJoin(props.model, t.alias, { datasource_id: v }), false)
 }
 // the attributes of the table selected: the way back to one of them (the canvas marks only the
 // columns, and a calculated attribute has none)
@@ -258,6 +257,7 @@ const hid = (s: string) => `${uid}-${s}`
         <Select :model-value="table.datasource_id" :options="dsOptions" searchable :disabled="!editable" :aria-label="$t('semanticDesigner.datasource')" @update:model-value="setDatasource" />
       </label>
       <p v-if="isFacts" class="muted small">{{ $t('semanticDesigner.factsInfo') }}</p>
+      <p v-else-if="isLooseTable" class="muted small">{{ $t('semanticDesigner.looseInfo') }}</p>
       <p v-else-if="table.join" class="muted small">
         {{ $t('semanticDesigner.joinSummary', { table: table.alias, from: table.join.from }) }}
         <button type="button" class="linkb" @click="emit('select', { kind: 'join', key: table.alias })">{{ $t('semanticDesigner.joinOpen') }}</button>
@@ -272,15 +272,14 @@ const hid = (s: string) => `${uid}-${s}`
           </li>
         </ul>
       </div>
-      <button v-if="editable" type="button" class="plain-b" @click="addCalculated"><Plus :size="13" /> {{ $t('semanticDesigner.addCalculated') }}</button>
-      <button v-if="editable && !isFacts" type="button" class="danger-b" @click="emit('remove-table', table.alias)"><Trash2 :size="13" /> {{ $t('semanticDesigner.removeTable') }}</button>
+      <button v-if="editable && !isLooseTable" type="button" class="plain-b" @click="addCalculated"><Plus :size="13" /> {{ $t('semanticDesigner.addCalculated') }}</button>
+      <button v-if="editable && !isFacts" type="button" class="danger-b" @click="emit('remove-table', table.alias)"><Trash2 :size="13" /> {{ $t(isLooseTable ? 'semanticDesigner.looseRemove' : 'semanticDesigner.removeTable') }}</button>
     </template>
 
     <!-- a join: the arc between two tables -->
     <template v-else-if="joined">
       <h2>{{ $t('semanticDesigner.joinTitle') }}</h2>
       <p class="muted small">{{ $t('semanticDesigner.joinSummary', { table: joined.alias, from: joined.join?.from ?? '' }) }}</p>
-      <p v-if="guessed?.includes(joined.alias)" class="warn" role="note"><CircleAlert :size="13" aria-hidden="true" /> {{ $t('semanticDesigner.joinGuessed') }}</p>
       <label class="f"><span>{{ $t('semanticDesigner.joinFrom') }}</span>
         <Select :model-value="joined.join?.from" :options="aliasOptions" :disabled="!editable" :aria-label="$t('semanticDesigner.joinFrom')"
                 @update:model-value="(v: string) => edit(setJoin(model, joined!.alias, { from: v }), true)" />
@@ -299,7 +298,7 @@ const hid = (s: string) => `${uid}-${s}`
       <p class="muted small">{{ $t('semanticDesigner.joinDirection') }}</p>
       <div v-if="editable" class="row">
         <button type="button" :disabled="!reversed" :title="reversed ? $t('semanticDesigner.joinReverseHelp', { table: joined.alias, from: joined.join?.from ?? '' }) : $t('semanticDesigner.joinReverseNo')" @click="turnRound"><ArrowLeftRight :size="13" /> {{ $t('semanticDesigner.joinReverse') }}</button>
-        <button type="button" class="danger-b" @click="emit('remove-table', joined.alias)"><Trash2 :size="13" /> {{ $t('semanticDesigner.joinRemove') }}</button>
+        <button type="button" class="danger-b" @click="emit('remove-table', joined.alias, true)"><Trash2 :size="13" /> {{ $t('semanticDesigner.joinRemove') }}</button>
       </div>
       <p v-if="editable" class="muted small">{{ $t('semanticDesigner.joinRemoveHelp') }}</p>
     </template>
@@ -324,7 +323,7 @@ const hid = (s: string) => `${uid}-${s}`
       <div v-else class="f">
         <label :for="hid('expr')">{{ $t('semanticDesigner.formula') }}</label>
         <RdExprInput :id="hid('expr')" :model-value="attribute.expression ?? ''" :fields="fields" :params="[]" :problem="exprProblem" :disabled="!editable" multiline
-                     :label="$t('semanticDesigner.formula')" placeholder="IF([customer.age] < 30, &quot;A&quot;, &quot;B&quot;)"
+                     :label="$t('semanticDesigner.formula')" placeholder="IF([table.column] < 10, &quot;A&quot;, &quot;B&quot;)"
                      @update:model-value="(v: string) => edit(patchAttribute(model, attribute!.name, { expression: v }))" />
         <p class="muted small">{{ $t('semanticDesigner.attributeFormulaHelp') }}</p>
       </div>
@@ -350,7 +349,7 @@ const hid = (s: string) => `${uid}-${s}`
       <div class="f">
         <label :for="hid('expr')">{{ $t('semanticDesigner.formula') }}</label>
         <RdExprInput :id="hid('expr')" :model-value="measure.expression" :fields="fields" :params="[]" :problem="exprProblem" :disabled="!editable" multiline
-                     :label="$t('semanticDesigner.formula')" placeholder="SUM([sales.amount])"
+                     :label="$t('semanticDesigner.formula')" :placeholder="$t('semanticDesigner.formulaPlaceholder')"
                      @update:model-value="(v: string) => edit(patchMeasure(model, measure!.name, { expression: v }))" />
         <p class="muted small">{{ $t('semanticDesigner.measureFormulaHelp') }}</p>
       </div>

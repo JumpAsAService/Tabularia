@@ -20,6 +20,8 @@ export interface SmNodeView {
   /** its first ingestion is not over: the columns come later */
   loading: boolean
   isFacts: boolean
+  /** on the canvas, not in the model: joined to nothing yet */
+  loose: boolean
   columns: SmColumnView[]
   problems: number
   warning: string
@@ -33,6 +35,10 @@ export interface SmCanvasView {
   addAttribute: (alias: string, column: string) => void
   /** the quick measure menu of a column, opened at the button */
   measureMenu: (alias: string, column: string, at: HTMLElement) => void
+  /** a loose table leaves the canvas */
+  removeLoose: (alias: string) => void
+  /** the card was widened to this many pixels (the edge pulled, a drag ended) */
+  resized: (alias: string, width: number) => void
   /** the «Join to…» menu of a column, opened at the button */
   joinMenu: (alias: string, column: string, at: HTMLElement) => void
 }

@@ -147,12 +147,19 @@ endpoint, data APIs, the assistant) come later, each with its own spec.
 - `mode`: `live` or `materialized`. `materialized` holds the output's name and folder;
   the datasource it writes is remembered on the model (`materialized_datasource_id`).
 - `diagram` (optional): where the designer draws each table on its canvas,
-  `{"positions": {"<alias>": {"x": 120, "y": -40}}}`. It is layout only: the engine ignores
-  it, and moving a card changes no answer. The gateway accepts nothing else in it: only
-  aliases of the model's tables (a position for a table that is not there is refused, and
-  the designer drops the positions of the tables it removes), finite numbers whose absolute
-  value is at most 1,000,000, and no more entries than the model may have tables. A model
-  without positions is laid out by the designer itself.
+  `{"positions": {"<alias>": {"x": 120, "y": -40, "w": 320}}, "loose": [{"alias": "calendar", "datasource_id": 9}]}`.
+  It is layout only: the engine ignores it, and moving or widening a card, or putting a table
+  on the canvas without joining it, changes no answer. The gateway accepts nothing else in it.
+  `positions` holds only aliases of the model's tables or of loose tables (a position for a
+  table that is not on the canvas is refused, and the designer drops the positions of the tables
+  it removes), finite numbers for `x` and `y` whose absolute value is at most 1,000,000, an
+  optional `w` (the width the person gave the card, a finite number from 120 to 2000; the
+  designer keeps it between 200 and 640), and no more entries than the model may have tables.
+  `loose` lists the tables that are on the canvas and not in the model: each is
+  `{alias, datasource_id}`, with an alias that follows the same rules as a table's and is used
+  by no table of the model and no other loose one, and a datasource id that is a positive whole
+  number; at most as many as the model may have tables. A loose table is read by nobody: no
+  question, check or run sees it. A model without positions is laid out by the designer itself.
 
 The gateway checks the shape (aliases, joins forming a tree, unique names, the datasources
 exist and are readable by the editor); the engine checks the expressions (fields that
@@ -513,9 +520,11 @@ cube do:
   list again every few seconds, for a few minutes at most).
 - **Centre: the canvas.** Each table is a card: its alias, its datasource, a FACTS badge for
   the facts, its problems and its repeated-key warnings, and its columns with their types
-  (the body scrolls past eight). A column has a handle on each side and, on hover or focus,
+  (the body scrolls past eight). A card is widened from its left and right edges (200 to 640
+  px); its row never draws the name, the type and the marks over one another: the name is cut
+  with an ellipsis (its full text in the tooltip) and the type and the buttons keep their size. A column has a handle on each side and, on hover or focus,
   three buttons: add it as an attribute (a date one with its levels), make a measure of it
-  (a menu of SUM, AVG, MIN, MAX, COUNTDISTINCT that writes `AGG([alias.column])`), and
+  (a menu of SUM, AVG, MIN, MAX, COUNT, COUNTDISTINCT that writes `AGG([alias.column])`), and
   «Join to…» (a menu of the columns it may be joined to). A column an attribute is made of
   shows a mark. The toolbar has the zoom, fit to view, «Arrange» (the automatic layout) and
   «?» (a short help; the same steps are the empty canvas).
@@ -525,25 +534,30 @@ cube do:
 
 How the canvas makes the model:
 
-- The first datasource dropped is the facts (`facts`). Any other is a dimension that joins
-  from the table it was dropped on, or from the facts when dropped on the empty canvas, on
-  the pair of columns the designer guesses (the same name on both sides, or `<table>_id`
-  against `id`, or else the first column of each, so that the model can be saved). The arrow
-  is dashed and the inspector says «Check the columns of this join» until the person
-  touches it.
+- The first datasource dropped is the facts (`facts`). Any other is a **loose table**: a
+  card on the canvas, drawn with a dashed edge and a line that says how to join it, that is
+  not in the model (it is kept in `diagram.loose`). No join is guessed: the person decides
+  the relation by dragging. A loose table has no attribute or measure buttons, only «Join
+  to…», and an X that takes it off the canvas. Next to Save, Verify and Publish the page
+  says how many tables are not joined; it blocks nothing.
 - A join is drawn by dragging from the column of the table the join starts at (the facts,
-  or a dimension already linked: a price list that points to products) to the key column of
-  the dimension. The arrow goes from `join.from` to the dimension. One arrow is drawn for
+  or a dimension already linked) to the key column of the dimension. Dragged from a table of
+  the model onto a loose one, the loose table enters the model as a dimension: `join.from` is
+  the table the drag started at and `join.on` the dragged pair. Dragged the other way round
+  (from the loose table to one of the model) the join is turned for you: the loose table is
+  always the one that enters. Two loose tables are not joined to each other until one of them
+  is in the model. The arrow goes from `join.from` to the dimension. One arrow is drawn for
   each pair of `join.on`. Dragging onto a dimension that already joins from that table adds
   a pair; onto one that joins from another table asks whether to replace it. The facts are
   never the target, and a join that would close a circle is refused with the reason.
 - Clicking an arrow opens the inspector of the join: the table it joins from, the pairs
   (each side picked from the columns of its table), add or remove a pair, «Reverse» (when
   it can: the other table is not the facts and this one has the key columns it joined on,
-  so that it takes the other's place) and «Remove the join», which removes the table and
-  what hangs from it, with its attributes, after asking. Delete on a selected arrow asks
-  the same.
-- Where the cards are is saved in `diagram.positions`. Moving a card makes the draft
+  so that it takes the other's place) and «Remove the join», which, after asking, takes the
+  table and what hangs from it out of the model, with their attributes, and leaves the tables
+  on the canvas, loose, where they were. Delete on a selected arrow does the same. «Remove the
+  table» (in the inspector of a table) removes it from the canvas for good.
+- Where the cards are, and how wide, is saved in `diagram.positions`. Moving a card makes the draft
   unsaved but is not an edit of the model's meaning: no problem shown is cleared and the
   question is not asked again. Renaming an alias moves its position with it.
 - For a reader (no EDIT) the canvas is read-only, shows the published version, and has no

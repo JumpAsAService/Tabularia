@@ -15,7 +15,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch
 import { useI18n } from 'vue-i18n'
 import { onBeforeRouteLeave } from 'vue-router'
 import {
-  CalendarClock, CircleAlert, CircleCheck, CircleX, Copy, Cuboid, LoaderCircle, RefreshCw, RotateCcw, Save, Send, ShieldCheck, Trash2, X,
+  CalendarClock, CircleAlert, CircleCheck, CircleX, Copy, Cuboid, LoaderCircle, RefreshCw, RotateCcw, Save, Send, ShieldCheck, Trash2, TriangleAlert, X,
 } from 'lucide-vue-next'
 import { errMessage } from '~/composables/useApi'
 import { keyNames, platformIsMac } from '~/composables/appKeys'
@@ -25,11 +25,11 @@ import { useFolderPaths } from '~/composables/useFolderPaths'
 import { useFormat } from '~/composables/useFormat'
 import { useProjects, type Project } from '~/composables/useProjects'
 import { useTrashDays } from '~/composables/useTrash'
-import { NODE_W, dropDatasource, freeSpot, nodeHeight, positionsFor } from '~/composables/semanticCanvas'
+import { dropDatasource, freeSpot, nodeHeight, positionsFor, widthOf } from '~/composables/semanticCanvas'
 import { datasourceDragOf } from '~/composables/semanticDrag'
 import {
-  allTables, askFailureAction, attributeKind, attributesOf, askAsOffered, buildAsk, canonical, classifyFailure, lostEditing, isFinalFailure, columnTypeIn, columnsOfTable, emptyQuestion, guessJoin, isAskable,
-  keyWarningsByTable, keyWarningsOf, modelForSave, placeField, positionsOf, pruneQuestion, removeTable, renameInQuestion, renameOf, selectionIn, setJoin,
+  allTables, askFailureAction, attributeKind, attributesOf, askAsOffered, buildAsk, canonical, classifyFailure, lostEditing, isFinalFailure, columnTypeIn, columnsOfTable, emptyQuestion, isAskable, isLoose, looseOf, canvasTables,
+  keyWarningsByTable, keyWarningsOf, modelForSave, placeField, positionsOf, pruneQuestion, removeTable, renameInQuestion, renameOf, selectionIn,
   setMaterialized, setMode, setPosition, spotOfSelection, tablesOf, withoutDiagram, withoutProblems,
   type PanelQuestion, type SmAskAs, type SmDatasource, type SmModel, type SmPoint, type SmSel,
 } from '~/composables/semanticDesign'
@@ -141,7 +141,6 @@ async function load(): Promise<boolean> {
     loadError.value = ''
     lostEdit.value = false
     checkedWarnings.value = null
-    guessed.value = []
     // what was selected, or asked, may not be in the draft read now
     selection.value = selectionIn(model.value, selection.value)
     question.value = pruneQuestion(question.value, model.value)
@@ -175,19 +174,12 @@ async function pickTab(to: 'diagram' | 'question') {
   await nextTick()
   document.getElementById(`smtab-${to}`)?.focus()
 }
-// the dimensions whose join was guessed when they were dropped, and not touched since
-const guessed = ref<string[]>([])
-const joinOf = (m: SmModel, alias: string) => JSON.stringify(tablesOf(m).find((t) => t.alias === alias)?.join ?? null)
+// the tables on the canvas that are not joined to the model: said next to Save, Verify and Publish
+const looseCount = computed(() => looseOf(model.value).length)
 
 function onEdit(next: SmModel, structural: boolean, sel?: SmSel) {
   // only a rename carries a name over (a new attribute selected while another was is no rename)
   const renamed = renameOf(model.value, next, selection.value, sel)
-  if (renamed?.kind === 'table') {
-    // a renamed alias touches no join's meaning: a guessed join stays guessed under its new name
-    guessed.value = guessed.value.map((a) => (a === renamed.from ? renamed.to : a))
-  } else if (guessed.value.length) {
-    guessed.value = guessed.value.filter((a) => joinOf(next, a) === joinOf(model.value, a) && joinOf(next, a) !== 'null')
-  }
   const spot = spotOfSelection(model.value, selection.value)
   // a structural edit moves the places the problems were found at: they are no use any more
   problems.value = structural ? [] : spot ? withoutProblems(problems.value, spot.kind, spot.index) : problems.value
@@ -376,7 +368,6 @@ async function restore(v: SemanticVersionListed) {
   try {
     apply(await api.restore(id, v.version))
     checkedWarnings.value = null
-    guessed.value = []
     problems.value = []
     stale.value = null
     selection.value = selectionIn(model.value, selection.value)
@@ -635,9 +626,9 @@ const uses = computed(() => {
 })
 const loadingIds = ref<number[]>([])
 
-/** A datasource of the catalog becomes a table: the facts when the model has none, else a dimension
- * (joined from the table it was dropped on, or from the facts) on a guessed pair of columns. */
-function addDatasource(dsId: number, onto: string | null = null, at: SmPoint | null = null) {
+/** A datasource of the catalog becomes a table: the facts when the model has none, else a loose table, on
+ * the canvas and out of the model until the person drags a column between it and a table of the model. */
+function addDatasource(dsId: number, _onto: string | null = null, at: SmPoint | null = null) {
   if (!editable.value) return
   const ds = datasources.value.find((d) => d.id === dsId)
   if (!ds) return
@@ -646,39 +637,45 @@ function addDatasource(dsId: number, onto: string | null = null, at: SmPoint | n
   const keep = !!at || Object.keys(positionsOf(base)).length > 0
   if (keep) {
     const now = positionsFor(base, heightsOf(base))
-    for (const tb of allTables(base)) if (!positionsOf(base)[tb.alias]) base = setPosition(base, tb.alias, now[tb.alias])
+    for (const tb of canvasTables(base)) if (!positionsOf(base)[tb.alias]) base = setPosition(base, tb.alias, now[tb.alias])
   }
-  const r = dropDatasource(base, ds, { onto, columnsOf: colNamesOf(base), typedColumnsOf: (alias) => columnsOfTable(base, datasources.value, alias) })
+  const r = dropDatasource(base, ds)
   let next = r.model
   if (keep) {
     // dropped where the person let go, moved down until it covers no other card
     const h = heightsOf(next)
-    const taken = Object.entries(positionsOf(base)).map(([a, p]) => ({ x: p.x, y: p.y, w: NODE_W, h: h(a) }))
-    next = setPosition(next, r.alias, at ? freeSpot(taken, at, NODE_W, h(r.alias)) : positionsFor(next, h)[r.alias])
+    const taken = Object.entries(positionsOf(base)).map(([a, p]) => ({ x: p.x, y: p.y, w: widthOf(base, a), h: h(a) }))
+    next = setPosition(next, r.alias, at ? freeSpot(taken, at, widthOf(next, r.alias), h(r.alias)) : positionsFor(next, h)[r.alias])
   }
-  onEdit(next, true, r.as === 'facts' ? { kind: 'table', key: r.alias } : { kind: 'join', key: r.alias })
-  if (r.guessed) guessed.value = [...guessed.value, r.alias]
+  onEdit(next, true, { kind: 'table', key: r.alias })
   if (ds.columns.length === 0) void watchColumns(ds.id)
   drawer.value = null
 }
 
-function removeTableAsked(alias: string) {
+/** Takes a table off: a loose one goes at once (nothing hangs from it); one of the model asks first, and goes
+ * with what hangs from it. With `toLoose` (a join removed) the tables stay on the canvas, loose. */
+function removeTableAsked(alias: string, toLoose = false) {
   void (async () => {
     if (!editable.value) return
-    const r = removeTable(model.value, alias)
+    if (isLoose(model.value, alias)) {
+      const sel = selection.value
+      onEdit(removeTable(model.value, alias).model, true, sel?.kind === 'table' && sel.key === alias ? null : undefined)
+      return
+    }
+    const r = removeTable(model.value, alias, { toLoose })
     const others = r.tables.filter((x) => x !== alias)
     const what = [
-      ...(others.length ? [t('semanticDesigner.removeTablesPart', { tables: others.join(', ') })] : []),
+      ...(others.length && !toLoose ? [t('semanticDesigner.removeTablesPart', { tables: others.join(', ') })] : []),
       ...(r.attributes.length ? [t('semanticDesigner.removeAttributesPart', { attributes: r.attributes.join(', ') })] : []),
       ...(r.rules ? [t('semanticDesigner.removeRulesPart', { n: r.rules }, r.rules)] : []),
       ...(r.semi ? [t('semanticDesigner.removeSemiPart', { n: r.semi }, r.semi)] : []),
     ]
     const message = what.length
-      ? t('semanticDesigner.removeTableConfirmMore', { alias, what: what.join('; ') })
-      : t('semanticDesigner.removeTableConfirm', { alias })
+      ? t(toLoose ? 'semanticDesigner.unjoinConfirmMore' : 'semanticDesigner.removeTableConfirmMore', { alias, what: what.join('; ') })
+      : t(toLoose ? 'semanticDesigner.unjoinConfirm' : 'semanticDesigner.removeTableConfirm', { alias })
     if (!(await confirmAction(message, 'remove'))) return
     // the model may have changed while the question was open (the columns of a new datasource came)
-    const now = removeTable(model.value, alias)
+    const now = removeTable(model.value, alias, { toLoose })
     const sel = selection.value
     // a hierarchy or a rule is selected by its place, which the removal may have given to another one
     const moved = (sel?.kind === 'hierarchy' && (now.model.hierarchies?.length ?? 0) !== (model.value.hierarchies?.length ?? 0))
@@ -714,7 +711,7 @@ async function watchColumnsNow(dsId: number) {
       datasources.value = fresh
       const mine = fresh.find((d) => d.id === dsId)
       if (!mine) break
-      if (mine.columns.length) { fillGuessedJoins(); break }
+      if (mine.columns.length) break
     } catch { /* the next turn tries again */ }
   }
   loadingIds.value = loadingIds.value.filter((x) => x !== dsId)
@@ -722,8 +719,7 @@ async function watchColumnsNow(dsId: number) {
 }
 
 /** «Refresh» in the catalog: the datasources (and the folders' names) read again, for one made elsewhere
- * after the page opened, or whose columns came later. A dimension that waited for its columns gets its
- * guessed pair. */
+ * after the page opened, or whose columns came later. */
 const refreshing = ref(false)
 async function refreshDatasources() {
   if (refreshing.value) return
@@ -733,26 +729,11 @@ async function refreshDatasources() {
     if (pageGone) return
     datasources.value = ds.map(smDatasource)
     projects.value = ps
-    fillGuessedJoins()
   } catch {
     if (!pageGone) toast.error(t('semanticDesigner.catalogRefreshFailed'))
   } finally {
     refreshing.value = false
   }
-}
-
-/** A dimension dropped before its datasource had columns has no pair yet: it gets the guessed one now. */
-function fillGuessedJoins() {
-  let next = model.value
-  for (const tb of tablesOf(next)) {
-    if (!guessed.value.includes(tb.alias) || tb.join?.on.length) continue
-    const from = colNamesOf(next)(tb.join?.from ?? '')
-    const mine = colNamesOf(next)(tb.alias)
-    if (!from.length || !mine.length) continue
-    const on = guessJoin(from, mine, tb.alias)
-    next = setJoin(next, tb.alias, { on: on.length ? on : [[from[0], mine[0]]] })
-  }
-  if (next !== model.value) model.value = next
 }
 
 const showDb = ref(false)
@@ -856,6 +837,10 @@ const published = computed(() => detail.value?.published_version ?? null)
                     :aria-pressed="model.mode === o.value || (!model.mode && o.value === 'live')" :disabled="!editable" @click="chooseMode(o.value as 'live' | 'materialized')">{{ o.label }}</button>
           </div>
 
+          <span v-if="editable && looseCount" class="loosewarn" role="status" :title="$t('semanticDesigner.looseWarning', { n: looseCount }, looseCount)">
+            <TriangleAlert :size="13" aria-hidden="true" /> {{ $t('semanticDesigner.looseWarning', { n: looseCount }, looseCount) }}
+          </span>
+
           <div class="acts">
             <template v-if="editable">
               <button type="button" :disabled="!!busy || !dirty" :title="saveHint" data-save @click="save">
@@ -912,7 +897,7 @@ const published = computed(() => detail.value?.published_version ?? null)
 
           <section class="band centre" :aria-label="$t('semanticDesigner.canvasBand')">
             <SmCanvas :model="model" :datasources="datasources" :problems="problems" :key-warnings="keyWarnings" :editable="editable" :selection="selection"
-                      :guessed="guessed" :loading-ids="loadingIds" :narrow="narrow"
+                      :loading-ids="loadingIds" :narrow="narrow"
                       @edit="onEdit" @layout="onLayout" @select="selection = $event" @drop-datasource="addDatasource" @remove-table="removeTableAsked"
                       @open-catalog="drawer = 'catalog'" @open-panel="drawer = 'panel'" />
           </section>
@@ -923,7 +908,7 @@ const published = computed(() => detail.value?.published_version ?? null)
             <div v-if="selection" ref="inspectorEl" class="insp">
               <div class="back"><button type="button" class="linkb" @click="selection = null">{{ $t('semanticDesigner.backToModel') }}</button></div>
               <SmInspector :model="model" :model-id="id" :datasources="datasources" :folder-of="folderOf" :selection="selection" :problems="problems" :editable="editable"
-                           :key-warnings="keyWarnings" :guessed="guessed" @edit="onEdit" @select="selection = $event" @remove-table="removeTableAsked" />
+                           :key-warnings="keyWarnings" @edit="onEdit" @select="selection = $event" @remove-table="removeTableAsked" />
             </div>
             <div v-else class="mp">
               <h2>{{ $t('semanticDesigner.modelTitle') }}</h2>
@@ -1027,6 +1012,7 @@ const published = computed(() => detail.value?.published_version ?? null)
 .where { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 220px; }
 .tag { font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; padding: 1px 7px; white-space: nowrap; border-radius: var(--radius-control); background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); }
 .tag.st.published { color: var(--accent-2); border-color: color-mix(in srgb, var(--accent-2) 45%, var(--border)); }
+.loosewarn { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--warning); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tag.st.modified, .tag.unsaved { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 45%, var(--border)); }
 .seg { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-control); overflow: hidden; }
 .seg button { border: 0; border-radius: 0; box-shadow: none; background: transparent; font-size: 12px; padding: 5px 11px; color: var(--muted); }

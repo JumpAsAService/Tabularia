@@ -2,15 +2,19 @@
 // A table of the semantic model on its canvas (docs/specs/semantic-models.md, «The designer»): a card
 // with its alias, its datasource and its columns. Each column has a handle on each side (a join is
 // drawn by dragging from the column of the table it starts at to the key column of the dimension)
-// and, on hover or focus, three buttons: make it an attribute, make a measure of it, join it to…
+// and, on hover or focus, three buttons: make it an attribute, make a measure of it, join it to… A table
+// that is not joined yet (loose) has the last one only, a dashed border and a line that says how to join it.
+// The card is widened from its left and right edges.
 // What it shows comes from the canvas (SmCanvas.vue provides it): the node itself holds only an alias.
 import { computed, inject } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Handle, Position } from '@vue-flow/core'
-import { CalendarDays, Check, CircleAlert, Columns3, Hash, Link2, LoaderCircle, Plus, Sigma, Table2, TriangleAlert, Type } from 'lucide-vue-next'
+import { NodeResizer } from '@vue-flow/node-resizer'
+import { CalendarDays, Check, CircleAlert, Columns3, Hash, Link2, LoaderCircle, Plus, Sigma, Table2, TriangleAlert, Type, X } from 'lucide-vue-next'
 import { fieldKind } from '~/composables/reportDesignModel'
 import { SM_CANVAS_VIEW, type SmCanvasView } from '~/composables/semanticCanvasView'
 import { handleId } from '~/composables/semanticCanvas'
+import { MAX_CARD_W, MIN_CARD_W } from '~/composables/semanticDesign'
 
 const props = defineProps<{ id: string }>()
 const { t } = useI18n()
@@ -23,6 +27,8 @@ const kindIcon = (dtype: string) => {
   const k = fieldKind(dtype)
   return k === 'date' ? CalendarDays : k === 'number' ? Hash : Type
 }
+// only the left and right edges move: the height is the columns'
+const horizontalOnly = (_e: unknown, p: { direction: number[] }) => p.direction[1] === 0
 const usedText = (names: string[]) => t('semanticDesigner.colUsed', { name: names.join(', ') })
 </script>
 
@@ -30,9 +36,13 @@ const usedText = (names: string[]) => t('semanticDesigner.colUsed', { name: name
   <div
     v-if="v"
     class="smn"
-    :class="{ selected: v.selected, facts: v.isFacts, bad: v.problems > 0 }"
+    :class="{ selected: v.selected, facts: v.isFacts, bad: v.problems > 0, loose: v.loose }"
     :aria-label="t('semanticDesigner.nodeLabel', { alias: v.alias, datasource: v.datasourceName || '…' })"
   >
+    <NodeResizer
+      :node-id="id" :is-visible="editable" :min-width="MIN_CARD_W" :max-width="MAX_CARD_W" :should-resize="horizontalOnly"
+      line-class-name="smr-line" handle-class-name="smr-handle" @resize-end="(e: any) => canvas.resized(v!.alias, e.params.width)"
+    />
     <!-- the card's own handles: where an arc ends when its column is not on the card -->
     <Handle :id="handleId('l')" type="source" :position="Position.Left" class="own" :connectable="false" />
     <Handle :id="handleId('r')" type="source" :position="Position.Right" class="own" :connectable="false" />
@@ -47,8 +57,14 @@ const usedText = (names: string[]) => t('semanticDesigner.colUsed', { name: name
         :aria-label="t('semanticDesigner.nodeProblems', { n: v.problems }, v.problems)"
       ><CircleAlert :size="13" /></span>
       <span v-if="v.warning" class="wb" role="img" :title="v.warning" :aria-label="v.warning"><TriangleAlert :size="13" /></span>
+      <button
+        v-if="v.loose && editable" type="button" class="rm nodrag nokey" :title="t('semanticDesigner.looseRemove')"
+        :aria-label="`${t('semanticDesigner.looseRemove')}: ${v.alias}`" @click.stop="canvas.removeLoose(v.alias)"
+      ><X :size="13" /></button>
     </div>
     <div class="smn-ds" :title="v.datasourceName">{{ v.datasourceName || t('semanticDesigner.datasourceGone') }}</div>
+
+    <p v-if="v.loose" class="smn-loose">{{ t('semanticDesigner.looseNote') }}</p>
 
     <div class="smn-body nowheel">
       <p v-if="v.loading" class="note"><LoaderCircle :size="12" class="spin" aria-hidden="true" /> {{ t('semanticDesigner.loadingColumns') }}</p>
@@ -61,8 +77,8 @@ const usedText = (names: string[]) => t('semanticDesigner.colUsed', { name: name
         <span v-if="c.used.length" class="mark" role="img" :title="usedText(c.used)" :aria-label="usedText(c.used)"><Check :size="12" /></span>
         <!-- nokey: Enter or Space on a button is the button's, not Vue Flow's (which would select the card) -->
         <span v-if="editable" class="acts nodrag nokey">
-          <button type="button" :title="t('semanticDesigner.colAttribute')" :aria-label="`${t('semanticDesigner.colAttribute')}: ${c.name}`" @click.stop="canvas.addAttribute(v.alias, c.name)"><Plus :size="12" /></button>
-          <button type="button" :title="t('semanticDesigner.colMeasure')" :aria-label="`${t('semanticDesigner.colMeasure')}: ${c.name}`" aria-haspopup="menu" @click.stop="canvas.measureMenu(v.alias, c.name, $event.currentTarget as HTMLElement)"><Sigma :size="12" /></button>
+          <button v-if="!v.loose" type="button" :title="t('semanticDesigner.colAttribute')" :aria-label="`${t('semanticDesigner.colAttribute')}: ${c.name}`" @click.stop="canvas.addAttribute(v.alias, c.name)"><Plus :size="12" /></button>
+          <button v-if="!v.loose" type="button" :title="t('semanticDesigner.colMeasure')" :aria-label="`${t('semanticDesigner.colMeasure')}: ${c.name}`" aria-haspopup="menu" @click.stop="canvas.measureMenu(v.alias, c.name, $event.currentTarget as HTMLElement)"><Sigma :size="12" /></button>
           <button type="button" :title="t('semanticDesigner.colJoin')" :aria-label="`${t('semanticDesigner.colJoin')}: ${c.name}`" aria-haspopup="menu" @click.stop="canvas.joinMenu(v.alias, c.name, $event.currentTarget as HTMLElement)"><Link2 :size="12" /></button>
         </span>
         <Handle :id="handleId('r', c.name)" type="source" :position="Position.Right" :connectable="editable" />
@@ -73,13 +89,19 @@ const usedText = (names: string[]) => t('semanticDesigner.colUsed', { name: name
 
 <style scoped>
 .smn {
-  position: relative; width: 260px; box-sizing: border-box; display: flex; flex-direction: column;
+  position: relative; width: 100%; box-sizing: border-box; display: flex; flex-direction: column;
   background: var(--panel); color: var(--text); font-size: 12px; border: 1px solid var(--edge); border-radius: var(--radius-control);
   box-shadow: var(--shadow-1); transition: box-shadow var(--dur-2), border-color var(--dur-2);
 }
 @media (hover: hover) and (pointer: fine) { .smn:hover { box-shadow: var(--shadow-2); } }
 .smn.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--shadow-2); }
 .smn.bad { border-color: var(--danger); }
+/* not in the model yet: drawn apart, with a dashed edge */
+.smn.loose { border-style: dashed; background: color-mix(in srgb, var(--panel) 70%, var(--bg)); }
+.smn-loose { margin: 0; padding: 4px 10px; font-size: 11px; line-height: 1.35; color: var(--muted); border-bottom: 1px solid var(--border-soft); }
+.rm { flex: none; border: 0; background: transparent; box-shadow: none; padding: 2px; color: var(--muted); display: inline-grid; place-items: center; border-radius: var(--radius-small); }
+.rm:hover { color: var(--text); background: var(--panel-2); box-shadow: none; }
+.rm:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 .smn-head { display: flex; align-items: center; gap: 6px; padding: 7px 10px 2px; cursor: grab; min-width: 0; }
 .smn-head:active { cursor: grabbing; }
 .ic { color: var(--muted); flex: none; }
@@ -93,14 +115,16 @@ const usedText = (names: string[]) => t('semanticDesigner.colUsed', { name: name
 /* a body of at most eight rows; past them it scrolls (the wheel scrolls it, it does not zoom the canvas) */
 .smn-body { max-height: 224px; min-height: 28px; overflow-y: auto; overflow-x: hidden; padding: 2px 0; }
 .note { margin: 0; padding: 5px 10px; color: var(--muted); font-size: 11.5px; display: flex; gap: 6px; align-items: center; }
-.col { position: relative; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 16px; box-sizing: border-box; }
+/* one row: icon, name (it takes what is left and is cut with an ellipsis), type, mark, buttons. Nothing is
+   drawn over anything else, whatever the width: the type, the mark and the buttons keep their size. */
+.col { position: relative; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 16px; box-sizing: border-box; min-width: 0; }
 .col:hover, .col:focus-within { background: var(--row-hover); }
 .kic { color: var(--muted); flex: none; }
-.nm { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; }
-.ty { flex: none; font-size: 10.5px; color: var(--muted); max-width: 70px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nm { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; }
+.ty { flex: none; font-size: 10.5px; color: var(--muted); max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mark { color: var(--accent-2); display: inline-grid; place-items: center; flex: none; }
-/* see-through, not gone: Tab still reaches them, and they show when their row has the focus */
-.acts { position: absolute; right: 14px; top: 2px; bottom: 2px; display: inline-flex; align-items: center; gap: 1px; padding-left: 14px; background: linear-gradient(to right, transparent, var(--row-hover) 12px); opacity: 0; pointer-events: none; }
+/* see-through, not gone: Tab still reaches them, and they show when their row has the focus; their room is kept */
+.acts { flex: none; display: inline-flex; align-items: center; gap: 1px; opacity: 0; pointer-events: none; }
 .col:hover .acts, .col:focus-within .acts { opacity: 1; pointer-events: auto; }
 /* with no pointer that hovers (touch), they are always there */
 @media (hover: none) { .acts { opacity: 1; pointer-events: auto; } }
@@ -118,4 +142,9 @@ const usedText = (names: string[]) => t('semanticDesigner.colUsed', { name: name
 .col :deep(.vue-flow__handle-right) { cursor: crosshair; }
 .col :deep(.vue-flow__handle.connectingto), .col :deep(.vue-flow__handle.valid) { background: var(--accent); opacity: 1; }
 .col.used .nm { color: var(--text); }
+/* the resizer: only the two side edges, as thin lines that show when pointed at; they sit on the card's edge, outside its handles */
+.smn :deep(.smr-handle), .smn :deep(.smr-line.top), .smn :deep(.smr-line.bottom) { display: none; }
+.smn :deep(.smr-line) { border-color: transparent; }
+.smn :deep(.smr-line.left), .smn :deep(.smr-line.right) { width: 6px; }
+@media (hover: hover) and (pointer: fine) { .smn :deep(.smr-line:hover) { border-color: color-mix(in srgb, var(--accent) 55%, transparent); } }
 </style>
