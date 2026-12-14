@@ -671,6 +671,31 @@ export function setMode(m: SmModel, mode: 'live' | 'materialized', projectId: nu
   return next
 }
 
+/** The engines a model can be asked on: the SQL ones (Polars answers no model, its formulas are not SQL). */
+export const MODEL_ENGINES = ['duckdb', 'chdb', 'clickhouse', 'bigquery']
+
+/** The engine the model is asked and written on; null leaves it to the installation's default. */
+export function setEngine(m: SmModel, engine: string | null): SmModel {
+  const next = clone(m)
+  if (engine) next.engine = engine
+  else delete next.engine
+  return next
+}
+
+/** The choices of the model's engine: the default, the SQL engines the administrator allows and, when the model
+ * names one that is no longer allowed, that one too, said so (it is what the model is asked on until changed). */
+export function engineChoices(catalog: { id: string, label: string, available: boolean, disabled_by_admin?: boolean }[],
+  current: string | null | undefined, words: { byDefault: string, unavailable: (label: string) => string }): { value: string | null, label: string }[] {
+  const usable = catalog.filter((e) => MODEL_ENGINES.includes(e.id) && e.available && !e.disabled_by_admin)
+  const out: { value: string | null, label: string }[] = [{ value: null, label: words.byDefault }]
+  out.push(...usable.map((e) => ({ value: e.id as string | null, label: e.label })))
+  if (current && !usable.some((e) => e.id === current)) {
+    const label = catalog.find((e) => e.id === current)?.label ?? current
+    out.push({ value: current, label: words.unavailable(label) })
+  }
+  return out
+}
+
 export function setMaterialized(m: SmModel, patch: { name?: string, project_id?: number | null }): SmModel {
   const next = clone(m)
   next.materialized = { ...(next.materialized ?? { name: '', project_id: null }), ...patch }

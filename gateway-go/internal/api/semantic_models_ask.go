@@ -289,15 +289,19 @@ func (d *Deps) semanticEngineCall(ctx context.Context, path string, req map[stri
 	return raw, nil
 }
 
-// semanticEngineName is the installation's default engine, as the SQL scripts on the catalog pick it,
-// except Polars, which answers no model (its formulas are not SQL): an installation whose default
-// is Polars asks its models on the first other usable engine, in the preferred order; with none, Polars
-// is sent and its refusal says the model needs another engine.
-func (d *Deps) semanticEngineName(ctx context.Context, c *perm.Checker) (string, error) {
+// semanticEngineName is the engine a model is asked on: the one the model names (`engine`), when the
+// administrator lets it be used (otherwise the 422 says which are), or the installation's default, as the
+// SQL scripts on the catalog pick it, except Polars, which answers no model (its formulas are not SQL): an
+// installation whose default is Polars asks its models on the first other usable engine, in the preferred
+// order; with none, Polars is sent and its refusal says the model needs another engine.
+func (d *Deps) semanticEngineName(ctx context.Context, c *perm.Checker, def *semanticmodels.Definition) (string, error) {
 	if d.Engine == nil {
 		return "", &semanticRefusal{http.StatusServiceUnavailable, smEngineGone}
 	}
 	rs := &reports.Resolver{Q: d.DB, C: c, Engine: d.Engine, Log: d.Log, SQL: d.SQL}
+	if def != nil && def.Engine != "" {
+		return rs.PickEngine(ctx, def.Engine)
+	}
 	return semanticEngineOf(func(requested any) (string, error) { return rs.PickEngine(ctx, requested) })
 }
 
@@ -347,8 +351,9 @@ type semanticChecked struct {
 
 // semanticRunCheck asks the engine to check a model whose tables are resolved; with keys it scans
 // the dimensions' keys too.
-func (d *Deps) semanticRunCheck(ctx context.Context, c *perm.Checker, content string, res *semanticmodels.Resolved, keys bool, slot string) (*semanticChecked, error) {
-	engineName, err := d.semanticEngineName(ctx, c)
+func (d *Deps) semanticRunCheck(ctx context.Context, c *perm.Checker, content string, def *semanticmodels.Definition,
+	res *semanticmodels.Resolved, keys bool, slot string) (*semanticChecked, error) {
+	engineName, err := d.semanticEngineName(ctx, c, def)
 	if err != nil {
 		return nil, err
 	}
@@ -784,7 +789,7 @@ func (s *smAsk) answer() {
 			return
 		}
 	}
-	if s.engineName, err = d.semanticEngineName(ctx, s.c); err != nil {
+	if s.engineName, err = d.semanticEngineName(ctx, s.c, def); err != nil {
 		s.failed(err)
 		return
 	}
@@ -1064,7 +1069,7 @@ func checkSemanticModel(d *Deps, w http.ResponseWriter, r *http.Request, p *auth
 		server.JSON(w, http.StatusOK, out)
 		return
 	}
-	checked, err := d.semanticRunCheck(ctx, c, content, res, in.Keys, fmt.Sprintf("u%d:semc:%d", p.User.ID, m.ID))
+	checked, err := d.semanticRunCheck(ctx, c, content, def, res, in.Keys, fmt.Sprintf("u%d:semc:%d", p.User.ID, m.ID))
 	if err != nil {
 		semanticFail(d, w, "semantic models: the check", err)
 		return
@@ -1106,7 +1111,7 @@ func semanticVerify(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.Pri
 		semanticRefuse(w, "The model has errors and cannot be published", semanticGapProblems(gaps))
 		return nil, false
 	}
-	checked, err := d.semanticRunCheck(ctx, c, m.Draft, res, true, fmt.Sprintf("u%d:semp:%d", p.User.ID, m.ID))
+	checked, err := d.semanticRunCheck(ctx, c, m.Draft, def, res, true, fmt.Sprintf("u%d:semp:%d", p.User.ID, m.ID))
 	if err != nil {
 		var refusal *semanticRefusal
 		if errors.As(err, &refusal) && refusal.Status == http.StatusServiceUnavailable {

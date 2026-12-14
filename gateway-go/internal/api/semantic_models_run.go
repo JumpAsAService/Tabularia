@@ -269,7 +269,7 @@ func (d *Deps) semanticLaunch(ctx context.Context, user *auth.User, model *seman
 			}
 		}
 	}
-	engineName, err := d.semanticEngineName(ctx, c)
+	engineName, err := d.semanticEngineName(ctx, c, def)
 	if err != nil {
 		return 0, err
 	}
@@ -281,7 +281,7 @@ func (d *Deps) semanticLaunch(ctx context.Context, user *auth.User, model *seman
 		return 0, smRefusal(http.StatusUnprocessableEntity, "%s", why)
 	}
 	// the keys of the dimensions, of the version that is written: a key that repeats is a warning
-	checked, err := d.semanticRunCheck(ctx, c, content, res, true, fmt.Sprintf("u%d:semr:%d", user.ID, m.ID))
+	checked, err := d.semanticRunCheck(ctx, c, content, def, res, true, fmt.Sprintf("u%d:semr:%d", user.ID, m.ID))
 	if err != nil {
 		return 0, err
 	}

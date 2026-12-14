@@ -873,7 +873,7 @@ func semanticPublishReaders(d *Deps, w http.ResponseWriter, ctx context.Context,
 		semanticRefuse(w, "The model has errors and cannot be published", semanticGapProblems(gaps))
 		return false
 	}
-	engineName, err := d.semanticEngineName(ctx, c)
+	engineName, err := d.semanticEngineName(ctx, c, def)
 	if err == nil {
 		var why string
 		why, err = d.semanticReadersCheck(ctx, c, m.Draft, def, res, def.Materialized.ProjectID, engineName,

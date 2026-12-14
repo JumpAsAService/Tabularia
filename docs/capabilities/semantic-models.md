@@ -449,8 +449,12 @@ any other.
 
 ## Engines
 
-A model runs on **ClickHouse** (external, or the embedded chDB), **BigQuery** and **DuckDB**,
-the installation's default engine for questions. The same question gives the same answer on each,
+A model runs on **ClickHouse** (external, or the embedded chDB), **BigQuery** and **DuckDB**.
+**Engine**, in the designer's bar, chooses the one every question of the model and its runs are
+computed on, for whoever asks; **Default engine** leaves it to the installation. The choice is part
+of the model: it is saved with the draft and takes effect when published. If the administrator
+turns that engine off, the model's questions are refused, saying which engines can be used, until
+another is chosen. The same question gives the same answer on each,
 within the standard tolerance for floating-point numbers; it may differ from a report's total in
 the last digit of a float. **Polars** is left out: a model asked there answers that it needs
 another engine ([engines](engines.md)).

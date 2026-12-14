@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -48,6 +49,10 @@ const (
 
 // Format is the only format of a model's JSON there is.
 const Format = 1
+
+// Engines a model can be asked on: the SQL ones (Polars answers no model, its formulas are not SQL).
+// An empty engine is the installation's default.
+var Engines = []string{"duckdb", "chdb", "clickhouse", "bigquery"}
 
 // Modes of a model.
 const (
@@ -95,6 +100,7 @@ type Definition struct {
 	Hierarchies  []Hierarchy
 	Measures     []Measure
 	Mode         string
+	Engine       string // "" = the installation's default
 	Materialized *Materialized
 	RowRules     []RowRule
 	Aggregates   []Aggregate
@@ -393,7 +399,7 @@ func Check(raw []byte, publish bool) (*Definition, []Problem) {
 
 func (c *checker) definition(top any, publish bool) *Definition {
 	o, _ := c.object(top, "", "The model", "format", "facts", "tables", "attributes", "hierarchies", "measures", "mode",
-		"materialized", "row_rules", "aggregates", "diagram")
+		"engine", "materialized", "row_rules", "aggregates", "diagram")
 	if o == nil {
 		return nil
 	}
@@ -604,6 +610,13 @@ func (c *checker) definition(top any, publish bool) *Definition {
 			def.Mode = s
 		} else {
 			c.add("mode", "The model", "«mode» is «%s» or «%s»", ModeLive, ModeMaterialized)
+		}
+	}
+	if ev, present := o["engine"]; present && ev != nil {
+		if e, isStr := ev.(string); isStr && slices.Contains(Engines, e) {
+			def.Engine = e
+		} else {
+			c.add("engine", "The model", "«engine» is one of %s, or empty for the installation's default", strings.Join(Engines, ", "))
 		}
 	}
 	if mv, present := o["materialized"]; present && mv != nil {

@@ -155,6 +155,10 @@ endpoint, data APIs, the assistant) come later, each with its own spec.
   whoever has EDIT) optional.
 - `mode`: `live` or `materialized`. `materialized` holds the output's name and folder;
   the datasource it writes is remembered on the model (`materialized_datasource_id`).
+- `engine` (optional): `duckdb`, `chdb`, `clickhouse` or `bigquery`, the engine every question of the version, its check
+  and its runs are computed on, for whoever asks; absent, the installation's default (past Polars, the first other usable
+  engine). An engine the administrator turned off is refused (422, with the engines that can be used), never swapped for
+  another; the designer keeps showing it, said turned off. Polars is not accepted: its formulas are not SQL.
 - `diagram` (optional): where the designer draws each table on its canvas,
   `{"positions": {"<alias>": {"x": 120, "y": -40, "w": 320}}, "loose": [{"alias": "calendar", "datasource_id": 9}]}`.
   It is layout only: the engine ignores it, and moving or widening a card, or putting a table

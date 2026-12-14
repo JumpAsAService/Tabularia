@@ -104,6 +104,18 @@ func TestTheSpecsOwnModelIsValid(t *testing.T) {
 	}
 }
 
+func TestAModelNamesItsEngineOrLeavesItToTheInstallation(t *testing.T) {
+	for _, c := range []struct {
+		engine any
+		want   string
+	}{{nil, ""}, {"duckdb", "duckdb"}, {"clickhouse", "clickhouse"}, {"bigquery", "bigquery"}} {
+		def, problems := Check(edited(t, func(m map[string]any) { m["engine"] = c.engine }), true)
+		if len(problems) > 0 || def.Engine != c.want {
+			t.Errorf("engine %v: %q %v", c.engine, def.Engine, problems)
+		}
+	}
+}
+
 func TestASemiAdditiveListIsReadInTheAuthorsOrder(t *testing.T) {
 	raw := edited(t, func(m map[string]any) {
 		obj(list(m, "measures")[0])["semi_additive"] = []any{
@@ -169,6 +181,8 @@ func TestEachWayAModelCanBeWrong(t *testing.T) {
 		{"another format", func(m map[string]any) { m["format"] = 2 }, "format", "format"},
 		{"no format", func(m map[string]any) { delete(m, "format") }, "format", "format"},
 		{"an unknown field", func(m map[string]any) { m["colour"] = "red" }, "colour", "not a field"},
+		{"an engine that answers no model", func(m map[string]any) { m["engine"] = "polars" }, "engine", "one of duckdb"},
+		{"an engine that is not a word", func(m map[string]any) { m["engine"] = 3 }, "engine", "one of duckdb"},
 		{"an alias with a space", func(m map[string]any) { table(m, 0)["alias"] = "my customer" }, "tables[0].alias", "letters, digits"},
 		{"an empty alias", func(m map[string]any) { table(m, 0)["alias"] = "" }, "tables[0].alias", "must not be empty"},
 		{"a repeated alias", func(m map[string]any) { table(m, 1)["alias"] = "customer" }, "tables[1].alias", "already used"},

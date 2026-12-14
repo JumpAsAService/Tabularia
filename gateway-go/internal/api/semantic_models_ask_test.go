@@ -335,6 +335,29 @@ func TestAPublishedModelIsAskedByWhoeverViewsItAndTheDraftByWhoeverEditsIt(t *te
 	}
 }
 
+func TestAModelIsAskedOnItsOwnEngineWhileTheAdministratorAllowsIt(t *testing.T) {
+	w := newSemanticWorld(t)
+	m := w.create(w.editor, w.folder, "Sales", w.model(map[string]any{"engine": "chdb"}))
+	draft := map[string]any{"measures": []string{"Ricavi"}, "version": "draft"}
+	if rec, _ := w.ask(w.editor, m.ID, draft); rec.Code != http.StatusOK {
+		t.Fatalf("asked: %d %s", rec.Code, rec.Body)
+	}
+	if got := w.eng.last(t, "/semantic/query").Body["engine"]; got != "chdb" {
+		t.Errorf("the engine asked on: %v", got)
+	}
+	// an engine the administrator turned off is refused with the engines that can be used, not swapped
+	if _, err := w.db.Exec(w.ctx, `INSERT INTO disabled_engines (engine_id, disabled_at) VALUES ('chdb', now())`); err != nil {
+		t.Fatal(err)
+	}
+	before := len(w.eng.calls("/semantic/query"))
+	if rec, a := w.ask(w.editor, m.ID, draft); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(a.Detail, "cannot be used: chdb") {
+		t.Fatalf("on an engine turned off: %d %s", rec.Code, rec.Body)
+	}
+	if n := len(w.eng.calls("/semantic/query")); n != before {
+		t.Errorf("the engine was asked on an engine turned off")
+	}
+}
+
 func TestAPublishedModelReadsWithThePublishersAuthorityAndTheDraftWithTheAskers(t *testing.T) {
 	w := newSemanticWorld(t)
 	secret := w.folderOf("Secret", w.editor)

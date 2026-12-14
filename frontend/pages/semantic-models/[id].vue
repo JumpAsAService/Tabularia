@@ -21,6 +21,7 @@ import { errMessage } from '~/composables/useApi'
 import { keyNames, platformIsMac } from '~/composables/appKeys'
 import { useConnections, type ConnectionInfo } from '~/composables/useConnections'
 import { useDatasources, type DatasourceInfo } from '~/composables/useDatasources'
+import { usePreferredEngine } from '~/composables/useEngine'
 import { useFolderPaths } from '~/composables/useFolderPaths'
 import { useFormat } from '~/composables/useFormat'
 import { useProjects, type Project } from '~/composables/useProjects'
@@ -30,7 +31,7 @@ import { datasourceDragOf } from '~/composables/semanticDrag'
 import {
   askFailureAction, hierarchyRenameOf, renameHierarchyInQuestion, attributeKind, attributesOf, askAsOffered, buildAsk, canonical, classifyFailure, lostEditing, isFinalFailure, columnTypeIn, columnsOfTable, emptyQuestion, isAskable, isLoose, looseOf, canvasTables, MAX_LOOSE,
   keyWarningsByTable, keyWarningsOf, modelForSave, placeField, placeHierarchy, positionsOf, pruneQuestion, removeTable, renameInQuestion, renameOf, selectionIn,
-  setMaterialized, setMode, setPosition, spotOfSelection, tablesOf, withoutDiagram, withoutProblems,
+  engineChoices, setEngine, setMaterialized, setMode, setPosition, spotOfSelection, tablesOf, withoutDiagram, withoutProblems,
   type PanelQuestion, type SmAskAs, type SmDatasource, type SmModel, type SmPoint, type SmSel,
 } from '~/composables/semanticDesign'
 import {
@@ -535,6 +536,16 @@ const modeOptions = computed(() => [
   { value: 'live', label: t('semanticDesigner.modeLive') },
   { value: 'materialized', label: t('semanticDesigner.modeMaterialized') },
 ])
+// the engine the model is asked and written on: the same for whoever asks it, so not anyone's favourite
+const { engineCatalog, loadCatalog } = usePreferredEngine()
+const engineOptions = computed(() => engineChoices(engineCatalog.value, model.value.engine, {
+  byDefault: t('semanticDesigner.engineDefault'),
+  unavailable: (label: string) => t('semanticDesigner.engineUnavailable', { engine: label }),
+}))
+function chooseEngine(engine: string | null) {
+  if (!editable.value || (model.value.engine ?? null) === engine) return
+  model.value = setEngine(model.value, engine)
+}
 function chooseMode(mode: 'live' | 'materialized') {
   if (!editable.value || model.value.mode === mode) return
   model.value = setMode(model.value, mode, detail.value?.project_id ?? null)
@@ -825,6 +836,7 @@ onMounted(() => {
   document.addEventListener('keydown', onKey)
   window.addEventListener('beforeunload', onBeforeUnload)
   folderPaths.load()
+  void loadCatalog()
   void load()
 })
 onUnmounted(() => {
@@ -865,6 +877,9 @@ const published = computed(() => detail.value?.published_version ?? null)
             <button v-for="o in modeOptions" :key="o.value" type="button" :class="{ on: model.mode === o.value || (!model.mode && o.value === 'live') }"
                     :aria-pressed="model.mode === o.value || (!model.mode && o.value === 'live')" :disabled="!editable" @click="chooseMode(o.value as 'live' | 'materialized')">{{ o.label }}</button>
           </div>
+          <Select class="engine" :model-value="model.engine ?? null" :options="engineOptions" :disabled="!editable"
+                  :aria-label="$t('semanticDesigner.engine')" :title="$t('semanticDesigner.engineHelp')" data-engine
+                  @update:model-value="(v: string | null) => chooseEngine(v)" />
 
           <span v-if="editable && looseCount" class="loosewarn" role="status" :title="$t('semanticDesigner.looseWarning', { n: looseCount }, looseCount)">
             <TriangleAlert :size="13" aria-hidden="true" /> {{ $t('semanticDesigner.looseWarning', { n: looseCount }, looseCount) }}
@@ -1049,6 +1064,7 @@ const published = computed(() => detail.value?.published_version ?? null)
 .seg { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-control); overflow: hidden; }
 .seg button { border: 0; border-radius: 0; box-shadow: none; background: transparent; font-size: 12px; padding: 5px 11px; color: var(--muted); }
 .seg button.on { background: var(--tint-accent); color: var(--text); }
+.bar .engine { flex: none; width: 170px; }
 .seg button:disabled { opacity: 1; cursor: default; }
 .acts { display: flex; align-items: center; gap: 8px; margin-left: auto; flex-wrap: wrap; }
 .acts button { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
