@@ -4565,6 +4565,10 @@ export default {
         "label": "Copy for the viewer above (rows)",
         "help": "Above this number of rows, a dataset opened in the viewer is copied once into a ClickHouse table, and the scans that follow are 2 to 6 times faster. The copy happens during the first request, which can become much slower. 0 = off.",
       },
+      "clickhouse_external_materialize_model_min_rows": {
+        "label": "Copy for semantic models above (rows)",
+        "help": "Above this number of rows, the table a materialized semantic model writes is copied by its run into a ClickHouse table, sorted by the model's row rules and main date and with skipping indexes, and the questions read it there. 0 = off: they read the file.",
+      },
       "clickhouse_external_materialize_ttl_seconds": {
         "label": "How long the viewer copies last",
         "help": "How long a copy can go unused before it is removed from the ClickHouse server.",

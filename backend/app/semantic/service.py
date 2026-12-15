@@ -59,6 +59,28 @@ def read_schema(engine_impl: Any, source: dict) -> Schema:
     return Schema({c.name: c.dtype for c in result.columns})
 
 
+_AGG_SCHEMAS: dict[tuple[str, str, str], tuple[float, Schema]] = {}
+_AGG_SCHEMAS_SECONDS = 600.0
+
+
+def _aggregate_schema(engine_impl: Any, engine: str, source: dict) -> Schema:
+    """The columns of an aggregate file, read once per process for a few minutes: the file is written once under a
+    key of its own (a new run writes new ones), and every question that could use it asked the engine for them
+    again, a read of one row each. An aggregate that cannot be read is not remembered."""
+    import time
+
+    key = (engine, str(source.get("bucket")), str(source.get("key")))
+    now = time.monotonic()
+    hit = _AGG_SCHEMAS.get(key)
+    if hit is not None and hit[0] > now:
+        return hit[1]
+    schema = read_schema(engine_impl, source)
+    if len(_AGG_SCHEMAS) >= 512:
+        _AGG_SCHEMAS.clear()
+    _AGG_SCHEMAS[key] = (now + _AGG_SCHEMAS_SECONDS, schema)
+    return schema
+
+
 def resolve_schemas(tables: dict, engine_impl: Any) -> dict[str, Schema | None]:
     """alias → Schema: as the caller sent it (`columns`), or read from the table."""
     out = semmodel.schemas_from(tables)
@@ -213,7 +235,8 @@ def compile_payload(payload: dict, engines: Engines = default_engines, question:
             question = question.long_form(min(question.limit * MAX_PIVOT_COLUMNS, MAX_PIVOT_LONG_ROWS))
     try:
         rules = resolve_rules(payload, model, engine_impl, engine)
-        chosen = semagg.choose(model, payload.get("aggregates"), question, rules, lambda src: read_schema(engine_impl, src))
+        chosen = semagg.choose(model, payload.get("aggregates"), question, rules,
+                                lambda src: _aggregate_schema(engine_impl, engine, src))
         if chosen is None and not flat:
             tables = _tables(payload, model)
         schemas = {} if flat or chosen else resolve_schemas(tables, engine_impl)
@@ -277,6 +300,18 @@ def _wide_hints(payload: dict, plan: dict) -> dict:
     return {"sort_keys": wide["order_by"], "indexes": {"minmax": wide["minmax"], "bloom": wide["bloom"]}}
 
 
+def _ask(engine_impl: Any, plan: dict, **args: Any) -> Any:
+    """The read of a question's own chain: as a preview, and with the server's query cache on for a few seconds when
+    the engine has one (ClickHouse, `CLICKHOUSE_EXTERNAL__QUERY_CACHE_SECONDS`). Only this read: the permissions' and
+    the schemas' are never kept, a changed permission is seen at once. The key of that cache is the text of the
+    query, which holds the values the row rules gave the asker: another person's values are another text."""
+    from app.core.config import get_settings
+    from app.engine.query_tag import query_cache
+
+    with query_cache(get_settings().clickhouse_external.query_cache_seconds):
+        return engine_impl.preview(DataSource(bucket=plan["bucket"], key=plan["input_key"]), plan["operations"], **args)
+
+
 def _no_rows() -> dict:
     return {"code": "no_rows_visible", "message": NO_ROWS}
 
@@ -310,8 +345,7 @@ def query_payload(payload: dict, engines: Engines = default_engines) -> dict:
         return out
     plan = compiled["plan"]
     engine = semcompile.check_engine(payload.get("engine"))
-    result = engines(engine).preview(DataSource(bucket=plan["bucket"], key=plan["input_key"]), plan["operations"],
-                                     limit=question.limit, use_cache=False, **_wide_hints(payload, plan))
+    result = _ask(engines(engine), plan, limit=question.limit, use_cache=False, **_wide_hints(payload, plan))
     out = {"columns": plan["columns"], "rows": result.rows, "truncated": bool(result.truncated),
            "warnings": plan["warnings"], "tables": plan["tables"]}
     if plan.get("aggregate"):
@@ -350,8 +384,7 @@ def _query_pivot(payload: dict, question: semcompile.Question, engines: Engines)
     if found["empty"]:
         return no_rows(found)
     plan = found["plan"]
-    seen = engine_impl.preview(DataSource(bucket=plan["bucket"], key=plan["input_key"]), plan["operations"],
-                               limit=MAX_PIVOT_COLUMNS + 1, use_cache=False, **_wide_hints(payload, plan))
+    seen = _ask(engine_impl, plan, limit=MAX_PIVOT_COLUMNS + 1, use_cache=False, **_wide_hints(payload, plan))
     if len(seen.rows) > MAX_PIVOT_COLUMNS:
         raise ModelError(f"The columns «{'», «'.join(question.columns)}» have more than {MAX_PIVOT_COLUMNS} distinct combinations, "
                          f"that is more than {MAX_PIVOT_COLUMNS} new columns (maximum {MAX_PIVOT_COLUMNS}). Are these the right columns?")
@@ -371,8 +404,7 @@ def _query_pivot(payload: dict, question: semcompile.Question, engines: Engines)
     if compiled["empty"]:
         return no_rows(compiled)
     plan = compiled["plan"]
-    long = engine_impl.preview(DataSource(bucket=plan["bucket"], key=plan["input_key"]), plan["operations"],
-                               limit=long_limit, use_cache=False, **_wide_hints(payload, plan))
+    long = _ask(engine_impl, plan, limit=long_limit, use_cache=False, **_wide_hints(payload, plan))
 
     # 3. one row for each group (they come together: the rows are sorted by the rows' attributes first)
     groups: dict[tuple, list[dict]] = {}
@@ -684,7 +716,7 @@ def query_frame(payload: dict, cap: int, seconds: float, engines: Engines | None
             framed = "frame" in inspect.signature(engine.preview).parameters
             if framed:
                 args["frame"] = True
-            result = engine.preview(DataSource(bucket=plan["bucket"], key=plan["input_key"]), plan["operations"], **args)
+            result = _ask(engine, plan, **args)
     except Overrun:
         raise ModelTimeout(TOO_LONG) from None
     frame = result.frame if framed and result.frame is not None else pl.DataFrame(result.rows)

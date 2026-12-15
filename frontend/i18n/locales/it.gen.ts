@@ -4565,6 +4565,10 @@ export default {
         "label": "Copia per il viewer sopra (righe)",
         "help": "Sopra questo numero di righe, un dataset aperto nel viewer viene copiato una volta in una tabella ClickHouse, e le scansioni successive sono da 2 a 6 volte più veloci. La copia si fa durante la prima richiesta, che può diventare molto più lenta. 0 = spenta.",
       },
+      "clickhouse_external_materialize_model_min_rows": {
+        "label": "Copia per i modelli semantici sopra (righe)",
+        "help": "Sopra questo numero di righe, la tabella scritta da un modello semantico materializzato viene copiata dalla sua esecuzione in una tabella ClickHouse, ordinata per le regole di riga e la data principale del modello e con indici di salto, e le domande la leggono da lì. 0 = spenta: leggono il file.",
+      },
       "clickhouse_external_materialize_ttl_seconds": {
         "label": "Durata delle copie per il viewer",
         "help": "Dopo quanto tempo senza uso una copia viene tolta dal server ClickHouse.",

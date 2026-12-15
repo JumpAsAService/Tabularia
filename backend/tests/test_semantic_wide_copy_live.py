@@ -37,7 +37,7 @@ def world():
         host=os.environ["CLICKHOUSE_TEST_HOST"], port=int(os.getenv("CLICKHOUSE_TEST_PORT", "8123")),
         username=os.getenv("CLICKHOUSE_TEST_USER", "default"), password=os.getenv("CLICKHOUSE_TEST_PASSWORD", ""),
         database=os.getenv("CLICKHOUSE_TEST_DB", "default"), transport="s3",
-        s3_endpoint=os.environ["CLICKHOUSE_TEST_S3_ENDPOINT"], materialize_min_rows=1)
+        s3_endpoint=os.environ["CLICKHOUSE_TEST_S3_ENDPOINT"], materialize_min_rows=1, materialize_model_min_rows=1)
     from app.engine.clickhouse_engine import ClickHouseEngine
 
     engine = ClickHouseEngine(storage=storage, cache=StepCache(storage, redis_client=FakeRedis()), cfg=cfg)

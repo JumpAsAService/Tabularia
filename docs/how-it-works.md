@@ -86,7 +86,7 @@ services), `__USERNAME`, `__PASSWORD`, `__DATABASE`, `__SECURE`, `__TRANSPORT` (
 `__S3_NAMED_COLLECTION`: a named collection holding the bucket's credentials on the server,
 so keys never travel inside a query nor land in `query_log`. On scans the engine raises
 `max_threads` to hide the object storage's latency, never on `LIMIT` queries. Interactive
-previews carry a `log_comment` tag: when a newer preview supersedes one still running, the
+previews carry a tag in their query id: when a newer preview supersedes one still running, the
 server is told to `KILL` it. With the `s3` transport an aggregation over 25 million rows
 answers in 0.6 s instead of 18 s, because the parquet is written with large row groups the
 server can skip. Validated on Scaleway's managed ClickHouse.

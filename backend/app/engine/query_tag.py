@@ -1,8 +1,9 @@
 """The label of a task's queries.
 
 Whoever starts an interactive job (the preview) declares a label; the ClickHouse engine
-puts it as the `log_comment` of EVERY query of that job. It serves one thing: killing
-them on the server (`KILL QUERY WHERE Settings['log_comment'] = …`) when the job is
+puts it at the start of the query id of EVERY query of that job («label.<uuid>»; not in
+`log_comment`, which is part of the key of ClickHouse's query cache). It serves one thing:
+killing them on the server (`KILL QUERY WHERE startsWith(query_id, 'label.')`) when the job is
 interrupted. Interrupting the worker is not enough — the server goes on running, and a
 step-cache write goes on for a minute for a result nobody will read.
 
@@ -33,6 +34,28 @@ def query_tag(tag: str | None):
         yield
     finally:
         _TAG.reset(token)
+
+
+# ── ClickHouse's query cache, for the questions of a semantic model ─────────────────────────────────────
+# Whoever asks a model's question says for how long an answer to the same text may be served again by the
+# server (the engines that have no such cache ignore it). The key of that cache is the text of the query and
+# its settings, so a question with other row-rule values is another text, and two people with different
+# values never share an answer. It is declared around the question's own read only: the reads of the
+# permissions are never put in it, a changed permission is seen at once.
+_CACHE_SECONDS: ContextVar[int] = ContextVar("tabularia_query_cache_seconds", default=0)
+
+
+def current_query_cache() -> int:
+    return _CACHE_SECONDS.get()
+
+
+@contextmanager
+def query_cache(seconds: int):
+    token = _CACHE_SECONDS.set(max(0, int(seconds or 0)))
+    try:
+        yield
+    finally:
+        _CACHE_SECONDS.reset(token)
 
 
 def was_interrupted(exc: BaseException | None) -> bool:

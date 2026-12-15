@@ -6,6 +6,7 @@ stayed poisoned ("Session … is locked"). The first KILL attempt failed SILENTL
 NameError swallowed by the courtesy except: hence the test that demands to SEE the KILL
 go out.
 """
+import re
 import sys
 import types
 
@@ -56,15 +57,19 @@ def test_an_unsafe_tag_is_never_used(bad):
 def test_the_context_labels_every_query_with_the_tag():
     with query_tag("tab-prev:t1"):
         ctx = ce.ClickHouseContext(object(), None, ClickHouseExternalSettings(host="h", transport="s3"), [])
-    assert ctx.settings["log_comment"] == "tab-prev:t1"
-    assert "log_comment" not in ce.ClickHouseContext(object(), None, ClickHouseExternalSettings(host="h", transport="s3"), []).settings
+    # the label is in the query id, never in `log_comment`: that one is part of the query cache's key
+    assert "log_comment" not in ctx.settings
+    assert ctx._sent()["query_id"].startswith("tab-prev:t1.")
+    assert re.fullmatch(r"tab-prev:t1\.[0-9a-f]{32}", ctx.statement_id)
+    plain = ce.ClickHouseContext(object(), None, ClickHouseExternalSettings(host="h", transport="s3"), [])
+    assert re.fullmatch(r"[0-9a-f]{32}", plain._sent()["query_id"])
 
 
 # ── the KILL really goes out ──────────────────────────────────────────────────────
 def test_kill_tagged_really_sends_the_kill(fake_driver):
     _engine().kill_tagged("tab-prev:t1")
     sql = [x for x in fake_driver if isinstance(x, str) and x.startswith("KILL")]
-    assert sql == ["KILL QUERY WHERE Settings['log_comment'] = 'tab-prev:t1' ASYNC"], fake_driver
+    assert sql == ["KILL QUERY WHERE startsWith(query_id, 'tab-prev:t1.') ASYNC"], fake_driver
     assert fake_driver[-1] == "close"
     # with a client WITHOUT a session: a session is a lock
     assert fake_driver[0][1]["autogenerate_session_id"] is False

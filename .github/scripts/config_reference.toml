@@ -1259,7 +1259,13 @@ text = "The most memory one query of Tabularia may take on the server, in bytes.
 text = "The same for all the queries of Tabularia's user running at one time: previews, runs and the Viewer are in parallel. 0 = none. Two thirds of the server's memory is a starting point."
 
 [var.CLICKHOUSE_EXTERNAL__MATERIALIZE_MIN_ROWS]
-text = "`s3` mode: a dataset the viewer reads with more rows than this is copied once into a MergeTree table on the server, 2–6× faster on full scans. 0 = off: the copy is built inside the request and, with large row groups, direct reads are already fast. The wide table of a materialized semantic model is also copied, sorted and indexed, when its run ends, and kept while questions read it (at most a week unread) or until the model's next run, as long as copies are on."
+text = "`s3` mode: a dataset the viewer reads with more rows than this is copied once into a MergeTree table on the server, 2–6× faster on full scans. 0 = off: the copy is built inside the request and, with large row groups, direct reads are already fast. The wide table of a materialized semantic model has its own setting (`MATERIALIZE_MODEL_MIN_ROWS`, on by default)."
+
+[var.CLICKHOUSE_EXTERNAL__MATERIALIZE_MODEL_MIN_ROWS]
+text = "`s3` mode: the wide table a materialized semantic model has written, when it has more rows than this, is copied by the run that wrote it into a MergeTree table on the server, sorted by the model's row rules and main date and with skipping indexes, and kept for the questions until the model's next run (at most a week unread). A question never builds one. 0 = off: the questions read the parquet file. A server that refuses the copy (no `CREATE` grant, no disk) is not an error: the questions read the file. At most 32 copies live together, those of the viewer included."
+
+[var.CLICKHOUSE_EXTERNAL__QUERY_CACHE_SECONDS]
+text = "How many seconds ClickHouse's query cache may serve again the answer to a question of a semantic model (24.4 and newer servers). Its key is the text of the query, which holds the values the row rules gave the person asking, so people with different values never share an answer. The reads of the permissions are never kept. 0 = off."
 
 [var.CLICKHOUSE_EXTERNAL__MATERIALIZE_DATABASE]
 text = "Database of those copies. Empty = the working database."

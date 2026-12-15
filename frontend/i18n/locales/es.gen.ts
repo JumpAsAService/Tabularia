@@ -4536,6 +4536,10 @@ export default {
         "label": "Copia para el visor a partir de (filas)",
         "help": "Por encima de este número de filas, un conjunto de datos abierto en el visor se copia una vez en una tabla de ClickHouse, y los recorridos siguientes son de 2 a 6 veces más rápidos. La copia se hace durante la primera petición, que puede volverse mucho más lenta. 0 = desactivada.",
       },
+      "clickhouse_external_materialize_model_min_rows": {
+        "label": "Copia para los modelos semánticos a partir de (filas)",
+        "help": "Por encima de este número de filas, la tabla que escribe un modelo semántico materializado se copia en su ejecución en una tabla de ClickHouse, ordenada por las reglas de fila y la fecha principal del modelo y con índices de salto, y las preguntas la leen allí. 0 = desactivada: leen el archivo.",
+      },
       "clickhouse_external_materialize_ttl_seconds": {
         "label": "Duración de las copias para el visor",
         "help": "Cuánto tiempo puede quedar sin usar una copia antes de quitarla del servidor de ClickHouse.",

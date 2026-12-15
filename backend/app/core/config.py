@@ -309,6 +309,24 @@ class ClickHouseExternalSettings(BaseModel):
     # is fast already: an aggregation went from 18.7 s to 0.64 s without any copy.
     # Whoever wants it turns it on with a value > 0.
     materialize_min_rows: int = 0
+    # env: __MATERIALIZE_MODEL_MIN_ROWS — the same for the wide table of a MATERIALIZED
+    # SEMANTIC MODEL, which is the one case where the copy is worth it by default: the
+    # run that writes the table builds the copy (sorted by the model's row rules and
+    # main date, with skipping indexes) and pins it, so no question pays for it; a
+    # question never builds one (see matview.py). Tables under this many rows are read
+    # from the parquet (a copy would not be faster). 0 = off. Best effort: a server
+    # that refuses CREATE (a read-only grant), a full disk or a copy that does not fit
+    # the 60 s cap leave the questions on s3(), with no error for the person asking.
+    # At most 32 copies live on the server together (matview.MAX_TABLES).
+    materialize_model_min_rows: int = 200_000
+    # env: __QUERY_CACHE_SECONDS — how long ClickHouse's own query cache may serve again the
+    # answer to a question of a semantic model (a dashboard that is drawn again, the same
+    # question of two people). Its key is the text of the query, which carries the values the
+    # row rules gave the asker, so two people with different values never share an answer. Only
+    # the question's own read is kept, never the reads of the permissions. Sources are immutable
+    # (a refresh is a new key), so a short time is about when the server's memory is let go. 0 = off;
+    # servers that do not know its settings (older than 24.4) are left alone.
+    query_cache_seconds: int = 30
     # env: __MATERIALIZE_DATABASE — the database for those tables; empty = the same
     # `database`. A dedicated one keeps the short-lived copies apart.
     materialize_database: str = ""
@@ -344,6 +362,10 @@ class ClickHouseExternalSettings(BaseModel):
     def materialize_enabled(self) -> bool:
         # with transport s3 only: with push the source is ALREADY a staging MergeTree
         return self.enabled and self.transport == "s3" and self.materialize_min_rows > 0
+
+    @property
+    def materialize_models_enabled(self) -> bool:
+        return self.enabled and self.transport == "s3" and self.materialize_model_min_rows > 0
 
     @property
     def matview_sweep_enabled(self) -> bool:

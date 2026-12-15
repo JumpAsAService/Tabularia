@@ -135,6 +135,12 @@ externalServices:
     # it (2-6x faster on full scans). 0 disables. materializeDatabase empty = the
     # working `database`. Dropped after materializeTtlSeconds of no use.
     materializeMinRows: 5000000
+    # The wide table a materialized semantic model has written is copied by the run that wrote it (sorted, with
+    # skipping indexes) when it has more rows than this: ON by default. 0 disables it; a server that refuses the
+    # copy leaves the questions reading the parquet. Needs the s3 transport and CREATE on the database.
+    materializeModelMinRows: 200000
+    # Seconds ClickHouse's query cache may serve again the answer to a model's question (24.4+). 0 disables.
+    queryCacheSeconds: 30
     materializeDatabase: ""
     materializeTtlSeconds: 1800
     # Scan-heavy queries (aggregations, pivots, sorts) get at least this many

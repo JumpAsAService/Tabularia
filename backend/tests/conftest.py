@@ -40,6 +40,17 @@ def isolated_panel_settings(monkeypatch):
     panel_settings.forget()
 
 
+@pytest.fixture(autouse=True)
+def forgotten_aggregate_schemas():
+    """The columns of an aggregate file are remembered per process (a run writes it under a key of its own). The
+    tests write different grains under the same key, so each test starts and ends without them."""
+    from app.semantic import service
+
+    getattr(service, "_AGG_SCHEMAS", {}).clear()
+    yield
+    getattr(service, "_AGG_SCHEMAS", {}).clear()
+
+
 @pytest.fixture
 def storage() -> FakeStorage:
     return FakeStorage()

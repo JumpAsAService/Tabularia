@@ -4536,6 +4536,10 @@ export default {
         "label": "Kopie für den Viewer ab (Zeilen)",
         "help": "Ab dieser Zeilenzahl wird ein im Viewer geöffneter Datensatz einmal in eine ClickHouse-Tabelle kopiert, und die folgenden Scans sind 2- bis 6-mal schneller. Die Kopie entsteht bei der ersten Anfrage, die dadurch deutlich langsamer werden kann. 0 = aus.",
       },
+      "clickhouse_external_materialize_model_min_rows": {
+        "label": "Kopie für semantische Modelle ab (Zeilen)",
+        "help": "Ab dieser Zeilenzahl wird die Tabelle, die ein materialisiertes semantisches Modell schreibt, von seinem Lauf in eine ClickHouse-Tabelle kopiert, sortiert nach Zeilenregeln und Hauptdatum des Modells und mit Skip-Indizes; die Fragen lesen sie dort. 0 = aus: sie lesen die Datei.",
+      },
       "clickhouse_external_materialize_ttl_seconds": {
         "label": "Haltbarkeit der Viewer-Kopien",
         "help": "Wie lange eine Kopie ungenutzt bleiben darf, bevor sie vom ClickHouse-Server entfernt wird.",

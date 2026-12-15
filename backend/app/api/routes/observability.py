@@ -53,7 +53,7 @@ def warehouse(minutes: int = Query(60, ge=5, le=1440), limit: int = Query(20, ge
         client = get_engine("clickhouse")._client()
         rows = client.query(
             "SELECT query_start_time, query_kind, type, exception_code, query_duration_ms, read_rows, read_bytes, "
-            "memory_usage, log_comment, substring(replaceRegexpAll(query, '\\\\s+', ' '), 1, 4000) "
+            "memory_usage, query_id, substring(replaceRegexpAll(query, '\\\\s+', ' '), 1, 4000) "
             "FROM system.query_log WHERE event_time > now() - INTERVAL %(m)s MINUTE AND type IN ('QueryFinish', 'ExceptionWhileProcessing') "
             "AND query_kind IN ('Select', 'Insert') AND query NOT LIKE '%%system.query_log%%' "
             "ORDER BY query_duration_ms DESC LIMIT %(n)s",

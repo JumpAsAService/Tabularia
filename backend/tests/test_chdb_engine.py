@@ -48,6 +48,35 @@ def test_filter(storage, src):
 
 
 
+def test_consecutive_filters_are_one_where_with_the_same_rows(storage, src):
+    """A filter after a filter is `WHERE (a) AND (b)` over the first one's input, not a subquery over a subquery
+    (the server's skipping indexes work only on the outermost WHERE); a step between them breaks the run."""
+    from app.engine import chdb_ops
+
+    eng = _engine(storage)
+    ops = [{"type": "filter", "params": {"column": "vendite", "operator": "gt", "value": 60}},
+           {"type": "filter", "params": {"column": "paese", "operator": "eq", "value": "IT"}},
+           {"type": "filter", "params": {"column": "citta", "operator": "is_not_null"}}]
+    res = eng.preview(src, ops, limit=10)
+    assert sorted(r["vendite"] for r in res.rows) == [100, 300]
+
+    class Ctx:
+        def schema_of(self, sql):
+            return []
+
+    ctx = Ctx()
+    base = "SELECT * FROM t"
+    one = chdb_ops.op_filter(base, ops[0]["params"], ctx)
+    two = chdb_ops.op_filter(one, ops[1]["params"], ctx)
+    three = chdb_ops.op_filter(two, ops[2]["params"], ctx)
+    assert two.count("SELECT") == 2 and three.count("SELECT") == 2 and three.count(" WHERE ") == 1
+    assert "FROM (SELECT * FROM t) WHERE" in three
+    # another step in between: a new level, the run starts again
+    limited = chdb_ops.op_limit(two, {"n": 5}, ctx)
+    after = chdb_ops.op_filter(limited, ops[2]["params"], ctx)
+    assert after.count("SELECT") == 4 and after.endswith("LIMIT 5) WHERE `citta` IS NOT NULL")
+
+
 def test_filter_on_dates_takes_the_editors_values(storage):
     """As the other engines: the editor's ISO values, and a value that is not a date said
     in the same words, not with ClickHouse's error and the query."""

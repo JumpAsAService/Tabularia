@@ -261,8 +261,24 @@ def op_filter(sql, params, ctx):
         if timed and "DateTime" in ctype:
             norm = [_datetime_literal(v) if _iso_datetime(v) else v for v in _as_list(value)]
             value = norm if isinstance(value, list) else norm[0]
-    pred = _predicate(column, operator, value)
-    return f"SELECT * FROM {_sub(sql)} WHERE {pred}"
+    return _filtered(sql, _predicate(column, operator, value), ctx)
+
+
+def _filtered(sql: str, pred: str, ctx) -> str:
+    """`sql` filtered by `pred`. A filter right after another is ONE `WHERE a AND b` over the first one's
+    input, not a subquery over a subquery: the same rows, and the server's skipping indexes and its
+    primary key work only on the outermost WHERE (a question of a model over a sorted copy read 540k
+    rows with them nested, 131k fused). The filters made so far are kept on the context, by the text they
+    produced: nothing is recognised by looking inside a text."""
+    made = ctx.__dict__.setdefault("_filter_chain", {}) if hasattr(ctx, "__dict__") else {}
+    prev = made.get(sql)
+    if prev is None:
+        inner, preds = _sub(sql), [pred]
+    else:
+        inner, preds = prev[0], [*prev[1], pred]
+    out = f"SELECT * FROM {inner} WHERE " + (preds[0] if len(preds) == 1 else " AND ".join(f"({p})" for p in preds))
+    made[out] = (inner, preds)
+    return out
 
 
 def _iso_datetime(v: Any) -> bool:

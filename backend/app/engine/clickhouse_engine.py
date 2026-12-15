@@ -53,7 +53,7 @@ from app.engine.exceptions import EngineError, OperationError, SourceNotFoundErr
 from app.engine.polars_engine import _coerce_ops, _columns_of
 from app.engine.stats.catalog import is_stat_operation
 from app.engine.temporal import naive_utc, rewrite_parquet_naive_utc
-from app.engine.query_tag import current_query_tag, is_safe_tag, was_interrupted
+from app.engine.query_tag import current_query_cache, current_query_tag, is_safe_tag, was_interrupted
 from app.engine.stepcache_defer import max_step_rows
 from app.observability import preview_stats
 
@@ -231,16 +231,37 @@ def _clean_error(e: Exception, host: str | None = None, port: int | None = None)
     return describe_db_error(e, "clickhouse", host, port)
 
 
-def s3_table_function(cfg: ClickHouseExternalSettings, source: DataSource, keys: list[str] | None = None) -> str:
+_MAX_STRUCTURE_TEXT = 8000  # characters of an explicit s3() structure, past which the server infers it instead
+
+_QUERY_CACHE_SETTINGS = ("use_query_cache", "query_cache_ttl", "query_cache_nondeterministic_function_handling",
+                         "query_cache_system_table_handling")
+
+
+def _server_has_query_cache(client) -> bool:
+    """Whether the server knows every setting of its query cache and lets this user change them. The driver refuses a
+    setting the server does not know (`query_cache_system_table_handling` came with 24.4) or a read-only one, and the
+    question would fail with it: unknown = no."""
+    try:
+        known = client.server_settings
+        return all(name in known and not getattr(known[name], "readonly", 0) for name in _QUERY_CACHE_SETTINGS)
+    except Exception:  # noqa: BLE001 - a double, or a client that did not read the server's settings
+        return False
+
+
+def s3_table_function(cfg: ClickHouseExternalSettings, source: DataSource, keys: list[str] | None = None,
+                      structure: str | None = None) -> str:
     """`s3(...)` pointing at the object `source`, as the server `cfg` reaches the storage.
     `keys`: the files that ARE the source when it is kept in parts (engine/parts.py), read as
-    one table through a list in braces."""
+    one table through a list in braces. `structure`: the columns written out (engine/clickhouse_structure.py), so
+    the server does not read the footer and ask the storage again at every statement."""
     endpoint = (cfg.s3_endpoint or get_settings().storage.endpoint).rstrip("/")
     url = f"{endpoint}/{source.bucket}/{storage_direct.braces(keys or [source.key])}"
     if cfg.s3_named_collection:
-        return f"s3({_qi(cfg.s3_named_collection)}, url = {_lit(url)}, format = 'Parquet')"
+        extra = f", structure = {_lit(structure)}" if structure else ""
+        return f"s3({_qi(cfg.s3_named_collection)}, url = {_lit(url)}, format = 'Parquet'{extra})"
     st = get_settings().storage
-    return f"s3({_lit(url)}, {_lit(st.access_key)}, {_lit(st.secret_key.get_secret_value())}, 'Parquet')"
+    extra = f", {_lit(structure)}" if structure else ""
+    return f"s3({_lit(url)}, {_lit(st.access_key)}, {_lit(st.secret_key.get_secret_value())}, 'Parquet'{extra})"
 
 
 # POSITIVE outcomes of the existence check, per process: (bucket, key) -> expiry.
@@ -384,16 +405,25 @@ class ClickHouseContext:
         # the server's memory is every user's: a limit per query, and spilling before it
         self.settings.update(memory_guard(cfg.max_memory_usage, cfg.max_memory_usage_for_user))
         # the label of the work in progress (see query_tag.py): lets the queries of
-        # an interrupted preview be killed on the server
+        # an interrupted preview be killed on the server. It travels in the QUERY ID of every
+        # statement (see _sent) and not in `log_comment`: the log comment is part of the key of
+        # ClickHouse's query cache, and a label that differs at every job would keep every
+        # query out of it
         _tag = current_query_tag()
-        if _tag:
-            self.settings["log_comment"] = _tag
+        self.tag = _tag
         if cfg.max_execution_time > 0:
             self.settings["max_execution_time"] = cfg.max_execution_time
         # An interactive query (a preview, a count, a profile) has nobody waiting for it past the
         # API's own timeout: the server is told to stop it there by itself. The engine also kills
         # it by its tag when it is interrupted, but that needs the worker alive to do it; this
         # needs nothing.
+        # the server's query cache, when a question of a model asked for it (query_tag.query_cache): the
+        # server must know all its settings (24.4 on) and let them be changed, and a text with `now()` is not kept
+        _cache = current_query_cache()
+        if _cache > 0 and _server_has_query_cache(client):
+            self.settings.update({"use_query_cache": 1, "query_cache_ttl": _cache,
+                                  "query_cache_nondeterministic_function_handling": "ignore",
+                                  "query_cache_system_table_handling": "ignore"})
         leash = interactive_leash(_tag)
         if leash and not 0 < cfg.max_execution_time <= leash:
             self.settings["max_execution_time"] = leash
@@ -412,7 +442,7 @@ class ClickHouseContext:
         """The settings of the statement about to be sent, under an id of its own: with it the
         engine can stop this statement on the server (ClickHouseEngine.stop_statement) whatever
         the grants of its user."""
-        self.statement_id = uuid.uuid4().hex
+        self.statement_id = (f"{self.tag}." if self.tag else "") + uuid.uuid4().hex
         return {**self.settings, **(extra or {}), "query_id": self.statement_id}
 
     def _rows(self, sql: str) -> list[list]:
@@ -458,11 +488,22 @@ class ClickHouseContext:
         except Exception as e:
             raise EngineError(_clean_error(e)) from e
 
+    def _described(self, sql: str) -> list[tuple[str, str]]:
+        """DESCRIBE of a query, asked once for the life of this context (one question, one chain of
+        operations): the operations ask for the same columns again and again, 32 DESCRIBEs for 25
+        different texts in a question of a model. The memory dies with the context, so a schema
+        is never served to another request, and the table a chain makes by itself has a new name."""
+        memo = self.__dict__.setdefault("_describe_memo", {})
+        got = memo.get(sql)
+        if got is None:
+            got = memo[sql] = [(row[0], row[1]) for row in self._rows(f"DESCRIBE ({sql})")]
+        return got
+
     def columns_of(self, sql: str) -> list[str]:
-        return [row[0] for row in self._rows(f"DESCRIBE ({sql})")]
+        return [name for name, _ in self._described(sql)]
 
     def schema_of(self, sql: str) -> list[tuple[str, str]]:
-        return [(row[0], row[1]) for row in self._rows(f"DESCRIBE ({sql})")]
+        return list(self._described(sql))
 
     def scalar(self, sql: str) -> int:
         rows = self._rows(sql)
@@ -567,7 +608,16 @@ class ClickHouseContext:
                 # 24.8: four parts, the first fifty rows from the fourth). On one stream the
                 # files are read one after the other, in the order of the list
                 self.settings["max_threads"] = 1
-        return s3_table_function(self.cfg, source, keys)
+        structure = None
+        if len(keys) == 1:
+            from app.engine.clickhouse_structure import structure_of_object
+
+            structure = structure_of_object(self.storage, source.bucket, keys[0])
+            # it lists every column of the file, read or not, at every reference: a very wide file is left to the server's
+            # inference rather than growing the text towards max_query_size
+            if structure is not None and len(structure) > _MAX_STRUCTURE_TEXT:
+                structure = None
+        return s3_table_function(self.cfg, source, keys, structure)
 
     # ── transport push: staging table ──────────────────────────────────────
     def _push(self, source: DataSource) -> str:
@@ -933,7 +983,9 @@ class ClickHouseEngine(DeferredStepCache, Engine):
                 autogenerate_session_id=False,
             )
             try:
-                c.command(f"KILL QUERY WHERE Settings['log_comment'] = '{tag}' ASYNC")
+                # the label is the start of the query id of each of the job's statements: `.` closes it, and the
+                # label has none (is_safe_tag), so «tab-prev:a» never catches «tab-prev:ab»
+                c.command(f"KILL QUERY WHERE startsWith(query_id, '{tag}.') ASYNC")
             finally:
                 c.close()
         except Exception as e:  # must never fail whoever is cleaning up
@@ -951,7 +1003,7 @@ class ClickHouseEngine(DeferredStepCache, Engine):
         managed service does not give by default: there a superseded preview went on to its end
         on the server, a minute and more of a billion-row scan with nobody waiting. Best effort,
         with a new client, as kill_tagged."""
-        if not statement_id or not re.fullmatch(r"[0-9a-f]{32}", statement_id):
+        if not statement_id or not re.fullmatch(r"(?:[A-Za-z0-9:_-]{1,96}\.)?[0-9a-f]{32}", statement_id):
             return
         try:
             import clickhouse_connect  # a local import, as in _client(): an optional dependency
@@ -1234,7 +1286,7 @@ class ClickHouseEngine(DeferredStepCache, Engine):
                 # the statement that was running, by its id (needs no grant), then whatever
                 # else carries the task's tag (needs SELECT on system.processes)
                 self.stop_statement(ctx.statement_id)
-                tag = ctx.settings.get("log_comment")
+                tag = ctx.tag
                 if tag:
                     self.kill_tagged(tag)
             raise

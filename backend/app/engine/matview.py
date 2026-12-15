@@ -79,6 +79,12 @@ def clean_indexes(indexes) -> dict[str, list[str]]:
     return out
 
 
+def is_model_copy(indexes) -> bool:
+    """A copy asked for with a layout (even an empty one) is the wide table of a semantic model: it follows its own
+    setting (`materialize_model_min_rows`), not the viewer's. The viewer never has a layout."""
+    return isinstance(indexes, dict)
+
+
 class MatViewStore:
     """The registry of the materializations on Valkey + the decision whether and when.
 
@@ -140,7 +146,8 @@ class MatViewStore:
         threshold; for the others a no-op after the first time. The copy inherits
         `sort_keys` as its ORDER BY and `indexes` as its skipping indexes (see ctx.matview_build)."""
         cfg = self.cfg
-        if not cfg.materialize_enabled:
+        model = is_model_copy(indexes)
+        if not (cfg.materialize_models_enabled if model else cfg.materialize_enabled):
             return None
         sid = self._sid(source, sort_keys, indexes)
         db = cfg.matview_database
@@ -156,6 +163,10 @@ class MatViewStore:
                     self._touch(sid)
                     return self._qualified(table)
                 self._forget(sid)  # gone underneath (drop, TTL): made again
+            if model:
+                # A question never builds the copy of a model's table: it would pay for it, up to the
+                # cap, with someone waiting. The run that wrote the table did (`pin`); no copy → s3()
+                return None
             rows = ctx.matview_count(source)
             if rows < cfg.materialize_min_rows:
                 self._mark_small(sid)
@@ -197,8 +208,9 @@ class MatViewStore:
         after the TTL of inactivity. The same rules as `resolve` (switched on, above the threshold, under the
         cap) and the same best effort: nothing is raised, but an interruption."""
         cfg = self.cfg
-        if not cfg.materialize_enabled or not group:
+        if not cfg.materialize_models_enabled or not group:
             return
+        min_rows = cfg.materialize_model_min_rows
         sid = self._sid(source, sort_keys, indexes)
         db = cfg.matview_database
         table = self.table_name(sid)
@@ -211,7 +223,7 @@ class MatViewStore:
             else:
                 self._forget(sid)
                 rows = ctx.matview_count(source)
-                if rows < cfg.materialize_min_rows:
+                if rows < min_rows:
                     self._mark_small(sid)
                     self._unpin(group)  # this run has no copy: the last one is of data that is gone
                     return
@@ -316,10 +328,10 @@ class MatViewStore:
             return None if strict else set()
 
     def _expire_pins(self) -> None:
-        """Lets go of the pins that must not outlive their reason: all of them when the copies are switched off (the
+        """Lets go of the pins that must not outlive their reason: all of them when the models' copies are switched off (the
         administrator turned them off: they expire as any copy does), and those not read for PINNED_MAX_IDLE_SECONDS."""
         try:
-            if not self.cfg.materialize_enabled:
+            if not self.cfg.materialize_models_enabled:
                 self.redis.delete(PINNED_HASH)
                 return
             cutoff = time.time() - PINNED_MAX_IDLE_SECONDS

@@ -340,6 +340,7 @@ Container node) or greyed out (an engine that is not configured).
 | Threads for scans | `CLICKHOUSE_EXTERNAL__PARQUET_SCAN_MAX_THREADS` | 0 – 64 | live |
 | Longest a query can run | `CLICKHOUSE_EXTERNAL__MAX_EXECUTION_TIME` | 0 s – 1 d | live |
 | Copy for the viewer above (rows) | `CLICKHOUSE_EXTERNAL__MATERIALIZE_MIN_ROWS` | 0 – 1,000,000,000 | live |
+| Copy for semantic models above (rows) | `CLICKHOUSE_EXTERNAL__MATERIALIZE_MODEL_MIN_ROWS` | 0 – 1,000,000,000 | live |
 | How long the viewer copies last | `CLICKHOUSE_EXTERNAL__MATERIALIZE_TTL_SECONDS` | 1 min – 7 d | live |
 | Wait to connect to ClickHouse | `CLICKHOUSE_EXTERNAL__CONNECT_TIMEOUT` | 1 s – 5 min | live |
 

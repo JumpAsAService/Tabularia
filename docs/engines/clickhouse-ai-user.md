@@ -45,8 +45,7 @@ GRANT CREATE TEMPORARY TABLE, S3 ON *.* TO ai;
 ```
 
 `readonly = 2` rather than `1`: the engine raises `max_threads` on scans and
-tags every query with `log_comment`, and `readonly = 1` forbids changing
-settings.
+sets other per-query settings, and `readonly = 1` forbids changing settings.
 
 If the engine uses a named collection for the S3 credentials
 (`CLICKHOUSE_EXTERNAL__S3_NAMED_COLLECTION`), also:
@@ -64,7 +63,7 @@ Verified on ClickHouse 24.8 with exactly the grants above:
 
 | Query | Result |
 | --- | --- |
-| `SELECT … FROM s3(<parquet>)`, in the engine's `WITH input AS (…), self AS (…)` form, with `SETTINGS max_threads, log_comment` | works |
+| `SELECT … FROM s3(<parquet>)`, in the engine's `WITH input AS (…), self AS (…)` form, with `SETTINGS max_threads` | works |
 | `SELECT … FROM system.query_log`, `system.processes`, `system.users` | `ACCESS_DENIED` |
 | `merge('system', '^query_log$')` | finds no table |
 | `system.tables`, `SHOW TABLES` | empty |

@@ -272,10 +272,34 @@ def test_pinning_follows_the_threshold_and_the_switch():
     small = FakeCtx(rows=10)
     store.pin(small, SRC, ["Region"], INDEXES, "g")
     assert small.built == []
-    off = _store(_cfg(materialize_min_rows=0))
+    off = _store(_cfg(materialize_model_min_rows=0))
     big = FakeCtx(rows=5_000_000)
     off.pin(big, SRC, ["Region"], INDEXES, "g")
     assert big.built == []
+
+
+def test_a_models_copy_is_on_by_default_and_does_not_depend_on_the_viewers_setting():
+    default = ClickHouseExternalSettings(host="ch.example", transport="s3", materialize_database="mv")
+    assert default.materialize_min_rows == 0 and not default.materialize_enabled  # the viewer's copies: off
+    assert default.materialize_models_enabled and default.materialize_model_min_rows > 0
+    store = _store(default)
+    ctx = FakeCtx(rows=5_000_000)
+    store.pin(ctx, SRC, ["Region"], INDEXES, "g")
+    assert len(ctx.built) == 1
+    # a question with the layout finds it; the viewer (no layout) stays on s3()
+    assert store.resolve(ctx, SRC, ["Region"], INDEXES) is not None
+    assert store.resolve(ctx, SRC, ["Region"]) is None and len(ctx.built) == 1
+    # the table of a model under ITS threshold is read as it is
+    small = FakeCtx(rows=1_000)
+    store.pin(small, DataSource(bucket="b", key="datasets/1/t.parquet"), ["Region"], INDEXES, "h")
+    assert small.built == []
+
+
+def test_a_question_never_builds_the_copy_of_a_models_table():
+    store = _store()
+    ctx = FakeCtx(rows=5_000_000)
+    assert store.resolve(ctx, SRC, ["Region"], INDEXES) is None  # the run did not pin: no copy, and none made now
+    assert ctx.built == [] and ctx.counts == 0
 
 
 def test_a_group_that_gets_small_unpins_its_last_copy():
@@ -327,7 +351,7 @@ def test_the_pins_are_let_go_when_the_copies_are_switched_off():
     store.pin(ctx, SRC, ["Region"], INDEXES, "g")
     sid = store._sid(SRC, ["Region"], INDEXES)
     store.redis.zadd(ATIME_ZSET, {sid: time.time() - 100_000})
-    store.cfg = _cfg(materialize_min_rows=0)
+    store.cfg = _cfg(materialize_model_min_rows=0)
     assert store.evict(ctx, 1800) == 1 and store._pinned() == set()
 
 
@@ -396,3 +420,11 @@ def test_a_pin_survives_when_the_pins_cannot_be_read():
     broken.sets, broken.zsets, broken.hashes = store.redis.sets, store.redis.zsets, store.redis.hashes
     store.redis = broken
     assert store.evict(ctx, 1800) == 0 and ctx.dropped == []
+
+
+def test_the_pins_stay_when_only_the_viewers_copies_are_off():
+    store = _store(_cfg(materialize_min_rows=0))
+    ctx = FakeCtx(rows=5_000_000)
+    store.pin(ctx, SRC, ["Region"], INDEXES, "g")
+    store.evict(ctx, 1800)
+    assert store._pinned() == {store._sid(SRC, ["Region"], INDEXES)}

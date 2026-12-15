@@ -145,6 +145,7 @@ ITEMS: tuple[Item, ...] = (
     Item("clickhouse_external.parquet_scan_max_threads", "clickhouse", "threads", 0, 64),
     Item("clickhouse_external.max_execution_time", "clickhouse", "seconds", 0, 86_400),
     Item("clickhouse_external.materialize_min_rows", "clickhouse", "rows", 0, 1_000_000_000),
+    Item("clickhouse_external.materialize_model_min_rows", "clickhouse", "rows", 0, 1_000_000_000),
     Item("clickhouse_external.materialize_ttl_seconds", "clickhouse", "seconds", 60, SEVEN_DAYS),
     Item("bigquery.maximum_bytes_billed", "bigquery", "bytes", 0, 100 * 1024**4),
     Item("clickhouse_external.connect_timeout", "clickhouse", "seconds", 1, 300),

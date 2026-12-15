@@ -4536,6 +4536,10 @@ export default {
         "label": "Copie pour le visualiseur au-delà de (lignes)",
         "help": "Au-delà de ce nombre de lignes, un jeu de données ouvert dans le visualiseur est copié une fois dans une table ClickHouse, et les parcours suivants sont 2 à 6 fois plus rapides. La copie se fait pendant la première requête, qui peut devenir bien plus lente. 0 = désactivée.",
       },
+      "clickhouse_external_materialize_model_min_rows": {
+        "label": "Copie pour les modèles sémantiques au-delà de (lignes)",
+        "help": "Au-delà de ce nombre de lignes, la table écrite par un modèle sémantique matérialisé est copiée par son exécution dans une table ClickHouse, triée selon les règles de ligne et la date principale du modèle et avec des index de saut, et les questions la lisent là. 0 = désactivée : elles lisent le fichier.",
+      },
       "clickhouse_external_materialize_ttl_seconds": {
         "label": "Durée des copies pour le visualiseur",
         "help": "Combien de temps une copie peut rester inutilisée avant d'être retirée du serveur ClickHouse.",
