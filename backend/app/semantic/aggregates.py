@@ -166,7 +166,7 @@ def _groups(model: Model, question: Any, name: str) -> list[tuple[set[str], list
         if c.is_window:
             continue
         aggs: list[formulas.Aggregate] = []
-        if c.func == "YTD":  # a year to date accumulates the parts of its measure (an average as its sum and its count)
+        if c.func == "YTD" or c.nested:  # a year to date accumulates the parts of its measure (an average as its sum and its count)
             formulas.check_accumulable(c, name)
             formulas.split(formulas.running_parts(c.arg), aggs, {})
         else:
@@ -182,7 +182,7 @@ def _ytd_dates(model: Model, question: Any, name: str) -> list[str]:
 
     calls: list[formulas.ContextCall] = []
     formulas.cut_context(_expanded(model, name), calls)
-    return [d for c in calls if c.func == "YTD" and (d := semcontext.resolve(model, question, c, name).ytd) is not None]
+    return [d for c in calls if (c.func == "YTD" or c.nested) and (d := semcontext.resolve(model, question, c, name).ytd) is not None]
 
 
 def covers(model: Model, ag: Aggregate, question: Any, rules: list | None, columns: dict[str, str] | None = None) -> bool:

@@ -127,6 +127,24 @@ def is_context_call(n: ex.Node) -> bool:
     return isinstance(n, ex.Call) and n.name in sqltext.CONTEXT_FUNCTIONS
 
 
+def nested_ytd(n: ex.Node) -> ex.Call | None:
+    """The `YTD` call of `PREVIOUSYEAR(YTD(m))`, the one nesting of context functions that is allowed (the year to date of a year ago):
+    the argument of a `PREVIOUSYEAR` that is a `YTD` call itself, not arithmetic around one."""
+    if isinstance(n, ex.Call) and n.name == "PREVIOUSYEAR" and n.args and isinstance(n.args[0], ex.Call) and n.args[0].name == "YTD":
+        return n.args[0]
+    return None
+
+
+def _date_names(outer: ex.Call, inner: ex.Call) -> tuple[str, ...]:
+    """The date attribute of `PREVIOUSYEAR(YTD(m))`: named by either call or by both, and then it must be the same."""
+    a = tuple(x.value for x in outer.args[1:] if isinstance(x, ex.Lit))
+    b = tuple(x.value for x in inner.args[1:] if isinstance(x, ex.Lit))
+    if a and b and a != b:
+        raise FormulaError(f"PREVIOUSYEAR(YTD(…)) names two dates, «{a[0]}» and «{b[0]}»: name the same one in both, or in one of them only",
+                           *_at(inner))
+    return a or b
+
+
 def _scan_context(n: ex.Call, aggregates: bool) -> None:
     """A call of a context function as it is written: in a measure only, the right number of arguments, the names in
     quotes, and no other context function in its measure (one level)."""
@@ -141,7 +159,11 @@ def _scan_context(n: ex.Call, aggregates: bool) -> None:
     for a in n.args[1:]:
         if not (isinstance(a, ex.Lit) and isinstance(a.value, str)):
             raise FormulaError(f'{name}: after the measure come the names of attributes in quotes, as {name}([Ricavi], "Regione")', *_at(a))
-    for inner in _walk(n.args[0]):
+    target = n.args[0]
+    held = nested_ytd(n)
+    if held is not None and held.args:
+        target = held.args[0]  # the one nesting: the year to date of a year ago
+    for inner in _walk(target):
         if is_context_call(inner):
             raise FormulaError(f"{inner.name} inside {name}: a function that looks outside the cell takes a measure that does not "  # type: ignore[union-attr]
                                "use one; write the inner one as a measure of its own and use it in a formula around", *_at(inner))
@@ -301,6 +323,7 @@ class ContextCall:
     names: tuple[str, ...]
     arg: ex.Node
     node: ex.Call
+    nested: bool = False  # `PREVIOUSYEAR(YTD(m))`: func is PREVIOUSYEAR, `arg` is `m`, and the names are those of either call
 
     @property
     def is_window(self) -> bool:
@@ -310,7 +333,8 @@ class ContextCall:
     @property
     def label(self) -> str:
         """The name of the measure the call was written with (`RUNNING([Clienti])`), empty when it holds the aggregates itself."""
-        return getattr(self.node, "label", "")
+        held = nested_ytd(self.node) if self.nested else None
+        return getattr(held, "label", "") or getattr(self.node, "label", "")
 
 
 def canon(node: ex.Node) -> str:
@@ -342,11 +366,15 @@ def cut_context(node: ex.Node, calls: list[ContextCall], seen: dict[str, str] | 
                                    "write the inner one as a measure of its own and use it in a formula around", *_at(call))
             arg = call.args[0]
             names = tuple(a.value for a in call.args[1:])  # type: ignore[union-attr]
-            key = f"{call.name}:{names!r}:{canon(arg)}"
+            held = nested_ytd(call)
+            if held is not None:
+                arg = held.args[0]
+                names = _date_names(call, held)
+            key = f"{call.name}{'(YTD)' if held is not None else ''}:{names!r}:{canon(arg)}"
             if key not in seen:
                 seen[key] = f"{CONTEXT_COLUMN}{len(calls)}"
                 walk(arg, True)
-                calls.append(ContextCall(seen[key], call.name, names, arg, call))
+                calls.append(ContextCall(seen[key], call.name, names, arg, call, held is not None))
             field_ = ex.Field(call.pos, call.end, seen[key])
             if call.name == "PERCENT":
                 return ex.Binary(call.pos, call.end, "/", arg, field_)
@@ -375,10 +403,14 @@ def check_context(node: ex.Node, model: Model, names_only: bool = False) -> None
         if names_only:
             _check_names(call, model)
             continue
-        if not has_aggregate(call.args[0]):
+        held = nested_ytd(call)
+        measure = held.args[0] if held is not None and held.args else call.args[0]
+        if held is not None:
+            _date_names(call, held)
+        if not has_aggregate(measure):
             raise FormulaError(f"{call.name} takes a measure: an aggregate with arithmetic around it, or the name of "
-                               "another measure", *_at(call.args[0]))
-        for inner in _walk(call.args[0]):
+                               "another measure", *_at(measure))
+        for inner in _walk(measure):
             if is_context_call(inner):
                 raise FormulaError(f"{inner.name} inside {call.name}: only one level is allowed; write the inner one as a "  # type: ignore[union-attr]
                                    "measure of its own and use it in a formula around", *_at(inner))
@@ -435,16 +467,17 @@ def check_accumulable(call: ContextCall, measure: str) -> None:
     """A running value adds up the parts of the measure, which a distinct count and a semi-additive measure have not
     (the distinct customers of two months overlap; a stock is not added). FormulaError, naming the measure the call was
     written with (`measure`: the one whose text it is in, when the call names no measure)."""
-    if call.func not in ("RUNNING", "YTD"):
+    if call.func not in ("RUNNING", "YTD") and not call.nested:
         return
+    func = "YTD" if call.nested else call.func
     name = call.label or measure
     for n in _walk(call.arg):
         if is_aggregate_call(n) and n.name == "COUNTDISTINCT":  # type: ignore[union-attr]
-            raise FormulaError(f"{call.func} cannot add up «{name}»: it counts distinct values, and the values of two rows overlap, so the "
+            raise FormulaError(f"{func} cannot add up «{name}»: it counts distinct values, and the values of two rows overlap, so the "
                                "count up to here is not the sum of the counts. Use a measure made of SUM, COUNT, AVG, MIN, MAX, "
                                "SUMIF or COUNTIF", *_at(call.arg))
         if isinstance(n, SemiCall):
-            raise FormulaError(f"{call.func} cannot run over «{name}»: it is semi-additive, its value is the last (or first, …) of a "
+            raise FormulaError(f"{func} cannot run over «{name}»: it is semi-additive, its value is the last (or first, …) of a "
                                "period and is not added up", *_at(call.arg))
 
 

@@ -55,6 +55,8 @@ def model(**changes) -> dict:
         {"name": "Senza filtri", "expression": "UNFILTERED([Ricavi])"}, {"name": "Senza regione", "expression": 'UNFILTERED([Ricavi], "Regione")'},
         {"name": "Anno prima", "expression": "PREVIOUSYEAR([Ricavi])"}, {"name": "Cumulato", "expression": "RUNNING([Ricavi])"},
         {"name": "Da inizio anno", "expression": "YTD([Ricavi])"}, {"name": "Da inizio anno media", "expression": "YTD(AVG([sales.amount]))"},
+        {"name": "Da inizio anno prima", "expression": "PREVIOUSYEAR(YTD([Ricavi]))"},
+        {"name": "Da inizio anno prima media", "expression": "PREVIOUSYEAR(YTD(AVG([sales.amount])))"},
     ]
     m.update(changes)
     return m
@@ -248,7 +250,8 @@ def test_the_year_to_date_gives_the_same_rows_with_the_semi_join_and_without(sto
     ]
     for grain in ([f"{d}.year", f"{d}.month"], [f"{d}.month"], [f"{d}.day"], ["Regione", f"{d}.year", f"{d}.month"]):
         for f in filters:
-            same(w, {"measures": ["Ricavi", "Da inizio anno", "Da inizio anno media"], "attributes": grain, "filters": f})
+            same(w, {"measures": ["Ricavi", "Da inizio anno", "Da inizio anno media", "Da inizio anno prima", "Da inizio anno prima media"],
+                      "attributes": grain, "filters": f})
 
 
 @pytest.mark.parametrize("engine", ENGINES)

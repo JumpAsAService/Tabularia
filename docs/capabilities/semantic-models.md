@@ -224,6 +224,11 @@ COUNTDISTINCT([orders.cliente_id])
   answer warns you and names the level to filter on; showing such an attribute next to the months does not. With more than one date in the
   question, name it: `YTD([Revenue], "Order date")`. It is right for sums, counts,
   averages, minima, maxima and ratios of them, models only (a report refuses it), and counts as one of the six views.
+- **The year so far, a year ago**: `PREVIOUSYEAR(YTD([Revenue]))` is what the year had reached at the same point of the year before:
+  in «Year, Month» filtered on 2026, March shows the year up to the end of March 2025, which is February's total when March 2025 has no sales.
+  Everything said of `YTD` and of `PREVIOUSYEAR` holds (the year in the rows or fixed by a filter, no week, no distinct counts or stocks,
+  the name of the date when the question has two, the warnings about filters on attributes made from the date), and the filters on a month, a
+  quarter or a day do not cut the year before's accumulation. A period that had sales a year ago and none now is not added as a line.
 - **The functions around the aggregates** are a closed list, the same on every engine:
   arithmetic and comparisons, `IF`, `IFS`, `ISNULL`, `COALESCE`, `ROUND`, `ABS`, `FLOOR`,
   `CEILING`, `POWER`, the text functions, `DATE`, `YEAR`, `MONTH`, `DAY`, `WEEKDAY`, `DATEADD`,
@@ -234,7 +239,7 @@ COUNTDISTINCT([orders.cliente_id])
 - A measure has a **format** (`#,##0.00 €`, `0.0"%"`, `0%`, or a preset), a description, and two
   marks: **certified** (a badge, for whoever has EDIT to say «this is the figure to trust») and
   **hidden**.
-- Time intelligence: the same period last year is `PREVIOUSYEAR` and the year so far is `YTD`, above; the year to date of a year ago is [not here yet](#not-yet).
+- Time intelligence: the same period last year is `PREVIOUSYEAR`, the year so far is `YTD` and the year so far a year ago is `PREVIOUSYEAR(YTD(…))`, above.
 
 A measure that is a stock, a balance or a headcount can be made [semi-additive](#semi-additive-measures).
 
@@ -693,7 +698,7 @@ that does not answer never makes a publication fail. The file is the export of t
 
 ## Not yet
 
-- **Time intelligence**: the year to date of a year ago (`PREVIOUSYEAR(YTD(…))`), and the other periods (month to date, a moving window, a fiscal year).
+- **Time intelligence**: the other periods (month to date, a moving window, a fiscal year).
 - **Aggregates for a live model** (they are written with the materialized table), and grains
   suggested from the questions people ask most.
 - **Consumers that ask a model in its own terms**: dashboards and reports picking measures, the

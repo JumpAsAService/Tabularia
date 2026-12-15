@@ -65,7 +65,7 @@ endpoint, data APIs, the assistant) come later, each with its own spec.
   `ROUND(100 * … / …, 1)`, `IF(COUNT() > 0, …)`). Not allowed: `FIRST`, `LAST` (a model has
   no row order), `ROWNUMBER`, `LOOKUP`, `PAGE`, `PAGES`, `REPORT`, `PARAM`. A measure may
   use another measure by its name (`[Ricavi] - [Costi]`), expanded before compiling,
-  without cycles. Time intelligence is partly here: `PREVIOUSYEAR` and `YTD` (below); their nesting, `PREVIOUSYEAR(YTD(…))`, is a later piece.
+  without cycles. Time intelligence is partly here: `PREVIOUSYEAR`, `YTD` and their nesting `PREVIOUSYEAR(YTD(…))` (below).
   What a measure may also do is look outside its cell with `TOTAL`, `PERCENT`, `UNFILTERED`,
   `RUNNING`, `PREVIOUS`, `PREVIOUSYEAR` and `YTD` (the next paragraphs; the rest of
   `docs/specs/semantic-measures-context.md` is still to come).
@@ -153,8 +153,8 @@ endpoint, data APIs, the assistant) come later, each with its own spec.
   year before), shares a branch with every other `PREVIOUSYEAR` of the question (one read, however many
   measures), counts as one of the six contexts, and is never the cell's own context. An aggregate table answers when it covers
   the main chain, which covers the branch (the same attributes and filters, other constants; a distinct count only at the
-  aggregate's exact grain). Models only (a report refuses it), for measures (not calculated attributes), one level deep (for
-  now `PREVIOUSYEAR(YTD(…))` is the only nesting planned, and it is not built yet: it is refused as any other nesting).
+  aggregate's exact grain). Models only (a report refuses it), for measures (not calculated attributes), one level deep (the only nesting is
+  `PREVIOUSYEAR(YTD(…))`, below).
 - **The year to date: `YTD(m)` and `YTD(m, "Date attribute")`.** `m` over the rows from 1 January of the cell's year to the end of
   the cell's period (the finest date level of the grain: quarter, month, day or the date); the calendar year, a fiscal year is not
   here. It is a **branch** like `PREVIOUSYEAR`'s but with no move, and a window in it: the question's filters on the date attribute that
@@ -183,6 +183,24 @@ endpoint, data APIs, the assistant) come later, each with its own spec.
   on such an attribute is not widened (it does not know the date): it stays in the branch and cuts the accumulation to its rows, and the
   answer's `warnings` say so («ytd_filter_kept», next to «previous_year_filter_not_moved») and name the level to filter on instead.
   The window columns of the branches count toward the cap of eight with those of `RUNNING` and `PREVIOUS`.
+- **The year to date of a year ago: `PREVIOUSYEAR(YTD(m))`**, the only nesting of two context functions: the year to date as it was at the same
+  point of the year before (`m` over the rows from 1 January of the year before to the same period a year earlier; with rows `Year, Month`
+  and the year 2026 in the filter, January shows what the year had on 31 January 2025, March the same as February when March 2025 has no row).
+  The argument of `PREVIOUSYEAR` must be the `YTD` call itself, or a measure that is one (`PREVIOUSYEAR([Da inizio anno])`), not arithmetic
+  around it; both may name the date attribute, and if both do it is the same one. The branch is the year to date's over the question's filters
+  **moved back a year and then widened to the year** (row rules always inside), grouped at the question's grain. Because a period with no rows a
+  year ago must still carry the year's accumulation up to it, the branch is not joined to the cells: it is joined **in full** (the engines'
+  `full` join, on the null-safe key pairs, which both sides name alike so that the join fills them whichever side a period is on) to the
+  **grid of the cells** (the question's own chain, its filters and row rules, no `limit`, the rows with no date out), the window accumulates
+  the parts over that grid, per year and per the other keys (a pivot's columns included, an attribute made from the date not a key, as in `YTD`),
+  and only the rows that come from a cell (a flag column) are kept: a period that existed a year ago and not now is not added, and the `limit`
+  cuts neither the branch nor the grid. The year before is grouped without the attributes made from the date (their value of a year before is another one: the
+  weekday of the same day), so the grid and the join back go by the other keys only. The cells' date keys are written **a year back** in the
+  grid (the year level minus one, a day the same day a year before) instead of the branch's keys a year ahead, so that the rows of 29 February stay in the accumulation of the year before: the
+  cell of the day 29 February has no year to date a year ago (NULL), and the 28th of February of the next year does not include the 29th. The
+  rules for the year, the week, the distinct counts and the semi-additive measures, the warnings for filters on attributes made from the date
+  (one warning for the two, `previous_ytd_filter_kept`: the filter is applied as it is to the year before and to its accumulation), the aggregates (covered when `YTD` is), and the wide table are those of `YTD`
+  and `PREVIOUSYEAR`; it counts as one context and its windows count toward the eight. Every other nesting is refused as before.
 - **Who does what, through the folder.** VIEW on the model's folder opens the model, reads
   its definition and asks it questions; EDIT saves, publishes, renames, moves, duplicates,
   deletes it; RUN materializes it now and sets its schedule. Administrators see every
@@ -1256,7 +1274,7 @@ Decided and built 2026-12-15 (none changes an answer; the tests compare each wit
   the `query` route. The materialized table is usable by all of them already, as a
   datasource.
 - **Aggregates of a live model**, and grains suggested from the audit log: later; see «Aggregates» above.
-- **Time intelligence beyond `PREVIOUSYEAR` and `YTD`**: `PREVIOUSYEAR(YTD(…))`, other periods, a fiscal year.
+- **Time intelligence beyond `PREVIOUSYEAR`, `YTD` and `PREVIOUSYEAR(YTD(…))`**: other periods, a fiscal year.
 - **Row-level security on datasources** themselves (on every path to a parquet: flows,
   notebooks, exports): here it holds only through the model.
 - **Polars** as a model's engine.

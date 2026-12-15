@@ -17,6 +17,8 @@ on a quarter, a month or a week goes, one on the year stays), the rows with no d
 question's own grain and runs a window over the grouped parts of `m`, per year and per the other keys, in the order of the date's
 levels (compile.py, `_branch`).
 
+`PREVIOUSYEAR(YTD(m))` has both (`shift` and `ytd`, the same date): the year to date of the year before (`ContextCall.nested`).
+
 `RUNNING(m)` and `PREVIOUS(m)` make no branch: they are windows over the already grouped rows, in the order of the answer,
 and what `partition` says is the group they restart in.
 
@@ -250,7 +252,7 @@ def _date_of(model: Model, question, call: ContextCall, measure: str, kinds: dic
     levels in the grain, or its filters). ModelError with the sentence of the spec when there is none, when there are two,
     when the year is not known (the months or quarters of every year together) or a date-time is grouped by itself."""
     grain = list(question.attributes)
-    func = call.func
+    func = "PREVIOUSYEAR(YTD)" if call.nested else call.func
     where = f"{func} in «{measure}»"
     # the dates the question is about: those of its rows and of the filters that say which year (a filter that does not, such as
     # «not empty», says nothing and is not a second date); only when nothing else tells, any filter on a date
@@ -273,6 +275,13 @@ def _date_of(model: Model, question, call: ContextCall, measure: str, kinds: dic
         date_attr = a.name
     elif len(used) > 1:
         shown = " and ".join(f"«{u}»" for u in used) if len(used) == 2 else ", ".join(f"«{u}»" for u in used[:-1]) + f" and «{used[-1]}»"
+        if call.nested:
+            outer = getattr(call.node, "label", "")  # `PREVIOUSYEAR([Da inizio anno])`: the measure the call was written with
+            if outer:
+                how = f"name it inside the measure «{outer}», as YTD(…, \"{used[0]}\")"
+            else:
+                how = f"as PREVIOUSYEAR(YTD([{call.label or measure}], \"{used[0]}\"))"
+            raise ModelError(f"this question uses {shown}: say which one {func} follows, {how}")
         written = call.label or measure
         raise ModelError(f"this question uses {shown}: say which one {func} follows, as {func}([{written}], \"{used[0]}\")")
     elif used:
@@ -290,7 +299,7 @@ def _date_of(model: Model, question, call: ContextCall, measure: str, kinds: dic
                              "this question does neither")
         raise ModelError(f"{where} needs a date: group by a level of «{first}» ({first}.year, {first}.month, …) or filter on it; "
                          "this question does neither")
-    if func == "YTD":
+    if func in ("YTD", "PREVIOUSYEAR(YTD)"):
         levels = {lv for lv in ytd_levels(model, grain, date_attr).values()}
         if "week" in levels:
             raise ModelError(f"{where} does not go by week: a week can belong to two years; ask the month or the day")
@@ -301,14 +310,16 @@ def _date_of(model: Model, question, call: ContextCall, measure: str, kinds: dic
             what = "months" if "month" in levels else "quarters"
             raise ModelError(f"{where}: this question shows the {what} of every year together, so there is no year to start from: filter "
                              f"one year («{date_attr}.year» = 2026, or an «in» with one value) or add «{date_attr}.year» to the rows")
-        return date_attr
+        if func == "YTD":
+            return date_attr
+        # PREVIOUSYEAR(YTD(…)): the year to date of a year ago is a year to date (the rules above) at a date moved back (the rules below)
     moves = key_moves(model, grain, date_attr)
     plain = [grain[i] for i, m in moves.items() if _date_levels(model, grain[i])[1] is None]  # type: ignore[index]
     if kinds is not None and any(kinds.get(n) == sqltext.DATETIME for n in plain):
         raise ModelError(f"{where}: «{plain[0]}» is a date-time grouped by itself: ask its day level («{plain[0]}.day»), "
                          "a year before is counted in days")
     levels = {(_date_levels(model, n) or ("", None))[1] for n in [*mine, *(f.get("attribute") for f in own_filters)]}
-    if "week" in levels and (None in levels or "day" in levels):
+    if "week" in levels and (None in levels or "day" in levels) and not call.nested:
         raise ModelError(f"{where}: this question uses the week of «{date_attr}» together with its days or its date: a week goes back "
                          "364 days and a day to the same day a year before, so the two would not agree: ask by week only, or by day only")
     in_rows = any(m in ("year", "day", "week") for m in moves.values())
@@ -340,7 +351,8 @@ def resolve(model: Model, question, call: ContextCall, measure: str, kinds: dict
     across = [a for a in grain if a in set(getattr(question, "across", []))]
     rows = [a for a in grain if a not in across]
     if call.func == "PREVIOUSYEAR":
-        return Context(tuple(grain), (), _date_of(model, question, call, measure, kinds))
+        date_attr = _date_of(model, question, call, measure, kinds)
+        return Context(tuple(grain), (), date_attr, date_attr if call.nested else None)
     if call.func == "YTD":
         return Context(tuple(grain), (), None, _date_of(model, question, call, measure, kinds))
     if call.func == "UNFILTERED":

@@ -585,9 +585,10 @@ def test_it_is_for_a_measure_one_level_deep_and_never_inside_an_aggregate():
     assert "inside YTD" in message("YTD(TOTAL([Ricavi]))")
     assert "inside TOTAL" in message("TOTAL(YTD([Ricavi]))")
     assert "only one level is allowed" in message("PERCENT([Da inizio anno quota])")
-    # the nesting of the two date functions is a later piece: refused as any other
-    assert "only one level is allowed" in message("PREVIOUSYEAR([Da inizio anno])")
-    assert "inside PREVIOUSYEAR" in message("PREVIOUSYEAR(YTD([Ricavi]))")
+    # the one nesting, the year to date of a year ago, is allowed (test_semantic_previous_ytd_oracle.py); any other is refused
+    assert problems("PREVIOUSYEAR([Da inizio anno])") == [] and problems("PREVIOUSYEAR(YTD([Ricavi]))") == []
+    assert "inside PREVIOUSYEAR" in message("PREVIOUSYEAR(YTD([Ricavi]) + 1)")
+    assert "inside YTD" in message("YTD(PREVIOUSYEAR([Ricavi]))")
     assert problems("[Da inizio anno] / TOTAL([Ricavi])") == []
 
 
@@ -606,7 +607,7 @@ def test_a_report_refuses_it_in_words():
 def test_a_nested_context_function_is_refused_when_the_question_is_asked(storage):
     w = world(storage)
     with pytest.raises(ModelError, match="only one level is allowed"):
-        w.rows({"measures": ["Prima dell'accumulo"], "attributes": YM, "filters": [year_is(2026, op="=")]})
+        w.rows({"measures": ["Quota dell'accumulo"], "attributes": YM, "filters": [year_is(2026, op="=")]})
 
 
 # ── BigQuery: the text only ──────────────────────────────────────────────────

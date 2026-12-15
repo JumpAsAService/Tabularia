@@ -100,6 +100,7 @@ test('the editor refuses a function of the other place, and the report and the m
   assert.equal(checkExpression('PREVIOUSYEAR([Sales], "Order date", "Region")', ctx('model'))?.code, 'arity')
   assert.equal(checkExpression('YTD(SUM([a]))', ctx('report'))?.code, 'modelOnly')
   assert.equal(checkExpression('YTD([Sales])', ctx('model')), null)
+  assert.equal(checkExpression('PREVIOUSYEAR(YTD([Sales]))', ctx('model')), null) // the one nesting: the year to date of a year ago
   assert.equal(checkExpression('YTD([Sales], "Order date")', ctx('model')), null)
   assert.equal(checkExpression('YTD([Sales], "Order date", "Region")', ctx('model'))?.code, 'arity')
   assert.equal(checkExpression('TOTAL([Sales])', ctx('model')), null)
@@ -126,4 +127,5 @@ test('a measure that looks outside its cell is told by the calls it has', () => 
   assert.deepEqual(contextCalls('[Sales] - PREVIOUS([Sales]) + running([Sales])'), ['PREVIOUS', 'RUNNING'])
   assert.deepEqual(contextCalls('[Sales] / PREVIOUSYEAR([Sales]) - 1'), ['PREVIOUSYEAR'])
   assert.deepEqual(contextCalls('ytd([Sales]) / [Sales]'), ['YTD'])
+  assert.deepEqual(contextCalls('PREVIOUSYEAR(YTD([Sales]))'), ['PREVIOUSYEAR', 'YTD'])
 })

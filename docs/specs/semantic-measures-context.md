@@ -316,12 +316,19 @@ The only nesting. It is the year to date as it was at the same point of the year
 rows `Anno, Mese`, filter `Anno = 2026`: 140, 190, **190** (at the end of March 2025 the year had 190, though
 March 2025 itself has no rows).
 
-**Compile.** The branch of `YTD` for the year before (filters moved back, then widened), grouped, **moved forward**, and
-then, because a period with no rows a year ago must still have the year's accumulation, the cells are not joined
-to the branch directly: the branch's rows and the cells are **joined in full** (on the null-safe keys, the keys of
-the two sides named alike so that the join fills them), the window accumulates over **that grid of periods**, and
-only the rows that are cells of the question are kept (a flag column). Only this composition needs the grid; it is
-the last piece of the plan so that everything else can be used without it.
+**Compile.** The branch of `YTD` for the year before (the filters moved back a year as `PREVIOUSYEAR` does, then widened as `YTD` does; the
+row rules always inside), grouped at the question's grain **without the attributes made from the date** (their value of a year before is
+another one, the weekday of the same day: they are no key of the grid). Because a period with no rows a year ago must still have the
+year's accumulation, the branch is not joined to the cells directly: it is joined **in full** to the **grid of the cells**: the question's own
+chain (its filters and row rules, no `limit`, the rows with no date out) grouped by the same keys, with the null-safe key pairs of both sides
+named alike so that the join fills them. The grid is written in the coordinates of the year before: the cells' date keys are moved **back**
+(the year level minus one, a day or the date the same day a year before; the cell of 29 February has none and gets NULL), not the branch's
+moved forward, so that the rows of 29 February stay in the accumulation of the year before (moved forward they would be dropped, as they have
+no day a year later, and the 1 March of the next year would miss them). The window accumulates the parts over that grid, per year and per the
+other keys (a pivot's columns included), and only the rows that come from a cell (a flag column) are kept: a period that existed a year ago and
+not now is not added; the cells are then joined back on their own keys. The `limit` touches neither the branch nor the grid. Only this
+composition needs the grid; it is the last piece of the plan so that everything else can be used without it. When the filter is on an attribute
+made from the date the answer says so with one warning (`previous_ytd_filter_kept`).
 
 ### What the functions share
 
@@ -331,7 +338,7 @@ the last piece of the plan so that everything else can be used without it.
 |---|---|---|
 | `TOTAL`, `PERCENT`, `UNFILTERED` | 1 for each distinct context | join on the keys, a few columns |
 | `PREVIOUSYEAR`, `YTD` | 1 for each date attribute × moves | the key columns moved, the join; `YTD` a window |
-| `PREVIOUSYEAR(YTD())` | 1 | a full join and a window over the grid |
+| `PREVIOUSYEAR(YTD())` | 2 (the year before's branch and the grid of the cells) | a full join and a window over the grid |
 | `RUNNING`, `PREVIOUS` | 0 | a window over the grouped rows |
 
 **How a second branch is avoided.** (1) The aggregates of every measure that uses the same context are

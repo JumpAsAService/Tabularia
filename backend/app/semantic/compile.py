@@ -39,6 +39,10 @@ date's levels; the measure's arithmetic then runs over the accumulated parts and
 a semi-additive aggregate are refused as for `RUNNING`; `context.resolve` refuses the questions it has no meaning in (the years alone, a week, no
 year to start from, no date, two dates).
 
+`PREVIOUSYEAR(YTD(m))` (`_branch_ytd_before`) is the year to date's branch over the filters moved back a year and then widened, joined IN FULL to the
+grid of the question's own cells (their date keys written a year back, the null-safe key pairs named alike on both sides), accumulated over that grid, and
+kept only where a cell is: a period with no rows a year ago still carries the year's accumulation, and one only the year before had is no cell.
+
 `RUNNING` and `PREVIOUS` make no branch and read nothing more: they are WINDOW COLUMNS, `compute`s over the grouped rows (after the
 `group_by` and the branches' joins, before `sort` and `limit`) in the order of the answer: the question's sort, then its
 attributes ascending, NULLs last, an order that is unique (`_windows`). A window restarts at the group the call names, or at the
@@ -979,7 +983,7 @@ def compile_question(model: Model, schemas: dict[str, Schema | None], sources: d
     grain_names = [n for n, _ in attrs]
     kinds_of_grain = {n: b.kinds[col] for n, col in attrs}
     for c in ctx_calls:
-        if c.func == "YTD":
+        if c.func == "YTD" or c.nested:
             try:
                 formulas.check_accumulable(c, owner[c.column])
             except formulas.FormulaError as e:
@@ -1215,6 +1219,7 @@ def _branch(b: "_Build", ci: int, ctx: "semcontext.Context", calls: list[formula
     grain_names = [n for n, _ in attrs]
     cols = dict(attrs)
     kept = [cols[k] for k in ctx.kept]
+    nested = ctx.shift is not None and ctx.ytd is not None
     # the filters: the rules always, the question's less those the context takes off (or moved back a year)
     filters = [*held[:rules_n], *(h for i, h in enumerate(held[rules_n:]) if i not in ctx.removed)]
     moves: dict[int, str] = {}
@@ -1226,27 +1231,34 @@ def _branch(b: "_Build", ci: int, ctx: "semcontext.Context", calls: list[formula
             if semcontext.shifted(b.model, f, ctx.shift):
                 dated = dated or f.get("attribute")
                 moved_f = semcontext.move_filter(b.model, f)
+                if moved_f is not None and ctx.ytd is not None:  # PREVIOUSYEAR(YTD(…)): moved back, then widened to the year
+                    moved_f = semcontext.widen_filter(b.model, moved_f)
                 if moved_f is not None:  # `!=` the 29th of February: no day to leave out a year before
                     filters.append(b.make_filter(moved_f))
             else:
                 filters.append(held[rules_n + i])
-        _warn_unmoved(b, question, ctx.shift, "previous_year_filter_not_moved", _not_moved_text)
+        if not nested:
+            _warn_unmoved(b, question, ctx.shift, "previous_year_filter_not_moved", _not_moved_text)
         # the rows with no date have no year before (a column of the date, whichever level the question has)
         filters.append(b.make_filter({"attribute": dated, "op": "not_null"}))
     ytd_levels: dict[int, str | None] = {}
     if ctx.ytd is not None:
         ytd_levels = semcontext.ytd_levels(b.model, grain_names, ctx.ytd)
-        # the filters on the date finer than the year do not cut the accumulation: they are widened to the year (or go)
-        filters = list(held[:rules_n])
-        for i, f in enumerate(question.filters):
-            if semcontext.shifted(b.model, f, ctx.ytd):
-                widened = semcontext.widen_filter(b.model, f)
-                if widened is not None:
-                    filters.append(b.make_filter(widened))
-            else:
-                filters.append(held[rules_n + i])
-        filters.append(b.make_filter({"attribute": grain_names[min(ytd_levels)], "op": "not_null"}))  # no date, no year to date
-        _warn_unmoved(b, question, ctx.ytd, "ytd_filter_kept", _kept_text)
+        if ctx.shift is None:
+            # the filters on the date finer than the year do not cut the accumulation: they are widened to the year (or go)
+            filters = list(held[:rules_n])
+            for i, f in enumerate(question.filters):
+                if semcontext.shifted(b.model, f, ctx.ytd):
+                    widened = semcontext.widen_filter(b.model, f)
+                    if widened is not None:
+                        filters.append(b.make_filter(widened))
+                else:
+                    filters.append(held[rules_n + i])
+            filters.append(b.make_filter({"attribute": grain_names[min(ytd_levels)], "op": "not_null"}))  # no date, no year to date
+        if nested:  # one sentence for both: the filter stays as it is in the year before and in the accumulation
+            _warn_unmoved(b, question, ctx.ytd, "previous_ytd_filter_kept", _both_text)
+        else:
+            _warn_unmoved(b, question, ctx.ytd, "ytd_filter_kept", _kept_text)
     aggs: list[formulas.Aggregate] = []
     index: dict[str, str] = {}
     # a year to date accumulates the PARTS of its measure (an average is its sum and its count), as RUNNING does
@@ -1258,11 +1270,22 @@ def _branch(b: "_Build", ci: int, ctx: "semcontext.Context", calls: list[formula
                 b.use(*semcheck.split_field(f))  # type: ignore[misc]
     else:
         aggs, outers = _from_parts(agg, aggs, outers)
+    core = list(range(len(grain_names)))
+    if nested:
+        # the attributes made from the date are no key of the year before: its rows are grouped without them (the grid and the
+        # join back to the cells go by the other keys, so every cell gets the accumulation of its own period a year before)
+        core = [j for j in core if j in ytd_levels or not _made_from(b, grain_names[j], ctx.ytd)]
+        kept = [cols[grain_names[j]] for j in core]
     grouped = _aggregate(b, kept, filters, aggs, agg, scoped=True)
     group_cols = {n: rsql.Col(rsql.quote(n), b.kinds[n]) for n in grouped.by}
     group_cols.update({a: rsql.Col(rsql.quote(a), k) for a, k in grouped.kinds.items()})
+    if ctx.ytd is not None and ctx.shift is not None:
+        return _branch_ytd_before(b, pre, ctx, held, agg, ctx_kinds, windows, grouped, group_cols, outers, aggs, ytd_levels, moves,
+                                  grain_names, cols, kept, core)
     if ctx.ytd is not None:
-        outers, n_windows = _ytd_windows(b, pre, grouped, group_cols, outers, aggs, ytd_levels, grain_names, cols, ctx.ytd)
+        keys = [cols[n] for n in grain_names]
+        outers, n_windows = _ytd_windows(b, pre, grouped, group_cols, outers, aggs, ytd_levels, grain_names, keys,
+                                         [b.kinds[k] for k in keys], None, ctx.ytd)
         windows.append(n_windows)
     helpers: list[dict] = []
     left_on: list[str] = []
@@ -1313,9 +1336,99 @@ def _branch(b: "_Build", ci: int, ctx: "semcontext.Context", calls: list[formula
                                        "right": {"source": {"bucket": grouped.bucket, "key": grouped.key}, "operations": ops}}}
 
 
+def _branch_ytd_before(b: "_Build", pre: str, ctx: "semcontext.Context", held: list[tuple[dict, str | None]],
+                       agg: "semagg.AggInput | None", ctx_kinds: dict[str, str], windows: list[int], grouped: "_Grouped",
+                       group_cols: dict[str, rsql.Col], outers: list[tuple[str, ex.Node]], aggs: list[formulas.Aggregate],
+                       ytd_levels: dict[int, str | None], moves: dict[int, str], grain_names: list[str], cols: dict[str, str],
+                       kept: list[str], core: list[int]) -> dict:
+    """`PREVIOUSYEAR(YTD(m))`, the year to date as it was at the same point of the year before. The branch is the year to date's, over
+    the question's filters moved back a year and then widened to the year (`grouped`: the year before's rows, at the question's grain,
+    each part of `m` aggregated). A period with no rows a year ago must still carry the year's accumulation up to it (March 2025 has no
+    row, and its year to date is February's), so the branch is not joined to the cells: it is joined IN FULL to the grid of the cells,
+    in the coordinates of the year before.
+
+    - the cells: the question's own chain (its filters and its row rules, no `limit`, the rows with no date out: they have no year to
+      date) grouped at the grain; their date keys are written one year BACK (`year` - 1, a day the same day a year before: the cell of
+      29 February has none and has no year to date a year before, so it is no cell of the grid), and kept as they are in `__o…` columns;
+    - both sides carry the null-safe key pairs of those keys under the same names, so the full join (USING) fills them whichever side a
+      period is on; the branch's rows are not moved forward but the cells moved back, so that 29 February stays in the accumulation
+      of a year before;
+    - on that grid the window accumulates the parts, per year and per the other keys, in the order of the date's levels (`_ytd_windows`),
+      and only the rows that come from a cell (a flag column) are kept: a period that existed a year ago and not now is not added;
+    - the arithmetic over the accumulated parts, then the left join to the main's cells on the cells' own keys.
+
+    An attribute of the grain made from the date (`core` leaves it out) is no key of the grid: its value of a year before is another one
+    (the weekday of the same day), so grouping or joining by it would split a period into two rows. The year before is grouped without
+    it and every cell, whatever that attribute says, gets the accumulation of its own period."""
+    names = [grain_names[j] for j in core]  # the keys of the grid: the attributes made from the date are none of them
+    br = formulas.bracket
+
+    def pair(col: str, f: str, v: str, kind: str) -> list[dict]:
+        return [{"name": f, "expr": sqltext.for_engine(sqltext.key_is_null(col), b.engine)},
+                {"name": v, "expr": sqltext.for_engine(sqltext.key_or_constant(col, kind), b.engine)}]
+
+    kinds = [b.kinds[cols[name]] for name in names]
+    ops = grouped.ops
+    left_help: list[dict] = []
+    for i, j in enumerate(core):
+        left_help += pair(cols[names[i]], f"{pre}f{j}", f"{pre}v{j}", kinds[i])
+    ops.append({"type": "compute", "params": {"columns": left_help}})
+    ops.append({"type": "select", "params": {"columns": [h["name"] for h in left_help] + [a.column for a in aggs]}})
+
+    # the grid's other side: the cells of the question, their date keys a year back
+    cells = _aggregate(b, kept, [*held, b.make_filter({"attribute": grain_names[min(ytd_levels)], "op": "not_null"})], [], agg, scoped=True)
+    cops = cells.ops
+    back: dict[int, str] = {}
+    shifted: list[dict] = []
+    for j, how in moves.items():
+        if how == "same":
+            continue
+        col = cols[grain_names[j]]
+        back[j] = f"{pre}s{j}"
+        text = {"year": f"{br(col)} - 1", "day": f"DATE(YEAR({br(col)}) - 1, MONTH({br(col)}), DAY({br(col)}))"}[how]
+        s_ = sqltext.translator({col: rsql.Col(rsql.quote(col), b.kinds[col])}, b.now)(formulas.parse(text))
+        shifted.append({"name": back[j], "expr": sqltext.for_engine(s_.text, b.engine)})
+    if shifted:
+        cops.append({"type": "compute", "params": {"columns": shifted}})
+        cops.extend({"type": "filter", "params": {"column": back[j], "operator": "is_not_null"}} for j, how in moves.items() if how == "day")
+    grid: list[dict] = []
+    own: list[dict] = []
+    for i, j in enumerate(core):
+        col = cols[names[i]]
+        grid += pair(back.get(j, col), f"{pre}f{j}", f"{pre}v{j}", kinds[i])
+        own += pair(col, f"{pre}of{j}", f"{pre}ov{j}", kinds[i])
+    flag = f"{pre}c"
+    cops.append({"type": "compute", "params": {"columns": [*grid, *own, {"name": flag, "expr": sqltext.for_engine("1", b.engine)}]}})
+    cops.append({"type": "select", "params": {"columns": [h["name"] for h in [*grid, *own]] + [flag]}})
+    ops.append({"type": "join", "params": {"how": "full", "on": [h["name"] for h in left_help],
+                                           "right": {"source": {"bucket": cells.bucket, "key": cells.key}, "operations": cops}}})
+
+    levels = {i: ytd_levels[j] for i, j in enumerate(core) if j in ytd_levels}
+    outers, n_windows = _ytd_windows(b, pre, grouped, group_cols, outers, aggs, levels, names, [f"{pre}v{j}" for j in core],
+                                     kinds, [f"{pre}f{j}" for j in core], ctx.ytd)  # type: ignore[arg-type]
+    windows.append(n_windows)
+    ops.append({"type": "filter", "params": {"column": flag, "operator": "is_not_null"}})
+    values = []
+    for column, outer in outers:
+        try:
+            s = sqltext.translator(group_cols, b.now)(outer)
+        except sqltext.Untranslatable as e:
+            raise ModelError(f"a measure cannot be written for {b.engine}: {e}") from None
+        kind = rsql.FLOAT if s.kind == rsql.NUM else s.kind
+        if kind not in _KIND_NAME:
+            raise ModelError("a function that looks outside the cell gives no value (its measure is always empty)")
+        ctx_kinds[column] = kind
+        values.append({"name": column, "expr": sqltext.for_engine(s.text, b.engine)})
+    ops.append({"type": "compute", "params": {"columns": values}})
+    ops.append({"type": "select", "params": {"columns": [h["name"] for h in own] + [v["name"] for v in values]}})
+    return {"type": "join", "params": {"how": "left", "left_on": [c for j in core for c in (f"{NF}{j}", f"{NV}{j}")],
+                                       "right_on": [c for j in core for c in (f"{pre}of{j}", f"{pre}ov{j}")],
+                                       "right": {"source": {"bucket": grouped.bucket, "key": grouped.key}, "operations": ops}}}
+
+
 def _ytd_windows(b: "_Build", pre: str, grouped: "_Grouped", group_cols: dict[str, rsql.Col], outers: list[tuple[str, ex.Node]],
-                 aggs: list[formulas.Aggregate], levels: dict[int, str | None], grain_names: list[str], cols: dict[str, str],
-                 date_attr: str) -> tuple[list[tuple[str, ex.Node]], int]:
+                 aggs: list[formulas.Aggregate], levels: dict[int, str | None], grain_names: list[str], keys: list[str],
+                 kinds: list[str], flags: list[str] | None, date_attr: str) -> tuple[list[tuple[str, ex.Node]], int]:
     """The year to date of a branch: over the grouped rows (one for each cell of the grain, the rows with no date already out) each
     aggregate of the measure is accumulated by a window that restarts at each year and at each combination of the other keys
     (a pivot's columns included) and runs in the order of the date's levels, quarter, month, day, the date, ascending. The
@@ -1325,14 +1438,18 @@ def _ytd_windows(b: "_Build", pre: str, grouped: "_Grouped", group_cols: dict[st
     accumulated parts (a ratio is the ratio of the running sums). An attribute of the grain that is made from the date (calculated from
     its column, or another attribute of the calendar table it lives in: «month name») is no key of its own: it does not break the
     partition and is ordered after the levels. Returns the measures over the window columns and how many window columns it made;
-    the kinds of the new columns go into `group_cols`."""
-    year = next((cols[grain_names[j]] for j, lv in levels.items() if lv == "year"), None)
+    the kinds of the new columns go into `group_cols`.
+
+    `keys[j]`, `kinds[j]`: the column and the kind of the grain's j-th key in the rows being accumulated; `flags[j]`: with them, the
+    column that says that key is NULL (the grid of `PREVIOUSYEAR(YTD(…))`, whose keys are the null-safe values), partitioned by too."""
+    kind_of = dict(zip(keys, kinds))
+    year = next((keys[j] for j, lv in levels.items() if lv == "year"), None)
     ahead: list[dict] = []
     if year is None:
-        source = next((cols[grain_names[j]] for j, lv in levels.items() if lv in ("day", None)), None)
+        source = next((keys[j] for j, lv in levels.items() if lv in ("day", None)), None)
         if source is not None:
             year = f"{pre}y"
-            s_ = sqltext.translator({source: rsql.Col(rsql.quote(source), b.kinds[source])}, b.now)(formulas.parse(f"YEAR({formulas.bracket(source)})"))
+            s_ = sqltext.translator({source: rsql.Col(rsql.quote(source), kind_of[source])}, b.now)(formulas.parse(f"YEAR({formulas.bracket(source)})"))
             ahead.append({"name": year, "expr": sqltext.for_engine(s_.text, b.engine)})
     date = b.model.attribute(date_attr)
 
@@ -1340,16 +1457,17 @@ def _ytd_windows(b: "_Build", pre: str, grouped: "_Grouped", group_cols: dict[st
         a = b.model.attribute(n)
         return a is not None and date is not None and a.name != date.name and _derived_from(b.model, a, date)
 
-    others = [cols[n] for j, n in enumerate(grain_names) if j not in levels and not derived(n)]
-    after = [(cols[n], False) for j, n in enumerate(grain_names) if j not in levels and derived(n)]
+    others = [keys[j] for j, n in enumerate(grain_names) if j not in levels and not derived(n)]
+    others += [flags[j] for j, n in enumerate(grain_names) if flags and j not in levels and not derived(n)]
+    after = [(keys[j], False) for j, n in enumerate(grain_names) if j not in levels and derived(n)]
     partition: list[str] = []
     for col in [*others, *([year] if year else [])]:
-        if b.kinds.get(col) == rsql.FLOAT and b.engine == "bigquery":
+        if kind_of.get(col) == rsql.FLOAT and b.engine == "bigquery":
             safe = f"{pre}k{len(partition)}"  # BigQuery does not partition by a FLOAT64: by its text, the same value the same text
             ahead.append({"name": safe, "expr": sqltext.for_engine(f"CAST({rsql.quote(col)} AS VARCHAR)", b.engine)})
             col = safe
         partition.append(col)
-    order = [(cols[grain_names[j]], False) for lv in ("quarter", "month", "day", None) for j, l in levels.items() if l == lv] + after
+    order = [(keys[j], False) for lv in ("quarter", "month", "day", None) for j, l in levels.items() if l == lv] + after
     if ahead:
         grouped.ops.append({"type": "compute", "params": {"columns": ahead}})
     func_of = {a.column: a.func for a in aggs}
@@ -1389,6 +1507,18 @@ def _derived_from(model: Model, a, date) -> bool:
     if _fields_of(a) & _fields_of(date):
         return True
     return a.table == date.table and model.facts is not None and a.table != model.facts.alias
+
+
+def _made_from(b: "_Build", name: str, date_attr: str) -> bool:
+    """Whether a grain attribute is made from the date (calculated from its column, or another attribute of the calendar table it
+    lives in): no level of it, and no key of its own in a year to date."""
+    a, date = b.model.attribute(name), b.model.attribute(date_attr)
+    return a is not None and date is not None and a.name != date.name and _derived_from(b.model, a, date)
+
+
+def _both_text(found, date) -> str:
+    return (f"The filter on «{found.name}» is applied as it is to the year before and to its accumulation (it is no level of «{date.name}»): "
+            f"the year to date a year ago sees only its rows, and may be empty. Filter on «{date.name}.month» or another level of «{date.name}» instead.")
 
 
 def _not_moved_text(found, date) -> str:
