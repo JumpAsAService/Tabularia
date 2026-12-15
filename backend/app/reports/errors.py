@@ -8,10 +8,20 @@ class ReportError(Exception):
     definition, the data or the parameters), `not_found` (404, a source that is gone),
     `unavailable` (503, the chart service), `timeout` (504), `bad_request` (400)."""
 
+    # what a dashboard's tile says it is (docs/specs/dashboards.md, «The answer, tile by tile»)
+    code = "error"
+
     def __init__(self, message: str, tag: str = "unprocessable"):
         super().__init__(message)
         self.message = message
         self.tag = tag
+
+
+class ModelUnavailable(ReportError):
+    """A dataset's semantic model cannot be asked now (a measure or an attribute is gone, a rule cannot be read...),
+    said in words: the tile's `code` is `model`."""
+
+    code = "model"
 
 
 class OverCap(ReportError):

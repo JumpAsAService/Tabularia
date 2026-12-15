@@ -532,7 +532,7 @@ def attempt(tile: str, fn: Callable[[], Any]) -> tuple[Any, dict | None]:
     try:
         return fn(), None
     except ReportError as e:
-        return None, _failure(_said(e.message, tile))
+        return None, _failure(_said(e.message, tile), e.code)
     except Exception as e:
         from app.engine.query_tag import was_interrupted
 

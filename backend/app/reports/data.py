@@ -9,6 +9,10 @@ The gateway checks rights dataset by dataset and sends what to read (docs/specs/
   {"connection", "sql"}                              a query on a database connection, the
                                                      password still encrypted
   {"rows": [...], "columns": [{"name", "type"}]}     rows given as they are (fixed data, tests)
+  {"semantic": {...}}                                a question to a semantic model, as the gateway
+                                                     prepared it (the body of POST /semantic/query,
+                                                     with the asker's identity): its answer is the
+                                                     dataset (docs/specs/semantic-model-consumers.md)
 
 At most REPORTS__MAX_ROWS rows per dataset are read, and one more to know when there are
 more: then the render stops and names the dataset. The values are made plain for the
@@ -23,6 +27,7 @@ them (an item DuckDB leaves to it, the choices of a parameter).
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -31,7 +36,7 @@ from app.core import placeholders as ph
 from app.reports import definition as rd
 from app.reports import expressions as ex
 from app.reports import frames
-from app.reports.errors import OverCap, ReportError
+from app.reports.errors import ModelUnavailable, OverCap, ReportError
 
 
 class DataSet:
@@ -47,6 +52,9 @@ class DataSet:
         self.table = table
         self.read_at: datetime | None = None
         self.from_cache = False
+        # of a dataset that asks a semantic model: the answer's warnings, and `notice` ("no_rows_visible")
+        self.warnings: list[dict] = []
+        self.notice: str | None = None
 
     @property
     def rows(self) -> list[dict[str, Any]]:
@@ -163,6 +171,9 @@ def _read_one(name: str, spec: dict, max_rows: int) -> tuple[dict[str, str], Any
     from app.ingest.converters import IngestError
 
     try:
+        if "semantic" in spec:
+            got = read_semantic(name, spec["semantic"], max_rows)
+            return got.columns, got.frame, got.over
         if "rows" in spec:
             rows = [dict(r) for r in spec.get("rows") or []]
             cols = spec.get("columns") or []
@@ -203,13 +214,79 @@ def read_dataset(name: str, spec: Any, max_rows: int, tz: ZoneInfo) -> DataSet:
     """One dataset, read: ReportError naming it when it is missing or over the cap."""
     if not isinstance(spec, dict):
         raise ReportError(f"the dataset «{name}» was not sent with the report: it cannot be read")
+    if "semantic" in spec:
+        got = read_semantic(name, spec["semantic"], max_rows)
+        if got.over:
+            raise over_cap(name, got.cap, model=True)
+        ds = dataset_from(name, got.columns, got.frame, tz)
+        ds.warnings, ds.notice = got.warnings, got.notice
+        return ds
     columns, rows, truncated = _read_one(name, spec, max_rows)
     if truncated:
         raise over_cap(name, max_rows)
     return dataset_from(name, columns, rows, tz)
 
 
-def over_cap(name: str, max_rows: int) -> OverCap:
+# ── a question to a semantic model ───────────────────────────────────────────
+NO_ROWS_VISIBLE = "no_rows_visible"
+
+
+def semantic_cap(max_rows: int) -> int:
+    """The rows a dataset that asks a model may have: the least of the report's or dashboard's cap and
+    SEMANTIC__DATASET_MAX_ROWS."""
+    from app.core.config import get_settings
+
+    return min(max_rows, get_settings().semantic.dataset_max_rows)
+
+
+@dataclass
+class SemanticRead:
+    columns: dict[str, str]
+    frame: Any  # polars.DataFrame, `cap` rows at most
+    over: bool  # the model has more rows than `cap`
+    cap: int
+    warnings: list[dict] = field(default_factory=list)  # of the answer: for the designer's dataset panel, never the viewer's
+    notice: str | None = None  # `no_rows_visible`: the row rules let this reader see nothing
+
+    def extra(self) -> dict:
+        """What is kept beside the rows in the cache."""
+        return {k: v for k, v in (("warnings", self.warnings), ("notice", self.notice)) if v}
+
+
+def read_semantic(name: str, spec: Any, max_rows: int) -> SemanticRead:
+    """A dataset that asks a semantic model: `spec` is what the gateway prepared (`semanticmodels.PrepareAsk`: the
+    body of POST /semantic/query, with `asker`). The model's engine answers, the rows come as a frame, `cap` + 1
+    are looked at so that more than the cap is said (`over`), and past SEMANTIC__DATASET_SECONDS the query is
+    stopped on the engine's server. ReportError when it cannot: `ModelUnavailable` (tile code `model`) for what the
+    model says (a name that is gone, a rule that cannot be read), a `timeout` for the time."""
+    from app.core.config import get_settings
+    from app.engine.exceptions import EngineError, SourceNotFoundError
+    from app.ingest.converters import IngestError
+    from app.semantic import service
+    from app.semantic.formulas import FormulaError
+    from app.semantic.model import ModelError
+
+    cap = semantic_cap(max_rows)
+    if not isinstance(spec, dict):
+        raise ReportError(f"dataset «{name}»: the question to the model was not sent")
+    try:
+        answer = service.query_frame(spec, cap, get_settings().semantic.dataset_seconds)
+    except service.ModelTimeout as e:
+        raise ReportError(str(e), "timeout") from None
+    except (ModelError, FormulaError) as e:
+        raise ModelUnavailable(f"dataset «{name}»: {getattr(e, 'message', None) or e}") from None
+    except SourceNotFoundError as e:
+        raise ReportError(f"dataset «{name}»: {e}", "not_found") from None
+    except (EngineError, IngestError) as e:
+        raise ReportError(f"dataset «{name}»: {e}") from None
+    return SemanticRead(answer.dtypes, answer.frame, answer.truncated, cap, answer.warnings,
+                        NO_ROWS_VISIBLE if answer.no_rows_visible else None)
+
+
+def over_cap(name: str, max_rows: int, model: bool = False) -> OverCap:
+    if model:
+        return OverCap(f"the dataset «{name}» has more than {max_rows:,} rows, the most one that asks a model may have: "
+                       "ask at a coarser grain or filter more")
     return OverCap(f"the dataset «{name}» has more than {max_rows:,} rows, the most a report reads: "
                    "aggregate it — in its query or in a flow — or filter it")
 

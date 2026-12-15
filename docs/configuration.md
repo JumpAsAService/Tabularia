@@ -668,6 +668,15 @@ What one request for a dashboard's numbers may read. The preview workers compute
 | `DASHBOARDS__CACHE_VALKEY_BYTES` | integer, at least 1,048,576 | `536870912` | `dashboards.cacheValkeyBytes` | With Valkey using more memory than this, no tile's numbers are kept (Valkey also carries the queues, and has no limit of its own). Also adjustable in Administration → Settings. |
 | `DASHBOARDS__CACHE_BUCKET_BYTES` | integer | `21474836480` | `dashboards.cacheBucketBytes` | The most the rows of dashboards take on the bucket, under `cache/`: those about to expire leave first, and rows larger than this are not kept (then each new table page or click reads the source again). 0 keeps none. Also adjustable in Administration → Settings. |
 
+### Semantic models in dashboards and reports
+
+What a dataset that asks a semantic model may have in a dashboard or a report: the most rows, and the time the model has to answer. The model's own engine answers; the report's DuckDB works on the rows.
+
+| Variable | Type | Default | Helm value | Description |
+|---|---|---|---|---|
+| `SEMANTIC__DATASET_MAX_ROWS` | integer, 1–10,000,000 | `1000000` | `semantic.datasetMaxRows` | The most rows of a dataset that asks a semantic model, in a dashboard or a report: one more and the tiles that read it say so and how to ask at a coarser grain. The dataset's cap is the least of this and of `DASHBOARDS__MAX_ROWS` or `REPORTS__MAX_ROWS`. An answer of a model is aggregated, so it is rarely near; a million rows of a few columns are some tens of MiB in the preview worker's memory. |
+| `SEMANTIC__DATASET_SECONDS` | integer, 1–3,600 | `120` | `semantic.datasetSeconds` | How long the model may take to answer one dataset of a dashboard or a report: past it the query is stopped on the engine's server and the tile says «The model took too long: ask at a coarser grain or filter more». A request's total stays bounded by the dashboards' own time. |
+
 ## Frontend
 
 The Nuxt server reads these at startup (`NUXT_PUBLIC_…` is Nuxt's own runtime

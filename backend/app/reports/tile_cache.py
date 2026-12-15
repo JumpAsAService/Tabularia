@@ -158,6 +158,12 @@ def rows_hash(spec: Any, cap: int) -> str:
     """What names the rows of a dataset: its source as it was resolved after the parameters, for
     the reader who asks (a chain's parquet, which is the datasource's snapshot, its operations, a
     catalog SQL's tables, a query with its values, the connection), its engine, and the cap."""
+    if isinstance(spec, dict) and "semantic" in spec:
+        # a question to a model: what is computed, not who asks (the compiled chain, with the values the rules gave)
+        from app.semantic import service
+
+        eff = rdata.semantic_cap(cap)
+        return _hash("rows", VERSION, "semantic", service.chain_key(spec["semantic"], eff), eff)
     return _hash("rows", VERSION, spec, cap)
 
 
@@ -355,6 +361,7 @@ def _from_file(name: str, h: str, entry: dict, at: datetime, tz: Any) -> rdata.D
             _safely(lambda r: r.delete(f"{PREFIX}rows:{h}"))
             return None
     ds = rdata.dataset_from(name, entry["columns"], df, tz)
+    ds.warnings, ds.notice = entry.get("warnings") or [], entry.get("notice")
     ds.read_at, ds.from_cache = at, True
     _count("rows_hits")
     return ds
@@ -378,11 +385,12 @@ def _rows_kept(name: str, h: str, version: str, seconds: int, cap: int, tz: Any)
         return None
     if entry.get("over"):
         _count("rows_hits")
-        raise rdata.over_cap(name, cap)
+        raise rdata.over_cap(name, entry.get("cap") or cap, bool(entry.get("model")))
     if "error" in entry:
         if entry.get("name") != name:  # its message names the dataset, in another's dashboard
             return None
-        raise ReportError(entry["error"], entry.get("tag") or "unprocessable")
+        kept = rdata.ModelUnavailable if entry.get("code") == "model" else ReportError
+        raise kept(entry["error"], entry.get("tag") or "unprocessable")
     return _from_file(name, h, entry, datetime.fromisoformat(entry["at"]), tz)
 
 
@@ -394,19 +402,27 @@ def _read_and_keep(name: str, h: str, version: str, spec: dict, cap: int, tz: An
         _safely(lambda r: r.set(f"{PREFIX}rows:{h}", json.dumps({**base, **entry}), ex=ttl))
 
     _count("rows_reads")
+    extra: dict = {}
     try:
-        columns, rows, over = rdata._read_one(name, spec, cap)
+        if isinstance(spec, dict) and "semantic" in spec:
+            got = rdata.read_semantic(name, spec["semantic"], cap)
+            columns, rows, over, extra = got.columns, got.frame, got.over, got.extra()
+            cap = got.cap
+        else:
+            columns, rows, over = rdata._read_one(name, spec, cap)
     except ReportError as e:
-        remember({"name": name, "error": e.message, "tag": e.tag}, FAILED_SECONDS)
+        remember({"name": name, "error": e.message, "tag": e.tag, "code": e.code}, FAILED_SECONDS)
         raise
+    model = "semantic" in spec if isinstance(spec, dict) else False
     if over:
-        remember({"over": True}, seconds)
-        raise rdata.over_cap(name, cap)
+        remember({"over": True, "model": model, "cap": cap}, seconds)
+        raise rdata.over_cap(name, cap, model)
     if not isinstance(rows, list):
         size = _keep_file(h, rows, seconds)  # before the columns: making them empties the frame
         if size is not None:
-            remember({"columns": columns, "bytes": size}, seconds)
+            remember({"columns": columns, "bytes": size, **extra}, seconds)
     ds = rdata.dataset_from(name, columns, rows, tz)
+    ds.warnings, ds.notice = extra.get("warnings") or [], extra.get("notice")
     ds.read_at = at
     return ds
 
@@ -416,7 +432,7 @@ def read_rows(name: str, spec: Any, cap: int, tz: Any, seconds: int, root: str |
     many requests and whichever tiles they ask for. `root`: whose generation these rows follow,
     when they are not the dataset's whole (`_only_shown`, a list of choices). `reading`: the
     document these rows are for, and nobody else. Rows given as they are have nothing to keep."""
-    if not isinstance(spec, dict) or not ("connection" in spec or "input_key" in spec):
+    if not isinstance(spec, dict) or not ("connection" in spec or "input_key" in spec or "semantic" in spec):
         return rdata.read_dataset(name, spec, cap, tz)
     h = _hash("reading", VERSION, spec, cap, reading) if reading else rows_hash(spec, cap)
     version = generation(root or h)

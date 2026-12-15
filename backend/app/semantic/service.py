@@ -10,6 +10,7 @@ per table.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable
 
@@ -572,3 +573,114 @@ def readers_payload(payload: dict, engines: Engines = default_engines) -> dict:
                 login = reader.get("login") or reader.get("email") or ""
                 lacking.append({"login": str(login), "rules": missing})
     return {"rules": len(model.row_rules), "readers": len(readers), "lacking_count": count, "lacking": lacking}
+
+
+# ── a question as a dataset of a dashboard or a report ───────────────────────
+# (docs/specs/semantic-model-consumers.md, «Reading a model dataset» and «The cache»)
+TOO_LONG = "The model took too long: ask at a coarser grain or filter more"
+
+
+class ModelTimeout(ModelError):
+    """The model did not answer in the seconds a dataset gives it; its query was stopped on the engine's server."""
+
+
+@dataclass
+class FrameAnswer:
+    """A dataset's answer: the rows as a frame (never Python's dicts), and what a consumer is told about it."""
+
+    columns: list[dict]  # [{name, kind, format}], the model's own words for each
+    dtypes: dict[str, str]  # name → the engine's dtype, as a chain read by a report gives it
+    frame: Any  # polars.DataFrame
+    truncated: bool  # more rows than `cap`
+    warnings: list[dict] = field(default_factory=list)
+    no_rows_visible: bool = False  # the row rules let this asker see nothing: the frame is empty, with its columns
+    tables: list[str] = field(default_factory=list)
+    aggregate: str | None = None
+
+
+def _dataset_question(payload: dict, cap: int) -> semcompile.Question:
+    """The question as a dataset asks it: the ceiling of rows is the dataset's (`cap`, not the route's MAX_LIMIT) and
+    a pivot is not a dataset."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("question"), dict):
+        raise ModelError("A model dataset is a question: {measures, attributes, filters, sort}")
+    if payload.get("form") not in (None, "question"):
+        raise ModelError("A dataset asks a question; the wide table is compiled, not asked")
+    raw = {k: v for k, v in payload["question"].items() if k != "limit"}  # a dataset has no limit of its own: the cap
+    question = semcompile.read_question(raw)
+    if question.columns:
+        raise ModelError("A dataset of a model has no columns to spread: ask the attributes and the measures only")
+    question.limit = cap
+    return question
+
+
+def chain_key(payload: dict, cap: int, engines: Engines | None = None) -> str:
+    """What a model dataset's rows are named by in the cache: a digest of the **compiled chain**, and not of the
+    question as it was sent (which holds who asks). The rule values of the asker are read first, as a compile does
+    (one small read of each permissions table, never kept), and the chain holds their resolved values, the tables'
+    sources (their data versions), the aggregate or the wide table chosen, the date literals; with the engine and
+    the cap. So two askers with the same effective rows share one key, two with other values never do, and
+    whoever sees nothing shares the key of everyone who sees nothing. The asker's name is not in it.
+
+    A question that cannot be compiled (a measure gone, a table gone) has a key of its own, made from the sentence
+    that says why: the read that follows says the same and is kept as a failure for a moment, as any other."""
+    import hashlib
+    import json
+
+    from app.engine.query_tag import was_interrupted
+
+    engines = engines or default_engines
+    try:
+        question = _dataset_question(payload, cap)
+        engine = semcompile.check_engine(payload.get("engine"))
+        compiled = compile_payload({**payload, "form": "question"}, engines, question)
+        if compiled["empty"]:
+            what: Any = {"empty": True, "columns": compiled["columns"]}
+        else:
+            plan = compiled["plan"]
+            what = {"bucket": plan["bucket"], "key": plan["input_key"], "operations": plan["operations"]}
+    except Exception as e:  # noqa: BLE001 — a key is still needed for whatever the read will say
+        if was_interrupted(e):
+            raise
+        what, engine = {"cannot": f"{type(e).__name__}: {e}"}, str(payload.get("engine") if isinstance(payload, dict) else "")
+    text = json.dumps({"chain": what, "engine": engine, "cap": cap}, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def query_frame(payload: dict, cap: int, seconds: float, engines: Engines | None = None) -> FrameAnswer:
+    """A question as a dataset of a dashboard or a report reads it: the same compile and the same chain as
+    `query_payload`, run as a preview is, with the rows as a frame and the ceiling `cap` (one more row is looked at,
+    so that «more than the cap» is known: `truncated`). `seconds`: past them the work is interrupted and the engine
+    stops its query on the server; `ModelTimeout` says so. A question the row rules answer with nothing is not an
+    error: an empty frame with its columns, `no_rows_visible`."""
+    import inspect
+    import uuid
+
+    import polars as pl
+
+    from app.engine.query_tag import query_tag
+    from app.semantic.deadline import Overrun, deadline
+
+    engines = engines or default_engines
+    question = _dataset_question(payload, cap)
+    try:
+        # the label every query of this read carries: what the engine kills on the server when the time is over
+        with query_tag(f"tab-model:{uuid.uuid4().hex}"), deadline(seconds):
+            compiled = compile_payload({**payload, "form": "question"}, engines, question)
+            if compiled["empty"]:
+                cols = compiled["columns"]
+                frame = pl.DataFrame({c["name"]: pl.Series(c["name"], [], dtype=pl.Float64 if c["kind"] == "float" else pl.String)
+                                      for c in cols})
+                return FrameAnswer(cols, {n: str(t) for n, t in frame.schema.items()}, frame, False, compiled["warnings"],
+                                   no_rows_visible=True)
+            plan = compiled["plan"]
+            engine = engines(semcompile.check_engine(payload.get("engine")))
+            args: dict[str, Any] = {"limit": question.limit, "use_cache": False, **_wide_hints(payload, plan)}
+            framed = "frame" in inspect.signature(engine.preview).parameters
+            if framed:
+                args["frame"] = True
+            result = engine.preview(DataSource(bucket=plan["bucket"], key=plan["input_key"]), plan["operations"], **args)
+    except Overrun:
+        raise ModelTimeout(TOO_LONG) from None
+    frame = result.frame if framed and result.frame is not None else pl.DataFrame(result.rows)
+    return FrameAnswer(plan["columns"], {c.name: c.dtype for c in result.columns}, frame, bool(result.truncated),
+                       plan["warnings"], tables=plan["tables"], aggregate=plan.get("aggregate"))

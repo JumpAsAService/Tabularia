@@ -397,6 +397,13 @@ dashboards:
   # The room of the rows on the bucket, under cache/: those about to expire leave first. 0 keeps none.
   cacheBucketBytes: 21474836480
 
+# Semantic models read by dashboards and reports (docs/specs/semantic-model-consumers.md): what one
+# dataset that asks a model may have. The cap is the least of this and of dashboards.maxRows /
+# reports.maxRows; past the seconds the query is stopped on the engine's server.
+semantic:
+  datasetMaxRows: 1000000
+  datasetSeconds: 120
+
 # Pixel-perfect reports (docs/specs/reports.md): what one render may read and use. The run
 # workers render them (the `celery` queue, as the Viewer's exports): the pages are laid out by
 # a child process of the worker, the charts drawn by the chartRenderer sidecar below.

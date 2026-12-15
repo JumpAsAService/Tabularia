@@ -642,6 +642,19 @@ class DashboardsSettings(BaseModel):
         return None if v == "" else v
 
 
+class SemanticSettings(BaseModel):
+    """Semantic models read by dashboards and reports (docs/specs/semantic-model-consumers.md).
+
+    env: SEMANTIC__DATASET_MAX_ROWS — the most rows a dataset that asks a model may have: one more
+    stops the tiles that read it, saying so (an answer of a model is aggregated, so it is rarely
+    near). The cap of a dataset is the least of this and of the report's or the dashboard's own.
+    env: SEMANTIC__DATASET_SECONDS — how long the model may take to answer one dataset: past it the
+    query is stopped on the engine's server and the tile says so."""
+
+    dataset_max_rows: int = Field(default=1_000_000, ge=1, le=10_000_000)
+    dataset_seconds: int = Field(default=120, ge=1, le=3600)
+
+
 class SmtpSettings(BaseModel):
     """Email destinations and notices (SMTP connections).
 
@@ -737,6 +750,7 @@ class Settings(BaseSettings):
     placeholders: PlaceholderSettings = Field(default_factory=PlaceholderSettings)
     reports: ReportsSettings = Field(default_factory=ReportsSettings)
     dashboards: DashboardsSettings = Field(default_factory=DashboardsSettings)
+    semantic: SemanticSettings = Field(default_factory=SemanticSettings)
 
     # ─────────────────────────────────────────────────────────────────────────
     # Helper properties for quick access

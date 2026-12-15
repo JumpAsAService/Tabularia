@@ -392,6 +392,13 @@ title = "Dashboards"
 prefixes = ["DASHBOARDS"]
 intro = "What one request for a dashboard's numbers may read. The preview workers compute them (the `preview` queue), with the reports' engine."
 
+[[section]]
+id = "engine-semantic"
+component = "engine"
+title = "Semantic models in dashboards and reports"
+prefixes = ["SEMANTIC"]
+intro = "What a dataset that asks a semantic model may have in a dashboard or a report: the most rows, and the time the model has to answer. The model's own engine answers; the report's DuckDB works on the rows."
+
 # ── Shared ───────────────────────────────────────────────────────────────────
 
 [var.APP__ENV_NAME]
@@ -1392,6 +1399,18 @@ text = "How long the layout of one report may take: past it the child process is
 [var.REPORTS__CHART_URL]
 text = "Where the workers find the chart service: the sidecar on 127.0.0.1 on Kubernetes (`reports.chartRenderer`), the `chart-renderer` service on Compose. Empty = no charts: a report that has one fails, saying so."
 helm = "set on the run workers from `reports.chartRenderer`"
+
+[var.SEMANTIC__DATASET_MAX_ROWS]
+text = "The most rows of a dataset that asks a semantic model, in a dashboard or a report: one more and the tiles that read it say so and how to ask at a coarser grain. The dataset's cap is the least of this and of `DASHBOARDS__MAX_ROWS` or `REPORTS__MAX_ROWS`. An answer of a model is aggregated, so it is rarely near; a million rows of a few columns are some tens of MiB in the preview worker's memory."
+default = "`1000000`"
+type = "integer, 1–10,000,000"
+helm = "`semantic.datasetMaxRows`"
+
+[var.SEMANTIC__DATASET_SECONDS]
+text = "How long the model may take to answer one dataset of a dashboard or a report: past it the query is stopped on the engine's server and the tile says «The model took too long: ask at a coarser grain or filter more». A request's total stays bounded by the dashboards' own time."
+default = "`120`"
+type = "integer, 1–3,600"
+helm = "`semantic.datasetSeconds`"
 
 [var.SMTP__VERIFY_TLS]
 text = "Verify the SMTP server's certificate and name, with STARTTLS and with implicit TLS (465). `false` is the explicit opt-out for a relay with a self-signed certificate: the connection is still encrypted, but to a server nobody vouched for, and it receives the SMTP password."

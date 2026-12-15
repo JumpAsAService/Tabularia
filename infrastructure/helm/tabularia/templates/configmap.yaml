@@ -104,6 +104,9 @@ DASHBOARDS__MAX_ROWS: {{ include "tabularia.env" . }}
 DASHBOARDS__CACHE_SECONDS: {{ include "tabularia.env" (.Values.dashboards.cacheSeconds) }}
 DASHBOARDS__CACHE_TILE_BYTES: {{ include "tabularia.env" (.Values.dashboards.cacheTileBytes) }}
 DASHBOARDS__CACHE_VALKEY_BYTES: {{ include "tabularia.env" (.Values.dashboards.cacheValkeyBytes) }}
+# Semantic models read by dashboards and reports (docs/specs/semantic-model-consumers.md)
+SEMANTIC__DATASET_MAX_ROWS: {{ include "tabularia.env" (.Values.semantic.datasetMaxRows) }}
+SEMANTIC__DATASET_SECONDS: {{ include "tabularia.env" (.Values.semantic.datasetSeconds) }}
 DASHBOARDS__CACHE_BUCKET_BYTES: {{ include "tabularia.env" (.Values.dashboards.cacheBucketBytes) }}
 
 CACHE__TTL_SECONDS: {{ include "tabularia.env" (.Values.cache.ttlSeconds) }}
