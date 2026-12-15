@@ -138,6 +138,10 @@ type GitSettingsOut struct {
 	OldestWaitingAt *time.Time `json:"oldest_waiting_at"`
 	NextTryAt       *time.Time `json:"next_try_at"`
 	AllowHTTP       bool       `json:"allow_http"`
+	// the semantic models that have a file in the repository (the published ones), and the commits of a model's file waiting
+	// (docs/specs/semantic-model-git.md): the queue is shared with the flows'
+	ModelsPublished int64 `json:"models_published"`
+	ModelsWaiting   int64 `json:"models_waiting"`
 	// following a branch (docs/specs/flow-git-follow.md)
 	Mode             string     `json:"mode"`
 	WebhookSecretSet bool       `json:"webhook_secret_set"`
@@ -180,6 +184,12 @@ func gitOut(ctx context.Context, d *Deps) (*GitSettingsOut, error) {
 		return nil, err
 	}
 	out.OldestWaitingAt, out.NextTryAt = utcp(out.OldestWaitingAt), utcp(out.NextTryAt)
+	err = d.DB.QueryRow(ctx, `SELECT (SELECT count(*) FROM semantic_models WHERE published_version IS NOT NULL),
+		(SELECT count(*) FROM git_outbox WHERE done_at IS NULL AND kind IN ('write', 'remove') AND path LIKE '%' || $1)`, gitModelExt).
+		Scan(&out.ModelsPublished, &out.ModelsWaiting)
+	if err != nil {
+		return nil, err
+	}
 	err = d.DB.QueryRow(ctx, `SELECT count(*) FILTER (WHERE applied_blob = blob), count(*) FILTER (WHERE applied_blob IS DISTINCT FROM blob)
 		FROM git_follow_files`).Scan(&out.FilesApplied, &out.FilesWaiting)
 	if err != nil {
@@ -367,7 +377,7 @@ func putGitSettings(d *Deps) adminHandler {
 				}
 			}
 			if writeAll {
-				return q.gitQueueAll(tx, in.Folder, "Tabularia: every published flow")
+				return q.gitQueueAll(tx, in.Folder, "Tabularia: every published flow and semantic model")
 			}
 			return nil
 		})
@@ -522,7 +532,7 @@ func gitWriteAll(d *Deps) adminHandler {
 			if err := gitQueueLocked(ctx, tx); err != nil {
 				return err
 			}
-			return q.gitQueueAll(tx, s.Folder, "Tabularia: every published flow")
+			return q.gitQueueAll(tx, s.Folder, "Tabularia: every published flow and semantic model")
 		}); err != nil {
 			adminFail(d, w, "git: queueing every flow", err)
 			return
@@ -644,9 +654,12 @@ func gitPaths(folder string, cat *flowCatalog, f *flowRow) (plain, withID string
 // gitCatalog is the catalog the files are written with: every object by its name and folder,
 // whoever publishes (the file is the same whoever writes it, and another installation matches
 // its objects by those names).
-func (q *request) gitCatalog() (*flowCatalog, error) {
+func (q *request) gitCatalog() (*flowCatalog, error) { return q.gitCatalogOn(q.d.DB) }
+
+// gitCatalogOn is gitCatalog read through `db`: a transaction sees the folders as it has changed them.
+func (q *request) gitCatalogOn(db gitQueryer) (*flowCatalog, error) {
 	c := &flowCatalog{q: q, parents: map[int64]*int64{}, names: map[int64]string{}, readable: map[int64]bool{}, editable: map[int64]bool{}}
-	rows, err := q.d.DB.Query(q.ctx, `SELECT id, name, parent_id FROM projects`)
+	rows, err := db.Query(q.ctx, `SELECT id, name, parent_id FROM projects`)
 	if err != nil {
 		return nil, err
 	}
@@ -757,7 +770,7 @@ func (q *request) gitQueueRemove(tx pgx.Tx, f *flowRow, message string) error {
 	return err
 }
 
-// gitQueueAll queues one commit making the folder hold exactly every published flow, in the
+// gitQueueAll queues one commit making the folder hold exactly every published flow and semantic model, in the
 // caller's transaction (which holds gitQueueLock). A flow keeps the place it has when it is
 // still its own: two flows of one name do not swap their files.
 func (q *request) gitQueueAll(tx pgx.Tx, folder string, message string) error {
@@ -826,6 +839,15 @@ func (q *request) gitQueueAll(tx pgx.Tx, folder string, message string) error {
 	if _, err := tx.Exec(q.ctx, `UPDATE flows SET git_path = NULL WHERE published_definition IS NULL AND git_path IS NOT NULL`); err != nil {
 		return err
 	}
+	// the published semantic models are in the same folder (docs/specs/semantic-model-git.md): the entry makes it
+	// hold exactly both kinds of file
+	models, err := q.gitModelFiles(tx, folder, cat)
+	if err != nil {
+		return err
+	}
+	for p, content := range models {
+		files[p] = content
+	}
 	body, err := json.Marshal(files)
 	if err != nil {
 		return err
@@ -870,7 +892,7 @@ func publishCommitMessage(f *flowRow, version int64, message, forced string) str
 }
 
 // gitFolderMoved queues the move of the files of the published flows under a folder renamed or
-// moved; nothing when Git does not write.
+// moved; nothing when Git does not write. (The models' files move in the transaction of the folder's own change.)
 func (q *request) gitFolderMoved(folder int64, name string) error {
 	return pgx.BeginFunc(q.ctx, q.d.DB, func(tx pgx.Tx) error {
 		if err := gitQueueLocked(q.ctx, tx); err != nil {

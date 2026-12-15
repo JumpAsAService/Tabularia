@@ -47,8 +47,8 @@ function applies(a: RowAction, r: RowFacts): boolean {
     case 'rename': return r.kind !== 'connection' && !r.gitManaged
     // (nor a stream consumer: it is not copied, and keeps to its folder)
     case 'duplicate': return r.kind !== 'folder' && r.kind !== 'stream'
-    // the flow as a JSON file, to import it elsewhere
-    case 'exportJson': return r.kind === 'flow'
+    // the flow, or the semantic model, as a JSON file, to import it elsewhere
+    case 'exportJson': return r.kind === 'flow' || r.kind === 'semantic'
     case 'move': return !(r.kind === 'folder' && r.fixedFolder) && !r.gitManaged && r.kind !== 'stream'
     case 'delete': return !(r.kind === 'folder' && r.fixedFolder) && !r.gitManaged
   }

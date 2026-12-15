@@ -56,6 +56,9 @@ func init() {
 			route(http.MethodDelete, "/semantic-models/{model_id}", deleteSemanticModel),
 			route(http.MethodPost, "/semantic-models/{model_id}/publish", publishSemanticModel),
 			route(http.MethodPost, "/semantic-models/{model_id}/duplicate", duplicateSemanticModel),
+			route(http.MethodGet, "/semantic-models/{model_id}/export", exportSemanticModel),
+			route(http.MethodPost, "/projects/{project_id}/semantic-models/import/plan", planSemanticImport),
+			route(http.MethodPost, "/projects/{project_id}/semantic-models/import", importSemanticModel),
 			route(http.MethodGet, "/semantic-models/{model_id}/versions", listSemanticModelVersions),
 			route(http.MethodGet, "/semantic-models/{model_id}/versions/{version}", getSemanticModelVersion),
 			route(http.MethodPost, "/semantic-models/{model_id}/versions/{version}/restore", restoreSemanticModelVersion),
@@ -568,7 +571,8 @@ func updateSemanticModel(d *Deps, w http.ResponseWriter, r *http.Request, p *aut
 	}
 	// only what the request sent: a field written back as it was read before the lock would
 	// undo a rename or a move made meanwhile (the store checks the folder under the lock)
-	ch := semanticmodels.Changes{Folder: m.ProjectID}
+	// with Git on, a published model's file moves with its name and its folder, in the same transaction
+	ch := semanticmodels.Changes{Folder: m.ProjectID, After: d.req(w, r, p).gitModelChangedTx}
 	if in.Name != nil || target != m.ProjectID {
 		ch.Name = &name
 	}
@@ -667,8 +671,9 @@ func publishSemanticModel(d *Deps, w http.ResponseWriter, r *http.Request, p *au
 	}
 	// keys that repeat do not stop the publication: they are the warning every answer carries, written
 	// with the version in one transaction (two publications at once leave the winner's)
-	pub, err := d.semanticStore().PublishChecked(ctx, m.ID, m.ProjectID, m.Draft, p.User.ID, semanticmodels.NotePublished,
-		semanticmodels.NewCheck(time.Now(), nil, m.Draft, checked.Keys, checked.Warnings))
+	// (with Git on, the publication's commit waits in the same transaction: docs/specs/semantic-model-git.md)
+	pub, err := d.semanticStore().PublishCheckedIn(ctx, m.ID, m.ProjectID, m.Draft, p.User.ID, semanticmodels.NotePublished,
+		semanticmodels.NewCheck(time.Now(), nil, m.Draft, checked.Keys, checked.Warnings), d.req(w, r, p).gitModelPublishedTx(m.PublishedVersion != nil))
 	if err != nil {
 		semanticFailure(d, w, "semantic models: publishing the model", err, smNameClash)
 		return
@@ -733,7 +738,15 @@ func deleteSemanticModel(d *Deps, w http.ResponseWriter, r *http.Request, p *aut
 		fail(d, w, "semantic models: the aggregate files", err)
 		return
 	}
+	q := d.req(w, r, p)
 	err = d.semanticStore().DeleteKeeping(ctx, m.ID, m.ProjectID, func(ctx context.Context, tx pgx.Tx) (*trash.Keeper, error) {
+		// with Git on, its file leaves the repository, in order, before the model's rows leave (docs/specs/semantic-model-git.md)
+		if err := gitQueueLocked(ctx, tx); err != nil {
+			return nil, err
+		}
+		if err := q.gitModelDeletedTx(tx, m.ID); err != nil {
+			return nil, err
+		}
 		return d.trashOpen(ctx, tx, &p.User, "semantic_model", m.ID, m.Name, &m.ProjectID)
 	})
 	if err != nil {

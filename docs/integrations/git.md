@@ -19,7 +19,7 @@ as before. To try it on one computer, with a Git server in the cluster, see
 |---|---|
 | Which server | Any Git server reachable over **HTTPS**, with a **token** (an access token the server issues, used as the password) |
 | How many repositories | One per installation |
-| What goes in it | The **published version** of every flow, as the [export file](../capabilities/flows.md#export-and-import-a-flow): its settings and every object it uses named by kind, name and folder. **No secret**, no draft, no data, no connection |
+| What goes in it | The **published version** of every flow (and of every [semantic model](#semantic-models-in-the-same-repository)), as the [export file](../capabilities/flows.md#export-and-import-a-flow): its settings and every object it uses named by kind, name and folder. **No secret**, no draft, no data, no connection |
 | Where | `<folder>/<the flow's folders>/<the flow's name>.tabularia-flow.json`, under a folder of the repository (`tabularia` by default) |
 | When | One commit per publication, within seconds. Its message is the publication's message; its author is the person who published; the committer is «Tabularia» (configurable, [below](#good-to-know)) |
 | Who | Administrators configure it in **Administration → Git**; observers see its state. Publishing is unchanged |
@@ -65,6 +65,40 @@ field empty keeps it. It never appears in a log or in the audit.
   token makes the queue try again at once.
 - The entries of the queue already written stay 90 days as a record, then are deleted.
 - Each commit's message ends with the flow's name, its version and its file's path.
+
+## Semantic models in the same repository
+
+The [semantic models](../capabilities/semantic-models.md#export-import-and-git) are in the repository
+too, with nothing more to configure: the same repository, branch, folder, user name and token as
+the flows. A model is a small JSON document that says what the data means, and a review of a
+measure's formula in a merge request is worth more than the same change made in a designer nobody
+reads the history of.
+
+| What | How |
+|---|---|
+| What goes in it | The **published version** of every model, as the [export file](../capabilities/semantic-models.md#export-and-import-a-model) (its name and description as they are at that moment, its definition, and every datasource and folder it names by kind, name and folder), in indented JSON with sorted keys, without the version of the application (an upgrade rewrites nothing): the file changes only when the model does, and a formula's `<` and `>` are written as they are. **No secret and no data**: not its drafts, versions, schedule, runs or aggregate files |
+| Where | `<folder>/<the model's folders>/<the model's name>.tabularia-semantic-model.json`, in the **same tree as the flows**. The ending tells the kind of file: a flow and a model of one name in one folder never meet. The same rules as the flows for the characters a path cannot hold; two models whose names become the same path do not share a file: the one with the lower id keeps `<name>.…` and the others carry their id, `<name> (<id>).…`. When that changes (a model is published, renamed, moved, trashed or restored) the files of the others move in the same commits, so a model never has two files and never loses its file to another |
+| When | One commit per **publication**, in the publication's own transaction: it is never lost, and a repository that does not answer never makes the publication fail (the commit waits). Its message is «Publish «name»» with the model's name, its version and its file's path; its author is the person who published. Saving a draft, restoring a version into the draft, running or scheduling the model write nothing |
+
+What happens to the files is what happens to the flows':
+
+- **Publishing** writes the file (a publication that changes nothing in the file makes no commit).
+- **Renaming or moving** a published model, changing its description, or renaming or moving a folder
+  that holds published models, rewrites its file at once (a commit «Move …» that removes the old path
+  and writes the new one). A model never published has no file.
+- **Moving a model to the trash** removes its file; **restoring** it writes it again, if it was
+  published.
+- **Write every published flow and semantic model now** (and the first time Git is switched on, or the
+  repository, branch or folder changes) makes one commit after which the folder holds **exactly** the
+  published ones of both kinds.
+
+The files hold the models of **all** folders, with the folders' names in their paths, and the names
+of the datasources a model's row rules read their permissions from (never their data). Whoever can
+read the repository sees every model's definition, whatever its folder's permissions say. The
+panel shows how many models have a file and how many commits of a model's file wait.
+
+An installation that **follows a branch** reads the flows' files only for now; the models' files are
+not applied there.
 
 ## When Git does not answer
 
@@ -232,4 +266,5 @@ what stops it; the commit followed and when it was read; and **Check now**.
 - [Draft and published version](../capabilities/flows.md#draft-and-published-version)
 - [Tests of a flow](../capabilities/flows.md#tests-of-a-flow)
 - [Export and import a flow](../capabilities/flows.md#export-and-import-a-flow)
+- [Semantic models: export, import and Git](../capabilities/semantic-models.md#export-import-and-git)
 - [Spec: an installation follows a branch](../specs/flow-git-follow.md)

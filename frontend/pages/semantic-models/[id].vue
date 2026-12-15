@@ -15,7 +15,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch
 import { useI18n } from 'vue-i18n'
 import { onBeforeRouteLeave } from 'vue-router'
 import {
-  CalendarClock, CircleAlert, CircleCheck, CircleX, Copy, Cuboid, LoaderCircle, RefreshCw, RotateCcw, Save, Send, ShieldCheck, Trash2, TriangleAlert, X,
+  CalendarClock, CircleAlert, CircleCheck, CircleX, Copy, Cuboid, FileJson, LoaderCircle, RefreshCw, RotateCcw, Save, Send, ShieldCheck, Trash2, TriangleAlert, X,
 } from 'lucide-vue-next'
 import { errMessage } from '~/composables/useApi'
 import { keyNames, platformIsMac } from '~/composables/appKeys'
@@ -400,6 +400,21 @@ async function duplicate() {
   try {
     const copy = await api.duplicate(id)
     navigateTo(`/semantic-models/${copy.id}`)
+  } catch (e) {
+    toast.error(errMessage(e))
+  } finally {
+    busy.value = ''
+  }
+}
+
+// the model as a JSON file (docs/specs/semantic-model-git.md): the draft for who edits it, the published version for
+// whoever only reads (the page shows them that one); a version of the list has its own button
+async function exportFile(version?: number) {
+  const m = detail.value
+  if (!m || busy.value) return
+  busy.value = 'other'
+  try {
+    await api.exportFile(id, m.name, version ?? (editable.value ? undefined : m.published_version ?? undefined))
   } catch (e) {
     toast.error(errMessage(e))
   } finally {
@@ -886,6 +901,10 @@ const published = computed(() => detail.value?.published_version ?? null)
           </span>
 
           <div class="acts">
+            <button type="button" class="ib" :disabled="!!busy || (!editable && published == null)" data-export
+                    :title="editable ? $t('semanticImport.exportDraftTitle') : $t('semanticImport.exportTitle')" :aria-label="$t('semanticImport.menuExport')" @click="exportFile()">
+              <FileJson :size="14" />
+            </button>
             <template v-if="editable">
               <button type="button" :disabled="!!busy || !dirty" :title="saveHint" data-save @click="save">
                 <LoaderCircle v-if="busy === 'save'" :size="14" class="spin" /><Save v-else :size="14" /> {{ $t('semanticModels.save') }}
@@ -1007,6 +1026,7 @@ const published = computed(() => detail.value?.published_version ?? null)
                   <span class="vn">v{{ v.version }}</span>
                   <span class="muted small">{{ fmtx.dateTime(v.created_at) }}<template v-if="v.created_by"> · {{ v.created_by }}</template></span>
                   <span v-if="v.published" class="tag st published">{{ $t('semanticModels.current') }}</span>
+                  <button type="button" class="mini" :disabled="!!busy" :title="$t('semanticImport.exportVersionTitle', { version: v.version })" data-export-version @click="exportFile(v.version)"><FileJson :size="12" /> {{ $t('semanticImport.exportVersion') }}</button>
                   <button v-if="editable" type="button" class="mini" :disabled="!!busy" @click="restore(v)"><RotateCcw :size="12" /> {{ $t('semanticModels.restore') }}</button>
                 </li>
               </ul>
@@ -1119,6 +1139,7 @@ const published = computed(() => detail.value?.published_version ?? null)
 .versions li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .vn { font-weight: 600; font-size: 13px; }
 .mini { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+.mini + .mini { margin-left: 0; }
 @media (max-width: 1100px) { .work.diagram { grid-template-columns: 220px minmax(0, 1fr) 280px; } .work.diagram.ro { grid-template-columns: minmax(0, 1fr) 280px; } .work.question { grid-template-columns: 240px minmax(0, 1fr); } }
 @media (max-width: 900px) {
   .work.diagram, .work.diagram.ro { grid-template-columns: minmax(0, 1fr); }

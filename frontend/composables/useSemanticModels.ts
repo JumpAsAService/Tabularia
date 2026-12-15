@@ -224,6 +224,63 @@ export interface SemanticChecked {
   last_check: SemanticLastCheck | null
 }
 
+// ── A model as a JSON file: export, and import with the matching of its references ─────────
+// (docs/specs/semantic-model-git.md, step 1)
+
+export type SemanticRefKind = 'datasource' | 'folder'
+
+export interface SemanticImportCandidate {
+  id: number
+  name: string
+  folder: string[]
+}
+
+export interface SemanticImportReference {
+  ref: string // «datasource:12»: what the file calls it
+  kind: SemanticRefKind
+  id?: number
+  name?: string
+  folder?: string[]
+  /** `row_rule_permissions`: decides who sees which rows, never guessed, never left out; `materialized`: may be left live */
+  role?: 'row_rule_permissions' | 'materialized'
+  /** what holds it in the model, in words (a table in two roles has two) */
+  where: string[]
+  /** the columns the model reads from it, and the ones the matched datasource lacks (when its columns are known) */
+  uses: string[]
+  missing: string[]
+  columns_known: boolean
+  /** what the plan found here: null when nothing matches */
+  match: SemanticImportCandidate | null
+  how: 'same' | 'path' | 'name' | 'chosen' | ''
+  candidates: SemanticImportCandidate[]
+}
+
+export interface SemanticImportPlan {
+  name: string
+  description: string
+  /** the model of that name in the folder: what replacing its draft would lose */
+  existing: { id: number, published: boolean, draft_hash: string, draft_changed: boolean } | null
+  references: SemanticImportReference[]
+  /** the engine the file names, and whether it can be used here; null when it names none */
+  engine: { name: string, available: boolean, usable: string[] } | null
+  /** the table the draft would write, in the folder it is matched to, is one another model writes: `datasource` (that model
+   *  wrote it) or `origin` (the file comes from this installation and its model still exists); `model` is empty for a model
+   *  the person cannot see */
+  materialized_clash: { name: string, reason: 'datasource' | 'origin', model: string } | null
+}
+
+export interface SemanticImportBody {
+  file: unknown
+  file_name: string
+  mode: 'new' | 'replace_draft'
+  model_id?: number
+  base_hash?: string
+  /** ref -> chosen id; null = none (only the materialized folder may be left out); a ref not here takes the plan's match */
+  matches: Record<string, number | null>
+}
+
+const SEMANTIC_FILE_SUFFIX = '.tabularia-semantic-model.json'
+
 /** A model of the list as a row of Explore: the detail's own fields without the draft. */
 export function semanticListed(d: SemanticModelDetail): SemanticModel {
   const { model: _model, draft_hash: _hash, ...listed } = d
@@ -288,6 +345,41 @@ export function useSemanticModels() {
     update: (id: number, body: SemanticModelUpdate) =>
       apiFetch<SemanticModelDetail>(`/semantic-models/${id}`, { method: 'PATCH', body }),
     duplicate: (id: number) => apiFetch<SemanticModelDetail>(`/semantic-models/${id}/duplicate`, { method: 'POST' }),
+    /** the model as a JSON file (no secret and no data in it), downloaded under the name the server gives: the draft,
+     * or the published version `version` */
+    exportFile: async (id: number, fallbackName = 'model', version?: number): Promise<string> => {
+      // loaded here: this file is imported by tests that load nothing of the app's runtime
+      const { fileNameFromDisposition } = await import('~/composables/useApi')
+      const { unwrapBlobError } = await import('~/composables/flowEditorRules')
+      let disposition: string | null = null
+      let blob: Blob
+      try {
+        blob = await apiFetch<Blob>(`/semantic-models/${id}/export`, {
+          responseType: 'blob',
+          ...(version != null ? { query: { version } } : {}),
+          onResponse: ({ response }: { response: Response }) => { disposition = response.headers.get('content-disposition') },
+        })
+      } catch (e) {
+        throw await unwrapBlobError(e) // the reason arrives as a Blob: read it for `errMessage`
+      }
+      const filename = fileNameFromDisposition(disposition)
+        ?? `${fallbackName.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'model'}${SEMANTIC_FILE_SUFFIX}`
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = filename
+      a.click()
+      URL.revokeObjectURL(url)
+      return filename
+    },
+    /** the matching of a file's references with this installation (the choices so far applied); writes nothing */
+    planImport: (projectId: number, file: unknown, matches?: Record<string, number | null>, modelId?: number) =>
+      apiFetch<SemanticImportPlan>(`/projects/${projectId}/semantic-models/import/plan`, {
+        method: 'POST', body: { file, ...(matches ? { matches } : {}), ...(modelId != null ? { model_id: modelId } : {}) },
+      }),
+    /** writes the model as a draft (new, or in place of a draft) once the person has confirmed the matching */
+    importModel: (projectId: number, body: SemanticImportBody) =>
+      apiFetch<SemanticModelDetail>(`/projects/${projectId}/semantic-models/import`, { method: 'POST', body }),
     remove: (id: number) => apiFetch<void>(`/semantic-models/${id}`, { method: 'DELETE' }),
     /** freezes the draft as the next version and makes it the one consumers use (EDIT); with the hash of the draft
      * the person looked at, a draft saved by someone else since is a 409 and nothing is published */

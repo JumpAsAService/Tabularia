@@ -25,6 +25,7 @@ Tabularia reads like any datasource.
 | Row rules | Each person sees only the rows a permissions datasource allows them; whoever is not in it sees none |
 | Engines | ClickHouse (external or chDB), BigQuery and DuckDB, the same answer on each; not Polars |
 | Permissions | VIEW on the folder to open and ask it, EDIT to change and publish it, RUN to refresh and schedule it |
+| As a file, and in Git | [Export as JSON and import](#export-and-import-a-model) with a matching window; with [Git](#the-models-in-git) on, every publication is a commit of the model's file |
 
 ## When you need one
 
@@ -603,8 +604,60 @@ Then **Publish**: a colleague with VIEW on the folder asks the same model withou
   XMLA endpoint, data APIs and the assistant. For now they read its materialized table, a
   datasource, and the API above asks it directly.
 - Row-level security on datasources themselves (a table read by a flow or a notebook): it holds
+## Export, import and Git
+
+### Export and import a model
+
+A model can leave as a **JSON file** and arrive as another model: to copy it from a test to a
+production installation, as a backup, or to hand it to a colleague.
+
+- **Export**: the designer's top bar has **Export as JSON** (the saved draft, or, for whoever only
+  reads, the published version), each version of the list has its own **Export**, and Explore's row menu
+  has **Export as JSON**. The file (`<name>.tabularia-semantic-model.json`) holds the model's name,
+  description and definition, and, for every datasource and folder it names, a label: its kind, name,
+  folder and the columns the model reads from it. It holds **no data and no secret**, and not the
+  model's versions, schedule, runs, aggregate files or who may see it. An object you cannot see is
+  listed by kind and id only, with no name (it can then be matched only by hand). Two exports of the
+  same version made by the same person are the same file; the file Tabularia keeps in Git is the same
+  without the application's version, so it changes only when the model does.
+- **Import**: a folder's **New → Import a semantic model…** (also the empty folder's button) asks for
+  the file and opens the **matching window**, which shows what the file names and what it will be
+  bound to here. Nothing is written before **Import**, and what is written is **a draft: an import
+  never publishes**.
+
+The window matches each datasource by its **name in a folder of the same path**, or by its name when
+only one datasource has it; a file exported by the same installation is matched by id. The
+datasource of a **row rule's permissions** is different: it decides who sees which rows, so a
+namesake in another folder is never guessed. It is matched only by the same name in the same folder
+path (and not even then when two datasources share that name and path), or chosen by you, and it cannot be left out. Every datasource has to be matched or chosen
+(you may choose among the datasources you can read) before the model can be imported. The folder a
+materialized model writes to may be left out: the draft is then **live**, and the window says so. It is
+also proposed live when the table the copy would write, in that folder, is the one another model writes (an
+import into the same installation keeps the table's name and folder): a run of the copy would write over it. A
+matched datasource that lacks a column the model reads, or an engine that is not available here,
+is warned about: the draft is saved all the same, and **Verify** shows each item.
+
+When a model of that name is already in the folder you choose between **a new model** (its name gets
+a number, «Sales (1)») and **replacing the draft** of that model. A draft has no history (only the
+published versions do): the window says what is lost, whether the draft differs from the published
+version, and a draft saved by someone else since the window was opened is refused. The model's name
+and description stay, and the published version is untouched.
+
+The file's `format_version` is 1: a later Tabularia reads every earlier one, and an older one
+refuses a later format with a sentence. A file is at most 5 MB.
+
+### The models in Git
+
+With [Git](../integrations/git.md#semantic-models-in-the-same-repository) switched on in
+**Administration → Git**, every **publication** of a model is a commit of its file, in the same
+repository and folder as the flows, within seconds: `<folder>/<the model's folders>/<its name>.tabularia-semantic-model.json`,
+with the published version's JSON, the publication's author and a message that names the model and
+its version. A rename, a move, the trash and a restore follow; a draft is never written; a repository
+that does not answer never makes a publication fail. The file is the export of that version.
+
   only through the model.
-- **Git** for models.
+- **Production following a branch with models**: the models' files are written to Git, but an
+  installation that follows a branch does not apply them yet.
 
 ## Related
 
@@ -613,3 +666,4 @@ Then **Publish**: a colleague with VIEW on the folder asks the same model withou
 - [Engines](engines.md), [Report functions](report-functions.md): where it runs, the formulas
 - [The trash](trash.md), [OpenLineage](../openlineage.md): deleting a model, and its runs in your catalog
 - [Permissions](../governance/permissions.md)
+- [Flows in Git](../integrations/git.md#semantic-models-in-the-same-repository): the models' files in the repository

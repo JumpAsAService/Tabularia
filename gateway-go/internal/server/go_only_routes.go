@@ -174,6 +174,10 @@ var goOnlyRoutes = []struct {
 	// who may be asked as, and who writes a row rule's permissions (api/semantic_models_writers.go)
 	{after: "/semantic-models/{model_id}/schedule", route: pyRoute{path: "/semantic-models/{model_id}/ask-as", methods: []string{"GET"}, regex: `^/semantic\-models/(?P<model_id>[^/]+)/ask\-as$`}},
 	{after: "/semantic-models/{model_id}/ask-as", route: pyRoute{path: "/semantic-models/{model_id}/rule-writers", methods: []string{"GET"}, regex: `^/semantic\-models/(?P<model_id>[^/]+)/rule\-writers$`}},
+	// a model as a JSON file, and back (api/semantic_models_portable.go)
+	{after: "/semantic-models/{model_id}/rule-writers", route: pyRoute{path: "/semantic-models/{model_id}/export", methods: []string{"GET"}, regex: `^/semantic\-models/(?P<model_id>[^/]+)/export$`}},
+	{after: "/semantic-models/{model_id}/export", route: pyRoute{path: "/projects/{project_id}/semantic-models/import/plan", methods: []string{"POST"}, regex: `^/projects/(?P<project_id>[^/]+)/semantic\-models/import/plan$`}},
+	{after: "/projects/{project_id}/semantic-models/import/plan", route: pyRoute{path: "/projects/{project_id}/semantic-models/import", methods: []string{"POST"}, regex: `^/projects/(?P<project_id>[^/]+)/semantic\-models/import$`}},
 }
 
 // mainRoutes is the main application's table: FastAPI's, with the Go-only routes in place.

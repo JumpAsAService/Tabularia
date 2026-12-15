@@ -269,6 +269,8 @@ const ACTION_META = computed<Record<string, { icon: any; color: string; label: s
     'semantic_model.update': { icon: Cuboid, color: u.accent, label: t('audit.semanticModelUpdateAction') },
     'semantic_model.publish': { icon: Cuboid, color: u.violet, label: t('audit.semanticModelPublishAction') },
     'semantic_model.restore': { icon: Cuboid, color: u.accent, label: t('audit.semanticModelRestoreAction') },
+    'semantic_model.import': { icon: Cuboid, color: u.accent, label: t('audit.semanticModelImportAction') },
+    'semantic_model.export': { icon: Cuboid, color: u.muted, label: t('audit.semanticModelExportAction') },
     'semantic_model.delete': { icon: Cuboid, color: u.danger, label: t('audit.semanticModelDeleteAction') },
     'semantic_model.query': { icon: Cuboid, color: u.muted, label: t('audit.semanticModelQueryAction') },
     'semantic_model.run': { icon: Cuboid, color: u.violet, label: t('audit.semanticModelRunAction') },

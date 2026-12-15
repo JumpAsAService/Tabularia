@@ -1095,5 +1095,7 @@ Where the text above was silent, the gateway (`semanticmodels/check.go`, `api/se
 - **Time intelligence.**
 - **Row-level security on datasources** themselves (on every path to a parquet: flows,
   notebooks, exports): here it holds only through the model.
-- **Polars** as a model's engine; **Git** for models (the flow Git code is generic enough
-  to be reused later).
+- **Polars** as a model's engine.
+- **A following installation applying models' files** (step 3 of [semantic-model-git.md](semantic-model-git.md)):
+  export and import as a file, and the models written to Git, are done; production following a branch with
+  models is pending.

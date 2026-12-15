@@ -325,6 +325,13 @@ const tone = computed<'off' | 'ok' | 'error' | 'waiting'>(() => {
               <small v-if="facts.waitingSince">{{ $t('adminGit.since', { when: fmt.dateTime(facts.waitingSince) }) }}</small>
             </dd>
           </div>
+          <div data-testid="git-model-files">
+            <dt>{{ $t('adminGit.modelFiles') }}</dt>
+            <dd>
+              {{ $t('adminGit.modelFilesValue', { n: fmt.count(state.models_published ?? 0) }) }}
+              <small v-if="state.models_waiting">{{ $t('adminGit.modelFilesWaiting', { n: fmt.count(state.models_waiting) }) }}</small>
+            </dd>
+          </div>
         </dl>
         <template v-if="!following">
         <p v-if="facts.error" class="last-error">

@@ -25,6 +25,9 @@ export interface AdminGitState {
   last_error: string | null
   last_error_at: string | null
   waiting: number
+  // the semantic models that have a file in the repository (the published ones), and the commits of a model's file waiting
+  models_published?: number
+  models_waiting?: number
   oldest_waiting_at: string | null
   next_try_at: string | null
   allow_http: boolean

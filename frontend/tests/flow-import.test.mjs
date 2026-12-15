@@ -33,7 +33,7 @@ test('the export choice in Flows and the row command in Explore', () => {
   assert.ok(!L.rowActions({ kind: 'datasource' }).some((a) => a.id === 'exportJson'))
   assert.ok(!L.rowActions({ kind: 'flow', locked: true }).some((a) => a.id === 'exportJson'))
   assert.match(browser, /exportJson: 'flowImport\.menuExport'/)
-  assert.match(browser, /case 'exportJson': exportFlowJson\(r\)/)
+  assert.match(browser, /case 'exportJson': exportJsonOf\(r\)/)
 })
 
 test('«Import a flow…» is in the folder\'s New menu and in the empty folder', () => {

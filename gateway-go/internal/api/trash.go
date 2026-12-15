@@ -309,6 +309,9 @@ func restoreTrash(d *Deps) adminHandler {
 			if err == nil && refusal == nil && back.Kind == "flow" {
 				err = q.gitRestoredTx(tx, back.ObjectID)
 			}
+			if err == nil && refusal == nil && back.Kind == "semantic_model" {
+				err = q.gitModelRestoredTx(tx, back.ObjectID)
+			}
 			if err != nil {
 				return err
 			}

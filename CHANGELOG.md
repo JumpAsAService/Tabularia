@@ -39,6 +39,13 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
     group that refreshes it; it asks the same permissions as every other object. A run of a model
     is reported to OpenLineage as a SQL script's is. Not yet: time intelligence, many-to-many
     joins, dashboards, XMLA and data APIs asking a model in its own terms.
+  - **A model as a JSON file, and in Git.** **Export as JSON** (the designer, a version, Explore's
+    row menu) writes the model with a label for each datasource and folder it names, and **New →
+    Import a semantic model…** matches them here in a window before anything is written, as a draft,
+    never published; the permissions datasource of a row rule is never matched to a lone namesake.
+    With Git on in **Administration → Git**, every publication of a model is a commit of its file in
+    the same repository as the flows (`….tabularia-semantic-model.json`). No database change.
+    Guide: [Semantic models](docs/capabilities/semantic-models.md#export-import-and-git).
 
 - **Explore shows a folder as cards.** A switch beside the filter turns the list into cards: the
   subfolders in a row on top, then the objects grouped by kind, each with its icon, name and state.

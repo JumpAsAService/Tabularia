@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/apidocs"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/semanticmodels"
 )
 
 // The reference of the semantic models (see openapi_registry.go).
@@ -73,7 +74,7 @@ func init() {
 			Description: "Renames or moves the model (`project_id`: needs EDIT on the destination too, and reading every datasource its draft and its published version read), changes its description, " +
 				"or saves its draft (`model`, with the `base_hash` it was opened from: if someone saved another draft since, the answer is a 409). " +
 				"Needs EDIT. A draft is checked in its shape, and every datasource it names must exist and be readable by the caller; " +
-				"the expressions are not read here.",
+				"the expressions are not read here. With Git on, renaming or moving a published model, or changing its description, rewrites its file in the repository (a commit of its own).",
 			Body: semanticUpdateIn{},
 			Responses: []apidocs.Resp{apidocs.OK(semanticModelDetail{}), noFolderEdit,
 				apidocs.Err(404, "No such semantic model, or one the caller may not see, or the destination folder was not found"),
@@ -81,7 +82,7 @@ func init() {
 		},
 		apidocs.Op{
 			Method: "DELETE", Path: "/semantic-models/{model_id}", Tag: tag, Summary: "Delete Semantic Model",
-			Description: "Moves the model, with its versions, to the trash. Needs EDIT. Its runs stay in the history.",
+			Description: "Moves the model, with its versions, to the trash. Needs EDIT. Its runs stay in the history. With Git on, a published model's file is removed from the repository; a restore writes it again.",
 			Responses:   []apidocs.Resp{{Code: 204, Description: "Deleted"}, noFolderEdit, notFound, moved},
 		},
 		apidocs.Op{
@@ -93,7 +94,8 @@ func init() {
 				"published; keys that repeat do not stop it, they are saved as the model's `last_check` and every answer carries them as warnings; " +
 				"an engine that does not answer stops it (503): a model that was not verified is not published. " +
 				"The body is optional: with the `base_hash` of the draft the caller looked at (the `draft_hash` of the model), a draft saved " +
-				"by someone else since is a 409 (as a save's) and nothing is published.",
+				"by someone else since is a 409 (as a save's) and nothing is published. With Git on (Administration → Git, writing mode), the published version's file is committed to the repository " +
+				"in the same transaction (a publication that changes nothing in the file makes no commit); a repository that does not answer never makes the publication fail.",
 			Body: semanticPublishBody{},
 			Responses: []apidocs.Resp{apidocs.OK(semanticModelDetail{}), noFolderEdit, notFound,
 				apidocs.Resp{Code: 409, Description: "The draft was saved by someone else while it was being published: reload and try again",
@@ -208,6 +210,44 @@ func init() {
 			Description: "A copy of the model's draft, in the same folder, under a free name. The copy is not published. Needs EDIT.",
 			Responses: []apidocs.Resp{{Code: 201, Description: "Successful Response", Body: semanticModelDetail{}},
 				noFolderEdit, notFound, apidocs.Err(409, "Another copy took the name at the same moment: try again")},
+		},
+		apidocs.Op{
+			Method: "GET", Path: "/semantic-models/{model_id}/export", Tag: tag, Summary: "Export Semantic Model",
+			Description: "The model as a JSON file (`tabularia.semantic-model`, format version 1): its name, description and definition as the designer shows " +
+				"them (the draft, or the published version `version=N`), and a label for every datasource and folder it names (kind, name, folder and, for a " +
+				"datasource, the columns the model reads from it), so another installation can match them. An object the caller cannot see is listed by kind " +
+				"and id, with no name. Keys sorted, no time: two exports of the same version made by the same person are the same file. The file Tabularia writes to Git is the same without `app_version`, so it changes only when the model does. Needs VIEW on the model's folder. " +
+				"Sent as an attachment named after the model (`….tabularia-semantic-model.json`).",
+			Responses: []apidocs.Resp{apidocs.OK(semanticmodels.File{}), notFound, apidocs.Err(422, "`version` is not a number"),
+				apidocs.Err(404, "No such version")},
+		},
+		apidocs.Op{
+			Method: "POST", Path: "/projects/{project_id}/semantic-models/import/plan", Tag: tag, Summary: "Plan Semantic Model Import",
+			Description: "Reads an exported model's file and says what it would be matched to here: each datasource and folder it names is looked up " +
+				"by kind, name and folder (the same name in another folder only for a datasource that is not a row rule's permissions, which is " +
+				"never matched to a lone namesake), with the candidates the caller may use, the columns of the matched datasource that the model reads " +
+				"and it lacks, the model of that name already in the folder (with its draft's hash), the engine, and `materialized_clash` when the table the draft would write, in the folder it is matched to, is one another model writes (the window then proposes to leave the draft live). `matches` (a reference to the id chosen, " +
+				"null for «none») is applied, so that a window asks again after each choice. Writes nothing. Needs EDIT on the folder.",
+			Body: semanticImportIn{}, BodyRequired: []string{"file"},
+			Responses: []apidocs.Resp{apidocs.OK(semanticImportPlan{}), noFolderEdit, apidocs.Err(404, "Folder not found"), unreadable,
+				apidocs.Err(413, "The file is larger than 5 MB"), refused,
+				apidocs.Err(422, "The body is not valid JSON, or the file is not a model's file, or is of a later format, or its model does not pass the checks of a model (`problems`), or a choice is not an object the caller may use")},
+		},
+		apidocs.Op{
+			Method: "POST", Path: "/projects/{project_id}/semantic-models/import", Tag: tag, Summary: "Import Semantic Model",
+			Description: "Writes an exported model's file into the folder as a draft (never published), through the checks of a save. `mode` is `new` " +
+				"(a model of its own, named «name (1)» when the name is taken: 201) or `replace_draft` (the draft of the model `model_id`, in this folder, " +
+				"is replaced by the file's definition; its name and description stay; `base_hash` is the draft's hash the plan showed, a draft saved by someone " +
+				"else since is a 409; unpublished changes are lost: 200). `matches` maps a reference of the plan to the object chosen for it; a reference it " +
+				"does not mention keeps the plan's match. Every datasource must be matched (422 naming each one); the materialized folder may be null, and the " +
+				"draft is then live with no table to write. Needs EDIT on the folder.",
+			Body: semanticImportIn{}, BodyRequired: []string{"file", "mode"},
+			Responses: []apidocs.Resp{
+				{Code: 201, Description: "A new model, mode `new`", Body: semanticModelDetail{}},
+				{Code: 200, Description: "The model whose draft was replaced, mode `replace_draft`", Body: semanticModelDetail{}},
+				noFolderEdit, apidocs.Err(404, "No such folder or model"), taken, stale, unreadable,
+				apidocs.Err(413, "The file is larger than 5 MB"), refused,
+				apidocs.Err(422, "The body is not valid JSON, the mode is wrong, `model_id` or `base_hash` is missing or the model is not in this folder, the file is not a model's, or a choice is not an object the caller may use")},
 		},
 		apidocs.Op{
 			Method: "GET", Path: "/semantic-models/{model_id}/versions", Tag: tag, Summary: "List Semantic Model Versions",

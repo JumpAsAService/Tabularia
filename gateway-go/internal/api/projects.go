@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/audit"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/auth"
@@ -416,8 +417,25 @@ func updateProject(d *Deps) authedFunc {
 		}
 		// as the ORM's flush: no UPDATE when nothing changed (a new row version moves the row)
 		if pr.Name != before.Name || pr.Description != before.Description || !sameID(pr.ParentID, before.ParentID) {
-			if _, err := d.DB.Exec(ctx, `UPDATE projects SET name = $1, description = $2, parent_id = $3 WHERE id = $4`,
-				pr.Name, pr.Description, pr.ParentID, id); err != nil {
+			update := func(db interface {
+				Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+			}) error {
+				_, err := db.Exec(ctx, `UPDATE projects SET name = $1, description = $2, parent_id = $3 WHERE id = $4`,
+					pr.Name, pr.Description, pr.ParentID, id)
+				return err
+			}
+			var err error
+			if pr.Name != before.Name || !sameID(pr.ParentID, before.ParentID) {
+				// with Git on, the files of the published models under the folder move in the same transaction
+				// (docs/specs/semantic-model-git.md); the flows' follow below
+				req := d.req(w, r, p)
+				err = pgx.BeginFunc(ctx, d.DB, func(tx pgx.Tx) error {
+					return req.gitFolderChangeTx(tx, pr.Name, func() error { return update(tx) })
+				})
+			} else {
+				err = update(d.DB)
+			}
+			if err != nil {
 				fail(d, w, "changing the folder", err)
 				return
 			}

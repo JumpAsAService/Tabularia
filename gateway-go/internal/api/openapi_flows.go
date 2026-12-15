@@ -230,7 +230,7 @@ func init() {
 		},
 		apidocs.Op{
 			Method: "POST", Path: "/admin/git/write-all", Tag: "flow-git", Summary: "Write All Flows To Git", Auth: apidocs.AuthAdmin,
-			Description: "Queues one commit that makes the folder hold exactly the published flows.",
+			Description: "Queues one commit that makes the folder hold exactly the published flows and the published semantic models (`.tabularia-flow.json` and `.tabularia-semantic-model.json` files).",
 			Responses:   errs(apidocs.OK(GitSettingsOut{}), apidocs.Err(409, "Git is off, or this installation follows a branch")),
 		},
 		apidocs.Op{

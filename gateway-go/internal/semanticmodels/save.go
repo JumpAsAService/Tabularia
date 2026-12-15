@@ -133,6 +133,9 @@ type Changes struct {
 	ProjectID   *int64
 	Draft       []byte
 	BaseHash    string
+	// After runs in the transaction, once the row is written, when the name, the description or the folder
+	// changed (not for a draft alone): it gets the model as it was and as it is. Git's queue is written there.
+	After func(ctx context.Context, tx pgx.Tx, before, after *Model) error
 }
 
 // Updated is what an update did.
@@ -174,7 +177,13 @@ func (s *Store) Update(ctx context.Context, id int64, ch Changes) (*Updated, err
 			}
 		}
 		out.Model, err = Get(ctx, tx, id)
-		return err
+		if err != nil {
+			return err
+		}
+		if ch.After != nil && (name != m.Name || description != m.Description || project != m.ProjectID) {
+			return ch.After(ctx, tx, m, out.Model)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -205,6 +214,14 @@ func (s *Store) Publish(ctx context.Context, id, folder int64, draft string, use
 // (the one just made, or the one already published when the draft is what it holds). Two
 // publications at once leave the warnings of the version that won.
 func (s *Store) PublishChecked(ctx context.Context, id, folder int64, draft string, userID int64, note string, check *CheckPart) (*Published, error) {
+	return s.PublishCheckedIn(ctx, id, folder, draft, userID, note, check, nil)
+}
+
+// PublishCheckedIn is PublishChecked with `after`, which runs in the same transaction when a version was made (not
+// when the draft was what the caller had already published): the commit of the publication in Git's queue is written
+// there, so that no publication is without it.
+func (s *Store) PublishCheckedIn(ctx context.Context, id, folder int64, draft string, userID int64, note string, check *CheckPart,
+	after func(ctx context.Context, tx pgx.Tx, p *Published) error) (*Published, error) {
 	out := &Published{}
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
 		m, err := lockIn(ctx, tx, id, folder)
@@ -260,7 +277,13 @@ func (s *Store) PublishChecked(ctx context.Context, id, folder int64, draft stri
 			}
 		}
 		out.Model, err = Get(ctx, tx, id)
-		return err
+		if err != nil {
+			return err
+		}
+		if after != nil {
+			return after(ctx, tx, out)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err

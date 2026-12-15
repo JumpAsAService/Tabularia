@@ -154,3 +154,29 @@ test('a stuck entry is worded by its kind, and each kind has its own question', 
   assert.equal(m.adminGitSkipKey('remove'), 'adminGit.confirmSkipRemove')
   assert.equal(m.adminGitSkipKey('all'), 'adminGit.confirmSkipAll')
 })
+
+// docs/specs/semantic-model-git.md, step 2: the panel says that the repository holds the semantic models too, and counts them
+import { readFileSync } from 'node:fs'
+const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
+
+test('the panel counts the model files and the state carries them', () => {
+  const section = read('../components/admin/GitSection.vue')
+  assert.match(section, /data-testid="git-model-files"/)
+  assert.match(section, /\$t\('adminGit\.modelFilesValue', \{ n: fmt\.count\(state\.models_published \?\? 0\) \}\)/)
+  assert.match(section, /state\.models_waiting/)
+  assert.match(read('../composables/adminGitForm.ts'), /models_published\?: number/)
+})
+
+for (const lang of ['it', 'en', 'fr', 'de', 'es']) {
+  test(`the ${lang} texts of the writing mode name the semantic models`, () => {
+    const src = read(`../i18n/locales/${lang}.gen.ts`)
+    const block = src.slice(src.indexOf('  "adminGit": {'), src.indexOf('\n  },\n', src.indexOf('  "adminGit": {')))
+    const word = { en: 'semantic model', it: 'modell[io] semantic', fr: 'modèles? sémantique', de: 'semantische[nm]? Modell', es: 'modelos? semántico' }[lang]
+    const re = new RegExp(word, 'i')
+    for (const k of ['help', 'lead', 'writeAll', 'contents', 'writeNote', 'confirmWriteAll', 'writeAllQueued', 'modeWrite', 'startWrite', 'moveWrite', 'confirmSkip', 'confirmSkipRemove', 'confirmSkipAll', 'modelFiles']) {
+      const line = (block.match(new RegExp(`\\n\\s+"${k}": "([^\\n]*)"`)) ?? [])[1] ?? ''
+      assert.match(line, re, `${lang}: ${k}`)
+    }
+    for (const k of ['modelFilesValue', 'modelFilesWaiting']) assert.match(block, new RegExp(`"${k}": "[^"]*\\{n\\}`), `${lang}: ${k}`)
+  })
+}

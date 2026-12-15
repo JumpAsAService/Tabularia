@@ -87,7 +87,7 @@ import { useSavedScripts, type SavedScript } from '~/composables/useSavedScripts
 import { useScriptingEditor } from '~/composables/useScripting'
 import { useSqlScripts, type SqlScript } from '~/composables/useSqlScripts'
 import { useBayesModels, bayesFamilyKey, type BayesModelListed } from '~/composables/useBayesModels'
-import { semanticListed, useSemanticModels, type SemanticModel } from '~/composables/useSemanticModels'
+import { semanticListed, useSemanticModels, type SemanticImportPlan, type SemanticModel } from '~/composables/useSemanticModels'
 import { useNotebooks, type Notebook } from '~/composables/useNotebooks'
 import { useDataApis, type DataApi } from '~/composables/useDataApis'
 import { useStreamConsumers, type StreamConsumer } from '~/composables/useStreamConsumers'
@@ -97,6 +97,7 @@ import ContractBadge from '~/components/ui/ContractBadge.vue'
 import ConnIcon from '~/components/ui/ConnIcon.vue'
 import ContractDialog from '~/components/ui/ContractDialog.vue'
 import FlowImportDialog from '~/components/FlowImportDialog.vue'
+import SemanticImportDialog from '~/components/semantic/SemanticImportDialog.vue'
 import { listState, rowActions, primaryAction, keyCommand, stepRow, dependentsOf, lineageType, DEPENDENT_TYPES, type DependentType, type RowAction, type RowFacts } from '~/composables/exploreList'
 import { EXPLORE_KIND_ORDER, cardOrder, exploreViewLoad, exploreViewSave, gridKey, type CardRow, type ExploreView, type GridDir } from '~/composables/exploreCards'
 import ExploreCards from '~/components/explore/ExploreCards.vue'
@@ -1081,16 +1082,17 @@ function runAction(id: string, r: Row) {
       break
     case 'rename': startRename(r); break
     case 'duplicate': duplicateRow(r); break
-    case 'exportJson': exportFlowJson(r); break
+    case 'exportJson': exportJsonOf(r); break
     case 'move': moving.value = rowKey(r); break
     case 'delete': removeRow(r); break
   }
 }
 
-// ── A flow as a JSON file: out of a row's menu, in through the folder's «New» menu ─────────
-async function exportFlowJson(r: Row) {
+// ── A flow or a semantic model as a JSON file: out of a row's menu, in through the folder's «New» menu ─────────
+async function exportJsonOf(r: Row) {
   try {
-    await flowsApi.exportFlowFile(r.id, r.name)
+    if (r.kind === 'semantic') await semanticApi.exportFile(r.id, r.name)
+    else await flowsApi.exportFlowFile(r.id, r.name)
   } catch (e) {
     toast.error(errMessage(e))
   }
@@ -1119,6 +1121,34 @@ async function onFlowFilePicked(e: Event) {
   try {
     const plan = await flowsApi.planFlowImport(projectId, parsed)
     importing.value = { file: parsed, fileName: f.name, plan, projectId }
+  } catch (err) {
+    toast.error(errMessage(err))
+  }
+}
+
+// a semantic model's file: the same, with its own window (it is imported as a draft, and opens in the designer)
+const semanticInput = ref<HTMLInputElement | null>(null)
+const importingSemantic = ref<{ file: unknown; fileName: string; plan: SemanticImportPlan; projectId: number } | null>(null)
+function pickSemanticFile() {
+  closeNew()
+  semanticInput.value?.click()
+}
+async function onSemanticFilePicked(e: Event) {
+  const input = e.target as HTMLInputElement
+  const f = input.files?.[0]
+  input.value = ''
+  const projectId = target.value
+  if (!f || projectId == null) return
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(await f.text())
+  } catch {
+    toast.error(t('semanticImport.notJson', { name: f.name }))
+    return
+  }
+  try {
+    const plan = await semanticApi.planImport(projectId, parsed)
+    importingSemantic.value = { file: parsed, fileName: f.name, plan, projectId }
   } catch (err) {
     toast.error(errMessage(err))
   }
@@ -2011,6 +2041,9 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
                   {{ $t('projectBrowser.newSemanticModelButton') }}
                 </span>
               </button>
+              <button v-if="currentId !== null && target !== null && !(user?.is_observer && !user?.is_superuser)" class="menu-item" data-import-semantic @click="pickSemanticFile">
+                <span class="mi-top"><Upload :size="14" /> {{ $t('semanticImport.menuImport') }}</span>
+              </button>
               <button v-if="notebooksAvailable" class="menu-item" @click="createNotebook">
                 <span class="mi-top"><NotebookPen :size="14" /> {{ $t('projectBrowser.newNotebookButton') }}</span>
               </button>
@@ -2099,6 +2132,7 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
           <template v-if="currentId !== null && target !== null && !(user?.is_observer && !user?.is_superuser)">
             <button @click="newFlowHere"><Workflow :size="14" /> {{ $t('projectBrowser.newFlowButton') }}</button>
             <button @click="pickFlowFile"><Upload :size="14" /> {{ $t('flowImport.menuImport') }}</button>
+            <button data-import-semantic @click="pickSemanticFile"><Upload :size="14" /> {{ $t('semanticImport.menuImport') }}</button>
             <button @click="openDbDsDialog"><Database :size="14" /> {{ $t('projectBrowser.fromDatabaseButton') }}</button>
             <button @click="createView"><Bookmark :size="14" /> {{ $t('projectBrowser.newViewButton') }}</button>
           </template>
@@ -2445,6 +2479,16 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
       :project-id="importing.projectId"
       @close="importing = null"
       @imported="(id: number) => { importing = null; navigateTo(`/editor?flow=${id}`) }"
+    />
+    <input ref="semanticInput" type="file" accept=".json,application/json" class="sr-only-file" hidden @change="onSemanticFilePicked" />
+    <SemanticImportDialog
+      v-if="importingSemantic"
+      :plan="importingSemantic.plan"
+      :file="importingSemantic.file"
+      :file-name="importingSemantic.fileName"
+      :project-id="importingSemantic.projectId"
+      @close="importingSemantic = null"
+      @imported="(id: number) => { importingSemantic = null; navigateTo(`/semantic-models/${id}`) }"
     />
     <ContractDialog :open="contractFor !== null" :datasource="contractFor" @close="contractFor = null" @changed="loadFolder(currentId)" />
     <DbDatasourceDialog

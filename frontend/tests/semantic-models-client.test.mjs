@@ -63,7 +63,7 @@ test('every language names the states, the page, the kind and the audit actions'
 
 test('the audit page labels every action the gateway writes for a model', () => {
   const page = read('../pages/audit.vue')
-  for (const a of ['create', 'update', 'publish', 'restore', 'delete', 'query', 'run', 'schedule']) {
+  for (const a of ['create', 'update', 'publish', 'restore', 'import', 'export', 'delete', 'query', 'run', 'schedule']) {
     assert.match(page, new RegExp(`'semantic_model\\.${a}': \\{ icon: Cuboid, color: u\\.\\w+, label: t\\('audit\\.semanticModel${a[0].toUpperCase()}${a.slice(1)}Action'\\) \\}`), a)
   }
 })
