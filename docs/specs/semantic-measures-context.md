@@ -390,12 +390,23 @@ its number.
   aggregation of the same `group_by`, the **minimum** of the key in the group, held in a hidden column; the `sort` uses it
   (before the attribute), a `select` before the sort keeps it, and a last `select` drops it. A name with several
   keys is ordered by its smallest. Windows (`RUNNING`, `PREVIOUS`) order by the same keys.
+- **The key is the name's, not the cell's.** The minimum of the group is the minimum of a CELL of the grain (`[Gruppo, Regione]`: the cell
+  Zeta/Sud has its own March, the name Zeta also has January). So after the grouping the key is worked out again at the level of the name:
+  `MIN(key) OVER (PARTITION BY the rows' attributes up to this one)` (the pivot's columns are not in it; on BigQuery a FLOAT key is
+  partitioned by its text). The sort and the windows (`RUNNING` inside a pivot's column too) use that one, so all the rows of a name come
+  together, and a pivot cut by its `limit` finds the rows of a group together. With only semi-additive measures the key rides on the first
+  semi-additive branch, never on a branch of its own (it would read back the groups the collapse leaves out, those with no value to collapse by).
+- **`YTD`.** A year to date accumulates the attributes made from the date (a month's name) in the order of their keys, and then of their
+  own values, never of their names alone. `PREVIOUSYEAR(YTD(…))` leaves those attributes out of its grid (every cell gets the accumulation of
+  its own period a year before), so with such an attribute in the rows and no month, day or date level of the date, the period is the date's
+  finest level in the rows (a quarter) and a month's name only orders the rows inside it: the answer then carries the warning
+  `ytd_period_is_the_level`, which says so and advises adding `<date>.month` to the rows.
 - **`sort` of the question** by that attribute uses the key. **Columns:** a pivot's columns keep the order
   of their values (the pivot's own standard), `sort_by` is not applied to them in this spec.
 - **Aggregates and the wide table.** A question over an aggregate needs the key in the grain too (it is an
   attribute the question uses, rule 1); the wide table holds every attribute.
 - **Designer.** The attribute's inspector has «Sort by» (a select of the attributes of the same table and of
-  the date levels); renaming an attribute renames it in the `sort_by` of the others; removing one leaves the
+  the date levels; none for an attribute beyond a many join); renaming an attribute renames it in the `sort_by` of the others; removing one leaves the
   items that name it and the check refuses the model, as it does for the row rules.
 
 ## Check
@@ -422,7 +433,8 @@ do different things, and only the first reads formulas.
   every aggregate is beyond a many join is already refused by the beyond-many rule. Whatever depends on the
   question (a name the question does not group by, no date, two dates) is refused when the question is
   compiled, with the sentences above, as the 422 of an engine error that names the measure.
-- `sort_by`: the target exists, is of the same table, has none of its own, is not itself.
+- `sort_by`: the target exists, is of the same table, has none of its own, is not itself and not a date level of itself, and the
+  attribute is not beyond a many-to-many join (a fact row has several values of both, and which key goes with which name is not told).
 - The same `scan` and the expansion are run **on the text each engine receives** (the guard of compute
   expressions reads window texts; the check builds each of them for the four engines, as it does for the
   formulas today).
@@ -432,9 +444,9 @@ do different things, and only the first reads formulas.
   `NeedsTables` (the gateway decides which tables a question reads from attributes, columns and filters
   alone) nor in the routes. A measure with `PERCENT` is a string of at most 4 000 characters.
 - `attributes[].sort_by`: the key is accepted (a string, at most 300 characters), and checked in a second pass
-  once every attribute is known: names an attribute of the model (or a date level of one) **of the same table**,
-  not itself, the target has none, never beyond a many join differently from the attribute (same table, so the
-  same). Problems at `attributes[i].sort_by`. Rename and remove in the designer; the OpenAPI reference gets the
+  once every attribute is known: names an attribute of the model (or a date level of one, cut at the LAST dot of the
+  name, as the engine reads it) **of the same table**, not itself nor a date level of itself, the target has none,
+  and the attribute is not beyond a many join (the same sentence as the engine's). Problems at `attributes[i].sort_by`. Rename and remove in the designer; the OpenAPI reference gets the
   field. The versions, publish, save and duplicate move the JSON as they do.
 - The question route is unchanged: more branches are the engine's business, inside the same timeouts and Stop.
 

@@ -844,3 +844,69 @@ test('a measure that works in the order of the answer follows the sort, by its o
   assert.equal(followsSort(model, 'Last year'), false) // a branch, not a window: the answer can be sorted by it
   assert.equal(followsSort(model, 'So far'), false) // a branch with its window inside: its value is finished, it can be sorted by
 })
+
+// ── sort_by: an attribute ordered by another of its table ────────────────────
+const withMonthName = () => {
+  let m = star()
+  m = D.addAttribute(m, { table: 'sales', column: 'region', name: 'Nome mese' })
+  m = D.addAttribute(m, { table: 'sales', column: 'channel', name: 'Canale' })
+  return D.patchAttribute(m, 'Nome mese', { sort_by: 'Data ordine.month' })
+}
+
+test('an attribute may be ordered by another of its own table or a date level, and by none of another table', () => {
+  const m = withMonthName()
+  const choices = D.sortByChoices(m, 'Canale')
+  assert.ok(choices.includes('Data ordine') && choices.includes('Data ordine.month') && choices.includes('Nome mese') === false) // a key of its own is no key for another
+  assert.ok(!choices.includes('Canale') && !choices.includes('Cliente') && !choices.includes('Regione')) // not itself, not another table's
+  // «Nome mese» is ordered by a level of «Data ordine»: «Data ordine» cannot take one (it would make a chain)
+  assert.deepEqual(D.sortByChoices(m, 'Data ordine'), [])
+  // the key an attribute has stays in the list even when it is no longer a good one
+  assert.ok(D.sortByChoices(m, 'Nome mese').includes('Data ordine.month'))
+})
+
+test('the key goes from the JSON when it is cleared, and a patch keeps the rest of the attribute', () => {
+  const m = withMonthName()
+  assert.equal(D.attributesOf(m).find((a) => a.name === 'Nome mese').sort_by, 'Data ordine.month')
+  const cleared = D.patchAttribute(m, 'Nome mese', { sort_by: '' })
+  assert.equal('sort_by' in D.attributesOf(cleared).find((a) => a.name === 'Nome mese'), false)
+  assert.equal(D.attributesOf(cleared).find((a) => a.name === 'Nome mese').column, 'region')
+})
+
+test('renaming an attribute renames it in the sort_by of the others, as a key and as a level of a date', () => {
+  const m = withMonthName()
+  const date = D.renameItem(m, 'Data ordine', 'Ordine')
+  assert.equal(D.attributesOf(date).find((a) => a.name === 'Nome mese').sort_by, 'Ordine.month')
+  let two = D.patchAttribute(m, 'Canale', { sort_by: 'Data ordine' })
+  two = D.renameItem(two, 'Data ordine', 'Ordine')
+  assert.equal(D.attributesOf(two).find((a) => a.name === 'Canale').sort_by, 'Ordine')
+  // an attribute that only starts with the name is left alone
+  const near = D.renameItem(D.patchAttribute(m, 'Canale', { sort_by: 'Nome mese' }), 'Nome', 'X')
+  assert.equal(D.attributesOf(near).find((a) => a.name === 'Canale').sort_by, 'Nome mese')
+})
+
+test('removing the key leaves the reference: the check refuses the model, the designer does not decide', () => {
+  const m = withMonthName()
+  const gone = D.removeAttribute(m, 'Data ordine')
+  assert.equal(D.attributesOf(gone).find((a) => a.name === 'Nome mese').sort_by, 'Data ordine.month')
+  assert.ok(D.sortByChoices(gone, 'Nome mese').includes('Data ordine.month'))
+})
+
+test('the sort_by of the attribute is in the five languages', () => {
+  for (const [lang, t] of Object.entries(langs)) {
+    for (const k of ['attributeSortBy', 'attributeSortByHelp', 'attributeSortByNone']) {
+      assert.ok(typeof t.semanticDesigner[k] === 'string' && t.semanticDesigner[k].length > 0, `${lang} ${k}`)
+    }
+  }
+  assert.match(read('../components/semantic/SmInspector.vue'), /data-sort-by/)
+})
+
+test('an attribute beyond a many-to-many join is offered no sort_by, and one that has it keeps it to be cleared', () => {
+  let m = star()
+  m = D.addTable(m, { alias: 'tag', datasource_id: 14, from: 'sales', on: [['id', 'sale']] })
+  m = { ...m, tables: D.tablesOf(m).map((t) => (t.alias === 'tag' ? { ...t, join: { ...t.join, many: true } } : t)) }
+  m = D.addAttribute(m, { table: 'tag', column: 'label', name: 'Etichetta' })
+  m = D.addAttribute(m, { table: 'tag', column: 'pos', name: 'Posizione' })
+  assert.deepEqual(D.sortByChoices(m, 'Etichetta'), [])
+  const set = D.patchAttribute(m, 'Etichetta', { sort_by: 'Posizione' })
+  assert.deepEqual(D.sortByChoices(set, 'Etichetta'), ['Posizione'])
+})

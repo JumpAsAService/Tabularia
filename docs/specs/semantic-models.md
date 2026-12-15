@@ -273,6 +273,12 @@ endpoint, data APIs, the assistant) come later, each with its own spec.
   `expression` (no aggregates) over the columns of its `table` and the tables on its join
   path. Names are unique across attributes and measures. `description` and `hidden`
   (kept for hierarchies and filters, not offered alone) are optional on every item.
+- `attributes[].sort_by` (optional, a text of at most 300 characters): the attribute (or the date level of a
+  date attribute, `Data.month`) of the **same table** the groups of this one come out in the order of; not the
+  attribute itself, and one that has none of its own (no chain). The gateway checks it in a second pass, once
+  every attribute is known, at `attributes[i].sort_by`; the engine's check adds that an attribute beyond a
+  `many` join has none. How it is compiled and what it covers: docs/specs/semantic-measures-context.md,
+  «Format: `sort_by` on an attribute».
 - `dates: true` on a date or timestamp attribute adds the levels `Anno`, `Trimestre`,
   `Mese`, `Giorno` (and `Settimana`), named `<attribute>.<level>`, in the person's
   locale for display and stable internal keys (`year`, `quarter`, `month`, `day`, `week`)

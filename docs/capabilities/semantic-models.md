@@ -158,6 +158,20 @@ is a way to drill down in the Question tab (see below); a question may group by 
 attribute can be **hidden**: it is not offered alone but stays for hierarchies, filters and row
 rules, and a hierarchy's hidden levels are asked through the hierarchy.
 
+An attribute can be **sorted by** another: a month's name comes out in the order of its number
+(January, February, March), not alphabetically. The inspector's **Sort by** names an attribute of
+the same table, or a date level of one of its dates (`Order date.month`). The key is not a
+grouping: a name that has two keys stays one group, and takes its smallest key. The order is used
+wherever the attribute is in the rows: the default order of the answer, a sort by the attribute
+(either direction), what `RUNNING` and `PREVIOUS` run along, the cut of a `limit` and the drill.
+The columns of a pivot keep the order of their values. An aggregate can answer such a question
+only when the key is in its grain too. The key cannot be the attribute itself, cannot have a sort
+of its own, and cannot be on another table; an attribute beyond a many-to-many join cannot have one.
+Renaming the key renames it here; removing it leaves the reference and the check refuses the model.
+The key is the name's: a name that has two keys sits where its smallest is, all its rows together, with another attribute after it too. A
+year to date accumulates a month's name in the order of its key; with the name in the rows and no month (or day) of the date, the period is
+the date's finest level there (a quarter) and the answer says so in a warning (`ytd_period_is_the_level`): add the month to the rows.
+
 Names are unique across attributes and measures. A name with a backslash, or one that starts with `__tab_` (the engine's own column names), is refused.
 
 ## Measures

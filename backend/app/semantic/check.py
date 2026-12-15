@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 
 from app.reports import expressions as ex
 from app.semantic import formulas, sqltext
-from app.semantic.model import MAX_MANY, TAKES, Model, ModelError, Schema
+from app.semantic.model import MAX_MANY, MAX_SORT_BY, TAKES, Model, ModelError, Schema
 
 _FAMILY = {sqltext.INT: "number", sqltext.FLOAT: "number", sqltext.TEXT: "text", sqltext.DATE: "date",
            sqltext.DATETIME: "date", sqltext.BOOL: "condition"}
@@ -185,6 +185,8 @@ def check_model(model: Model, schemas: dict[str, Schema | None], permissions: li
         except ModelError as e:
             c.add(f"{path}.table", item, str(e))
 
+    _check_sort_by(c, model)
+
     # measures
     all_fields = fields_of_tables(model, schemas, [t.alias for t in tables])
     for i, m in enumerate(model.measures):
@@ -215,6 +217,35 @@ def check_model(model: Model, schemas: dict[str, Schema | None], permissions: li
                     c.add(f"row_rules[{i}].permissions.{key}", item, f"There is no column «{col}» in the permissions datasource")
     _check_aggregates(c, model)
     return sorted(c.problems, key=lambda p: p.path)
+
+
+def _check_sort_by(c: Checked, model: Model) -> None:
+    """`sort_by` of the attributes, once every attribute is known: it names an attribute (or a date level of a date attribute)
+    of the same table, which is not the attribute itself and has no `sort_by` of its own (no chain)."""
+    for i, a in enumerate(model.attributes):
+        if not a.sort_by:
+            continue
+        path, item = f"attributes[{i}].sort_by", f"attribute «{a.name}»"
+        if len(a.sort_by) > MAX_SORT_BY:  # the gateway's own limit
+            c.add(path, item, f"«sort_by» is at most {MAX_SORT_BY} characters")
+            continue
+        try:
+            target, _ = model.level(a.sort_by)
+        except ModelError as e:
+            c.add(path, item, str(e))
+            continue
+        if target.name == a.name:
+            c.add(path, item, "An attribute cannot be ordered by itself" if a.sort_by == a.name
+                  else f"An attribute cannot be ordered by a date level of itself: «{a.sort_by}»")
+        elif target.table != a.table:
+            c.add(path, item, f"«{a.sort_by}» is of table «{target.table}» and this attribute of «{a.table}»: "
+                              "an attribute is ordered by one of its own table")
+        elif target.sort_by:
+            c.add(path, item, f"«{target.name}» is itself ordered by «{target.sort_by}»: an order does not follow a chain, "
+                              "name the last attribute")
+        elif model.table(a.table) is not None and model.crosses_many(a.table):
+            c.add(path, item, "An attribute beyond a many-to-many join cannot be ordered by another: a fact row has several "
+                              "values of both, and which key goes with which name is not told")
 
 
 def _check_many(c: Checked, model: Model) -> None:

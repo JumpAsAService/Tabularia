@@ -677,3 +677,113 @@ func TestAnAggregateGrainCannotNameAnAttributeBeyondAManyJoin(t *testing.T) {
 		t.Errorf("a grain beyond the bridge: %v", problems)
 	}
 }
+
+// sortBy sets the `sort_by` of the attributes of `valid`, by their place.
+func sortBy(t *testing.T, to map[int]any) []byte {
+	return edited(t, func(m map[string]any) {
+		for i, v := range to {
+			obj(list(m, "attributes")[i])["sort_by"] = v
+		}
+	})
+}
+
+func TestAnAttributeMayBeOrderedByAnotherOfItsTableOrByADateLevel(t *testing.T) {
+	// «Cliente» (0) and «Fascia» (2) are of customer: one by the other; «Data ordine» (3) is a date, its level is a key
+	raw := edited(t, func(m map[string]any) {
+		a := list(m, "attributes")
+		obj(a[0])["sort_by"] = "Fascia"
+		obj(a[1])["table"] = "sales"
+		obj(a[1])["sort_by"] = "Data ordine.month"
+		a = append(a, map[string]any{"name": "Nome mese", "table": "sales", "expression": "TEXT([sales.order_date])", "sort_by": "Data ordine.month"})
+		m["attributes"] = a
+	})
+	def, problems := Check(raw, true)
+	if len(problems) > 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	if def.Attributes[0].SortBy != "Fascia" || def.Attributes[4].SortBy != "Data ordine.month" || def.Attributes[2].SortBy != "" {
+		t.Errorf("sort_by read wrong: %+v", def.Attributes)
+	}
+}
+
+func TestSortByIsRefusedWhenItIsNotAnAttributeOfTheSameTableOrWouldChain(t *testing.T) {
+	cases := []struct {
+		name string
+		set  map[int]any
+		path string
+		want string
+	}{
+		{"no such attribute", map[int]any{0: "Nope"}, "attributes[0].sort_by", "no attribute"},
+		{"a level of an attribute with no dates", map[int]any{0: "Cliente.month"}, "attributes[0].sort_by", "no attribute"},
+		{"itself", map[int]any{0: "Cliente"}, "attributes[0].sort_by", "itself"},
+		{"another table", map[int]any{0: "Regione"}, "attributes[0].sort_by", "table"},
+		{"a chain", map[int]any{0: "Fascia", 2: "Cliente"}, "attributes[0].sort_by", "chain"},
+		{"not a text", map[int]any{0: 3}, "attributes[0].sort_by", "text"},
+		{"too long", map[int]any{0: strings.Repeat("x", 301)}, "attributes[0].sort_by", "300"},
+	}
+	for _, c := range cases {
+		_, problems := Check(sortBy(t, c.set), true)
+		found := false
+		for _, p := range problems {
+			if p.Path == c.path && strings.Contains(p.Message, c.want) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s: wanted a problem at %s mentioning %q, got %v", c.name, c.path, c.want, problems)
+		}
+	}
+	// two attributes ordered by the same one are no chain
+	if _, problems := Check(sortBy(t, map[int]any{0: "Fascia", 1: nil}), true); len(problems) > 0 {
+		t.Errorf("one key for one attribute: %v", problems)
+	}
+}
+
+func TestSortByDoesNotChangeWhichTablesAQuestionNeeds(t *testing.T) {
+	def, problems := Check(sortBy(t, map[int]any{0: "Fascia"}), true)
+	if len(problems) > 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	plain, _ := Check([]byte(valid), true)
+	for _, attrs := range [][]string{{"Cliente"}, {"Fascia"}, {"Regione"}, {"Cliente", "Regione"}} {
+		if a, b := def.NeedsTables(attrs, nil, nil), plain.NeedsTables(attrs, nil, nil); a != b {
+			t.Errorf("%v: NeedsTables %v with sort_by, %v without", attrs, a, b)
+		}
+	}
+}
+
+func TestSortByIsRefusedBeyondAManyJoinAndOnALevelOfItself(t *testing.T) {
+	_, problems := Check(edited(t, func(m map[string]any) {
+		withBridge(m)
+		a := list(m, "attributes")
+		a = append(a, map[string]any{"name": "Rango", "table": "promo", "column": "rank"})
+		obj(a[len(a)-3])["sort_by"] = "Rango" // Promozione, beyond the bridge
+		m["attributes"] = a
+	}), true)
+	found := false
+	for _, p := range problems {
+		if p.Path == "attributes[4].sort_by" && strings.Contains(p.Message, "many-to-many") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("a sort_by beyond a many join is not refused: %v", problems)
+	}
+	_, problems = Check(sortBy(t, map[int]any{3: "Data ordine.month"}), true)
+	if len(problems) != 1 || problems[0].Path != "attributes[3].sort_by" || !strings.Contains(problems[0].Message, "date level of itself") {
+		t.Errorf("a level of itself: %v", problems)
+	}
+}
+
+func TestADateLevelIsCutAtTheLastDotOfTheName(t *testing.T) {
+	// the checker refuses a dot in a name, but the cut is the engine's (the last dot) wherever a name does hold one
+	attrs := map[string]Attribute{"Data v2.0": {Name: "Data v2.0", Table: "sales", Dates: true}, "Data": {Name: "Data", Table: "sales"}}
+	for s, want := range map[string]bool{"Data v2.0.month": true, "Data v2.0.hour": false, "Data v2.0": true, "Data.month": false, "Nope.month": false} {
+		if got := levelExists(s, attrs); got != want {
+			t.Errorf("levelExists(%q) = %v, want %v", s, got, want)
+		}
+	}
+	if a := attributeOf("Data v2.0.month", attrs); a.Name != "Data v2.0" {
+		t.Errorf("attributeOf: %+v", a)
+	}
+}

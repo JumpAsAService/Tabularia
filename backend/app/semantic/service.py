@@ -380,7 +380,7 @@ def _query_pivot(payload: dict, question: semcompile.Question, engines: Engines)
         return out
 
     # 1. which combinations of the columns exist (with the filters and the rules of the question)
-    found = compile_payload(base, engines, semcompile.Question([], question.columns, question.filters, [], MAX_PIVOT_COLUMNS + 1))
+    found = compile_payload(base, engines, semcompile.Question([], question.columns, question.filters, [], MAX_PIVOT_COLUMNS + 1, [], list(question.columns)))
     if found["empty"]:
         return no_rows(found)
     plan = found["plan"]

@@ -14,7 +14,7 @@ import {
   addSemiItem, attributeBeyondMany, MAX_MANY_JOINS, aggregatesOf, attributesOf, columnsOfTable, formulaFields, hierarchiesOf, isDateType, MAX_GRAIN, patchAggregate, joinableFrom, levelChoices, measuresOf, moveSemiItem, patchAttribute, patchHierarchy,
   MAX_SEMI_ITEMS, patchSemiItem, removeSemiItem, SEMI_TAKES, semiChoices, semiFocusAfter, semiKeys, semiUses, spotOf,
   addCalculatedAttribute, patchMeasure, patchRowRule, problemOnField, problemsAt, removeAttribute, renameAlias, renameItem, rowRulesOf, allTables, canvasTables, isLoose, manyRefusal, setFacts, setJoin, setLooseDatasource, tablesOf,
-  warningText, writersLine, hasDateHierarchy, withDateHierarchy,
+  warningText, writersLine, hasDateHierarchy, withDateHierarchy, sortByChoices,
   type SmDatasource, type SmModel, type SmSel,
 } from '~/composables/semanticDesign'
 import { useSemanticModels, type SemanticProblem, type SemanticRuleWriters, type SemanticWarning } from '~/composables/useSemanticModels'
@@ -221,6 +221,10 @@ const widerText = computed(() => {
   return t('semanticDesigner.writersWiderNamed', { names: rest > 0 ? `${names} ${t('semanticDesigner.writersMore', { n: rest }, rest)}` : names })
 })
 
+// the keys an attribute may be ordered by: «no order of its own» first, then those of its table
+const sortByOptions = computed(() => attribute.value
+  ? [{ value: '', label: t('semanticDesigner.attributeSortByNone') }, ...sortByChoices(props.model, attribute.value.name).map((v) => ({ value: v, label: v }))]
+  : [])
 const colOptions = (alias: string) => columnsOfTable(props.model, props.datasources, alias).map((c) => ({ value: c.name, label: c.name, hint: c.dtype }))
 const tableOptions = computed(() => allTables(props.model).map((x) => ({ value: x.alias, label: x.alias })))
 const dsOptions = computed(() => props.datasources.map((d) => ({ value: d.id, label: d.name, hint: props.folderOf(d.project_id) })))
@@ -371,6 +375,11 @@ const hid = (s: string) => `${uid}-${s}`
               :title="$t('semanticDesigner.dateHierarchyHelp')" @click="edit(withDateHierarchy(model, attribute!.name))"><Plus :size="13" aria-hidden="true" /> {{ $t('semanticDesigner.dateHierarchyAdd') }}</button>
       <label class="f"><span>{{ $t('semanticModels.descriptionLabel') }}</span>
         <textarea :value="attribute.description ?? ''" rows="2" maxlength="2000" :readonly="!editable" @input="edit(patchAttribute(model, attribute!.name, { description: ($event.target as HTMLTextAreaElement).value }))" />
+      </label>
+      <label v-if="attribute.sort_by || sortByOptions.length > 1" class="f" data-sort-by><span>{{ $t('semanticDesigner.attributeSortBy') }}</span>
+        <Select :model-value="attribute.sort_by ?? ''" :options="sortByOptions" searchable :disabled="!editable" :aria-label="$t('semanticDesigner.attributeSortBy')"
+                @update:model-value="(v: string) => edit(patchAttribute(model, attribute!.name, { sort_by: v }))" />
+        <span class="muted small">{{ $t('semanticDesigner.attributeSortByHelp') }}</span>
       </label>
       <label class="chk"><input type="checkbox" :checked="!!attribute.hidden" :disabled="!editable" @change="edit(patchAttribute(model, attribute!.name, { hidden: ($event.target as HTMLInputElement).checked }))"><span>{{ $t('semanticDesigner.hidden') }}</span></label>
       <p v-if="attribute.hidden" class="muted small">{{ $t('semanticDesigner.hiddenHelp') }}</p>

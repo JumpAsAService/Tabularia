@@ -45,6 +45,7 @@ const (
 	MaxExpression = 4000
 	MaxName       = 120
 	MaxColumn     = 255
+	MaxSortBy     = 300
 	MaxAlias      = 64
 	MaxFormat     = 100
 	MaxText       = 2000
@@ -136,6 +137,9 @@ type Join struct {
 type Attribute struct {
 	Name, Table, Column, Expression, Description string
 	Dates, Hidden                                bool
+	// SortBy: the attribute (or date level of one) of the same table the groups of this one come out in the order of, as
+	// the month's name in the order of its number. Checked in a second pass, once every attribute is known.
+	SortBy string
 }
 
 // Measure is an aggregate expression.
@@ -514,7 +518,7 @@ func (c *checker) definition(top any, publish bool) *Definition {
 	attrByName := map[string]Attribute{}
 	for i, av := range rawAttrs {
 		path := index("attributes", i)
-		ao, _ := c.object(av, path, "An attribute", "name", "table", "column", "expression", "dates", "description", "hidden")
+		ao, _ := c.object(av, path, "An attribute", "name", "table", "column", "expression", "dates", "description", "hidden", "sort_by")
 		if ao == nil {
 			continue
 		}
@@ -543,6 +547,7 @@ func (c *checker) definition(top any, publish bool) *Definition {
 		a.Dates = c.boolean(ao, "dates", path, it)
 		a.Hidden = c.boolean(ao, "hidden", path, it)
 		a.Description = c.str(ao, "description", path, it, false, MaxText)
+		a.SortBy = c.str(ao, "sort_by", path, it, false, MaxSortBy)
 		def.Attributes = append(def.Attributes, a)
 		if a.Name != "" {
 			attrByName[a.Name] = a
@@ -551,6 +556,7 @@ func (c *checker) definition(top any, publish bool) *Definition {
 	if def.Attributes == nil {
 		def.Attributes = []Attribute{}
 	}
+	c.sortBy(def, attrByName)
 
 	rawMeasures := c.list(o, "measures", "", "The model", MaxMeasures)
 	for i, mv := range rawMeasures {
@@ -837,8 +843,13 @@ func levelExists(s string, attrs map[string]Attribute) bool {
 	if _, ok := attrs[s]; ok {
 		return true
 	}
-	name, level, found := strings.Cut(s, ".")
-	if a, ok := attrs[name]; !found || !ok || !a.Dates {
+	// as the engine reads it: the level is what follows the LAST dot (an attribute's name may hold dots)
+	i := strings.LastIndex(s, ".")
+	if i < 0 {
+		return false
+	}
+	name, level := s[:i], s[i+1:]
+	if a, ok := attrs[name]; !ok || !a.Dates {
 		return false
 	}
 	for _, l := range DateLevels {
@@ -854,7 +865,10 @@ func attributeOf(s string, attrs map[string]Attribute) Attribute {
 	if a, ok := attrs[s]; ok {
 		return a
 	}
-	name, _, _ := strings.Cut(s, ".")
+	name := s
+	if i := strings.LastIndex(s, "."); i >= 0 {
+		name = s[:i]
+	}
 	return attrs[name]
 }
 
@@ -1079,4 +1093,34 @@ func CheckAccess(ctx context.Context, c *perm.Checker, q perm.Querier, def *Defi
 	}
 	sort.SliceStable(problems, func(i, j int) bool { return problems[i].Path < problems[j].Path })
 	return problems, nil
+}
+
+// sortBy checks the `sort_by` of the attributes, once every attribute is known: it names an attribute (or a date level of
+// one that has dates) of the SAME table, which is not the attribute itself and has no `sort_by` of its own (no chain). The
+// same table means no other table is read for the order, so which tables a question needs does not change.
+func (c *checker) sortBy(def *Definition, attrs map[string]Attribute) {
+	for i, a := range def.Attributes {
+		if a.SortBy == "" {
+			continue
+		}
+		path, it := join(index("attributes", i), "sort_by"), "attribute «"+a.Name+"»"
+		if !levelExists(a.SortBy, attrs) {
+			c.add(path, it, "«%s» is no attribute of the model, nor a date level of one that has «dates»: a date level is written <attribute>.<%s>",
+				a.SortBy, strings.Join(DateLevels, "|"))
+			continue
+		}
+		target := attributeOf(a.SortBy, attrs)
+		switch {
+		case target.Name == a.Name && a.SortBy == a.Name:
+			c.add(path, it, "An attribute cannot be ordered by itself")
+		case target.Name == a.Name:
+			c.add(path, it, "An attribute cannot be ordered by a date level of itself: «%s»", a.SortBy)
+		case target.Table != a.Table:
+			c.add(path, it, "«%s» is of table «%s» and this attribute of «%s»: an attribute is ordered by one of its own table", a.SortBy, target.Table, a.Table)
+		case target.SortBy != "":
+			c.add(path, it, "«%s» is itself ordered by «%s»: an order does not follow a chain, name the last attribute", target.Name, target.SortBy)
+		case def.BeyondMany(a.Table):
+			c.add(path, it, "An attribute beyond a many-to-many join cannot be ordered by another: a fact row has several values of both, and which key goes with which name is not told")
+		}
+	}
 }

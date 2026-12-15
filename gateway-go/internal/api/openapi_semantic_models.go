@@ -76,7 +76,7 @@ func init() {
 			Description: "Renames or moves the model (`project_id`: needs EDIT on the destination too, and reading every datasource its draft and its published version read), changes its description, " +
 				"or saves its draft (`model`, with the `base_hash` it was opened from: if someone saved another draft since, the answer is a 409). " +
 				"Needs EDIT. A draft is checked in its shape, and every datasource it names must exist and be readable by the caller; " +
-				"the expressions are not read here. A model that reports or dashboards read is not moved to another folder (409): they read it by the VIEW of its folder. " +
+				"the expressions are not read here. An attribute may carry `sort_by` (a text of at most 300 characters): the name of another attribute of the SAME table, or a date level of one (`Data.month`), that is not the attribute itself and has no `sort_by` of its own; its groups then come out in the order of that key (a month's name in the order of its number), and a problem at `attributes[i].sort_by` says what is wrong. A model that reports or dashboards read is not moved to another folder (409): they read it by the VIEW of its folder. " +
 				"With Git on, renaming or moving a published model, or changing its description, rewrites its file in the repository (a commit of its own).",
 			Body: semanticUpdateIn{},
 			Responses: []apidocs.Resp{apidocs.OK(semanticModelDetail{}), noFolderEdit,
@@ -112,7 +112,7 @@ func init() {
 			Method: "POST", Path: "/semantic-models/{model_id}/query", Tag: tag, Summary: "Ask Semantic Model",
 			Description: "Asks the model a question in its own terms: `measures` and `attributes` by name (a date level as `Attribute.year`), " +
 				"`columns`, attributes whose values become columns (a pivot: at most 500 distinct combinations, labelled as the flows' pivot; they need a measure, an attribute is in the rows or in the columns, and the sort may name only attributes of the rows; the answer's `columns` then carry a `pivot` with the combination and the measure they hold), " +
-				"`filters` (`attribute`, `op`, `value` or `values`), `sort`, `limit` (1 to 10000, default 1000; with columns it counts the rows of the answer). " +
+				"`filters` (`attribute`, `op`, `value` or `values`), `sort` (an attribute that has a `sort_by` is ordered by its key, in either direction; the attributes of `columns` keep the order of their values), `limit` (1 to 10000, default 1000; with columns it counts the rows of the answer). " +
 				"`version` is `published` (the default: needs VIEW, and a model published at least once) or `draft` (needs EDIT). " +
 				"`as` (needs EDIT: `{\"user_id\": N}` or `{\"group_id\": N}`) asks as a person or a group of the catalog to try the row rules: the tables are read with the authority " +
 				"they always are, only the identity the row rules see changes (a person's login, e-mail and groups, or that group alone); the answer says whose rules it applied (`as`), " +

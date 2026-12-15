@@ -190,7 +190,9 @@ def covers(model: Model, ag: Aggregate, question: Any, rules: list | None, colum
     written file holds, to verify; None skips that (the first, cheap pass)."""
     grain = set(ag.grain)
     asked = [*question.attributes, *question.columns]
-    needed = [*asked, *[f.get("attribute") for f in question.filters if isinstance(f, dict)]]
+    # an attribute ordered by another (`sort_by`) needs the key in the grain too (the pivot's columns keep the order of their values)
+    keys = list(model.sort_keys(question.attributes, getattr(question, "across", None) or ()).values())
+    needed = [*asked, *keys, *[f.get("attribute") for f in question.filters if isinstance(f, dict)]]
     if not all(isinstance(n, str) and _in_grain(model, grain, n) for n in needed):
         return False
     # across a bridge a fact row is in several groups: an aggregate (one row of the facts in one group) cannot answer

@@ -18,6 +18,7 @@ DATE_LEVELS = ("year", "quarter", "month", "day", "week")
 _ALIAS = re.compile(r"^[A-Za-z0-9_]+$")
 MAX_TABLES = 64
 MAX_ITEMS = 500
+MAX_SORT_BY = 300  # characters of an attribute's `sort_by` (the gateway's limit)
 MAX_SEMI = 8  # attributes a measure may be non-additive along
 TAKES = ("last", "first", "min", "max", "avg", "sum")
 MAX_AGGREGATES = 20  # aggregate tables a model may have (each one is a file written at every run)
@@ -56,6 +57,8 @@ class Attribute:
     expression: str = ""
     dates: bool = False
     hidden: bool = False
+    # ordered by another attribute of the same table (or a date level of one): `Data.month` for the month's name
+    sort_by: str = ""
 
 
 @dataclass(frozen=True)
@@ -108,6 +111,17 @@ class Model:
 
     def aggregate(self, name: str) -> Aggregate | None:
         return next((a for a in self.aggregates if a.name == name), None)
+
+    def sort_keys(self, names: list[str], across: list[str] | tuple[str, ...] = ()) -> dict[str, str]:
+        """The attributes among `names` that are ordered by another (`sort_by`) → the name of the key. `across`: the pivot's
+        columns, which keep the order of their values and are left out. A name the model does not know has none (the question
+        says so itself)."""
+        out: dict[str, str] = {}
+        for n in names:
+            a = self.attribute(n)
+            if a is not None and a.sort_by and n not in across:
+                out[n] = a.sort_by
+        return out
 
     def path(self, alias: str) -> list[str]:
         """The tables from `alias` up to the facts, `alias` first and the facts last."""
@@ -223,7 +237,8 @@ def parse(raw: Any) -> Model:
         what = f"attributes[{i}]"
         ao = _obj(a, what)
         attributes.append(Attribute(_str(ao, "name", what), _str(ao, "table", what), _str(ao, "column", what, False),
-                                    _str(ao, "expression", what, False), ao.get("dates") is True, ao.get("hidden") is True))
+                                    _str(ao, "expression", what, False), ao.get("dates") is True, ao.get("hidden") is True,
+                                    _str(ao, "sort_by", what, False)))
     measures = []
     for i, m in enumerate(_list(o, "measures", MAX_ITEMS)):
         what = f"measures[{i}]"

@@ -21,6 +21,8 @@ export interface SmAttribute {
   dates?: boolean
   description?: string
   hidden?: boolean
+  /** ordered by another attribute of the same table (or a date level of one): the groups come out in the order of its values */
+  sort_by?: string
 }
 export interface SmMeasure {
   name: string
@@ -476,6 +478,21 @@ export function levelChoices(m: SmModel): string[] {
   return attributesOf(m).flatMap((a) => [a.name, ...(a.dates ? DATE_LEVELS.map((l) => `${a.name}.${l}`) : [])])
 }
 
+/** The keys an attribute may be ordered by (`sort_by`): the other attributes of its table that have no key of their own (an
+ * order does not follow a chain), and the date levels of those that are dates. An attribute that is the key of another has
+ * none to choose (it would make a chain), nor has one beyond a many-to-many join, and the key it has stays in the list even when it is no longer a good one, so the
+ * person sees it (the check refuses it). */
+export function sortByChoices(m: SmModel, name: string): string[] {
+  const me = attributesOf(m).find((a) => a.name === name)
+  // beyond a many-to-many join a fact row has several values of the name and of its key: no key to choose (one already set stays, to be cleared)
+  if (!me || beyondMany(m, me.table) || attributesOf(m).some((a) => a.sort_by && a.name !== name && (a.sort_by === name || a.sort_by.startsWith(`${name}.`)))) {
+    return me?.sort_by ? [me.sort_by] : []
+  }
+  const out = attributesOf(m).filter((a) => a.table === me.table && a.name !== name && !a.sort_by)
+    .flatMap((a) => [a.name, ...(a.dates ? DATE_LEVELS.map((l) => `${a.name}.${l}`) : [])])
+  return me.sort_by && !out.includes(me.sort_by) ? [me.sort_by, ...out] : out
+}
+
 /** Takes out a name's use in hierarchies (its levels, and the hierarchy when none is left) and in
  * row rules (the rule goes). `names` are attribute names; a date level `name.year` goes with it. */
 function dropAttributeUses(m: SmModel, names: string[]): SmModel {
@@ -511,6 +528,9 @@ export function renameItem(m: SmModel, from: string, to: string): SmModel {
   for (const a of attributesOf(next)) {
     if (a.name === from) a.name = name
     if (a.expression) a.expression = rewrite(a.expression)
+    // the key an attribute is ordered by: its name, or a date level of it
+    if (a.sort_by === from) a.sort_by = name
+    else if (a.sort_by?.startsWith(`${from}.`)) a.sort_by = `${name}${a.sort_by.slice(from.length)}`
   }
   for (const x of measuresOf(next)) {
     if (x.name === from) x.name = name
@@ -528,6 +548,7 @@ export function patchAttribute(m: SmModel, name: string, patch: Partial<SmAttrib
   const a = attributesOf(next).find((x) => x.name === name)
   const was = attributesOf(m).find((x) => x.name === name)
   if (a) Object.assign(a, patch)
+  if (a && 'sort_by' in patch && !patch.sort_by) delete a.sort_by // no key: the field goes from the JSON
   // a date's levels are named after it: the ones in use go when it stops being a date (its hierarchy with
   // them), and it gets its hierarchy when it becomes one
   if (patch.dates === false) return dropAttributeUses(next, DATE_LEVELS.map((l) => `${name}.${l}`))

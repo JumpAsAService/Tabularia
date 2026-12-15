@@ -93,6 +93,7 @@ ENGINES = ("duckdb", "chdb", "clickhouse", "bigquery")
 ONE, ALL, NOTHING = "__tab_one", "__tab_all", "__tab_n"
 HIT, ANY, OK, HKEY = "__tab_hit_", "__tab_any_", "__tab_ok_", "__tab_hk_"  # per bridge: see `_Build.bridge_join`
 NF, NV, NJ = "__tab_nf", "__tab_nv", "__tab_nj"  # the main's null-safe join keys: the flag, the key or a constant, the constant
+NK = "__tab_sk"  # the smallest key of the group an attribute is ordered by (`sort_by`), one column for each key
 # A live chain narrows the facts BEFORE the joins (`_Build.prefilters`): a semi-join for each dimension a filter drops the NULLs of,
 # and a range on the facts' own date for a filter on one of its levels. Both only ever add a condition the filters already imply
 # (they stay in the chain as they were), so an answer is the same with it off; off is for the tests that compare the two.
@@ -939,7 +940,14 @@ def compile_question(model: Model, schemas: dict[str, Schema | None], sources: d
     """The chain of a question. `sources`: alias → {bucket, key}. `rules`: for each row rule of the
     model, what the asker may see of it (a rule with no value is for the caller to answer: no rows).
     `flat`: ask the materialized table {bucket, key, columns} instead of the model's tables.
-    `agg`: ask an aggregate instead (aggregates.py: the caller has found that it covers the question)."""
+    `agg`: ask an aggregate instead (aggregates.py: the caller has found that it covers the question).
+
+    An attribute with a `sort_by` is ordered by its key: the key is NOT in the grouping (a name with two keys would split in
+    two) but the smallest of it in each group, one more aggregation of the same `group_by` held in a hidden column
+    (`__tab_sk<n>`, none when the key is itself in the grouping). A `select` before the sort keeps it, the `sort` goes by it
+    before the attribute (the question's own sort by the attribute too, in its direction), the windows run in the same order,
+    and a last `select` drops it. The pivot's columns are not ordered by it; an aggregate that has no key in its grain does not
+    cover the question (aggregates.covers)."""
     if agg is not None:
         flat = agg.as_flat()
     for name in [*question.attributes, *question.measures]:
@@ -953,6 +961,15 @@ def compile_question(model: Model, schemas: dict[str, Schema | None], sources: d
             raise NoRowsVisible("no rows visible")
 
     attrs = [(name, b.attribute(name)) for name in question.attributes]
+    # the attributes ordered by another (`sort_by`): the column of each one's key, and for a key that is not in the grouping the
+    # column that holds its smallest value in each group (`__tab_sk<n>`; a name with two keys is not split in two by it)
+    key_of: dict[str, str] = {}  # attribute → the column that holds its key in each cell (the grouping's own, or the held minimum)
+    held_keys: dict[str, str] = {}
+    for n, k in model.sort_keys(question.attributes, question.across).items():
+        if model.crosses_many(model.attribute(n).table):  # type: ignore[union-attr]
+            raise ModelError(f"«{n}» is beyond a many-to-many join and is ordered by «{k}»: a fact row has several values of both")
+        col = b.attribute(k)
+        key_of[n] = col if col in dict(attrs).values() else held_keys.setdefault(col, f"{NK}{len(held_keys)}")
     for i, r in enumerate(rules or []):
         b.rule(i, r)
     for f in question.filters:
@@ -1039,8 +1056,9 @@ def compile_question(model: Model, schemas: dict[str, Schema | None], sources: d
         aggregates, merged = _from_parts(agg, aggregates, [*measures, *win_outer.items()])
         measures, win_outer = merged[:len(measures)], dict(merged[len(measures):])
     held = b.held_filters()
-    grouped = _aggregate(b, [col for _, col in attrs], held, aggregates, agg)
+    grouped = _aggregate(b, [col for _, col in attrs], held, aggregates, agg, order_keys=list(held_keys.items()))
     bucket, key, ops, tables, by, agg_kinds = grouped.bucket, grouped.key, grouped.ops, grouped.tables, grouped.by, grouped.kinds
+    order_of = _name_keys(b, ops, dict(attrs), [n for n, _ in attrs if n not in question.across], key_of)
 
     # the branches: each context's measures, grouped at its own grain over its own rows, joined back to the cells
     ctx_kinds: dict[str, str] = {}
@@ -1070,6 +1088,8 @@ def compile_question(model: Model, schemas: dict[str, Schema | None], sources: d
     # an attribute's column is named as the question names it (`Regione`, `Data ordine.year`)
     names = [n for n, _ in attrs] + [n for n, _ in measures]
     keys = _sort_keys(question, names, [n for n, _ in attrs])
+    # an attribute is ordered by its key first, and by itself after it (a unique order): the window columns run in the same order
+    keys = [x for k, d in keys for x in (((order_of[k], d),) if k in order_of else ()) + ((k, d),)]
 
     def write(name: str, outer: ex.Node) -> rsql.Sql:
         try:
@@ -1109,12 +1129,52 @@ def compile_question(model: Model, schemas: dict[str, Schema | None], sources: d
             kinds_of[name] = (kind_name(s.kind), model.measure(name).format)  # type: ignore[union-attr]
         ops.append({"type": "compute", "params": {"columns": after}})
     columns += [Column(name, *kinds_of[name]) for name, _ in measures]
-    ops.append({"type": "select", "params": {"columns": names}})
+    # the keys held for the order stay until the sort, and a last `select` drops them
+    carried = list(dict.fromkeys(c for c in order_of.values() if c not in names))
+    ops.append({"type": "select", "params": {"columns": [*names, *carried]}})
 
     if keys:
         ops.append({"type": "sort", "params": {"by": [k for k, _ in keys], "descending": [d for _, d in keys]}})
+    if carried:
+        ops.append({"type": "select", "params": {"columns": names}})
     ops.append({"type": "limit", "params": {"n": question.limit + 1}})
     return Plan(bucket, key, ops, columns, tables, question.limit, b.warnings, agg.name if agg is not None else None)
+
+
+def _name_keys(b: "_Build", ops: list[dict], cols: dict[str, str], rows: list[str], key_of: dict[str, str]) -> dict[str, str]:
+    """The key each ordered attribute is sorted by, at the level of its NAME: the smallest key among the cells that have the same
+    values of the rows' attributes up to it (the pivot's columns left out). A cell of the grouping has the minimum of its own cell
+    only, and a name that has two keys would then be in two places of the order (a name in the first and last row, a pivot cut by its
+    `limit` finding the rows of a name apart). It is a window with no order, over the whole partition, written to `ops`:
+    `MIN(key) OVER (PARTITION BY the rows' attributes up to this one)`. A key that is one of those attributes needs none.
+    BigQuery does not partition by a FLOAT64: there a float is partitioned by its text."""
+    out: dict[str, str] = {}
+    ahead: list[dict] = []
+    window: list[dict] = []
+    safe: dict[str, str] = {}
+
+    def part(col: str) -> str:
+        if b.kinds[col] != rsql.FLOAT or b.engine != "bigquery":
+            return col
+        if col not in safe:
+            safe[col] = f"__tab_so_k{len(safe)}"
+            ahead.append({"name": safe[col], "expr": sqltext.for_engine(f"CAST({rsql.quote(col)} AS VARCHAR)", b.engine)})
+        return safe[col]
+
+    for i, n in enumerate(rows):
+        if n not in key_of:
+            continue
+        upto = [cols[m] for m in rows[:i + 1]]
+        if key_of[n] in upto:
+            out[n] = key_of[n]
+            continue
+        out[n] = f"__tab_so{i}"
+        window.append({"name": out[n], "expr": sqltext.for_engine(
+            f"MIN({rsql.quote(key_of[n])}) OVER (PARTITION BY {', '.join(rsql.quote(part(c)) for c in upto)})", b.engine)})
+    for into in (ahead, window):
+        if into:
+            ops.append({"type": "compute", "params": {"columns": into}})
+    return out
 
 
 def _windows(b: "_Build", calls: list[formulas.ContextCall], owner: dict[str, str], parts: dict[str, tuple[str, ...]],
@@ -1255,6 +1315,7 @@ def _branch(b: "_Build", ci: int, ctx: "semcontext.Context", calls: list[formula
                 else:
                     filters.append(held[rules_n + i])
             filters.append(b.make_filter({"attribute": grain_names[min(ytd_levels)], "op": "not_null"}))  # no date, no year to date
+        _warn_period(b, grain_names, ytd_levels, ctx.ytd)
         if nested:  # one sentence for both: the filter stays as it is in the year before and in the accumulation
             _warn_unmoved(b, question, ctx.ytd, "previous_ytd_filter_kept", _both_text)
         else:
@@ -1276,7 +1337,21 @@ def _branch(b: "_Build", ci: int, ctx: "semcontext.Context", calls: list[formula
         # join back to the cells go by the other keys, so every cell gets the accumulation of its own period a year before)
         core = [j for j in core if j in ytd_levels or not _made_from(b, grain_names[j], ctx.ytd)]
         kept = [cols[grain_names[j]] for j in core]
-    grouped = _aggregate(b, kept, filters, aggs, agg, scoped=True)
+    # a year to date accumulates the attributes made from the date (a month's name) in the order of their keys (`sort_by`), not of their names
+    ytd_keys: dict[int, str] = {}
+    held_keys: list[tuple[str, str]] = []
+    if ctx.ytd is not None and not nested:
+        for j, n in enumerate(grain_names):
+            a = b.model.attribute(n)
+            if j in ytd_levels or a is None or not a.sort_by or not _made_from(b, n, ctx.ytd):
+                continue
+            col = b.attribute(a.sort_by)
+            if col in kept:
+                ytd_keys[j] = col
+            else:
+                held_keys.append((col, f"{pre}sk{j}"))
+                ytd_keys[j] = f"{pre}sk{j}"
+    grouped = _aggregate(b, kept, filters, aggs, agg, scoped=True, order_keys=held_keys)
     group_cols = {n: rsql.Col(rsql.quote(n), b.kinds[n]) for n in grouped.by}
     group_cols.update({a: rsql.Col(rsql.quote(a), k) for a, k in grouped.kinds.items()})
     if ctx.ytd is not None and ctx.shift is not None:
@@ -1285,7 +1360,7 @@ def _branch(b: "_Build", ci: int, ctx: "semcontext.Context", calls: list[formula
     if ctx.ytd is not None:
         keys = [cols[n] for n in grain_names]
         outers, n_windows = _ytd_windows(b, pre, grouped, group_cols, outers, aggs, ytd_levels, grain_names, keys,
-                                         [b.kinds[k] for k in keys], None, ctx.ytd)
+                                         [b.kinds[k] for k in keys], None, ctx.ytd, ytd_keys)
         windows.append(n_windows)
     helpers: list[dict] = []
     left_on: list[str] = []
@@ -1428,7 +1503,8 @@ def _branch_ytd_before(b: "_Build", pre: str, ctx: "semcontext.Context", held: l
 
 def _ytd_windows(b: "_Build", pre: str, grouped: "_Grouped", group_cols: dict[str, rsql.Col], outers: list[tuple[str, ex.Node]],
                  aggs: list[formulas.Aggregate], levels: dict[int, str | None], grain_names: list[str], keys: list[str],
-                 kinds: list[str], flags: list[str] | None, date_attr: str) -> tuple[list[tuple[str, ex.Node]], int]:
+                 kinds: list[str], flags: list[str] | None, date_attr: str,
+                 sort_keys: dict[int, str] | None = None) -> tuple[list[tuple[str, ex.Node]], int]:
     """The year to date of a branch: over the grouped rows (one for each cell of the grain, the rows with no date already out) each
     aggregate of the measure is accumulated by a window that restarts at each year and at each combination of the other keys
     (a pivot's columns included) and runs in the order of the date's levels, quarter, month, day, the date, ascending. The
@@ -1441,7 +1517,9 @@ def _ytd_windows(b: "_Build", pre: str, grouped: "_Grouped", group_cols: dict[st
     the kinds of the new columns go into `group_cols`.
 
     `keys[j]`, `kinds[j]`: the column and the kind of the grain's j-th key in the rows being accumulated; `flags[j]`: with them, the
-    column that says that key is NULL (the grid of `PREVIOUSYEAR(YTD(…))`, whose keys are the null-safe values), partitioned by too."""
+    column that says that key is NULL (the grid of `PREVIOUSYEAR(YTD(…))`, whose keys are the null-safe values), partitioned by too.
+    `sort_keys[j]`: the column that holds the key (`sort_by`) of the made-from-the-date attribute j: it is accumulated in the order of
+    its key, and its own value after it, not in the order of its name."""
     kind_of = dict(zip(keys, kinds))
     year = next((keys[j] for j, lv in levels.items() if lv == "year"), None)
     ahead: list[dict] = []
@@ -1459,7 +1537,8 @@ def _ytd_windows(b: "_Build", pre: str, grouped: "_Grouped", group_cols: dict[st
 
     others = [keys[j] for j, n in enumerate(grain_names) if j not in levels and not derived(n)]
     others += [flags[j] for j, n in enumerate(grain_names) if flags and j not in levels and not derived(n)]
-    after = [(keys[j], False) for j, n in enumerate(grain_names) if j not in levels and derived(n)]
+    after = [(c, False) for j, n in enumerate(grain_names) if j not in levels and derived(n)
+             for c in ([sort_keys[j]] if sort_keys and j in sort_keys else []) + [keys[j]]]
     partition: list[str] = []
     for col in [*others, *([year] if year else [])]:
         if kind_of.get(col) == rsql.FLOAT and b.engine == "bigquery":
@@ -1532,6 +1611,23 @@ def _kept_text(found, date) -> str:
             f"its rows. Filter on «{date.name}.month» or another level of «{date.name}» instead.")
 
 
+def _warn_period(b: "_Build", grain_names: list[str], levels: dict[int, str | None], date_attr: str) -> None:
+    """An attribute of the grain made from the date (a month's name) with no month, day or date level of it: the period of a year to
+    date is the date's finest level in the grain (the quarter), and the attribute only orders the rows inside it. Said once."""
+    if not any(j not in levels and _made_from(b, n, date_attr) for j, n in enumerate(grain_names)):
+        return
+    order = ("year", "quarter", "month", "week", "day", None)
+    present = [lv for lv in levels.values() if lv in order]
+    if not present or any(lv in ("month", "week", "day", None) for lv in present):
+        return
+    finest = max(present, key=order.index)
+    text = (f"The period of the year to date is the finest level of «{date_attr}» in the rows, «{date_attr}.{finest}»: the attributes made from "
+            f"the date only order the rows inside it, and a year to date a year ago (PREVIOUSYEAR) gives each of them the whole period. "
+            f"Add «{date_attr}.month» to the rows for a monthly accumulation.")
+    if not any(w.get("code") == "ytd_period_is_the_level" for w in b.warnings):
+        b.warnings.append({"code": "ytd_period_is_the_level", "message": text})
+
+
 def _warn_unmoved(b: "_Build", question: Question, date_attr: str, code: str, text_of) -> None:
     """A filter on an attribute that is no level of the date but sits in the date's own table (a calendar's «Year», an attribute
     calculated from the date) does not know what the date does in a branch: in the year before (`PREVIOUSYEAR`) it stays as it is
@@ -1562,12 +1658,15 @@ class _Grouped:
 
 
 def _aggregate(b: "_Build", grain: list[str], filters: list[tuple[dict, str | None]], aggregates: list[formulas.Aggregate],
-               agg: "semagg.AggInput | None" = None, scoped: bool = False) -> _Grouped:
+               agg: "semagg.AggInput | None" = None, scoped: bool = False, order_keys: list[tuple[str, str]] | None = None) -> _Grouped:
     """The aggregation of a chain, from the source to the grouped rows: the arguments of the aggregates become columns,
     the chain is cut at `filters`, and the aggregates are the `group_by`'s (the semi-additive ones in branches of the
     same chain, united). `grain`: the columns grouped by (an attribute's column, as `_Build.attribute` gives it);
     `filters`: the filters applied (`_Build.held_filters` for the question's own, others for a branch); `aggregates`:
     already split (and, for an aggregate table, already in its parts: `_from_parts`). `agg`: read an aggregate table.
+
+    `order_keys`: [(column, alias)], the keys the attributes are ordered by (`sort_by`): the smallest of the column in each group,
+    as the column `alias`. Not an aggregate of a measure (it is neither a part of an aggregate table nor semi-additive).
 
     It adds columns to `b` (the arguments, the grain's, `__tab_all`) but changes none of the lists the main question
     holds (`filters`, `filter_bridge`): the filters come in as an argument."""
@@ -1592,6 +1691,7 @@ def _aggregate(b: "_Build", grain: list[str], filters: list[tuple[dict, str | No
         b.compute(ONE, ex.Lit(0, 0, 1))
         agg_out.append({"column": ONE, "func": "count", "alias": NOTHING})
 
+    keys_out = [{"column": col, "func": "min", "alias": alias} for col, alias in order_keys or []]
     # the semi-additive aggregates: one plan for each distinct list (columns computed before the chain is cut)
     plain = [g for g, a in zip(agg_out, aggregates) if not a.semi] if aggregates else list(agg_out)
     semi_plans: list[_SemiPlan] = []
@@ -1605,17 +1705,23 @@ def _aggregate(b: "_Build", grain: list[str], filters: list[tuple[dict, str | No
                     agg_kinds[g["alias"]] = rsql.FLOAT
         else:  # every attribute of the list is asked at its own grain: nothing to collapse, a plain aggregate
             plain.extend(mine)
+    # the keys of the order ride on a branch that has the groups anyway: the plain one, or (with semi-additive measures only: a
+    # plain branch for them alone would read the groups with no date back in) the first semi-additive branch
+    keys_in_plain = bool(plain) or not semi_plans
+    if keys_in_plain:
+        plain = [*plain, *keys_out]
 
     roots = None
     if scoped:
-        roots = {*by, *(g["column"] for g in agg_out), *(f["params"]["column"] for f, _ in filters),
+        roots = {*by, *(g["column"] for g in agg_out), *(g["column"] for g in keys_out), *(f["params"]["column"] for f, _ in filters),
                  *(fine for p in semi_plans for _, _, fine in p.steps)}
     bucket, key, ops, tables = b.chain(by, filters, roots)
     if not semi_plans:
-        ops.append({"type": "group_by", "params": {"by": by, "aggregations": agg_out}})
+        ops.append({"type": "group_by", "params": {"by": by, "aggregations": [*agg_out, *keys_out]}})
     else:
         base = ops
-        branches = ([_plain_ops(by, plain)] if plain else []) + [_semi_ops(by, p) for p in semi_plans]
+        branches = ([_plain_ops(by, plain)] if plain else []) + [
+            _semi_ops(by, p, keys_out if not keys_in_plain and i == 0 else []) for i, p in enumerate(semi_plans)]
         ops = [*base, *branches[0]]
         for extra in branches[1:]:
             # the other branches read the same tables again, each from its own copy of the chain; the
@@ -1624,7 +1730,7 @@ def _aggregate(b: "_Build", grain: list[str], filters: list[tuple[dict, str | No
             ops.append({"type": "union", "params": {"right": {"source": {"bucket": bucket, "key": key},
                                                              "operations": [*copy.deepcopy(base), *extra]}}})
         ops.append({"type": "group_by", "params": {"by": by, "aggregations": [
-            {"column": g["alias"], "func": "max", "alias": g["alias"]} for g in agg_out]}})
+            {"column": g["alias"], "func": "max", "alias": g["alias"]} for g in [*agg_out, *keys_out]]}})
     return _Grouped(bucket, key, ops, tables, by, agg_kinds)
 
 
@@ -1692,15 +1798,18 @@ def _plain_ops(by: list[str], aggs: list[dict]) -> list[dict]:
 _TAKE_FUNC = {"min": "min", "max": "max", "avg": "mean", "sum": "sum"}
 
 
-def _semi_ops(by: list[str], plan: _SemiPlan) -> list[dict]:
+def _semi_ops(by: list[str], plan: _SemiPlan, keys: list[dict] | None = None) -> list[dict]:
     """The two steps. First one grouping at the grain of the question plus every attribute still to collapse
     (rows with no value in one of them are not part of the measure). Then the collapse, one attribute at a
     time FROM THE LAST OF THE LIST TO THE FIRST, each with its take, within the groups of what remains. The
-    names of what is carried change at every step (`__f`, `__s<n>`), the last step gives the aggregates' own."""
+    names of what is carried change at every step (`__f`, `__s<n>`), the last step gives the aggregates' own. `keys`: the minimum of
+    the keys of the order (`sort_by`), carried through every step as an aggregate that is taken the minimum of."""
+    keys = keys or []
     fine = [f for _, _, f in plan.steps]
     ops: list[dict] = [{"type": "filter", "params": {"column": f, "operator": "is_not_null"}} for f in fine]
     ops.append({"type": "group_by", "params": {"by": [*by, *fine], "aggregations": [
-        {"column": g["column"], "func": g["func"], "alias": f"{g['alias']}__f"} for g in plan.aggs]}})
+        {"column": g["column"], "func": g["func"], "alias": f"{g['alias']}__f"} for g in plan.aggs
+    ] + [{"column": k["column"], "func": "min", "alias": f"{k['alias']}__f"} for k in keys]}})
     for i in range(len(plan.steps) - 1, -1, -1):
         _, take, order = plan.steps[i]
         src = (lambda g: f"{g['alias']}__f") if i == len(plan.steps) - 1 else (lambda g, i=i: f"{g['alias']}__s{i + 1}")
@@ -1711,6 +1820,8 @@ def _semi_ops(by: list[str], plan: _SemiPlan) -> list[dict]:
                 aggs.append({"column": src(g), "func": "arg_max" if take == "last" else "arg_min", "by": order, "alias": dst(g)})
             else:
                 aggs.append({"column": src(g), "func": _TAKE_FUNC[take], "alias": dst(g)})
+        for k in keys:
+            aggs.append({"column": src(k), "func": "min", "alias": dst(k)})
         ops.append({"type": "group_by", "params": {"by": [*by, *fine[:i]], "aggregations": aggs}})
     return ops
 
