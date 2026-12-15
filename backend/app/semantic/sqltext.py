@@ -28,6 +28,10 @@ What differs from a report on purpose:
 - `UPPER` and `LOWER` are the engine's own case mapping (ß stays ß), not Python's.
 - `TODAY()` is the day the question was compiled, written as a constant.
 
+`CONTEXT_FUNCTIONS` (`TOTAL`, `PERCENT`, `UNFILTERED`) are the closed list of what a measure may call that looks outside its
+cell: they are not SQL of a row and are not in `FUNCTIONS`; the compiler cuts them out of the measure and computes each with a
+branch of the chain (compile.py). `PERCENT` is no longer in `REFUSED`: it means in a model what it means in a report.
+
 The second half of the module (`window_sum`, `previous_value`, `key_is_null`, `key_or_constant`) is the fixed text of
 the pieces the measures that look outside their cell are built from (docs/specs/semantic-measures-context.md): a window
 over the already grouped rows, and the helper columns that make a join of grouped rows null-safe. Each text is
@@ -54,10 +58,15 @@ SCALAR_FUNCTIONS = frozenset({
 })
 AGGREGATE_FUNCTIONS = frozenset({"SUM", "AVG", "MIN", "MAX", "COUNT", "COUNTDISTINCT", "SUMIF", "COUNTIF"})
 FUNCTIONS = SCALAR_FUNCTIONS | AGGREGATE_FUNCTIONS
+# The «context functions»: measures that look outside their cell (docs/specs/semantic-measures-context.md). They are
+# neither scalar nor aggregate and are not written as SQL of a row: `formulas.cut_context` cuts them out of a measure, the
+# question's compiler computes each one with a branch of the chain. name → (fewest, most arguments): the first is a
+# measure, the others the quoted names of attributes of the model. PERCENT has the reports' name and meaning; TOTAL and
+# UNFILTERED are the model's own (a report refuses them: `expressions.MODEL_ONLY`).
+CONTEXT_FUNCTIONS: dict[str, tuple[int, int | None]] = {"TOTAL": (1, None), "PERCENT": (1, None), "UNFILTERED": (1, None)}
 # what the report language has and a model refuses, each with the reason a person is told
 REFUSED = {
     "FIRST": "a model has no row order", "LAST": "a model has no row order",
-    "PERCENT": "it is a share of the rows around a value, and a model has no table around it",
     "RUNNING": "a model has no rows to run over", "PREVIOUS": "a model has no rows above",
     "ROWNUMBER": "a model has no rows to number", "LOOKUP": "join the table in the model instead",
     "PAGE": "a model has no pages", "PAGES": "a model has no pages", "REPORT": "a model is no report",

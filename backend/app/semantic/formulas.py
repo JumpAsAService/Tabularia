@@ -11,7 +11,12 @@ which of its functions are allowed, and where a field may stand:
 - an aggregate has ONE argument of data (`SUM([sales.amount])`, `COUNT()`, `SUMIF(cond, x)`,
   `COUNTIF(cond)`): the form of the reports with a dataset or a group named after it
   (`SUM([amount], "orders")`) is refused;
-- a function outside `sqltext.FUNCTIONS` is refused, naming it.
+- a function outside `sqltext.FUNCTIONS` is refused, naming it;
+- a CONTEXT function (`TOTAL`, `PERCENT`, `UNFILTERED`, `sqltext.CONTEXT_FUNCTIONS`) is for a measure only: its first
+  argument is a measure (an aggregate with arithmetic around it, or the name of another), the others are quoted names of
+  attributes. `cut_context` takes each one out of the measure, as `split` takes the aggregates, and leaves the field of
+  the column that will hold its value; the argument is a measure of its own, computed over other rows (a branch of the
+  chain, compile.py). One level only: a context function inside an aggregate or another one is refused.
 """
 from __future__ import annotations
 
@@ -19,7 +24,7 @@ from dataclasses import dataclass
 
 from app.reports import expressions as ex
 from app.semantic import sqltext
-from app.semantic.model import Model
+from app.semantic.model import DATE_LEVELS, Model, ModelError
 
 # the aggregate of the group_by operation each one is
 GROUP_FUNC = {"SUM": "sum", "AVG": "mean", "MIN": "min", "MAX": "max", "COUNT": "count", "COUNTDISTINCT": "n_unique"}
@@ -81,6 +86,10 @@ def scan(node: ex.Node, aggregates: bool) -> None:
             name = n.name
             if name in sqltext.REFUSED:
                 raise FormulaError(f"{name} is not available in a model: {sqltext.REFUSED[name]}", n.pos, len(name))
+            if name in sqltext.CONTEXT_FUNCTIONS:
+                _scan_context(n, aggregates)
+                stack.extend(_children(n))
+                continue
             if name not in sqltext.FUNCTIONS:
                 raise FormulaError(f"{name} is not a function a model can use", n.pos, len(name))
             if name in sqltext.AGGREGATE_FUNCTIONS:
@@ -97,7 +106,34 @@ def scan(node: ex.Node, aggregates: bool) -> None:
                     for inner in _walk(a):
                         if isinstance(inner, ex.Call) and inner.name in sqltext.AGGREGATE_FUNCTIONS:
                             raise FormulaError(f"{inner.name} inside {name}: write one aggregate at a time", *_at(inner))
+                        if is_context_call(inner):
+                            raise FormulaError(f"{inner.name} inside {name}: a function that looks outside the cell takes "  # type: ignore[union-attr]
+                                               "the aggregate, not the other way round", *_at(inner))
         stack.extend(_children(n))
+
+
+def is_context_call(n: ex.Node) -> bool:
+    return isinstance(n, ex.Call) and n.name in sqltext.CONTEXT_FUNCTIONS
+
+
+def _scan_context(n: ex.Call, aggregates: bool) -> None:
+    """A call of a context function as it is written: in a measure only, the right number of arguments, the names in
+    quotes, and no other context function in its measure (one level)."""
+    name = n.name
+    if not aggregates:
+        raise FormulaError(f"{name}: a function that looks outside the cell cannot be written in a calculated attribute, "
+                           "which works on one row", n.pos, len(name))
+    lo, hi = sqltext.CONTEXT_FUNCTIONS[name]
+    if len(n.args) < lo or (hi is not None and len(n.args) > hi):
+        raise FormulaError(f"{name} takes a measure and then the names of attributes in quotes, as "
+                           f'{name}([Ricavi], "Regione"); {len(n.args)} arguments given', n.pos, len(name))
+    for a in n.args[1:]:
+        if not (isinstance(a, ex.Lit) and isinstance(a.value, str)):
+            raise FormulaError(f'{name}: after the measure come the names of attributes in quotes, as {name}([Ricavi], "Regione")', *_at(a))
+    for inner in _walk(n.args[0]):
+        if is_context_call(inner):
+            raise FormulaError(f"{inner.name} inside {name}: a function that looks outside the cell takes a measure that does not "  # type: ignore[union-attr]
+                               "use one; write the inner one as a measure of its own and use it in a formula around", *_at(inner))
 
 
 def _walk(node: ex.Node):
@@ -211,25 +247,152 @@ class Aggregate:
     semi: tuple = ()  # the semi-additive list it is collapsed with, ((attribute, take), …); () = plain
 
 
-def split(node: ex.Node, aggregates: list[Aggregate], index: dict[str, str]) -> ex.Node:
+def split(node: ex.Node, aggregates: list[Aggregate], index: dict[str, str], prefix: str = "__tab_g") -> ex.Node:
     """`node` with every aggregate call replaced by the field of the column that holds it after
     the grouping. The aggregates are added to `aggregates` once each, by what they compute
-    (`index`: canonical text → column), so two measures that sum the same thing share a column."""
+    (`index`: canonical text → column), so two measures that sum the same thing share a column.
+    `prefix`: the start of the columns' names (a branch of the chain has its own, so that its columns and the main's
+    never meet). A context function is cut out first (`cut_context`): here it is a mistake."""
+    if is_context_call(node):
+        raise FormulaError(f"{node.name} must be cut out of the measure before its aggregates are split", *_at(node))  # type: ignore[union-attr]
     if is_aggregate_call(node):
         name, arg = ex.measure(node, False)  # type: ignore[arg-type]
         semi = getattr(node, "semi", ())
         key = f"{name}:{ex.canon(arg) if arg is not None else ''}" + (f":{semi!r}" if semi else "")
         if key not in index:
-            index[key] = f"__tab_g{len(aggregates)}"
+            index[key] = f"{prefix}{len(aggregates)}"
             aggregates.append(Aggregate(index[key], GROUP_FUNC[name], arg, semi))
         return ex.Field(node.pos, node.end, index[key])
     if isinstance(node, ex.Call):
-        return ex.Call(node.pos, node.end, node.name, tuple(split(a, aggregates, index) for a in node.args))
+        return ex.Call(node.pos, node.end, node.name, tuple(split(a, aggregates, index, prefix) for a in node.args))
     if isinstance(node, ex.Unary):
-        return ex.Unary(node.pos, node.end, node.op, split(node.arg, aggregates, index))
+        return ex.Unary(node.pos, node.end, node.op, split(node.arg, aggregates, index, prefix))
     if isinstance(node, ex.Binary):
-        return ex.Binary(node.pos, node.end, node.op, split(node.left, aggregates, index), split(node.right, aggregates, index))
+        return ex.Binary(node.pos, node.end, node.op, split(node.left, aggregates, index, prefix),
+                         split(node.right, aggregates, index, prefix))
     return node
+
+
+# ── the context functions of a measure ───────────────────────────────────────
+CONTEXT_COLUMN = "__tab_c"
+
+
+@dataclass
+class ContextCall:
+    """A call of a context function cut out of a measure: the column that holds its value once it is joined back to the
+    cells, what it asks (`func`, the quoted `names`) and the measure it evaluates (`arg`, expanded: aggregates and
+    arithmetic). `node`: the call as written, for the positions of the sentences."""
+
+    column: str
+    func: str
+    names: tuple[str, ...]
+    arg: ex.Node
+    node: ex.Call
+
+
+def canon(node: ex.Node) -> str:
+    """`ex.canon` that tells a semi-additive aggregate from a plain one: the same text, `SUM([stock.qty])`, in a stock's measure
+    and in a movements' measure computes two different things, and must not be taken for one."""
+    if isinstance(node, SemiCall):
+        return f"S{node.semi!r}" + ex.canon(node)
+    if isinstance(node, ex.Call):
+        return f"C{node.name}(" + ",".join(canon(a) for a in node.args) + ")"
+    if isinstance(node, ex.Unary):
+        return f"U{node.op}({canon(node.arg)})"
+    if isinstance(node, ex.Binary):
+        return f"B{node.op}({canon(node.left)},{canon(node.right)})"
+    return ex.canon(node)
+
+
+def cut_context(node: ex.Node, calls: list[ContextCall], seen: dict[str, str] | None = None) -> ex.Node:
+    """`node` with every context call replaced by the field of the column that will hold its value, the call added to
+    `calls` (the same call, written twice, once: `seen`, canonical text → column). `PERCENT(m, …)` is `m / TOTAL(m, …)`:
+    it is replaced by that division, with the language's own NULL on a zero or empty denominator, and the call is the
+    denominator's. FormulaError for one inside another (a measure used by name can bring one in)."""
+    seen = {} if seen is None else seen
+
+    def walk(n: ex.Node, inside: bool) -> ex.Node:
+        if is_context_call(n):
+            call: ex.Call = n  # type: ignore[assignment]
+            if inside:
+                raise FormulaError(f"{call.name} inside another function that looks outside the cell: only one level is allowed; "
+                                   "write the inner one as a measure of its own and use it in a formula around", *_at(call))
+            arg = call.args[0]
+            names = tuple(a.value for a in call.args[1:])  # type: ignore[union-attr]
+            key = f"{call.name}:{names!r}:{canon(arg)}"
+            if key not in seen:
+                seen[key] = f"{CONTEXT_COLUMN}{len(calls)}"
+                walk(arg, True)
+                calls.append(ContextCall(seen[key], call.name, names, arg, call))
+            field_ = ex.Field(call.pos, call.end, seen[key])
+            if call.name == "PERCENT":
+                return ex.Binary(call.pos, call.end, "/", arg, field_)
+            return field_
+        if is_aggregate_call(n):
+            return n  # a leaf here (and a SemiCall stays one)
+        if isinstance(n, ex.Call):
+            return ex.Call(n.pos, n.end, n.name, tuple(walk(a, inside) for a in n.args))
+        if isinstance(n, ex.Unary):
+            return ex.Unary(n.pos, n.end, n.op, walk(n.arg, inside))
+        if isinstance(n, ex.Binary):
+            return ex.Binary(n.pos, n.end, n.op, walk(n.left, inside), walk(n.right, inside))
+        return n
+
+    return walk(node, False)
+
+
+def check_context(node: ex.Node, model: Model, names_only: bool = False) -> None:
+    """The context calls of an (expanded) measure, against the model: each one evaluates a measure (an aggregate is in it),
+    its names are attributes of the model or their date levels (with the closest name when there is a typo), and none sits
+    in another. What depends on the question (a name it does not group by) is said when it is compiled."""
+    for n in _walk(node):
+        if not is_context_call(n):
+            continue
+        call: ex.Call = n  # type: ignore[assignment]
+        if names_only:
+            _check_names(call, model)
+            continue
+        if not has_aggregate(call.args[0]):
+            raise FormulaError(f"{call.name} takes a measure: an aggregate with arithmetic around it, or the name of "
+                               "another measure", *_at(call.args[0]))
+        for inner in _walk(call.args[0]):
+            if is_context_call(inner):
+                raise FormulaError(f"{inner.name} inside {call.name}: only one level is allowed; write the inner one as a "  # type: ignore[union-attr]
+                                   "measure of its own and use it in a formula around", *_at(inner))
+        _check_names(call, model)
+
+
+def _check_names(call: ex.Call, model: Model) -> None:
+    for a in call.args[1:]:
+        name = a.value  # type: ignore[union-attr]
+        try:
+            model.level(name)
+        except ModelError:
+            import difflib
+
+            known = [x.name for x in model.attributes]
+            known += [f"{x.name}.{lv}" for x in model.attributes if x.dates for lv in DATE_LEVELS]
+            close = difflib.get_close_matches(name, known, n=1)
+            hint = f" (did you mean «{close[0]}»?)" if close else ""
+            raise FormulaError(f"there is no attribute «{name}» in the model{hint}", *_at(a)) from None
+
+
+def context_dtype(kind: str) -> str:
+    """The type name the checker reads for a column that holds a context call's value (its kind is the measure's)."""
+    return {sqltext.INT: "int64", sqltext.FLOAT: "double", sqltext.TEXT: "string", sqltext.DATE: "date",
+            sqltext.DATETIME: "datetime", sqltext.BOOL: "bool"}.get(kind, "double")
+
+
+def all_aggregates(node: ex.Node) -> list[Aggregate]:
+    """Every aggregate of an (expanded) measure, the arguments of its context functions included, each once by what it
+    computes: what an aggregate table has to hold for the measure (aggregates.py)."""
+    calls: list[ContextCall] = []
+    aggs: list[Aggregate] = []
+    index: dict[str, str] = {}
+    split(cut_context(node, calls), aggs, index)
+    for c in calls:
+        split(c.arg, aggs, index)
+    return aggs
 
 
 # ── the levels of a date ─────────────────────────────────────────────────────

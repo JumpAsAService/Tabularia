@@ -455,6 +455,8 @@ ARITY: dict[str, tuple[int, int | None]] = {
     "FORMAT": (2, 2), "PAGE": (0, 0), "PAGES": (0, 0), "PARAM": (1, 1), "REPORT": (0, 0),
 }
 FUNCTIONS = frozenset(ARITY)
+# the functions of a semantic model's measures that a report does not have: said so, not «unknown function»
+MODEL_ONLY = frozenset({"TOTAL", "UNFILTERED"})
 _DATE_UNITS = ("d", "w", "m", "y")
 _USAGE = {
     "IF": 'IF(condition, value if true, value if false)', "IFS": "IFS(condition1, value1, condition2, value2, …, else)",
@@ -715,6 +717,8 @@ class _Checker:
 
     def call(self, node: Call) -> str:
         name, args = node.name, node.args
+        if name in MODEL_ONLY:
+            raise ExpressionError(f"{name} is only available in a semantic model", node.pos, len(name), name)
         if name not in FUNCTIONS:
             close = difflib.get_close_matches(name, sorted(FUNCTIONS), n=1)
             hint = f": did you mean {close[0]}?" if close else ""

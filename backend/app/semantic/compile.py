@@ -12,6 +12,20 @@ and the reports' interpreter alike: NULLs are skipped, a sum of NULLs only is NU
 counts the values that are not NULL, COUNT() counts the rows, COUNTDISTINCT does not count NULL,
 SUMIF(c, x) is the sum of `IF(c, x)` (NULL where c is not true), COUNTIF(c) the count of `IF(c, 1)`.
 
+The measures that look outside their cell (`TOTAL`, `PERCENT`, `UNFILTERED`; docs/specs/semantic-measures-context.md) are
+computed by BRANCHES of the chain. `formulas.cut_context` takes each call out of the measure, `context.resolve` says for
+which grain and which filters it is to be computed (its context), and each distinct context (not the cell's own: that
+one is no branch) is the same chain read again: `_aggregate` at the context's grain, with the question's filters less
+those the function takes off (the row rules never), the measure's arithmetic computed
+on the grouped rows, joined back to the cells by their keys. A group may have NULL for an attribute and a SQL join
+never matches NULLs: on both sides each kept key has two helper columns, a flag for NULL and the key with NULL replaced
+by a typed constant, and the join is on the pairs (sqltext.key_is_null, key_or_constant); a branch with no kept key is
+joined on a constant. A branch never sees `limit` (a share over a truncated answer is a share of the real total), and
+at most `context.MAX_CONTEXTS` are made. An aggregate table answers the question only when it covers the main chain and
+every branch (aggregates.covers). The columns the arguments of the aggregates are computed into are named by what they
+compute (`_arg_column`), so a branch with other aggregates, or the same in another order, never meets a column of the
+main with another meaning.
+
 The seam for the measures that look outside their cell (docs/specs/semantic-measures-context.md): the question's own
 chain is `_aggregate(b, grain, filters, aggregates)`, which takes the grain (the columns grouped by), the filters (pairs
 of the filter's operation and the bridge it lives beyond, `_Build.make_filter`) and the aggregates, and gives back the
@@ -34,6 +48,7 @@ from app.reports import expressions as ex
 from app.reports import sql as rsql
 from app.semantic import aggregates as semagg
 from app.semantic import check as semcheck
+from app.semantic import context as semcontext
 from app.semantic import formulas, sqltext
 from app.semantic.layout import layout as wide_layout
 from app.semantic.model import DATE_LEVELS, TAKES, Model, ModelError, NoRowsVisible, Schema
@@ -44,6 +59,7 @@ MAX_FILTER_VALUES = 1000
 ENGINES = ("duckdb", "chdb", "clickhouse", "bigquery")
 ONE, ALL, NOTHING = "__tab_one", "__tab_all", "__tab_n"
 HIT, ANY, OK, HKEY = "__tab_hit_", "__tab_any_", "__tab_ok_", "__tab_hk_"  # per bridge: see `_Build.bridge_join`
+NF, NV, NJ = "__tab_nf", "__tab_nv", "__tab_nj"  # the main's null-safe join keys: the flag, the key or a constant, the constant
 
 OPERATORS = {"=": "eq", "!=": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge", "in": "in", "not_in": "not_in",
              "between": "between", "is_null": "is_null", "not_null": "is_not_null"}
@@ -114,10 +130,13 @@ class Question:
     # the attributes spread into columns (the pivot is made by the service, from the answer at the grain of
     # the attributes and the columns together)
     columns: list[str] = field(default_factory=list)
+    # in the long form (below), which of the attributes are the pivot's columns: a share is over the group above the cell
+    # in the rows, the columns kept, and a running value runs down the rows once for each column
+    across: list[str] = field(default_factory=list)
 
     def long_form(self, limit: int) -> "Question":
         """The same question with its columns as attributes after the others: the grain the pivot is made from."""
-        return Question(self.measures, [*self.attributes, *self.columns], self.filters, self.sort, limit)
+        return Question(self.measures, [*self.attributes, *self.columns], self.filters, self.sort, limit, [], list(self.columns))
 
 
 def read_question(raw: Any) -> Question:
@@ -219,6 +238,8 @@ class _Build:
         self.model, self.schemas, self.sources, self.engine, self.now = model, schemas, sources, engine, now
         self.flat = flat  # the materialized table, if asked: {"bucket", "key", "columns": {name: dtype}}
         self.kinds: dict[str, str] = {}  # the columns the chain has by now → their kind
+        self.deps: dict[str, set[str]] = {}  # a computed column → the columns its formula reads (for `scope`)
+        self.arg_names: dict[str, str] = {}  # the canonical text of an aggregate's argument → the column that holds it
         self.needs: dict[str, list[str]] = {}  # alias → the columns of its table the chain reads, in order
         self.computes: list[dict] = []  # the first `compute`: attributes, levels, the aggregates' arguments
         self.filters: list[dict] = []
@@ -281,6 +302,7 @@ class _Build:
         if kind in (rsql.NULL, rsql.LIST) or kind not in _KIND_NAME:
             raise ModelError(f"The formula of «{name}» gives no value (it is always empty)")
         self.computes.append({"name": name, "expr": sqltext.for_engine(s.text, self.engine)})
+        self.deps[name] = set(ex.fields_of(node))
         self.kinds[name] = kind
         self.col_bridge[name] = bridge
         return kind
@@ -466,7 +488,33 @@ class _Build:
             raise ModelError(f"table «{alias}» has no source to read")
         return {"bucket": src["bucket"], "key": src["key"]}
 
-    def chain(self, by: list[str] | None = None, filters: list[tuple[dict, str | None]] | None = None) -> tuple[str, str, list[dict], list[str]]:
+    def scope(self, roots: set[str]) -> tuple[dict[str, list[str]], list[dict]]:
+        """What the chain needs to give the columns `roots`: the columns of the tables they come from (through the columns
+        that are computed from others) and the computes in between, in the order they were made."""
+        seen: set[str] = set()
+        stack = list(roots)
+        while stack:
+            c = stack.pop()
+            if c not in seen:
+                seen.add(c)
+                stack.extend(self.deps.get(c, ()))
+        needs = {a: [c for c in cols if f"{a}.{c}" in seen] for a, cols in self.needs.items()}
+        return {a: cols for a, cols in needs.items() if cols}, [c for c in self.computes if c["name"] in seen]
+
+    def chain(self, by: list[str] | None = None, filters: list[tuple[dict, str | None]] | None = None,
+              roots: set[str] | None = None) -> tuple[str, str, list[dict], list[str]]:
+        """`roots`: the columns the chain is wanted for (a branch of the chain, compile.py `_branch`): only the tables they
+        come from, the joins on the way to the facts and the computes they need are read. None: all the chain has (the main's)."""
+        if roots is None:
+            return self._chain(by, filters)
+        needs, computes = self.needs, self.computes
+        self.needs, self.computes = self.scope(roots)
+        try:
+            return self._chain(by, filters)
+        finally:
+            self.needs, self.computes = needs, computes
+
+    def _chain(self, by: list[str] | None = None, filters: list[tuple[dict, str | None]] | None = None) -> tuple[str, str, list[dict], list[str]]:
         """The chain up to the first compute and the filters: the facts, the joins, what is calculated, what is filtered.
         `by`: the columns the question groups by, of which those beyond a bridge are brought by its join.
         `filters`: the filters to apply, each with the bridge it lives beyond; those the main question holds when not
@@ -643,15 +691,24 @@ def _refuse_beyond_many(model: Model, name: str, tree: ex.Node) -> None:
 
 
 def _arg_column(b: "_Build", arg: ex.Node | None, n: int) -> tuple[str, str]:
-    """The column an aggregate reads: the rows' constant, a field of the chain, or a computed column
-    named by `n` (its place among the aggregates). Returns the column and its kind."""
+    """The column an aggregate reads: the rows' constant, a field of the chain, or a computed column named by what it
+    computes. `n`: the aggregate's place among those of its grouping, the name a new argument prefers (`__tab_a<n>`);
+    when another argument already has it (a branch's aggregates are others, or the same in another order) the next free
+    number is taken, and an argument that is already a column is that column. Returns the column and its kind."""
     if arg is None:
         b.compute(ONE, ex.Lit(0, 0, 1))
         return ONE, rsql.INT
     if isinstance(arg, ex.Field):
         b.require(arg)
         return arg.name, b.kinds[arg.name]
-    col = f"__tab_a{n}"
+    key = ex.canon(arg)
+    col = b.arg_names.get(key)
+    if col is None:
+        taken = set(b.arg_names.values())
+        k = n
+        while f"__tab_a{k}" in taken or f"__tab_a{k}" in b.kinds:
+            k += 1
+        col = b.arg_names[key] = f"__tab_a{k}"
     return col, b.compute(col, arg)
 
 
@@ -687,29 +744,83 @@ def compile_question(model: Model, schemas: dict[str, Schema | None], sources: d
     for f in question.filters:
         b.filter(f)
 
-    # the measures: the aggregates and the formulas around them
-    aggregates: list[formulas.Aggregate] = []
-    index: dict[str, str] = {}
-    measures = []
+    # the measures: each one cut at its context calls (they are the branches'), the aggregates and the formulas around them
+    calls: list[formulas.ContextCall] = []
+    seen: dict[str, str] = {}
+    owner: dict[str, str] = {}  # the column of a context call → the first measure that has it
+    cut: list[tuple[str, ex.Node]] = []
     for name in question.measures:
         tree = _expanded(model, name)
         _refuse_beyond_many(model, name, tree)
-        if agg is None:
-            for f in formulas.aggregate_fields(tree):
-                parts = semcheck.split_field(f)
-                if parts is None or model.table(parts[0]) is None:
-                    raise ModelError(f"measure «{name}»: [{f}] is no column of any table of the model")
-                b.use(*parts)
-        measures.append((name, formulas.split(tree, aggregates, index)))
+        for f in formulas.aggregate_fields(tree):
+            parts = semcheck.split_field(f)
+            if parts is None or model.table(parts[0]) is None:
+                raise ModelError(f"measure «{name}»: [{f}] is no column of any table of the model")
+        first = len(calls)
+        try:
+            cut.append((name, formulas.cut_context(tree, calls, seen)))
+        except formulas.FormulaError as e:
+            raise ModelError(f"measure «{name}»: {e.message}") from None
+        owner.update({c.column: name for c in calls[first:]})
+    # which rows each call looks at: the cell's own (no branch), or a context shared by the calls that have it
+    resolved = {c.column: semcontext.resolve(model, question, c, owner[c.column]) for c in calls}
+    grain_names = [n for n, _ in attrs]
+    own = {c.column: c.arg for c in calls if resolved[c.column].is_own(grain_names)}
+    # the calls of one context that evaluate the same measure are ONE column of that branch, whichever function asked
+    # (`PERCENT([R])` and `TOTAL([R], "Anno")` at the same grain): the others are renamed to the first
+    contexts: dict[semcontext.Context, list[formulas.ContextCall]] = {}
+    first_of: dict[tuple, str] = {}
+    same: dict[str, ex.Node] = {}
+    for c in calls:
+        if c.column in own:
+            continue
+        k = (resolved[c.column], formulas.canon(c.arg))
+        if k in first_of:
+            same[c.column] = ex.Field(0, 0, first_of[k])
+        else:
+            first_of[k] = c.column
+            contexts.setdefault(resolved[c.column], []).append(c)
+    semcontext.check_count(list(contexts))
+    own = {**own, **same}
+    measures = [(name, _substitute(tree, own)) for name, tree in cut]
+
+    aggregates: list[formulas.Aggregate] = []
+    index: dict[str, str] = {}
+    measures = [(name, formulas.split(tree, aggregates, index)) for name, tree in measures]
+    if agg is None:
+        for name, tree in cut:
+            for f in formulas.aggregate_fields(_substitute(tree, own)):
+                b.use(*semcheck.split_field(f))  # type: ignore[misc]
 
     if agg is not None:
         aggregates, measures = _from_parts(agg, aggregates, measures)
-    grouped = _aggregate(b, [col for _, col in attrs], b.held_filters(), aggregates, agg)
+    held = b.held_filters()
+    grouped = _aggregate(b, [col for _, col in attrs], held, aggregates, agg)
     bucket, key, ops, tables, by, agg_kinds = grouped.bucket, grouped.key, grouped.ops, grouped.tables, grouped.by, grouped.kinds
 
-    # the arithmetic around the aggregates, after the grouping
+    # the branches: each context's measures, grouped at its own grain over its own rows, joined back to the cells
+    ctx_kinds: dict[str, str] = {}
+    if contexts:
+        rules_n = len(held) - len(question.filters)  # the row rules come first in the filters the main holds
+        joins = []
+        for ci, (ctx, in_ctx) in enumerate(contexts.items()):
+            joins.append(_branch(b, ci, ctx, in_ctx, attrs, held, rules_n, agg, ctx_kinds))
+        keys_used = sorted({attrs_pos for ctx in contexts for attrs_pos in _positions(ctx, grain_names)})
+        helpers = []
+        for j in keys_used:
+            col = attrs[j][1]
+            helpers.append({"name": f"{NF}{j}", "expr": sqltext.for_engine(sqltext.key_is_null(col), b.engine)})
+            helpers.append({"name": f"{NV}{j}", "expr": sqltext.for_engine(sqltext.key_or_constant(col, b.kinds[col]), b.engine)})
+        if any(not ctx.kept for ctx in contexts):
+            helpers.append({"name": NJ, "expr": sqltext.for_engine("1", b.engine)})
+        if helpers:
+            ops.append({"type": "compute", "params": {"columns": helpers}})
+        ops.extend(joins)
+
+    # the arithmetic around the aggregates, after the grouping and the joins
     group_cols = {n: rsql.Col(rsql.quote(n), b.kinds[n]) for n in by}
     group_cols.update({a: rsql.Col(rsql.quote(a), k) for a, k in agg_kinds.items()})
+    group_cols.update({c: rsql.Col(rsql.quote(c), k) for c, k in ctx_kinds.items()})
     computed, columns = [], []
     for name, col in attrs:
         columns.append(Column(name, kind_name(b.kinds[col])))
@@ -733,6 +844,72 @@ def compile_question(model: Model, schemas: dict[str, Schema | None], sources: d
     return Plan(bucket, key, ops, columns, tables, question.limit, b.warnings, agg.name if agg is not None else None)
 
 
+def _substitute(tree: ex.Node, mapping: dict[str, ex.Node]) -> ex.Node:
+    return semagg.substitute(tree, mapping) if mapping else tree
+
+
+def _positions(ctx: "semcontext.Context", grain: list[str]) -> list[int]:
+    """The places in the question's grain of the attributes a context keeps."""
+    return [grain.index(k) for k in ctx.kept]
+
+
+def _branch(b: "_Build", ci: int, ctx: "semcontext.Context", calls: list[formulas.ContextCall],
+            attrs: list[tuple[str, str]], held: list[tuple[dict, str | None]], rules_n: int,
+            agg: "semagg.AggInput | None", ctx_kinds: dict[str, str]) -> dict:
+    """The join of one context's branch to the cells. The branch is the chain again, grouped by the attributes the context
+    keeps, over the rows of the question less the filters it takes off (the row rules, the first `rules_n` of `held`, are
+    never taken off), with the aggregates of every call that has the context, the arithmetic of each call computed on the
+    grouped rows (its column goes into `ctx_kinds`), and the null-safe keys; it is joined to the main's grouped rows on those
+    keys. A branch has no `limit`, and its columns are named with the context's number so that they never meet the main's."""
+    pre = f"__tab_x{ci}_"
+    grain_names = [n for n, _ in attrs]
+    cols = dict(attrs)
+    kept = [cols[k] for k in ctx.kept]
+    # the filters: the rules always, the question's less those the context takes off
+    filters = [*held[:rules_n], *(h for i, h in enumerate(held[rules_n:]) if i not in ctx.removed)]
+    aggs: list[formulas.Aggregate] = []
+    index: dict[str, str] = {}
+    outers = [(c.column, formulas.split(c.arg, aggs, index, prefix=f"{pre}g")) for c in calls]
+    if agg is None:
+        for c in calls:
+            for f in formulas.aggregate_fields(c.arg):
+                b.use(*semcheck.split_field(f))  # type: ignore[misc]
+    else:
+        aggs, outers = _from_parts(agg, aggs, outers)
+    grouped = _aggregate(b, kept, filters, aggs, agg, scoped=True)
+    group_cols = {n: rsql.Col(rsql.quote(n), b.kinds[n]) for n in grouped.by}
+    group_cols.update({a: rsql.Col(rsql.quote(a), k) for a, k in grouped.kinds.items()})
+    helpers: list[dict] = []
+    left_on: list[str] = []
+    right_on: list[str] = []
+    for k, col in zip(ctx.kept, kept):
+        j = grain_names.index(k)
+        helpers.append({"name": f"{pre}f{j}", "expr": sqltext.for_engine(sqltext.key_is_null(col), b.engine)})
+        helpers.append({"name": f"{pre}v{j}", "expr": sqltext.for_engine(sqltext.key_or_constant(col, b.kinds[col]), b.engine)})
+        left_on += [f"{NF}{j}", f"{NV}{j}"]
+        right_on += [f"{pre}f{j}", f"{pre}v{j}"]
+    if not kept:
+        helpers.append({"name": f"{pre}j", "expr": sqltext.for_engine("1", b.engine)})
+        left_on.append(NJ)
+        right_on.append(f"{pre}j")
+    values = []
+    for column, outer in outers:
+        try:
+            s = sqltext.translator(group_cols, b.now)(outer)
+        except sqltext.Untranslatable as e:
+            raise ModelError(f"a measure cannot be written for {b.engine}: {e}") from None
+        kind = rsql.FLOAT if s.kind == rsql.NUM else s.kind
+        if kind not in _KIND_NAME:
+            raise ModelError("a function that looks outside the cell gives no value (its measure is always empty)")
+        ctx_kinds[column] = kind
+        values.append({"name": column, "expr": sqltext.for_engine(s.text, b.engine)})
+    ops = grouped.ops
+    ops.append({"type": "compute", "params": {"columns": [*helpers, *values]}})
+    ops.append({"type": "select", "params": {"columns": [h["name"] for h in helpers] + [v["name"] for v in values]}})
+    return {"type": "join", "params": {"how": "left", "left_on": left_on, "right_on": right_on,
+                                       "right": {"source": {"bucket": grouped.bucket, "key": grouped.key}, "operations": ops}}}
+
+
 @dataclass
 class _Grouped:
     """The rows of a chain grouped at a grain: where they are read from, the operations that give them, the tables the
@@ -747,7 +924,7 @@ class _Grouped:
 
 
 def _aggregate(b: "_Build", grain: list[str], filters: list[tuple[dict, str | None]], aggregates: list[formulas.Aggregate],
-               agg: "semagg.AggInput | None" = None) -> _Grouped:
+               agg: "semagg.AggInput | None" = None, scoped: bool = False) -> _Grouped:
     """The aggregation of a chain, from the source to the grouped rows: the arguments of the aggregates become columns,
     the chain is cut at `filters`, and the aggregates are the `group_by`'s (the semi-additive ones in branches of the
     same chain, united). `grain`: the columns grouped by (an attribute's column, as `_Build.attribute` gives it);
@@ -791,7 +968,11 @@ def _aggregate(b: "_Build", grain: list[str], filters: list[tuple[dict, str | No
         else:  # every attribute of the list is asked at its own grain: nothing to collapse, a plain aggregate
             plain.extend(mine)
 
-    bucket, key, ops, tables = b.chain(by, filters)
+    roots = None
+    if scoped:
+        roots = {*by, *(g["column"] for g in agg_out), *(f["params"]["column"] for f, _ in filters),
+                 *(fine for p in semi_plans for _, _, fine in p.steps)}
+    bucket, key, ops, tables = b.chain(by, filters, roots)
     if not semi_plans:
         ops.append({"type": "group_by", "params": {"by": by, "aggregations": agg_out}})
     else:

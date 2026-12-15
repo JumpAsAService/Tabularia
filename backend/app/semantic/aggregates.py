@@ -22,7 +22,10 @@ the tables give (the tests compare the two on every engine). What makes an aggre
 - a row rule that is not `*` for the asker, on an attribute that is not in the grain: the rule filters rows,
   and the aggregate has no row of that attribute any more;
 - COUNTDISTINCT unless the question's groups are exactly the grain (the distinct values of two groups
-  cannot be added; there are no approximate counts);
+  cannot be added; there are no approximate counts); a measure that looks outside its cell (`TOTAL`, `PERCENT`,
+  `UNFILTERED`, compile.py) reads the data once more for each context, and every one of those reads must be covered by
+  these same rules, with the groups of its own: `TOTAL([Clienti])` is read from the tables, `[Ricavi] / TOTAL([Ricavi])`
+  is answered from an aggregate that covers the question;
 - a semi-additive measure unless the grain holds every attribute of its list (the collapse needs the values
   of each of them), and then only over sums, counts, minima and maxima (an average of the values along an
   attribute would need its sum and count at each of them, and is read from the tables).
@@ -65,9 +68,7 @@ def measure_aggregates(model: Model, name: str) -> list[formulas.Aggregate]:
     """The aggregates of a measure written out with the measures it uses (a ModelError when it does not read)."""
     from app.semantic.compile import _expanded
 
-    aggs: list[formulas.Aggregate] = []
-    formulas.split(_expanded(model, name), aggs, {})
-    return aggs
+    return formulas.all_aggregates(_expanded(model, name))
 
 
 def volatile(node: ex.Node | None) -> bool:
@@ -142,6 +143,25 @@ def _in_grain(model: Model, grain: set[str], name: str) -> bool:
     return level is not None and a.name in grain
 
 
+def _groups(model: Model, question: Any, name: str) -> list[tuple[set[str], list[formulas.Aggregate]]]:
+    """The aggregates of a measure for each read of the data it makes in THIS question: the main chain (grouped by the
+    question's attributes and columns) and one for each context function it has (grouped by the attributes that context
+    keeps, context.py): `[(the columns grouped by, the aggregates)]`."""
+    from app.semantic import context as semcontext
+    from app.semantic.compile import _expanded
+
+    calls: list[formulas.ContextCall] = []
+    cut = formulas.cut_context(_expanded(model, name), calls)
+    main: list[formulas.Aggregate] = []
+    formulas.split(cut, main, {})
+    out = [({*question.attributes, *question.columns}, main)]
+    for c in calls:
+        aggs: list[formulas.Aggregate] = []
+        formulas.split(c.arg, aggs, {})
+        out.append((set(semcontext.resolve(model, question, c, name).kept), aggs))
+    return out
+
+
 def covers(model: Model, ag: Aggregate, question: Any, rules: list | None, columns: dict[str, str] | None = None) -> bool:
     """Whether the aggregate can answer the question exactly (see the module's text). `columns`: what the
     written file holds, to verify; None skips that (the first, cheap pass)."""
@@ -159,18 +179,22 @@ def covers(model: Model, ag: Aggregate, question: Any, rules: list | None, colum
     parts = {p.key for p in stored_parts(model)}
     for name in question.measures:
         try:
-            aggs = measure_aggregates(model, name)
+            groups = _groups(model, question, name)
         except (ModelError, formulas.FormulaError):
             return False
-        for a in aggs:
-            funcs = ("sum", "count") if a.func == "mean" else (a.func,)
-            if any(part_key(f, a.arg) not in parts for f in funcs):
-                return False
-            if a.func == "n_unique" and set(asked) != grain:
-                return False
-            if a.semi:
-                if a.func not in SEMI_FUNCS or any(attr not in grain for attr, _ in a.semi):
+        # the main chain and every branch of the measure (a context function's): each one needs its parts, a distinct count
+        # only at exactly the grain (the distinct values of two groups cannot be added), a semi-additive aggregate the
+        # attributes of its list in the grain
+        for groups_by, aggs in groups:
+            for a in aggs:
+                funcs = ("sum", "count") if a.func == "mean" else (a.func,)
+                if any(part_key(f, a.arg) not in parts for f in funcs):
                     return False
+                if a.func == "n_unique" and groups_by != grain:
+                    return False
+                if a.semi:
+                    if a.func not in SEMI_FUNCS or any(attr not in grain for attr, _ in a.semi):
+                        return False
     if columns is not None:
         wanted = [*ag.grain, *(p.column for p in stored_parts(model))]
         if any(c not in columns for c in wanted):
@@ -214,6 +238,8 @@ def substitute(node: ex.Node, mapping: dict[str, ex.Node]) -> ex.Node:
     """The formula with every field named in `mapping` replaced by the node it maps to."""
     if isinstance(node, ex.Field):
         return mapping.get(node.name, node)
+    if formulas.is_aggregate_call(node):
+        return node  # a leaf, and a SemiCall stays one
     if isinstance(node, ex.Call):
         return ex.Call(node.pos, node.end, node.name, tuple(substitute(a, mapping) for a in node.args))
     if isinstance(node, ex.Unary):

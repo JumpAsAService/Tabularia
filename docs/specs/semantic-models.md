@@ -63,10 +63,35 @@ endpoint, data APIs, the assistant) come later, each with its own spec.
   an aggregate: `SUM`, `AVG`, `MIN`, `MAX`, `COUNT`, `COUNTDISTINCT`, `SUMIF`, `COUNTIF`,
   and arithmetic and functions around them (`SUM([sales.amount]) - SUM([sales.cost])`,
   `ROUND(100 * … / …, 1)`, `IF(COUNT() > 0, …)`). Not allowed: `FIRST`, `LAST` (a model has
-  no row order), `PERCENT`, `RUNNING`, `PREVIOUS`, `ROWNUMBER`, `LOOKUP`, `PAGE`, `PAGES`,
+  no row order), `RUNNING`, `PREVIOUS`, `ROWNUMBER`, `LOOKUP`, `PAGE`, `PAGES`,
   `REPORT`, `PARAM`. A measure may use another measure by its name (`[Ricavi] -
   [Costi]`), expanded before compiling, without cycles. Time intelligence (same period
-  last year, year to date) is a later piece.
+  last year, year to date) is a later piece. What a measure may also do is look outside
+  its cell with `TOTAL`, `PERCENT` and `UNFILTERED` (the next paragraph; the rest of
+  `docs/specs/semantic-measures-context.md` is still to come).
+- **Measures that look outside their cell: `TOTAL`, `PERCENT`, `UNFILTERED`.** Their first
+  argument is a measure (an aggregate with arithmetic around it, or another measure's
+  name), the others are attributes of the model in quotes. `TOTAL(m, "A", …)` is `m` over the
+  rows the question lets through, grouped by the named attributes only (all the rows with
+  none); `PERCENT(m)` is the cell's `m` over `m` of its parent (the group without the last
+  attribute of the rows, the columns kept), as a fraction, and `PERCENT(m, "A")` is
+  `m / TOTAL(m, "A")`; `UNFILTERED(m, "A", …)` is the cell's `m` with the question's filters
+  taken off (those on the named attributes or their date levels, all of them with no name; the
+  filters on the question's own attributes stay). They are computed by a **branch of the
+  chain**, the same chain at another grain or over other rows joined back to the cells on
+  their keys (NULL keys included), so they are right for every measure (`TOTAL([Clienti])`
+  of a distinct count is the distinct count of all the rows, not the sum of the cells). The
+  row rules of the asker are in every branch, always (not
+  even `UNFILTERED` takes them off); a branch never sees `limit`, so a share over a
+  truncated answer is a share of the real total. Two functions with the same context (the
+  same kept attributes and the same filters left out) share one branch, a context equal to
+  the cell's own is no branch, and a question may have at most 6 contexts. They are for
+  measures (not for calculated attributes), one level deep (no `TOTAL(PERCENT(…))`, no
+  `SUM(TOTAL(…))`), and `TOTAL` and `UNFILTERED` are for models only (a report refuses them).
+  An aggregate table answers a question with them only when it covers the main chain and
+  every branch (a `COUNTDISTINCT` branch needs exactly the aggregate's grain). The check
+  refuses a name that is no attribute (with the closest name), a `PERCENT` of something that is
+  not a number, and a nesting; the question refuses a name it does not group by.
 - **Who does what, through the folder.** VIEW on the model's folder opens the model, reads
   its definition and asks it questions; EDIT saves, publishes, renames, moves, duplicates,
   deletes it; RUN materializes it now and sets its schedule. Administrators see every

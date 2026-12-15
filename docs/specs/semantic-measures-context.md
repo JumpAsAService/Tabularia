@@ -62,8 +62,8 @@ measure, with the reason in words.
 - **`PREVIOUS` needs no restriction.** It is the finished value of the measure on the row above, and
   every cell's value is exact whatever the measure.
 - **Totals are totals of the data, not of the rows shown.** A branch never sees `limit`, so a share over a
-  truncated answer is a share of the real total. The row rules of the asker and the model's fixed
-  conditions are **in every branch, always**: no function can show a figure the asker's rules hide.
+  truncated answer is a share of the real total. The row rules of the asker
+  are **in every branch, always**: no function can show a figure the asker's rules hide.
 - **The question's filters are respected by every function except `UNFILTERED`**, which takes them off,
   and by the date functions, which move the filters on the date (see below). A function that does not say
   otherwise computes over the rows the question lets through.
@@ -155,7 +155,7 @@ number».
 **Meaning.** `m` in the cell, **without the question's filters** (all of them, or only those on the named
 attributes or their date levels). It is how a figure is compared with «everything»: rows `Regione`, filter
 `Anno = 2026`, `[Ricavi] / UNFILTERED([Ricavi])` is the share of the year in the region's whole history.
-The **row rules are never taken off**, nor the model's fixed conditions: unfiltered is still «what the asker
+The **row rules are never taken off**: unfiltered is still «what the asker
 may see». A filter on an attribute that is in the grain is kept in the branch anyway (it cannot change
 the cell's value, and keeping it makes the branch smaller). The filters the designer's drill adds are
 ordinary filters and are taken off too: name the attributes (`UNFILTERED([Ricavi], "Regione")`) when only

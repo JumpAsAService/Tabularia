@@ -177,8 +177,17 @@ COUNTDISTINCT([orders.cliente_id])
   cycles.
 - **A ratio is a ratio of sums**, computed after the grouping: «Margin %» for a region is its
   margin over its revenue, not the average of its customers' percentages.
-- **Not allowed**, because a model has no row order and no page: `FIRST`, `LAST`, `PERCENT`,
+- **Not allowed**, because a model has no row order and no page: `FIRST`, `LAST`,
   `RUNNING`, `PREVIOUS`, `ROWNUMBER`, `LOOKUP`, `PAGE`, `PAGES`, `REPORT`, `PARAM`.
+- **A measure can look outside its cell**: `TOTAL([Revenue])` is the revenue of every row the
+  question lets through, on every line; `PERCENT([Revenue])` is the line's share of its group
+  (the group above it in the rows, and with columns each column adds to 100 %);
+  `UNFILTERED([Revenue])` is the line's revenue without the question's filters. Name attributes
+  in quotes to choose the group: `TOTAL([Revenue], "Region")`, `PERCENT([Revenue], "Region")`,
+  `UNFILTERED([Revenue], "Year")`. They are right for every measure (the total of a distinct
+  count is the distinct count of all the rows, not the sum of the lines), they never show a row
+  the asker's rules hide, a `limit` does not change them, and a question can ask for at most six
+  different views. `TOTAL` and `UNFILTERED` exist only in models; a report refuses them.
 - **The functions around the aggregates** are a closed list, the same on every engine:
   arithmetic and comparisons, `IF`, `IFS`, `ISNULL`, `COALESCE`, `ROUND`, `ABS`, `FLOOR`,
   `CEILING`, `POWER`, the text functions, `DATE`, `YEAR`, `MONTH`, `DAY`, `WEEKDAY`, `DATEADD`,
@@ -595,15 +604,6 @@ Then **Publish**: a colleague with VIEW on the folder asks the same model withou
 - Dates are held between 1900 and 2299 on every engine; outside that range a constant date is
   empty.
 
-## Not yet
-
-- **Time intelligence**: the same period last year, year to date.
-- **Aggregates for a live model** (they are written with the materialized table), and grains
-  suggested from the questions people ask most.
-- **Consumers that ask a model in its own terms**: dashboards and reports picking measures, the
-  XMLA endpoint, data APIs and the assistant. For now they read its materialized table, a
-  datasource, and the API above asks it directly.
-- Row-level security on datasources themselves (a table read by a flow or a notebook): it holds
 ## Export, import and Git
 
 ### Export and import a model
@@ -655,6 +655,15 @@ with the published version's JSON, the publication's author and a message that n
 its version. A rename, a move, the trash and a restore follow; a draft is never written; a repository
 that does not answer never makes a publication fail. The file is the export of that version.
 
+## Not yet
+
+- **Time intelligence**: the same period last year, year to date.
+- **Aggregates for a live model** (they are written with the materialized table), and grains
+  suggested from the questions people ask most.
+- **Consumers that ask a model in its own terms**: dashboards and reports picking measures, the
+  XMLA endpoint, data APIs and the assistant. For now they read its materialized table, a
+  datasource, and the API above asks it directly.
+- Row-level security on datasources themselves (a table read by a flow or a notebook): it holds
   only through the model.
 - **Production following a branch with models**: the models' files are written to Git, but an
   installation that follows a branch does not apply them yet.
@@ -663,7 +672,7 @@ that does not answer never makes a publication fail. The file is the export of t
 
 - [Lineage](lineage.md): a model between its tables and the table it writes
 - [Flow groups](flow-groups.md) and [Scheduling](scheduling.md): refreshing a materialized model
+- [Flows in Git](../integrations/git.md#semantic-models-in-the-same-repository): the models' files in the repository
 - [Engines](engines.md), [Report functions](report-functions.md): where it runs, the formulas
 - [The trash](trash.md), [OpenLineage](../openlineage.md): deleting a model, and its runs in your catalog
 - [Permissions](../governance/permissions.md)
-- [Flows in Git](../integrations/git.md#semantic-models-in-the-same-repository): the models' files in the repository

@@ -117,6 +117,8 @@ def check_model(model: Model, schemas: dict[str, Schema | None], permissions: li
     named += [("attribute", a.name, f"attributes[{i}].name") for i, a in enumerate(model.attributes)]
     named += [("measure", m.name, f"measures[{i}].name") for i, m in enumerate(model.measures)]
     for kind, name, path in named:
+        if kind in ("attribute", "measure") and name.startswith("__tab_"):
+            c.add(path, f"{kind} «{name}»", "A name cannot start with «__tab_»: the engine names its own columns that way")
         if "\\" in name:
             c.add(path, f"{kind} «{name}»", "A name cannot hold a backslash (\\): the engines do not write it alike")
 
@@ -349,6 +351,9 @@ def _translatable(node: ex.Node, fields: dict[str, str], now=None) -> None:
 def _check_measure(model: Model, schemas: dict[str, Schema | None], all_fields: dict[str, str], measure) -> None:
     node = formulas.parse(measure.expression)
     formulas.scan(node, aggregates=True)
+    # the names a context function of THIS text takes are checked here, in the text, so that the sentence says where
+    # (the check below runs on the measure written out with the ones it uses, whose positions are another text's)
+    formulas.check_context(node, model, names_only=True)
     expanded, changed = formulas.expand(node, model, (measure.name,))
     try:
         if not formulas.has_aggregate(expanded):
@@ -359,20 +364,35 @@ def _check_measure(model: Model, schemas: dict[str, Schema | None], all_fields: 
         beyond = beyond_many_field(model, formulas.aggregate_fields(expanded))
         if beyond:
             raise formulas.FormulaError(beyond_many_message(measure.name, beyond))
-        formulas.type_of(expanded, all_fields, aggregates=True)
-        _translatable_measure(expanded, all_fields)
+        formulas.check_context(expanded, model)
+        calls: list[formulas.ContextCall] = []
+        cut = formulas.cut_context(expanded, calls)
+        fields = dict(all_fields)
+        for c in calls:
+            t = formulas.type_of(c.arg, all_fields, aggregates=True)
+            if c.func == "PERCENT" and t != ex.NUM:
+                raise formulas.FormulaError("PERCENT takes a measure that gives a number", *formulas._at(c.arg))
+            fields[c.column] = {ex.NUM: "double", ex.TEXT: "string", ex.DATE: "date", ex.DATETIME: "datetime",
+                                ex.BOOL: "bool"}.get(t, "double")
+        formulas.type_of(cut, fields, aggregates=True)
+        _translatable_measure(cut, calls, all_fields)
     except formulas.FormulaError as e:
         if changed:  # the positions belong to the text of another measure
             raise formulas.FormulaError(e.message) from None
         raise
 
 
-def _translatable_measure(expanded: ex.Node, fields: dict[str, str]) -> None:
+def _translatable_measure(cut: ex.Node, calls: list[formulas.ContextCall], fields: dict[str, str]) -> None:
     """What a measure compiles to: the aggregates' arguments are rows' formulas, the arithmetic around
-    them a formula of the groups' columns. Both are written once here, to find what cannot be."""
+    them a formula of the groups' columns. Both are written once here, to find what cannot be. `cut`: the
+    measure with its context calls taken out, `calls`: those, each a measure of its own (a branch's)."""
     from app.semantic import compile as semcompile
 
+    fields = dict(fields)
     try:
-        semcompile.measure_plan(expanded, fields)
+        for c in calls:
+            kind = semcompile.measure_plan(c.arg, fields).outer_sql.kind
+            fields[c.column] = formulas.context_dtype(sqltext.FLOAT if kind == sqltext.rsql.NUM else kind)
+        semcompile.measure_plan(cut, fields)
     except sqltext.Untranslatable as e:
         raise formulas.FormulaError(f"this formula cannot be written for the engines: {e}") from None
