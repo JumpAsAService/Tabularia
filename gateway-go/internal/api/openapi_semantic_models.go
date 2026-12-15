@@ -162,6 +162,22 @@ func init() {
 				apidocs.Err(503, "The engine is not answering"), apidocs.Err(504, "The check took too long and was stopped")},
 		},
 		apidocs.Op{
+			Method: "GET", Path: "/semantic-models/{model_id}/used-by", Tag: tag, Summary: "Who Uses A Semantic Model",
+			Description: "The dashboards and reports with a dataset on the model, and the flow groups that send them (a Pushmail cell). Only what the caller may see " +
+				"by name is named (VIEW on its folder, or an administrator); `other_dashboards`, `other_reports` and `other_groups` count the rest. Computed from the " +
+				"current version of each object, no engine call. Needs VIEW on the model's folder.",
+			Responses: []apidocs.Resp{apidocs.OK(semanticUsedByOut{}), notFound},
+		},
+		apidocs.Op{
+			Method: "GET", Path: "/semantic-models/{model_id}/publish-impact", Tag: tag, Summary: "What Publishing Would Change For Consumers",
+			Description: "Read-only preview for the publish dialog: the dashboards and reports whose model datasets ask an attribute or a measure the DRAFT no longer has " +
+				"(`change: removed`, with `renamed_to` when the draft has the same column or formula under another name, and `closest` when a name is near), or a " +
+				"measure the consumer rolls up that the draft no longer adds up (`change: not_additive`, found by the engine's describe of the draft with no data read; " +
+				"`additivity_checked` is false when the engine could not say, and the removed names are listed all the same). The consumers the caller may see are named, " +
+				"the others counted (`other_dashboards`, `other_reports`). A model never published has no consumers. Publishing does not depend on it: it goes on all the same. Needs EDIT on the model's folder.",
+			Responses: []apidocs.Resp{apidocs.OK(semanticPublishImpactOut{}), noFolderEdit, notFound},
+		},
+		apidocs.Op{
 			Method: "GET", Path: "/semantic-models/{model_id}/ask-as", Tag: tag, Summary: "Find Who To Ask As",
 			Description: "The active people and the groups a question can be asked as (`as` of the query route), found by what they are called (`q`: a part of " +
 				"the e-mail or the name; people from two characters on, at most 10 of each). A group whose name contains an @ is not offered. Needs EDIT on the model.",

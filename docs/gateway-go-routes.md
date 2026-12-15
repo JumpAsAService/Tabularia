@@ -728,12 +728,14 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | POST | `/semantic-models/{model_id}/check` | **Go** |
 | POST | `/semantic-models/{model_id}/duplicate` | **Go** |
 | POST | `/semantic-models/{model_id}/publish` | **Go** |
+| GET | `/semantic-models/{model_id}/publish-impact` | **Go** |
 | POST | `/semantic-models/{model_id}/query` | **Go** |
 | POST | `/semantic-models/{model_id}/query/cancel` | **Go** |
 | GET | `/semantic-models/{model_id}/rule-writers` | **Go** |
 | POST | `/semantic-models/{model_id}/run` | **Go** |
 | GET | `/semantic-models/{model_id}/runs` | **Go** |
 | PUT | `/semantic-models/{model_id}/schedule` | **Go** |
+| GET | `/semantic-models/{model_id}/used-by` | **Go** |
 | GET | `/semantic-models/{model_id}/versions` | **Go** |
 | GET | `/semantic-models/{model_id}/versions/{version}` | **Go** |
 | POST | `/semantic-models/{model_id}/versions/{version}/restore` | **Go** |

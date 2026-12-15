@@ -62,6 +62,8 @@ func init() {
 			route(http.MethodGet, "/semantic-models/{model_id}/versions", listSemanticModelVersions),
 			route(http.MethodGet, "/semantic-models/{model_id}/versions/{version}", getSemanticModelVersion),
 			route(http.MethodPost, "/semantic-models/{model_id}/versions/{version}/restore", restoreSemanticModelVersion),
+			route(http.MethodGet, "/semantic-models/{model_id}/used-by", semanticUsedBy),
+			route(http.MethodGet, "/semantic-models/{model_id}/publish-impact", semanticPublishImpact),
 		}
 	})
 }
@@ -97,6 +99,13 @@ type semanticModelOut struct {
 	CreatedAt                string          `json:"created_at"`
 	UpdatedAt                string          `json:"updated_at"`
 	Editable                 bool            `json:"editable"`
+	// What the published version offers to ask, read from its content (null while never published). The hidden measures and
+	// attributes are not counted; RowRules counts the model's row rules, and RulesApplyToYou says they are on the person's
+	// questions: a rule is a semi-join of every question, closed by default, so there is no one it does not apply to.
+	Measures        *int64 `json:"measures"`
+	Attributes      *int64 `json:"attributes"`
+	RowRules        *int64 `json:"row_rules"`
+	RulesApplyToYou *bool  `json:"rules_apply_to_you"`
 }
 
 // semanticModelDetail is a model with its draft, and the hash a save of the draft sends back.
@@ -320,6 +329,16 @@ func semanticOutOf(ctx context.Context, c *perm.Checker, m *semanticmodels.Model
 	return out, nil
 }
 
+// setCounts writes what the published version offers (nil: nothing yet).
+func (o *semanticModelOut) setCounts(c *semanticmodels.Counts) {
+	if c == nil {
+		return
+	}
+	o.Measures, o.Attributes, o.RowRules = &c.Measures, &c.Attributes, &c.RowRules
+	applies := c.RowRules > 0
+	o.RulesApplyToYou = &applies
+}
+
 // semanticDetailOf is the model with its draft in full.
 func semanticDetailOf(ctx context.Context, d *Deps, c *perm.Checker, m *semanticmodels.Model) (*semanticModelDetail, error) {
 	changed, err := semanticmodels.DraftChanged(ctx, d.DB, m)
@@ -348,6 +367,9 @@ func semanticDetailOf(ctx context.Context, d *Deps, c *perm.Checker, m *semantic
 		if v != nil {
 			mode := semanticmodels.ModeOf(v.Content)
 			out.Mode = &mode
+			if c, ok := semanticmodels.CountsOf(v.Content); ok {
+				out.setCounts(&c)
+			}
 		}
 	}
 	runnable, err := c.Has(ctx, m.ProjectID, perm.Run)
@@ -429,6 +451,7 @@ func semanticMany(d *Deps, w http.ResponseWriter, r *http.Request, c *perm.Check
 			return
 		}
 		o.Mode = rows[i].PublishedMode
+		o.setCounts(rows[i].Published)
 		out = append(out, o)
 	}
 	server.JSON(w, http.StatusOK, out)

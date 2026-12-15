@@ -15,6 +15,7 @@ package semanticmodels
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
@@ -178,6 +179,42 @@ type Listed struct {
 	DraftChanged     bool
 	PublishedByEmail *string // the email of PublishedBy; nil when nobody, or the person is gone
 	PublishedMode    *string // the mode of the published version (ModeLive or ModeMaterialized); nil when never published
+	// Published holds what the published version offers to ask (nil when never published): read from its content, no engine.
+	Published *Counts
+}
+
+// Counts is what a published version offers: the measures and attributes a question may name (the hidden ones are not
+// counted: they are for the model's own formulas) and its row rules.
+type Counts struct {
+	Measures, Attributes, RowRules int64
+}
+
+// CountsOf reads the counts of a version's content; false when it is not a model's JSON.
+func CountsOf(content string) (Counts, bool) {
+	var o struct {
+		Measures []struct {
+			Hidden bool `json:"hidden"`
+		} `json:"measures"`
+		Attributes []struct {
+			Hidden bool `json:"hidden"`
+		} `json:"attributes"`
+		RowRules []json.RawMessage `json:"row_rules"`
+	}
+	if json.Unmarshal([]byte(content), &o) != nil {
+		return Counts{}, false
+	}
+	c := Counts{RowRules: int64(len(o.RowRules))}
+	for _, m := range o.Measures {
+		if !m.Hidden {
+			c.Measures++
+		}
+	}
+	for _, a := range o.Attributes {
+		if !a.Hidden {
+			c.Attributes++
+		}
+	}
+	return c, true
 }
 
 // Visible lists the models this person sees (in `projects` when not nil), by name; never a draft.
@@ -234,6 +271,9 @@ func Visible(ctx context.Context, c *perm.Checker, q perm.Querier, projects []in
 		if published != nil {
 			mode := ModeOf(*published)
 			l.PublishedMode = &mode
+			if c, ok := CountsOf(*published); ok {
+				l.Published = &c
+			}
 		}
 		out = append(out, l)
 	}

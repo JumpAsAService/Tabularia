@@ -631,6 +631,33 @@ the body of the e-mail are made from that one read of each render. What this pie
 - **Excel.** A `SUBTOTAL` formula is written for a column's total only when the column is not a measure that does not add up; such a
   cell keeps the value of its dataset's row, and its footer the number the author's totals dataset gave.
 
+### How piece 11 does it (gateway)
+
+Three additions to the models' routes, none of which calls the engine on a listing and none of which refuses a publication:
+
+- **Counts in the lists.** `GET /semantic-models` and `GET /projects/{id}/semantic-models` (and the detail) carry `measures` and
+  `attributes` of the **published** content (the hidden ones are not counted: they are the model's own), `row_rules` (how many) and
+  `rules_apply_to_you`. All are `null` while the model was never published. A row rule is a semi-join of **every** question, closed by
+  default, so «the rules apply to you» is true for anyone when the model has any: whether the person's own rows are few or many is
+  in the permissions' datasource, and reading it is a query, not a list. The numbers are read from the content the list already
+  loads for `mode`.
+- **`GET /semantic-models/{id}/used-by`** (VIEW on the model). `Reading` for dashboards and for reports, `GroupsReading` for the
+  Pushmail groups that send them, each group once. An object is named when its folder is one the person may see (`CanSee`, as the 409
+  of a delete); `other_dashboards`, `other_reports` and `other_groups` count the rest, and nothing else of them is told.
+- **`GET /semantic-models/{id}/publish-impact`** (EDIT on the model), a read-only preview that the publish dialog opens with; the
+  publication itself is unchanged (a route of its own, not a dry-run flag, so that the dialog can ask while the person is still
+  editing, and publishing is never made to wait on it). It compares the **draft** with the **published version** against the
+  datasets of the current version of each consumer, and lists the datasets that ask (or filter by) an attribute or a measure the draft
+  does not have (`removed`, with `renamed_to` when the draft has the same column or the same formula under one other new name, and
+  `closest` when a name is near), and those that ask a measure that the consumer **rolls up** (an aggregate call over `[Name]` in
+  any expression outside its datasets, read as text) while the engine's `describe` of the **draft** now says it does not add up
+  (`not_additive`). One `describe` for all such measures, with the caller's authority and no data read; if it cannot answer,
+  `additivity_checked` is false and the removed names are listed all the same. Consumers are named only when the person may see
+  them, as above, with `other_dashboards` and `other_reports` for the rest.
+
+The reading of «rolls up» is deliberately the wide one: a consumer listed without really rolling the column up is a false alarm for
+the publisher, who can still publish; one missed would be a tile that stops later.
+
 ## Tests
 
 The suites run in the CI images; a model fixture of the tests is small (a facts table of a few hundred rows, three dimensions, one
