@@ -834,7 +834,7 @@ test('a measure that works in the order of the answer follows the sort, by its o
     { name: 'Sales', expression: 'SUM([sales.amount])' }, { name: 'Running', expression: 'RUNNING([Sales])' },
     { name: 'Change', expression: '[Sales] - previous([Sales])' }, { name: 'Over change', expression: '[Change] / 2' },
     { name: 'Loop a', expression: '[Loop b] + SUM([sales.amount])' }, { name: 'Loop b', expression: '[Loop a]' },
-    { name: 'Last year', expression: 'PREVIOUSYEAR([Sales])' },
+    { name: 'Last year', expression: 'PREVIOUSYEAR([Sales])' }, { name: 'So far', expression: 'YTD([Sales])' },
   ] }
   assert.equal(followsSort(model, 'Sales'), false)
   assert.equal(followsSort(model, 'Running'), true)
@@ -842,4 +842,5 @@ test('a measure that works in the order of the answer follows the sort, by its o
   assert.equal(followsSort(model, 'Over change'), true)
   assert.equal(followsSort(model, 'Loop a'), false)
   assert.equal(followsSort(model, 'Last year'), false) // a branch, not a window: the answer can be sorted by it
+  assert.equal(followsSort(model, 'So far'), false) // a branch with its window inside: its value is finished, it can be sorted by
 })

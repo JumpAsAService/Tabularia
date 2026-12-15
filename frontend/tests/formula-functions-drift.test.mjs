@@ -86,7 +86,7 @@ test('every function has its words in the five languages, and the three of both 
     for (const f of FUNCTIONS) assert.ok(key(tree, `reportDesigner.fn.${f.name}`), `${lang}: reportDesigner.fn.${f.name}`)
     for (const f of ['PERCENT', 'RUNNING', 'PREVIOUS']) assert.ok(key(tree, `reportDesigner.fnModel.${f}`), `${lang}: fnModel.${f}`)
     for (const k of ['modelOnly', 'reportOnly']) assert.ok(key(tree, `reportDesigner.expr.${k}`), `${lang}: ${k}`)
-    for (const k of ['looksOutside', 'looksOutsideShort', 'looksOutsideHelp', 'looksOutsideOrder', 'looksOutsideAdds', 'looksOutsideDate', 'followsSort', 'followsSortHelp']) assert.ok(key(tree, `semanticDesigner.${k}`), `${lang}: ${k}`)
+    for (const k of ['looksOutside', 'looksOutsideShort', 'looksOutsideHelp', 'looksOutsideOrder', 'looksOutsideAdds', 'looksOutsideDate', 'looksOutsideYtd', 'followsSort', 'followsSortHelp']) assert.ok(key(tree, `semanticDesigner.${k}`), `${lang}: ${k}`)
   }
 })
 
@@ -98,6 +98,10 @@ test('the editor refuses a function of the other place, and the report and the m
   assert.equal(checkExpression('PREVIOUSYEAR([Sales])', ctx('model')), null)
   assert.equal(checkExpression('PREVIOUSYEAR([Sales], "Order date")', ctx('model')), null)
   assert.equal(checkExpression('PREVIOUSYEAR([Sales], "Order date", "Region")', ctx('model'))?.code, 'arity')
+  assert.equal(checkExpression('YTD(SUM([a]))', ctx('report'))?.code, 'modelOnly')
+  assert.equal(checkExpression('YTD([Sales])', ctx('model')), null)
+  assert.equal(checkExpression('YTD([Sales], "Order date")', ctx('model')), null)
+  assert.equal(checkExpression('YTD([Sales], "Order date", "Region")', ctx('model'))?.code, 'arity')
   assert.equal(checkExpression('TOTAL([Sales])', ctx('model')), null)
   assert.equal(checkExpression('PERCENT([Sales], "Region")', ctx('model')), null)
   assert.equal(checkExpression('PERCENT(SUM([a]))', ctx('report')), null)
@@ -111,7 +115,7 @@ test('the editor refuses a function of the other place, and the report and the m
   assert.equal(checkExpression('RUNNING(SUM([a]), "x")', ctx('report'))?.code, 'arity')
   assert.equal(checkExpression('RUNNING(SUM([a]))', ctx('report')), null)
   assert.equal(checkExpression('SUM([a])', ctx('model')), null)
-  assert.ok(!functionsFor('report').some((f) => f.name === 'TOTAL' || f.name === 'UNFILTERED' || f.name === 'PREVIOUSYEAR'))
+  assert.ok(!functionsFor('report').some((f) => f.name === 'TOTAL' || f.name === 'UNFILTERED' || f.name === 'PREVIOUSYEAR' || f.name === 'YTD'))
   assert.ok(functionsFor('model').some((f) => f.name === 'TOTAL'))
 })
 
@@ -121,4 +125,5 @@ test('a measure that looks outside its cell is told by the calls it has', () => 
   assert.deepEqual(contextCalls('UNFILTERED([Sales], "Year")'), ['UNFILTERED'])
   assert.deepEqual(contextCalls('[Sales] - PREVIOUS([Sales]) + running([Sales])'), ['PREVIOUS', 'RUNNING'])
   assert.deepEqual(contextCalls('[Sales] / PREVIOUSYEAR([Sales]) - 1'), ['PREVIOUSYEAR'])
+  assert.deepEqual(contextCalls('ytd([Sales]) / [Sales]'), ['YTD'])
 })

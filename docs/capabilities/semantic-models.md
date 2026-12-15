@@ -214,6 +214,16 @@ COUNTDISTINCT([orders.cliente_id])
   `PREVIOUSYEAR([Revenue], "Order date")`. The 29th of February stays in its month and its year; the day 29 February itself has no
   year before, and a filter whose value is the 29th goes to the 28th or to 1 March, whichever keeps the meaning of its operator (`<=` and `=` the 28th, `<` and `>=` 1 March). A filter on a year made from the date (an attribute of your own, not a level of the date) is not moved back: the answer warns you and says which level to filter on. It is right for every measure,
   models only (a report refuses it), and counts as one of the six views.
+- **A measure can add up the year so far**: `YTD([Revenue])` is the revenue from 1 January of the line's year to the end of its period:
+  in «Year, Month» each month shows the year up to that month, and it starts again in January. A ratio or an average is worked out over the
+  sums (the year's revenue so far over the year's orders so far), not averaged. Filters on a month, a quarter or a day do not cut the
+  accumulation: asking only March, `YTD` of March still starts in January; a filter on the year does apply. The question must show a month, a
+  quarter or a day (or the date), and know the year: the year in the rows, the day or the date in the rows, or a single year in a
+  filter; the years alone, a week, months of every year together and a distinct count or a stock are refused with what to do. Rows with no
+  date are left out. A filter on an attribute made from the date (not a level of it, such as a month's name) does cut the accumulation, and the
+  answer warns you and names the level to filter on; showing such an attribute next to the months does not. With more than one date in the
+  question, name it: `YTD([Revenue], "Order date")`. It is right for sums, counts,
+  averages, minima, maxima and ratios of them, models only (a report refuses it), and counts as one of the six views.
 - **The functions around the aggregates** are a closed list, the same on every engine:
   arithmetic and comparisons, `IF`, `IFS`, `ISNULL`, `COALESCE`, `ROUND`, `ABS`, `FLOOR`,
   `CEILING`, `POWER`, the text functions, `DATE`, `YEAR`, `MONTH`, `DAY`, `WEEKDAY`, `DATEADD`,
@@ -224,7 +234,7 @@ COUNTDISTINCT([orders.cliente_id])
 - A measure has a **format** (`#,##0.00 €`, `0.0"%"`, `0%`, or a preset), a description, and two
   marks: **certified** (a badge, for whoever has EDIT to say «this is the figure to trust») and
   **hidden**.
-- Time intelligence: the same period last year is `PREVIOUSYEAR`, above; the year to date is [not here yet](#not-yet).
+- Time intelligence: the same period last year is `PREVIOUSYEAR` and the year so far is `YTD`, above; the year to date of a year ago is [not here yet](#not-yet).
 
 A measure that is a stock, a balance or a headcount can be made [semi-additive](#semi-additive-measures).
 
@@ -683,7 +693,7 @@ that does not answer never makes a publication fail. The file is the export of t
 
 ## Not yet
 
-- **Time intelligence**: the year to date, and the other periods (month to date, a moving window, a fiscal year).
+- **Time intelligence**: the year to date of a year ago (`PREVIOUSYEAR(YTD(…))`), and the other periods (month to date, a moving window, a fiscal year).
 - **Aggregates for a live model** (they are written with the materialized table), and grains
   suggested from the questions people ask most.
 - **Consumers that ask a model in its own terms**: dashboards and reports picking measures, the

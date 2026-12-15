@@ -54,6 +54,7 @@ def model(**changes) -> dict:
         {"name": "Totale", "expression": "TOTAL([Ricavi])"}, {"name": "Quota", "expression": "PERCENT([Ricavi])"},
         {"name": "Senza filtri", "expression": "UNFILTERED([Ricavi])"}, {"name": "Senza regione", "expression": 'UNFILTERED([Ricavi], "Regione")'},
         {"name": "Anno prima", "expression": "PREVIOUSYEAR([Ricavi])"}, {"name": "Cumulato", "expression": "RUNNING([Ricavi])"},
+        {"name": "Da inizio anno", "expression": "YTD([Ricavi])"}, {"name": "Da inizio anno media", "expression": "YTD(AVG([sales.amount]))"},
     ]
     m.update(changes)
     return m
@@ -229,6 +230,25 @@ def test_filters_together_the_roles_the_snowflake_the_nulls_and_the_context_func
         same(w, {"measures": MEASURES, "attributes": ["Cliente", "Data ordine.year"], "filters": fs})
         for m in ("Totale", "Senza regione", "Cumulato"):
             same(w, {"measures": [m, "Ricavi"], "attributes": ["Cliente", "Data ordine.year"], "filters": fs})
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_the_year_to_date_gives_the_same_rows_with_the_semi_join_and_without(storage, engine):
+    """The year to date widens the date's filters to the year in its branch; the semi-joins and the range of dates it gets must agree."""
+    w = world(storage, engine)
+    d = "Data ordine"
+    filters = [
+        [{"attribute": f"{d}.year", "op": "=", "value": 2025}, {"attribute": f"{d}.month", "op": "=", "value": 3}],
+        [{"attribute": f"{d}.year", "op": "=", "value": 2024}, {"attribute": f"{d}.quarter", "op": "=", "value": 1}],
+        [{"attribute": d, "op": "between", "values": ["2024-02-01", "2024-03-31"]}],
+        [{"attribute": f"{d}.day", "op": ">=", "value": "2025-01-05"}],
+        [{"attribute": d, "op": "<", "value": "2024-03-01"}, {"attribute": "Regione", "op": "=", "value": "Italia"}],
+        [{"attribute": "Regione", "op": "in", "values": ["Italia", "Francia"]}, {"attribute": f"{d}.month", "op": "in", "values": [2, 3]},
+         {"attribute": f"{d}.year", "op": "=", "value": 2024}],
+    ]
+    for grain in ([f"{d}.year", f"{d}.month"], [f"{d}.month"], [f"{d}.day"], ["Regione", f"{d}.year", f"{d}.month"]):
+        for f in filters:
+            same(w, {"measures": ["Ricavi", "Da inizio anno", "Da inizio anno media"], "attributes": grain, "filters": f})
 
 
 @pytest.mark.parametrize("engine", ENGINES)

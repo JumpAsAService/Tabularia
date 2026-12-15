@@ -19,8 +19,8 @@ expressions, as the compiler does), and is the same everywhere.
             (TOTAL, PERCENT, UNFILTERED, RUNNING, PREVIOUS, PREVIOUSYEAR, YTD), however deep after the expansion and
             also by the name of another measure. A text the parser or the model's closed language refuses is None too.
 
-The names PREVIOUSYEAR and YTD are context functions by name here, though the model's language does not have them
-yet: the day it does, the measures that use them are already not additive.
+PREVIOUSYEAR and YTD are context functions by name here as well as in the model's language, so a measure that uses them is
+never additive.
 
 An attribute beyond a many-to-many join (a bridge) is a property of the dataset, not of a measure: its cells overlap
 (a fact row is counted once in each of its tags), so the dataset cannot be re-aggregated away from it
@@ -35,7 +35,7 @@ from app.semantic.model import Model, ModelError
 
 SUM, MIN, MAX = "sum", "min", "max"
 
-# every function that looks outside its cell, by name: the ones the model's language has, and the ones it will have
+# every function that looks outside its cell, by name
 CONTEXT_NAMES = frozenset({"TOTAL", "PERCENT", "UNFILTERED", "RUNNING", "PREVIOUS", "PREVIOUSYEAR", "YTD"})
 # the aggregates a linear combination is made of
 _LINEAR_AGGREGATES = frozenset({"SUM", "COUNT", "SUMIF", "COUNTIF"})

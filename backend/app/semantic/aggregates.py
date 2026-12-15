@@ -23,7 +23,7 @@ the tables give (the tests compare the two on every engine). What makes an aggre
   and the aggregate has no row of that attribute any more;
 - COUNTDISTINCT unless the question's groups are exactly the grain (the distinct values of two groups
   cannot be added; there are no approximate counts); a measure that looks outside its cell (`TOTAL`, `PERCENT`,
-  `UNFILTERED`, `PREVIOUSYEAR`, compile.py) reads the data once more for each context, and every one of those reads must be covered by
+  `UNFILTERED`, `PREVIOUSYEAR`, `YTD`, compile.py) reads the data once more for each context, and every one of those reads must be covered by
   these same rules, with the groups of its own: `TOTAL([Clienti])` is read from the tables, `[Ricavi] / TOTAL([Ricavi])`
   is answered from an aggregate that covers the question; `RUNNING` and `PREVIOUS` read no more data: they are windows
   over the grouped rows, and their parts (an average as its sum and its count) are those the aggregate holds;
@@ -166,9 +166,23 @@ def _groups(model: Model, question: Any, name: str) -> list[tuple[set[str], list
         if c.is_window:
             continue
         aggs: list[formulas.Aggregate] = []
-        formulas.split(c.arg, aggs, {})
+        if c.func == "YTD":  # a year to date accumulates the parts of its measure (an average as its sum and its count)
+            formulas.check_accumulable(c, name)
+            formulas.split(formulas.running_parts(c.arg), aggs, {})
+        else:
+            formulas.split(c.arg, aggs, {})
         out.append((set(semcontext.resolve(model, question, c, name).kept), aggs))
     return out
+
+
+def _ytd_dates(model: Model, question: Any, name: str) -> list[str]:
+    """The date attributes the `YTD` calls of a measure follow in this question."""
+    from app.semantic import context as semcontext
+    from app.semantic.compile import _expanded
+
+    calls: list[formulas.ContextCall] = []
+    formulas.cut_context(_expanded(model, name), calls)
+    return [d for c in calls if c.func == "YTD" and (d := semcontext.resolve(model, question, c, name).ytd) is not None]
 
 
 def covers(model: Model, ag: Aggregate, question: Any, rules: list | None, columns: dict[str, str] | None = None) -> bool:
@@ -187,6 +201,13 @@ def covers(model: Model, ag: Aggregate, question: Any, rules: list | None, colum
             return False
     parts = {p.key for p in stored_parts(model)}
     for name in question.measures:
+        # a year to date reads the year of the cells (the grain's year, or the date): the widened filters are on the year level
+        try:
+            dates = _ytd_dates(model, question, name)
+        except (ModelError, formulas.FormulaError):
+            return False
+        if any(not _in_grain(model, grain, f"{d}.year") for d in dates):
+            return False
         try:
             groups = _groups(model, question, name)
         except (ModelError, formulas.FormulaError):

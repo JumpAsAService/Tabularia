@@ -12,12 +12,12 @@ which of its functions are allowed, and where a field may stand:
   `COUNTIF(cond)`): the form of the reports with a dataset or a group named after it
   (`SUM([amount], "orders")`) is refused;
 - a function outside `sqltext.FUNCTIONS` is refused, naming it;
-- a CONTEXT function (`TOTAL`, `PERCENT`, `UNFILTERED`, `RUNNING`, `PREVIOUS`, `PREVIOUSYEAR`, `sqltext.CONTEXT_FUNCTIONS`) is for a
+- a CONTEXT function (`TOTAL`, `PERCENT`, `UNFILTERED`, `RUNNING`, `PREVIOUS`, `PREVIOUSYEAR`, `YTD`, `sqltext.CONTEXT_FUNCTIONS`) is for a
   measure only: its first argument is a measure (an aggregate with arithmetic around it, or the name of another), the others
   are quoted names of attributes. `cut_context` takes each one out of the measure, as `split` takes the aggregates, and
   leaves the field of the column that will hold its value; the argument is a measure of its own, computed over other rows
-  (a branch of the chain, compile.py) or, for the two WINDOW functions (`RUNNING`, `PREVIOUS`), over the rows of the answer in
-  their order (a window column, compile.py). One level only: a context function inside an aggregate or another one is
+  (a branch of the chain, compile.py; `YTD` is a branch with a window over its parts in it) or, for the two WINDOW functions
+  (`RUNNING`, `PREVIOUS`), over the rows of the answer in their order (a window column, compile.py). One level only: a context function inside an aggregate or another one is
   refused. `running_parts` writes an average as the sum over the count (a running average is the running sum over the
   running count) and `check_accumulable` refuses what cannot be accumulated.
 """
@@ -385,9 +385,12 @@ def check_context(node: ex.Node, model: Model, names_only: bool = False) -> None
         _check_names(call, model)
 
 
+DATE_FUNCTIONS = ("PREVIOUSYEAR", "YTD")  # the context functions that follow a date attribute (their second argument)
+
+
 def _check_names(call: ex.Call, model: Model) -> None:
-    if call.name == "PREVIOUSYEAR" and not any(x.dates for x in model.attributes):
-        raise FormulaError("PREVIOUSYEAR needs a date attribute in the model (an attribute with «dates» on)", *_at(call))
+    if call.name in DATE_FUNCTIONS and not any(x.dates for x in model.attributes):
+        raise FormulaError(f"{call.name} needs a date attribute in the model (an attribute with «dates» on)", *_at(call))
     for a in call.args[1:]:
         name = a.value  # type: ignore[union-attr]
         try:
@@ -400,13 +403,13 @@ def _check_names(call: ex.Call, model: Model) -> None:
             close = difflib.get_close_matches(name, known, n=1)
             hint = f" (did you mean «{close[0]}»?)" if close else ""
             raise FormulaError(f"there is no attribute «{name}» in the model{hint}", *_at(a)) from None
-        if call.name == "PREVIOUSYEAR":
+        if call.name in DATE_FUNCTIONS:
             found = model.attribute(name)
             if found is None:
-                raise FormulaError(f"PREVIOUSYEAR follows a date attribute, named without its level: «{name}» is a level, "
+                raise FormulaError(f"{call.name} follows a date attribute, named without its level: «{name}» is a level, "
                                    f"name «{name.rpartition('.')[0]}»", *_at(a))
             if not found.dates:
-                raise FormulaError(f"PREVIOUSYEAR follows a date attribute and «{name}» is not one: turn «dates» on for it in the model, "
+                raise FormulaError(f"{call.name} follows a date attribute and «{name}» is not one: turn «dates» on for it in the model, "
                                    "or name another", *_at(a))
 
 
@@ -432,16 +435,16 @@ def check_accumulable(call: ContextCall, measure: str) -> None:
     """A running value adds up the parts of the measure, which a distinct count and a semi-additive measure have not
     (the distinct customers of two months overlap; a stock is not added). FormulaError, naming the measure the call was
     written with (`measure`: the one whose text it is in, when the call names no measure)."""
-    if call.func != "RUNNING":
+    if call.func not in ("RUNNING", "YTD"):
         return
     name = call.label or measure
     for n in _walk(call.arg):
         if is_aggregate_call(n) and n.name == "COUNTDISTINCT":  # type: ignore[union-attr]
-            raise FormulaError(f"RUNNING cannot add up «{name}»: it counts distinct values, and the values of two rows overlap, so the "
+            raise FormulaError(f"{call.func} cannot add up «{name}»: it counts distinct values, and the values of two rows overlap, so the "
                                "count up to here is not the sum of the counts. Use a measure made of SUM, COUNT, AVG, MIN, MAX, "
                                "SUMIF or COUNTIF", *_at(call.arg))
         if isinstance(n, SemiCall):
-            raise FormulaError(f"RUNNING cannot run over «{name}»: it is semi-additive, its value is the last (or first, …) of a "
+            raise FormulaError(f"{call.func} cannot run over «{name}»: it is semi-additive, its value is the last (or first, …) of a "
                                "period and is not added up", *_at(call.arg))
 
 

@@ -51,6 +51,7 @@ export const FUNCTIONS: FnInfo[] = [
   F('TOTAL', 'TOTAL(measure, ["attribute", …])', 'aggregate', 1, null, 'model'),
   F('UNFILTERED', 'UNFILTERED(measure, ["attribute", …])', 'aggregate', 1, null, 'model'),
   F('PREVIOUSYEAR', 'PREVIOUSYEAR(measure, ["date attribute"])', 'aggregate', 1, 2, 'model'),
+  F('YTD', 'YTD(measure, ["date attribute"])', 'aggregate', 1, 2, 'model'),
   F('RUNNING', 'RUNNING(aggregate)', 'aggregate', 1, 1, 'both', { sig: 'RUNNING(measure, ["attribute", …])', max: null }),
   F('PREVIOUS', 'PREVIOUS(value)', 'aggregate', 1, 1, 'both', { sig: 'PREVIOUS(measure, ["attribute", …])', max: null }),
   F('LOOKUP', 'LOOKUP(key, key field, result, [dataset])', 'aggregate', 3, 4, 'report'),
@@ -95,11 +96,12 @@ export const FUNCTIONS: FnInfo[] = [
 export const functionsFor = (mode: 'report' | 'model'): FnInfo[] => FUNCTIONS.filter((f) => f.scope === 'both' || f.scope === mode)
 /** The functions of a model's measure that look outside its cell (the question's grain): the
  *  names, in order of appearance, without repeats. A measure with any of them has a badge. */
-export const CONTEXT_CALLS = new Set(['TOTAL', 'PERCENT', 'UNFILTERED', 'RUNNING', 'PREVIOUS', 'PREVIOUSYEAR'])
+export const CONTEXT_CALLS = new Set(['TOTAL', 'PERCENT', 'UNFILTERED', 'RUNNING', 'PREVIOUS', 'PREVIOUSYEAR', 'YTD'])
 /** Of them, those that work in the order of the answer (a window over its rows), and the one that adds up (no distinct counts). */
 export const ORDER_CALLS = new Set(['RUNNING', 'PREVIOUS'])
-/** And the one that needs a date in the question (PREVIOUSYEAR). */
+/** And the one that needs a date in the question (PREVIOUSYEAR), and the one that needs a month, a quarter or a day of it (YTD). */
 export const DATE_CALLS = new Set(['PREVIOUSYEAR'])
+export const YTD_CALLS = new Set(['YTD'])
 /** The signature of a function where the expression lives: a model's measure has its own for those that differ. */
 export const sigFor = (f: FnInfo, mode: 'report' | 'model'): string => (mode === 'model' && f.model ? f.model.sig : f.sig)
 export function contextCalls(expr: string): string[] {
