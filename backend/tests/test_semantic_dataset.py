@@ -224,7 +224,11 @@ def test_a_permissions_change_changes_the_key_at_the_next_question(storage, monk
     assert key(w, {"login": "carol"}) != before
 
 
-def test_the_key_of_a_question_that_cannot_be_compiled_is_its_own_and_not_an_error(world):
+def test_the_key_of_a_question_that_cannot_be_compiled_is_its_own_never_shared_and_not_an_error(world):
     ok = tile_cache.rows_hash({"semantic": world.payload(QUESTION)}, 1000)
     gone = tile_cache.rows_hash({"semantic": world.payload({"measures": ["Nope"], "attributes": ["Cliente"]})}, 1000)
     assert ok != gone and len(gone) == 64
+    # ... and is never shared: it holds nothing of the asker, and the read under it may succeed (a moment's failure
+    # of the compile, the permissions table's read) with one person's rows
+    again = tile_cache.rows_hash({"semantic": world.payload({"measures": ["Nope"], "attributes": ["Cliente"]})}, 1000)
+    assert again != gone

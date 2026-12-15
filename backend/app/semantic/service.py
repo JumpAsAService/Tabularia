@@ -621,10 +621,12 @@ def chain_key(payload: dict, cap: int, engines: Engines | None = None) -> str:
     the cap. So two askers with the same effective rows share one key, two with other values never do, and
     whoever sees nothing shares the key of everyone who sees nothing. The asker's name is not in it.
 
-    A question that cannot be compiled (a measure gone, a table gone) has a key of its own, made from the sentence
-    that says why: the read that follows says the same and is kept as a failure for a moment, as any other."""
+    A question that cannot be compiled (a measure gone, a table gone, a moment's failure reading a permissions table)
+    has a key of its own, unique to the request: it holds nothing of the asker, so whatever the read that follows gets
+    is never served to anyone else."""
     import hashlib
     import json
+    import uuid
 
     from app.engine.query_tag import was_interrupted
 
@@ -641,7 +643,11 @@ def chain_key(payload: dict, cap: int, engines: Engines | None = None) -> str:
     except Exception as e:  # noqa: BLE001 — a key is still needed for whatever the read will say
         if was_interrupted(e):
             raise
-        what, engine = {"cannot": f"{type(e).__name__}: {e}"}, str(payload.get("engine") if isinstance(payload, dict) else "")
+        # unique to this request: the key holds nothing of the asker, so the rows a read under it gets (the read that
+        # follows may succeed where the compile failed, e.g. a moment's timeout of the permissions table) must never
+        # be served to anyone else
+        what = {"cannot": f"{type(e).__name__}: {e}", "once": uuid.uuid4().hex}
+        engine = str(payload.get("engine") if isinstance(payload, dict) else "")
     text = json.dumps({"chain": what, "engine": engine, "cap": cap}, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(text.encode()).hexdigest()
 
