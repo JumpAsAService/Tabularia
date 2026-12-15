@@ -181,7 +181,19 @@ type ModelPreparer interface {
 	// to be read here. A *Refusal with Model says what is wrong with the model in words; any other error is the gateway's.
 	ModelRows
 	PrepareDataset(ctx context.Context, c *perm.Checker, m *semanticmodels.Model, dataset, of string, q semanticmodels.Question,
-		noRules func(model string) string) (*ModelRead, error)
+		noRules RowRulesGate) (*ModelRead, error)
+}
+
+// RowRulesGate is asked, for a model with row rules, with the preparation the read will be made with (its version, its
+// content, the permissions it reads): the sentence that says why it may not be read here, "" when it may. An error is the
+// gateway's own. What it decides is therefore about exactly what is read, never about a copy prepared earlier.
+type RowRulesGate func(ctx context.Context, m *semanticmodels.Model, p *semanticmodels.Prepared) (string, error)
+
+// Refuse is the gate of a place that never reads such a model: the sentence, for the model's name.
+func Refuse(said func(model string) string) RowRulesGate {
+	return func(_ context.Context, m *semanticmodels.Model, _ *semanticmodels.Prepared) (string, error) {
+		return said(m.Name), nil
+	}
 }
 
 // ModelRows is what a prepared question answers, for the checks the plan of a dashboard makes of the values a click chose
@@ -365,7 +377,10 @@ func texts2(v any) []string {
 }
 
 // RuleRead is a dataset that reads a model with row rules.
-type RuleRead struct{ Dataset, Model string }
+type RuleRead struct {
+	Dataset, Model string
+	ModelID        int64
+}
 
 // RuleReads are the datasets of a definition that read a model whose published version has row rules, as the person
 // (`c`) sees the models: what a send or a link cannot carry, because the rows depend on who looks. A model the person
@@ -395,7 +410,7 @@ func RuleReads(ctx context.Context, q perm.Querier, c *perm.Checker, def pyjson.
 			continue
 		}
 		if parsed, problems := semanticmodels.Check([]byte(v.Content), true); len(problems) == 0 && len(parsed.RowRules) > 0 {
-			out = append(out, RuleRead{Dataset: pystr.Str(get(ds, "name")), Model: m.Name})
+			out = append(out, RuleRead{Dataset: pystr.Str(get(ds, "name")), Model: m.Name, ModelID: m.ID})
 		}
 	}
 	return out, nil
@@ -403,7 +418,7 @@ func RuleReads(ctx context.Context, q perm.Querier, c *perm.Checker, def pyjson.
 
 // SendWithRules and LinkWithRules say why a model with row rules is not read in a send or through a link.
 func SendWithRules(model string) string {
-	return fmt.Sprintf("The model «%s» has row rules: sending it is not possible yet", model)
+	return fmt.Sprintf("The model «%s» has row rules and this send was not checked against the people it goes to", model)
 }
 
 func LinkWithRules(string) string {

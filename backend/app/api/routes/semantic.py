@@ -10,6 +10,7 @@ it on the preview worker, as `/tasks/preview` runs a chain. See app/semantic/__i
 - POST /semantic/query: compiles and runs a question: columns, rows, truncated, warnings (`chain` with `explain`).
 - POST /semantic/describe: the columns of a question (kind, format, role, how a measure may be re-aggregated), reading no data.
 - POST /semantic/readers: of the people who may read a folder, those who would not see every row of the written table.
+- POST /semantic/covers: of the recipients of a scheduled send, those who would not see every row the scheduler is shown.
 """
 from typing import Any, Literal, Optional
 
@@ -67,6 +68,11 @@ class SemanticReaders(SemanticRequest):
                                           description="The people who may read the folder: [{login, email, groups}]")
 
 
+class SemanticCovers(SemanticRequest):
+    owner: dict[str, Any] = Field(..., description="Who schedules the send: {login, email, groups}")
+    recipients: list[dict[str, Any]] = Field(..., max_length=200, description="The people it is sent to: [{login, email, groups}]")
+
+
 def _on_worker(action: str, request: SemanticRequest) -> dict:
     from app.api.routes.tasks import PREVIEW_OUT_OF_MEMORY, on_preview_worker, said_by_preview_worker
 
@@ -118,3 +124,11 @@ def readers(request: SemanticReaders) -> dict:
     model, by the permissions datasources (`permissions`, one per rule). Used before the model's run writes its wide
     table: read directly, the table has no rules, so only a folder whose readers see every row may hold it."""
     return _on_worker("readers", request)
+
+
+@router.post("/covers")
+def covers(request: SemanticCovers) -> dict:
+    """{rules, recipients: [{recipient, covers, rule, missing}]}: whether each recipient is entitled to every row `owner` would
+    be shown (by the permissions datasources, one per rule). Never a value, the owner's or anyone's: only the verdict, the
+    attribute of the first rule that does not cover and how many values are missing."""
+    return _on_worker("covers", request)

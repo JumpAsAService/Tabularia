@@ -77,9 +77,9 @@ type Resolver struct {
 	// Models prepares what the engine is sent for a dataset that asks a semantic model, with the identity of the person
 	// this resolver reads for (C); nil: no model can be read here and the dataset says so
 	Models ModelPreparer
-	// NoRowRules, when set, says why a model with row rules may not be read where this resolver reads (a send, a share
-	// link: the rows are not for the person whose rights it is): the sentence, for the model's name
-	NoRowRules func(model string) string
+	// NoRowRules, when set, decides whether a model with row rules may be read where this resolver reads (a send, a share
+	// link: the rows are not for the person whose rights it is), with the very preparation the read will use
+	NoRowRules RowRulesGate
 }
 
 func refusal(status int, format string, args ...any) *Refusal {

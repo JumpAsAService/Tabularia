@@ -41,6 +41,12 @@ question into a chain of the flows' own operations and runs it as a preview is r
         -> {rules, readers, lacking_count, lacking: [{login, rules: [attribute]}]}
            Of those readers, who has NOT `*` on every row rule (by the permissions, one pass over each, whoever the
            readers are): they would see only part of the rows when reading the model's written table directly.
+    POST /semantic/covers           + owner: {login, email, groups}, recipients: [{login, email, groups}] (at most 200)
+        -> {rules, recipients: [{recipient, covers, rule, missing}]}
+           Whether each recipient of a scheduled send is entitled to every row the owner (who schedules it) would be
+           shown, rule by rule (`*` of the recipient covers; the owner's `*` does not; the owner's values a subset of
+           theirs does; AND over the rules). `rule` is the attribute that fails, `missing` how many values (null: all).
+           Never a value: only verdicts, so the gateway cannot leak the permissions.
            `lacking` lists the first 50. Without row rules nobody lacks anything.
 
     question  {measures: [name], attributes: [name or "Name.level"], filters: [{attribute, op, value | values}],

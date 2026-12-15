@@ -94,6 +94,8 @@ type Prepared struct {
 	Sources []Source
 	// Restricted: a published version asked by someone who does not read every table it reads.
 	Restricted bool
+	// Permissions are the permissions datasources of the row rules, as the engine is sent them (set before the asker is built).
+	Permissions []any
 	// Engine is the one the question is asked on.
 	Engine string
 }
@@ -227,6 +229,8 @@ func PrepareAsk(ctx context.Context, env Env, m *Model, ask Ask) (*Prepared, err
 		}
 		out.Restricted = !all
 	}
+	tables, perms := Tables(res)
+	out.Permissions = perms
 	asker, err := ask.Asker(out)
 	if err != nil {
 		return out, err
@@ -234,7 +238,6 @@ func PrepareAsk(ctx context.Context, env Env, m *Model, ask Ask) (*Prepared, err
 	if out.Engine, err = env.Engine(ctx, def); err != nil {
 		return out, err
 	}
-	tables, perms := Tables(res)
 	question := map[string]any{"measures": names(q.Measures), "attributes": names(q.Attributes),
 		"columns": names(q.Columns), "filters": raws(q.Filters), "sort": raws(q.Sort)}
 	if q.Limit != nil {

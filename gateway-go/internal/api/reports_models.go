@@ -106,7 +106,7 @@ func modelID(src pyjson.Object) any {
 // read with the publisher's authority, read again now; nothing of the asker is in a slot or any other name. Every read
 // is audited (without a value of a filter).
 func (s semanticDatasets) PrepareDataset(ctx context.Context, c *perm.Checker, m *semanticmodels.Model, dataset, of string,
-	q semanticmodels.Question, noRules func(model string) string) (*reports.ModelRead, error) {
+	q semanticmodels.Question, noRules reports.RowRulesGate) (*reports.ModelRead, error) {
 	d := s.d
 	reader := c.User()
 	env := semanticmodels.Env{Q: d.DB, Reader: c,
@@ -119,7 +119,15 @@ func (s semanticDatasets) PrepareDataset(ctx context.Context, c *perm.Checker, m
 	prepared, err := semanticmodels.PrepareAsk(ctx, env, m, semanticmodels.Ask{Authority: c, Question: q,
 		Asker: func(p *semanticmodels.Prepared) (map[string]any, error) {
 			if noRules != nil && len(p.Definition.RowRules) > 0 {
-				return nil, &reports.Refusal{Status: http.StatusUnprocessableEntity, Model: true, Detail: noRules(m.Name)}
+				// the gate decides on this very preparation (a send's check: its rows are the scheduler's, and every recipient
+				// is entitled to them): a version or a permissions table that changed since a check cannot slip through
+				said, err := noRules(ctx, m, p)
+				if err != nil {
+					return nil, err
+				}
+				if said != "" {
+					return nil, &reports.Refusal{Status: http.StatusUnprocessableEntity, Model: true, Detail: said}
+				}
 			}
 			return semanticAsker(ctx, d, reader)
 		}})

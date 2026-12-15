@@ -420,7 +420,7 @@ func (f *fakeRows) Rows(_ context.Context, payload pyjson.Object, _ bool) ([]map
 	return f.rows, f.err
 }
 func (f *fakeRows) PrepareDataset(context.Context, *perm.Checker, *semanticmodels.Model, string, string, semanticmodels.Question,
-	func(string) string) (*reports.ModelRead, error) {
+	reports.RowRulesGate) (*reports.ModelRead, error) {
 	return nil, nil
 }
 

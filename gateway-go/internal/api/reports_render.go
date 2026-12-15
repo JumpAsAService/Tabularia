@@ -32,7 +32,7 @@ func (h *objectsAPI) resolver(c *perm.Checker) *reports.Resolver {
 	if h.link {
 		// a share link reads with its creator's rights for someone with no account: a model whose rows depend on who looks
 		// cannot be shown through it
-		rs.NoRowRules = reports.LinkWithRules
+		rs.NoRowRules = reports.Refuse(reports.LinkWithRules)
 	}
 	return rs
 }

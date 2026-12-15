@@ -169,12 +169,13 @@ func (d *Deps) pushmailErrors(ctx context.Context, user *auth.User, cfg pyjson.O
 			errs = append(errs, fmt.Sprintf("pushmail «%s»: datasource %d not found", name, id))
 		}
 	}
-	more, err := d.pushmailDocErrors(ctx, c, cfg, name, false)
+	checked := map[int64]bool{} // the models whose recipients were checked: once for each, whatever reads it
+	more, err := d.pushmailDocErrors(ctx, c, cfg, name, false, checked)
 	if err != nil {
 		return nil, err
 	}
 	errs = append(errs, more...)
-	more, err = d.pushmailDocErrors(ctx, c, cfg, name, true)
+	more, err = d.pushmailDocErrors(ctx, c, cfg, name, true, checked)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +183,8 @@ func (d *Deps) pushmailErrors(ctx context.Context, user *auth.User, cfg pyjson.O
 }
 
 // pushmailDocErrors is report_errors (dashboards false) and dashboard_errors.
-func (d *Deps) pushmailDocErrors(ctx context.Context, c *perm.Checker, cfg pyjson.Object, name string, boards bool) ([]string, error) {
+func (d *Deps) pushmailDocErrors(ctx context.Context, c *perm.Checker, cfg pyjson.Object, name string, boards bool,
+	checked map[int64]bool) ([]string, error) {
 	noun, list, idKey, kind := "report", cfgList(cfg, "reports"), "reportId", reports.Kind
 	words := func(s string) string { return s }
 	if boards {
@@ -244,15 +246,32 @@ func (d *Deps) pushmailDocErrors(ctx context.Context, c *perm.Checker, cfg pyjso
 			errs = append(errs, fmt.Sprintf("pushmail «%s»: the %s «%s»: %s", name, noun, item.Name, words(problem)))
 			continue
 		}
-		// a model with row rules answers each reader their own rows: until the recipients are checked against the rows of
-		// whoever schedules (a later piece), it is not sent
+		// a model with row rules answers each reader their own rows: the send holds the scheduler's, so every recipient
+		// must be entitled to all of them (the check of the recipients, once for each model of the cell)
 		ruled, err := reports.RuleReads(ctx, d.DB, c, def)
 		if err != nil {
 			return nil, err
 		}
 		for _, rr := range ruled {
-			errs = append(errs, fmt.Sprintf("pushmail «%s»: the %s «%s» reads the model «%s» in the dataset «%s», which has row rules: sending it is not possible yet",
-				name, noun, item.Name, rr.Model, rr.Dataset))
+			if checked[rr.ModelID] {
+				continue
+			}
+			checked[rr.ModelID] = true
+			in, said, err := d.pushmailPrepare(ctx, c.User(), rr)
+			if err != nil {
+				return nil, err
+			}
+			if said != "" {
+				errs = append(errs, fmt.Sprintf("pushmail «%s»: the model «%s» has row rules and whether every recipient would see only their own rows could not be checked: %s", name, rr.Model, said))
+				continue
+			}
+			said, err = d.pushmailCovers(ctx, c.User(), cfg, name, in)
+			if err != nil {
+				return nil, err
+			}
+			if said != "" {
+				errs = append(errs, said)
+			}
 		}
 	}
 	return errs, nil
@@ -338,8 +357,9 @@ func (q *queue) cellDocuments(ctx context.Context, user *auth.User, cfg pyjson.O
 		if err == nil {
 			detail = detail.Set("parameters", reports.GivenDetail(given))
 			rs := &reports.Resolver{Q: d.DB, C: c, Engine: d.Engine, Log: d.Log, SQL: d.SQL, Read: read,
-				// the rows are the scheduler's: a model with row rules is not sent (the check of the recipients is a later piece)
-				Models: semanticDatasets{d}, NoRowRules: reports.SendWithRules}
+				// the rows are the scheduler's: a model with row rules is read only when every recipient is entitled to them, checked
+				// on the very preparation the read is made with, at every run (a change of version or of permissions holds)
+				Models: semanticDatasets{d}, NoRowRules: d.pushmailGate(user, cfg)}
 			values, datasets, err = rs.Prepare(ctx, def, given, &detail)
 		}
 		if err != nil {
@@ -416,6 +436,7 @@ func (q *queue) pushmailCell(ctx context.Context, id, userID int64, trigger stri
 		return userGone, nil
 	}
 	cfg := cell.pushmail
+	ctx = withCoversMemo(ctx) // what the check said of a model holds for the whole run of the cell
 	problems, err := d.pushmailErrors(ctx, user, cfg, nil)
 	if err != nil {
 		return "", err

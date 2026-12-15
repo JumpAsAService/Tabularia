@@ -237,8 +237,8 @@ func TestAModelWithRowRulesIsNotReadWhereTheRowsAreNotTheReadersToSee(t *testing
 			if h != nil {
 				rs = h.resolver(perm.For(w.d.DB, w.editor))
 			} else {
-				rs.NoRowRules = reports.SendWithRules
-				want = "The model «Ruled» has row rules: sending it is not possible yet"
+				rs.NoRowRules = reports.Refuse(reports.SendWithRules)
+				want = "The model «Ruled» has row rules and this send was not checked against the people it goes to"
 			}
 			resolved, refused, err := dashboards.ResolveEach(w.ctx, rs, def, pyjson.Object{})
 			if err != nil {
@@ -288,8 +288,8 @@ func TestASendOfWhatReadsAModelWithRowRulesIsRefusedAtTheSaveAndAtEveryRun(t *te
 				}
 				return strings.Join(errs, "\n")
 			}
-			if got := problems(withRules); !strings.Contains(got, "reads the model «Ruled» in the dataset «d», which has row rules: sending it is not possible yet") {
-				t.Errorf("a send of a model with row rules: %s", got)
+			if got := problems(withRules); !strings.Contains(got, "a@x.test is not a user of this installation, and the model «Ruled» has row rules: it cannot be sent to them") {
+				t.Errorf("a send of a model with row rules to an address with no account: %s", got)
 			}
 			if got := problems(without); strings.Contains(got, "row rules") {
 				t.Errorf("a model with no rules is refused: %s", got)
@@ -594,7 +594,7 @@ func TestASendResolverRefusesAModelWithRowRulesWhateverTheCheckSaid(t *testing.T
 		}
 		// the run reads the documents as the scheduler: this is the resolver cellDocuments builds, with no check before it
 		docs, said, err := q.cellDocuments(w.ctx, w.editor, onModel(ruled), nil, "manual", map[int64]bool{}, boards)
-		if err != nil || len(docs) != 0 || !strings.Contains(said, "has row rules: sending it is not possible yet") {
+		if err != nil || len(docs) != 0 || !strings.Contains(said, "a@x.test is not a user of this installation, and the model «Ruled» has row rules") {
 			t.Errorf("%s: a send of a model with rules: %v %q %v", kind, docs, said, err)
 		}
 		if _, said, err = q.cellDocuments(w.ctx, w.editor, onModel(plain), nil, "manual", map[int64]bool{}, boards); err != nil || strings.Contains(said, "row rules") {
@@ -612,7 +612,7 @@ func TestASendResolverRefusesAModelWithRowRulesWhateverTheCheckSaid(t *testing.T
 	var def any
 	_ = json.Unmarshal([]byte(`{"steps": [[`+cell("reports", "reportId", oid)+`]]}`), &def)
 	rec := w.call(w.editor, http.MethodPost, fmt.Sprintf("/projects/%d/flow-groups", w.folder), map[string]any{"name": "Monday", "definition": def})
-	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "has row rules: sending it is not possible yet") {
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "is not a user of this installation, and the model «Ruled» has row rules") {
 		t.Errorf("a group that sends it: %d %s", rec.Code, rec.Body)
 	}
 }

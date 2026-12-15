@@ -448,8 +448,10 @@ error of the group like the others).
 6. **When there is no scheduler left** (the user who scheduled is deactivated) the group does not run, as today.
 7. **A dashboard or a report with several model datasets** is valid only if the check passes for each model it reads (the scheduler's
    rows of each model against each recipient's).
-8. **What is checked is the rows**, not the people's belief: a recipient who is entitled to the same rows by another route (e.g. the
-   scheduler's groups grant them) passes; one who is entitled to more passes; the model is the only judge.
+8. **What is checked is the values the rules give, not the people's belief**: a recipient who is entitled to the same values by
+   another route (e.g. the scheduler's groups grant them) passes; one who is entitled to more passes; the model is the only judge.
+   The comparison is by **value**, not by row of data: a value the scheduler is given that no row of the facts carries still has
+   to be the recipient's (prudent: the permissions may well meet a row tomorrow).
 
 A send that reads a model without row rules needs no check, and does not change anything about how reports are sent today.
 
@@ -459,6 +461,24 @@ A link reads with the creator's rights for someone with no account, so for a mod
 whose object **later** reads such a model answers its tiles with `model` (`The rows of this model depend on who looks: it cannot be
 shown through a link`), no number. This extends decision 3 by the same reasoning (an unknown recipient has no rule); it needs the
 owner's yes (see «Open questions»). A model without rules is shared as any dataset.
+
+### How piece 9 does it
+
+- **Endpoint.** `POST /semantic/covers` (engine, internal) takes `{model, permissions, owner, recipients}` (at most 200) and answers
+  `{rules, recipients: [{recipient, covers, rule, missing}]}`: never a value. The permissions are aggregated in the engine for each
+  rule (the owner's values, who has `*`, how many values each name has, which of the owner's values each name holds): no table of
+  them is loaded in Python. Values are compared as the rule reads them (the cast to text takes the spaces around a value off) and
+  exactly otherwise (case counts). A name with more than 10 000 values is a mistake of the permissions, said without naming a column.
+- **Where it is checked.** `pushmailErrors` at the save of the group, and `cellDocuments` through a gate on the resolver that reads the
+  documents of the cell: the gate runs on **the very preparation the read is made with** (version, content and permissions of the
+  model), so a publication or a change of the permissions between a check and a read is checked again and cannot slip through.
+- **The memo.** A run of a cell remembers what was said of each preparation, keyed by model, version and permissions: the save-time check
+  and the render's gate of one run are one call for a model. A new run asks again.
+- **What a refusal names.** Addresses (at most five and a count) and the attribute, with the model's name: never a value, a column, a
+  permissions datasource or anything of the person. An address that matches no active user, or more than one (the index of e-mails
+  is case-sensitive), is refused by name too.
+- **A side effect, accepted:** saving a group tells its author which of the addresses they typed are users of this installation.
+- **Links** stay refused, at creation (password and embeddable) and, for a link made before the model got rules, in the tiles (`model`).
 
 ## The cache
 

@@ -222,3 +222,125 @@ def test_the_lacking_list_is_cut_but_counted(storage):
     many = [{"login": f"user{i}@x.com"} for i in range(service.MAX_LACKING_LISTED + 7)]
     out = service.readers_payload({"model": w.model, "engine": "duckdb", "readers": many, "permissions": w.permissions}, w.engines)
     assert out["lacking_count"] == len(many) and len(out["lacking"]) == service.MAX_LACKING_LISTED
+
+
+# ── who would see the rows of whoever sends ──────────────────────────────────
+def _covers(w, owner, recipients):
+    from app.semantic import service
+
+    out = service.covers_payload({"model": w.model, "engine": "duckdb", "permissions": w.permissions, "owner": owner,
+                                  "recipients": recipients}, w.engines)
+    return {r["recipient"]: r for r in out["recipients"]}
+
+
+def test_covers_follows_the_rules_of_the_spec_and_never_says_a_value(storage):
+    from tests.test_semantic_compile import ruled
+
+    w = ruled(storage, "Regione")  # alice: Italia+Francia, carol: Italia, boss: *, eu: Francia+Germania, nobody: nothing
+    r = _covers(w, {"login": "alice", "email": "alice"}, [
+        {"login": "carol", "email": "carol"},  # narrower
+        {"login": "boss", "email": "boss"},  # `*` covers
+        {"login": "alice2", "email": "alice2", "groups": ["alice"]},  # the same rows by a group: covers
+        {"login": "eu", "email": "eu"},  # a part of the rows only
+        {"login": "stranger", "email": "stranger"},  # no row at all
+    ])
+    assert {k: v["covers"] for k, v in r.items()} == {"carol": False, "boss": True, "alice2": True, "eu": False, "stranger": False}
+    assert r["carol"] == {"recipient": "carol", "covers": False, "rule": "Regione", "missing": 1}
+    assert r["eu"]["missing"] == 1 and r["stranger"]["missing"] == 2
+    text = repr(r)
+    assert all(v not in text for v in ("Italia", "Francia", "Germania"))  # no value leaves the engine
+
+
+def test_covers_with_a_star_scheduler_and_with_a_scheduler_who_sees_nothing(storage):
+    from tests.test_semantic_compile import ruled
+
+    w = ruled(storage, "Regione")
+    r = _covers(w, {"login": "boss"}, [{"login": "alice"}, {"login": "bob@x.com", "email": "bob@x.com"}])
+    assert r["alice"] == {"recipient": "alice", "covers": False, "rule": "Regione", "missing": None}
+    assert r["bob@x.com"]["covers"] is True  # a recipient with `*` covers a scheduler with `*`
+    # a scheduler with no row sees nothing: nothing leaks, whoever the recipient is
+    assert _covers(w, {"login": "stranger"}, [{"login": "carol"}, {"login": "nobody"}])["nobody"]["covers"] is True
+
+
+def test_covers_is_ands_the_rules_and_names_the_one_that_fails(storage):
+    from tests.test_semantic_compile import ruled
+
+    w = ruled(storage, "Regione", "Fascia")  # Fascia: carol Giovani, dan Adulti, boss *
+    r = _covers(w, {"login": "carol"}, [{"login": "dan"}, {"login": "boss"}, {"login": "carol"}])
+    assert r["dan"]["covers"] is False and r["dan"]["rule"] == "Fascia"  # dan covers Regione (Italia), not Fascia
+    assert r["boss"]["covers"] is True and r["carol"]["covers"] is True
+
+
+def test_covers_of_a_model_without_rules_covers_everyone(worker):
+    from app.semantic import service
+
+    out = service.covers_payload({"model": worker.model, "engine": "duckdb", "owner": {"login": "a"}, "recipients": [{"login": "x"}]},
+                                 worker.engines)
+    assert out["rules"] == 0 and out["recipients"][0]["covers"] is True
+
+
+def test_covers_asks_for_an_owner_a_list_and_at_most_200(storage):
+    from tests.test_semantic_compile import ruled
+    from app.semantic import service
+    from app.semantic.model import ModelError
+
+    w = ruled(storage, "Regione")
+    base = {"model": w.model, "engine": "duckdb", "permissions": w.permissions}
+    with pytest.raises(ModelError):
+        service.covers_payload({**base, "recipients": [{"login": "a"}]}, w.engines)  # no owner
+    with pytest.raises(ModelError):
+        service.covers_payload({**base, "owner": {"login": "a"}, "recipients": "x"}, w.engines)
+    with pytest.raises(ModelError):
+        service.covers_payload({**base, "owner": {"login": "a"}, "recipients": [{"login": str(i)} for i in range(201)]}, w.engines)
+
+
+def test_covers_is_mounted_and_runs_through_the_route(storage, monkeypatch):
+    from tests.test_semantic_compile import ruled
+
+    w = ruled(storage, "Regione")
+    monkeypatch.setattr(tasks_route, "on_preview_worker",
+                        lambda t, kw, slot, *a, **k: semantic_jobs.run(kw["action"], kw["payload"], w.engines))
+    assert "/semantic/covers" in set(app.openapi()["paths"])
+    out = route.covers(route.SemanticCovers(model=w.model, engine="duckdb", permissions=w.permissions, owner={"login": "alice"},
+                                            recipients=[{"login": "carol"}]))
+    assert out["recipients"][0]["covers"] is False
+
+
+def test_covers_is_by_values_exactly_and_a_strict_superset_covers(storage):
+    import polars as pl
+    from tests.test_semantic_compile import ruled
+
+    w = ruled(storage, "Regione")
+    frame = pl.DataFrame({"utente": ["own"] * 3 + ["big"] * 4 + ["same"] * 3 + ["low"] * 3 + ["pad"] * 3 + ["part"] * 2,
+                          "regione": ["Nord", "Centro", "Sud", "Nord", "Centro", "Sud", "Est", "Nord", "Centro", "Sud",
+                                      "nord", "Centro", "Sud", "Nord ", "Centro", "Sud", "Nord", "Centro"]})
+    w.permissions = [{"source": {"bucket": s.bucket, "key": s.key}} for s in F.upload_all(storage, p0=frame).values()]
+    r = _covers(w, {"login": "own"}, [{"login": n} for n in ("big", "same", "low", "pad", "part", "own")])
+    assert {k: v["covers"] for k, v in r.items()} == {"big": True, "same": True, "low": False, "pad": True, "part": False, "own": True}
+    # the values are compared as the rule reads them (the cast to text takes the spaces around a value off, as the question's
+    # own read does), and exactly otherwise: a difference of case is a value the recipient lacks
+    assert r["low"]["missing"] == 1 and r["part"]["missing"] == 1
+
+
+def test_covers_names_of_one_person_are_a_union(storage):
+    import polars as pl
+    from tests.test_semantic_compile import ruled
+
+    w = ruled(storage, "Regione")
+    frame = pl.DataFrame({"utente": ["own", "own", "ann", "team"], "regione": ["Nord", "Sud", "Nord", "Sud"]})
+    w.permissions = [{"source": {"bucket": s.bucket, "key": s.key}} for s in F.upload_all(storage, p0=frame).values()]
+    r = _covers(w, {"login": "own"}, [{"login": "ann", "email": "ann", "groups": ["Team"]}])
+    assert r["ann"]["covers"] is True  # Nord by the login, Sud by the group: the union covers
+    assert _covers(w, {"login": "own"}, [{"login": "ann"}])["ann"]["covers"] is False
+
+
+def test_covers_a_name_with_too_many_values_is_a_mistake_said_without_a_column(storage, monkeypatch):
+    from tests.test_semantic_compile import ruled
+    from app.semantic import service
+    from app.semantic.model import ModelError
+
+    w = ruled(storage, "Regione")
+    monkeypatch.setattr(service, "MAX_PERMISSION_VALUES", 1)  # alice has two regions
+    with pytest.raises(ModelError) as e:
+        _covers(w, {"login": "carol"}, [{"login": "alice"}])
+    assert "regione" not in str(e.value).lower() and "utente" not in str(e.value).lower() and "more than 1 values" in str(e.value)

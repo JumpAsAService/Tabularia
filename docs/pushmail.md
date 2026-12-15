@@ -215,3 +215,11 @@ The **Lineage** page draws the cell's email with the datasources it attaches. Wi
 the datasources it attaches and those its reports read, and writing the email as a
 dataset `smtp://<host>:<port>` + `/<folder>/<group>/<cell>`: never the recipients'
 addresses.
+
+## Reports and dashboards on a model with row rules
+
+A report or a dashboard that reads a semantic model with row rules is sent with **the rows of whoever scheduled it**.
+So it is sent only if every recipient (`To` and `Cc`) is a user of this installation (by e-mail, without case) who is entitled to every value
+the scheduler is given by the rules; the group cannot be saved otherwise, and the check repeats at every run, so a change of
+permissions holds at the next send. The message names the addresses and the attribute, never a value. Share links are not available
+for such objects.

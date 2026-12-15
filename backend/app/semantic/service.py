@@ -607,6 +607,112 @@ def readers_payload(payload: dict, engines: Engines = default_engines) -> dict:
     return {"rules": len(model.row_rules), "readers": len(readers), "lacking_count": count, "lacking": lacking}
 
 
+# ── who would see the rows of whoever sends ──────────────────────────────────
+MAX_COVERS_RECIPIENTS = 200
+MAX_COVERS_ROWS = 500_000
+TOO_MANY_VALUES = "The permissions give someone more than {n} values for a rule of this model: they are meant to be few; give a group instead of each value"
+
+
+def _permission_aggregate(engine_impl: Any, engine: str, rule: semmodel.RowRule, source: dict, names: list[str],
+                          tail: list[dict], limit: int, *, values: list[str] | None = None, star: bool = False) -> list[dict]:
+    """One small read of a rule's permissions, aggregated in the engine: the rows of `names` (lower case, trimmed), those whose
+    value is one of `values` (exactly), or whose trimmed value is `*` (`star`), then `tail`. Nothing is loaded that is
+    not asked for, and nothing of it leaves the engine but the aggregate."""
+    if rule.who == rule.value:
+        raise ModelError("The permissions' «who» and «value» are one column")
+    ops: list[dict] = [
+        {"type": "select", "params": {"columns": [rule.who, rule.value]}},
+        {"type": "rename", "params": {"mapping": {rule.who: "__tab_who", rule.value: "__tab_val"}}},
+        {"type": "cast", "params": {"columns": {"__tab_who": "str", "__tab_val": "str"}}},
+        {"type": "compute", "params": {"columns": [
+            {"name": "__tab_key", "expr": sqltext.for_engine('lower(trim("__tab_who"))', engine)},
+            {"name": "__tab_t", "expr": sqltext.for_engine('trim("__tab_val")', engine)}]}},
+        {"type": "filter", "params": {"column": "__tab_key", "operator": "in", "value": names}},
+        {"type": "drop_nulls", "params": {"subset": ["__tab_val"]}},
+    ]
+    if star:
+        ops.append({"type": "filter", "params": {"column": "__tab_t", "operator": "in", "value": ["*"]}})
+    elif values is not None:
+        ops.append({"type": "filter", "params": {"column": "__tab_val", "operator": "in", "value": values}})
+    ops += tail
+    ops.append({"type": "limit", "params": {"n": limit + 1}})
+    result = engine_impl.preview(DataSource(**source), ops, limit=limit, use_cache=False)
+    if result.truncated:
+        raise ModelError(TOO_MANY_VALUES.format(n=MAX_PERMISSION_VALUES))
+    return result.rows
+
+
+def _distinct(by: list[str]) -> dict:
+    return {"type": "group_by", "params": {"by": by, "aggregations": [{"column": "__tab_val", "func": "count", "alias": "__tab_n"}]}}
+
+
+def covers_payload(payload: dict, engines: Engines = default_engines) -> dict:
+    """POST /semantic/covers: for each of `recipients` (each {login, email, groups}), whether they are entitled to every
+    value of every rule that `owner` (who schedules the send) is given (docs/specs/semantic-model-consumers.md, «The check of
+    a scheduled send»). It is by VALUES, not by rows: a value of the owner's that has no row in the data still has to be the
+    recipient's (prudent). Per rule: the recipient's `*` covers; else the owner's `*` does not; else the owner's values must be
+    a subset of theirs (none: nothing could leak); a recipient covers iff every rule covers. The permissions are aggregated
+    in the engine (the owner's values, who has `*`, how many values each name has, and which of the owner's values each name
+    has): no table of them is loaded. The answer is `{rules, recipients: [{recipient, covers, rule, missing}]}` and holds NEVER
+    a value: `rule` the attribute of the first rule that does not cover, `missing` how many of the owner's values the
+    recipient lacks (null when the owner has every value)."""
+    model, engine = _read(payload)
+    recipients = payload.get("recipients")
+    if not isinstance(recipients, list) or not all(isinstance(r, dict) for r in recipients):
+        raise ModelError("«recipients» is a list of {login, email, groups}")
+    if len(recipients) > MAX_COVERS_RECIPIENTS:
+        raise ModelError(f"At most {MAX_COVERS_RECIPIENTS} recipients are checked at once")
+    owner = identities(payload.get("owner"))
+
+    def label(r: dict) -> str:
+        return str(r.get("email") or r.get("login") or "")
+
+    if not model.row_rules:
+        return {"rules": 0, "recipients": [{"recipient": label(r), "covers": True, "rule": None, "missing": 0} for r in recipients]}
+    names: list[list[str]] = []
+    for r in recipients:
+        try:
+            names.append(identities(r))
+        except ModelError:
+            names.append([])  # nobody can be said: the permissions give them nothing
+    everyone = sorted({n for ns in [owner, *names] for n in ns})
+    permissions = payload.get("permissions") or []
+    engine_impl = engines(engine)
+    verdicts: list[dict] = [{"recipient": label(r), "covers": True, "rule": None, "missing": 0} for r in recipients]
+    for i, rule in enumerate(model.row_rules):
+        if i >= len(permissions) or not permissions[i]:
+            raise ModelError(f"The row rule on «{rule.attribute}» has no permissions source to read")
+        source = _source(permissions[i], f"the permissions of the rule on «{rule.attribute}»")
+        read = lambda *a, **k: _permission_aggregate(engine_impl, engine, rule, source, *a, **k)  # noqa: E731
+        # how many distinct values each name is given: a name with more than the bound is a mistake of the permissions
+        for row in read(everyone, [_distinct(["__tab_key", "__tab_val"]), {"type": "group_by", "params": {
+                "by": ["__tab_key"], "aggregations": [{"column": "__tab_val", "func": "count", "alias": "__tab_names"}]}}],
+                len(everyone)):
+            if int(row["__tab_names"]) > MAX_PERMISSION_VALUES:
+                raise ModelError(TOO_MANY_VALUES.format(n=MAX_PERMISSION_VALUES))
+        stars = {str(r["__tab_key"]) for r in read(everyone, [_distinct(["__tab_key"])], len(everyone), star=True)}
+        owner_star = bool(set(owner) & stars)
+        owner_values: list[str] = []
+        if not owner_star:
+            owner_values = sorted({str(r["__tab_val"]) for r in read(owner, [_distinct(["__tab_val"])], MAX_PERMISSION_VALUES)}, key=str)
+        held: dict[str, set[str]] = {}
+        if owner_values and any(not (set(ns) & stars) for ns in names):
+            # which of the owner's values each name has: only the pairs that matter to the owner, never the table
+            for row in read(everyone, [_distinct(["__tab_key", "__tab_val"])], MAX_COVERS_ROWS, values=owner_values):
+                held.setdefault(str(row["__tab_key"]), set()).add(str(row["__tab_val"]))
+        for verdict, who in zip(verdicts, names):
+            if not verdict["covers"] or set(who) & stars:
+                continue
+            if owner_star:
+                verdict.update(covers=False, rule=rule.attribute, missing=None)
+                continue
+            mine = set(owner_values)
+            lacking = mine - set().union(*(held.get(n, set()) for n in who)) if who else mine
+            if lacking:
+                verdict.update(covers=False, rule=rule.attribute, missing=len(lacking))
+    return {"rules": len(model.row_rules), "recipients": verdicts}
+
+
 # ── a question as a dataset of a dashboard or a report ───────────────────────
 # (docs/specs/semantic-model-consumers.md, «Reading a model dataset» and «The cache»)
 TOO_LONG = "The model took too long: ask at a coarser grain or filter more"
