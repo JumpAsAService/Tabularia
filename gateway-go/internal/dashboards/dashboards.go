@@ -357,6 +357,9 @@ func Review(ctx context.Context, rv *reports.Reviewer, definition any, current a
 	if err == nil {
 		err = reports.CheckReferencesWith(ctx, rv.Q, rv.C, rv.SQL, checked, current)
 	}
+	if err == nil {
+		err = reports.CheckModels(ctx, rv.Models, rv.C, checked, current)
+	}
 	if err != nil {
 		p, ok := reportdef.AsProblem(err)
 		if !ok {

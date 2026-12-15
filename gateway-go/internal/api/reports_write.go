@@ -84,7 +84,7 @@ func (h *objectsAPI) answerErr(w http.ResponseWriter, r *http.Request, raw []byt
 }
 
 func (h *objectsAPI) reviewer(c *perm.Checker) *reports.Reviewer {
-	return &reports.Reviewer{Q: h.d.DB, C: c, Engine: h.d.Engine, Log: h.d.Log, SQL: h.d.SQL}
+	return &reports.Reviewer{Q: h.d.DB, C: c, Engine: h.d.Engine, Log: h.d.Log, SQL: h.d.SQL, Models: semanticDatasets{h.d}}
 }
 
 // name is _name: the name stripped, not empty, free in the folder.

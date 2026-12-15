@@ -24,7 +24,8 @@ type Report struct {
 
 // PointsTo is _POINTS_TO: the object's kind → the source's kind and its key.
 var PointsTo = map[string][2]string{"sql_script": {"sql_script", "script_id"}, "view": {"view", "view_id"},
-	"datasource": {"datasource", "datasource_id"}, "connection": {"sql", "connection_id"}}
+	"datasource": {"datasource", "datasource_id"}, "connection": {"sql", "connection_id"},
+	"semantic_model": {"semantic_model", "model_id"}}
 
 // Reading is reports_reading (and dashboards_reading, with its tables): the objects one of
 // whose datasets, in the current version, names the object; in the database's order.

@@ -74,6 +74,18 @@ func (e *semanticEngine) defaults(a semanticAsked) (int, string) {
 			return 200, `{"problems": [], "keys": [], "warnings": []}`
 		}
 		return 200, `{"problems": [], "keys": null, "warnings": []}`
+	case "/semantic/describe":
+		// the columns of a question, as the engine's describe says them: attributes are text, measures decimals that add up
+		q, _ := a.Body["question"].(map[string]any)
+		cols := []map[string]any{}
+		for _, n := range q["attributes"].([]any) {
+			cols = append(cols, map[string]any{"name": n, "kind": "text", "format": "", "role": "attribute", "reagg": nil, "many": false})
+		}
+		for _, n := range q["measures"].([]any) {
+			cols = append(cols, map[string]any{"name": n, "kind": "float", "format": "", "role": "measure", "reagg": "sum", "many": false})
+		}
+		b, _ := json.Marshal(map[string]any{"columns": cols, "warnings": []any{}})
+		return 200, string(b)
 	case "/semantic/query":
 		chain := ""
 		if a.Body["explain"] == true {

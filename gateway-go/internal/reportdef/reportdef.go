@@ -756,6 +756,10 @@ func Dataset(value any, i int, names map[string]bool, parameters map[string]pyjs
 		if err := filters(get(src, "filters"), at+".filters", what, parameters); err != nil {
 			return nil, err
 		}
+	case pystr.Eq(kind, "semantic_model"):
+		if err := modelSource(src, at, what, parameters); err != nil {
+			return nil, err
+		}
 	case pystr.Eq(kind, "sql_script"):
 		if _, err := keys(src, at, []string{"kind", "script_id"}, []string{"script_id"}, what+"'s source", nil); err != nil {
 			return nil, err
@@ -773,8 +777,11 @@ func Dataset(value any, i int, names map[string]bool, parameters map[string]pyjs
 		}
 		for k, x := range fields {
 			fat := fmt.Sprintf("%s.fields[%d]", where, k)
-			f, err := keys(x, fat, []string{"name", "type"}, []string{"name"}, what+"'s field", nil)
+			f, err := keys(x, fat, []string{"name", "type", "model"}, []string{"name"}, what+"'s field", nil)
 			if err != nil {
+				return nil, err
+			}
+			if err := fieldModel(get(f, "model"), fat+".model", what+"'s field"); err != nil {
 				return nil, err
 			}
 			if err := text(get(f, "name"), fat+".name", what+"'s field name", MaxName, nil, true); err != nil {
@@ -1552,4 +1559,187 @@ func WithoutImages(node any) any {
 		return out
 	}
 	return node
+}
+
+// ── a dataset from a semantic model (docs/specs/semantic-model-consumers.md, «The dataset from a model») ──
+
+// ModelFilterOps are the operators a model's question filters by (the model's own, not the datasets').
+var ModelFilterOps = []any{"=", "!=", "in", "not_in", "<", "<=", ">", ">=", "between", "is_null", "not_null"}
+
+const (
+	// MaxModelNames and MaxModelNameChars bound the measures and the attributes of a question, as the model's route does.
+	MaxModelNames     = 200
+	MaxModelNameChars = 300
+	maxModelFilters   = 20
+	maxModelSort      = 20
+	maxModelValues    = 1000
+)
+
+// ModelEmpty says whether a filter's value is no value at all: absent, null, an empty text or an empty list.
+func ModelEmpty(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return true
+	case string:
+		return pystr.Strip(x) == ""
+	case []any:
+		return len(x) == 0
+	}
+	return false
+}
+
+func simpleValue(v any) bool {
+	switch v.(type) {
+	case string, bool, int64, float64, pyjson.Int:
+		return true
+	}
+	return false
+}
+
+// modelSource is the shape of a source `{kind: "semantic_model", model_id, attributes, measures, filters, sort}`. What
+// needs the model (the names, the operators' fit to the attributes) is the gateway's check against the published version.
+func modelSource(src pyjson.Object, at, what string, parameters map[string]pyjson.Object) error {
+	if _, err := keys(src, at, []string{"kind", "model_id", "attributes", "measures", "filters", "sort"}, []string{"model_id"},
+		what+"'s source", nil); err != nil {
+		return err
+	}
+	if !ident(src, "model_id") {
+		return problem(what+"'s semantic model is a number", at+".model_id", nil)
+	}
+	total := 0
+	for _, k := range []string{"attributes", "measures"} {
+		v := get(src, k)
+		if v == nil {
+			continue
+		}
+		list, ok := v.([]any)
+		if !ok || len(list) > MaxModelNames {
+			return problem(fmt.Sprintf("%s's %s are a list of at most %d names", what, k, MaxModelNames), at+"."+k, nil)
+		}
+		for i, n := range list {
+			if err := text(n, fmt.Sprintf("%s.%s[%d]", at, k, i), what+"'s name in "+k, MaxModelNameChars, nil, true); err != nil {
+				return err
+			}
+		}
+		total += len(list)
+	}
+	if total == 0 {
+		return problem(what+" asks its model for nothing: name at least one attribute or one measure", at, nil)
+	}
+	if err := modelFilters(get(src, "filters"), at+".filters", what, parameters); err != nil {
+		return err
+	}
+	if sv := get(src, "sort"); sv != nil {
+		list, ok := sv.([]any)
+		if !ok || len(list) > maxModelSort {
+			return problem(fmt.Sprintf("%s's sort is a list of at most %d", what, maxModelSort), at+".sort", nil)
+		}
+		for i, x := range list {
+			sat := fmt.Sprintf("%s.sort[%d]", at, i)
+			s, err := keys(x, sat, []string{"by", "direction"}, []string{"by"}, what+"'s sort", nil)
+			if err != nil {
+				return err
+			}
+			if err := text(get(s, "by"), sat+".by", what+"'s sort column", MaxModelNameChars, nil, true); err != nil {
+				return err
+			}
+			if err := choice(get(s, "direction"), []any{"asc", "desc"}, sat+".direction", what+"'s sort direction", nil, false); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// modelFilters is the shape of the filters of a model dataset: an attribute, an operator the model has and a value that
+// fits it (a literal, a placeholder, or a `{parameter}` of the definition). A filter with no value at all is allowed
+// here: the gateway drops it at the save (and a parameter with no value drops its filter at the read).
+func modelFilters(value any, where, what string, parameters map[string]pyjson.Object) error {
+	if value == nil {
+		return nil
+	}
+	list, ok := value.([]any)
+	if !ok || len(list) > maxModelFilters {
+		return problem(fmt.Sprintf("%s's filters are a list of at most %d", what, maxModelFilters), where, nil)
+	}
+	for k, fv := range list {
+		at := fmt.Sprintf("%s[%d]", where, k)
+		f, err := keys(fv, at, []string{"attribute", "op", "value"}, []string{"attribute", "op"}, what+"'s filter", nil)
+		if err != nil {
+			return err
+		}
+		if err := text(get(f, "attribute"), at+".attribute", what+"'s filter attribute", MaxModelNameChars, nil, true); err != nil {
+			return err
+		}
+		if err := choice(get(f, "op"), ModelFilterOps, at+".op", what+"'s filter operator", nil, true); err != nil {
+			return err
+		}
+		op, v := get(f, "op").(string), get(f, "value")
+		switch op {
+		case "is_null", "not_null":
+			if !ModelEmpty(v) {
+				return problem(fmt.Sprintf("%s's filter: %s takes no value", what, op), at+".value", nil)
+			}
+			continue
+		}
+		if ModelEmpty(v) {
+			continue
+		}
+		var ref []string
+		if s, ok := v.(string); ok {
+			ref = paramRef.FindStringSubmatch(pystr.Strip(s))
+		}
+		if ref != nil && !reportparams.Builtins[ref[1]] {
+			p, ok := parameters[ref[1]]
+			if !ok {
+				return problem(fmt.Sprintf("%s's filter: the report has no parameter «%s»", what, ref[1]), at+".value", nil)
+			}
+			if pystr.Truthy(get(p, "multi")) && !(op == "=" || op == "!=" || op == "in" || op == "not_in") {
+				return problem(fmt.Sprintf("%s's filter: «%s» holds a list: use the operator in", what, ref[1]), at+".op", nil)
+			}
+			if op == "between" {
+				return problem(what+"'s filter: between takes two values, from and to", at+".value", nil)
+			}
+			continue
+		}
+		items, isList := v.([]any)
+		switch {
+		case op == "between" && !(isList && len(items) == 2):
+			return problem(what+"'s filter: between takes two values, from and to", at+".value", nil)
+		case (op == "in" || op == "not_in") && !(isList && len(items) <= maxModelValues):
+			return problem(fmt.Sprintf("%s's filter: %s takes a list of at most %d values", what, op, maxModelValues), at+".value", nil)
+		case op != "between" && op != "in" && op != "not_in" && !simpleValue(v):
+			return problem(what+"'s filter takes one value", at+".value", nil)
+		}
+		for _, x := range items {
+			if !simpleValue(x) {
+				return problem(what+"'s filter takes simple values", at+".value", nil)
+			}
+		}
+	}
+	return nil
+}
+
+// fieldModel is the `model` of a field of a dataset from a model: what the column is, how a measure may be re-aggregated,
+// whether an attribute lies beyond a many-to-many join.
+func fieldModel(value any, where, what string) error {
+	if value == nil {
+		return nil
+	}
+	m, err := keys(value, where, []string{"role", "reagg", "many"}, []string{"role"}, what+"'s model", nil)
+	if err != nil {
+		return err
+	}
+	if err := choice(get(m, "role"), []any{"attribute", "measure"}, where+".role", what+"'s role", nil, true); err != nil {
+		return err
+	}
+	if err := choice(get(m, "reagg"), []any{"sum", "min", "max"}, where+".reagg", what+"'s roll-up", nil, false); err != nil {
+		return err
+	}
+	if v := get(m, "many"); v != nil {
+		if _, ok := v.(bool); !ok {
+			return problem(what+"'s «many» is true or false", where+".many", nil)
+		}
+	}
+	return nil
 }

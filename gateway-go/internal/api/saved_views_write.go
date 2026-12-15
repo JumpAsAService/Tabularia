@@ -41,7 +41,8 @@ type readingObject struct {
 
 // pointsTo is services/reports.py _POINTS_TO.
 var pointsTo = map[string][2]string{"sql_script": {"sql_script", "script_id"}, "view": {"view", "view_id"},
-	"datasource": {"datasource", "datasource_id"}, "connection": {"sql", "connection_id"}}
+	"datasource": {"datasource", "datasource_id"}, "connection": {"sql", "connection_id"},
+	"semantic_model": {"semantic_model", "model_id"}}
 
 // objectsReading is reports_reading / dashboards_reading: the objects one of whose datasets
 // (in the current version) names the object.

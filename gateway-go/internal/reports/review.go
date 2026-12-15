@@ -542,6 +542,7 @@ type Reviewer struct {
 	Engine *engine.Client
 	Log    *slog.Logger
 	SQL    *aisvc.Client // reads a SQL on the catalog (the AI service)
+	Models ModelReader   // reads the semantic models the datasets ask (models.go); nil: no model can be read
 }
 
 func pair(p pyjson.Object) string {
@@ -557,6 +558,9 @@ func (rv *Reviewer) Review(ctx context.Context, definition any, current any) (*R
 	checked, err := reportdef.Check(definition)
 	if err == nil {
 		err = CheckReferencesWith(ctx, rv.Q, rv.C, rv.SQL, checked, current)
+	}
+	if err == nil {
+		err = CheckModels(ctx, rv.Models, rv.C, checked, current)
 	}
 	if err != nil {
 		p, ok := reportdef.AsProblem(err)

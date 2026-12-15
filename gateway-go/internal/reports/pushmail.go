@@ -58,6 +58,8 @@ func ReadingProblem(ctx context.Context, q perm.Querier, c *perm.Checker, svc *a
 			}
 		case "datasource":
 			_, err = ReadableDatasource(ctx, q, c, asID(get(src, "datasource_id")))
+		case "semantic_model":
+			_, err = ReadableModel(ctx, q, c, asID(get(src, "model_id")))
 		default:
 			_, _, err = ReadableView(ctx, q, c, asID(get(src, "view_id")))
 		}

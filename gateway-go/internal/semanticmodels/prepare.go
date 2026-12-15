@@ -72,6 +72,9 @@ type Ask struct {
 	// Slot is the preview worker's place of this question (a newer one on it stops the older); Explain asks for the chain.
 	Slot    string
 	Explain bool
+	// Tables asks the model's own tables even when a run wrote its wide table: what is asked of the tables' schemas
+	// (the engine's describe) and not of the rows needs them.
+	Tables bool
 	// Asker builds who asks, for the row rules, once the tables are resolved and it is known whether the reader may
 	// read them all (`p.Restricted`, `p.Sources`, `p.Definition`). What it returns as an error is returned as it is.
 	Asker func(p *Prepared) (map[string]any, error)
@@ -200,7 +203,7 @@ func PrepareAsk(ctx context.Context, env Env, m *Model, ask Ask) (*Prepared, err
 	}
 	q := ask.Question
 	var flat *Flat
-	if !ask.Draft && def.Mode == ModeMaterialized && !def.NeedsTables(q.Attributes, q.Columns, q.Filters) {
+	if !ask.Draft && !ask.Tables && def.Mode == ModeMaterialized && !def.NeedsTables(q.Attributes, q.Columns, q.Filters) {
 		if flat, err = FlatFor(ctx, authority, env.Q, m, *m.PublishedVersion); err != nil {
 			return out, err
 		}

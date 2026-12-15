@@ -582,7 +582,11 @@ func updateSemanticModel(d *Deps, w http.ResponseWriter, r *http.Request, p *aut
 	if target != m.ProjectID {
 		ch.ProjectID = &target
 		// a model is asked with its publisher's authority, and a move gives it to the readers of
-		// another folder: whoever moves it must read what it reads, as they could publish it
+		// another folder: whoever moves it must read what it reads, as they could publish it; and what reads it
+		// reads it by its folder's VIEW, so it does not move from under them
+		if refuseReadBy(d, w, ctx, c, "semantic_model", m.ID, "The semantic model") {
+			return
+		}
 		if !semanticMovable(d, w, ctx, c, m, in) {
 			return
 		}
@@ -730,6 +734,11 @@ func deleteSemanticModel(d *Deps, w http.ResponseWriter, r *http.Request, p *aut
 	c := perm.For(d.DB, &p.User)
 	m, ok := semanticVisible(d, w, r, c, ids[0])
 	if !ok || !scEnsure(d, w, ctx, c, m.ProjectID, perm.Edit) {
+		return
+	}
+	// the dashboards and reports that read it keep it (docs/specs/semantic-model-consumers.md, «Permissions»): the 409 names
+	// the ones this person sees and counts the others
+	if refuseReadBy(d, w, ctx, c, "semantic_model", m.ID, "The semantic model") {
 		return
 	}
 	// the aggregate files of its latest run: nothing points at them once it is gone

@@ -645,6 +645,10 @@ func (rs *Resolver) plan(ctx context.Context, ds pyjson.Object, params map[strin
 			}
 		}
 		return p, nil
+	case "semantic_model":
+		// the reading of a model's answer is the next piece of docs/specs/semantic-model-consumers.md: until it lands a
+		// dataset of this kind is saved and checked but not read, and says so
+		return nil, refusal(422, "the dataset reads a semantic model, which a report or a dashboard cannot read yet")
 	}
 	var target *Datasource
 	var operations []any

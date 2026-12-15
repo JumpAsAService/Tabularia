@@ -41,6 +41,8 @@ func init() {
 	refused := apidocs.Resp{Code: 422, Description: "The model has errors and cannot be saved: `problems` says which, one per element, with its path in the model", Body: semanticModelRefusedOut{}}
 	taken := apidocs.Err(409, "A semantic model of that name is already in the folder")
 	moved := apidocs.Err(409, "The model was moved to another folder meanwhile: try again")
+	readBy := apidocs.Resp{Code: 409, Description: "Reports or dashboards still read the model (a dataset whose source is `semantic_model`): the answer names the ones the caller may see and counts the others",
+		Body: conflictOut}
 	stale := apidocs.Resp{Code: 409, Description: "The draft was saved by someone else since the `base_hash` it was opened from", Body: semanticModelStaleOut{}}
 	docRoutes(
 		apidocs.Op{
@@ -74,16 +76,18 @@ func init() {
 			Description: "Renames or moves the model (`project_id`: needs EDIT on the destination too, and reading every datasource its draft and its published version read), changes its description, " +
 				"or saves its draft (`model`, with the `base_hash` it was opened from: if someone saved another draft since, the answer is a 409). " +
 				"Needs EDIT. A draft is checked in its shape, and every datasource it names must exist and be readable by the caller; " +
-				"the expressions are not read here. With Git on, renaming or moving a published model, or changing its description, rewrites its file in the repository (a commit of its own).",
+				"the expressions are not read here. A model that reports or dashboards read is not moved to another folder (409): they read it by the VIEW of its folder. " +
+				"With Git on, renaming or moving a published model, or changing its description, rewrites its file in the repository (a commit of its own).",
 			Body: semanticUpdateIn{},
 			Responses: []apidocs.Resp{apidocs.OK(semanticModelDetail{}), noFolderEdit,
 				apidocs.Err(404, "No such semantic model, or one the caller may not see, or the destination folder was not found"),
-				taken, stale, moved, unreadable, tooBig, shape, apidocs.Err(422, "A draft is sent without its `base_hash`"), refused},
+				taken, stale, moved, readBy, unreadable, tooBig, shape, apidocs.Err(422, "A draft is sent without its `base_hash`"), refused},
 		},
 		apidocs.Op{
 			Method: "DELETE", Path: "/semantic-models/{model_id}", Tag: tag, Summary: "Delete Semantic Model",
-			Description: "Moves the model, with its versions, to the trash. Needs EDIT. Its runs stay in the history. With Git on, a published model's file is removed from the repository; a restore writes it again.",
-			Responses:   []apidocs.Resp{{Code: 204, Description: "Deleted"}, noFolderEdit, notFound, moved},
+			Description: "Moves the model, with its versions, to the trash. Needs EDIT. Its runs stay in the history. With Git on, a published model's file is removed from the repository; a restore writes it again. " +
+				"Refused (409) while a report or a dashboard has a dataset that reads it.",
+			Responses: []apidocs.Resp{{Code: 204, Description: "Deleted"}, noFolderEdit, notFound, moved, readBy},
 		},
 		apidocs.Op{
 			Method: "POST", Path: "/semantic-models/{model_id}/publish", Tag: tag, Summary: "Publish Semantic Model",

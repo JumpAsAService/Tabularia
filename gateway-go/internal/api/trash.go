@@ -355,7 +355,8 @@ type trashMissing struct {
 
 // trashReadKinds is, for what a report's or dashboard's dataset may read (pointsTo), the kind
 // the trash keeps it as.
-var trashReadKinds = map[string]string{"sql_script": "sql_script", "view": "saved_view", "datasource": "datasource", "connection": "connection"}
+var trashReadKinds = map[string]string{"sql_script": "sql_script", "view": "saved_view", "datasource": "datasource", "connection": "connection",
+	"semantic_model": "semantic_model"}
 
 // trashStillMissing is what a restored report or dashboard reads, in the version it is on,
 // that is in the trash: deleted after it, when nothing held it any more.
