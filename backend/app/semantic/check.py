@@ -369,6 +369,7 @@ def _check_measure(model: Model, schemas: dict[str, Schema | None], all_fields: 
         cut = formulas.cut_context(expanded, calls)
         fields = dict(all_fields)
         for c in calls:
+            formulas.check_accumulable(c, measure.name)
             t = formulas.type_of(c.arg, all_fields, aggregates=True)
             if c.func == "PERCENT" and t != ex.NUM:
                 raise formulas.FormulaError("PERCENT takes a measure that gives a number", *formulas._at(c.arg))

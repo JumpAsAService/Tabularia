@@ -95,7 +95,7 @@ def test_what_a_measure_may_not_be(formula, words):
     assert words in one(with_measure(formula)).message
 
 
-@pytest.mark.parametrize("name", ["FIRST", "LAST", "RUNNING", "PREVIOUS", "ROWNUMBER", "LOOKUP", "PAGE", "PAGES",
+@pytest.mark.parametrize("name", ["FIRST", "LAST", "ROWNUMBER", "LOOKUP", "PAGE", "PAGES",
                                   "REPORT", "PARAM", "NOW", "FORMAT"])
 def test_the_functions_a_model_refuses_are_named(name):
     arg = {"ROWNUMBER": "", "PAGE": "", "PAGES": "", "REPORT": "", "NOW": "", "PARAM": '"x"', "LOOKUP": '[sales.id], [sales.id], [sales.id]',

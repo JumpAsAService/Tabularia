@@ -12,11 +12,14 @@ which of its functions are allowed, and where a field may stand:
   `COUNTIF(cond)`): the form of the reports with a dataset or a group named after it
   (`SUM([amount], "orders")`) is refused;
 - a function outside `sqltext.FUNCTIONS` is refused, naming it;
-- a CONTEXT function (`TOTAL`, `PERCENT`, `UNFILTERED`, `sqltext.CONTEXT_FUNCTIONS`) is for a measure only: its first
-  argument is a measure (an aggregate with arithmetic around it, or the name of another), the others are quoted names of
-  attributes. `cut_context` takes each one out of the measure, as `split` takes the aggregates, and leaves the field of
-  the column that will hold its value; the argument is a measure of its own, computed over other rows (a branch of the
-  chain, compile.py). One level only: a context function inside an aggregate or another one is refused.
+- a CONTEXT function (`TOTAL`, `PERCENT`, `UNFILTERED`, `RUNNING`, `PREVIOUS`, `sqltext.CONTEXT_FUNCTIONS`) is for a
+  measure only: its first argument is a measure (an aggregate with arithmetic around it, or the name of another), the others
+  are quoted names of attributes. `cut_context` takes each one out of the measure, as `split` takes the aggregates, and
+  leaves the field of the column that will hold its value; the argument is a measure of its own, computed over other rows
+  (a branch of the chain, compile.py) or, for the two WINDOW functions (`RUNNING`, `PREVIOUS`), over the rows of the answer in
+  their order (a window column, compile.py). One level only: a context function inside an aggregate or another one is
+  refused. `running_parts` writes an average as the sum over the count (a running average is the running sum over the
+  running count) and `check_accumulable` refuses what cannot be accumulated.
 """
 from __future__ import annotations
 
@@ -39,6 +42,14 @@ class FormulaError(ValueError):
     def __init__(self, message: str, pos: int | None = None, length: int | None = None):
         super().__init__(message)
         self.message, self.pos, self.length = message, pos, length
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class NamedCall(ex.Call):
+    """A call of a context function whose measure was written as the NAME of another one (`RUNNING([Clienti])`): the name,
+    kept when the measure is written out, so that a sentence about it says «Clienti» and not the text it stands for."""
+
+    label: str = ""
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -205,6 +216,8 @@ def expand(node: ex.Node, model: Model, stack: tuple[str, ...] = (), top: bool =
             args = tuple(walk(a, inner) for a in n.args)
             if semi and n.name in sqltext.AGGREGATE_FUNCTIONS:
                 return SemiCall(n.pos, n.end, n.name, args, semi)
+            if n.name in sqltext.CONTEXT_FUNCTIONS and n.args and isinstance(n.args[0], ex.Field) and model.measure(n.args[0].name) is not None:
+                return NamedCall(n.pos, n.end, n.name, args, n.args[0].name)
             return ex.Call(n.pos, n.end, n.name, args)
         if isinstance(n, ex.Unary):
             return ex.Unary(n.pos, n.end, n.op, walk(n.arg, inside))
@@ -288,6 +301,16 @@ class ContextCall:
     names: tuple[str, ...]
     arg: ex.Node
     node: ex.Call
+
+    @property
+    def is_window(self) -> bool:
+        """`RUNNING` and `PREVIOUS`: worked out over the rows of the answer in their order, not by a branch."""
+        return self.func in sqltext.WINDOW_FUNCTIONS
+
+    @property
+    def label(self) -> str:
+        """The name of the measure the call was written with (`RUNNING([Clienti])`), empty when it holds the aggregates itself."""
+        return getattr(self.node, "label", "")
 
 
 def canon(node: ex.Node) -> str:
@@ -375,6 +398,41 @@ def _check_names(call: ex.Call, model: Model) -> None:
             close = difflib.get_close_matches(name, known, n=1)
             hint = f" (did you mean «{close[0]}»?)" if close else ""
             raise FormulaError(f"there is no attribute «{name}» in the model{hint}", *_at(a)) from None
+
+
+def running_parts(node: ex.Node) -> ex.Node:
+    """The measure with every `AVG(x)` written as `SUM(x) / COUNT(x)`: what is accumulated by a running value is the parts
+    (a sum, a count, a minimum, a maximum), never a finished average, so a running average is the running sum over the
+    running count. The division is the language's (NULL when there is no value)."""
+    if isinstance(node, ex.Call) and node.name == "AVG":
+        return ex.Binary(node.pos, node.end, "/", ex.Call(node.pos, node.end, "SUM", node.args),
+                         ex.Call(node.pos, node.end, "COUNT", node.args))
+    if is_aggregate_call(node):
+        return node
+    if isinstance(node, ex.Call):
+        return ex.Call(node.pos, node.end, node.name, tuple(running_parts(a) for a in node.args))
+    if isinstance(node, ex.Unary):
+        return ex.Unary(node.pos, node.end, node.op, running_parts(node.arg))
+    if isinstance(node, ex.Binary):
+        return ex.Binary(node.pos, node.end, node.op, running_parts(node.left), running_parts(node.right))
+    return node
+
+
+def check_accumulable(call: ContextCall, measure: str) -> None:
+    """A running value adds up the parts of the measure, which a distinct count and a semi-additive measure have not
+    (the distinct customers of two months overlap; a stock is not added). FormulaError, naming the measure the call was
+    written with (`measure`: the one whose text it is in, when the call names no measure)."""
+    if call.func != "RUNNING":
+        return
+    name = call.label or measure
+    for n in _walk(call.arg):
+        if is_aggregate_call(n) and n.name == "COUNTDISTINCT":  # type: ignore[union-attr]
+            raise FormulaError(f"RUNNING cannot add up «{name}»: it counts distinct values, and the values of two rows overlap, so the "
+                               "count up to here is not the sum of the counts. Use a measure made of SUM, COUNT, AVG, MIN, MAX, "
+                               "SUMIF or COUNTIF", *_at(call.arg))
+        if isinstance(n, SemiCall):
+            raise FormulaError(f"RUNNING cannot run over «{name}»: it is semi-additive, its value is the last (or first, …) of a "
+                               "period and is not added up", *_at(call.arg))
 
 
 def context_dtype(kind: str) -> str:

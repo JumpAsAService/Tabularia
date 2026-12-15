@@ -26,6 +26,17 @@ every branch (aggregates.covers). The columns the arguments of the aggregates ar
 compute (`_arg_column`), so a branch with other aggregates, or the same in another order, never meets a column of the
 main with another meaning.
 
+`RUNNING` and `PREVIOUS` make no branch and read nothing more: they are WINDOW COLUMNS, `compute`s over the grouped rows (after the
+`group_by` and the branches' joins, before `sort` and `limit`) in the order of the answer: the question's sort, then its
+attributes ascending, NULLs last, an order that is unique (`_windows`). A window restarts at the group the call names, or at the
+parent of the cell (`context.partition`), and always at each combination of a pivot's columns. `RUNNING(m)` accumulates the PARTS
+of `m` (an average is its sum and its count, as `_from_parts` has it for an aggregate table), each by one window, and the
+arithmetic of `m` is computed over the accumulated parts; `PREVIOUS(m)` is the first value of the frame of the one row before,
+over the finished value of `m`. A distinct count and a semi-additive measure cannot be accumulated and are refused, naming the
+measure; a question cannot sort by a measure that uses a window (the window runs in the sort's order); at most
+`context.MAX_WINDOWS` window columns are made. The measures that use no window are computed first (they are the sort keys),
+then the windows, then the measures that use one. A `limit` cuts the end of the order, so every row shown has its complete value.
+
 The seam for the measures that look outside their cell (docs/specs/semantic-measures-context.md): the question's own
 chain is `_aggregate(b, grain, filters, aggregates)`, which takes the grain (the columns grouped by), the filters (pairs
 of the filter's operation and the bridge it lives beyond, `_Build.make_filter`) and the aggregates, and gives back the
@@ -762,16 +773,19 @@ def compile_question(model: Model, schemas: dict[str, Schema | None], sources: d
         except formulas.FormulaError as e:
             raise ModelError(f"measure «{name}»: {e.message}") from None
         owner.update({c.column: name for c in calls[first:]})
-    # which rows each call looks at: the cell's own (no branch), or a context shared by the calls that have it
-    resolved = {c.column: semcontext.resolve(model, question, c, owner[c.column]) for c in calls}
+    # which rows each call looks at: the cell's own (no branch), or a context shared by the calls that have it. The calls of
+    # RUNNING and PREVIOUS (`is_window`) have no rows of their own: they are windows over the answer's rows, in its order
+    ctx_calls = [c for c in calls if not c.is_window]
+    win_calls = [c for c in calls if c.is_window]
+    resolved = {c.column: semcontext.resolve(model, question, c, owner[c.column]) for c in ctx_calls}
     grain_names = [n for n, _ in attrs]
-    own = {c.column: c.arg for c in calls if resolved[c.column].is_own(grain_names)}
+    own = {c.column: c.arg for c in ctx_calls if resolved[c.column].is_own(grain_names)}
     # the calls of one context that evaluate the same measure are ONE column of that branch, whichever function asked
     # (`PERCENT([R])` and `TOTAL([R], "Anno")` at the same grain): the others are renamed to the first
     contexts: dict[semcontext.Context, list[formulas.ContextCall]] = {}
     first_of: dict[tuple, str] = {}
     same: dict[str, ex.Node] = {}
-    for c in calls:
+    for c in ctx_calls:
         if c.column in own:
             continue
         k = (resolved[c.column], formulas.canon(c.arg))
@@ -784,16 +798,36 @@ def compile_question(model: Model, schemas: dict[str, Schema | None], sources: d
     own = {**own, **same}
     measures = [(name, _substitute(tree, own)) for name, tree in cut]
 
+    # the windows: where each restarts, and the measure each one is worked out from (a running value accumulates the parts)
+    win_part: dict[str, tuple[str, ...]] = {}
+    win_arg: dict[str, ex.Node] = {}
+    for c in win_calls:
+        win_part[c.column] = semcontext.partition(model, question, c, owner[c.column])
+        try:
+            formulas.check_accumulable(c, owner[c.column])
+        except formulas.FormulaError as e:
+            raise ModelError(e.message) from None
+        win_arg[c.column] = formulas.running_parts(c.arg) if c.func == "RUNNING" else c.arg
+    windowed = {name for name, tree in measures if set(win_arg) & ex.fields_of(tree)}
+    for srt in question.sort:
+        if srt.get("by") in windowed:
+            raise ModelError(f"the answer cannot be sorted by «{srt.get('by')}»: it runs over the order of the sort")
+
     aggregates: list[formulas.Aggregate] = []
     index: dict[str, str] = {}
     measures = [(name, formulas.split(tree, aggregates, index)) for name, tree in measures]
+    win_outer = {col: formulas.split(arg, aggregates, index) for col, arg in win_arg.items()}
     if agg is None:
         for name, tree in cut:
             for f in formulas.aggregate_fields(_substitute(tree, own)):
                 b.use(*semcheck.split_field(f))  # type: ignore[misc]
+        for c in win_calls:
+            for f in formulas.aggregate_fields(c.arg):
+                b.use(*semcheck.split_field(f))  # type: ignore[misc]
 
     if agg is not None:
-        aggregates, measures = _from_parts(agg, aggregates, measures)
+        aggregates, merged = _from_parts(agg, aggregates, [*measures, *win_outer.items()])
+        measures, win_outer = merged[:len(measures)], dict(merged[len(measures):])
     held = b.held_filters()
     grouped = _aggregate(b, [col for _, col in attrs], held, aggregates, agg)
     bucket, key, ops, tables, by, agg_kinds = grouped.bucket, grouped.key, grouped.ops, grouped.tables, grouped.by, grouped.kinds
@@ -821,27 +855,115 @@ def compile_question(model: Model, schemas: dict[str, Schema | None], sources: d
     group_cols = {n: rsql.Col(rsql.quote(n), b.kinds[n]) for n in by}
     group_cols.update({a: rsql.Col(rsql.quote(a), k) for a, k in agg_kinds.items()})
     group_cols.update({c: rsql.Col(rsql.quote(c), k) for c, k in ctx_kinds.items()})
-    computed, columns = [], []
-    for name, col in attrs:
-        columns.append(Column(name, kind_name(b.kinds[col])))
-    for name, outer in measures:
-        try:
-            s = sqltext.translator(group_cols, b.now)(outer)
-        except sqltext.Untranslatable as e:
-            raise ModelError(f"measure «{name}» cannot be written for {b.engine}: {e}") from None
-        computed.append({"name": name, "expr": sqltext.for_engine(s.text, b.engine)})
-        columns.append(Column(name, kind_name(s.kind), model.measure(name).format))  # type: ignore[union-attr]
+    columns = [Column(name, kind_name(b.kinds[col])) for name, col in attrs]
     # an attribute's column is named as the question names it (`Regione`, `Data ordine.year`)
     names = [n for n, _ in attrs] + [n for n, _ in measures]
-    if computed:
-        ops.append({"type": "compute", "params": {"columns": computed}})
+    keys = _sort_keys(question, names, [n for n, _ in attrs])
+
+    def write(name: str, outer: ex.Node) -> rsql.Sql:
+        try:
+            return sqltext.translator(group_cols, b.now)(outer)
+        except sqltext.Untranslatable as e:
+            raise ModelError(f"measure «{name}» cannot be written for {b.engine}: {e}") from None
+
+    # The measures in two or three computes: those that use no window (they are also the sort keys the windows run in the
+    # order of), with the values the row above is taken from; the windows; and the measures that use a window.
+    inline: dict[str, ex.Node] = {}
+    ahead: list[dict] = []
+    window_ops: list[dict] = []
+    if win_outer:
+        inline, ahead, window_ops = _windows(b, win_calls, owner, win_part, win_outer, aggregates, agg_kinds, dict(attrs), keys, by,
+                                             group_cols, write)
+    computed: list[dict] = []
+    later: list[tuple[str, ex.Node]] = []
+    kinds_of: dict[str, tuple[str, str]] = {}
+    for name, outer in measures:
+        if name in windowed:
+            later.append((name, semagg.substitute(outer, inline)))
+            continue
+        s = write(name, outer)
+        computed.append({"name": name, "expr": sqltext.for_engine(s.text, b.engine)})
+        kinds_of[name] = (kind_name(s.kind), model.measure(name).format)  # type: ignore[union-attr]
+    if computed or ahead:
+        ops.append({"type": "compute", "params": {"columns": [*computed, *ahead]}})
+    if window_ops:
+        ops.append({"type": "compute", "params": {"columns": window_ops}})
+    if later:
+        after = []
+        for name, outer in later:
+            s = write(name, outer)
+            after.append({"name": name, "expr": sqltext.for_engine(s.text, b.engine)})
+            kinds_of[name] = (kind_name(s.kind), model.measure(name).format)  # type: ignore[union-attr]
+        ops.append({"type": "compute", "params": {"columns": after}})
+    columns += [Column(name, *kinds_of[name]) for name, _ in measures]
     ops.append({"type": "select", "params": {"columns": names}})
 
-    keys = _sort_keys(question, names, [n for n, _ in attrs])
     if keys:
         ops.append({"type": "sort", "params": {"by": [k for k, _ in keys], "descending": [d for _, d in keys]}})
     ops.append({"type": "limit", "params": {"n": question.limit + 1}})
     return Plan(bucket, key, ops, columns, tables, question.limit, b.warnings, agg.name if agg is not None else None)
+
+
+def _windows(b: "_Build", calls: list[formulas.ContextCall], owner: dict[str, str], parts: dict[str, tuple[str, ...]],
+             outers: dict[str, ex.Node], aggregates: list[formulas.Aggregate], agg_kinds: dict[str, str], cols: dict[str, str],
+             keys: list[tuple[str, bool]], by: list[str], group_cols: dict[str, rsql.Col], write) -> tuple[dict[str, ex.Node], list[dict], list[dict]]:
+    """The window columns of RUNNING and PREVIOUS, over the grouped rows in the order of the answer (the question's `sort`, then
+    its attributes ascending, NULLs last: a unique order, so no tie is broken by the engine), each one restarting at its
+    `parts` (the group, the pivot's columns kept).
+
+    - `RUNNING(m)`: each aggregate of `m` (a sum, a count, a minimum or a maximum: an average was written as its sum over its
+      count, formulas.running_parts) accumulated by a window, and the arithmetic of `m` over the accumulated parts: a running
+      ratio is the ratio of the running sums, a running average the running sum over the running count.
+    - `PREVIOUS(m)`: the finished value of `m` on the row above (a column worked out first, then the first value of the frame
+      of the one row before).
+
+    Returns what stands for each call's column in the measures that use it, the columns to compute before the windows (the
+    values the row above is taken from) and the window columns themselves; the kinds of the new columns go into `group_cols`.
+    A window column is shared by the calls that need the same one, and there are at most `context.MAX_WINDOWS`."""
+    order = list(keys) or [(by[0], False)]  # no attribute at all: one row, the constant column `__tab_all`
+    func_of = {a.column: a.func for a in aggregates}
+    made: dict[tuple, str] = {}
+    values: dict[str, str] = {}
+    ahead: list[dict] = []
+    window: list[dict] = []
+    inline: dict[str, ex.Node] = {}
+
+    def put(into: list[dict], name: str, text: str, kind: str) -> None:
+        group_cols[name] = rsql.Col(rsql.quote(name), kind)
+        into.append({"name": name, "expr": sqltext.for_engine(text, b.engine)})
+
+    for c in calls:
+        part = [cols[a] for a in parts[c.column]]
+        outer = outers[c.column]
+        if c.func == "RUNNING":
+            mapping: dict[str, ex.Node] = {}
+            for f in sorted(ex.fields_of(outer)):
+                fn = func_of[f]
+                mk = ("R", tuple(part), f)
+                if mk not in made:
+                    made[mk] = f"__tab_r{len(made)}"
+                    text = sqltext.window_sum(f, agg_kinds[f], part, order) if fn in ("sum", "count") \
+                        else sqltext.window_extreme(fn.upper(), f, part, order)
+                    put(window, made[mk], text, agg_kinds[f])
+                mapping[f] = ex.Field(0, 0, made[mk])
+            inline[c.column] = semagg.substitute(outer, mapping)
+            continue
+        vk = ex.canon(outer)
+        if vk not in values:
+            s = write(c.label or owner[c.column], outer)
+            kind = rsql.FLOAT if s.kind == rsql.NUM else s.kind
+            if kind not in sqltext.CAST_TYPE:
+                raise ModelError(f"PREVIOUS in «{owner[c.column]}» gives no value (its measure is always empty)")
+            values[vk] = f"__tab_v{len(values)}"
+            put(ahead, values[vk], s.text, kind)
+        mk = ("P", tuple(part), values[vk])
+        if mk not in made:
+            made[mk] = f"__tab_w{len(made)}"
+            kind = group_cols[values[vk]].kind
+            put(window, made[mk], sqltext.previous_value(values[vk], kind, part, order), kind)
+        inline[c.column] = ex.Field(0, 0, made[mk])
+    semcontext.check_windows(len(made))
+    return inline, ahead, window
 
 
 def _substitute(tree: ex.Node, mapping: dict[str, ex.Node]) -> ex.Node:

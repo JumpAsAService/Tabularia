@@ -735,7 +735,9 @@ export default {
       "missingOperator": "Unexpected {what}: an operator (+ - * / & = AND OR) is missing before it?"
     },
     "fnModel": {
-      "PERCENT": "In a model: the measure as a share of the same one level up, or of the group named (the quoted name of an attribute of the model)."
+      "PERCENT": "In a model: the measure as a share of the same one level up, or of the group named (the quoted name of an attribute of the model).",
+      "RUNNING": "In a model: the measure added up over the rows of the answer in their order, from the first of the group to this one (the group is the one above, or the attributes named: their quoted names). Averages are the running sum over the running count.",
+      "PREVIOUS": "In a model: the value of the measure on the row above of the answer in its group, empty on the first (the group is the one above, or the attributes named: their quoted names)."
     },
     "fn": {
       "SUM": "Adds the values of the rows in scope (the group, the table), of a group around it or of a named dataset.",
@@ -10161,9 +10163,11 @@ export default {
     "formula": "Formula",
     "attributeFormulaHelp": "Row by row, with no aggregate: it reads the columns of its table and of the tables it joins through.",
     "measureFormulaHelp": "Every column inside an aggregate: SUM, AVG, MIN, MAX, COUNT, COUNTDISTINCT, SUMIF, COUNTIF. It may use another measure by its name, in square brackets, as [Name].",
-    "looksOutside": "Looks outside its cell ({names}): each cell also reads other groups of the answer, or the model without the question's filters.",
+    "looksOutside": "Looks outside its cell ({names}): each cell also reads other groups of the answer, the rows around it in the answer's order, or the model without the question's filters.",
     "looksOutsideShort": "outside",
     "looksOutsideHelp": "A measure that reads outside its own cell: the whole, the parent group or the data without the filters.",
+    "looksOutsideOrder": "Works in the order of the answer: the question's sort, then the attributes ascending. The answer cannot be sorted by this measure.",
+    "looksOutsideAdds": "Adds up the parts of the measure: not for distinct counts or semi-additive measures.",
     "dates": "It is a date: add its levels (year, quarter, month, day, week)",
     "datesHelp": "The levels are asked as «Name.year», and can be dragged from the model.",
     "dateHierarchyAdd": "Add its hierarchy: year › month › day",

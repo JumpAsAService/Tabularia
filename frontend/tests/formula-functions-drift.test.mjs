@@ -79,13 +79,13 @@ test('the context functions of a model have the arity of CONTEXT_FUNCTIONS (the 
   }
 })
 
-test('every function has its words in the five languages, and PERCENT a note for models', () => {
+test('every function has its words in the five languages, and the three of both places a note for models', () => {
   const key = (tree, path) => path.split('.').reduce((n, p) => (n && typeof n === 'object' ? n[p] : undefined), tree)
   for (const [lang, tree] of Object.entries({ en, it, de, es, fr })) {
     for (const f of FUNCTIONS) assert.ok(key(tree, `reportDesigner.fn.${f.name}`), `${lang}: reportDesigner.fn.${f.name}`)
-    assert.ok(key(tree, 'reportDesigner.fnModel.PERCENT'), `${lang}: fnModel.PERCENT`)
+    for (const f of ['PERCENT', 'RUNNING', 'PREVIOUS']) assert.ok(key(tree, `reportDesigner.fnModel.${f}`), `${lang}: fnModel.${f}`)
     for (const k of ['modelOnly', 'reportOnly']) assert.ok(key(tree, `reportDesigner.expr.${k}`), `${lang}: ${k}`)
-    for (const k of ['looksOutside', 'looksOutsideShort', 'looksOutsideHelp']) assert.ok(key(tree, `semanticDesigner.${k}`), `${lang}: ${k}`)
+    for (const k of ['looksOutside', 'looksOutsideShort', 'looksOutsideHelp', 'looksOutsideOrder', 'looksOutsideAdds']) assert.ok(key(tree, `semanticDesigner.${k}`), `${lang}: ${k}`)
   }
 })
 
@@ -97,7 +97,14 @@ test('the editor refuses a function of the other place, and the report and the m
   assert.equal(checkExpression('PERCENT([Sales], "Region")', ctx('model')), null)
   assert.equal(checkExpression('PERCENT(SUM([a]))', ctx('report')), null)
   assert.equal(checkExpression('PARAM("x")', ctx('model'))?.code, 'reportOnly')
-  assert.equal(checkExpression('RUNNING(SUM([a]))', ctx('model'))?.code, 'reportOnly')
+  assert.equal(checkExpression('FIRST(SUM([a]))', ctx('model'))?.code, 'reportOnly')
+  assert.equal(checkExpression('RUNNING([Sales])', ctx('model')), null)
+  assert.equal(checkExpression('RUNNING([Sales], "Year", "Region")', ctx('model')), null)
+  assert.equal(checkExpression('PREVIOUS([Sales], "Year")', ctx('model')), null)
+  assert.equal(checkExpression('PERCENT([Sales], "Year", "Region")', ctx('model')), null)
+  // the reports' own arities stay: no names after the measure
+  assert.equal(checkExpression('RUNNING(SUM([a]), "x")', ctx('report'))?.code, 'arity')
+  assert.equal(checkExpression('RUNNING(SUM([a]))', ctx('report')), null)
   assert.equal(checkExpression('SUM([a])', ctx('model')), null)
   assert.ok(!functionsFor('report').some((f) => f.name === 'TOTAL' || f.name === 'UNFILTERED'))
   assert.ok(functionsFor('model').some((f) => f.name === 'TOTAL'))
@@ -107,4 +114,5 @@ test('a measure that looks outside its cell is told by the calls it has', () => 
   assert.deepEqual(contextCalls('[Sales] / TOTAL([Sales]) + percent([Sales]) + TOTAL([Cost])'), ['TOTAL', 'PERCENT'])
   assert.deepEqual(contextCalls('SUM([t.a])'), [])
   assert.deepEqual(contextCalls('UNFILTERED([Sales], "Year")'), ['UNFILTERED'])
+  assert.deepEqual(contextCalls('[Sales] - PREVIOUS([Sales]) + running([Sales])'), ['PREVIOUS', 'RUNNING'])
 })

@@ -63,11 +63,11 @@ endpoint, data APIs, the assistant) come later, each with its own spec.
   an aggregate: `SUM`, `AVG`, `MIN`, `MAX`, `COUNT`, `COUNTDISTINCT`, `SUMIF`, `COUNTIF`,
   and arithmetic and functions around them (`SUM([sales.amount]) - SUM([sales.cost])`,
   `ROUND(100 * … / …, 1)`, `IF(COUNT() > 0, …)`). Not allowed: `FIRST`, `LAST` (a model has
-  no row order), `RUNNING`, `PREVIOUS`, `ROWNUMBER`, `LOOKUP`, `PAGE`, `PAGES`,
-  `REPORT`, `PARAM`. A measure may use another measure by its name (`[Ricavi] -
-  [Costi]`), expanded before compiling, without cycles. Time intelligence (same period
-  last year, year to date) is a later piece. What a measure may also do is look outside
-  its cell with `TOTAL`, `PERCENT` and `UNFILTERED` (the next paragraph; the rest of
+  no row order), `ROWNUMBER`, `LOOKUP`, `PAGE`, `PAGES`, `REPORT`, `PARAM`. A measure may
+  use another measure by its name (`[Ricavi] - [Costi]`), expanded before compiling,
+  without cycles. Time intelligence (same period last year, year to date) is a later piece.
+  What a measure may also do is look outside its cell with `TOTAL`, `PERCENT`, `UNFILTERED`,
+  `RUNNING` and `PREVIOUS` (the next paragraphs; the rest of
   `docs/specs/semantic-measures-context.md` is still to come).
 - **Measures that look outside their cell: `TOTAL`, `PERCENT`, `UNFILTERED`.** Their first
   argument is a measure (an aggregate with arithmetic around it, or another measure's
@@ -92,6 +92,29 @@ endpoint, data APIs, the assistant) come later, each with its own spec.
   every branch (a `COUNTDISTINCT` branch needs exactly the aggregate's grain). The check
   refuses a name that is no attribute (with the closest name), a `PERCENT` of something that is
   not a number, and a nesting; the question refuses a name it does not group by.
+- **Measures that work in the order of the answer: `RUNNING`, `PREVIOUS`.** Same arguments
+  (a measure, then attributes in quotes), the meaning the reports give them, and no branch, no
+  read more: they are **window columns**, `compute`s over the rows already grouped (after the
+  `group_by` and the branches' joins, before the `sort` and the `limit`), in the order of the
+  answer, which is the question's `sort` and then its attributes ascending, NULLs last (a unique
+  order, no tie is broken by the engine). The group they restart at is the parent of the cell
+  (the group without the last attribute of the rows), or the named attributes, and always each
+  combination of a pivot's columns (the rows run down once for each column); a name the
+  question does not group by is refused. `RUNNING(m)` accumulates the **parts** of `m` (a sum,
+  a count, a minimum, a maximum; an average is its sum and its count, as an aggregate table
+  holds it) and computes `m`'s arithmetic over them, so a running ratio is the ratio of the
+  running sums and a running average the running sum over the running count; it is refused for
+  a measure with `COUNTDISTINCT` («RUNNING cannot add up «Clienti»: it counts distinct values
+  …») and for a semi-additive one («RUNNING cannot run over «Giacenza»: it is semi-additive …»),
+  because their parts cannot be added. `PREVIOUS(m)` is the finished value of `m` on the row above
+  in its group (the row of the answer, not the previous period), NULL on the first, for every
+  measure. A question cannot sort by a measure that uses either («the answer cannot be sorted by
+  «Cumulato»: it runs over the order of the sort»); sorted by a measure descending, `RUNNING` is
+  a Pareto's cumulative. A `limit` cuts the end of the order, so every row shown has its complete
+  value. At most 8 window columns in a question (the sums, counts, extremes and rows above they
+  need, shared between measures). Over a bridge a running value adds the groups' cells, a fact
+  row in two groups counting in both, as the sum of the groups does. An aggregate table holds
+  their parts and answers them when it covers the question; the wide table answers as the tables.
 - **Who does what, through the folder.** VIEW on the model's folder opens the model, reads
   its definition and asks it questions; EDIT saves, publishes, renames, moves, duplicates,
   deletes it; RUN materializes it now and sets its schedule. Administrators see every

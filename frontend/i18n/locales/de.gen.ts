@@ -735,7 +735,9 @@ export default {
       "missingOperator": "Unerwartet: {what}. Fehlt davor ein Operator (+ - * / & = AND OR)?"
     },
     "fnModel": {
-      "PERCENT": "In einem Modell: die Kennzahl als Anteil derselben eine Ebene höher oder der genannten Gruppe (der Name eines Attributs des Modells in Anführungszeichen)."
+      "PERCENT": "In einem Modell: die Kennzahl als Anteil derselben eine Ebene höher oder der genannten Gruppe (der Name eines Attributs des Modells in Anführungszeichen).",
+      "RUNNING": "In einem Modell: die Kennzahl aufsummiert über die Zeilen der Antwort in ihrer Reihenfolge, von der ersten der Gruppe bis zu dieser (die Gruppe ist die darüber oder die genannten Attribute: ihre Namen in Anführungszeichen). Durchschnitte sind die laufende Summe durch die laufende Anzahl.",
+      "PREVIOUS": "In einem Modell: der Wert der Kennzahl in der Zeile darüber in der Antwort in ihrer Gruppe, leer in der ersten (die Gruppe ist die darüber oder die genannten Attribute: ihre Namen in Anführungszeichen)."
     },
     "fn": {
       "SUM": "Summiert die Werte der Zeilen im Bereich (die Gruppe, die Tabelle), einer umgebenden Gruppe oder eines benannten Datasets.",
@@ -10161,9 +10163,11 @@ export default {
     "formula": "Formel",
     "attributeFormulaHelp": "Zeile für Zeile, ohne Aggregat: Sie liest die Spalten ihrer Tabelle und der verknüpften Tabellen.",
     "measureFormulaHelp": "Jede Spalte in einem Aggregat: SUM, AVG, MIN, MAX, COUNT, COUNTDISTINCT, SUMIF, COUNTIF. Andere Kennzahlen lassen sich über den Namen in eckigen Klammern verwenden: [Name].",
-    "looksOutside": "Schaut über die eigene Zelle hinaus ({names}): Jede Zelle liest auch andere Gruppen der Antwort oder das Modell ohne die Filter der Frage.",
+    "looksOutside": "Schaut über die eigene Zelle hinaus ({names}): Jede Zelle liest auch andere Gruppen der Antwort, die Zeilen um sie herum in der Reihenfolge der Antwort oder das Modell ohne die Filter der Frage.",
     "looksOutsideShort": "über Zelle",
     "looksOutsideHelp": "Eine Kennzahl, die über ihre eigene Zelle hinaus liest: die Gesamtsumme, die übergeordnete Gruppe oder die Daten ohne die Filter.",
+    "looksOutsideOrder": "Arbeitet in der Reihenfolge der Antwort: die Sortierung der Frage, dann die Attribute aufsteigend. Die Antwort lässt sich nicht nach dieser Kennzahl sortieren.",
+    "looksOutsideAdds": "Summiert die Teile der Kennzahl: nicht für eindeutige Zählungen oder semiadditive Kennzahlen.",
     "dates": "Es ist ein Datum: Ebenen hinzufügen (Jahr, Quartal, Monat, Tag, Woche)",
     "datesHelp": "Die Ebenen werden als «Name.year» gefragt und lassen sich aus dem Modell ziehen.",
     "dateHierarchyAdd": "Ihre Hierarchie hinzufügen: Jahr › Monat › Tag",

@@ -28,9 +28,11 @@ What differs from a report on purpose:
 - `UPPER` and `LOWER` are the engine's own case mapping (ß stays ß), not Python's.
 - `TODAY()` is the day the question was compiled, written as a constant.
 
-`CONTEXT_FUNCTIONS` (`TOTAL`, `PERCENT`, `UNFILTERED`) are the closed list of what a measure may call that looks outside its
-cell: they are not SQL of a row and are not in `FUNCTIONS`; the compiler cuts them out of the measure and computes each with a
-branch of the chain (compile.py). `PERCENT` is no longer in `REFUSED`: it means in a model what it means in a report.
+`CONTEXT_FUNCTIONS` (`TOTAL`, `PERCENT`, `UNFILTERED`, `RUNNING`, `PREVIOUS`) are the closed list of what a measure may call
+that looks outside its cell: they are not SQL of a row and are not in `FUNCTIONS`; the compiler cuts them out of the measure
+and computes each with a branch of the chain (compile.py) or, for the two `WINDOW_FUNCTIONS`, with a window over the grouped
+rows. `PERCENT`, `RUNNING` and `PREVIOUS` are no longer in `REFUSED`: they mean in a model what they mean in a report, over
+the cells of the answer in their order.
 
 The second half of the module (`window_sum`, `previous_value`, `key_is_null`, `key_or_constant`) is the fixed text of
 the pieces the measures that look outside their cell are built from (docs/specs/semantic-measures-context.md): a window
@@ -63,11 +65,14 @@ FUNCTIONS = SCALAR_FUNCTIONS | AGGREGATE_FUNCTIONS
 # question's compiler computes each one with a branch of the chain. name → (fewest, most arguments): the first is a
 # measure, the others the quoted names of attributes of the model. PERCENT has the reports' name and meaning; TOTAL and
 # UNFILTERED are the model's own (a report refuses them: `expressions.MODEL_ONLY`).
-CONTEXT_FUNCTIONS: dict[str, tuple[int, int | None]] = {"TOTAL": (1, None), "PERCENT": (1, None), "UNFILTERED": (1, None)}
+CONTEXT_FUNCTIONS: dict[str, tuple[int, int | None]] = {"TOTAL": (1, None), "PERCENT": (1, None), "UNFILTERED": (1, None),
+                                                          "RUNNING": (1, None), "PREVIOUS": (1, None)}
+# of them, those that are worked out over the rows of the answer in their order (a window over the grouped rows) and not
+# by a branch of the chain: `RUNNING` accumulates the parts of its measure, `PREVIOUS` is its value on the row above
+WINDOW_FUNCTIONS = frozenset({"RUNNING", "PREVIOUS"})
 # what the report language has and a model refuses, each with the reason a person is told
 REFUSED = {
     "FIRST": "a model has no row order", "LAST": "a model has no row order",
-    "RUNNING": "a model has no rows to run over", "PREVIOUS": "a model has no rows above",
     "ROWNUMBER": "a model has no rows to number", "LOOKUP": "join the table in the model instead",
     "PAGE": "a model has no pages", "PAGES": "a model has no pages", "REPORT": "a model is no report",
     "PARAM": "a model has no parameters", "NOW": "use TODAY()", "FORMAT": "a model gives numbers: format them in the measure's format",
@@ -372,7 +377,7 @@ def window_extreme(func: str, column: str, partition: list[str], order: list[tup
     return f"{func}({rsql.quote(column)}) {_window(partition, order, CUMULATIVE_FRAME)}"
 
 
-_CAST_TYPE = {INT: "BIGINT", FLOAT: "DOUBLE", TEXT: "VARCHAR", BOOL: "BOOLEAN", DATE: "DATE", DATETIME: "TIMESTAMP"}
+CAST_TYPE = {INT: "BIGINT", FLOAT: "DOUBLE", TEXT: "VARCHAR", BOOL: "BOOLEAN", DATE: "DATE", DATETIME: "TIMESTAMP"}
 
 
 def previous_value(column: str, kind: str, partition: list[str], order: list[tuple[str, bool]]) -> str:
@@ -380,7 +385,7 @@ def previous_value(column: str, kind: str, partition: list[str], order: list[tup
     that one row: a SUM of it is 0 on ClickHouse for an empty frame, and `LAG` is not written alike by every engine.
     The column is cast to its own kind first: on ClickHouse an empty frame of a column that cannot be NULL (a count)
     gives 0 or '', and the cast makes it Nullable, so that the first row has NULL on every engine."""
-    return f"first_value(CAST({rsql.quote(column)} AS {_CAST_TYPE[kind]})) {_window(partition, order, ROW_BEFORE_FRAME)}"
+    return f"first_value(CAST({rsql.quote(column)} AS {CAST_TYPE[kind]})) {_window(partition, order, ROW_BEFORE_FRAME)}"
 
 
 # the constant that stands for a NULL key in a join, by the kind of the key (the flag next to it tells them apart)

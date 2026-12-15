@@ -12,7 +12,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  functionsFor, callAt, checkExpression, completionAt, highlightTokens, stillWriting, type ExprError, type TokenKind,
+  functionsFor, sigFor, callAt, checkExpression, completionAt, highlightTokens, stillWriting, type ExprError, type TokenKind,
 } from '~/composables/reportExpressions'
 import { fieldRef, type DField } from '~/composables/reportDesignModel'
 import RdFieldIcon from '~/components/report/designer/RdFieldIcon.vue'
@@ -175,7 +175,7 @@ function compute(force = false): Option[] {
       const empty = f.max === 0
       // a function of both places that means something else in a model has a note for each side
       const own = mode === 'model' && te(`reportDesigner.fnModel.${f.name}`) ? `reportDesigner.fnModel.${f.name}` : `reportDesigner.fn.${f.name}`
-      return { label: f.name, insert: empty ? `${f.name}()` : `${f.name}(`, detail: f.sig, kind: 'fn' as const, desc: t(own) }
+      return { label: f.name, insert: empty ? `${f.name}()` : `${f.name}(`, detail: sigFor(f, mode), kind: 'fn' as const, desc: t(own) }
     })
     const kws: Option[] = ['AND', 'OR', 'NOT', 'TRUE', 'FALSE', 'NULL'].filter((k) => q && k.startsWith(q) && k !== q)
       .map((k) => ({ label: k, insert: k, detail: '', kind: 'kw' as const }))
@@ -281,7 +281,7 @@ const call = computed(() => (focused.value && isExpr.value ? callAt(text.value, 
 const sigParts = computed(() => {
   const c = call.value
   if (!c) return null
-  const m = /^(\w+)\((.*)\)$/.exec(c.fn.sig)
+  const m = /^(\w+)\((.*)\)$/.exec(sigFor(c.fn, props.mode ?? 'report'))
   if (!m) return { name: c.fn.name, args: [] as { text: string; on: boolean }[] }
   const args = m[2] ? m[2].split(/,\s*/) : []
   const on = Math.min(c.arg, Math.max(0, args.length - 1))

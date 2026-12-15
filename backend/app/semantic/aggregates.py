@@ -25,7 +25,8 @@ the tables give (the tests compare the two on every engine). What makes an aggre
   cannot be added; there are no approximate counts); a measure that looks outside its cell (`TOTAL`, `PERCENT`,
   `UNFILTERED`, compile.py) reads the data once more for each context, and every one of those reads must be covered by
   these same rules, with the groups of its own: `TOTAL([Clienti])` is read from the tables, `[Ricavi] / TOTAL([Ricavi])`
-  is answered from an aggregate that covers the question;
+  is answered from an aggregate that covers the question; `RUNNING` and `PREVIOUS` read no more data: they are windows
+  over the grouped rows, and their parts (an average as its sum and its count) are those the aggregate holds;
 - a semi-additive measure unless the grain holds every attribute of its list (the collapse needs the values
   of each of them), and then only over sums, counts, minima and maxima (an average of the values along an
   attribute would need its sum and count at each of them, and is read from the tables).
@@ -153,9 +154,17 @@ def _groups(model: Model, question: Any, name: str) -> list[tuple[set[str], list
     calls: list[formulas.ContextCall] = []
     cut = formulas.cut_context(_expanded(model, name), calls)
     main: list[formulas.Aggregate] = []
-    formulas.split(cut, main, {})
+    index: dict[str, str] = {}
+    formulas.split(cut, main, index)
+    for c in calls:
+        if c.is_window:  # a window runs over the main's rows: its measure's parts are the main's (an average as its sum and count)
+            semcontext.partition(model, question, c, name)  # the names are the question's
+            formulas.check_accumulable(c, name)
+            formulas.split(formulas.running_parts(c.arg) if c.func == "RUNNING" else c.arg, main, index)
     out = [({*question.attributes, *question.columns}, main)]
     for c in calls:
+        if c.is_window:
+            continue
         aggs: list[formulas.Aggregate] = []
         formulas.split(c.arg, aggs, {})
         out.append((set(semcontext.resolve(model, question, c, name).kept), aggs))

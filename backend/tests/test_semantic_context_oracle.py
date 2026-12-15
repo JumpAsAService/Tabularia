@@ -510,7 +510,7 @@ def test_a_report_refuses_the_models_functions_in_words():
 
 
 def test_the_model_does_not_take_what_a_report_has_and_a_model_has_not():
-    for name in ("RUNNING", "PREVIOUS"):
+    for name in ("FIRST", "LAST", "ROWNUMBER"):
         assert f"{name} is not available in a model" in message(f"{name}(SUM([sales.amount]))")
 
 

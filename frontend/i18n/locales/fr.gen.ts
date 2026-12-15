@@ -735,7 +735,9 @@ export default {
       "missingOperator": "Inattendu : {what}. Il manque un opérateur (+ - * / & = AND OR) avant ?"
     },
     "fnModel": {
-      "PERCENT": "Dans un modèle : la mesure comme part de la même un niveau au-dessus, ou du groupe nommé (le nom entre guillemets d'un attribut du modèle)."
+      "PERCENT": "Dans un modèle : la mesure comme part de la même un niveau au-dessus, ou du groupe nommé (le nom entre guillemets d'un attribut du modèle).",
+      "RUNNING": "Dans un modèle : la mesure cumulée sur les lignes de la réponse dans leur ordre, de la première du groupe à celle-ci (le groupe est celui du dessus, ou les attributs nommés : leurs noms entre guillemets). Les moyennes sont la somme cumulée sur le compte cumulé.",
+      "PREVIOUS": "Dans un modèle : la valeur de la mesure sur la ligne au-dessus de la réponse dans son groupe, vide sur la première (le groupe est celui du dessus, ou les attributs nommés : leurs noms entre guillemets)."
     },
     "fn": {
       "SUM": "Additionne les valeurs des lignes de la portée (le groupe, le tableau), d'un groupe qui l'englobe ou d'un dataset nommé.",
@@ -10161,9 +10163,11 @@ export default {
     "formula": "Formule",
     "attributeFormulaHelp": "Ligne par ligne, sans agrégat : elle lit les colonnes de sa table et des tables jointes.",
     "measureFormulaHelp": "Chaque colonne dans un agrégat : SUM, AVG, MIN, MAX, COUNT, COUNTDISTINCT, SUMIF, COUNTIF. Elle peut utiliser une autre mesure par son nom, entre crochets, comme [Nom].",
-    "looksOutside": "Regarde hors de sa cellule ({names}) : chaque cellule lit aussi d'autres groupes de la réponse, ou le modèle sans les filtres de la question.",
+    "looksOutside": "Regarde hors de sa cellule ({names}) : chaque cellule lit aussi d'autres groupes de la réponse, les lignes autour dans l'ordre de la réponse, ou le modèle sans les filtres de la question.",
     "looksOutsideShort": "hors cellule",
     "looksOutsideHelp": "Une mesure qui lit hors de sa propre cellule : le total, le groupe parent ou les données sans les filtres.",
+    "looksOutsideOrder": "Travaille dans l'ordre de la réponse : le tri de la question, puis les attributs par ordre croissant. La réponse ne peut pas être triée par cette mesure.",
+    "looksOutsideAdds": "Additionne les parties de la mesure : pas pour les comptes distincts ni les mesures semi-additives.",
     "dates": "C'est une date : ajouter ses niveaux (année, trimestre, mois, jour, semaine)",
     "datesHelp": "Les niveaux se demandent comme «Nom.year» et peuvent être glissés depuis le modèle.",
     "dateHierarchyAdd": "Ajouter sa hiérarchie : année › mois › jour",

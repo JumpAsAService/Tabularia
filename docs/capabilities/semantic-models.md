@@ -178,7 +178,7 @@ COUNTDISTINCT([orders.cliente_id])
 - **A ratio is a ratio of sums**, computed after the grouping: «Margin %» for a region is its
   margin over its revenue, not the average of its customers' percentages.
 - **Not allowed**, because a model has no row order and no page: `FIRST`, `LAST`,
-  `RUNNING`, `PREVIOUS`, `ROWNUMBER`, `LOOKUP`, `PAGE`, `PAGES`, `REPORT`, `PARAM`.
+  `ROWNUMBER`, `LOOKUP`, `PAGE`, `PAGES`, `REPORT`, `PARAM`.
 - **A measure can look outside its cell**: `TOTAL([Revenue])` is the revenue of every row the
   question lets through, on every line; `PERCENT([Revenue])` is the line's share of its group
   (the group above it in the rows, and with columns each column adds to 100 %);
@@ -188,8 +188,19 @@ COUNTDISTINCT([orders.cliente_id])
   count is the distinct count of all the rows, not the sum of the lines), they never show a row
   the asker's rules hide, a `limit` does not change them, and a question can ask for at most six
   different views. `TOTAL` and `UNFILTERED` exist only in models; a report refuses them. In the designer the
-  formula field lists the functions a model has (a report's `PARAM` or `RUNNING` are underlined),
+  formula field lists the functions a model has (a report's `PARAM` or `FIRST` are underlined),
   and a measure that looks outside its cell has a badge in the field list and a line under its formula.
+- **A measure can work in the order of the answer**: `RUNNING([Revenue])` is the revenue added up
+  from the first line of its group to this one, `PREVIOUS([Revenue])` the revenue of the line above
+  (empty on the first), and `[Revenue] - PREVIOUS([Revenue])` the change on it. The group is the
+  one above (the running total restarts at each year of «Year, Month»), or the attributes you
+  name: `RUNNING([Revenue], "Month")`; with columns each column runs down the rows by itself. The
+  order is the one of the answer: the question's sort, then the attributes ascending; sorted by revenue,
+  descending, `RUNNING([Revenue]) / TOTAL([Revenue])` is the cumulative share of a Pareto chart. A
+  running average is the running sum over the running count, a running ratio the ratio of the running
+  sums. `RUNNING` is not for measures that count distinct values or are semi-additive (the sentence
+  says which); `PREVIOUS` is for every measure. A question cannot be sorted by a measure that uses
+  them. Nothing more is read from the tables, and a `limit` shows each line with its complete value.
 - **The functions around the aggregates** are a closed list, the same on every engine:
   arithmetic and comparisons, `IF`, `IFS`, `ISNULL`, `COALESCE`, `ROUND`, `ABS`, `FLOOR`,
   `CEILING`, `POWER`, the text functions, `DATE`, `YEAR`, `MONTH`, `DAY`, `WEEKDAY`, `DATEADD`,

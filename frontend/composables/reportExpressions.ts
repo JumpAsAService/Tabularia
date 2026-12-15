@@ -24,9 +24,14 @@ export type FnGroup = 'aggregate' | 'logic' | 'math' | 'text' | 'date' | 'format
 /** Where a function exists: `both` in a report and in a semantic model, `report` only in a report,
  *  `model` only in a model (docs/specs/semantic-measures-context.md, «Designer»). */
 export type FnScope = 'both' | 'report' | 'model'
-export interface FnInfo { name: string; sig: string; group: FnGroup; min: number; max: number | null; scope: FnScope }
+export interface FnInfo {
+  name: string; sig: string; group: FnGroup; min: number; max: number | null; scope: FnScope
+  /** a function of both places whose arguments differ in a model: its signature and its most arguments there */
+  model?: { sig: string; max: number | null }
+}
 
-const F = (name: string, sig: string, group: FnGroup, min: number, max: number | null, scope: FnScope = 'both'): FnInfo => ({ name, sig, group, min, max, scope })
+const F = (name: string, sig: string, group: FnGroup, min: number, max: number | null, scope: FnScope = 'both', model?: FnInfo['model']): FnInfo =>
+  ({ name, sig, group, min, max, scope, ...(model ? { model } : {}) })
 
 /** Every function of the language, its signature as the completion shows it and its
  *  arguments (backend/app/reports/expressions.py, ARITY). The descriptions are the
@@ -42,11 +47,11 @@ export const FUNCTIONS: FnInfo[] = [
   F('LAST', 'LAST(value, [dataset or group])', 'aggregate', 1, 2, 'report'),
   F('SUMIF', 'SUMIF(condition, value, [dataset or group])', 'aggregate', 2, 3),
   F('COUNTIF', 'COUNTIF(condition, [dataset or group])', 'aggregate', 1, 2),
-  F('PERCENT', 'PERCENT(aggregate, [group])', 'aggregate', 1, 2),
+  F('PERCENT', 'PERCENT(aggregate, [group])', 'aggregate', 1, 2, 'both', { sig: 'PERCENT(measure, ["attribute", …])', max: null }),
   F('TOTAL', 'TOTAL(measure, ["attribute", …])', 'aggregate', 1, null, 'model'),
   F('UNFILTERED', 'UNFILTERED(measure, ["attribute", …])', 'aggregate', 1, null, 'model'),
-  F('RUNNING', 'RUNNING(aggregate)', 'aggregate', 1, 1, 'report'),
-  F('PREVIOUS', 'PREVIOUS(value)', 'aggregate', 1, 1, 'report'),
+  F('RUNNING', 'RUNNING(aggregate)', 'aggregate', 1, 1, 'both', { sig: 'RUNNING(measure, ["attribute", …])', max: null }),
+  F('PREVIOUS', 'PREVIOUS(value)', 'aggregate', 1, 1, 'both', { sig: 'PREVIOUS(measure, ["attribute", …])', max: null }),
   F('LOOKUP', 'LOOKUP(key, key field, result, [dataset])', 'aggregate', 3, 4, 'report'),
   F('ROWNUMBER', 'ROWNUMBER()', 'aggregate', 0, 0, 'report'),
   F('IF', 'IF(condition, then, else)', 'logic', 2, 3),
@@ -89,7 +94,11 @@ export const FUNCTIONS: FnInfo[] = [
 export const functionsFor = (mode: 'report' | 'model'): FnInfo[] => FUNCTIONS.filter((f) => f.scope === 'both' || f.scope === mode)
 /** The functions of a model's measure that look outside its cell (the question's grain): the
  *  names, in order of appearance, without repeats. A measure with any of them has a badge. */
-export const CONTEXT_CALLS = new Set(['TOTAL', 'PERCENT', 'UNFILTERED'])
+export const CONTEXT_CALLS = new Set(['TOTAL', 'PERCENT', 'UNFILTERED', 'RUNNING', 'PREVIOUS'])
+/** Of them, those that work in the order of the answer (a window over its rows), and the one that adds up (no distinct counts). */
+export const ORDER_CALLS = new Set(['RUNNING', 'PREVIOUS'])
+/** The signature of a function where the expression lives: a model's measure has its own for those that differ. */
+export const sigFor = (f: FnInfo, mode: 'report' | 'model'): string => (mode === 'model' && f.model ? f.model.sig : f.sig)
 export function contextCalls(expr: string): string[] {
   const out: string[] = []
   for (const t of highlightTokens(expr)) {
@@ -409,8 +418,9 @@ export function checkExpression(text: string, ctx: CheckContext): ExprError | nu
         const mode = ctx.mode ?? 'report'
         if (mode === 'report' && info!.scope === 'model') stop('modelOnly', t.pos, t.end - t.pos, { name: word })
         if (mode === 'model' && info!.scope === 'report') stop('reportOnly', t.pos, t.end - t.pos, { name: word })
-        if (count < info!.min || (info!.max != null && count > info!.max)) {
-          stop('arity', t.pos, close.end - t.pos, { name: word, usage: info!.sig, given: count })
+        const most = mode === 'model' && info!.model ? info!.model.max : info!.max
+        if (count < info!.min || (most != null && count > most)) {
+          stop('arity', t.pos, close.end - t.pos, { name: word, usage: sigFor(info!, mode), given: count })
         }
         if (word === 'PARAM' && args[0]) {
           const a = args[0]

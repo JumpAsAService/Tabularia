@@ -9,7 +9,7 @@ import { ArrowDown, ArrowLeftRight, ArrowUp, CircleAlert, Plus, Trash2, X } from
 import RdExprInput from '~/components/report/designer/RdExprInput.vue'
 import Select from '~/components/ui/Select.vue'
 import { reverseJoin } from '~/composables/semanticCanvas'
-import { contextCalls } from '~/composables/reportExpressions'
+import { contextCalls, ORDER_CALLS } from '~/composables/reportExpressions'
 import {
   addSemiItem, attributeBeyondMany, MAX_MANY_JOINS, aggregatesOf, attributesOf, columnsOfTable, formulaFields, hierarchiesOf, isDateType, MAX_GRAIN, patchAggregate, joinableFrom, levelChoices, measuresOf, moveSemiItem, patchAttribute, patchHierarchy,
   MAX_SEMI_ITEMS, patchSemiItem, removeSemiItem, SEMI_TAKES, semiChoices, semiFocusAfter, semiKeys, semiUses, spotOf,
@@ -131,6 +131,9 @@ function commitName() {
 
 /** the measure's calls that look outside its cell (TOTAL, PERCENT, UNFILTERED): the line under its formula */
 const outside = computed(() => contextCalls(measure.value?.expression ?? ''))
+/** the lines under it for the two that work over the rows of the answer in their order (RUNNING, PREVIOUS), and the one that adds up */
+const inOrder = computed(() => outside.value.some((n) => ORDER_CALLS.has(n)))
+const addsUp = computed(() => outside.value.includes('RUNNING'))
 const fields = computed(() => formulaFields(props.model, props.datasources, measure.value?.name))
 const exprProblem = computed(() => {
   const kind = props.selection.kind === 'measure' ? 'measures' : 'attributes'
@@ -383,6 +386,8 @@ const hid = (s: string) => `${uid}-${s}`
                      @update:model-value="(v: string) => edit(patchMeasure(model, measure!.name, { expression: v }))" />
         <p class="muted small">{{ $t('semanticDesigner.measureFormulaHelp') }}</p>
         <p v-if="outside.length" class="muted small" data-outside>{{ $t('semanticDesigner.looksOutside', { names: outside.join(', ') }) }}</p>
+        <p v-if="inOrder" class="muted small" data-outside-order>{{ $t('semanticDesigner.looksOutsideOrder') }}</p>
+        <p v-if="addsUp" class="muted small" data-outside-adds>{{ $t('semanticDesigner.looksOutsideAdds') }}</p>
       </div>
       <div class="f">
         <label :for="hid('fmt')">{{ $t('semanticDesigner.format') }}</label>

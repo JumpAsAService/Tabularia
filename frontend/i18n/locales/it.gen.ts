@@ -735,7 +735,9 @@ export default {
       "missingOperator": "{what} inatteso: manca un operatore (+ - * / & = AND OR) prima?"
     },
     "fnModel": {
-      "PERCENT": "In un modello: la misura come quota della stessa al livello superiore, o del gruppo nominato (il nome tra virgolette di un attributo del modello)."
+      "PERCENT": "In un modello: la misura come quota della stessa al livello superiore, o del gruppo nominato (il nome tra virgolette di un attributo del modello).",
+      "RUNNING": "In un modello: la misura sommata sulle righe della risposta nel loro ordine, dalla prima del gruppo a questa (il gruppo è quello sopra, o gli attributi nominati: i loro nomi tra virgolette). Le medie sono la somma progressiva sul conteggio progressivo.",
+      "PREVIOUS": "In un modello: il valore della misura sulla riga sopra della risposta nel suo gruppo, vuoto sulla prima (il gruppo è quello sopra, o gli attributi nominati: i loro nomi tra virgolette)."
     },
     "fn": {
       "SUM": "Somma i valori delle righe nell'ambito (il gruppo, la tabella), di un gruppo che lo contiene o di un dataset nominato.",
@@ -10161,9 +10163,11 @@ export default {
     "formula": "Formula",
     "attributeFormulaHelp": "Riga per riga, senza aggregati: legge le colonne della sua tabella e delle tabelle collegate.",
     "measureFormulaHelp": "Ogni colonna dentro un aggregato: SUM, AVG, MIN, MAX, COUNT, COUNTDISTINCT, SUMIF, COUNTIF. Può usare un'altra misura per nome, tra parentesi quadre, come [Nome].",
-    "looksOutside": "Guarda fuori dalla propria cella ({names}): ogni cella legge anche altri gruppi della risposta, o il modello senza i filtri della domanda.",
+    "looksOutside": "Guarda fuori dalla propria cella ({names}): ogni cella legge anche altri gruppi della risposta, le righe attorno nell'ordine della risposta, o il modello senza i filtri della domanda.",
     "looksOutsideShort": "fuori cella",
     "looksOutsideHelp": "Una misura che legge fuori dalla propria cella: il totale, il gruppo superiore o i dati senza i filtri.",
+    "looksOutsideOrder": "Lavora nell'ordine della risposta: l'ordinamento della domanda, poi gli attributi in ordine crescente. La risposta non si può ordinare per questa misura.",
+    "looksOutsideAdds": "Somma le parti della misura: non vale per i conteggi distinti né per le misure semi-additive.",
     "dates": "È una data: aggiungi i suoi livelli (anno, trimestre, mese, giorno, settimana)",
     "datesHelp": "I livelli si chiedono come «Nome.year» e si possono trascinare dal modello.",
     "dateHierarchyAdd": "Aggiungi la sua gerarchia: anno › mese › giorno",

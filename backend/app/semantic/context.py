@@ -6,6 +6,9 @@ question's filters (`removed`). That pair is a **context**: two calls with the s
 chain, whatever function asked for it. A context equal to the cell's own (every attribute kept, no filter left out) is no
 branch: the value is the cell's.
 
+`RUNNING(m)` and `PREVIOUS(m)` make no branch: they are windows over the already grouped rows, in the order of the answer,
+and what `partition` says is the group they restart in.
+
 The grain of a question is its attributes in the rows plus its columns (a pivot's compiled form lists the columns after
 the rows, `Question.across` says which are which). The sentences here are the ones a person is shown when a question
 cannot be answered because of a name or because there are too many views of the measures.
@@ -18,6 +21,7 @@ from app.semantic.formulas import ContextCall
 from app.semantic.model import Model, ModelError
 
 MAX_CONTEXTS = 6  # the most branches one question may make
+MAX_WINDOWS = 8  # the most window columns (running parts and previous values) one question may have
 
 
 @dataclass(frozen=True)
@@ -72,6 +76,29 @@ def resolve(model: Model, question, call: ContextCall, measure: str) -> Context:
         return Context((), ())
     # PERCENT with no name: the parent, the group without the last attribute of the rows, the columns kept
     return Context(tuple(a for a in grain if a in across or a in rows[:-1]), ())
+
+
+def partition(model: Model, question, call: ContextCall, measure: str) -> tuple[str, ...]:
+    """The attributes a window function restarts at (`RUNNING`, `PREVIOUS`): with no name the parent, the group of the cell
+    without the last attribute of the rows; with names those, and in both cases the columns of a pivot, so that each
+    combination of columns runs down the rows by itself. In the order of the question's grain. ModelError, naming the
+    measure, for an attribute the question does not group by."""
+    grain = list(question.attributes)
+    across = [a for a in grain if a in set(getattr(question, "across", []))]
+    rows = [a for a in grain if a not in across]
+    if call.names:
+        for n in call.names:
+            if n not in grain:
+                raise ModelError(f"«{n}» is named by {call.func} in «{measure}» but the question does not group by it: ask for {n} "
+                                 "in the rows or the columns, or take the name out of the measure")
+        return tuple(a for a in grain if a in call.names or a in across)
+    return tuple(a for a in grain if a in across or a in rows[:-1])
+
+
+def check_windows(n: int) -> None:
+    if n > MAX_WINDOWS:
+        raise ModelError(f"the question asks for {n} window columns (running totals and values of the row above); the limit is "
+                         f"{MAX_WINDOWS}: ask fewer measures or split it")
 
 
 def check_count(contexts: list[Context]) -> None:
