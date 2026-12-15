@@ -42,6 +42,11 @@ measure; a question cannot sort by a measure that uses a window (the window runs
 `context.MAX_WINDOWS` window columns are made. The measures that use no window are computed first (they are the sort keys),
 then the windows, then the measures that use one. A `limit` cuts the end of the order, so every row shown has its complete value.
 
+A live chain also NARROWS THE FACTS before the joins (`_Build.prefilters`, with the filters it was given, so a branch has its own): a filter or a
+row rule on a plain column of a dimension (or on a date level of it) that drops the NULLs makes a SEMI-JOIN to it on ClickHouse, and a filter on the facts' own date's year, day, or month or quarter of a year `=` adds a RANGE of dates. They only add what the filters,
+which stay in the chain as they were, imply: a filter that lets a NULL through (`is_null`), one on a calculated attribute, one beyond a bridge,
+is left alone.
+
 The seam for the measures that look outside their cell (docs/specs/semantic-measures-context.md): the question's own
 chain is `_aggregate(b, grain, filters, aggregates)`, which takes the grain (the columns grouped by), the filters (pairs
 of the filter's operation and the bridge it lives beyond, `_Build.make_filter`) and the aggregates, and gives back the
@@ -56,7 +61,7 @@ from dataclasses import dataclass, field
 import copy
 import math
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -76,6 +81,17 @@ ENGINES = ("duckdb", "chdb", "clickhouse", "bigquery")
 ONE, ALL, NOTHING = "__tab_one", "__tab_all", "__tab_n"
 HIT, ANY, OK, HKEY = "__tab_hit_", "__tab_any_", "__tab_ok_", "__tab_hk_"  # per bridge: see `_Build.bridge_join`
 NF, NV, NJ = "__tab_nf", "__tab_nv", "__tab_nj"  # the main's null-safe join keys: the flag, the key or a constant, the constant
+# A live chain narrows the facts BEFORE the joins (`_Build.prefilters`): a semi-join for each dimension a filter drops the NULLs of,
+# and a range on the facts' own date for a filter on one of its levels. Both only ever add a condition the filters already imply
+# (they stay in the chain as they were), so an answer is the same with it off; off is for the tests that compare the two.
+PREFILTER = True
+# the operators of a filter that are never true of a NULL (`is_null` is the one that is; everything the filter keeps of a NULL is left alone)
+SEMI_ENGINES = ("chdb", "clickhouse")  # the engines that get the semi-joins (`_Build.prefilters`)
+_DROPS_NULL = frozenset({"eq", "ne", "lt", "le", "gt", "ge", "in", "not_in", "between", "is_not_null"})
+# A filter copied into a semi-join is written twice in the query's text, and a row rule may hold up to 10,000 values: past this
+# many characters of values the filter is left out of the semi-join, so the text never doubles towards the server's
+# `max_query_size` (256 KiB by default) for a question that fit before.
+SEMI_MAX_VALUES_TEXT = 4000
 
 OPERATORS = {"=": "eq", "!=": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge", "in": "in", "not_in": "not_in",
              "between": "between", "is_null": "is_null", "not_null": "is_not_null"}
@@ -248,6 +264,12 @@ def measure_plan(expanded: ex.Node, fields: dict[str, str], now: datetime | None
 
 
 # ── the builder ──────────────────────────────────────────────────────────────
+def _values_text(params: dict) -> int:
+    """How many characters the values of a filter take in the query's text, about."""
+    return sum(len(str(v)) + 4 for key in ("value", "values") for v in (params.get(key) if isinstance(params.get(key), list)
+                                                                      else [params.get(key)]))
+
+
 class _Build:
     def __init__(self, model: Model, schemas: dict[str, Schema | None], sources: dict[str, dict], engine: str,
                  now: datetime, flat: dict | None):
@@ -264,6 +286,10 @@ class _Build:
         # bridge is worked out ON ITS SIDE and reduced to distinct rows before the facts are joined to it (`bridge_join`)
         self.col_bridge: dict[str, str | None] = {}
         self.filter_bridge: list[str | None] = []
+        # the columns that are NULL wherever one column of a table is: an attribute that is a plain column (name → (alias, column)),
+        # and its date levels; and each date level → (the date's column, the level). What `prefilters` may narrow the facts by.
+        self.strict: dict[str, tuple[str, str]] = {}
+        self.levels: dict[str, tuple[str, str]] = {}
         if flat is not None:
             for name, dtype in flat["columns"].items():
                 k = sqltext.kind_of_dtype(dtype)
@@ -367,6 +393,8 @@ class _Build:
                 if problem:
                     raise ModelError(f"attribute «{a.name}»: {problem}")
             self.compute(a.name, node)
+            if a.column:
+                self.strict[a.name] = (a.table, a.column)
         if level is None:
             return a.name
         base_kind = self.kinds[a.name]
@@ -375,6 +403,9 @@ class _Build:
         col = f"{a.name}.{level}"
         if col not in self.kinds:
             self.compute(col, formulas.parse(formulas.level_formula(level, a.name, base_kind)))
+            self.levels[col] = (a.name, level)
+            if a.name in self.strict:
+                self.strict[col] = self.strict[a.name]
         return col
 
     # the pieces of a question
@@ -553,6 +584,8 @@ class _Build:
         order = self.tables_needed()
         src = self.source_of(facts)
         ops = self.source_ops(facts)
+        if PREFILTER:
+            ops.extend(self.prefilters(order, filters))
         for alias in order[1:]:
             t = self.model.table(alias)
             assert t is not None and t.join is not None
@@ -565,6 +598,96 @@ class _Build:
             ops.append({"type": "compute", "params": {"columns": here}})
         ops.extend(f for f, b in filters if b is None)
         return src["bucket"], src["key"], ops, order
+
+    def prefilters(self, order: list[str], filters: list[tuple[dict, str | None]]) -> list[dict]:
+        """What narrows the facts before they are joined: the operations to put right after the facts. Every part of it is implied
+        by a filter that stays in the chain after the joins (which stay LEFT joins), so none of it changes an answer; it only lets
+        the engine read and join fewer rows.
+
+        - A SEMI-JOIN, on ClickHouse (the server and chDB) only, for each dimension (a table reached without crossing a `many`
+          join) that a filter or a row rule on one of its plain columns, or a date level of it, drops the NULLs of: a fact row
+          can pass only if a row of the dimension (through the snowflake's tables, each joined INNER) has a key it matches and
+          passes the filter. The filters on the same table are one semi-join. Measured over 5 M facts, cold: 6.9 s to 2.7 s for 2
+          regions of 20, 8.2 s to 5.3 s for 11 of 20, 4.1 s to 2.5 s for one segment of 3. Not on DuckDB, where it pays only for a
+          filter that keeps one row in ten (-28 %) and costs a third more for one that keeps a third (it joins twice what passes),
+          and where INNER joins in place of the LEFT ones change nothing; not on BigQuery (not measured). The joins stay LEFT
+          ones everywhere: ClickHouse 24.8 answers a grouping by a constant over no rows with one row when the rows come through
+          an INNER join.
+        - A RANGE on the facts' own date, on every engine, for a filter on its year, quarter, month or day (`_ranges`)."""
+        assert self.model.facts is not None
+        facts = self.model.facts.alias
+        out: list[dict] = []
+        if self.engine in SEMI_ENGINES:
+            groups: dict[str, list[dict]] = {}
+            for f, bridge in filters:
+                p = f["params"]
+                owner = self.strict.get(p["column"])
+                if bridge is None and owner is not None and owner[0] != facts and p["operator"] in _DROPS_NULL \
+                        and _values_text(p) <= SEMI_MAX_VALUES_TEXT:
+                    groups.setdefault(owner[0], []).append(f)
+            for alias, fops in groups.items():
+                way = self._way(alias, order)
+                if way is not None:
+                    out.append(self._semi_join(way, fops))
+        out.extend(self._ranges(facts, filters))
+        return out
+
+    def _way(self, alias: str, order: list[str]) -> list[str] | None:
+        """The tables from the one the facts join to `alias`, when it is a plain way (no `many` join, every table read)."""
+        assert self.model.facts is not None
+        route = self.model.path(alias)  # alias first, the facts last
+        if route[-1] != self.model.facts.alias or len(route) < 2 or any(a not in order for a in route):
+            return None
+        way = route[-2::-1]
+        if any((t := self.model.table(a)) is None or t.join is None or t.join.many for a in way):
+            return None
+        return way
+
+    def _semi_join(self, way: list[str], fops: list[dict]) -> dict:
+        """The semi-join of the facts to the last table of `way` read with the filters `fops`, through the tables before it."""
+        _, computes = self.scope({f["params"]["column"] for f in fops})
+        side = [*self.source_ops(way[-1]), *([{"type": "compute", "params": {"columns": computes}}] if computes else []),
+                *copy.deepcopy(fops)]
+        right = {"source": self.source_of(way[-1]), "operations": side}
+        for i in range(len(way) - 2, -1, -1):  # from the table next to the last one back to the first
+            right = {"source": self.source_of(way[i]), "operations": [*self.source_ops(way[i]), self.join_op(way[i + 1], "inner", right)]}
+        first = self.model.table(way[0])
+        assert first is not None and first.join is not None
+        return {"type": "join", "params": {
+            "how": "semi", "left_on": [f"{first.join.from_}.{left}" for left, _ in first.join.on],
+            "right_on": [f"{way[0]}.{r}" for _, r in first.join.on], "right": right}}
+
+    def _ranges(self, facts: str, filters: list[tuple[dict, str | None]]) -> list[dict]:
+        """For each filter on a date level (year, quarter, month, day) of a plain column of the facts, the dates it keeps as a range
+        `date >= from` and `date < to` on that column: the filter implies it, a year is a range of dates, and a column in order
+        (or with the statistics of its blocks) is read only where the range is. A quarter or a month alone is no range (it says
+        nothing of the year); with the year `=` of the same date it is."""
+        by_date: dict[str, list[dict]] = {}
+        for f, bridge in filters:
+            p = f["params"]
+            level = self.levels.get(p["column"])
+            owner = self.strict.get(p["column"])
+            if bridge is None and level is not None and owner is not None and owner[0] == facts and p["operator"] in _DROPS_NULL:
+                by_date.setdefault(level[0], []).append(p)
+        out: list[dict] = []
+        for date_name, params in by_date.items():
+            table, column = self.strict[date_name]
+            name = f"{table}.{column}"
+            kind = self.kinds.get(name)
+            if kind not in (rsql.DATE, rsql.DATETIME):
+                continue
+            years = [p for p in params if self.levels[p["column"]][1] == "year"]
+            ranges = [r for p in params if (r := _range_of(self.levels[p["column"]][1], p)) is not None]
+            if len(years) == 1 and years[0]["operator"] == "eq":
+                for p in params:
+                    sub = _year_part(years[0]["value"], self.levels[p["column"]][1], p)
+                    if sub is not None:
+                        ranges.append(sub)
+            for lo, hi in ranges:
+                for op, v in (("ge", lo), ("lt", hi)):
+                    if v is not None and (f := {"type": "filter", "params": {"column": name, "operator": op, "value": v.isoformat()}}) not in out:
+                        out.append(f)
+        return out
 
     def join_op(self, alias: str, how: str = "left", right: dict | None = None) -> dict:
         t = self.model.table(alias)
@@ -679,6 +802,69 @@ def _coerce(kind: str, v: Any) -> Any:
         return t if _iso(kind, t) else None
     t = str(v).strip() if isinstance(v, str) else v
     return None if isinstance(t, str) and "\x00" in t else t
+
+
+_FIRST_DAY, _LAST_DAY = date(1900, 1, 1), date(2299, 12, 31)  # the dates every engine holds (sqltext.FIRST_YEAR, LAST_YEAR)
+
+
+def _whole(v: Any) -> int | None:
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v in (math.inf, -math.inf) or v != int(v):
+        return None
+    return int(v)
+
+
+def _in_reach(d: date | None) -> date | None:
+    return d if d is not None and _FIRST_DAY <= d <= _LAST_DAY else None
+
+
+def _day(v: Any) -> date | None:
+    try:
+        return _in_reach(date.fromisoformat(v[:10])) if isinstance(v, str) else None
+    except ValueError:
+        return None
+
+
+def _range_of(level: str | None, p: dict) -> tuple[date | None, date | None] | None:
+    """The dates `[from, to)` (either end open: None) a filter on the `year` or the `day` level keeps, as the facts' date column
+    holds them; None for what says nothing about a range (another level, `!=`, `not_in`, a value out of what the engines hold)."""
+    op, value = p["operator"], p.get("value")
+    if level not in ("year", "day") or op in ("ne", "not_in", "is_not_null"):
+        return None
+    vals = value if isinstance(value, list) else [value]
+    if level == "year":
+        nums = [_whole(v) for v in vals]
+        if any(n is None or not _FIRST_DAY.year <= n < _LAST_DAY.year for n in nums):
+            return None
+        first, last = (lambda n: date(n, 1, 1)), (lambda n: date(n + 1, 1, 1))
+    else:
+        days = [_day(v) for v in vals]
+        if any(d is None or d >= _LAST_DAY for d in days):
+            return None
+        nums = days
+        first, last = (lambda d: d), (lambda d: d + timedelta(days=1))
+    if op in ("eq", "in"):
+        return first(min(nums)), last(max(nums))
+    if op == "between":
+        return (first(nums[0]), last(nums[1])) if len(nums) == 2 else None
+    if op in ("ge", "gt", "le", "lt") and len(nums) == 1:
+        n = nums[0]
+        return {"ge": (first(n), None), "gt": (last(n), None), "le": (None, last(n)), "lt": (None, first(n))}[op]
+    return None
+
+
+def _year_part(year: Any, level: str | None, p: dict) -> tuple[date, date] | None:
+    """With the year `=` Y: the dates of a filter `=` on the `month` (1 to 12) or the `quarter` (1 to 4) of that year."""
+    y, m = _whole(year), _whole(p.get("value"))
+    if y is None or m is None or p["operator"] != "eq" or not _FIRST_DAY.year <= y < _LAST_DAY.year:
+        return None
+    if level == "month" and 1 <= m <= 12:
+        first, n = m, 1
+    elif level == "quarter" and 1 <= m <= 4:
+        first, n = 3 * m - 2, 3
+    else:
+        return None
+    last = first + n
+    return date(y, first, 1), (date(y, last, 1) if last <= 12 else date(y + 1, 1, 1))
 
 
 def _expanded(model: Model, name: str) -> ex.Node:

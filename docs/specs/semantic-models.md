@@ -1173,6 +1173,54 @@ Where the text above was silent, the gateway (`semanticmodels/check.go`, `api/se
   (and is not offered where it would be refused: the grain and the semi-additive list),
   and the help says, in generic words, that its rows do not add up to the total.
 
+## Performance of a question on DuckDB: what was decided
+
+Decided and built 2026-12-15, from measures on small data (none changes an answer; each has a test in
+`tests/test_duckdb_optimizations.py`):
+
+- **Parquet footers remembered** (`parquet_metadata_cache`) on every DuckDB connection: a question's chain reads
+  the same files at every step, and the footer is now read once per connection.
+- **The guards of formulas remembered** (`refused_by_the_guard`, `for_engine`, `forbidden_expression`: pure
+  functions of two strings, `lru_cache`). A question asks again and again the same formulas, and sqlglot's parse is
+  most of the compilation time of a model with formulas.
+- **`httpfs` loaded at the first read in place**, not when the connection opens: a question answered from the local
+  parquet cache (or from downloaded files) never loads it.
+- **The local cache warmed at the end of a run.** When the run of a materialized model on DuckDB finishes (the wide
+  table and the aggregates are written; the gateway asks it with `warm`, on this engine only), the task asks the **preview** queue to read ahead into the
+  pod's parquet cache (`ENGINE__PARQUET_CACHE_DIR` and `ENGINE__PARQUET_CACHE_MAX_BYTES`, see
+  [configuration](../configuration.md)) the aggregates first, then the wide table, so that the first question after the
+  run does not pay the download (measured on a 42 M rows table: 14 s, then 0.5 s). With the cache off the task does
+  nothing. It never fails the run: a broker that does not answer, a storage that is down or a file too large for the
+  cache are only logged. With several preview replicas **one** of them takes the task and is warmed: the others
+  download on their first question, as before.
+
+## Performance of a question on ClickHouse and of a live model: what was decided
+
+Decided and built 2026-12-15 (none changes an answer; the tests compare each with it off):
+
+- **A live model narrows the facts before the joins** (`compile.py`, `_Build.prefilters`). On ClickHouse (server and
+  chDB) a filter or a row rule on a plain column of a dimension, with an operator that is never true of a NULL, also
+  becomes a semi-join of the facts to that dimension (through the snowflake's tables); the filter stays where it was and
+  the joins stay LEFT. Not on DuckDB, where it was measured slower for a filter that keeps a third of the rows, nor on
+  BigQuery (not measured), nor for a filter whose values are long (a row rule of thousands of values would be written
+  twice towards the server's `max_query_size`). On every engine a filter on the year, quarter, month or day of the
+  facts' own date also adds a range on that date. Measured over 5 M facts on the server, cold: 6.9 s to 2.7 s for 2
+  regions of 20, 4.1 s to 2.5 s for one segment of 3.
+- **Consecutive filters are one `WHERE`** in the text the ClickHouse engines write, instead of a subquery each.
+- **The columns of a table are described once per question**, and a single parquet file is given to `s3()` with its
+  structure read from its footer (remembered for an hour per process; types it cannot be sure of, and very wide
+  files, are left to the server's inference).
+- **The server's query cache** keeps the answer to a model's question for `CLICKHOUSE_EXTERNAL__QUERY_CACHE_SECONDS`
+  (30 by default, 0 = off), only for the question's own read and only on a server that knows all its settings (24.4
+  and newer). Its key is the text of the query, which holds the values the row rules gave the person asking: people
+  with different values never share an answer. With the `push` transport the text changes at every question and the
+  cache never answers.
+- **The server keeps a copy of a materialized model's wide table** (MergeTree, sorted and indexed as the layout
+  says) by default from 200,000 rows (`CLICKHOUSE_EXTERNAL__MATERIALIZE_MODEL_MIN_ROWS`, 0 = off). Only the run
+  builds it; a question uses it when it is there and reads the parquet otherwise.
+- **The columns of an aggregate are remembered** for ten minutes per process: a run writes its aggregates under keys
+  of their own.
+
 ## Not in this spec
 
 - **Consumers** asking a model in its own terms: dashboards and reports picking measures,
