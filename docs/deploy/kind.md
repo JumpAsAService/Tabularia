@@ -1276,6 +1276,22 @@ hierarchy, *Order date* (year › month › day, in the model's **Hierarchies**)
 list in the Question tab into **Rows** and click a year in the answer to go down to its months,
 then a month to its days (the path above the answer, *All › 2026 › 3*, goes back up).
 
+**Days in their order.** Ask *Orders* by *Weekday*: the days come out alphabetically, Friday
+first. Add the attribute `calendar.giorno_settimana` (1 for Monday to 7 for Sunday) as *Weekday
+number*, then select *Weekday* and, in its inspector, set **Sort by** to *Weekday number*:
+asked again, the days run from Monday to Sunday, and the number is not a column of the answer.
+
+**A measure that looks outside its cell.** Add measures whose formula names another measure
+inside a function (the formula field of a measure offers the functions a model has):
+*Share of revenue*, `PERCENT([Revenue])`, format `0.0%`; *Revenue to date*,
+`YTD([Revenue])`; *Revenue a year ago*, `PREVIOUSYEAR([Revenue])`. Save and ask them with
+*Order date.year* and *Order date.month* in **Rows**, with a filter on the year of your
+choice: *Share of revenue* is each month's share of its year, *Revenue to date* adds the year up
+to each month and starts again in January, and *Revenue a year ago* is the same month of the
+year before, empty where it had no orders. With *Category* alone in **Rows**, *Share of
+revenue* adds up to 100 %; `TOTAL([Revenue])` would show the grand total on every line, and
+`[Revenue] / PREVIOUSYEAR([Revenue]) - 1` is the change on the year before.
+
 **Publish, and ask as someone who cannot read the tables.** **Publish**, and sign in as the
 second person in another browser (or a private window): they see `Models`, open «Sales» and ask
 the same questions, though `Private tables` is not theirs and `order_rows` is not in their

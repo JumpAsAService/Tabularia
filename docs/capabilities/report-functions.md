@@ -66,6 +66,10 @@ true and false as **Yes** and **No**, NULL as nothing.
 | [Dates](#dates) | `DATE` `YEAR` `MONTH` `DAY` `WEEKDAY` `DATEADD` `DATEDIFF` `TODAY` `NOW` |
 | [Report and page](#report-and-page) | `PARAM` `REPORT` `PAGE` `PAGES` |
 | [Formats](#formats) | `FORMAT` and its patterns |
+| [Reports and models](#reports-and-models) | where each function is allowed; `TOTAL` `UNFILTERED` `PREVIOUSYEAR` `YTD`, only in models |
+
+The same language writes the measures of a [semantic model](semantic-models.md#measures), with
+a few differences: [which function is where](#reports-and-models) is below.
 
 Names are written in capitals or not: `sum([ricavo])` is `SUM([ricavo])`. Arguments in
 brackets in the signatures are optional. [Recipes](#recipes) put them together for a
@@ -702,6 +706,52 @@ The language is the report's (**Page setup**), not the reader's. Rounding is hal
 from zero, on the decimal value as written: `FORMAT(1.005, "0.00")` gives `1.01`, and
 `FORMAT(-0.004, "0.00")` gives `0.00`, without a minus. Every symbol of the patterns is
 in [Reports: formats](reports.md#formats).
+
+## Reports and models
+
+The measures of a [semantic model](semantic-models.md#measures) are written in this language
+too, and the designer underlines a function that is not for the place where it is written.
+The column **Reports / Models** says where each function works:
+
+| Functions | Reports / Models |
+|---|---|
+| `SUM` `AVG` `MIN` `MAX` `COUNT` `COUNTDISTINCT` `SUMIF` `COUNTIF`, logic, maths, text, `DATE` `YEAR` `MONTH` `DAY` `WEEKDAY` `DATEADD` `DATEDIFF` `TODAY` | both |
+| `PERCENT` `RUNNING` `PREVIOUS` | both, with a different meaning ([below](#percent-running-and-previous-in-a-model)) |
+| `TOTAL` `UNFILTERED` `PREVIOUSYEAR` `YTD` | models only |
+| `FIRST` `LAST` `ROWNUMBER` `LOOKUP` `NOW` `FORMAT` `PAGE` `PAGES` `PARAM` `REPORT` | reports only |
+
+A report that writes a function of models, or a model one of reports, is refused with the
+function's name. A model has no row order and no page, and a measure is a value of the
+answer's cell, not of a row. In the models, names of fields are measures and attributes of
+the model, and a function that looks outside the cell takes **attributes of the model in
+quotes**, not a dataset or a group of a table.
+
+### The functions only models have
+
+| Function | Reports / Models | Gives |
+|---|---|---|
+| `TOTAL(measure, ["attribute", …])` | models | the measure over every row the question lets through, or over the group named by the attributes: the same number on every line of the group |
+| `UNFILTERED(measure, ["attribute", …])` | models | the measure of the line without the question's filters, or at the grain of the attributes named |
+| `PREVIOUSYEAR(measure, ["date attribute"])` | models | the measure of the same period one year earlier, on this year's line; empty where the year before has no rows |
+| `YTD(measure, ["date attribute"])` | models | the measure from 1 January of the line's year to the end of its period; it starts again every January |
+
+`PREVIOUSYEAR(YTD(measure))` is the year to date as it was at the same point of the year before,
+the only nesting of these functions. With more than one date in the question the date attribute
+is named: `YTD([Revenue], "Order date")`. They are right for every measure that can be
+accumulated (`TOTAL` and `UNFILTERED` for a distinct count as well), and what a question must
+show for them to know the year, and the questions they refuse, are in
+[Measures](semantic-models.md#measures).
+
+### PERCENT, RUNNING and PREVIOUS in a model
+
+| | In a report | In a model |
+|---|---|---|
+| `PERCENT` | `PERCENT(SUM([ricavo]), ["group"])`: the aggregate as a share of the group above, in the table's levels; one level for a group named | `PERCENT(measure, ["attribute", …])`: the line's share of its parent, the group in the rows without the last attribute, or of the attributes named; a fraction, as in a report |
+| `RUNNING` | `RUNNING(SUM([ricavo]))`: from the group's first row to the current one, in the order of the table | `RUNNING(measure, ["attribute", …])`: down the answer in its order (the question's sort, then the attributes), restarting at the group above or at the attributes named |
+| `PREVIOUS` | `PREVIOUS([ricavo])` of a field, or of an aggregate in a total: the row before in the table | `PREVIOUS(measure, ["attribute", …])`: the measure on the line above, empty on the first |
+
+In a model all three take a measure, not an aggregate over fields, and a question cannot be
+sorted by a measure that uses `RUNNING` or `PREVIOUS`.
 
 ## Recipes
 

@@ -65,10 +65,10 @@ endpoint, data APIs, the assistant) come later, each with its own spec.
   `ROUND(100 * … / …, 1)`, `IF(COUNT() > 0, …)`). Not allowed: `FIRST`, `LAST` (a model has
   no row order), `ROWNUMBER`, `LOOKUP`, `PAGE`, `PAGES`, `REPORT`, `PARAM`. A measure may
   use another measure by its name (`[Ricavi] - [Costi]`), expanded before compiling,
-  without cycles. Time intelligence is partly here: `PREVIOUSYEAR`, `YTD` and their nesting `PREVIOUSYEAR(YTD(…))` (below).
+  without cycles. Time intelligence is here as `PREVIOUSYEAR`, `YTD` and their nesting `PREVIOUSYEAR(YTD(…))` (below).
   What a measure may also do is look outside its cell with `TOTAL`, `PERCENT`, `UNFILTERED`,
-  `RUNNING`, `PREVIOUS`, `PREVIOUSYEAR` and `YTD` (the next paragraphs; the rest of
-  `docs/specs/semantic-measures-context.md` is still to come).
+  `RUNNING`, `PREVIOUS`, `PREVIOUSYEAR` and `YTD` (the next paragraphs; the whole design, with the
+  tests and what was left out, is `docs/specs/semantic-measures-context.md`).
 - **Measures that look outside their cell: `TOTAL`, `PERCENT`, `UNFILTERED`.** Their first
   argument is a measure (an aggregate with arithmetic around it, or another measure's
   name), the others are attributes of the model in quotes. `TOTAL(m, "A", …)` is `m` over the
@@ -1280,7 +1280,11 @@ Decided and built 2026-12-15 (none changes an answer; the tests compare each wit
   the `query` route. The materialized table is usable by all of them already, as a
   datasource.
 - **Aggregates of a live model**, and grains suggested from the audit log: later; see «Aggregates» above.
-- **Time intelligence beyond `PREVIOUSYEAR`, `YTD` and `PREVIOUSYEAR(YTD(…))`**: other periods, a fiscal year.
+- **Time intelligence beyond `PREVIOUSYEAR`, `YTD` and `PREVIOUSYEAR(YTD(…))`**: other periods (month to date, quarter to date, a
+  moving window, the last 12 months), a fiscal year (the year is the calendar year), and calculation groups (a variant such as «year
+  to date» applied to many measures at once).
+- **Context functions beyond measures**: in a calculated attribute (an attribute is a row's, not a cell's), a distinct count or a
+  semi-additive measure inside `RUNNING` and `YTD` (refused with the reason), ranks, and the order of an attribute inside a pivot's columns.
 - **Row-level security on datasources** themselves (on every path to a parquet: flows,
   notebooks, exports): here it holds only through the model.
 - **Polars** as a model's engine.

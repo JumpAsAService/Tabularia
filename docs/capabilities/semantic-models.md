@@ -168,9 +168,8 @@ The columns of a pivot keep the order of their values. An aggregate can answer s
 only when the key is in its grain too. The key cannot be the attribute itself, cannot have a sort
 of its own, and cannot be on another table; an attribute beyond a many-to-many join cannot have one.
 Renaming the key renames it here; removing it leaves the reference and the check refuses the model.
-The key is the name's: a name that has two keys sits where its smallest is, all its rows together, with another attribute after it too. A
-year to date accumulates a month's name in the order of its key; with the name in the rows and no month (or day) of the date, the period is
-the date's finest level there (a quarter) and the answer says so in a warning (`ytd_period_is_the_level`): add the month to the rows.
+A year to date accumulates a month's name in the order of its key; with the name in the rows and no month (or day) of the date, the period
+is the date's finest level there (a quarter) and the answer says so in a warning (`ytd_period_is_the_level`): add the month to the rows.
 
 Names are unique across attributes and measures. A name with a backslash, or one that starts with `__tab_` (the engine's own column names), is refused.
 
@@ -712,7 +711,7 @@ that does not answer never makes a publication fail. The file is the export of t
 
 ## Not yet
 
-- **Time intelligence**: the other periods (month to date, a moving window, a fiscal year).
+- **Time intelligence**: the other periods (month to date, a moving window, the last 12 months), a fiscal year and calculation groups.
 - **Aggregates for a live model** (they are written with the materialized table), and grains
   suggested from the questions people ask most.
 - **Consumers that ask a model in its own terms**: dashboards and reports picking measures, the
