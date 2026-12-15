@@ -14,6 +14,8 @@ const props = defineProps<{
   slots: TileSlots
   /** what the screen said of a value when it was clicked */
   saidOf: Map<string, string>
+  /** why the last click was not taken */
+  note?: string
   hint?: boolean
 }>()
 const emit = defineEmits<{ (e: 'remove', tile: string, on: ClickSide): void; (e: 'clear'): void }>()
@@ -51,7 +53,8 @@ const entries = computed(() => props.clicks.map((c) => {
       </span>
       <button type="button" class="clear" @click="emit('clear')">{{ $t('dashboard.clearClicks') }}</button>
     </template>
-    <span v-else-if="hint" class="hint">{{ $t('dashboard.clickHint') }}</span>
+    <span v-else-if="hint && !note" class="hint">{{ $t('dashboard.clickHint') }}</span>
+    <span v-if="note" class="note" role="status">{{ note }}</span>
   </div>
 </template>
 
@@ -61,6 +64,7 @@ const entries = computed(() => props.clicks.map((c) => {
   font-size: 12px;
 }
 .hint { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.note { flex-shrink: 0; color: var(--warning); }
 .chip {
   display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; max-width: 60vw; height: 24px; box-sizing: border-box; padding: 0 2px 0 8px;
   background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 12px;

@@ -167,8 +167,8 @@ func (h *objectsAPI) dashboardRender(ctx context.Context, p *auth.Principal, c *
 		if hasState {
 			stateV = state
 		}
-		body := append(dashboards.LaidOut(def), pyjson.KV{Key: "datasets", Value: plan.Datasets}, pyjson.KV{Key: "refused", Value: plan.Refused},
-			pyjson.KV{Key: "params", Value: plan.Params}, pyjson.KV{Key: "clicks", Value: a.Clicks}, pyjson.KV{Key: "state", Value: stateV},
+		body := append(dashboards.LaidOut(def, plan.Model), pyjson.KV{Key: "datasets", Value: plan.Datasets}, pyjson.KV{Key: "refused", Value: plan.Refused},
+			pyjson.KV{Key: "params", Value: plan.Params}, pyjson.KV{Key: "clicks", Value: plan.Clicks}, pyjson.KV{Key: "state", Value: stateV},
 			pyjson.KV{Key: "format", Value: format}, pyjson.KV{Key: "filename", Value: name}, pyjson.KV{Key: "owner", Value: owner},
 			pyjson.KV{Key: "wait_seconds", Value: int64(wait)}, pyjson.KV{Key: "locale", Value: localeOf(def)},
 			pyjson.KV{Key: "title", Value: pystr.Cut(it.Name, 300)}, pyjson.KV{Key: "cache", Value: cache})

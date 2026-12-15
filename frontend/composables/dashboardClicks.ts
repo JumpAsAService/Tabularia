@@ -19,9 +19,62 @@ export interface TileClick { tile: string; on: ClickSide; values: ClickValue[] }
 export const MAX_CLICK_VALUES = 100 // the gateway's (services/dashboards.py)
 const NOTHING: ClickValue[] = Object.freeze([]) as unknown as ClickValue[] // the same one: no tile is drawn again for it
 
+// ── a tile whose dataset asks a semantic model ───────────────────────────────
+// A click on such a tile is a filter of the model's question, `attribute in values`, added on the server to every other tile that
+// reads the same model (docs/specs/semantic-model-consumers.md, «Filters, parameters and clicks»). So the tile says which model it
+// reads (`model`) and can filter only when what it groups by is an attribute of it, by itself: an expression has none.
+const plainField = (expr: unknown) => {
+  const m = typeof expr === 'string' ? /^\s*=?\s*\[((?:[^\]]|\]\])+)\]\s*$/.exec(expr) : null
+  return m ? m[1].replaceAll(']]', ']') : null
+}
+const levelExpressions = (tile: Record<string, any>, on: ClickSide): unknown[] => {
+  if (tile.type === 'chart') return on === 'rows' && tile.category ? [tile.category, ...(tile.split_by ? [tile.split_by] : [])] : []
+  if (tile.type !== 'table') return []
+  if (on === 'rows') return (tile.groups ?? []).map((g: any) => g?.by)
+  const by = tile.matrix?.columns_by
+  return Array.isArray(by) ? by : by ? [by] : []
+}
+
+/** The tiles with what they read of a model: `model` (its id) on a tile whose dataset asks one, and `model_sides` saying, for its
+ *  rows and its columns, whether it groups by attributes of it (a click on an expression names nothing to filter by). The others
+ *  as they were. */
+export function markModelTiles(tiles: Record<string, any>[], datasets: Record<string, any>[]): Record<string, any>[] {
+  const models = new Map<string, Record<string, any>>()
+  for (const d of datasets ?? []) if (d?.source?.kind === 'semantic_model') models.set(d.name, d)
+  if (!models.size) return tiles
+  return tiles.map((t) => {
+    const name = t.dataset ?? (datasets.length === 1 ? datasets[0].name : undefined)
+    const d = name ? models.get(name) : undefined
+    if (!d) return t
+    const attributes = new Set((d.fields ?? []).filter((f: any) => f?.model?.role === 'attribute').map((f: any) => f.name))
+    // side by side, as the server judges them: a matrix whose columns are an expression still filters by its rows
+    const fine = (on: ClickSide) => levelExpressions(t, on).every((e) => { const n = plainField(e); return n !== null && attributes.has(n) })
+    return { ...t, model: d.source.model_id, model_sides: { rows: fine('rows'), columns: fine('columns') } }
+  })
+}
+
+const emptyAt = (values: ClickValue[], level: number) => values.some((v) => pathOf(v)[level] === null)
+
+/** What is wrong with the values chosen on a model's tile, or null: the empty group is chosen alone at its level (a filter of the
+ *  question takes no «or empty»), and the values go together in every combination of the levels (the filters are ANDed). */
+export function modelValuesProblem(values: ClickValue[]): 'empty' | 'grid' | null {
+  if (!values.length) return null
+  const depth = pathOf(values[0]).length
+  if (values.some((v) => pathOf(v).length !== depth)) return 'grid'
+  const seen = new Set(values.map((v) => JSON.stringify(pathOf(v).map((x) => (x === null ? null : String(x))))))
+  let grid = 1
+  for (let level = 0; level < depth; level++) {
+    const here = new Set(values.map((v) => (pathOf(v)[level] === null ? null : String(pathOf(v)[level]))))
+    if (emptyAt(values, level) && here.size > 1) return 'empty'
+    grid *= here.size
+  }
+  return seen.size === grid ? null : 'grid'
+}
+
 // ── which tile can ───────────────────────────────────────────────────────────
 export function canFilter(tile: Record<string, any>, on: ClickSide = 'rows'): boolean {
   if (tile.filters_others === false) return false
+  if (tile.model_sides?.[on] === false) return false // a model's tile that groups by what is no attribute of it, on this side
   if (tile.type === 'chart') return on === 'rows' && !!tile.category && tile.kind !== 'gauge'
   if (tile.type !== 'table') return false
   return on === 'rows' ? !!tile.groups?.length : !!tile.matrix?.columns_by?.length
@@ -68,7 +121,9 @@ export function clicksInQuery(query: Record<string, unknown>, tiles: Record<stri
     const id = on === 'columns' ? name.slice(0, -COLUMNS.length) : name
     const tile = byId.get(id)
     const texts = (Array.isArray(raw) ? raw : [raw]).filter((x): x is string => typeof x === 'string')
-    if (tile && canFilter(tile, on) && texts.length) out.push({ tile: id, on, values: texts.slice(0, MAX_CLICK_VALUES).map(readClick) })
+    const values = texts.slice(0, MAX_CLICK_VALUES).map(readClick)
+    // a link whose values the server would refuse (on a model, the empty group beside others) opens without that filter
+    if (tile && canFilter(tile, on) && texts.length && !(tile.model != null && modelValuesProblem(values))) out.push({ tile: id, on, values })
   }
   return out
 }
@@ -107,15 +162,21 @@ export function clickAfter(clicks: TileClick[], tile: string, on: ClickSide, val
   return values.length ? [...others, { tile, on, values }] : others
 }
 
-/** The tiles as the server reads them: a text need not name a dataset, and with only one it reads that. */
+/** The tiles as the server reads them: a text need not name a dataset, and with only one it reads that; a tile of a model's dataset
+ *  says which model (`markModelTiles`). */
 export function namingTheDataset(tiles: Record<string, any>[], datasets: Record<string, any>[]): Record<string, any>[] {
-  return datasets.length === 1 ? tiles.map((t) => (t.type === 'text' && !t.dataset ? { ...t, dataset: datasets[0].name } : t)) : tiles
+  const named = datasets.length === 1 ? tiles.map((t) => (t.type === 'text' && !t.dataset ? { ...t, dataset: datasets[0].name } : t)) : tiles
+  return markModelTiles(named, datasets)
 }
 
-/** The tiles a click on this one changes: the others on its dataset, and itself, which says what is chosen. */
+/** What a click on a tile changes: the tiles on the same dataset, or, for a model's, every tile that reads the same model. */
+const scopeOf = (t: Record<string, any> | undefined) => (t?.model != null ? `model:${t.model}` : t?.dataset ? `dataset:${t.dataset}` : undefined)
+
+/** The tiles a click on this one changes: the others on its dataset (those on the same model, whatever their grain, when it is a
+ *  model's), and itself, which says what is chosen. */
 export function tilesItChanges(tiles: Record<string, any>[], tile: string): string[] {
-  const dataset = tiles.find((t) => t.id === tile)?.dataset
-  return dataset ? tiles.filter((t) => t.dataset === dataset).map((t) => t.id as string) : []
+  const scope = scopeOf(tiles.find((t) => t.id === tile))
+  return scope ? tiles.filter((t) => scopeOf(t) === scope).map((t) => t.id as string) : []
 }
 
 /** Going from some clicks to others: the tiles to ask again, and those of them (`still`) whose
@@ -125,7 +186,7 @@ export function askedAfterClicks(tiles: Record<string, any>[], before: TileClick
   const [was, is] = [of(before), of(after)]
   const changed = [...new Set([...before, ...after].filter((c) => was.get(addressKey(c)) !== is.get(addressKey(c))).map((c) => c.tile))]
   const ids = [...new Set(changed.flatMap((id) => tilesItChanges(tiles, id)))]
-  const datasetOf = new Map(tiles.map((t) => [t.id as string, t.dataset]))
+  const datasetOf = new Map(tiles.map((t) => [t.id as string, scopeOf(t)]))
   const still = ids.filter((id) => !changed.some((other) => other !== id && datasetOf.get(other) === datasetOf.get(id)))
   return { ids, still }
 }

@@ -159,6 +159,11 @@ func CheckedClicks(def pyjson.Object, clicks []any) ([]any, error) {
 		if most == 0 {
 			return nil, refuse(422, "The tile «%s» cannot filter the others", tileID)
 		}
+		// the tile of a model's dataset filters the model's question: its levels must be attributes of the model
+		_, _, isModel, plain := modelLevels(def, tile, onS)
+		if isModel && !plain {
+			return nil, refuse(422, "The tile «%s» cannot filter the others: what it groups by is not an attribute of its model", tileID)
+		}
 		if seen[tileID+"\x00"+onS] {
 			return nil, refuse(422, "The tile «%s» has two clicks: send its values together", tileID)
 		}
@@ -184,6 +189,11 @@ func CheckedClicks(def pyjson.Object, clicks []any) ([]any, error) {
 			if !good {
 				return nil, refuse(422, "The click on «%s»: a value is a text of at most %d characters, a number, true, false or null, "+
 					"or a list of at most %d of them", tileID, MaxClickText, most)
+			}
+		}
+		if isModel {
+			if err := checkModelValues(tileID, vs); err != nil {
+				return nil, err
 			}
 		}
 		out = append(out, pyjson.Object{{Key: "tile", Value: tileID}, {Key: "on", Value: onS}, {Key: "values", Value: vs}})
@@ -239,6 +249,11 @@ type Plan struct {
 	Params   pyjson.Object
 	Datasets pyjson.Object
 	Refused  pyjson.Object
+	// Model is what the clicks on tiles of a model's datasets change: the datasets the tiles they touch read, and the clicks as
+	// the engine takes them (docs/specs/semantic-model-consumers.md, «Filters, parameters and clicks»)
+	Model *ModelPlan
+	// Clicks are the clicks the engine is sent
+	Clicks []any
 }
 
 // ResolveEach is reports.resolve_each: one dataset at a time; for those it cannot read, what
@@ -248,42 +263,54 @@ func ResolveEach(ctx context.Context, rs *reports.Resolver, def pyjson.Object, v
 	resolved, refused := pyjson.Object{}, pyjson.Object{}
 	for _, d := range list(or(get(def, "datasets"), []any{})) {
 		name := pystr.Str(get(d.(pyjson.Object), "name"))
-		got, err := rs.ResolveDatasets(ctx, def, values, map[string]bool{name: true}, engines)
+		got, said, err := resolveOne(ctx, rs, def, values, name, engines)
 		if err != nil {
-			var u *reports.Unreadable
-			var r *reports.Refusal
-			switch {
-			case errors.As(err, &u):
-				refused = refused.Set(name, pyjson.Object{{Key: "code", Value: "no_access"},
-					{Key: "error", Value: fmt.Sprintf("You cannot read the dataset «%s» this tile needs: ask whoever manages its data", name)}})
-				continue
-			case errors.As(err, &r):
-				if o, ok := r.Detail.(pyjson.Object); ok && has(o, "parameter") {
-					return nil, nil, err
-				}
-				if r.Model {
-					// the model cannot be asked now (not published, its publisher gone, rows that depend on who looks): the
-					// tile says so in words, without the dataset's prefix that a report's refusal carries
-					said := strings.TrimPrefix(reports.Text(r), fmt.Sprintf("The dataset «%s»: ", name))
-					if first, size := utf8.DecodeRuneInString(said); size > 0 {
-						said = string(unicode.ToUpper(first)) + said[size:] // `within` lowered it to follow the prefix
-					}
-					refused = refused.Set(name, pyjson.Object{{Key: "code", Value: "model"}, {Key: "error", Value: pystr.Cut(said, 2000)}})
-					continue
-				}
-				if r.Status >= 500 {
-					return nil, nil, err
-				}
-				refused = refused.Set(name, pyjson.Object{{Key: "code", Value: "dataset"}, {Key: "error", Value: pystr.Cut(reports.Text(r), 2000)}})
-				continue
-			}
 			return nil, nil, err
+		}
+		if said != nil {
+			refused = refused.Set(name, said)
+			continue
 		}
 		for _, kv := range got {
 			resolved = resolved.Set(kv.Key, kv.Value)
 		}
 	}
 	return resolved, refused, nil
+}
+
+// resolveOne reads one dataset as the reader may: what the engine is given for it, or what its tiles say when it cannot be
+// read ({"code", "error"}); an error is the gateway's own, or a parameter that does not fit.
+func resolveOne(ctx context.Context, rs *reports.Resolver, def pyjson.Object, values pyjson.Object, name string,
+	engines *reports.Engines) (pyjson.Object, pyjson.Object, error) {
+	got, err := rs.ResolveDatasets(ctx, def, values, map[string]bool{name: true}, engines)
+	if err == nil {
+		return got, nil, nil
+	}
+	var u *reports.Unreadable
+	var r *reports.Refusal
+	switch {
+	case errors.As(err, &u):
+		return nil, pyjson.Object{{Key: "code", Value: "no_access"},
+			{Key: "error", Value: fmt.Sprintf("You cannot read the dataset «%s» this tile needs: ask whoever manages its data", name)}}, nil
+	case errors.As(err, &r):
+		if o, ok := r.Detail.(pyjson.Object); ok && has(o, "parameter") {
+			return nil, nil, err
+		}
+		if r.Model {
+			// the model cannot be asked now (not published, its publisher gone, rows that depend on who looks): the
+			// tile says so in words, without the dataset's prefix that a report's refusal carries
+			said := strings.TrimPrefix(reports.Text(r), fmt.Sprintf("The dataset «%s»: ", name))
+			if first, size := utf8.DecodeRuneInString(said); size > 0 {
+				said = string(unicode.ToUpper(first)) + said[size:] // `within` lowered it to follow the prefix
+			}
+			return nil, pyjson.Object{{Key: "code", Value: "model"}, {Key: "error", Value: pystr.Cut(said, 2000)}}, nil
+		}
+		if r.Status >= 500 {
+			return nil, nil, err
+		}
+		return nil, pyjson.Object{{Key: "code", Value: "dataset"}, {Key: "error", Value: pystr.Cut(reports.Text(r), 2000)}}, nil
+	}
+	return nil, nil, err
 }
 
 func has(o pyjson.Object, k string) bool {
@@ -299,7 +326,21 @@ func PlanOf(ctx context.Context, rs *reports.Resolver, def pyjson.Object, asked 
 	if err != nil {
 		return nil, InOurWordsErr(err)
 	}
+	every := ModelClicks(def, asked.Clicks)
 	datasets, refused, err := ResolveEach(ctx, rs, shaped, values)
+	if err != nil {
+		return nil, InOurWordsErr(err)
+	}
+	usable := usableModelClicks(def, every, datasets, refused)
+	verifyClicks(ctx, rs, datasets, usable)
+	var live []*ModelClick
+	for _, c := range usable {
+		if !c.Nothing {
+			live = append(live, c)
+		}
+	}
+	model := planModelClicks(def, every, live, datasets, asked.Tiles, asked.HasTiles, asked.Clicks)
+	datasets, refused, err = resolveVariants(ctx, rs, shaped, values, model, datasets, refused)
 	if err != nil {
 		return nil, InOurWordsErr(err)
 	}
@@ -310,7 +351,8 @@ func PlanOf(ctx context.Context, rs *reports.Resolver, def pyjson.Object, asked 
 	for _, kv := range values {
 		params = append(params, pyjson.KV{Key: kv.Key, Value: reportparams.ToJSON(kv.Value)})
 	}
-	return &Plan{Shaped: reportdef.WithoutImages(shaped), Params: params, Datasets: datasets, Refused: refused}, nil
+	return &Plan{Shaped: reportdef.WithoutImages(model.Rewrite(shaped)), Params: params, Datasets: datasets, Refused: refused, Model: model,
+		Clicks: model.Clicks}, nil
 }
 
 // CacheOf is cache_of: what the engine's cache is told of a saved dashboard; `refresh` asks the
@@ -380,7 +422,7 @@ func Computed(ctx context.Context, eng *engine.Client, plan *Plan, asked *Asked,
 	shaped := plan.Shaped.(pyjson.Object)
 	body := pyjson.Object{{Key: "definition", Value: shaped}, {Key: "datasets", Value: plan.Datasets}, {Key: "refused", Value: plan.Refused},
 		{Key: "params", Value: plan.Params}, {Key: "tiles", Value: tiles}, {Key: "pages", Value: pages}, {Key: "state", Value: state},
-		{Key: "clicks", Value: asked.Clicks}, {Key: "locale", Value: or(get(shaped, "locale"), "en")}, {Key: "title", Value: pystr.Cut(title, 300)}}
+		{Key: "clicks", Value: plan.Clicks}, {Key: "locale", Value: or(get(shaped, "locale"), "en")}, {Key: "title", Value: pystr.Cut(title, 300)}}
 	if cache != nil {
 		body = append(body, pyjson.KV{Key: "cache", Value: cache})
 	} else {
@@ -503,8 +545,9 @@ func TilesOut(answer pyjson.Object) (pyjson.Object, error) {
 
 // ── a document ───────────────────────────────────────────────────────────────
 
-// LaidOut is laid_out: what the engine lays a document out from.
-func LaidOut(def pyjson.Object) pyjson.Object {
+// LaidOut is laid_out: what the engine lays a document out from, with what the clicks on a model's tiles change of it
+// (`model`, from the request's plan; nil when there is none).
+func LaidOut(def pyjson.Object, model *ModelPlan) pyjson.Object {
 	var tiles []any
 	for _, t := range list(or(get(def, "tiles"), []any{})) {
 		o, ok := t.(pyjson.Object)
@@ -517,7 +560,7 @@ func LaidOut(def pyjson.Object) pyjson.Object {
 	if tiles == nil {
 		tiles = []any{}
 	}
-	return pyjson.Object{{Key: "definition", Value: AsReport(def)}, {Key: "page", Value: get(def, "page")}, {Key: "tiles", Value: tiles}}
+	return pyjson.Object{{Key: "definition", Value: model.Rewrite(AsReport(def))}, {Key: "page", Value: get(def, "page")}, {Key: "tiles", Value: tiles}}
 }
 
 // ReadClick is read_click: a value of a click as an address writes it.

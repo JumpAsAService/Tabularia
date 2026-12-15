@@ -105,7 +105,7 @@ func modelID(src pyjson.Object) any {
 // groups (without `@`) are the asker of the model's row rules, built as the question route builds them. The tables are
 // read with the publisher's authority, read again now; nothing of the asker is in a slot or any other name. Every read
 // is audited (without a value of a filter).
-func (s semanticDatasets) PrepareDataset(ctx context.Context, c *perm.Checker, m *semanticmodels.Model, dataset string,
+func (s semanticDatasets) PrepareDataset(ctx context.Context, c *perm.Checker, m *semanticmodels.Model, dataset, of string,
 	q semanticmodels.Question, noRules func(model string) string) (*reports.ModelRead, error) {
 	d := s.d
 	reader := c.User()
@@ -124,10 +124,10 @@ func (s semanticDatasets) PrepareDataset(ctx context.Context, c *perm.Checker, m
 			return semanticAsker(ctx, d, reader)
 		}})
 	if err != nil {
-		s.audit(ctx, reader, m, dataset, q, prepared, "failure")
+		s.audit(ctx, reader, m, dataset, of, q, prepared, "failure")
 		return nil, semanticDatasetFailure(err, true)
 	}
-	s.audit(ctx, reader, m, dataset, q, prepared, "success")
+	s.audit(ctx, reader, m, dataset, of, q, prepared, "success")
 	raw, err := json.Marshal(prepared.Payload)
 	if err != nil {
 		return nil, err
@@ -150,7 +150,7 @@ func (s semanticDatasets) PrepareDataset(ctx context.Context, c *perm.Checker, m
 }
 
 // audit records a read of a model by a dataset: what was asked and by whom, never a value of a filter.
-func (s semanticDatasets) audit(ctx context.Context, reader *auth.User, m *semanticmodels.Model, dataset string, q semanticmodels.Question,
+func (s semanticDatasets) audit(ctx context.Context, reader *auth.User, m *semanticmodels.Model, dataset, of string, q semanticmodels.Question,
 	p *semanticmodels.Prepared, outcome string) {
 	names := func(v []string) []any {
 		out := make([]any, 0, len(v))
@@ -181,9 +181,37 @@ func (s semanticDatasets) audit(ctx context.Context, reader *auth.User, m *seman
 			read = append(read, pyjson.Object{{Key: "id", Value: src.ID}, {Key: "name", Value: src.Name}})
 		}
 	}
+	via := pyjson.Object{{Key: "kind", Value: "dataset"}, {Key: "dataset", Value: dataset}}
+	if of != "" {
+		via = append(via, pyjson.KV{Key: "of", Value: of}) // a dataset a click made: the one it is of
+	}
 	info := pyjson.Object{{Key: "measures", Value: smAuditList(names(q.Measures))}, {Key: "attributes", Value: smAuditList(names(q.Attributes))},
 		{Key: "filters", Value: smAuditList(filters)}, {Key: "version", Value: version}, {Key: "engine", Value: engineName},
-		{Key: "datasources", Value: smAuditList(read)}, {Key: "via", Value: pyjson.Object{{Key: "kind", Value: "dataset"}, {Key: "dataset", Value: dataset}}}}
+		{Key: "datasources", Value: smAuditList(read)}, {Key: "via", Value: via}}
 	audit.Record(ctx, s.d.DB, s.d.Log, audit.Event{Actor: reader, Action: "semantic_model.query", Outcome: outcome,
 		TargetType: scPtrStr("semantic_model"), TargetID: scPtrInt(m.ID), TargetLabel: scPtrStr(m.Name), Detail: info})
+}
+
+// Rows is reports.ModelRows: the question a dataset was prepared with, changed, asked of the engine as the dataset is (the
+// asker is in it): its rows. Nothing is audited here: it is no question of a person, it checks what a click chose.
+func (s semanticDatasets) Rows(ctx context.Context, payload pyjson.Object, restricted bool) ([]map[string]any, error) {
+	text, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	var req map[string]any
+	if err := json.Unmarshal(text, &req); err != nil {
+		return nil, err
+	}
+	raw, err := s.d.semanticEngineCall(ctx, "/semantic/query", req, restricted)
+	if err != nil {
+		return nil, err
+	}
+	var answer struct {
+		Rows []map[string]any `json:"rows"`
+	}
+	if err := json.Unmarshal(raw, &answer); err != nil {
+		return nil, err
+	}
+	return answer.Rows, nil
 }

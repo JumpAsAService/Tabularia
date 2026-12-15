@@ -162,7 +162,11 @@ def _only_shown(spec: Any, value: str, label: str | None, calculated: set[str]) 
     """A chain read for a list whose value and label are plain fields: those columns, each
     pair once, sorted, instead of every column of every row: `[area]` on millions of rows
     is the normal case. None for anything else, which reads the rows, and for a query with
-    an ORDER BY of its own: its order is the list's."""
+    an ORDER BY of its own: its order is the list's. A question to a semantic model is narrowed to the attributes the list
+    is made of and no measure (the model answers it with its distinct groups, as the reader's rows allow:
+    docs/specs/semantic-model-consumers.md, «Filters, parameters and clicks»)."""
+    if isinstance(spec, dict) and isinstance(spec.get("semantic"), dict):
+        return _only_attributes(spec, value, label, calculated)
     if not isinstance(spec, dict) or "input_key" not in spec:
         return None
     if any(op.get("type") == "sql" and re.search(r"\border\s+by\b", str((op.get("params") or {}).get("query")), re.I)
@@ -177,6 +181,26 @@ def _only_shown(spec: Any, value: str, label: str | None, calculated: set[str]) 
     columns = list(dict.fromkeys(n.name for n in nodes))
     return {**spec, "operations": [*(spec.get("operations") or []), {"type": "select", "params": {"columns": columns}},
                                    {"type": "unique", "params": {}}, {"type": "sort", "params": {"by": columns}}]}
+
+
+def _only_attributes(spec: dict, value: str, label: str | None, calculated: set[str]) -> dict | None:
+    """A model's question for a list whose value and label are plain attributes it asks: those, no measure, no
+    sort of its own (they come ascending), the filters it has kept. None for anything else, which reads the dataset."""
+    payload = spec["semantic"]
+    question = payload.get("question")
+    if not isinstance(question, dict):
+        return None
+    try:
+        nodes = [rd.parse(t) for t in (label, value) if t]
+    except ex.ExpressionError:
+        return None
+    asked = set(question.get("attributes") or [])
+    if not nodes or not all(isinstance(n, ex.Field) and n.name not in calculated and n.name in asked for n in nodes):
+        return None
+    columns = list(dict.fromkeys(n.name for n in nodes))
+    narrowed = {**question, "attributes": columns, "measures": [], "columns": [],
+                "sort": [{"by": c, "direction": "asc"} for c in columns]}
+    return {**spec, "semantic": {**payload, "question": narrowed}}
 
 
 def choices(definition: dict, dataset: str, datasets: dict[str, dict], params: dict[str, Any] | None, value: str,

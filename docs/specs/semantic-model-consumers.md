@@ -320,6 +320,44 @@ about the model, its tables or its rules. A report render stops with the same se
     dataset is **not** touched by the click is not asked.
 - **Refresh** (by hand, interval) and the **cache** work as for every dataset («Cache» below). A wall screen shows the **rows of the
   account it is signed in as**.
+#### How piece 7 does it (decisions where the text above left room)
+
+- **A tile touched by a click reads a dataset of its own.** For each tile whose dataset reads the same model as a clicked tile, the
+  gateway makes a dataset (`__click_<hash>`: the same source, fields and calculated fields, named by the dataset and the clicks that
+  touch it, never by who asks) whose question is the dataset's own with the clicks' filters added after its filters; the definition
+  the engine gets points those tiles at it. Tiles on one dataset touched by the same clicks share one read; the tile clicked
+  keeps its dataset and its bars, and reads another only when a click on another tile touches it. Nothing is filtered in DuckDB: the
+  engine reads the new dataset as any other, and the cache's key is the compiled question, so it holds the filter and nobody.
+- **The click says which dataset it was judged on** (`base`, written by the gateway, never by the browser): the values of a click
+  are judged on the rows of the dataset it was made on, not on those another click left, as for any dataset.
+- **Which values**: every level of the tile's category, split or groups is an attribute, `attribute in values` (`is_null` for the
+  empty group); a value the attribute cannot hold (a text for a number) is left out as one that is gone is. The filters are ANDed,
+  so the values of a click on a split or on nested groups must make a full grid (every combination of the values of each level):
+  anything else is a 422, and the strip says so. The empty group is chosen alone at its level.
+- **A value that is gone is dropped, before anything is asked.** The gateway asks the model, as the reader, which of the chosen values
+  are there (the clicked dataset's own question, narrowed to the attributes of the click, no measure, its filters and the click's),
+  and keeps those; with none left the click counts for nothing (the others are not filtered, and the tile clicked says nothing is
+  chosen). So it holds for the screen, the PDF, a scheduled send and a share link alike. If the model cannot answer, or its answer
+  does not hold the attribute, the click stays as it came and the engine judges it on its rows. A value the attribute cannot hold
+  (a text for a number, an integer past 64 bits) is the same: it matches nothing. A click that filters nothing is still told to
+  the engine as a click on a model (`base`), so that it never cuts rows by itself.
+- **What the reader sees of the grid rule.** On a chart with a split (or a table with nested groups) a plain click chooses one
+  `[category, series]` pair; with Ctrl or Cmd the values chosen must make a full grid, every category with every series chosen
+  (two categories and two series are four pairs). Anything else is refused: the strip says «On a model the values chosen must go
+  together in every combination: choose them one level at a time» and the click is not made. A link or an API request with such
+  values answers 422.
+- **Which clicks count.** The gateway drops the clicks on a tile whose dataset the reader may not read, and those on a tile that
+  names, as a text in an expression (`SUM([x], "name")`), a dataset the reader may not read. The engine decides the same with its
+  own list of the datasets a tile reads (aggregates and LOOKUP, through the calculated fields); the gateway looks at the text only,
+  so it may drop a click the engine would have kept (a name written in a place the engine does not read) and never the reverse
+  that matters: every click on a model is told to the engine with its `base`, usable or not, so the engine never cuts rows by one.
+- **Choices**: a list from a model dataset reads the question narrowed to the attribute it is made of, no measure, sorted, without the
+  filter the parameter fills and with the reader's rows. A value that is an expression reads the dataset whole.
+- **A clicked attribute beyond a many-to-many join** needs no special care: each dataset made by clicks is prepared with the click's
+  filters among its own, so the choice between the wide table a run wrote and the model's own tables already counts them.
+- **The gateway and the engine meet in a fixture** (`backend/tests/fixtures/dashboard_model_click.json`): the Go test that writes the
+  definition and the clicks of a plan (`UPDATE_GOLDEN=1`) and the Python test that loads and computes them share it.
+
 
 ### Going out of a dashboard
 

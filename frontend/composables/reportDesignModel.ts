@@ -149,11 +149,15 @@ export type DItem = DText | DImage | DLine | DRect | DTable | DChart | DKpi | DC
 export interface DField { name: string; type: string }
 export interface DCalculated { name: string; expr: string }
 export interface DFilter { column: string; op: string; value?: unknown }
+/** A filter of a model's question (docs/specs/semantic-model-consumers.md): an attribute of the model, not a column. */
+export interface DModelFilter { attribute: string; op: string; value?: unknown }
+export interface DModelSort { by: string; direction?: 'asc' | 'desc' }
 export type DSource =
   | { kind: 'sql'; sql: string; connection_id: number | null; engine: string | null }
   | { kind: 'datasource'; datasource_id: number; filters?: DFilter[] }
   | { kind: 'view'; view_id: number; filters?: DFilter[] }
   | { kind: 'sql_script'; script_id: number }
+  | { kind: 'semantic_model'; model_id: number; attributes?: string[]; measures?: string[]; filters?: DModelFilter[]; sort?: DModelSort[] }
 export interface DDataset { name: string; source: DSource; fields?: DField[]; calculated?: DCalculated[] }
 
 export type ParamType = 'text' | 'number' | 'date' | 'boolean'
@@ -800,7 +804,7 @@ export function setChoiceFilter(def: DDefinition, c: {
 export function alignFilterOps(def: DDefinition, param: string, multi: boolean) {
   for (const d of def.datasets) {
     const src = d.source
-    if (src.kind !== 'datasource' && src.kind !== 'view') continue
+    if (src.kind !== 'datasource' && src.kind !== 'view' && src.kind !== 'semantic_model') continue
     for (const f of src.filters ?? []) if (filterParam(f.value) === param) f.op = opForParam(multi, f.op)
   }
 }
@@ -812,7 +816,7 @@ export function usesOfParam(def: DDefinition, param: string): { filters: string[
   const out = { filters: [] as string[], sql: [] as string[] }
   for (const d of def.datasets) {
     if (d.source.kind === 'sql' && braces.test(d.source.sql)) out.sql.push(d.name)
-    if (filteredBy(def, d.name, param)) out.filters.push(d.name)
+    if (filteredBy(def, d.name, param) || modelFilteredBy(d, param)) out.filters.push(d.name)
   }
   return out
 }
@@ -822,6 +826,67 @@ export function dropParamFilters(def: DDefinition, param: string) {
   for (const d of def.datasets) {
     const src = d.source
     if ((src.kind === 'datasource' || src.kind === 'view') && src.filters) src.filters = src.filters.filter((f) => filterParam(f.value) !== param)
+    if (src.kind === 'semantic_model' && src.filters) src.filters = src.filters.filter((f) => filterParam(f.value) !== param)
+  }
+}
+
+// ── a parameter that filters the datasets of a model ─────────────────────────
+// (docs/specs/semantic-model-consumers.md, «Filters, parameters and clicks»): there is no hidden global filter, what a
+// dataset reads is in its own source, so the same entry of `filters` is written into each dataset of the model that the
+// author ticks, and the choice's own list is read without it.
+
+/** Whether the dataset asks a model and has a filter on the parameter. */
+export function modelFilteredBy(d: DDataset, param: string): boolean {
+  return d.source.kind === 'semantic_model' && !!d.source.filters?.some((f) => filterParam(f.value) === param)
+}
+
+/** The attributes a dataset of a model has: the ones its source asks and the ones its fields say are attributes. */
+export function modelAttributes(d: DDataset): string[] {
+  if (d.source.kind !== 'semantic_model') return []
+  const fields = (d.fields ?? []) as (DField & { model?: { role?: string } })[]
+  return [...new Set([...(d.source.attributes ?? []), ...fields.filter((f) => f.model?.role === 'attribute').map((f) => f.name)])]
+}
+
+/** The datasets of the same model as `dataset` that have the attribute (that dataset first): what a choice may filter. */
+export function modelTargets(def: DDefinition, dataset: string | null | undefined, attribute: string): string[] {
+  const from = def.datasets.find((d) => d.name === dataset)?.source
+  if (!from || from.kind !== 'semantic_model') return []
+  return def.datasets.filter((d) => d.source.kind === 'semantic_model' && d.source.model_id === from.model_id && modelAttributes(d).includes(attribute))
+    .map((d) => d.name).sort((a, b) => Number(b === dataset) - Number(a === dataset))
+}
+
+/** The datasets of the model that the parameter filters now, by that attribute. */
+export function modelFilteredNow(def: DDefinition, dataset: string | null | undefined, attribute: string, param: string): string[] {
+  return modelTargets(def, dataset, attribute).filter((n) => {
+    const src = def.datasets.find((d) => d.name === n)?.source
+    return src?.kind === 'semantic_model' && !!src.filters?.some((f) => f.attribute === attribute && filterParam(f.value) === param)
+  })
+}
+
+/** The same filter on the parameter, `attribute = {param}` (`in` for a list), in each dataset of the model that is ticked, and
+ *  off the other datasets of that model (and off the attribute the list had before: `was`). Nothing else of a source moves. */
+export function setModelFilters(def: DDefinition, c: {
+  param: string; multi: boolean; dataset: string | null; attribute: string | null; ticked: string[]
+  was?: { dataset: string | null; attribute: string | null } | null
+}) {
+  const cites = (f: DModelFilter, attribute: string | null) => filterParam(f.value) === c.param && f.attribute === attribute
+  const before = c.was && (c.was.dataset !== c.dataset || c.was.attribute !== c.attribute) ? c.was : null
+  if (before?.attribute) {
+    for (const name of modelTargets(def, before.dataset, before.attribute)) {
+      const src = def.datasets.find((d) => d.name === name)?.source
+      if (src?.kind === 'semantic_model' && src.filters) src.filters = src.filters.filter((f) => !cites(f, before.attribute))
+    }
+  }
+  if (!c.attribute) return
+  for (const name of modelTargets(def, c.dataset, c.attribute)) {
+    const src = def.datasets.find((d) => d.name === name)?.source
+    if (!src || src.kind !== 'semantic_model') continue
+    const has = (src.filters ?? []).some((f) => cites(f, c.attribute))
+    if (!c.ticked.includes(name)) {
+      if (has) src.filters = (src.filters ?? []).filter((f) => !cites(f, c.attribute))
+    } else if (!has) {
+      src.filters = [...(src.filters ?? []), { attribute: c.attribute, op: c.multi ? 'in' : '=', value: `{${c.param}}` }]
+    }
   }
 }
 

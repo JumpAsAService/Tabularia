@@ -14,7 +14,8 @@ import RdExprInput from '~/components/report/designer/RdExprInput.vue'
 import RdSeg from '~/components/report/designer/RdSeg.vue'
 import { useDesign, useDesignWords } from '~/composables/reportDesignStore'
 import {
-  NAME_RE, PARAM_TYPES, RESERVED_PARAMS, alignFilterOps, filteredBy, plainField, setChoiceFilter, sqlFilterLine, typeOfField, type DParameter, type ParamType,
+  NAME_RE, PARAM_TYPES, RESERVED_PARAMS, alignFilterOps, filteredBy, modelFilteredNow, modelTargets, plainField, setChoiceFilter, setModelFilters, sqlFilterLine,
+  typeOfField, type DParameter, type ParamType,
 } from '~/composables/reportDesignModel'
 import { renameEverywhere } from '~/composables/reportExpressions'
 import { useConnections } from '~/composables/useConnections'
@@ -41,6 +42,8 @@ interface Draft {
   labelExpr: string
   /** the choice filters the dataset of the list */
   filterIt: boolean
+  /** the datasets of the list's model the choice filters, when the list reads a model's attribute (`null`: all that have it) */
+  modelTicked: string[] | null
 }
 const draft = ref<Draft | null>(null)
 let opened = ''
@@ -74,6 +77,8 @@ watch(() => props.open, (o) => {
     labelExpr: c && 'dataset' in c ? c.label ?? '' : '',
     // on for a list being made; one that is there says what its dataset does
     filterIt: c && 'dataset' in c ? filteredBy(store.doc.value, c.dataset, p!.name) : true,
+    // a list being made filters every dataset of its model that has the attribute; one that is there says which it filters
+    modelTicked: c && 'dataset' in c ? modelFilteredNow(store.doc.value, c.dataset, plainField(c.value) ?? '', p!.name) : null,
   }
   opened = JSON.stringify(draft.value)
   listWas = c && 'dataset' in c ? { dataset: c.dataset, column: plainField(c.value) } : null
@@ -116,6 +121,18 @@ const filterSays = computed(() => {
   ].join(' ')
 })
 const listKind = computed(() => listSource.value?.source.kind ?? null)
+// a list taken from an attribute of a model: the choice may filter the datasets of that model, each one that is ticked
+const modelAttribute = computed(() => (listKind.value === 'semantic_model' ? filterColumn.value : null))
+const modelOthers = computed(() => (modelAttribute.value ? modelTargets(store.doc.value, draft.value?.dataset, modelAttribute.value) : []))
+const modelChecked = computed(() => draft.value?.modelTicked ?? modelOthers.value)
+function tick(name: string, on: boolean) {
+  const d = draft.value
+  if (!d) return
+  const now = new Set(modelChecked.value)
+  if (on) now.add(name)
+  else now.delete(name)
+  d.modelTicked = modelOthers.value.filter((n) => now.has(n))
+}
 /** a datasource or a view, by a field of the data or with a filter on the parameter already */
 const canTick = computed(() => (listKind.value === 'datasource' || listKind.value === 'view')
   && (!!filterColumn.value || filteredBy(store.doc.value, draft.value?.dataset, draft.value?.name ?? '')))
@@ -207,6 +224,13 @@ function apply() {
   if (d.choices === 'dataset') {
     setChoiceFilter(doc, { param: p.name, multi: d.multi, dataset: d.dataset, column: filterColumn.value, on: d.filterIt, was: listWas })
   }
+  // the filters on the datasets of a model: written for a list that reads its attribute, and taken off when the list no longer does
+  // (another attribute, a datasource, fixed choices): they were written for it
+  const reads = d.choices === 'dataset' ? modelAttribute.value : null
+  if (reads || listWas?.column) {
+    setModelFilters(doc, { param: p.name, multi: d.multi, dataset: reads ? d.dataset : null, attribute: reads, ticked: reads ? modelChecked.value : [],
+      was: listWas && { dataset: listWas.dataset, attribute: listWas.column } })
+  }
   store.problems.value = store.problems.value.filter((x) => x.parameter !== old)
   emit('close')
 }
@@ -290,6 +314,13 @@ function rename(old: string, name: string) {
             <label class="rp-check"><input v-model="draft.filterIt" type="checkbox" role="switch" /> {{ $t('reportDesigner.param.filterIt') }}</label>
             <p class="rp-help">{{ filterSays }}</p>
           </template>
+          <div v-else-if="modelAttribute" class="rp-f">
+            <span>{{ $t('reportDesigner.param.modelFilter') }}</span>
+            <label v-for="n in modelOthers" :key="n" class="rp-check">
+              <input type="checkbox" :checked="modelChecked.includes(n)" @change="tick(n, ($event.target as HTMLInputElement).checked)" /> {{ n }}
+            </label>
+            <p class="rp-help">{{ modelOthers.length ? $t('reportDesigner.param.modelFilterHelp', { attribute: modelAttribute }) : $t('reportDesigner.param.modelFilterNone', { attribute: modelAttribute }) }}</p>
+          </div>
           <p v-else-if="listKind === 'datasource' || listKind === 'view'" class="rp-help">{{ $t('reportDesigner.param.filterItField') }}</p>
           <p v-else-if="sqlUses" class="rp-help">{{ $t('reportDesigner.param.sqlUses', { param: braced }) }}</p>
           <template v-else-if="sqlLine">

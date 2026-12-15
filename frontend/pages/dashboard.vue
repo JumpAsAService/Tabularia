@@ -42,7 +42,7 @@ import {
   type ReportFormValue, type ReportHotspot, type ReportParameter, type ReportState,
 } from '~/composables/useReports'
 import {
-  askedAfterClicks, clickAfter, clickLabel, clickSends, clicksInQuery, clicksQuery, hasFilters, namingTheDataset, sameClicks, settledClicks, valueText,
+  askedAfterClicks, clickAfter, clickLabel, clickSends, clicksInQuery, clicksQuery, hasFilters, markModelTiles, modelValuesProblem, namingTheDataset, sameClicks, settledClicks, valueText,
   type ClickSide, type ClickValue, type TileClick,
 } from '~/composables/dashboardClicks'
 import DashboardClicks from '~/components/dashboard/DashboardClicks.vue'
@@ -80,7 +80,8 @@ const notFound = ref(false)
 const loadError = ref('')
 // a share link's page knows no folder (and may not ask for them)
 const folderPath = computed(() => (detail.value && !host ? folderPaths.pathOf(detail.value.project_id) ?? '' : ''))
-const tiles = computed(() => detail.value?.content.tiles ?? [])
+// a tile of a model's dataset says which model it reads, and cannot filter by what is not an attribute of it (dashboardClicks.ts)
+const tiles = computed(() => markModelTiles(detail.value?.content.tiles ?? [], detail.value?.content.datasets ?? []))
 const tileIds = computed(() => tiles.value.map((tile) => tile.id as string))
 const ctx = computed(() => dashboardCtx(ui.value, detail.value?.content.locale || 'en', t))
 const announce = ref('')
@@ -154,6 +155,8 @@ const canClick = computed(() => hasFilters(tiles.value))
 // what the screen said of a value when it was clicked: a table's other page does not say it any more
 const saidOf = new Map<string, string>()
 const saidKey = (tile: string, on: ClickSide, value: ClickValue) => `${tile}|${on}|${valueText(value)}`
+// why a click was not taken (on a model: the empty group beside other values), said in the strip
+const clickNote = ref('')
 
 function addressWith(next: TileClick[]) {
   return addressOf({ ...dashboardQuery(dashboardId.value!, parameters.value, chosen.value), ...clicksQuery(next) })
@@ -165,6 +168,15 @@ function pick(tile: string, on: ClickSide, value: ClickValue, add: boolean) {
   if (said !== undefined) saidOf.set(saidKey(tile, on, value), said)
   const next = clickAfter(clicks.value, tile, on, value, add)
   if (sameClicks(next, clicks.value)) return
+  // the server refuses these on a model (422): the strip says so and nothing is asked
+  const chosenHere = next.find((c) => c.tile === tile && c.on === on)
+  const refused = tiles.value.find((x) => x.id === tile)?.model != null && chosenHere ? modelValuesProblem(chosenHere.values) : null
+  if (refused) {
+    clickNote.value = t(refused === 'empty' ? 'dashboard.clickEmptyAlone' : 'dashboard.clickGrid')
+    announce.value = clickNote.value
+    return
+  }
+  clickNote.value = ''
   const name = said ?? String(value ?? t('report.emptyGroup'))
   const title = tiles.value.find((x) => x.id === tile)?.title ?? ''
   const still = next.some((c) => c.tile === tile && c.on === on && c.values.some((v) => valueText(v) === valueText(value)))
@@ -172,10 +184,12 @@ function pick(tile: string, on: ClickSide, value: ClickValue, add: boolean) {
   router.push({ path: here, query: addressWith(next) })
 }
 function dropClick(tile: string, on: ClickSide) {
+  clickNote.value = ''
   announce.value = t('dashboard.clickCleared')
   router.push({ path: here, query: addressWith(clicks.value.filter((c) => !(c.tile === tile && c.on === on))) })
 }
 function clearClicks() {
+  clickNote.value = ''
   announce.value = t('dashboard.clickCleared')
   router.push({ path: here, query: addressWith([]) })
 }
@@ -240,7 +254,7 @@ async function load() {
       }
     }
     formFromUrl()
-    clicks.value = clicksInQuery(route.query, found.content.tiles)
+    clicks.value = clicksInQuery(route.query, markModelTiles(found.content.tiles, found.content.datasets))
     // an old link: what it says of a tile gone or switched off leaves the address as well
     const inAddress = route.query as Record<string, unknown>
     const clean = { ...Object.fromEntries(Object.entries(inAddress).filter(([k]) => !k.startsWith('click.'))), ...clicksQuery(clicks.value) }
@@ -702,6 +716,7 @@ onBeforeUnmount(() => {
           :tiles="tiles"
           :slots="slots"
           :said-of="saidOf"
+          :note="clickNote"
           :hint="!wall"
           @remove="dropClick"
           @clear="clearClicks"

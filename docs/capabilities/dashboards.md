@@ -69,6 +69,15 @@ parameters says what is active, with a cross on each filter and **Clear all**.
   the bottom as it is, because the margin reads another dataset, with its own **Category**
   parameter and its own click on the donut. To filter several datasets with one choice, use
   a parameter that each of them reads.
+- On a **dataset that asks a semantic model** a click is a filter of the model's question, not a cut of rows: it filters
+  every other tile that reads **the same model**, whatever the grain of its dataset (the KPI of the whole company
+  included), and the model is asked again with it, so a ratio, a distinct count or a share of a total is right for what
+  was chosen. Only a plain attribute of the model can be clicked (a tile that groups by an expression does not filter);
+  the empty group can be chosen only alone; on a chart with a split, several values (with **Ctrl** or **Cmd**) must make a full
+  grid, every category with every series chosen, or the strip says so and the click is not made. A value that no longer
+  exists in the model is dropped, and a click with none left filters nothing. Each person's clicks read the rows they are allowed to see. A parameter filters the datasets of a model
+  the same way: the designer writes the filter into each dataset of the model that is ticked, and a list of choices
+  taken from an attribute of the model is the distinct values the reader can see.
 - A KPI, a text and an image do not filter. Neither do «Other», a waterfall's total, a
   gauge or a detail row of a table. The designer can turn a tile's filtering off (**A click
   filters the other tiles**).

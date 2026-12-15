@@ -28,7 +28,10 @@ rows are split by it as the tile itself splits them (`partition`), and those who
 values are kept: a value is only ever compared with a key, so nothing in it can be read as an
 expression, and NULL, a date or an int past what JavaScript holds are found like any other. A
 value not there is dropped, and a click with none left counts for nothing: the tile clicked says
-what stayed, in `chosen`. A click on a tile the reader may not read counts for nothing, whatever it
+what stayed, in `chosen`. A click on a tile of a dataset that asks a semantic model is not made of rows: the
+gateway turns it into a filter of the model's question and gives the tiles it touches a dataset of their own, the
+model asked again with it (docs/specs/semantic-model-consumers.md, «Filters, parameters and clicks»); here that click
+says which dataset it is judged on (`base`) and nothing else. A click on a tile the reader may not read counts for nothing, whatever it
 says (`clicks_of`): its expression may read what they may not, and it would tell them which values
 exist there. One that cannot be worked out says so in the tiles it touches: none of them shows its
 numbers as if nothing had been clicked.
@@ -140,7 +143,11 @@ def clicks_of(report: rd.Report, clicks: Iterable[dict], refused: dict[str, dict
         if refusal(reads, refused):
             continue
         written = [v for v in raw.get("values") or [] if len(v if isinstance(v, list) else [v]) <= len(levels)]
-        out.append(Click(it.id, on, dataset_of(report, it), levels, [v if isinstance(v, list) else [v] for v in written], written, reads))
+        # `base`: the gateway's word for a click on a model's dataset, whose tile reads a dataset of its own once other
+        # clicks narrow it: the values are judged on the rows of the dataset it was made on, not on what they leave
+        base = raw.get("base")
+        dataset = base if isinstance(base, str) and report.dataset(base) is not None else dataset_of(report, it)
+        out.append(Click(it.id, on, dataset, levels, [v if isinstance(v, list) else [v] for v in written], written, reads))
     return out
 
 
@@ -617,7 +624,13 @@ class Asked:
         items = [it for _, it in report.items() if only is None or it.id in only]
         needs = {it.id: rdata.used_datasets(report, [it]) for it in items}
         refusals = {it.id: stopped for it in items if (stopped := refusal(needs[it.id], refused))}
-        return cls(items, needs, clicks_of(report, clicks, refused), refusals)
+        usable = clicks_of(report, clicks, refused)
+        for it in items:
+            # the rows a click on this tile is judged on, when it is not the dataset the tile reads
+            judged = [c.dataset for c in usable if c.tile == it.id and c.dataset is not None]
+            if any(d not in needs[it.id] for d in judged):
+                needs[it.id] = list(dict.fromkeys([*needs[it.id], *judged]))
+        return cls(items, needs, usable, refusals)
 
     def to_read(self, report: rd.Report) -> list[str]:
         """Every dataset the tiles not refused read, once, in the order they are first needed."""

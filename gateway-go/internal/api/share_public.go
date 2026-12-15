@@ -669,7 +669,7 @@ func (s *sharedLink) comments(ctx context.Context, c *perm.Checker, def pyjson.O
 	doc := renderedDoc{item: s.item, definition: def, given: given}
 	where, ofReport := "report", true
 	if s.link.Kind == sharelinks.Dashboard {
-		doc.content, doc.definition = def, pyjson.Obj(dashboards.LaidOut(def).Value("definition"))
+		doc.content, doc.definition = def, pyjson.Obj(dashboards.LaidOut(def, nil).Value("definition"))
 		where, ofReport = "dashboard", false
 	}
 	dt := pyjson.Object{}

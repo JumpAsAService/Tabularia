@@ -314,6 +314,8 @@ each query costs money, so this is a requirement, not an optimization.
 - A click on a bar, slice, point, heatmap cell, a row of a group or a matrix header filters the
   **other** tiles on the **same dataset**. Ctrl or Cmd adds a value. The tile clicked is not
   filtered: it keeps its bars and highlights the chosen ones.
+- On a tile of a dataset that asks a semantic model the click is a filter of the model's question, added to every other tile
+  that reads the same model (docs/specs/semantic-model-consumers.md, «Filters, parameters and clicks»).
 - A strip under the parameters says what is active, `By area: Nord-Est ×`, with **Clear all**.
 - `filters_others` on a tile turns it off. A KPI, a text and an image do not filter.
 - **The browser sends a tile's id and values, never an expression.** The server takes the

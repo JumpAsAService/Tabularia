@@ -324,7 +324,7 @@ func (q *queue) cellDocuments(ctx context.Context, user *auth.User, cfg pyjson.O
 		}
 		def, printed := content, pyjson.Object(nil)
 		if boards {
-			printed = dashboards.LaidOut(content)
+			printed = dashboards.LaidOut(content, nil)
 			def = pyjson.Obj(printed.Value("definition"))
 		}
 		var groupID any

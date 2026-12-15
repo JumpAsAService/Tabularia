@@ -179,8 +179,15 @@ type ModelPreparer interface {
 	// checks the model is still readable with its publisher's authority and chooses the engine, and answers what the engine
 	// reads (`{"semantic": …}`, the body of its question). `noRules`, when not nil, says why a model with row rules is not
 	// to be read here. A *Refusal with Model says what is wrong with the model in words; any other error is the gateway's.
-	PrepareDataset(ctx context.Context, c *perm.Checker, m *semanticmodels.Model, dataset string, q semanticmodels.Question,
+	ModelRows
+	PrepareDataset(ctx context.Context, c *perm.Checker, m *semanticmodels.Model, dataset, of string, q semanticmodels.Question,
 		noRules func(model string) string) (*ModelRead, error)
+}
+
+// ModelRows is what a prepared question answers, for the checks the plan of a dashboard makes of the values a click chose
+// (`payload`: what PrepareDataset made, its question changed). An error is the model not answering: nothing is concluded.
+type ModelRows interface {
+	Rows(ctx context.Context, payload pyjson.Object, restricted bool) ([]map[string]any, error)
 }
 
 // ModelRead is a prepared dataset: what the engine reads, whether the reader may not read every table the model reads
@@ -299,6 +306,15 @@ func (rs *Resolver) finishModel(ctx context.Context, p *Plan, values pyjson.Obje
 	if err != nil {
 		return nil, err
 	}
+	// what clicks on other tiles chose (`click`, made by the dashboard's plan): values the reader gave, never read as a
+	// parameter or a placeholder, so they are written here and not in the source's filters
+	for _, f := range list(or(get(p.Source, "click"), []any{})) {
+		text, err := pyjson.Dumps(f, pyjson.Options{Compact: true})
+		if err != nil {
+			return nil, err
+		}
+		filters = append(filters, json.RawMessage(text))
+	}
 	q := semanticmodels.Question{Measures: texts2(get(p.Source, "measures")), Attributes: texts2(get(p.Source, "attributes")), Filters: filters}
 	for _, s := range list(or(get(p.Source, "sort"), []any{})) {
 		text, err := pyjson.Dumps(s, pyjson.Options{Compact: true})
@@ -307,7 +323,11 @@ func (rs *Resolver) finishModel(ctx context.Context, p *Plan, values pyjson.Obje
 		}
 		q.Sort = append(q.Sort, json.RawMessage(text))
 	}
-	read, err := rs.Models.PrepareDataset(ctx, rs.C, p.Model, p.Name, q, rs.NoRowRules)
+	of := "" // the dataset a click made this one of; none for a dataset of the definition
+	if v := get(p.Source, "click_of"); v != nil {
+		of = pystr.Str(v)
+	}
+	read, err := rs.Models.PrepareDataset(ctx, rs.C, p.Model, p.Name, of, q, rs.NoRowRules)
 	if err != nil {
 		return nil, err
 	}
