@@ -48,6 +48,7 @@ from typing import Any, Callable, Iterable
 
 from app.core import placeholders as ph
 from app.reports import formats
+from app.reports.errors import NotAdditive
 
 MAX_EXPRESSION_CHARS = 4000
 MAX_DEPTH = 64
@@ -1308,6 +1309,31 @@ def _running(name: str, values: list[Any]) -> list[Any]:
     return out
 
 
+ADDITIVE_GUARD = "additive_guard"  # in a render's memo: {dataset: (measures that do not add up, attributes beyond a
+# many-to-many join, every measure)} of the datasets that ask a semantic model (definition.py, `model_guards`)
+
+
+def additive_net(ctx: "Context", dataset: str | None, arg: Node | None, rows: list) -> None:
+    """The backstop of the additive rules for rows the interpreter holds (frames.Family does it for those in DuckDB): an
+    aggregate over a measure that does not add up reads one row, and over any measure not two values of an attribute
+    beyond a many-to-many join; NotAdditive otherwise."""
+    guard = ctx.memo.get(ADDITIVE_GUARD)
+    if not guard or arg is None or dataset not in guard or len(rows) < 2:
+        return
+    bad, many, measures = guard[dataset]
+    read = fields_of(arg) & bad
+    if read:
+        raise NotAdditive(f"«{sorted(read)[0]}» cannot be summed or averaged across rows of the model: a group of this element "
+                          f"has more than one row of the dataset «{dataset}». Add a dataset of the model at the grain of this "
+                          "element")
+    if fields_of(arg) & measures:
+        for a in sorted(many):
+            if len({repr(r.get(a)) for r in rows}) > 1:
+                raise NotAdditive(f"«{a}» of the dataset «{dataset}» is beyond a many-to-many join, so its rows overlap: a "
+                                  "group of this element holds more than one of its values. Keep it in the grouping of this "
+                                  "element, or ask the model without it")
+
+
 class Evaluator:
     """Walks a checked tree. One instance per render; contexts carry the rows."""
 
@@ -1445,6 +1471,7 @@ class Evaluator:
         if arg is None:
             value = len(rows)
         else:
+            additive_net(ctx, named if whole else ctx.dataset, arg, rows)
             value = _aggregate(fn, self._values(arg, ctx.at(dataset=named) if whole else ctx, rows))
         # the rows and the tree are kept alive with the key: neither id is reused while it is here
         ctx.memo[key] = (rows, node, value)
@@ -1559,6 +1586,7 @@ class Evaluator:
             hit = ctx.memo.get(key)
             if hit is None or hit[0] is not rows or hit[1] is not inner:
                 fn, arg = measure(inner, False)
+                additive_net(ctx, ctx.dataset, arg, rows)
                 values = self._values(arg, ctx, rows) if arg is not None else [1] * len(rows)
                 hit = (rows, inner, _running(fn, values))
                 ctx.memo[key] = hit

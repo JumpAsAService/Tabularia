@@ -106,7 +106,7 @@ cache and render. A model is **one more kind of dataset**, whose rows are the an
   (the client's copy is never trusted); «Refresh fields» rewrites them. They exist so that the check of an expression needs no
   model, as a datasource's `fields` do.
 - **`calculated`** are the report's: expressions per row of the answer. A calculated field over a model dataset is `reagg: "sum"`
-  only when it is a linear combination (see below) of columns that are; otherwise `null`.
+  only when it is one column that is, times a literal (see below); otherwise `null`.
 - A column is named as the model names it: `[Ricavi]`, `[Data ordine.year]`. The expression language already takes any text inside
   the brackets (a doubled `]` escapes), so no renaming is needed. A calculated field may not take the name of a column (as today).
 - Limits: a definition keeps its 10 datasets and 40 tiles; a model dataset counts as one.
@@ -145,8 +145,12 @@ expression, the run).
 **Class `sum`** (rolled up with `SUM`): the expanded expression is a **linear combination** of aggregates, that is a sum of terms
 `k × A` where each `A` is `SUM(x)`, `COUNT(x)`, `COUNT()`, `SUMIF(…)` or `COUNTIF(…)`, `k` a numeric literal (it may be negative, a
 fraction, `1`), and **no constant term** (`SUM(x) + 1` is not additive: the 1 would be added once per group). Allowed around the
-terms: `+`, `-`, unary `-`, multiplication or division **by a literal**, parentheses. Example: `SUM([sales.amount]) - SUM([sales.cost])`,
-`SUM(x) / 100`, `-COUNT()`, `2 * COUNTIF(…) + SUM(y)`. (`SUMIF` and `COUNTIF` are `SUM` and `COUNT` of an `IF`, as the reports define them.)
+terms: `+`, `-`, unary `-`, multiplication or division **by a literal**, parentheses. Example: `SUM([sales.amount])`,
+`SUM(x) / 100`, `-COUNT()`, `COUNT() - COUNTIF(…)`. (`SUMIF` and `COUNTIF` are `SUM` and `COUNT` of an `IF`, as the reports define them.)
+**With more than one term, every term must be a `COUNT` or a `COUNTIF`**: a `SUM` or a `SUMIF` of a cell with nothing to add is
+NULL, a NULL term makes the whole cell NULL, and the other terms of that cell would be lost when the cells are added up
+(`SUM([amount]) - SUM([cost])` over a cell where every cost is NULL). So a margin `SUM(a) - SUM(b)` is not additive: a total of it is
+asked of the model. A calculated field of the report is `sum` only when it is **one** `sum` column times a literal, for the same reason.
 
 **Class `min`** (rolled up with `MIN`): the expanded expression is exactly one `MIN(x)` and nothing else (a name of another measure
 that is itself class `min` counts as the aggregate it names). **Class `max`**: the same with `MAX`. Not allowed: any arithmetic
@@ -561,7 +565,7 @@ permissions table), as the model's own.
 **Oracles (the reason this spec is safe):**
 
 - **A re-aggregated total equals the model at the total's grain.** For each additive shape: `SUM`, `COUNT`, `COUNT()`, `SUMIF`,
-  `COUNTIF`, `SUM(a) - SUM(b)`, `2 * SUM(x)`, `-SUM(x)`, `SUM(x) / 100`, a reference to another additive measure, `MIN`, `MAX`: the
+  `COUNTIF`, `COUNT() - COUNTIF(…)`, `2 * SUM(x)`, `-SUM(x)`, `SUM(x) / 100`, a reference to another additive measure, `MIN`, `MAX`: the
   report total of a column of a dataset by Region × Month, computed by DuckDB, equals the model's answer at no attributes (decimals
   within 1e-9 relative, wholes exact), **and** a group's footer equals the model at that group's grain.
 - **A distinct count is never summed.** A fixture where customers buy in several months: `Clienti` by Region × Month cannot be

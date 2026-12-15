@@ -386,6 +386,10 @@ class _Builder:
         self.data = data
         self.loc = ctx.loc
         self.ev = ex.Evaluator()
+        # the datasets that ask a model: what the interpreter's aggregates may not re-aggregate (the net of the additive rules)
+        guards = rd.model_guards(report, {n: ds.model_classes for n, ds in data.items() if getattr(ds, "model_classes", None)})
+        if guards:
+            ctx.memo[ex.ADDITIVE_GUARD] = guards
         names = [d.name for d in report.datasets]
         self.py = PyData(data, self.ev)
         self.ctx_py = ctx.at(datasets=_Datasets(names, self.py.rows))

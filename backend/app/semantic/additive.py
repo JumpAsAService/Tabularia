@@ -7,7 +7,11 @@ expressions, as the compiler does), and is the same everywhere.
 
     "sum"   a linear combination of SUM / COUNT / COUNT() / SUMIF / COUNTIF: a sum of terms `k × A` with `k` a numeric
             literal (negative, a fraction, 1) and NO constant term (`SUM(x) + 1` would add the 1 once per group).
-            Around the terms: `+`, `-`, unary `-`, multiplication by a literal, division by a literal.
+            Around the terms: `+`, `-`, unary `-`, multiplication by a literal, division by a literal. With MORE than
+            one term every term must be a COUNT or a COUNTIF: a SUM or a SUMIF of a cell with no value to add is NULL,
+            and a NULL term makes the whole cell NULL, so the other terms of that cell would be lost when the cells
+            are added up (`SUM(a) - SUM(b)` over a cell where every `b` is NULL). One SUM alone is exact: a NULL
+            cell is a cell with nothing to add.
     "min"   exactly one `MIN(x)` and nothing around it.
     "max"   exactly one `MAX(x)` and nothing around it.
     None    everything else, never re-aggregated: AVG, COUNTDISTINCT, any other aggregate, non-linear arithmetic,
@@ -35,6 +39,8 @@ SUM, MIN, MAX = "sum", "min", "max"
 CONTEXT_NAMES = frozenset({"TOTAL", "PERCENT", "UNFILTERED", "RUNNING", "PREVIOUS", "PREVIOUSYEAR", "YTD"})
 # the aggregates a linear combination is made of
 _LINEAR_AGGREGATES = frozenset({"SUM", "COUNT", "SUMIF", "COUNTIF"})
+# the ones that are never NULL (0 over a cell with nothing to count): the only ones a combination of terms may hold
+_NEVER_NULL = frozenset({"COUNT", "COUNTIF"})
 
 
 def _number(node: ex.Node) -> float | None:
@@ -103,7 +109,12 @@ def classify_text(model: Model, name: str, text: str, semi: tuple = ()) -> str |
             return None
     if isinstance(tree, ex.Call) and tree.name in ("MIN", "MAX"):
         return MIN if tree.name == "MIN" else MAX
-    return SUM if _linear(tree) else None
+    if not _linear(tree):
+        return None
+    terms = [n.name for n in formulas._walk(tree) if isinstance(n, ex.Call) and n.name in _LINEAR_AGGREGATES]
+    if len(terms) > 1 and any(t not in _NEVER_NULL for t in terms):
+        return None  # a NULL term would drop the others of its cell (module docstring)
+    return SUM
 
 
 def classify(model: Model, name: str) -> str | None:

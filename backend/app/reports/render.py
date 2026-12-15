@@ -97,7 +97,7 @@ def render(definition: dict, datasets: dict[str, dict], params: dict[str, Any] |
 
     data = rdata.read(report, datasets or {}, limits.max_rows, read)
     columns = {name: ds.columns for name, ds in data.items()}
-    problems = rd.problems(report, columns)
+    problems = rd.problems(report, columns, live=rdata.live_of(data))
     if problems:
         raise ReportError(f"the report does not fit its data: {problems[0]}")
     m = _model(report, data, values, ctx, state=state, title=title, max_pages=limits.max_pages,

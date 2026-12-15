@@ -24,6 +24,13 @@ class ModelUnavailable(ReportError):
     code = "model"
 
 
+class NotAdditive(ReportError):
+    """An aggregate that adds up, averages or compares the cells of a measure of a semantic model that does not add up
+    (a ratio, a distinct count...): the tile's `code` is `not_additive`."""
+
+    code = "not_additive"
+
+
 class OverCap(ReportError):
     """A dataset with more rows than a report reads."""
 

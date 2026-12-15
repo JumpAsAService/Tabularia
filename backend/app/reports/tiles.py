@@ -671,13 +671,17 @@ class Reading:
         # the tile's expressions against the columns the data really has
         columns = {name: ds.columns for name, ds in self.data.items()}
         self.wrong: dict[str, str] = {}
-        for p in rd.problems(report, columns):
+        self.wrong_code: dict[str, str] = {}  # what a tile says it is, when it is not the usual `error`
+        for p in rd.problems(report, columns, live=rdata.live_of(self.data)):
             if p.item is None:
                 where = next((d.name for d in report.datasets if p.field.startswith(f"datasets[{d.name}]")), None)
                 if where is not None:
-                    self.failed.setdefault(where, _failure(f"The dataset «{where}»: {p}"))
+                    self.failed.setdefault(where, _failure(f"The dataset «{where}»: {p}", p.code or "error"))
                 continue
-            self.wrong.setdefault(p.item, str(p))
+            if p.item not in self.wrong:
+                self.wrong[p.item] = str(p)
+                if p.code:
+                    self.wrong_code[p.item] = p.code
 
     def stopped(self, it: Any) -> dict | None:
         """What stops this tile before anything is worked out; None when nothing does."""
@@ -690,7 +694,7 @@ class Reading:
         for c in touching(it.id, dataset_of(self.report, it), self.needs[it.id], self.usable):
             if c.tile in self.wrong or any(n in self.failed for n in c.reads):
                 return _failure(f"The click on «{c.tile}» cannot be applied: its tile cannot read its data. Clear that click")
-        return _failure(_said(self.wrong[it.id], it.id)) if it.id in self.wrong else None
+        return _failure(_said(self.wrong[it.id], it.id), self.wrong_code.get(it.id, "error")) if it.id in self.wrong else None
 
     def read_when(self, it: Any) -> tuple[str, bool]:
         """When the rows of a tile were read from their source (the oldest of them), and

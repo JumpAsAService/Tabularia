@@ -125,6 +125,9 @@ class Parameter(_Model):
 class FieldInfo(_Model):
     name: str = Field(min_length=1, max_length=256)
     type: str = Field("", max_length=200)
+    # of a dataset that asks a semantic model, what the column is: {"role": "attribute" | "measure", "reagg": "sum" | "min" |
+    # "max" | None, "many": bool} (the gateway writes it at every save, docs/specs/semantic-model-consumers.md)
+    model: dict | None = None
 
 
 class Calculated(_Model):
@@ -430,10 +433,13 @@ class Problem:
     field: str = ""
     pos: int | None = None
     length: int = 0
+    code: str = ""  # what a tile says it is when this stops it ("not_additive"); none: the usual one
 
     def as_dict(self) -> dict:
-        return {"item": self.item, "field": self.field, "pos": self.pos, "length": self.length,
-                "message": self.message}
+        out = {"item": self.item, "field": self.field, "pos": self.pos, "length": self.length, "message": self.message}
+        if self.code:
+            out["code"] = self.code
+        return out
 
     def __str__(self) -> str:
         where = []
@@ -516,6 +522,204 @@ def group_names(groups: list[Group]) -> tuple[str | None, ...]:
     return tuple(out)
 
 
+# ── the additive rules of a dataset made from a model ────────────────────────
+# docs/specs/semantic-model-consumers.md, «Additive measures». A dataset of a model is the answer at a grain; an
+# aggregate that groups it more coarsely re-aggregates the column, which is exact only for a measure that adds up.
+NOT_ADDITIVE = "not_additive"
+
+
+@dataclass(frozen=True)
+class ModelColumn:
+    """What a column of a model's dataset is: `role` ("attribute" or "measure"), how a measure rolls up (`reagg`: "sum",
+    "min", "max" or None), and whether an attribute is beyond a many-to-many join."""
+
+    role: str
+    reagg: str | None = None
+    many: bool = False
+
+
+def _constant(node: ex.Node) -> float | None:
+    """The value of a constant made of numeric literals and `+ - * /`; None when it is not one."""
+    if isinstance(node, ex.Lit):
+        v = node.value
+        return None if isinstance(v, bool) or not isinstance(v, (int, float)) else float(v)
+    if isinstance(node, ex.Unary) and node.op == "-":
+        v = _constant(node.arg)
+        return None if v is None else -v
+    if isinstance(node, ex.Binary) and node.op in ("+", "-", "*", "/"):
+        a, b = _constant(node.left), _constant(node.right)
+        if a is None or b is None:
+            return None
+        if node.op == "/":
+            return None if b == 0 else a / b
+        return {"+": a + b, "-": a - b, "*": a * b}[node.op]
+    return None
+
+
+def _linear(node: ex.Node, cols: dict[str, ModelColumn]) -> bool:
+    """A linear combination, with literal coefficients and no constant term, of columns that are `sum`."""
+    if isinstance(node, ex.Field):
+        c = cols.get(node.name)
+        return c is not None and c.role == "measure" and c.reagg == "sum"
+    if isinstance(node, ex.Unary):
+        return node.op == "-" and _linear(node.arg, cols)
+    if isinstance(node, ex.Binary):
+        if node.op in ("+", "-"):
+            return _linear(node.left, cols) and _linear(node.right, cols)
+        if node.op == "*":
+            return (_constant(node.left) is not None and _linear(node.right, cols)) or \
+                   (_constant(node.right) is not None and _linear(node.left, cols))
+        if node.op == "/":
+            d = _constant(node.right)
+            return d is not None and d != 0 and _linear(node.left, cols)
+    return False
+
+
+def _has_aggregate(node: ex.Node) -> bool:
+    return any(c.name in ex.AGGREGATES or c.name in ("PERCENT", "RUNNING", "LOOKUP") for c in ex.calls_in(node))
+
+
+def _live_column(c: dict) -> ModelColumn | None:
+    role, reagg = c.get("role"), c.get("reagg")
+    if role not in ("attribute", "measure"):
+        return None
+    return ModelColumn(role, reagg if reagg in ("sum", "min", "max") and role == "measure" else None, bool(c.get("many")))
+
+
+def model_columns(d: Dataset, live: dict[str, dict] | None = None) -> dict[str, ModelColumn]:
+    """The columns of a dataset that asks a semantic model, with what the gateway wrote of each and what its calculated
+    fields are: one reading a measure column is a measure, `sum` when it is one `sum` column times a literal, the
+    class of the column it is when it is only that column, and not additive otherwise. Empty for any other dataset.
+    `live`: what the model says of its columns now ({name: {"role", "reagg", "many"}}, app/reports/data.py `live_classes`),
+    when the data was read: where it differs from what was saved, the stricter of the two stands."""
+    if d.source.get("kind") != "semantic_model":
+        return {}
+    cols: dict[str, ModelColumn] = {}
+    for f in d.fields:
+        m = f.model
+        if isinstance(m, dict) and m.get("role") in ("attribute", "measure"):
+            reagg = m.get("reagg")
+            cols[f.name] = ModelColumn(m["role"], reagg if reagg in ("sum", "min", "max") else None, bool(m.get("many")))
+    for n, raw in (live or {}).items():
+        now = _live_column(raw) if isinstance(raw, dict) else None
+        if now is None:
+            continue
+        kept = cols.get(n)
+        if kept is None or kept.role != now.role:
+            cols[n] = now
+        elif now.role == "measure":
+            cols[n] = ModelColumn("measure", kept.reagg if kept.reagg == now.reagg else None)
+        else:
+            cols[n] = ModelColumn("attribute", None, kept.many or now.many)
+    for c in d.calculated:
+        try:
+            node = parse(c.expr)
+        except ex.ExpressionError:
+            continue
+        reads = [cols[n] for n in ex.fields_of(node) if n in cols]
+        if not any(r.role == "measure" for r in reads):
+            cols[c.name] = ModelColumn("attribute")
+        elif isinstance(node, ex.Field):
+            cols[c.name] = ModelColumn("measure", cols[node.name].reagg)
+        elif not _has_aggregate(node) and _linear(node, cols) and len({n for n in ex.fields_of(node) if n in cols}) == 1:
+            # one column only, scaled: `[Ricavi] - [Costi]` is NULL in a row where either is (a cell with nothing to
+            # add), so its sum would lose the other one there (app/semantic/additive.py says the same of the model's)
+            cols[c.name] = ModelColumn("measure", "sum")
+        else:
+            cols[c.name] = ModelColumn("measure", None)
+    return cols
+
+
+def model_attributes(d: Dataset, cols: dict[str, ModelColumn], live: dict[str, dict] | None = None) -> list[str]:
+    """The attributes of a model's dataset: what its source lists, what its fields say and what the model answers."""
+    named = d.source.get("attributes")
+    out = [a for a in named if isinstance(a, str)] if isinstance(named, list) else []
+    out += [n for n, c in cols.items() if c.role == "attribute" and n not in out and any(f.name == n for f in d.fields)]
+    out += [n for n, c in (live or {}).items() if isinstance(c, dict) and c.get("role") == "attribute" and n not in out]
+    return out
+
+
+def model_aliases(d: Dataset, cols: dict[str, ModelColumn], attrs: list[str]) -> dict[str, str]:
+    """The calculated fields of a dataset that are no more than an attribute (`Anno2 = [Anno]`): they key a group as it does."""
+    out: dict[str, str] = {}
+    for c in d.calculated:
+        try:
+            node = parse(c.expr)
+        except ex.ExpressionError:
+            continue
+        if isinstance(node, ex.Field):
+            base = out.get(node.name, node.name)
+            if base in attrs:
+                out[c.name] = base
+    return out
+
+
+def not_additive_columns(report: Report, live: dict[str, dict[str, dict]] | None = None) -> dict[str, frozenset[str]]:
+    """Per dataset of a model, its measure columns that are never re-aggregated: what the run counts rows of."""
+    out: dict[str, frozenset[str]] = {}
+    for d in report.datasets:
+        bad = frozenset(n for n, c in model_columns(d, (live or {}).get(d.name)).items()
+                        if c.role == "measure" and c.reagg is None)
+        if bad:
+            out[d.name] = bad
+    return out
+
+
+def measure_columns(report: Report, live: dict[str, dict[str, dict]] | None = None) -> dict[str, frozenset[str]]:
+    """Per dataset of a model, all its measure columns."""
+    out: dict[str, frozenset[str]] = {}
+    for d in report.datasets:
+        got = frozenset(n for n, c in model_columns(d, (live or {}).get(d.name)).items() if c.role == "measure")
+        if got:
+            out[d.name] = got
+    return out
+
+
+def model_guards(report: Report, live: dict[str, dict[str, dict]] | None = None) -> dict[str, tuple]:
+    """What the run's backstop reads (frames.Family, expressions.additive_net): per dataset of a model, its measures that do
+    not add up, its attributes beyond a many-to-many join, and all its measures."""
+    bad, many, measures = not_additive_columns(report, live), many_columns(report, live), measure_columns(report, live)
+    return {n: (bad.get(n, frozenset()), many.get(n, frozenset()), measures.get(n, frozenset()))
+            for n in measures.keys() | many.keys()}
+
+
+def many_columns(report: Report, live: dict[str, dict[str, dict]] | None = None) -> dict[str, frozenset[str]]:
+    """Per dataset of a model, its attributes beyond a many-to-many join: no group of the run may hold two of their values."""
+    out: dict[str, frozenset[str]] = {}
+    for d in report.datasets:
+        many = frozenset(n for n, c in model_columns(d, (live or {}).get(d.name)).items() if c.role == "attribute" and c.many)
+        if many:
+            out[d.name] = many
+    return out
+
+
+def _aggregates(node: ex.Node, mode: str = "here", ref: ex.Call | str | None = None) -> Iterator[tuple[ex.Call, str, Any]]:
+    """The aggregates an expression writes, each with where its rows are (one never holds another): "here", the place it
+    is written in; "running", the rows a RUNNING goes over; "up", a PERCENT's denominator (`ref`: the group it names, if
+    any); "lookup", the rows of a LOOKUP's key (`ref`: the LOOKUP)."""
+    if isinstance(node, ex.Call):
+        if node.name in ex.AGGREGATES:
+            yield node, mode, ref
+        elif node.name == "RUNNING":
+            for a in node.args:
+                yield from _aggregates(a, "running", None)
+        elif node.name == "PERCENT":
+            group = node.args[1].value if len(node.args) > 1 and isinstance(node.args[1], ex.Lit) else None
+            yield from _aggregates(node.args[0], mode, ref)
+            yield from _aggregates(node.args[0], "up", group)
+        elif node.name == "LOOKUP":
+            yield from _aggregates(node.args[0], mode, ref)
+            yield from _aggregates(node.args[2], "lookup", node)
+        else:
+            for a in node.args:
+                yield from _aggregates(a, mode, ref)
+    elif isinstance(node, ex.Unary):
+        yield from _aggregates(node.arg, mode, ref)
+    elif isinstance(node, ex.Binary):
+        yield from _aggregates(node.left, mode, ref)
+        yield from _aggregates(node.right, mode, ref)
+
+
 _TYPE_NAMES = {ex.NUM: "number", ex.TEXT: "text", ex.DATE: "date", ex.DATETIME: "datetime", ex.BOOL: "boolean"}
 _PARAM_TYPES = {"text": ex.TEXT, "number": ex.NUM, "date": ex.DATE, "boolean": ex.BOOL}
 
@@ -523,7 +727,8 @@ _PARAM_TYPES = {"text": ex.TEXT, "number": ex.NUM, "date": ex.DATE, "boolean": e
 class _Checks:
     """Collects the problems of the expressions of a definition."""
 
-    def __init__(self, report: Report, columns: dict[str, dict[str, str]] | None, any_field: bool = False):
+    def __init__(self, report: Report, columns: dict[str, dict[str, str]] | None, any_field: bool = False,
+                 live: dict[str, dict[str, dict]] | None = None):
         self.report = report
         self.problems: list[Problem] = []
         params = {p.name: (ex.LIST if p.multi else _PARAM_TYPES[p.type]) for p in report.parameters}
@@ -538,6 +743,14 @@ class _Checks:
             else:
                 self.fields[d.name] = {f.name: f.type for f in d.fields} or None
         self.params = params
+        # the datasets that ask a model: their columns, and the attributes their rows are one of each
+        live = live or {}
+        self.model_cols = {d.name: cols for d in report.datasets if (cols := model_columns(d, live.get(d.name)))}
+        self.model_attrs = {d.name: model_attributes(d, self.model_cols[d.name], live.get(d.name)) for d in report.datasets
+                            if d.name in self.model_cols}
+        self.model_alias = {d.name: model_aliases(d, self.model_cols[d.name], self.model_attrs[d.name])
+                            for d in report.datasets if d.name in self.model_cols}
+        self._said: set[tuple] = set()
         for d in report.datasets:
             known = self.fields[d.name]
             for i, c in enumerate(d.calculated):
@@ -549,15 +762,93 @@ class _Checks:
         return ex.Env(fields=self.fields.get(dataset) if dataset else {}, dataset=dataset,
                       datasets=self.fields, params=self.params, **kw)
 
-    def expr(self, text: str | None, item: str | None, where: str, env: ex.Env, offset: int = 0) -> str | None:
+    def expr(self, text: str | None, item: str | None, where: str, env: ex.Env, offset: int = 0,
+             points: list[list[str]] | None = None, scopes: tuple[tuple[str | None, str], ...] = (),
+             running: list[list[str]] | None = None, up: list[list[str]] | None = None) -> str | None:
+        """Checks an expression. `points`: where its aggregates are worked out, each as the keys (expressions) of the groups
+        whose rows an aggregate reads there (a table's footer of a level, a chart's categories...); none: the whole dataset,
+        an empty list: nowhere (a total that is never shown). `scopes`: the (name, key) of the table's groups, outermost
+        first, for an aggregate that names one. `running`: where the rows a RUNNING goes over are, `up`: where a PERCENT's
+        denominator is, when they are not `points`."""
         if text is None:
             return None
         try:
             node = parse(text)
-            return ex.check(node, env)
+            t = ex.check(node, env)
         except ex.ExpressionError as e:
             self.problems.append(Problem(e.message, item, where, e.pos + offset, e.length))
             return None
+        if self.model_cols and env.aggregates:
+            self.additive(node, item, where, env.dataset, offset, [[]] if points is None else points, scopes, running, up)
+        return t
+
+    def additive(self, node: ex.Node, item: str | None, where: str, dataset: str | None, offset: int,
+                 points: list[list[Any]], scopes: tuple[tuple[str | None, str], ...],
+                 running: list[list[Any]] | None = None, up: list[list[Any]] | None = None) -> None:
+        """The aggregates of an expression over a column of a model's dataset: one over a measure that does not add up is
+        allowed only when every group is one row of the dataset; an attribute beyond a many-to-many join stays in the
+        grouping (docs/specs/semantic-model-consumers.md, «Additive measures»)."""
+        names = [n for n, _ in scopes]
+        for call, mode, ref in _aggregates(node):
+            target, where_points = dataset, points
+            if mode == "running":
+                where_points = points if running is None else running
+            elif mode == "up":
+                if ref is None:
+                    where_points = points if up is None else up
+                elif ref in names:
+                    where_points = [[by for _, by in scopes[:names.index(ref) + 1]]]
+                else:
+                    continue  # outside the group it names there is no denominator
+            elif mode == "lookup":
+                lookup = ref
+                if len(lookup.args) > 3 and isinstance(lookup.args[3], ex.Lit):
+                    target = lookup.args[3].value
+                where_points = [[lookup.args[1]]]  # the rows of the key
+            if mode in ("here", "running"):
+                named = ex.scope_name(call, self.fields, names)
+                if named is not None:
+                    if named in self.fields:
+                        target, where_points = named, [[]]
+                    elif named in names:
+                        where_points = [[by for _, by in scopes[:names.index(named) + 1]]]
+            cols = self.model_cols.get(target or "")
+            if not cols:
+                continue
+            read = sorted(n for a in call.args for n in ex.fields_of(a) if n in cols and cols[n].role == "measure")
+            attrs = self.model_attrs.get(target, [])
+            alias = self.model_alias.get(target, {})
+            many = [a for a in attrs if cols.get(a) is not None and cols[a].many]
+            for pt in where_points:
+                keys = set()
+                for k in pt:
+                    n = self._parsed(k) if isinstance(k, str) else k
+                    if isinstance(n, ex.Field):
+                        keys.add(alias.get(n.name, n.name))
+                for name in read:
+                    if cols[name].reagg is None and attrs and not set(attrs) <= keys:
+                        self._refuse(call, item, where, offset, (
+                            f"«{name}» cannot be summed or averaged across rows of the model: add a dataset of the model at the "
+                            "grain of this element"))
+                    for a in many:
+                        if a not in keys:
+                            self._refuse(call, item, where, offset, (
+                                f"«{a}» of the dataset «{target}» is beyond a many-to-many join, so its rows overlap and «{name}» "
+                                f"cannot be added across them: keep «{a}» in the grouping of this element, or ask the model "
+                                f"without «{a}»"))
+
+    @staticmethod
+    def _parsed(text: str) -> ex.Node | None:
+        try:
+            return parse(text)
+        except ex.ExpressionError:
+            return None
+
+    def _refuse(self, call: ex.Call, item: str | None, where: str, offset: int, message: str) -> None:
+        key = (item, where, call.pos + offset, message)
+        if key not in self._said:
+            self._said.add(key)
+            self.problems.append(Problem(message, item, where, call.pos + offset, max(call.end - call.pos, 0), NOT_ADDITIVE))
 
     def pattern(self, pattern: str | None, item: str | None, where: str) -> None:
         if pattern:
@@ -627,7 +918,7 @@ class _Checks:
             self.pattern(it.format, it.id, "format")
             if it.sparkline:
                 self.expr(it.sparkline.category, it.id, "sparkline.category", self.env(ds, aggregates=False))
-                self.expr(it.sparkline.value, it.id, "sparkline.value", self.env(ds))
+                self.expr(it.sparkline.value, it.id, "sparkline.value", self.env(ds), points=[[it.sparkline.category]])
         elif it.type == "comment":
             self.comment(it)
 
@@ -645,6 +936,9 @@ class _Checks:
             return
         names = group_names(it.groups)
         inner = len(names) - 1
+        bys = [g.by for g in it.groups]
+        scopes = tuple(zip(names, bys))
+        every = [bys]  # the rows of a table's own row are inside all its groups
         before = "the rows are chosen before the groups are made: the group «{}» has no rows yet in «Rows where»"
         self.expr(it.filter, it.id, "filter", self.env(ds, want=ex.BOOL, rownumber=False, groups=names, outside=before))
         for i, g in enumerate(it.groups):
@@ -652,7 +946,8 @@ class _Checks:
             self.expr(g.label, it.id, f"groups[{i}].label", self.env(
                 ds, groups=names, reach=i + 1, previous=None if it.matrix else "group",
                 no_previous=_NO_PREVIOUS_MATRIX if it.matrix else "",
-                outside="the label of a group sees its rows and those of the groups around it: the group «{}» is inside it"))
+                outside="the label of a group sees its rows and those of the groups around it: the group «{}» is inside it"),
+                points=[bys[:i + 1]], scopes=scopes, running=[bys[:i]], up=[bys[:i]])
         for i, s in enumerate(it.sort):
             self.expr(s.by, it.id, f"sort[{i}].by", self.env(ds, aggregates=False, rownumber=False))
         # a table's rows are inside all its groups; its totals, inside those above their own level
@@ -663,22 +958,31 @@ class _Checks:
                      outside=_outside_total(names, footers), previous="group" if it.groups and not it.matrix else None,
                      no_previous=_NO_PREVIOUS_MATRIX if it.matrix else
                      "PREVIOUS in a total compares it with the group before, and this table has no groups")
+        # where a total is worked out: the end of each group that has a footer, and the end of the table
+        ends = [bys[:j + 1] for j in footers] + ([[]] if it.grand_total else [])
+        # a RUNNING there goes over the rows of the group around, and a PERCENT's denominator is those rows
+        above = [bys[:j] for j in footers] + ([[]] if it.grand_total else [])
         for i, c in enumerate(it.columns):
             if c.value is None and not it.matrix:
                 self.problems.append(Problem("a column of a table needs a value", it.id, f"columns[{i}].value"))
-            self.expr(c.value, it.id, f"columns[{i}].value", self.env(ds, **on_row))
-            self.expr(c.total, it.id, f"columns[{i}].total", self.env(ds, **total))
+            self.expr(c.value, it.id, f"columns[{i}].value", self.env(ds, **on_row), points=every, scopes=scopes)
+            self.expr(c.total, it.id, f"columns[{i}].total", self.env(ds, **total), points=ends, scopes=scopes,
+                      running=above, up=above)
             self.pattern(c.format, it.id, f"columns[{i}].format")
             for j, rule in enumerate(c.rules):
-                self.expr(rule.when, it.id, f"columns[{i}].rules[{j}].when", self.env(ds, want=ex.BOOL, **on_row))
+                self.expr(rule.when, it.id, f"columns[{i}].rules[{j}].when", self.env(ds, want=ex.BOOL, **on_row),
+                          points=every, scopes=scopes)
         if it.matrix:
             for i, level in enumerate(it.matrix.levels):
                 self.expr(level, it.id, f"matrix.columns_by[{i}]", self.env(ds, aggregates=False, rownumber=False))
             # the rows of a matrix are its innermost groups, its totals those of the groups around them
             levels = [*(j for j in footers if j < inner), inner] if names else []
+            # a cell is a group's rows in one column; a total of a row or of a column holds more
+            rows = [bys[:j + 1] for j in levels] + ([[]] if it.grand_total or not levels else [])
+            seen = [[*pt, *it.matrix.levels] for pt in rows] + (rows if it.matrix.total else [])
             self.expr(it.matrix.value, it.id, "matrix.value", self.env(
                 ds, groups=names, reach=levels[0] + 1 if levels else 0, outside=_outside_total(names, levels),
-                no_previous=_NO_PREVIOUS_MATRIX))
+                no_previous=_NO_PREVIOUS_MATRIX), points=seen, scopes=scopes)
             self.pattern(it.matrix.format, it.id, "matrix.format")
         elif not it.columns:
             self.problems.append(Problem("a table needs at least one column", it.id, "columns"))
@@ -704,9 +1008,16 @@ class _Checks:
         reason = ("PREVIOUS follows a chart's axis in the order of the data: not with its option «sort» or «top»"
                   if it.category is not None and (o.sort != "none" or o.top) else
                   "PREVIOUS follows the axis of a chart with categories, and this one has none")
+        drawn = [k for k in (it.category, it.split_by) if k is not None]
+        # where a series is worked out: on the rows of what the chart draws; an xy chart works it out on all of them; a total
+        # beyond the categories (a waterfall's, the share of a pie, the «Other» of `top`) is over the rows of many
+        places = [[]] if it.kind == "xy" else [drawn]
+        if it.kind in ("pie", "donut", "waterfall") or o.top:
+            places.append([])
         for i, s in enumerate(it.series):
             self.expr(s.value, it.id, f"series[{i}].value",
-                      self.env(ds, previous="group" if along else None, no_previous="" if along else reason))
+                      self.env(ds, previous="group" if along else None, no_previous="" if along else reason), points=places,
+                      up=[[]])
         if isinstance(it.options.target, str):
             self.expr(it.options.target, it.id, "options.target", self.env(ds))
         if it.kind == "xy":
@@ -801,12 +1112,13 @@ def _outside_total(names: tuple[str | None, ...], levels: list[int]) -> str:
 
 
 def problems(report: Report, columns: dict[str, dict[str, str]] | None = None,
-             any_field: bool = False) -> list[Problem]:
+             any_field: bool = False, live: dict[str, dict[str, dict]] | None = None) -> list[Problem]:
     """Every mistake in the expressions and formats of a read definition. `columns`: the
     real columns of the datasets (name → type), when the data has been read; `any_field`:
     before the data is read, every field name passes (a render uses what the data has, not
-    the `fields` the editor last saw)."""
-    return _Checks(report, columns, any_field).run()
+    the `fields` the editor last saw); `live`: per dataset of a model, what the model says of its columns now
+    (`model_columns`)."""
+    return _Checks(report, columns, any_field, live).run()
 
 
 def check(raw: dict, columns: dict[str, dict[str, str]] | None = None, any_field: bool = False) -> list[Problem]:

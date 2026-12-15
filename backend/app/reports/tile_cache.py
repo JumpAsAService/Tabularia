@@ -163,7 +163,9 @@ def rows_hash(spec: Any, cap: int) -> str:
         from app.semantic import service
 
         eff = rdata.semantic_cap(cap)
-        return _hash("rows", VERSION, "semantic", service.chain_key(spec["semantic"], eff), eff)
+        # a reader who does not read every table is told an engine's failure in general words: his own entry
+        words = ("restricted",) if spec.get("restricted") else ()
+        return _hash("rows", VERSION, "semantic", service.chain_key(spec["semantic"], eff), eff, *words)
     return _hash("rows", VERSION, spec, cap)
 
 
@@ -362,6 +364,7 @@ def _from_file(name: str, h: str, entry: dict, at: datetime, tz: Any) -> rdata.D
             return None
     ds = rdata.dataset_from(name, entry["columns"], df, tz)
     ds.warnings, ds.notice = entry.get("warnings") or [], entry.get("notice")
+    ds.model_classes = entry.get("classes") or {}
     ds.read_at, ds.from_cache = at, True
     _count("rows_hits")
     return ds
@@ -405,7 +408,7 @@ def _read_and_keep(name: str, h: str, version: str, spec: dict, cap: int, tz: An
     extra: dict = {}
     try:
         if isinstance(spec, dict) and "semantic" in spec:
-            got = rdata.read_semantic(name, spec["semantic"], cap)
+            got = rdata.read_semantic(name, spec["semantic"], cap, bool(spec.get("restricted")))
             columns, rows, over, extra = got.columns, got.frame, got.over, got.extra()
             cap = got.cap
         else:
@@ -423,6 +426,7 @@ def _read_and_keep(name: str, h: str, version: str, spec: dict, cap: int, tz: An
             remember({"columns": columns, "bytes": size, **extra}, seconds)
     ds = rdata.dataset_from(name, columns, rows, tz)
     ds.warnings, ds.notice = extra.get("warnings") or [], extra.get("notice")
+    ds.model_classes = extra.get("classes") or {}
     ds.read_at = at
     return ds
 

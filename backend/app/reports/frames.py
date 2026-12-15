@@ -45,7 +45,7 @@ from app.reports import definition as rd
 from app.reports import expressions as ex
 from app.reports import formats
 from app.reports import sql as rsql
-from app.reports.errors import ReportError
+from app.reports.errors import NotAdditive, ReportError
 
 logger = logging.getLogger(__name__)
 
@@ -506,6 +506,12 @@ class Store:
         self._rels: dict[str, tuple[int, Rel]] = {}
         self._rows: dict[str, tuple[int, SqlRows]] = {}
         self._joins: dict[tuple, tuple] = {}  # the results of a LOOKUP by key, as tables (Rel.joined)
+        # per dataset that asks a semantic model, the measure columns that do not add up: an aggregate over one may not
+        # read a group of more than one row (set by `build_store`)
+        self.not_additive: dict[str, frozenset[str]] = {}
+        # and the attributes beyond a many-to-many join: a group may not hold two of their values (set by `build_store`)
+        self.many: dict[str, frozenset[str]] = {}
+        self.measures: dict[str, frozenset[str]] = {}
 
     def close(self) -> None:
         try:
@@ -786,9 +792,40 @@ class Family:
         key = fn + "|" + (_canon(arg) if arg is not None else "")
         hit = self._aggs.get(key)
         if hit is None:
+            self._additive_net(arg)
             hit = self._aggregate(fn, arg, ctx)
             self._aggs[key] = hit
         return hit
+
+    def _additive_net(self, arg: ex.Node | None, members: list[int] | None = None) -> None:
+        """The run's backstop of the additive rules (docs/specs/semantic-model-consumers.md): an aggregate over a measure of a
+        model that does not add up reads groups of one row each, and over any measure groups that do not hold two values of
+        an attribute beyond a many-to-many join; one that does stops the tile. `members`: these only (none: every one)."""
+        store, dataset = self.rel.store, self.rel.dataset
+        bad, many = store.not_additive.get(dataset), store.many.get(dataset)
+        if arg is None or not (bad or many):
+            return
+        read = sorted(ex.fields_of(arg) & bad) if bad else []
+        rng = range(len(self.keys)) if members is None else members
+        if read and any(self.size(i) > 1 for i in rng):
+            raise NotAdditive(f"«{read[0]}» cannot be summed or averaged across rows of the model: a group of this element has "
+                              f"more than one row of the dataset «{dataset}». Add a dataset of the model at the grain "
+                              "of this element")
+        if many and (read or ex.fields_of(arg) & store.measures.get(dataset, frozenset())):
+            for a in sorted(many):
+                if a in self.rel.table.kinds and any(self.size(i) > 1 for i in rng) and self._mixes(a, rng):
+                    raise NotAdditive(f"«{a}» of the dataset «{dataset}» is beyond a many-to-many join, so its rows overlap: a "
+                                      "group of this element holds more than one of its values. Keep it in the grouping of this "
+                                      "element, or ask the model without it")
+
+    def _mixes(self, attribute: str, members: Any) -> bool:
+        """Whether some group of these members holds more than one value of the column (NULL being one)."""
+        col = rsql.quote(attribute)
+        got = self.rel.store.query(
+            f"SELECT __m AS m FROM {self.relation()} WHERE __m >= 0 GROUP BY __m "
+            f"HAVING count(DISTINCT {col}) + CAST(coalesce(bool_or({col} IS NULL), false) AS INTEGER) > 1")
+        mixed = set(got.column("m").to_pylist())
+        return any(i in mixed for i in members)
 
     def results(self, node: ex.Node, ctx: ex.Context, evaluate: ex.Evaluator) -> list:
         """What an expression gives on each member's rows with no current row: for a field or
@@ -898,6 +935,7 @@ class Family:
         key = (i, name, _canon(arg) if arg is not None else "")
         hit = self._running.get(key)
         if hit is None:
+            self._additive_net(arg, [i])
             if arg is not None:
                 if _has_rownumber(arg):
                     raise Fallback("ROWNUMBER() inside an aggregate")
@@ -1247,7 +1285,12 @@ def build_store(report: Any, data: dict[str, Any], loc: formats.Locale) -> Store
         if table is None and ds.rows is not None:
             table = from_rows(ds.rows, ds.columns)
         tables[name] = table
-    return Store(tables, loc, [d.name for d in report.datasets])
+    store = Store(tables, loc, [d.name for d in report.datasets])
+    live = {name: ds.model_classes for name, ds in data.items() if getattr(ds, "model_classes", None)}
+    store.not_additive = rd.not_additive_columns(report, live)
+    store.many = rd.many_columns(report, live)
+    store.measures = rd.measure_columns(report, live)
+    return store
 
 
 def add_calculated(report: Any, data: dict[str, Any], store: Store, ctx: ex.Context) -> None:

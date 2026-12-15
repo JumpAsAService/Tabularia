@@ -55,6 +55,9 @@ class DataSet:
         # of a dataset that asks a semantic model: the answer's warnings, and `notice` ("no_rows_visible")
         self.warnings: list[dict] = []
         self.notice: str | None = None
+        # of a dataset that asks a semantic model: what the model says NOW of each column of the answer ({"reagg", "many"},
+        # `live_classes`), against what the definition kept of it when it was saved
+        self.model_classes: dict[str, dict] = {}
 
     @property
     def rows(self) -> list[dict[str, Any]]:
@@ -172,7 +175,7 @@ def _read_one(name: str, spec: dict, max_rows: int) -> tuple[dict[str, str], Any
 
     try:
         if "semantic" in spec:
-            got = read_semantic(name, spec["semantic"], max_rows)
+            got = read_semantic(name, spec["semantic"], max_rows, bool(spec.get("restricted")))
             return got.columns, got.frame, got.over
         if "rows" in spec:
             rows = [dict(r) for r in spec.get("rows") or []]
@@ -215,11 +218,11 @@ def read_dataset(name: str, spec: Any, max_rows: int, tz: ZoneInfo) -> DataSet:
     if not isinstance(spec, dict):
         raise ReportError(f"the dataset «{name}» was not sent with the report: it cannot be read")
     if "semantic" in spec:
-        got = read_semantic(name, spec["semantic"], max_rows)
+        got = read_semantic(name, spec["semantic"], max_rows, bool(spec.get("restricted")))
         if got.over:
             raise over_cap(name, got.cap, model=True)
         ds = dataset_from(name, got.columns, got.frame, tz)
-        ds.warnings, ds.notice = got.warnings, got.notice
+        ds.warnings, ds.notice, ds.model_classes = got.warnings, got.notice, got.classes
         return ds
     columns, rows, truncated = _read_one(name, spec, max_rows)
     if truncated:
@@ -247,18 +250,57 @@ class SemanticRead:
     cap: int
     warnings: list[dict] = field(default_factory=list)  # of the answer: for the designer's dataset panel, never the viewer's
     notice: str | None = None  # `no_rows_visible`: the row rules let this reader see nothing
+    classes: dict[str, dict] = field(default_factory=dict)  # `live_classes` of the question
 
     def extra(self) -> dict:
         """What is kept beside the rows in the cache."""
-        return {k: v for k, v in (("warnings", self.warnings), ("notice", self.notice)) if v}
+        return {k: v for k, v in (("warnings", self.warnings), ("notice", self.notice), ("classes", self.classes)) if v}
 
 
-def read_semantic(name: str, spec: Any, max_rows: int) -> SemanticRead:
+# what the engine says of itself, for a reader who does not read every table of the model: nothing of tables, columns or SQL
+# (the same words as the gateway's route, gateway-go/internal/api/semantic_models_ask.go)
+ENGINE_GENERIC = "The engine could not answer this question: try again later, or tell whoever edits the model"
+
+
+def live_classes(payload: Any) -> dict[str, dict]:
+    """What the model says now of each column its question asks: {name: {"reagg": "sum" | "min" | "max" | None, "many": bool}}
+    (app/semantic/additive.py, as `service.describe_payload` says it). A column the model cannot classify is one that does
+    not add up (a measure) or that overlaps (an attribute)."""
+    from app.semantic import additive as semadd
+    from app.semantic import model as semmodel
+
+    question = payload.get("question") if isinstance(payload, dict) else None
+    if not isinstance(question, dict):
+        return {}
+    try:
+        model = semmodel.parse(payload.get("model"))
+    except Exception:  # noqa: BLE001 — a model that does not read classifies nothing: every column is the worst case
+        model = None
+    out: dict[str, dict] = {}
+    for name in question.get("attributes") or []:
+        if isinstance(name, str):
+            try:
+                many = bool(semadd.crosses_many(model, name))
+            except Exception:  # noqa: BLE001
+                many = True
+            out[name] = {"reagg": None, "many": many, "role": "attribute"}
+    for name in question.get("measures") or []:
+        if isinstance(name, str):
+            try:
+                reagg = semadd.classify(model, name)
+            except Exception:  # noqa: BLE001
+                reagg = None
+            out[name] = {"reagg": reagg, "many": False, "role": "measure"}
+    return out
+
+
+def read_semantic(name: str, spec: Any, max_rows: int, restricted: bool = False) -> SemanticRead:
     """A dataset that asks a semantic model: `spec` is what the gateway prepared (`semanticmodels.PrepareAsk`: the
     body of POST /semantic/query, with `asker`). The model's engine answers, the rows come as a frame, `cap` + 1
     are looked at so that more than the cap is said (`over`), and past SEMANTIC__DATASET_SECONDS the query is
     stopped on the engine's server. ReportError when it cannot: `ModelUnavailable` (tile code `model`) for what the
-    model says (a name that is gone, a rule that cannot be read), a `timeout` for the time."""
+    model says (a name that is gone, a rule that cannot be read), a `timeout` for the time. `restricted`: the reader does not
+    read every table of the model, so what the engine says of itself is said in general words."""
     from app.core.config import get_settings
     from app.engine.exceptions import EngineError, SourceNotFoundError
     from app.ingest.converters import IngestError
@@ -276,11 +318,16 @@ def read_semantic(name: str, spec: Any, max_rows: int) -> SemanticRead:
     except (ModelError, FormulaError) as e:
         raise ModelUnavailable(f"dataset «{name}»: {getattr(e, 'message', None) or e}") from None
     except SourceNotFoundError as e:
-        raise ReportError(f"dataset «{name}»: {e}", "not_found") from None
+        raise ReportError(f"dataset «{name}»: {ENGINE_GENERIC if restricted else e}", "not_found") from None
     except (EngineError, IngestError) as e:
-        raise ReportError(f"dataset «{name}»: {e}") from None
+        raise ReportError(f"dataset «{name}»: {ENGINE_GENERIC if restricted else e}") from None
     return SemanticRead(answer.dtypes, answer.frame, answer.truncated, cap, answer.warnings,
-                        NO_ROWS_VISIBLE if answer.no_rows_visible else None)
+                        NO_ROWS_VISIBLE if answer.no_rows_visible else None, live_classes(spec))
+
+
+def live_of(data: dict[str, Any]) -> dict[str, dict[str, dict]]:
+    """What the model says now of the columns of each dataset read that asks one (`DataSet.model_classes`)."""
+    return {name: ds.model_classes for name, ds in data.items() if getattr(ds, "model_classes", None)}
 
 
 def over_cap(name: str, max_rows: int, model: bool = False) -> OverCap:
