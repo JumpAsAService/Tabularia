@@ -655,8 +655,15 @@ Three additions to the models' routes, none of which calls the engine on a listi
   `additivity_checked` is false and the removed names are listed all the same. Consumers are named only when the person may see
   them, as above, with `other_dashboards` and `other_reports` for the rest.
 
-The reading of «rolls up» is deliberately the wide one: a consumer listed without really rolling the column up is a false alarm for
-the publisher, who can still publish; one missed would be a tile that stops later.
+The reading of «rolls up» is deliberately the wide one: a consumer listed without really rolling the column up is a false
+alarm for the publisher, who can still publish; one missed would be a tile that stops later. It is read per dataset: an aggregate
+of the reports' language (`SUM`, `AVG`, `MIN`, `MAX`, `COUNT`, `COUNTDISTINCT`, `FIRST`, `LAST`, the `*IF` ones, `PERCENT`,
+`RUNNING`) whose arguments hold `[Measure]` at any of its occurrences, or hold a calculated field of the dataset made of it (a
+field made of a field, up to ten steps); an element that names another dataset is not read for this one, so two datasets on two
+models with a measure of the same name do not blame each other.
+
+Known limits of the preview: a `join` that becomes `many: true` (which makes the attributes beyond it overlap) is not checked. A group is named in «Used by» only when the person sees its folder **and** it sends at least one dashboard or
+report they see that reads the model; otherwise it is counted.
 
 ## Tests
 

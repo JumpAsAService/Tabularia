@@ -9,17 +9,16 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
 	"sort"
 	"strings"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/auth"
-	"github.com/JumpAsAService/Tabularia/gateway-go/internal/dashboards"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/reports"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/semanticmodels"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/server"
@@ -66,61 +65,79 @@ func semanticUsedBy(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.Pri
 		return
 	}
 	out := semanticUsedByOut{Dashboards: []semanticConsumer{}, Reports: []semanticConsumer{}, Groups: []semanticConsumer{}}
-	shown := func(project int64) (bool, error) { return reports.CanSee(ctx, c, project) }
-	boards, err := dashboards.Reading(ctx, d.DB, "semantic_model", m.ID)
+	visible := map[int64]bool{} // folders the person sees, asked once each
+	shown := func(project int64) (bool, error) {
+		if v, ok := visible[project]; ok {
+			return v, nil
+		}
+		v, err := reports.CanSee(ctx, c, project)
+		visible[project] = v
+		return v, err
+	}
+	boards, err := reports.ReadingWithDefinition(ctx, d.DB, "dashboards", "dashboard_versions", "dashboard_id", "semantic_model", m.ID)
 	if err != nil {
 		fail(d, w, "semantic models: the dashboards that read it", err)
 		return
 	}
-	docs, err := reports.ReportsReading(ctx, d.DB, "semantic_model", m.ID)
+	docs, err := reports.ReadingWithDefinition(ctx, d.DB, "reports", "report_versions", "report_id", "semantic_model", m.ID)
 	if err != nil {
 		fail(d, w, "semantic models: the reports that read it", err)
 		return
 	}
-	for _, one := range []struct {
-		found  []reports.Report
+	seen := [2]map[int64]bool{{}, {}} // the dashboards and the reports whose names the person may see
+	readIDs := [2]map[int64]bool{{}, {}}
+	for i, one := range []struct {
+		found  []reports.Read
 		into   *[]semanticConsumer
 		others *int
 	}{{boards, &out.Dashboards, &out.OtherDashboards}, {docs, &out.Reports, &out.OtherReports}} {
 		for _, o := range one.found {
+			readIDs[i][o.ID] = true
 			ok, err := shown(o.ProjectID)
 			if err != nil {
 				fail(d, w, "semantic models: who sees what reads it", err)
 				return
 			}
 			if ok {
+				seen[i][o.ID] = true
 				*one.into = append(*one.into, semanticConsumer{ID: o.ID, Name: o.Name, ProjectID: o.ProjectID})
 			} else {
 				*one.others++
 			}
 		}
 	}
-	// the groups that send them, each once (a group may send several of them)
-	groups := map[int64]semanticConsumer{}
-	boardGroups, err := dashboards.GroupsReading(ctx, d.DB, "semantic_model", m.ID)
-	if err != nil {
-		fail(d, w, "semantic models: the groups that send the dashboards", err)
-		return
+	// the groups that send them, each once (a group may send several of them): named only when the person sees the group
+	// and one of what it sends that reads the model; else counted
+	type sender struct {
+		group     semanticConsumer
+		sendsSeen bool
 	}
-	for _, g := range boardGroups {
-		groups[g.Group.ID] = semanticConsumer{ID: g.Group.ID, Name: g.Group.Name, ProjectID: g.Group.ProjectID}
+	senders := map[int64]*sender{}
+	for i, dashboardsKind := range []bool{true, false} {
+		groups, sent, err := reports.GroupsSending(ctx, d.DB, readIDs[i], dashboardsKind)
+		if err != nil {
+			fail(d, w, "semantic models: the groups that send them", err)
+			return
+		}
+		for _, g := range groups {
+			sd := senders[g.ID]
+			if sd == nil {
+				sd = &sender{group: semanticConsumer{ID: g.ID, Name: g.Name, ProjectID: g.ProjectID}}
+				senders[g.ID] = sd
+			}
+			for _, id := range sent[g.ID] {
+				sd.sendsSeen = sd.sendsSeen || seen[i][id]
+			}
+		}
 	}
-	docGroups, err := reports.GroupsReading(ctx, d.DB, "semantic_model", m.ID)
-	if err != nil {
-		fail(d, w, "semantic models: the groups that send the reports", err)
-		return
-	}
-	for _, g := range docGroups {
-		groups[g.Group.ID] = semanticConsumer{ID: g.Group.ID, Name: g.Group.Name, ProjectID: g.Group.ProjectID}
-	}
-	for _, g := range groups {
-		ok, err := shown(g.ProjectID)
+	for _, sd := range senders {
+		ok, err := shown(sd.group.ProjectID)
 		if err != nil {
 			fail(d, w, "semantic models: who sees the groups", err)
 			return
 		}
-		if ok {
-			out.Groups = append(out.Groups, g)
+		if ok && sd.sendsSeen {
+			out.Groups = append(out.Groups, sd.group)
 		} else {
 			out.OtherGroups++
 		}
@@ -176,8 +193,8 @@ type semanticPublishImpactOut struct {
 type shapeOf struct {
 	attributes map[string]attributeShape
 	measures   map[string]string // name → its expression
-	// measuresJSON is the measures as written: equal in two versions, nothing about what adds up can have changed
-	measuresJSON string
+	// measureJSON is each measure as written: one that is equal in two versions, and whose neighbours are, adds up as it did
+	measureJSON map[string]string
 }
 
 type attributeShape struct {
@@ -194,26 +211,38 @@ func shapeFrom(content string) (*shapeOf, bool) {
 			Expression string `json:"expression"`
 			Dates      bool   `json:"dates"`
 		} `json:"attributes"`
-		Measures []struct {
-			Name       string `json:"name"`
-			Expression string `json:"expression"`
-		} `json:"measures"`
+		Measures []json.RawMessage `json:"measures"`
 	}
-	var raw struct {
-		Measures json.RawMessage `json:"measures"`
-	}
-	_ = json.Unmarshal([]byte(content), &raw)
 	if json.Unmarshal([]byte(content), &o) != nil {
 		return nil, false
 	}
-	s := &shapeOf{attributes: map[string]attributeShape{}, measures: map[string]string{}, measuresJSON: string(raw.Measures)}
+	s := &shapeOf{attributes: map[string]attributeShape{}, measures: map[string]string{}, measureJSON: map[string]string{}}
 	for _, a := range o.Attributes {
 		s.attributes[a.Name] = attributeShape{dates: a.Dates, made: a.Table + "\x00" + a.Column + "\x00" + a.Expression}
 	}
-	for _, m := range o.Measures {
+	for _, raw := range o.Measures {
+		var m struct {
+			Name       string `json:"name"`
+			Expression string `json:"expression"`
+		}
+		if json.Unmarshal(raw, &m) != nil {
+			return nil, false
+		}
 		s.measures[m.Name] = m.Expression
+		s.measureJSON[m.Name] = string(raw)
 	}
 	return s, true
+}
+
+// measuresChanged says whether a measure the published version has is not as it was in the draft (gone or written
+// otherwise): only then can what adds up have changed. Measures only added change nothing for what already reads.
+func measuresChanged(before, after *shapeOf) bool {
+	for n, was := range before.measureJSON {
+		if now, ok := after.measureJSON[n]; !ok || now != was {
+			return true
+		}
+	}
+	return false
 }
 
 // hasAttribute: a name of an attribute, or a date level of one with dates.
@@ -233,10 +262,16 @@ func (s *shapeOf) hasAttribute(name string) bool {
 	return false
 }
 
+// attributeNames are the names a question may use for an attribute, date levels included (as CheckDataset's).
 func (s *shapeOf) attributeNames() []string {
 	out := make([]string, 0, len(s.attributes))
-	for n := range s.attributes {
+	for n, a := range s.attributes {
 		out = append(out, n)
+		if a.dates {
+			for _, l := range semanticmodels.DateLevels {
+				out = append(out, n+"."+l)
+			}
+		}
 	}
 	sort.Strings(out)
 	return out
@@ -278,57 +313,190 @@ func renamedTo(before, after *shapeOf, name, role string) string {
 		}
 	}
 	if found != "" && cut {
+		// a level is only the new name's if the new attribute has dates
+		if !after.attributes[found].dates {
+			return ""
+		}
 		found += "." + level
 	}
 	return found
 }
 
-// aggregateCall matches a call of a function that rolls rows up.
-var aggregateCall = regexp.MustCompile(`(?i)\b(sum|avg|average|mean|min|max|median|count\w*|stdev\w*|var\w*|first|last|mode|percentile\w*)\s*\(`)
+// aggregateCall matches the start of a call of a function that rolls rows up or compares a row with the rest (the
+// reports' AGGREGATES, with PERCENT and RUNNING).
+var aggregateCall = regexp.MustCompile(`(?i)\b(sum|avg|min|max|count|countdistinct|first|last|sumif|countif|percent|running)\s*\(`)
 
-// rollsUp says whether an expression anywhere in a consumer's definition (outside its datasets) rolls the column up: an
-// aggregate call before `[name]`. It reads text, as the person wrote it; a consumer it names without rolling the column up
-// is a false alarm for the publisher, never a missed one in the ways a report writes an aggregate.
-func rollsUp(def any, name string) bool {
-	needle := "[" + strings.ReplaceAll(name, "]", "]]") + "]"
-	var walk func(v any, top bool) bool
-	walk = func(v any, top bool) bool {
+// closeOf is the index of the parenthesis that closes the one at `open`, ignoring what is in a [name] (a doubled ] is a
+// ] of the name) or in quotes; -1 when it is not closed.
+func closeOf(x string, open int) int {
+	depth := 0
+	for i := open; i < len(x); i++ {
+		switch x[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth--; depth == 0 {
+				return i
+			}
+		case '[':
+			for i++; i < len(x); i++ {
+				if x[i] == ']' {
+					if i+1 < len(x) && x[i+1] == ']' {
+						i++
+						continue
+					}
+					break
+				}
+			}
+		case '"', '\'':
+			q := x[i]
+			for i++; i < len(x) && x[i] != q; i++ {
+			}
+		}
+	}
+	return -1
+}
+
+// rollsUpText says whether one of the references is inside the argument of an aggregate call, at any of its occurrences.
+func rollsUpText(x string, needles []string) bool {
+	calls := aggregateCall.FindAllStringIndex(x, -1)
+	if len(calls) == 0 {
+		return false
+	}
+	type span struct{ from, to int }
+	var spans []span
+	for _, loc := range calls {
+		open := loc[1] - 1
+		if end := closeOf(x, open); end > 0 {
+			spans = append(spans, span{open, end})
+		} else {
+			spans = append(spans, span{open, len(x)})
+		}
+	}
+	for _, needle := range needles {
+		for from := 0; ; {
+			i := strings.Index(x[from:], needle)
+			if i < 0 {
+				break
+			}
+			at := from + i
+			for _, sp := range spans {
+				if at > sp.from && at < sp.to {
+					return true
+				}
+			}
+			from = at + len(needle)
+		}
+	}
+	return false
+}
+
+// ref is how an expression names a column.
+func ref(name string) string { return "[" + strings.ReplaceAll(name, "]", "]]") + "]" }
+
+// rollsUp says whether an expression of the consumer, outside its datasets, rolls the column (or a calculated field made of
+// it) up: an aggregate call around a reference to it, at any occurrence. It reads text, as the person wrote it; an
+// element that names another dataset is not read for this one. A consumer it names without rolling the column up is a false
+// alarm for the publisher, never a missed one in the ways a report writes an aggregate.
+func rollsUp(def any, dataset string, names []string) bool {
+	needles := make([]string, len(names))
+	for i, n := range names {
+		needles[i] = ref(n)
+	}
+	var walk func(v any, top bool, of string) bool
+	walk = func(v any, top bool, of string) bool {
 		switch x := v.(type) {
 		case string:
-			if i := strings.Index(x, needle); i >= 0 {
-				for _, loc := range aggregateCall.FindAllStringIndex(x, -1) {
-					if loc[1] <= i {
-						return true
-					}
-				}
+			if of == "" || of == dataset {
+				return rollsUpText(x, needles)
 			}
 		case []any:
 			for _, e := range x {
-				if walk(e, false) {
+				if walk(e, false, of) {
 					return true
 				}
 			}
 		case map[string]any:
+			if ds, ok := x["dataset"].(string); ok {
+				of = ds
+			}
 			for k, e := range x {
 				if top && k == "datasets" {
 					continue
 				}
-				if walk(e, false) {
+				if walk(e, false, of) {
 					return true
 				}
 			}
 		}
 		return false
 	}
-	return walk(def, true)
+	return walk(def, true, "")
 }
 
 // semanticDatasetUse is what one dataset of a consumer asks of the model.
 type semanticDatasetUse struct {
 	name       string
-	attributes []string // asked, filtered by or sorted by (once each)
+	attributes []string // asked or filtered by (once each)
 	measures   []string
-	reagg      map[string]bool // the measures its fields say may be rolled up
+	reagg      map[string]bool   // the measures its fields say may be rolled up
+	calculated map[string]string // its calculated fields: name → expression
+}
+
+// plain turns what pyjson read into maps and lists, with the numbers as they are.
+func plain(v any) any {
+	switch x := v.(type) {
+	case pyjson.Object:
+		m := make(map[string]any, len(x))
+		for _, kv := range x {
+			m[kv.Key] = plain(kv.Value)
+		}
+		return m
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = plain(e)
+		}
+		return out
+	}
+	return v
+}
+
+func isInt(v any, n int64) bool {
+	switch x := v.(type) {
+	case int64:
+		return x == n
+	case float64:
+		return x == float64(n)
+	}
+	return false
+}
+
+// reachers are the names a column goes by in a dataset's expressions: its own, and those of the calculated fields that
+// are made of it, and of those in turn (a field made of a field; the chain is read up to a limit).
+func (u semanticDatasetUse) reachers(name string) []string {
+	out := []string{name}
+	in := map[string]bool{name: true}
+	for round := 0; round < 10; round++ {
+		grew := false
+		for c, expr := range u.calculated {
+			if in[c] {
+				continue
+			}
+			for _, n := range out {
+				if strings.Contains(expr, ref(n)) {
+					in[c] = true
+					out = append(out, c)
+					grew = true
+					break
+				}
+			}
+		}
+		if !grew || len(out) > 200 {
+			break
+		}
+	}
+	return out
 }
 
 // datasetsOn reads the datasets of a definition whose source is the model.
@@ -338,13 +506,10 @@ func datasetsOn(def map[string]any, model int64) []semanticDatasetUse {
 	for _, raw := range list {
 		ds, _ := raw.(map[string]any)
 		src, _ := ds["source"].(map[string]any)
-		if src["kind"] != "semantic_model" {
+		if src["kind"] != "semantic_model" || !isInt(src["model_id"], model) {
 			continue
 		}
-		if id, ok := src["model_id"].(float64); !ok || int64(id) != model {
-			continue
-		}
-		use := semanticDatasetUse{reagg: map[string]bool{}}
+		use := semanticDatasetUse{reagg: map[string]bool{}, calculated: map[string]string{}}
 		use.name, _ = ds["name"].(string)
 		seen := map[string]bool{}
 		add := func(into *[]string, v any) {
@@ -370,6 +535,14 @@ func datasetsOn(def map[string]any, model int64) []semanticDatasetUse {
 			mo, _ := fo["model"].(map[string]any)
 			if n, _ := fo["name"].(string); mo["role"] == "measure" && mo["reagg"] != nil {
 				use.reagg[n] = true
+			}
+		}
+		for _, c := range list2(ds["calculated"]) {
+			co, _ := c.(map[string]any)
+			n, _ := co["name"].(string)
+			e, _ := co["expr"].(string)
+			if n != "" {
+				use.calculated[n] = e
 			}
 		}
 		out = append(out, use)
@@ -430,37 +603,32 @@ func semanticPublishImpact(d *Deps, w http.ResponseWriter, r *http.Request, p *a
 	}
 	var all []found
 	for _, k := range consumerKinds {
-		objects, err := reports.Reading(ctx, d.DB, k.table, k.versions, k.fk, "semantic_model", m.ID)
+		objects, err := reports.ReadingWithDefinition(ctx, d.DB, k.table, k.versions, k.fk, "semantic_model", m.ID)
 		if err != nil {
 			fail(d, w, "semantic models: what reads it", err)
 			return
 		}
 		for _, o := range objects {
-			var content string
-			err := d.DB.QueryRow(ctx, fmt.Sprintf(`SELECT v.content FROM %s o JOIN %s v ON o.id = v.%s AND o.current_version = v.version
-				WHERE o.id = $1`, k.table, k.versions, k.fk), o.ID).Scan(&content)
-			if err == pgx.ErrNoRows {
-				continue
-			} else if err != nil {
-				fail(d, w, "semantic models: a consumer's definition", err)
-				return
-			}
-			var def map[string]any
-			if json.Unmarshal([]byte(content), &def) != nil {
-				continue
-			}
+			def, _ := plain(o.Definition).(map[string]any)
 			if uses := datasetsOn(def, m.ID); len(uses) > 0 {
-				all = append(all, found{k.kind, o, uses, def})
+				all = append(all, found{k.kind, o.Report, uses, def})
 			}
 		}
 	}
-	// the measures a consumer rolls up that the draft still has: whether they still add up is the engine's to say
-	still := map[string]bool{}
-	for _, f := range all {
+	// per dataset, the measures it rolls up that the draft still has: whether they still add up is the engine's to say
+	type key struct {
+		consumer int
+		dataset  string
+		measure  string
+	}
+	rolled := map[key]bool{}
+	wanted := map[string]bool{}
+	for i, f := range all {
 		for _, ds := range f.datasets {
 			for _, n := range ds.measures {
-				if _, exists := after.measures[n]; exists && ds.reagg[n] && rollsUp(f.def, n) {
-					still[n] = true
+				if _, exists := after.measures[n]; exists && ds.reagg[n] && rollsUp(f.def, ds.name, ds.reachers(n)) {
+					rolled[key{i, ds.name, n}] = true
+					wanted[n] = true
 				}
 			}
 		}
@@ -468,16 +636,26 @@ func semanticPublishImpact(d *Deps, w http.ResponseWriter, r *http.Request, p *a
 	nowAdds := map[string]bool{}
 	described := false
 	out.AdditivityChecked = true
-	// measures written as they were cannot add up differently: the engine is asked only when they changed
-	if len(still) > 0 && before.measuresJSON != after.measuresJSON {
-		wanted := make([]string, 0, len(still))
-		for n := range still {
-			wanted = append(wanted, n)
+	// measures the published version had and the draft has as they were cannot add up differently: the engine is asked
+	// only when one changed (a measure only added changes nothing for what already reads)
+	if len(wanted) > 0 && measuresChanged(before, after) {
+		names := make([]string, 0, len(wanted))
+		for n := range wanted {
+			names = append(names, n)
 		}
-		sort.Strings(wanted)
-		cols, err := d.describeDraft(ctx, c, m, wanted)
+		sort.Strings(names)
+		cols, err := d.describeDraft(ctx, c, m, names)
 		if err != nil {
 			out.AdditivityChecked = false
+			// what the draft or the engine says is the person's to read; anything else is ours
+			var invalid *semanticmodels.Invalid
+			var gaps *semanticmodels.GapsError
+			var refusal *semanticRefusal
+			var refused *semanticmodels.Refusal
+			if !errors.As(err, &invalid) && !errors.As(err, &gaps) && !errors.As(err, &refusal) && !errors.As(err, &refused) &&
+				!errors.Is(err, context.Canceled) {
+				d.Log.Error("semantic models: the publish impact could not describe the draft", "model", m.ID, "err", err)
+			}
 		}
 		described = err == nil
 		for _, col := range cols {
@@ -486,7 +664,7 @@ func semanticPublishImpact(d *Deps, w http.ResponseWriter, r *http.Request, p *a
 			}
 		}
 	}
-	for _, f := range all {
+	for i, f := range all {
 		var datasets []semanticImpactDataset
 		for _, ds := range f.datasets {
 			var changes []semanticImpactChange
@@ -500,7 +678,7 @@ func semanticPublishImpact(d *Deps, w http.ResponseWriter, r *http.Request, p *a
 				if _, was := before.measures[n]; was && !hasMeasure(after, n) {
 					changes = append(changes, semanticImpactChange{Name: n, Role: "measure", Change: "removed",
 						RenamedTo: renamedTo(before, after, n, "measure"), Closest: semanticmodels.Closest(n, after.measureNames())})
-				} else if still[n] && out.AdditivityChecked && described && !nowAdds[n] {
+				} else if rolled[key{i, ds.name, n}] && described && !nowAdds[n] {
 					changes = append(changes, semanticImpactChange{Name: n, Role: "measure", Change: "not_additive"})
 				}
 			}
@@ -536,6 +714,11 @@ func semanticPublishImpact(d *Deps, w http.ResponseWriter, r *http.Request, p *a
 	server.JSON(w, http.StatusOK, out)
 }
 
+func hasMeasure(s *shapeOf, name string) bool {
+	_, ok := s.measures[name]
+	return ok
+}
+
 // describeDraft is the engine's describe of the DRAFT's measures, with the caller's own authority over the tables and no
 // data read: it says which of them still add up.
 func (d *Deps) describeDraft(ctx context.Context, c *perm.Checker, m *semanticmodels.Model, measures []string) ([]semanticmodels.Column, error) {
@@ -563,9 +746,4 @@ func (d *Deps) describeDraft(ctx context.Context, c *perm.Checker, m *semanticmo
 		return nil, err
 	}
 	return described.Columns, nil
-}
-
-func hasMeasure(s *shapeOf, name string) bool {
-	_, ok := s.measures[name]
-	return ok
 }

@@ -373,3 +373,217 @@ func TestThePublishImpactIsForWhoEditsTheModelAndPublishingIsNotStoppedByIt(t *t
 		t.Errorf("after publishing: %s", rec.Body)
 	}
 }
+
+// ── the finer reading of «rolls up» ───────────────────────────────────────────
+
+func TestARollUpIsReadAtEveryOccurrenceInEveryAggregateAndThroughCalculatedFields(t *testing.T) {
+	use := semanticDatasetUse{calculated: map[string]string{"Ricavi2": "[Ricavi] * 2", "Ricavi3": "[Ricavi2] + 1", "Altro": "[Costi] * 2"}}
+	cases := []struct {
+		expr string
+		want bool
+	}{
+		{"SUM([Ricavi])", true},
+		{"ROUND([Ricavi] / SUM([Ricavi]) * 100, 1)", true}, // the first occurrence is outside, the second inside
+		{"IF([Ricavi] > 0, SUM([Ricavi]), 0)", true},
+		{"SUMIF([Ricavi], [Regione] = \"Nord\")", true},
+		{"COUNTIF([Regione] = \"Nord\") + AVG([Ricavi])", true},
+		{"PERCENT([Ricavi])", true},
+		{"RUNNING([Ricavi])", true},
+		{"[Ricavi] * 2", false},
+		{"IF([Ricavi] > 0, [Ricavi], 0)", false},
+		{"SUM([Costi]) + [Ricavi]", false},
+		{"SUM([Ricavi2])", true},   // a calculated field made of it
+		{"AVG([Ricavi3])", true},   // a calculated field made of one made of it, in turn
+		{"SUM([Altro])", false},    // made of something else
+		{"SUM([Ric]]avi])", false}, // a name with a ] is another name
+	}
+	for _, c := range cases {
+		got := rollsUp(map[string]any{"elements": []any{map[string]any{"value": c.expr}}}, "d", use.reachers("Ricavi"))
+		if got != c.want {
+			t.Errorf("%s: %v, want %v", c.expr, got, c.want)
+		}
+	}
+	// an element of another dataset is not read for this one
+	def := map[string]any{"elements": []any{map[string]any{"dataset": "other", "value": "SUM([Ricavi])"},
+		map[string]any{"dataset": "d", "value": "[Ricavi]"}}}
+	if rollsUp(def, "d", []string{"Ricavi"}) || !rollsUp(def, "other", []string{"Ricavi"}) {
+		t.Error("the elements of another dataset")
+	}
+}
+
+// consumer makes a report or a dashboard whose current version is `content`.
+func (w *semanticWorld) consumer(table, versions, fk, name string, folder int64, content string) int64 {
+	id := w.mk(table, row{"name": name, "project_id": folder, "current_version": 1})
+	w.mk(versions, row{fk: id, "version": 1, "content": content})
+	return id
+}
+
+func modelDatasetJSON(name string, model int64, calculated string) string {
+	return fmt.Sprintf(`{"name": %q, "source": {"kind": "semantic_model", "model_id": %d, "attributes": ["Cliente"], "measures": ["Ricavi"]},
+		"fields": [{"name": "Ricavi", "type": "float", "model": {"role": "measure", "reagg": "sum"}}], "calculated": [%s]}`, name, model, calculated)
+}
+
+// notAdditive makes the engine say that no measure adds up now.
+func (w *semanticWorld) notAdditive() {
+	w.eng.on(func(a semanticAsked) (int, string) {
+		if a.Path != "/semantic/describe" {
+			return w.eng.defaults(a)
+		}
+		q, _ := a.Body["question"].(map[string]any)
+		cols := []map[string]any{}
+		for _, n := range q["measures"].([]any) {
+			cols = append(cols, map[string]any{"name": n, "kind": "float", "format": "", "role": "measure", "reagg": nil, "many": false})
+		}
+		b, _ := json.Marshal(map[string]any{"columns": cols, "warnings": []any{}})
+		return 200, string(b)
+	})
+}
+
+func (w *semanticWorld) avgRicavi(model map[string]any) {
+	model["measures"].([]any)[0].(map[string]any)["expression"] = "AVG([sales.amount])"
+}
+
+func TestOnlyTheConsumersThatRollTheMeasureUpAreToldItIsNoLongerAdditiveDashboardsIncluded(t *testing.T) {
+	w := newSemanticWorld(t)
+	m := w.impactModel("Sales")
+	w.notAdditive()
+	secret := w.folderOf("Secret")
+	ds := modelDatasetJSON("d", m.ID, `{"name": "Ricavi2", "expr": "[Ricavi] * 2"}`)
+	content := func(elements string) string {
+		return fmt.Sprintf(`{"v": 1, "elements": %s, "datasets": [%s]}`, elements, ds)
+	}
+	w.consumer("reports", "report_versions", "report_id", "Totals", w.folder, content(`[{"value": "ROUND([Ricavi] / SUM([Ricavi]) * 100, 1)"}]`))
+	w.consumer("reports", "report_versions", "report_id", "Through a field", w.folder, content(`[{"value": "SUMIF([Ricavi2], [Cliente] = \"A\")"}]`))
+	w.consumer("dashboards", "dashboard_versions", "dashboard_id", "Rows only", w.folder, content(`[{"value": "[Ricavi]"}]`))
+	w.consumer("dashboards", "dashboard_versions", "dashboard_id", "Rolled up", w.folder, content(`[{"value": "AVG([Ricavi])"}]`))
+	w.consumer("dashboards", "dashboard_versions", "dashboard_id", "Secret wall", secret, content(`[{"value": "SUM([Ricavi])"}]`))
+
+	a, raw := w.impactOf(m.ID, w.avgRicavi)
+	var got []string
+	for _, c := range a.Consumers {
+		got = append(got, c.Kind+" "+c.Name)
+	}
+	if want := "dashboard Rolled up,report Through a field,report Totals"; strings.Join(got, ",") != want {
+		t.Errorf("the consumers: %v, want %s (%s)", got, want, raw)
+	}
+	if a.OtherDashboards != 1 || a.OtherReports != 0 || strings.Contains(raw, "Secret wall") || strings.Contains(raw, "Rows only") {
+		t.Errorf("%s", raw)
+	}
+}
+
+func TestADatasetOfAnotherModelWithTheSameMeasureNameIsNotTheOneThatRollsUp(t *testing.T) {
+	w := newSemanticWorld(t)
+	m := w.impactModel("Sales")
+	other := w.impactModel("Other")
+	w.notAdditive()
+	// two datasets of one report: d1 asks Sales and shows Ricavi per row, d2 asks Other and rolls its own Ricavi up
+	content := fmt.Sprintf(`{"v": 1, "elements": [{"dataset": "d1", "value": "[Ricavi]"}, {"dataset": "d2", "value": "SUM([Ricavi])"}],
+		"datasets": [%s, %s]}`, modelDatasetJSON("d1", m.ID, ""), modelDatasetJSON("d2", other.ID, ""))
+	w.consumer("reports", "report_versions", "report_id", "Both", w.folder, content)
+	if a, raw := w.impactOf(m.ID, w.avgRicavi); len(a.Consumers) != 0 {
+		t.Errorf("Sales: %s", raw)
+	}
+	a, raw := w.impactOf(other.ID, w.avgRicavi)
+	if got, want := changesOf(a), "report Both/d2: Ricavi not_additive"; got != want {
+		t.Errorf("Other: %q, want %q (%s)", got, want, raw)
+	}
+}
+
+func TestADraftWithErrorsListsWhatIsGoneAndSaysAdditivityWasNotChecked(t *testing.T) {
+	w := newSemanticWorld(t)
+	m := w.impactModel("Sales")
+	content := fmt.Sprintf(`{"v": 1, "elements": [{"value": "SUM([Ricavi])"}], "datasets": [%s]}`, modelDatasetJSON("d", m.ID, ""))
+	w.consumer("reports", "report_versions", "report_id", "Totals", w.folder, content)
+	a, raw := w.impactOf(m.ID, func(model map[string]any) {
+		delete(model, "facts") // a draft with no facts cannot be asked
+		model["hierarchies"] = []any{}
+		model["tables"] = []any{}
+		model["attributes"] = []any{}
+		w.avgRicavi(model)
+	})
+	if a.AdditivityChecked || changesOf(a) != "report Totals/d: Cliente removed" {
+		t.Errorf("%q, checked %v (%s)", changesOf(a), a.AdditivityChecked, raw)
+	}
+	if n := len(w.eng.calls("/semantic/describe")); n != 0 {
+		t.Errorf("the engine described %d times a draft that cannot be asked", n)
+	}
+}
+
+func TestTheEngineIsNotAskedWhenOnlyAMeasureIsAdded(t *testing.T) {
+	w := newSemanticWorld(t)
+	m := w.impactModel("Sales")
+	content := fmt.Sprintf(`{"v": 1, "elements": [{"value": "SUM([Ricavi])"}], "datasets": [%s]}`, modelDatasetJSON("d", m.ID, ""))
+	w.consumer("reports", "report_versions", "report_id", "Totals", w.folder, content)
+	a, raw := w.impactOf(m.ID, func(model map[string]any) {
+		model["measures"] = append(model["measures"].([]any), map[string]any{"name": "Righe", "expression": "COUNT()"})
+	})
+	if len(a.Consumers) != 0 || !a.AdditivityChecked || len(w.eng.calls("/semantic/describe")) != 0 {
+		t.Errorf("%s (describes %d)", raw, len(w.eng.calls("/semantic/describe")))
+	}
+}
+
+func TestADateLevelThatGoesIsToldAndRenamedOnlyToAnAttributeWithDates(t *testing.T) {
+	w := newSemanticWorld(t)
+	m := w.impactModel("Sales")
+	content := fmt.Sprintf(`{"v": 1, "datasets": [{"name": "d", "source": {"kind": "semantic_model", "model_id": %d,
+		"attributes": ["Data ordine.year"], "measures": ["Ricavi"]}}]}`, m.ID)
+	w.consumer("reports", "report_versions", "report_id", "By year", w.folder, content)
+	withDates := func(name string, dates bool) func(map[string]any) {
+		return func(model map[string]any) {
+			model["attributes"] = []any{map[string]any{"name": "Cliente", "table": "customer", "column": "name"},
+				map[string]any{"name": name, "table": "sales", "column": "ordered", "dates": dates}}
+		}
+	}
+	// the dates of the attribute are taken away: the level is gone, and nothing is its new name
+	a, raw := w.impactOf(m.ID, withDates("Data ordine", false))
+	if got, want := changesOf(a), "report By year/d: Data ordine.year removed"; got != want {
+		t.Errorf("dates taken away: %q, want %q (%s)", got, want, raw)
+	}
+	// the attribute is renamed and keeps its dates: the level goes with it
+	a, raw = w.impactOf(m.ID, withDates("Data", true))
+	if got, want := changesOf(a), "report By year/d: Data ordine.year removed → Data.year"; got != want {
+		t.Errorf("renamed: %q, want %q (%s)", got, want, raw)
+	}
+	// renamed with no dates: the column is the same but the level cannot follow it
+	a, raw = w.impactOf(m.ID, withDates("Data", false))
+	if got, want := changesOf(a), "report By year/d: Data ordine.year removed"; got != want {
+		t.Errorf("renamed without dates: %q, want %q (%s)", got, want, raw)
+	}
+}
+
+func TestUsedByNamesAGroupOnlyWhenItIsSeenAndSendsSomethingSeenAndCountsItOnce(t *testing.T) {
+	w := newSemanticWorld(t)
+	m := w.published("Sales")
+	secret := w.folderOf("Secret")
+	report := w.reads("reports", "report_versions", "report_id", "Visible report", w.folder, m.ID)
+	board := w.reads("dashboards", "dashboard_versions", "dashboard_id", "Visible wall", w.folder, m.ID)
+	hiddenBoard := w.reads("dashboards", "dashboard_versions", "dashboard_id", "Hidden wall", secret, m.ID)
+	cell := func(reportID, boardID int64) string {
+		var r, b []string
+		if reportID != 0 {
+			r = append(r, fmt.Sprintf(`{"reportId": %d}`, reportID))
+		}
+		if boardID != 0 {
+			b = append(b, fmt.Sprintf(`{"dashboardId": %d}`, boardID))
+		}
+		return fmt.Sprintf(`{"steps": [[{"kind": "pushmail", "id": 1, "pushmail": {"to": ["a@x.test"], "reports": [%s], "dashboards": [%s]}}]]}`,
+			strings.Join(r, ","), strings.Join(b, ","))
+	}
+	w.mk("flow_groups", row{"name": "Hidden folder sends a visible report", "project_id": secret, "definition": cell(report, 0)})
+	w.mk("flow_groups", row{"name": "Visible group sends only a hidden wall", "project_id": w.folder, "definition": cell(0, hiddenBoard)})
+	w.mk("flow_groups", row{"name": "Both", "project_id": w.folder, "definition": cell(report, board)})
+
+	rec := w.call(w.viewer, http.MethodGet, w.path(m.ID, "/used-by"), nil)
+	var a usedByAnswer
+	if err := json.Unmarshal(rec.Body.Bytes(), &a); rec.Code != http.StatusOK || err != nil {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if consumerNames(a.Groups) != "Both" || a.OtherGroups != 2 {
+		t.Errorf("the groups: %s", rec.Body)
+	}
+	for _, hidden := range []string{"Hidden folder", "only a hidden wall"} {
+		if strings.Contains(rec.Body.String(), hidden) {
+			t.Errorf("names %q: %s", hidden, rec.Body)
+		}
+	}
+}

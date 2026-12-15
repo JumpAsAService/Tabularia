@@ -191,7 +191,15 @@ type Counts struct {
 
 // CountsOf reads the counts of a version's content; false when it is not a model's JSON.
 func CountsOf(content string) (Counts, bool) {
+	_, c, ok := Summary(content)
+	return c, ok
+}
+
+// Summary reads a version's mode and counts with one decoding of its content; the counts are not ok when it is not a
+// model's JSON (the mode is then the one ModeOf gives).
+func Summary(content string) (string, Counts, bool) {
 	var o struct {
+		Mode     string `json:"mode"`
 		Measures []struct {
 			Hidden bool `json:"hidden"`
 		} `json:"measures"`
@@ -201,7 +209,11 @@ func CountsOf(content string) (Counts, bool) {
 		RowRules []json.RawMessage `json:"row_rules"`
 	}
 	if json.Unmarshal([]byte(content), &o) != nil {
-		return Counts{}, false
+		return ModeOf(content), Counts{}, false
+	}
+	mode := ModeLive
+	if o.Mode == ModeMaterialized {
+		mode = ModeMaterialized
 	}
 	c := Counts{RowRules: int64(len(o.RowRules))}
 	for _, m := range o.Measures {
@@ -214,7 +226,7 @@ func CountsOf(content string) (Counts, bool) {
 			c.Attributes++
 		}
 	}
-	return c, true
+	return mode, c, true
 }
 
 // Visible lists the models this person sees (in `projects` when not nil), by name; never a draft.
@@ -269,9 +281,9 @@ func Visible(ctx context.Context, c *perm.Checker, q perm.Querier, projects []in
 		// the mode is read in Go, not cast in SQL: a text Go accepts (an unpaired \ud800 in a
 		// description) is one Postgres's jsonb refuses, and one model would have failed every list
 		if published != nil {
-			mode := ModeOf(*published)
+			mode, c, ok := Summary(*published)
 			l.PublishedMode = &mode
-			if c, ok := CountsOf(*published); ok {
+			if ok {
 				l.Published = &c
 			}
 		}
