@@ -175,7 +175,7 @@ def _read_one(name: str, spec: dict, max_rows: int) -> tuple[dict[str, str], Any
 
     try:
         if "semantic" in spec:
-            got = read_semantic(name, spec["semantic"], max_rows, bool(spec.get("restricted")))
+            got = read_semantic(name, spec["semantic"], max_rows, bool(spec.get("restricted")), spec.get("model_ref"))
             return got.columns, got.frame, got.over
         if "rows" in spec:
             rows = [dict(r) for r in spec.get("rows") or []]
@@ -218,7 +218,7 @@ def read_dataset(name: str, spec: Any, max_rows: int, tz: ZoneInfo) -> DataSet:
     if not isinstance(spec, dict):
         raise ReportError(f"the dataset «{name}» was not sent with the report: it cannot be read")
     if "semantic" in spec:
-        got = read_semantic(name, spec["semantic"], max_rows, bool(spec.get("restricted")))
+        got = read_semantic(name, spec["semantic"], max_rows, bool(spec.get("restricted")), spec.get("model_ref"))
         if got.over:
             raise over_cap(name, got.cap, model=True)
         ds = dataset_from(name, got.columns, got.frame, tz)
@@ -294,19 +294,47 @@ def live_classes(payload: Any) -> dict[str, dict]:
     return out
 
 
-def read_semantic(name: str, spec: Any, max_rows: int, restricted: bool = False) -> SemanticRead:
+def _model_of(ref: Any) -> str:
+    """Which model and which version a dataset read, appended to what stopped it."""
+    if not isinstance(ref, dict) or not ref.get("name"):
+        return ""
+    version = f", version {ref['version']}" if ref.get("version") is not None else ""
+    return f" (the model «{ref['name']}»{version})"
+
+
+def _name_gone(name: str, e: Any, spec: Any, ref: Any) -> str:
+    """The sentence of a name the model no longer has (docs/specs/semantic-model-consumers.md, «The answer, tile by tile»):
+    the model, the name with the closest that exists, the version, the dataset to edit."""
+    import difflib
+
+    from app.semantic import model as semmodel
+
+    try:
+        parsed = semmodel.parse(spec.get("model"))
+        known = [a.name for a in parsed.attributes] if e.kind == "attribute" else [m.name for m in parsed.measures]
+    except Exception:  # noqa: BLE001 — a model that does not read has no names to offer
+        known = []
+    close = difflib.get_close_matches(e.name, known, n=1, cutoff=0.6)
+    model = f"«{ref['name']}»" if isinstance(ref, dict) and ref.get("name") else ""
+    since = f" in version {ref['version']}" if isinstance(ref, dict) and ref.get("version") is not None else ""
+    return (f"The model {model} no longer has the {e.kind} «{e.name}» (it was renamed or removed{since})."
+            + (f" The closest name is «{close[0]}»." if close else "") + f" Edit the dataset «{name}».").replace("model  ", "model ")
+
+
+def read_semantic(name: str, spec: Any, max_rows: int, restricted: bool = False, ref: Any = None) -> SemanticRead:
     """A dataset that asks a semantic model: `spec` is what the gateway prepared (`semanticmodels.PrepareAsk`: the
     body of POST /semantic/query, with `asker`). The model's engine answers, the rows come as a frame, `cap` + 1
     are looked at so that more than the cap is said (`over`), and past SEMANTIC__DATASET_SECONDS the query is
     stopped on the engine's server. ReportError when it cannot: `ModelUnavailable` (tile code `model`) for what the
     model says (a name that is gone, a rule that cannot be read), a `timeout` for the time. `restricted`: the reader does not
-    read every table of the model, so what the engine says of itself is said in general words."""
+    read every table of the model, so what the engine says of itself is said in general words. `ref`: what the gateway
+    says the dataset reads (`{"name", "version"}`), for the sentence of a model that changed under the dataset."""
     from app.core.config import get_settings
     from app.engine.exceptions import EngineError, SourceNotFoundError
     from app.ingest.converters import IngestError
     from app.semantic import service
     from app.semantic.formulas import FormulaError
-    from app.semantic.model import ModelError
+    from app.semantic.model import ModelError, NameGone
 
     cap = semantic_cap(max_rows)
     if not isinstance(spec, dict):
@@ -315,8 +343,10 @@ def read_semantic(name: str, spec: Any, max_rows: int, restricted: bool = False)
         answer = service.query_frame(spec, cap, get_settings().semantic.dataset_seconds)
     except service.ModelTimeout as e:
         raise ReportError(str(e), "timeout") from None
+    except NameGone as e:
+        raise ModelUnavailable(_name_gone(name, e, spec, ref)) from None
     except (ModelError, FormulaError) as e:
-        raise ModelUnavailable(f"dataset «{name}»: {getattr(e, 'message', None) or e}") from None
+        raise ModelUnavailable(f"dataset «{name}»: {getattr(e, 'message', None) or e}{_model_of(ref)}") from None
     except SourceNotFoundError as e:
         raise ReportError(f"dataset «{name}»: {ENGINE_GENERIC if restricted else e}", "not_found") from None
     except (EngineError, IngestError) as e:

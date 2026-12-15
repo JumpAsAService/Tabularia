@@ -84,6 +84,11 @@ func TestTheResolverPreparesTheModelForTheCheckerItReadsFor(t *testing.T) {
 			t.Fatalf("%s: %v", u.FullName, err)
 		}
 		sem := semanticOf(t, datasets, "d")
+		// what the dataset reads, for the sentence of a model that changed under it
+		ref := pyjson.Obj(pyjson.Obj(datasets.Value("d")).Value("model_ref"))
+		if ref.Value("name") != "Ruled" || ref.Value("version") == nil {
+			t.Errorf("%s: the dataset names %v, not the model and its version", u.FullName, ref)
+		}
 		asker := pyjson.Obj(sem.Value("asker"))
 		if asker.Value("email") != u.Email || asker.Value("login") != u.Email {
 			t.Errorf("%s: the asker is %v, not the reader", u.FullName, asker)
@@ -118,6 +123,24 @@ func TestTheResolverPreparesTheModelForTheCheckerItReadsFor(t *testing.T) {
 		if strings.Contains(text, "SECRETVALUE") || !strings.Contains(text, "dataset") {
 			t.Errorf("the audit of a read: %v", e)
 		}
+	}
+}
+
+func TestOnlyADatasetFromAModelNamesTheModelItReads(t *testing.T) {
+	w := newSemanticWorld(t)
+	m := w.published("Sales")
+	plain, _ := w.ds("plain", w.folderOf("Plain", w.viewer))
+	def := defOf(t, nil, modelDataset("d", m.ID, map[string]any{}),
+		map[string]any{"name": "p", "source": map[string]any{"kind": "datasource", "datasource_id": plain}, "fields": []any{}})
+	datasets, err := w.resolverFor(w.viewer).ResolveDatasets(w.ctx, def, pyjson.Object{}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, has := pyjson.Obj(datasets.Value("d")).Get("model_ref"); !has {
+		t.Errorf("the dataset of a model does not name it: %v", datasets.Value("d"))
+	}
+	if _, has := pyjson.Obj(datasets.Value("p")).Get("model_ref"); has {
+		t.Errorf("a datasource's dataset names a model: %v", datasets.Value("p"))
 	}
 }
 

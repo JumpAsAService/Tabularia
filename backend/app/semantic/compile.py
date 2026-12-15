@@ -84,7 +84,7 @@ from app.semantic import check as semcheck
 from app.semantic import context as semcontext
 from app.semantic import formulas, sqltext
 from app.semantic.layout import layout as wide_layout
-from app.semantic.model import DATE_LEVELS, TAKES, Model, ModelError, NoRowsVisible, Schema
+from app.semantic.model import DATE_LEVELS, TAKES, Model, ModelError, NameGone, NoRowsVisible, Schema
 
 MAX_LIMIT = 10_000
 DEFAULT_LIMIT = 1000
@@ -883,7 +883,7 @@ def _year_part(year: Any, level: str | None, p: dict) -> tuple[date, date] | Non
 def _expanded(model: Model, name: str) -> ex.Node:
     m = model.measure(name)
     if m is None:
-        raise ModelError(f"there is no measure «{name}» in the model")
+        raise NameGone(f"there is no measure «{name}» in the model", "measure", name)
     try:
         node = formulas.parse(m.expression)
         formulas.scan(node, aggregates=True)

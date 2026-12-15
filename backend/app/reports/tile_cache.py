@@ -408,7 +408,7 @@ def _read_and_keep(name: str, h: str, version: str, spec: dict, cap: int, tz: An
     extra: dict = {}
     try:
         if isinstance(spec, dict) and "semantic" in spec:
-            got = rdata.read_semantic(name, spec["semantic"], cap, bool(spec.get("restricted")))
+            got = rdata.read_semantic(name, spec["semantic"], cap, bool(spec.get("restricted")), spec.get("model_ref"))
             columns, rows, over, extra = got.columns, got.frame, got.over, got.extra()
             cap = got.cap
         else:

@@ -30,6 +30,16 @@ class ModelError(ValueError):
     """The model or the question cannot be read or compiled; the message says why, in words."""
 
 
+class NameGone(ModelError):
+    """A question names an attribute or a measure the model does not have (`kind`: "attribute" or "measure"): renamed or
+    removed since the question was written."""
+
+    def __init__(self, message: str, kind: str, name: str):
+        super().__init__(message)
+        self.kind = kind
+        self.name = name
+
+
 class NoRowsVisible(ModelError):
     """A row rule lets the asker see nothing of the model: the answer is empty, not an error."""
 
@@ -167,8 +177,9 @@ class Model:
         base, _, lvl = name.rpartition(".")
         a = self.attribute(base) if base else None
         if a is None or not a.dates or lvl not in DATE_LEVELS:
-            raise ModelError(f"there is no attribute «{name}» in the model"
-                             + (f", nor a date level of one that has dates: <attribute>.<{'|'.join(DATE_LEVELS)}>" if "." in name else ""))
+            raise NameGone(f"there is no attribute «{name}» in the model"
+                           + (f", nor a date level of one that has dates: <attribute>.<{'|'.join(DATE_LEVELS)}>" if "." in name else ""),
+                           "attribute", name)
         return a, lvl
 
 

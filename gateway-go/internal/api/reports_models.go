@@ -140,7 +140,7 @@ func (s semanticDatasets) PrepareDataset(ctx context.Context, c *perm.Checker, m
 	if !ok {
 		return nil, fmt.Errorf("the prepared question of model %d is not an object", m.ID)
 	}
-	read := &reports.ModelRead{Payload: payload, Restricted: prepared.Restricted}
+	read := &reports.ModelRead{Payload: payload, Restricted: prepared.Restricted, Name: m.Name, Version: prepared.Version}
 	for _, src := range prepared.Sources {
 		if src.ID != 0 {
 			read.Sources = append(read.Sources, src.ID)

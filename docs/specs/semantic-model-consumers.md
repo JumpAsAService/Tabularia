@@ -595,6 +595,22 @@ functions of `semantic-measures-context.md` are done.
 13. **Around it.** The documentation page (docs and site), a step of the guide for kind (a dashboard of the guide's model with two
     people), the settings reference, a bug hunt over the whole.
 
+### How piece 8 does it
+
+Most of the render of a report on a model came with the pieces before it: the gateway's resolver reads each model dataset with the
+checker of whoever renders (the person on screen, the person or token's owner who downloads, the one who scheduled a send), once per
+dataset per render, and sends it to the engine as `{"semantic": …}`; the engine reads it as a frame under the cap
+`min(REPORTS__MAX_ROWS, SEMANTIC__DATASET_MAX_ROWS)` and stops naming the dataset past it. The viewer, the PDF, the Excel file and
+the body of the e-mail are made from that one read of each render. What this piece adds:
+
+- **`model_ref`.** Beside `semantic` the gateway sends `{"name", "version"}` of the model and the published version the dataset reads
+  (only for a dataset from a model). A failure of the model is said with it: `(the model «Sales», version 7)`.
+- **A name that is gone** (an attribute or a measure the model no longer has, `NameGone` in the engine) is the one failure that says
+  the sentence of «The answer, tile by tile»: the model, the name, the closest name that exists, the version, «Edit the dataset
+  «…»». The render stops with it (code `model`); in a scheduled send nothing is sent and no PDF is made.
+- **Excel.** A `SUBTOTAL` formula is written for a column's total only when the column is not a measure that does not add up; such a
+  cell keeps the value of its dataset's row, and its footer the number the author's totals dataset gave.
+
 ## Tests
 
 The suites run in the CI images; a model fixture of the tests is small (a facts table of a few hundred rows, three dimensions, one

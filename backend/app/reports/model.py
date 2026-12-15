@@ -390,6 +390,9 @@ class _Builder:
         guards = rd.model_guards(report, {n: ds.model_classes for n, ds in data.items() if getattr(ds, "model_classes", None)})
         if guards:
             ctx.memo[ex.ADDITIVE_GUARD] = guards
+        # per dataset of a model, its measure columns that do not add up: Excel's SUBTOTAL is never written over one
+        self.not_additive = rd.not_additive_columns(
+            report, {n: ds.model_classes for n, ds in data.items() if getattr(ds, "model_classes", None)})
         names = [d.name for d in report.datasets]
         self.py = PyData(data, self.ev)
         self.ctx_py = ctx.at(datasets=_Datasets(names, self.py.rows))
@@ -1025,6 +1028,17 @@ class _Table:
     def value(self, where: str, text: str, ctx: ex.Context) -> Any:
         return self.b.value(self.it, where, text, ctx)
 
+    def subtotal_of(self, col: rd.Column) -> int | None:
+        """Excel's SUBTOTAL for a column's total, unless the column is a measure of a model that does not add up: it
+        carries the value its dataset's row holds, and its footer the number the author's totals dataset gave."""
+        fn = _subtotal_fn(col)
+        if fn is None:
+            return None
+        value = rd.parse(col.value)
+        if isinstance(value, ex.Field) and value.name in self.b.not_additive.get(self.b.item_dataset(self.it) or "", frozenset()):
+            return None
+        return fn
+
     # ── rows: filtered, sorted, grouped ──
     def build(self) -> TableOut:
         it = self.it
@@ -1037,7 +1051,7 @@ class _Table:
         if it.matrix:
             return self.matrix(rows)
         self.cols = [ColOut(c.header, c.width, c.align, c.format or c.style.format, _style(c.style),
-                            subtotal=_subtotal_fn(c)) for c in it.columns]
+                            subtotal=self.subtotal_of(c)) for c in it.columns]
         if not it.groups:
             self.details(rows, [rows])
         else:

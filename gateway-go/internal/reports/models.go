@@ -196,6 +196,9 @@ type ModelRead struct {
 	Payload    pyjson.Object
 	Restricted bool
 	Sources    []int64
+	// Name and Version are the model and the version the dataset reads, for the sentence of a model that changed under it
+	Name    string
+	Version *int64
 }
 
 // modelValues are the texts a filter's value holds, to find the placeholders in: the value itself or the items of a list.
@@ -337,6 +340,13 @@ func (rs *Resolver) finishModel(ctx context.Context, p *Plan, values pyjson.Obje
 		}
 	}
 	out := pyjson.Object{{Key: "semantic", Value: read.Payload}}
+	if read.Name != "" {
+		ref := pyjson.Object{{Key: "name", Value: read.Name}}
+		if read.Version != nil {
+			ref = append(ref, pyjson.KV{Key: "version", Value: *read.Version})
+		}
+		out = append(out, pyjson.KV{Key: "model_ref", Value: ref})
+	}
 	if read.Restricted {
 		// the reader does not read every table of the model: the engine's own errors are not told to them
 		out = append(out, pyjson.KV{Key: "restricted", Value: true})
