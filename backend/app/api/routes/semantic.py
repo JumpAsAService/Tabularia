@@ -8,6 +8,7 @@ it on the preview worker, as `/tasks/preview` runs a chain. See app/semantic/__i
 - POST /semantic/check: the problems of a model, item by item, and with `keys` the keys that repeat.
 - POST /semantic/compile: the chain of a question, or of the `flatten` form (the wide table), or of an `aggregate`.
 - POST /semantic/query: compiles and runs a question: columns, rows, truncated, warnings (`chain` with `explain`).
+- POST /semantic/describe: the columns of a question (kind, format, role, how a measure may be re-aggregated), reading no data.
 - POST /semantic/readers: of the people who may read a folder, those who would not see every row of the written table.
 """
 from typing import Any, Literal, Optional
@@ -56,6 +57,11 @@ class SemanticQuery(SemanticRequest):
     explain: bool = Field(default=False, description="Also answer `chain`: the operations, with sources and the rules' values")
 
 
+class SemanticDescribe(SemanticRequest):
+    question: dict = Field(..., description="{measures, attributes, filters, sort}: what a dataset of the model would ask")
+    now: Optional[str] = Field(default=None, max_length=40, description="ISO date-time TODAY() reads (default: the engine's clock)")
+
+
 class SemanticReaders(SemanticRequest):
     readers: list[dict[str, Any]] = Field(..., max_length=100_000,
                                           description="The people who may read the folder: [{login, email, groups}]")
@@ -96,6 +102,14 @@ def query(request: SemanticQuery) -> dict:
     row rules of `asker`. `chain` (the operations, which hold the tables' sources and the values the rules let the asker
     see) is answered only with `explain: true`: for the designer's «Mostra SQL», never for the person the rows are shown to."""
     return _on_worker("query", request)
+
+
+@router.post("/describe")
+def describe(request: SemanticDescribe) -> dict:
+    """{columns: [{name, kind, format, role, reagg, many}], warnings}: what a question would answer, reading no data.
+    `role` is attribute or measure; `reagg` how a measure may be rolled up by a consumer (`sum`, `min`, `max`, or null:
+    never re-aggregated, docs/specs/semantic-model-consumers.md); `many`: an attribute beyond a many-to-many join."""
+    return _on_worker("describe", request)
 
 
 @router.post("/readers")

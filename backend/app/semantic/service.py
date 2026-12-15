@@ -15,6 +15,7 @@ from typing import Any, Callable
 
 from app.engine.base import DataSource
 from app.engine.operations import MAX_PIVOT_COLUMNS, PIVOT_LABEL_SEP, pivot_label
+from app.semantic import additive as semadd
 from app.semantic import aggregates as semagg
 from app.semantic import check as semcheck
 from app.semantic import compile as semcompile
@@ -220,6 +221,37 @@ def compile_payload(payload: dict, engines: Engines = default_engines, question:
     except NoRowsVisible:
         return {"empty": True, "plan": None, "columns": _empty_columns(model, question), "warnings": [_no_rows()]}
     return {"empty": False, "plan": plan.to_json()}
+
+
+def describe_payload(payload: dict, engines: Engines = default_engines) -> dict:
+    """POST /semantic/describe: the columns a question would answer, WITHOUT reading any data: for each one
+    {name, kind, format, role: "attribute" | "measure", reagg: "sum" | "min" | "max" | null, many}, in the order
+    attributes then measures, and the `warnings` of compiling it. `reagg` is how a consumer may roll a measure up
+    (additive.py: null is never re-aggregated); `many` is an attribute beyond a many-to-many join (its cells overlap).
+    The question is compiled as for every asker (row rules let every value through: they change which rows come
+    back, never the columns) and only the tables' schemas are needed: those sent in `columns`, else read as a
+    compile reads them. A question with `columns` (a pivot) is not a dataset and is refused."""
+    if not isinstance(payload, dict) or payload.get("question") is None:
+        raise ModelError("Describe a question: {measures, attributes, filters, sort}")
+    model, engine = _read(payload)
+    question = semcompile.read_question(payload["question"])
+    if question.columns:
+        raise ModelError("A dataset of a model has no columns to spread: ask the attributes and the measures only")
+    tables = _tables(payload, model)
+    schemas = resolve_schemas(tables, engines(engine))
+    rules = [RuleValues(star=True) for _ in model.row_rules] or None
+    plan = semcompile.compile_question(model, schemas, sources_of(tables), question, engine=engine, now=_now(payload), rules=rules)
+    kinds = {c.name: c for c in plan.columns}
+    columns = []
+    for name in question.attributes:
+        c = kinds[name]
+        columns.append({"name": name, "kind": c.kind, "format": c.format, "role": "attribute", "reagg": None,
+                        "many": semadd.crosses_many(model, name)})
+    for name in question.measures:
+        c = kinds[name]
+        columns.append({"name": name, "kind": c.kind, "format": c.format, "role": "measure", "reagg": semadd.classify(model, name),
+                        "many": False})
+    return {"columns": columns, "warnings": plan.warnings}
 
 
 def _wide_hints(payload: dict, plan: dict) -> dict:

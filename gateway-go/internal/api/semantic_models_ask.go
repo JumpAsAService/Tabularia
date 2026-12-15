@@ -71,11 +71,9 @@ var (
 // What a person reads when the model cannot be asked with its publisher's authority. None of it
 // names a datasource: whoever asks may not be allowed to read the one that is missing.
 const (
-	smRepublish = "The model can no longer read all its tables with the rights of whoever published it: " +
-		"it must be published again by someone who can read them"
-	smPublisherGone = "The person who published the model is no longer there to read its tables: " +
-		"it must be published again by someone who can read them"
-	smNoDataYet     = "The model cannot be asked yet: a table it reads has no data yet"
+	smRepublish     = semanticmodels.MsgRepublish
+	smPublisherGone = semanticmodels.MsgPublisherGone
+	smNoDataYet     = semanticmodels.MsgNoDataYet
 	smEngineGone    = "The engine is not answering: try again in a moment"
 	smNotPublished  = "This semantic model is not published yet: publish it, or ask its draft (version \"draft\", which needs EDIT)"
 	smTableGone     = "A table of the model can no longer be read (its data is gone): someone who may edit the model should check it"
@@ -323,23 +321,7 @@ func semanticEngineOf(pick func(requested any) (string, error)) (string, error) 
 // semanticTables is the `tables` and the `permissions` of an engine request: only what the
 // gateway resolved can be read.
 func semanticTables(res *semanticmodels.Resolved) (map[string]any, []any) {
-	// the catalog's columns ([{name, dtype}], the engine's own) spare the engine a read of each table's schema
-	source := func(s semanticmodels.Source, schema bool) map[string]any {
-		t := map[string]any{"source": map[string]any{"bucket": s.Bucket, "key": s.Key}}
-		if cols, ok := semanticmodels.SchemaOf(s); ok && schema {
-			t["columns"] = cols
-		}
-		return t
-	}
-	tables := map[string]any{}
-	for alias, s := range res.Tables {
-		tables[alias] = source(s, true)
-	}
-	perms := make([]any, 0, len(res.Permissions))
-	for _, s := range res.Permissions {
-		perms = append(perms, source(s, false))
-	}
-	return tables, perms
+	return semanticmodels.Tables(res)
 }
 
 // semanticChecked is what the engine's check answered.
@@ -645,184 +627,93 @@ func cancelSemanticQuery(d *Deps, w http.ResponseWriter, r *http.Request, p *aut
 	d.forward(w, r, http.MethodPost, "/tasks/preview/cancel", body, false)
 }
 
-// readsAll says whether the asker may read every one of the sources themselves.
-func (s *smAsk) readsAll(sources []semanticmodels.Source) (bool, error) {
-	may := map[int64]bool{}
-	for _, src := range sources {
-		ok, known := may[src.ProjectID]
-		if !known {
-			var err error
-			if ok, err = s.c.Has(s.r.Context(), src.ProjectID, perm.View); err != nil {
-				return false, err
-			}
-			may[src.ProjectID] = ok
-		}
-		if !ok {
-			return false, nil
-		}
-	}
-	return true, nil
-}
-
 // refuse audits a question the model's problems stopped (the draft's) and answers them.
 func (s *smAsk) refuse(text string, problems []semanticmodels.Problem) {
 	s.audit("failure")
 	semanticRefuse(s.w, text, problems)
 }
 
+// quiet is a refusal that is answered and not audited as a failure (the chain of a question is for whoever could read
+// every table; being told no is no failed question).
+type quiet struct{ *semanticRefusal }
+
+// stop answers what the preparation stopped with, audited as the question's failure.
+func (s *smAsk) stop(err error) {
+	var invalid *semanticmodels.Invalid
+	var gaps *semanticmodels.GapsError
+	var q *quiet
+	var refusal *semanticmodels.Refusal
+	switch {
+	case errors.As(err, &invalid):
+		s.refuse(invalid.Text, invalid.Problems)
+	case errors.As(err, &gaps):
+		s.refuse("The model reads a datasource you cannot have", semanticGapProblems(gaps.Gaps))
+	case errors.As(err, &q):
+		detail(s.w, q.Status, q.Detail)
+	case errors.As(err, &refusal):
+		s.failed(&semanticRefusal{refusal.Status, refusal.Detail})
+	default:
+		s.failed(err)
+	}
+}
+
+// asker is who the question is asked as, built once the tables are resolved (semanticmodels.Ask.Asker).
+func (s *smAsk) asker(p *semanticmodels.Prepared) (map[string]any, error) {
+	d, ctx := s.d, s.r.Context()
+	// the chain holds the tables' sources and the values the row rules let people see: it is for
+	// whoever could read all of it themselves
+	if !s.draft && s.in.Explain && p.Restricted {
+		return nil, &quiet{&semanticRefusal{http.StatusForbidden, smExplainReads}}
+	}
+	asker, err := semanticAsker(ctx, d, &s.p.User)
+	if err != nil {
+		return nil, err
+	}
+	// "as": only the identity of the row rules changes; the tables were resolved with the same
+	// authority as ever. A model with no row rules has nothing to try and ignores it.
+	if s.in.As != nil && len(p.Definition.RowRules) > 0 {
+		// on the published version the tables are read with the publisher's authority: asking as
+		// someone the rules let see more would hand rows of tables the asker cannot read. As for
+		// the chain, it is for whoever could read all of it themselves
+		if p.Restricted {
+			return nil, &semanticRefusal{http.StatusForbidden, smAsReads}
+		}
+		shown, err := shownEmail(ctx, s.c)
+		if err != nil {
+			return nil, err
+		}
+		var why string
+		if asker, s.asAs, why, err = semanticAskAs(ctx, d, s.in.As, shown); err != nil {
+			return nil, err
+		} else if why != "" {
+			return nil, &semanticRefusal{http.StatusUnprocessableEntity, why}
+		}
+	}
+	return asker, nil
+}
+
 // answer is the rest of a question once it is allowed: the content, the tables, the engine. Whatever
 // stops it from here is audited.
 func (s *smAsk) answer() {
 	d, w, ctx, m := s.d, s.w, s.r.Context(), s.m
-	content := m.Draft
-	authority := s.c
-	if !s.draft {
-		s.version = m.PublishedVersion
-		v, err := semanticmodels.GetVersion(ctx, d.DB, m.ID, *m.PublishedVersion)
-		if err != nil || v == nil {
-			s.failed(fmt.Errorf("the published version of model %d (%d): %v", m.ID, *m.PublishedVersion, err))
-			return
-		}
-		content = v.Content
-		var why string
-		if authority, why, err = semanticPublisher(ctx, d, m); err != nil {
-			s.failed(err)
-			return
-		} else if authority == nil {
-			s.failed(&semanticRefusal{http.StatusUnprocessableEntity, why})
-			return
-		}
-	}
-	def, problems := semanticmodels.Check([]byte(content), true)
-	if len(problems) > 0 {
-		if s.draft {
-			s.refuse("The model has errors and cannot be asked", problems)
-		} else {
-			s.failed(&semanticRefusal{http.StatusUnprocessableEntity, "The published model cannot be read any more: publish it again"})
-		}
-		return
-	}
-	res, gaps, err := semanticmodels.Resolve(ctx, authority, d.DB, def)
+	env := semanticmodels.Env{Q: d.DB, Reader: s.c,
+		Publisher: func(ctx context.Context, m *semanticmodels.Model) (*perm.Checker, string, error) {
+			return semanticPublisher(ctx, d, m)
+		},
+		Engine: func(ctx context.Context, def *semanticmodels.Definition) (string, error) {
+			return d.semanticEngineName(ctx, s.c, def)
+		}}
+	prepared, err := semanticmodels.PrepareAsk(ctx, env, m, semanticmodels.Ask{Draft: s.draft, Authority: s.c,
+		Question: semanticmodels.Question{Measures: s.in.Measures, Attributes: s.in.Attributes, Columns: s.in.Columns,
+			Filters: s.in.Filters, Sort: s.in.Sort, Limit: s.in.Limit},
+		Slot: smAskSlot(s.p.User.ID, m.ID, s.draft), Explain: s.in.Explain, Asker: s.asker})
+	// what the question read, for the audit, whether it got there or not
+	s.version, s.sources, s.restricted, s.engineName = prepared.Version, prepared.Sources, prepared.Restricted, prepared.Engine
 	if err != nil {
-		s.failed(err)
+		s.stop(err)
 		return
 	}
-	if len(gaps) > 0 {
-		if s.draft {
-			s.refuse("The model reads a datasource you cannot have", semanticGapProblems(gaps))
-			return
-		}
-		why := smRepublish
-		for _, g := range gaps {
-			if g.NoData {
-				why = smNoDataYet
-			}
-		}
-		s.failed(&semanticRefusal{http.StatusUnprocessableEntity, why})
-		return
-	}
-	// A materialized model's published version is asked over the table its run wrote (the engine's `flat`) when the
-	// datasource is, as it stands, what a run wrote from this very version (spec «Materializing (piece 6)»); any
-	// other case (published again since, the datasource gone or unreadable, the draft) is asked over the model's own tables.
-	// A question that uses an attribute beyond a many-to-many join (a bridge) is asked over the tables too: the wide table
-	// has one row for each fact row and holds none of them.
-	var flat *semanticmodels.Flat
-	if !s.draft && def.Mode == semanticmodels.ModeMaterialized && !def.NeedsTables(s.in.Attributes, s.in.Columns, s.in.Filters) {
-		if flat, err = semanticmodels.FlatFor(ctx, authority, d.DB, m, *m.PublishedVersion); err != nil {
-			s.failed(err)
-			return
-		}
-	}
-	if flat != nil {
-		over := &semanticmodels.Resolved{Tables: map[string]semanticmodels.Source{}, Permissions: res.Permissions,
-			Sources: []semanticmodels.Source{flat.Source}}
-		seen := map[int64]bool{flat.Source.ID: true}
-		for _, src := range res.Permissions {
-			if src.ID != 0 && !seen[src.ID] {
-				seen[src.ID] = true
-				over.Sources = append(over.Sources, src)
-			}
-		}
-		res = over
-	}
-	s.sources = res.Sources
-	if !s.draft {
-		all, err := s.readsAll(res.Sources)
-		if err != nil {
-			s.failed(err)
-			return
-		}
-		s.restricted = !all
-		// the chain holds the tables' sources and the values the row rules let people see: it is for
-		// whoever could read all of it themselves
-		if s.in.Explain && !all {
-			detail(w, http.StatusForbidden, smExplainReads)
-			return
-		}
-	}
-	asker, err := semanticAsker(ctx, d, &s.p.User)
-	if err != nil {
-		s.failed(err)
-		return
-	}
-	// "as": only the identity of the row rules changes; the tables were resolved above with the same
-	// authority as ever. A model with no row rules has nothing to try and ignores it.
-	if s.in.As != nil && len(def.RowRules) > 0 {
-		// on the published version the tables are read with the publisher's authority: asking as
-		// someone the rules let see more would hand rows of tables the asker cannot read. As for
-		// the chain, it is for whoever could read all of it themselves
-		if s.restricted {
-			s.audit("failure")
-			detail(w, http.StatusForbidden, smAsReads)
-			return
-		}
-		shown, err := shownEmail(ctx, s.c)
-		if err != nil {
-			s.failed(err)
-			return
-		}
-		var why string
-		if asker, s.asAs, why, err = semanticAskAs(ctx, d, s.in.As, shown); err != nil {
-			s.failed(err)
-			return
-		} else if why != "" {
-			s.audit("failure")
-			detail(w, http.StatusUnprocessableEntity, why)
-			return
-		}
-	}
-	if s.engineName, err = d.semanticEngineName(ctx, s.c, def); err != nil {
-		s.failed(err)
-		return
-	}
-	tables, perms := semanticTables(res)
-	question := map[string]any{"measures": smStrings(s.in.Measures), "attributes": smStrings(s.in.Attributes),
-		"columns": smStrings(s.in.Columns), "filters": smRaws(s.in.Filters), "sort": smRaws(s.in.Sort)}
-	if s.in.Limit != nil {
-		question["limit"] = *s.in.Limit
-	}
-	slot := smAskSlot(s.p.User.ID, m.ID, s.draft)
-	req := map[string]any{"model": json.RawMessage(content), "tables": tables, "permissions": perms, "question": question,
-		"asker": asker, "engine": s.engineName, "slot": slot, "explain": s.in.Explain}
-	if flat != nil {
-		wide := map[string]any{"bucket": flat.Source.Bucket, "key": flat.Source.Key, "columns": flat.Columns}
-		if len(flat.Layout) > 0 && string(flat.Layout) != "null" {
-			wide["layout"] = flat.Layout // the one the run used: the copy the engine finds is the one the run built
-		}
-		req["flat"] = wide
-		// the aggregates the same run wrote: the engine picks the smallest that covers the question, or none
-		if len(flat.Aggregates) > 0 {
-			offered := make([]map[string]any, 0, len(flat.Aggregates))
-			for _, a := range flat.Aggregates {
-				o := map[string]any{"name": a.Name, "bucket": flat.Source.Bucket, "key": a.Key, "parts": a.Parts}
-				if a.Rows != nil {
-					o["rows"] = *a.Rows
-				}
-				offered = append(offered, o)
-			}
-			req["aggregates"] = offered
-		}
-	}
+	req := prepared.Payload
 	raw, err := d.semanticEngineCall(ctx, "/semantic/query", req, s.restricted)
 	if err != nil {
 		s.failed(err)
@@ -939,20 +830,6 @@ func (s *smAsk) visibleSources() ([]semanticDatasourceOut, error) {
 func (s *smAsk) failed(err error) {
 	s.audit("failure")
 	semanticFail(s.d, s.w, "semantic models: a question", err)
-}
-
-func smStrings(v []string) []string {
-	if v == nil {
-		return []string{}
-	}
-	return v
-}
-
-func smRaws(v []json.RawMessage) []json.RawMessage {
-	if v == nil {
-		return []json.RawMessage{}
-	}
-	return v
 }
 
 // smAuditList is a list as the audit keeps it: whole, or when its JSON is longer than smAuditText a

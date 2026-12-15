@@ -32,6 +32,11 @@ question into a chain of the flows' own operations and runs it as a preview is r
            `chain` (the operations: they hold the tables' sources and the values the row rules let the asker see)
            is answered only with `explain: true`, for whoever may see the model's own tables.
 
+    POST /semantic/describe         + question (required), now
+        -> {columns: [{name, kind, format, role: "attribute" | "measure", reagg: "sum" | "min" | "max" | null, many}], warnings}
+           The columns a question would answer, reading no data (only the tables' schemas). `reagg` is how a consumer
+           may roll a measure up (additive.py); `many`: an attribute beyond a many-to-many join. No `columns` in the question.
+
     POST /semantic/readers          + readers: [{login, email, groups}] (the people who may read a folder)
         -> {rules, readers, lacking_count, lacking: [{login, rules: [attribute]}]}
            Of those readers, who has NOT `*` on every row rule (by the permissions, one pass over each, whoever the
