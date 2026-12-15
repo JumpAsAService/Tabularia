@@ -241,7 +241,11 @@ func PrepareAsk(ctx context.Context, env Env, m *Model, ask Ask) (*Prepared, err
 		question["limit"] = *q.Limit
 	}
 	req := map[string]any{"model": json.RawMessage(content), "tables": tables, "permissions": perms, "question": question,
-		"asker": asker, "engine": out.Engine, "slot": ask.Slot, "explain": ask.Explain}
+		"asker": asker, "engine": out.Engine, "explain": ask.Explain}
+	if ask.Slot != "" {
+		// a dataset's question has no slot of its own (nothing a newer one stops), and the engine refuses an empty one
+		req["slot"] = ask.Slot
+	}
 	if flat != nil {
 		wide := map[string]any{"bucket": flat.Source.Bucket, "key": flat.Source.Key, "columns": flat.Columns}
 		if len(flat.Layout) > 0 && string(flat.Layout) != "null" {

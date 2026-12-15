@@ -94,7 +94,8 @@ func TestTheResolverPreparesTheModelForTheCheckerItReadsFor(t *testing.T) {
 		if _, has := q.Get("limit"); has {
 			t.Errorf("a dataset asks with a limit: %v", q)
 		}
-		if sem.Value("slot") != "" || sem.Value("explain") != false {
+		// no slot at all: the engine refuses an empty one (found on kind, the save of a model dataset failed)
+		if _, has := sem.Get("slot"); has || sem.Value("explain") != false {
 			t.Errorf("slot %v explain %v", sem.Value("slot"), sem.Value("explain"))
 		}
 		if len(pyjson.Obj(sem).Value("tables").(pyjson.Object)) == 0 {
