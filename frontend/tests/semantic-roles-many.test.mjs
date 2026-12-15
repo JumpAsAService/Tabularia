@@ -93,7 +93,7 @@ test('a table added twice has its own alias, and renaming an alias renames the r
 })
 
 test('every language has the texts of the many join, and they carry their placeholders', () => {
-  const keys = ['joinMany', 'joinManyHelp', 'joinManyBeyond', 'joinManyFull', 'manyBadge', 'manyHint', 'edgeLabelMany']
+  const keys = ['joinMany', 'joinManyHelp', 'joinManyBeyond', 'joinManyBelow', 'joinManyFull', 'manyBadge', 'manyHint', 'edgeLabelMany']
   for (const [lang, l] of Object.entries(langs)) {
     for (const k of keys) assert.ok(typeof l.semanticDesigner[k] === 'string' && l.semanticDesigner[k].length > 3, `${lang}.${k}`)
     assert.match(l.semanticDesigner.joinManyHelp, /\{from\}/, lang)
@@ -109,4 +109,61 @@ test('the texts of the app say it in generic words, and the screens use the keys
   assert.match(read('../components/semantic/SmInspector.vue'), /semanticDesigner\.joinMany\b/)
   assert.match(read('../components/semantic/SmFields.vue'), /semanticDesigner\.manyBadge/)
   assert.match(read('../components/semantic/SmCanvas.vue'), /semanticDesigner\.edgeLabelMany/)
+})
+
+test('a join that starts from another table, or is reversed, is not many any more', () => {
+  const m = bridged()
+  assert.equal(D.tablesOf(D.setJoin(m, 'sale_promo', { from: 'sale_promo_x' }))[0].join.many, undefined)
+  assert.equal(D.tablesOf(D.setJoin(m, 'sale_promo', { from: 'sales' }))[0].join.many, true) // the same table: nothing moved
+  assert.equal(D.tablesOf(D.setJoin(m, 'sale_promo', { from: 'sales', many: true }))[0].join.many, true)
+  // promo hangs from the bridge: turned round, the bridge joins from promo, and neither is many
+  const r = C.reverseJoin(m, 'promo', () => ['id', 'promo_id', 'name'])
+  const bridge = r ? D.tablesOf(r).find((t) => t.alias === 'sale_promo') : null
+  assert.ok(r === null || !bridge.join.many)
+  let two = D.setFacts(D.emptyModel(), 1, 'f')
+  two = D.addTable(two, { alias: 'a', datasource_id: 2, from: 'f', on: [['k', 'k']] })
+  two = D.addTable(two, { alias: 'b', datasource_id: 3, from: 'a', on: [['k', 'k']] })
+  two = D.setJoin(two, 'b', { many: true })
+  const turned = C.reverseJoin(two, 'b', () => ['k'])
+  assert.ok(turned)
+  assert.equal(D.tablesOf(turned).some((t) => t.join.many), false)
+})
+
+test('a join cannot be many when a table that hangs from it already is', () => {
+  let m = D.setFacts(D.emptyModel(), 1, 'f')
+  m = D.addTable(m, { alias: 'a', datasource_id: 2, from: 'f', on: [['k', 'k']] })
+  m = D.addTable(m, { alias: 'b', datasource_id: 3, from: 'a', on: [['k', 'k']] })
+  m = D.setJoin(m, 'b', { many: true })
+  assert.equal(D.manyRefusal(m, 'a'), 'below')
+  assert.equal(D.manyRefusal(m, 'b'), null)
+})
+
+test('an attribute beyond the bridge is not offered where the check would refuse it, and says so where it is listed', () => {
+  let m = bridged()
+  m = D.addMeasure(m, 'Total', 'SUM([sales.amount])')
+  assert.deepEqual(D.semiChoices(m, 'Total'), ['Region'])
+  const inspector = read('../components/semantic/SmInspector.vue')
+  assert.match(inspector, /!attributeBeyondMany\(props\.model, o\.value\)/) // the grain of an aggregate
+  assert.match(inspector, /hint: manyHint\(/)
+  assert.match(read('../components/semantic/SmFields.vue'), /attributeBeyondMany\(model, a\.name\)/)
+  assert.match(read('../components/semantic/SmFields.vue'), /attributeBeyondMany\(model, l\)/)
+  assert.match(read('../components/semantic/SmQuestion.vue'), /attributeBeyondMany\(props\.model, n\)/)
+})
+
+test('the edge of a many join stays thick when it is selected or has the focus', () => {
+  const css = read('../components/semantic/SmCanvas.vue')
+  assert.match(css, /vue-flow__edge\.many:focus-visible \.vue-flow__edge-path\) \{ stroke-width: 3\.5/)
+  assert.ok(css.indexOf('.many:focus-visible .vue-flow__edge-path') > css.indexOf('.vue-flow__edge:focus-visible .vue-flow__edge-path'))
+})
+
+test('the name «Column (alias)» of an attribute is renamed like any other', () => {
+  let m = D.setFacts(D.emptyModel(), 41, 'sales')
+  m = D.addTable(m, { alias: 'calendar', datasource_id: 9, from: 'sales', on: [['d', 'day']] })
+  m = D.addTable(m, { alias: 'calendar_2', datasource_id: 9, from: 'sales', on: [['s', 'day']] })
+  m = D.addAttribute(m, { table: 'calendar_2', column: 'month' })
+  const was = D.attributesOf(m)[0].name
+  assert.equal(was, 'Month (calendar_2)')
+  m = D.addMeasure(m, 'N', 'COUNT()')
+  const r = D.renameItem(m, was, 'Ship month')
+  assert.equal(D.attributesOf(r)[0].name, 'Ship month')
 })

@@ -86,8 +86,7 @@ def test_a_question_with_no_attribute_beyond_the_bridge_does_not_join_it_and_the
     assert "sale_promo" not in plan["tables"] and "promo" not in plan["tables"]
     assert "unique" not in [o["type"] for o in plan["operations"]]
     assert w.rows({"measures": ["Ricavi", "Righe"]}) == [{"Ricavi": 500.0, "Righe": 8}]
-    # a filter on the bridge's own side of the model leaves the other questions alone: still the facts' own tables
-    assert sum(r["Righe"] for r in w.rows(q)) == 8
+    assert sum(r["Righe"] for r in w.rows(q)) == 8  # every fact row once, whatever the bridge has
 
 
 @pytest.mark.parametrize("engine", ENGINES)
@@ -249,25 +248,71 @@ def test_an_aggregate_whose_grain_names_an_attribute_beyond_the_bridge_is_refuse
     assert all("many-to-many" in p.message for p in found)
 
 
-@pytest.mark.parametrize("engine", ENGINES[:2])
-def test_a_question_beyond_the_bridge_is_never_answered_from_an_aggregate(storage, engine):
+def test_a_question_beyond_the_bridge_is_never_answered_from_an_aggregate():
+    """The check refuses such a grain, but a grain that did name one would cover the question by its names alone: the
+    aggregate holds one row of the facts in one group, and across a bridge a fact row is in several."""
     from app.semantic import aggregates as semagg
-
-    m = many_model(aggregates=[{"name": "Per regione", "grain": ["Regione"]}])
-    model = semmodel.parse(m)
     from app.semantic.compile import read_question
 
-    q = read_question({"measures": ["Ricavi"], "attributes": ["Regione"], "filters": [{"attribute": "Promozione", "op": "=", "value": "Spring"}]})
-    assert not semagg.covers(model, model.aggregates[0], q, None)
+    q = read_question({"measures": ["Ricavi"], "attributes": ["Promozione"]})
+    grain = {"aggregates": [{"name": "Per promozione", "grain": ["Promozione"]}]}
+    bridged = semmodel.parse(many_model(**grain))
+    plain_tables = many_model(**grain)
+    plain_tables["tables"][2]["join"]["many"] = False  # the same names, the same grain, the bridge is an ordinary join
+    plain = semmodel.parse(plain_tables)
+    assert semagg.covers(plain, plain.aggregates[0], q, None) is True
+    assert semagg.covers(bridged, bridged.aggregates[0], q, None) is False
 
 
-def test_the_layout_ignores_the_attributes_beyond_the_bridge():
+def test_the_layout_ignores_the_attributes_beyond_the_bridge(storage):
     from app.semantic.layout import layout
 
-    model = semmodel.parse(many_model())
-    cols = [{"name": "Regione", "kind": "text"}, {"name": "Data ordine", "kind": "date"}]
-    lay = layout(model, cols)
+    w = world(storage)
+    plan = w.compile(form="flatten")["plan"]
+    names = [c["name"] for c in plan["columns"]]
+    assert "Regione" in names and "Promozione" not in names  # the table the run writes has none of them
+    lay = layout(semmodel.parse(many_model()), plan["columns"])
     assert "Promozione" not in lay["order_by"] + lay["minmax"] + lay["bloom"]
+    # a layout asked for them anyway (a model whose row rule is beyond the bridge) leaves them out: they are no column
+    m = many_model(row_rules=[{"attribute": "Promozione", "permissions": {"datasource_id": 90, "who": "u", "value": "p"}}])
+    assert "Promozione" not in layout(semmodel.parse(m), plan["columns"])["order_by"]
+
+
+@pytest.mark.parametrize("engine", ENGINES[:2])
+def test_a_repeated_key_of_an_ordinary_dimension_gives_the_same_figure_with_and_without_a_filter_on_the_bridge(storage, engine):
+    """The bridge's side is reduced to distinct rows; the copies a repeated key of an ordinary dimension makes are NOT taken
+    away (the key check warns of them), whether or not the question reaches the bridge."""
+    customers = pl.concat([F.CUSTOMER, F.CUSTOMER.filter(pl.col("id") == "c1")])  # c1 twice, the same row
+    w = world(storage, engine, customer=customers)
+    plain = by(w.rows({"measures": ["Ricavi"], "attributes": ["Cliente"]}), "Cliente")["Alice"]["Ricavi"]
+    through = by(w.rows({"measures": ["Ricavi"], "attributes": ["Cliente"],
+                         "filters": [{"attribute": "Tipo promo", "op": "in", "values": ["seasonal", "member"]}]}), "Cliente")["Alice"]["Ricavi"]
+    assert plain == through == 300.0  # sales 1 and 2 (150), counted for each of the two rows of c1
+
+
+def test_an_attribute_beyond_the_bridge_that_reads_the_facts_is_refused_naming_the_column():
+    m = many_model()
+    m["attributes"].append({"name": "Mix", "table": "promo", "expression": '[promo.name] & [sales.id]'})
+    m["attributes"].append({"name": "Fine", "table": "promo", "expression": '[promo.name] & [sale_promo.promo_id]'})
+    found = semcheck.check_model(semmodel.parse(m), SCHEMAS)
+    assert len(found) == 1 and found[0].item == "attribute «Mix»" and "[sales.id]" in found[0].message
+
+
+def test_the_bigquery_chain_has_no_window_function_over_the_facts():
+    """BigQuery is not run here: the chain it would be given is read. A numbering of every fact row (`ROW_NUMBER() OVER ()`) runs on
+    one worker there; the bridge's side is reduced with the distinct of the operation `unique`, and only inside the join's right side."""
+    import json
+
+    from tests.fakes import FakeStorage
+
+    w = world(FakeStorage())
+    plan = w.compile({"measures": ["Ricavi", "Clienti"], "attributes": ["Promozione", "Regione"],
+                      "filters": [{"attribute": "Tipo promo", "op": "is_null"}]}, engine="bigquery")["plan"]
+    text = json.dumps(plan["operations"]).lower()
+    assert "over (" not in text and "over(" not in text and "row_number" not in text
+    assert "unique" not in [o["type"] for o in plan["operations"]]  # not on the facts' side
+    joins = [o for o in plan["operations"] if o["type"] == "join"]
+    assert any(o["params"]["right"]["operations"][-1]["type"] == "unique" for o in joins)
 
 
 # ── limits, the keys ─────────────────────────────────────────────────────────
@@ -314,6 +359,11 @@ def test_the_key_check_gives_no_warning_for_the_key_of_a_bridge(storage, engine)
     plain = world(storage, engine, model_json=m).check(keys=True)
     assert [k["table"] for k in plain["keys"]] == ["customer", "region", "sale_promo", "promo"]
     assert [x["table"] for x in plain["warnings"]] == ["sale_promo"]
+    # a dimension beyond a bridge says what a repeated key does there
+    from app.semantic.service import key_warnings
+
+    said = key_warnings([{"table": "promo", "on": [["promo_id", "id"]], "repeated_keys": 1, "max_repeat": 2, "rows": 2, "beyond_many": True}])
+    assert "distinct group" in said[0]["message"] and "inflated" not in said[0]["message"]
 
 
 # ── a table in several roles ─────────────────────────────────────────────────

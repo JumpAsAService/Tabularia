@@ -10,7 +10,7 @@ import RdExprInput from '~/components/report/designer/RdExprInput.vue'
 import Select from '~/components/ui/Select.vue'
 import { reverseJoin } from '~/composables/semanticCanvas'
 import {
-  addSemiItem, MAX_MANY_JOINS, aggregatesOf, attributesOf, columnsOfTable, formulaFields, hierarchiesOf, isDateType, MAX_GRAIN, patchAggregate, joinableFrom, levelChoices, measuresOf, moveSemiItem, patchAttribute, patchHierarchy,
+  addSemiItem, attributeBeyondMany, MAX_MANY_JOINS, aggregatesOf, attributesOf, columnsOfTable, formulaFields, hierarchiesOf, isDateType, MAX_GRAIN, patchAggregate, joinableFrom, levelChoices, measuresOf, moveSemiItem, patchAttribute, patchHierarchy,
   MAX_SEMI_ITEMS, patchSemiItem, removeSemiItem, SEMI_TAKES, semiChoices, semiFocusAfter, semiKeys, semiUses, spotOf,
   addCalculatedAttribute, patchMeasure, patchRowRule, problemOnField, problemsAt, removeAttribute, renameAlias, renameItem, rowRulesOf, allTables, canvasTables, isLoose, manyRefusal, setFacts, setJoin, setLooseDatasource, tablesOf,
   warningText, writersLine, hasDateHierarchy, withDateHierarchy,
@@ -151,7 +151,7 @@ const takeChoices = computed(() => SEMI_TAKES.map((k) => ({ value: k, label: t(`
 const semiAttrOptions = (j: number) => {
   const own = semiItems.value[j]?.attribute
   const names = [...(own ? [own] : []), ...semiChoices(props.model, measure.value?.name ?? '')]
-  return names.map((n) => ({ value: n, label: n }))
+  return names.map((n) => ({ value: n, label: n, hint: manyHint(n) }))
 }
 const canAddSemi = computed(() => props.editable && semiChoices(props.model, measure.value?.name ?? '').length > 0 && semiItems.value.length < MAX_SEMI_ITEMS)
 const semiRowKeys = computed(() => semiKeys(semiItems.value))
@@ -214,8 +214,10 @@ const widerText = computed(() => {
 const colOptions = (alias: string) => columnsOfTable(props.model, props.datasources, alias).map((c) => ({ value: c.name, label: c.name, hint: c.dtype }))
 const tableOptions = computed(() => allTables(props.model).map((x) => ({ value: x.alias, label: x.alias })))
 const dsOptions = computed(() => props.datasources.map((d) => ({ value: d.id, label: d.name, hint: props.folderOf(d.project_id) })))
-const attrOptions = computed(() => attributesOf(props.model).map((a) => ({ value: a.name, label: a.name })))
-const levelOptions = computed(() => levelChoices(props.model).map((l) => ({ value: l, label: l })))
+const attrOptions = computed(() => attributesOf(props.model).map((a) => ({ value: a.name, label: a.name, hint: manyHint(a.name) })))
+// an attribute beyond a many-to-many join says so, wherever it is chosen
+const manyHint = (name: string) => (attributeBeyondMany(props.model, name) ? t('semanticDesigner.manyBadge') : undefined)
+const levelOptions = computed(() => levelChoices(props.model).map((l) => ({ value: l, label: l, hint: manyHint(l) })))
 const ruleCols = computed(() => {
   const id = rule.value?.permissions?.datasource_id
   return (props.datasources.find((d) => d.id === id)?.columns ?? []).map((c) => ({ value: c.name, label: c.name, hint: c.dtype }))
@@ -252,7 +254,8 @@ function moveGrain(i: number, by: -1 | 1) {
   ;[grain[i], grain[i + by]] = [grain[i + by], grain[i]]
   emit('edit', patchAggregate(props.model, props.selection.key as number, { grain }), false)
 }
-const grainOptions = computed(() => levelOptions.value.filter((o: { value: string }) => !aggregate.value?.grain.includes(o.value)))
+// not the attributes beyond a many-to-many join: an aggregate holds one row of the facts in one group (the check refuses them)
+const grainOptions = computed(() => levelOptions.value.filter((o: { value: string }) => !aggregate.value?.grain.includes(o.value) && !attributeBeyondMany(props.model, o.value)))
 const hid = (s: string) => `${uid}-${s}`
 </script>
 
@@ -317,7 +320,7 @@ const hid = (s: string) => `${uid}-${s}`
         >
         <span>{{ $t('semanticDesigner.joinMany') }}</span>
       </label>
-      <p :id="`${uid}-many`" class="muted small">{{ manyNo ? $t(manyNo === 'beyond' ? 'semanticDesigner.joinManyBeyond' : 'semanticDesigner.joinManyFull', { from: joined.join?.from ?? '', n: MAX_MANY_JOINS }) : $t('semanticDesigner.joinManyHelp', { from: joined.join?.from ?? '' }) }}</p>
+      <p :id="`${uid}-many`" class="muted small">{{ manyNo ? $t(({ beyond: 'semanticDesigner.joinManyBeyond', below: 'semanticDesigner.joinManyBelow', full: 'semanticDesigner.joinManyFull' } as const)[manyNo], { from: joined.join?.from ?? '', n: MAX_MANY_JOINS }) : $t('semanticDesigner.joinManyHelp', { from: joined.join?.from ?? '' }) }}</p>
       <div v-if="editable" class="row">
         <button type="button" :disabled="!reversed" :title="reversed ? $t('semanticDesigner.joinReverseHelp', { table: joined.alias, from: joined.join?.from ?? '' }) : $t('semanticDesigner.joinReverseNo')" @click="turnRound"><ArrowLeftRight :size="13" /> {{ $t('semanticDesigner.joinReverse') }}</button>
         <button type="button" class="danger-b" @click="emit('remove-table', joined.alias, true)"><Trash2 :size="13" /> {{ $t('semanticDesigner.joinRemove') }}</button>

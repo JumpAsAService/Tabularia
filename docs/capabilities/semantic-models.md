@@ -122,9 +122,16 @@ ordinary dimension. The arrow of the bridge is drawn thicker, with an «∞».
   each of its bridge rows. Use that column as an attribute or a filter instead.
 - **Grouping** by an attribute beyond the bridge counts each fact row **once in each group it belongs to**: a sale
   with two promotions is in both rows, so the groups do **not** add up to the total. The Question tab says so, and marks these
-  attributes with a «many» badge.
+  attributes with a «many» badge (also in the hierarchies, the grains and the semi-additive lists, where they cannot be chosen).
 - **Filtering** by such an attribute keeps a fact row when **at least one** of its bridge rows matches, and counts it once,
-  however many match. A row rule on one works the same way.
+  however many match. Two filters on the same bridge must hold of the **same** bridge row. A filter also narrows the groups of
+  that bridge: only the bridge rows that pass give their groups.
+- **«Is not» and «not in» keep a row that has other bridge rows too.** A fact row with two bridge rows, one that is the excluded
+  value and one that is not, is kept: the second one passes. To leave out the rows that have the excluded value at all, that
+  value cannot be asked with a filter here; ask the question grouped by the attribute and read the groups.
+- **A row rule on such an attribute is a filter of the same kind, and that matters for who sees what.** A person who is allowed one
+  value sees a fact row that has that value, with the **whole** amount of the row, even when the row also has other values they are not
+  allowed. Use a row rule on the facts' own attributes (or on a table reached without a bridge) when the amounts must be split.
 - **A question that uses nothing beyond the bridge does not join it**: its totals are exact and as fast as before.
 - Every kind of measure gives the deduplicated answer: sums, counts, averages, `COUNTDISTINCT`, `SUMIF` and `COUNTIF`, and
   the semi-additive ones. Columns (a pivot) and a drill work the same.

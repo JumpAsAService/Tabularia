@@ -10298,6 +10298,7 @@ export default {
     "joinMany": "Muchas filas por clave (a través de esta tabla)",
     "joinManyHelp": "Actívalo para una tabla puente: tiene varias filas por una clave de {from}. Una pregunta que agrupa por algo más allá del puente cuenta cada fila de los hechos una vez en cada grupo al que pertenece, así que los grupos no suman el total. Una medida no puede leer esta tabla ni lo que hay más allá; los atributos y los filtros sí.",
     "joinManyBeyond": "{from} ya está más allá de una tabla con muchas filas por clave: en un camino solo hay una, así que esta unión no puede serlo.",
+    "joinManyBelow": "Una tabla que depende de esta ya es una tabla con muchas filas por clave: en un camino solo hay una, así que esta unión no puede serlo.",
     "joinManyFull": "Un modelo tiene como máximo {n} uniones de este tipo.",
     "manyBadge": "muchas",
     "manyHint": "Más allá de una unión con muchas filas por clave: cada fila de los hechos se cuenta una vez en cada grupo al que pertenece, así que los grupos no suman el total.",

@@ -133,6 +133,18 @@ class Model:
             cur = self.table(cur.join.from_)
         return False
 
+    def bridge_of(self, alias: str) -> str | None:
+        """The table that is the `many` join a table is reached through: itself, or the nearest of the tables on its
+        way to the facts; None when it is reached without crossing one (one bridge on a path: the check says so)."""
+        seen: set[str] = set()
+        cur = self.table(alias)
+        while cur is not None and cur.join is not None and cur.alias not in seen:
+            if cur.join.many:
+                return cur.alias
+            seen.add(cur.alias)
+            cur = self.table(cur.join.from_)
+        return None
+
     def level(self, name: str) -> tuple[Attribute, str | None]:
         """An attribute, or one of its date levels written `<attribute>.<level>`."""
         a = self.attribute(name)

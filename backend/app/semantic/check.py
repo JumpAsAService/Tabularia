@@ -309,6 +309,13 @@ def _check_attribute_expression(c: Checked, model: Model, schemas: dict[str, Sch
         problem = check_fields(model, schemas, ex.fields_of(node), route)
         if problem:
             raise formulas.FormulaError(problem)
+        bridge = model.bridge_of(a.table)
+        if bridge is not None:
+            # what is beyond a bridge is worked out on the bridge's side, where the facts and the tables before it are not
+            outside = sorted(f for f in ex.fields_of(node) if model.bridge_of(f.partition(".")[0]) != bridge)
+            if outside:
+                raise formulas.FormulaError(f"[{outside[0]}] is not beyond the many-to-many join «{bridge}», as this attribute is: "
+                                            "an attribute beyond a bridge reads only the bridge and the tables beyond it")
         fields = fields_of_tables(model, schemas, route)
         t = formulas.type_of(node, fields, aggregates=False)
         _translatable(node, fields)

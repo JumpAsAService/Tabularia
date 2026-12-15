@@ -12,7 +12,7 @@ import Select from '~/components/ui/Select.vue'
 import SmAnswerTable from '~/components/semantic/SmAnswerTable.vue'
 import SmAskAs from '~/components/semantic/SmAskAs.vue'
 import {
-  FILTER_OPS, answerWarnings, canDrillDown, drillDown, drillTo, drillTrail, dropField, levelChoices, measuresOf, moveField, noRowsVisible, opArity,
+  FILTER_OPS, answerWarnings, attributeBeyondMany, canDrillDown, drillDown, drillTo, drillTrail, dropField, levelChoices, measuresOf, moveField, noRowsVisible, opArity,
   isAskable, placeField, placeHierarchy,
   type DrillCrumb, type DrillValue, type PanelArea, type PanelDrill, type PanelFilter, type PanelQuestion, type SmAskAs as SmAskAsValue, type SmModel, type ValueKind,
 } from '~/composables/semanticDesign'
@@ -53,7 +53,7 @@ const { t } = useI18n()
 const set = (q: PanelQuestion) => emit('update:question', q)
 const attrChoices = computed(() => levelChoices(props.model))
 const measureNames = computed(() => measuresOf(props.model).map((x) => x.name))
-const attrOptions = computed(() => attrChoices.value.map((n) => ({ value: n, label: n })))
+const attrOptions = computed(() => attrChoices.value.map((n) => ({ value: n, label: n, hint: attributeBeyondMany(props.model, n) ? t('semanticDesigner.manyBadge') : undefined })))
 // with columns the answer is sorted by the rows' attributes only
 const sortOptions = computed(() => [...props.question.rows, ...(props.question.columns.length ? [] : props.question.values)].map((n) => ({ value: n, label: n })))
 const levelLabel = (n: string) => {

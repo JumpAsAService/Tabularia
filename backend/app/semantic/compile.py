@@ -35,8 +35,7 @@ DEFAULT_LIMIT = 1000
 MAX_FILTER_VALUES = 1000
 ENGINES = ("duckdb", "chdb", "clickhouse", "bigquery")
 ONE, ALL, NOTHING = "__tab_one", "__tab_all", "__tab_n"
-# the facts' row identity, when a question reaches beyond a `many` join (a bridge makes copies of a fact row: this is what they share)
-ROW = "__tab_row"
+HIT, ANY, OK, HKEY = "__tab_hit_", "__tab_any_", "__tab_ok_", "__tab_hk_"  # per bridge: see `_Build.bridge_join`
 
 OPERATORS = {"=": "eq", "!=": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge", "in": "in", "not_in": "not_in",
              "between": "between", "is_null": "is_null", "not_null": "is_not_null"}
@@ -216,9 +215,10 @@ class _Build:
         self.computes: list[dict] = []  # the first `compute`: attributes, levels, the aggregates' arguments
         self.filters: list[dict] = []
         self.warnings: list[dict] = []
-        # an attribute, a filter or a row rule of the question is beyond a `many` join: the chain numbers the facts' rows
-        # and keeps each one once per group (see `dedup`)
-        self.many_used = False
+        # the bridge (a `many` join) each computed column and each filter lives beyond, None for the others: what is beyond a
+        # bridge is worked out ON ITS SIDE and reduced to distinct rows before the facts are joined to it (`bridge_join`)
+        self.col_bridge: dict[str, str | None] = {}
+        self.filter_bridge: list[str | None] = []
         if flat is not None:
             for name, dtype in flat["columns"].items():
                 k = sqltext.kind_of_dtype(dtype)
@@ -267,13 +267,30 @@ class _Build:
         """A column of the first `compute`; its kind is returned."""
         if name in self.kinds:
             return self.kinds[name]
+        bridge = self._bridge_of(name, node)
         s = self.translate(node)
         kind = rsql.FLOAT if s.kind == rsql.NUM else s.kind
         if kind in (rsql.NULL, rsql.LIST) or kind not in _KIND_NAME:
             raise ModelError(f"The formula of «{name}» gives no value (it is always empty)")
         self.computes.append({"name": name, "expr": sqltext.for_engine(s.text, self.engine)})
         self.kinds[name] = kind
+        self.col_bridge[name] = bridge
         return kind
+
+    def _bridge_of(self, name: str, node: ex.Node) -> str | None:
+        """The bridge a computed column is beyond: that of the columns its formula reads, which must be all beyond the same
+        bridge (it is worked out on the bridge's side) or none of them is."""
+        seen: set[str | None] = set()
+        for f in ex.fields_of(node):
+            if f in self.col_bridge:
+                seen.add(self.col_bridge[f])
+                continue
+            parts = semcheck.split_field(f)
+            seen.add(self.model.bridge_of(parts[0]) if parts is not None else None)
+        if len(seen) > 1:
+            raise ModelError(f"«{name}» reads columns beyond a many-to-many join together with others that are not beyond that same join: "
+                             "it is worked out on the side of the bridge, where the facts are not")
+        return next(iter(seen)) if seen else None
 
     # attributes and their date levels
     def attribute(self, name: str) -> str:
@@ -290,8 +307,6 @@ class _Build:
                 raise ModelError(f"The materialized table has no column «{name}»: run the model again")
             self.compute(name, formulas.parse(formulas.level_formula(level, a.name, self.kinds[a.name])))
             return name
-        if self.model.crosses_many(a.table):
-            self.many_used = True
         if a.name not in self.kinds:
             if a.column:
                 node: ex.Node = ex.Field(0, 0, self.use(a.table, a.column))
@@ -354,6 +369,7 @@ class _Build:
             self._fit(attr, kind, value)
             params = {"column": col, "operator": OPERATORS[op], "value": value}
         self.filters.append({"type": "filter", "params": params})
+        self.filter_bridge.append(self.col_bridge.get(col))
 
     @staticmethod
     def _fit(attr: str, kind: str, v: Any) -> None:
@@ -388,6 +404,7 @@ class _Build:
         if not vals:
             raise NoRowsVisible("no rows visible")
         self.filters.append({"type": "filter", "params": {"column": col, "operator": "in", "value": vals}})
+        self.filter_bridge.append(self.col_bridge.get(col))
 
     # assembling the chain
     def tables_needed(self) -> list[str]:
@@ -408,14 +425,6 @@ class _Build:
             remaining = [t for t in remaining if t.alias not in order]
         return order
 
-    def dedup(self, keep: list[str]) -> list[dict]:
-        """After the joins, the computes and the filters of a question that reaches beyond a `many` join: each fact row once
-        for each distinct combination of what is still read (its groups, the columns the aggregates read, the columns the
-        semi-additive steps order by). What the measures read depends on the fact row alone, so this removes the copies the
-        bridge made and nothing else: a row in two groups stays in both, a row that matches a filter twice is one."""
-        cols = list(dict.fromkeys([ROW, *keep]))
-        return [{"type": "select", "params": {"columns": cols}}, {"type": "unique", "params": {}}]
-
     def source_ops(self, alias: str) -> list[dict]:
         cols = self.needs.get(alias) or []
         s = self.schemas.get(alias)
@@ -432,8 +441,9 @@ class _Build:
             raise ModelError(f"table «{alias}» has no source to read")
         return {"bucket": src["bucket"], "key": src["key"]}
 
-    def chain(self) -> tuple[str, str, list[dict], list[str]]:
-        """The chain up to the first compute and the filters: the facts, the joins, what is calculated, what is filtered."""
+    def chain(self, by: list[str] | None = None) -> tuple[str, str, list[dict], list[str]]:
+        """The chain up to the first compute and the filters: the facts, the joins, what is calculated, what is filtered.
+        `by`: the columns the question groups by, of which those beyond a bridge are brought by its join."""
         assert self.model.facts is not None
         if self.flat is not None:
             # one table, no joins: every attribute is a column already; only the aggregates' arguments are computed
@@ -450,24 +460,78 @@ class _Build:
         order = self.tables_needed()
         src = self.source_of(facts)
         ops = self.source_ops(facts)
-        if self.many_used:
-            # the identity of each fact row, made before any join so that the copies a bridge makes carry the same one
-            ops.append({"type": "compute", "params": {"columns": [
-                {"name": ROW, "expr": sqltext.for_engine("row_number() OVER ()", self.engine)}]}})
-            self.kinds[ROW] = rsql.INT
         for alias in order[1:]:
             t = self.model.table(alias)
             assert t is not None and t.join is not None
-            ops.append({"type": "join", "params": {
-                "how": "left",
-                "left_on": [f"{t.join.from_}.{left}" for left, _ in t.join.on],
-                "right_on": [f"{alias}.{right}" for _, right in t.join.on],
-                "right": {"source": self.source_of(alias), "operations": self.source_ops(alias)},
-            }})
-        if self.computes:
-            ops.append({"type": "compute", "params": {"columns": self.computes}})
-        ops.extend(self.filters)
+            if t.join.many:
+                ops.extend(self.bridge_join(alias, order, by or []))
+            elif self.model.bridge_of(alias) is None:  # a table beyond a bridge is joined on the bridge's side
+                ops.append(self.join_op(alias))
+        here = [c for c in self.computes if self.col_bridge.get(c["name"]) is None]
+        if here:
+            ops.append({"type": "compute", "params": {"columns": here}})
+        ops.extend(f for f, b in zip(self.filters, self.filter_bridge) if b is None)
         return src["bucket"], src["key"], ops, order
+
+    def join_op(self, alias: str, how: str = "left", right: dict | None = None) -> dict:
+        t = self.model.table(alias)
+        assert t is not None and t.join is not None
+        return {"type": "join", "params": {
+            "how": how,
+            "left_on": [f"{t.join.from_}.{left}" for left, _ in t.join.on],
+            "right_on": [f"{alias}.{r}" for _, r in t.join.on],
+            "right": right or {"source": self.source_of(alias), "operations": self.source_ops(alias)},
+        }}
+
+    def bridge_join(self, bridge: str, order: list[str], by: list[str]) -> list[dict]:
+        """The join of a bridge (a `many` join) and of the tables beyond it. A bridge has several rows for one key of the
+        table it joins from, so joining it plainly would copy the fact rows. Instead the bridge is joined to the tables beyond
+        it ON ITS OWN SIDE, the filters and row rules that are beyond it are applied there, and what is left is reduced to the
+        distinct rows of (its key, the columns the question groups by that are beyond it): a fact row then meets one row for
+        each group it belongs to, and counts once in each, however many bridge rows give it that group. No fact row is
+        numbered or compared with another.
+
+        - groups and no filter beyond it: a LEFT join (a fact row with no bridge row is in the group of NULL);
+        - a filter beyond it: an INNER join, that keeps a fact row when AT LEAST ONE bridge row passes (with no group, the
+          distinct keys alone: a semi-join);
+        - every filter beyond it is `is_null`: a fact row with no bridge row at all passes too (the NULL row of the left
+          join is null). That is a LEFT join to the rows that pass (marked `HIT`) and to the keys the bridge has (`ANY`), and
+          a fact row stays when it has a hit or has no key at all."""
+        t = self.model.table(bridge)
+        assert t is not None and t.join is not None
+        inside = [a for a in order if a != bridge and self.model.bridge_of(a) == bridge]
+        keys = [f"{bridge}.{r}" for _, r in t.join.on]
+        right = self.source_ops(bridge)
+        for alias in inside:
+            right.append(self.join_op(alias))
+        mine = [c for c in self.computes if self.col_bridge.get(c["name"]) == bridge]
+        if mine:
+            right.append({"type": "compute", "params": {"columns": mine}})
+        filters = [f for f, b in zip(self.filters, self.filter_bridge) if b == bridge]
+        right.extend(filters)
+        groups = [c for c in dict.fromkeys(by) if self.col_bridge.get(c) == bridge]
+        null_passes = bool(filters) and all(f["params"]["operator"] == "is_null" for f in filters)
+        columns = [*keys, *groups]
+        one = sqltext.for_engine("1", self.engine)
+        if null_passes:
+            right.append({"type": "compute", "params": {"columns": [{"name": HIT + bridge, "expr": one}]}})
+            columns.append(HIT + bridge)
+        right.extend([{"type": "select", "params": {"columns": columns}}, {"type": "unique", "params": {}}])
+        how = "inner" if filters and not null_passes else "left"
+        out = [self.join_op(bridge, how, {"source": self.source_of(bridge), "operations": right})]
+        if null_passes:
+            held = [f"{HKEY}{bridge}.{r}" for _, r in t.join.on]
+            every = [{"type": "select", "params": {"columns": [r for _, r in t.join.on]}},
+                     {"type": "rename", "params": {"mapping": {r: f"{HKEY}{bridge}.{r}" for _, r in t.join.on}}},
+                     {"type": "compute", "params": {"columns": [{"name": ANY + bridge, "expr": one}]}},
+                     {"type": "select", "params": {"columns": [*held, ANY + bridge]}}, {"type": "unique", "params": {}}]
+            out.append({"type": "join", "params": {
+                "how": "left", "left_on": [f"{t.join.from_}.{left}" for left, _ in t.join.on], "right_on": held,
+                "right": {"source": self.source_of(bridge), "operations": every}}})
+            passes = sqltext.for_engine(f'CASE WHEN "{HIT}{bridge}" IS NOT NULL OR "{ANY}{bridge}" IS NULL THEN 1 ELSE 0 END', self.engine)
+            out.append({"type": "compute", "params": {"columns": [{"name": OK + bridge, "expr": passes}]}})
+            out.append({"type": "filter", "params": {"column": OK + bridge, "operator": "eq", "value": 1}})
+        return out
 
 
 _WHOLE = re.compile(r"^[+-]?\d+$")
@@ -647,9 +711,7 @@ def compile_question(model: Model, schemas: dict[str, Schema | None], sources: d
         else:  # every attribute of the list is asked at its own grain: nothing to collapse, a plain aggregate
             plain.extend(mine)
 
-    bucket, key, ops, tables = b.chain()
-    if b.many_used:
-        ops.extend(b.dedup([*by, *(g["column"] for g in agg_out), *(f for p in semi_plans for _, _, f in p.steps)]))
+    bucket, key, ops, tables = b.chain(by)
     if not semi_plans:
         ops.append({"type": "group_by", "params": {"by": by, "aggregations": agg_out}})
     else:
@@ -813,7 +875,7 @@ def compile_flatten(model: Model, schemas: dict[str, Schema | None], sources: di
         if a.name not in wanted:
             continue
         if model.crosses_many(a.table):
-            continue  # across a bridge a fact row has several values: a question that uses it reads the tables (see `dedup`)
+            continue  # across a bridge a fact row has several values: a question that uses it reads the tables (see `bridge_join`)
         col = b.attribute(a.name)
         names.append(col)
         columns.append(Column(col, kind_name(b.kinds[col])))

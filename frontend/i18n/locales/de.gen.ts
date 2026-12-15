@@ -10298,6 +10298,7 @@ export default {
     "joinMany": "Viele Zeilen je Schlüssel (über diese Tabelle)",
     "joinManyHelp": "Für eine Brückentabelle einschalten: Sie hat mehrere Zeilen je Schlüssel von {from}. Eine Frage, die nach etwas hinter der Brücke gruppiert, zählt jede Zeile der Fakten einmal in jeder Gruppe, zu der sie gehört; die Gruppen ergeben daher nicht die Gesamtsumme. Ein Maß kann diese Tabelle und das, was dahinter liegt, nicht lesen; Attribute und Filter schon.",
     "joinManyBeyond": "{from} liegt schon hinter einer Tabelle mit vielen Zeilen je Schlüssel: Auf einem Pfad gibt es nur eine, diese Verknüpfung kann es also nicht sein.",
+    "joinManyBelow": "Eine Tabelle, die von dieser abhängt, hat schon viele Zeilen je Schlüssel: Auf einem Pfad gibt es nur eine, diese Verknüpfung kann es also nicht sein.",
     "joinManyFull": "Ein Modell hat höchstens {n} Verknüpfungen dieser Art.",
     "manyBadge": "viele",
     "manyHint": "Hinter einer Verknüpfung mit vielen Zeilen je Schlüssel: Jede Zeile der Fakten wird einmal in jeder Gruppe gezählt, zu der sie gehört; die Gruppen ergeben daher nicht die Gesamtsumme.",

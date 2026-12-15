@@ -186,7 +186,9 @@ export function setJoin(m: SmModel, alias: string, patch: Partial<{ from: string
   if (!t) return next
   if (patch.datasource_id !== undefined) t.datasource_id = patch.datasource_id
   if (patch.from !== undefined || patch.on !== undefined || patch.many !== undefined) {
-    const many = patch.many ?? t.join?.many
+    // a join that starts from another table is another join: it says «many» again if it is one
+    const moved = patch.from !== undefined && patch.from !== t.join?.from
+    const many = patch.many ?? (moved ? false : t.join?.many)
     // `many` is written only when it is true: a model that has none keeps the JSON it had
     t.join = { from: patch.from ?? t.join?.from ?? '', on: patch.on ?? t.join?.on ?? [], ...(many ? { many: true } : {}) }
   }
@@ -216,11 +218,13 @@ export function attributeBeyondMany(m: SmModel, name: string): boolean {
 }
 
 /** Why a join cannot be made many-to-many (null when it can): the model has as many as it may, or the table it joins
- * from is already beyond one (one bridge on a path). A join that is many already may always be turned off. */
-export function manyRefusal(m: SmModel, alias: string): 'full' | 'beyond' | null {
+ * from is already beyond one, or one hangs from this table (one bridge on a path). A join that is many already may always be turned off. */
+export function manyRefusal(m: SmModel, alias: string): 'full' | 'beyond' | 'below' | null {
   const t = tablesOf(m).find((x) => x.alias === alias)
   if (!t?.join || t.join.many) return null
   if (beyondMany(m, t.join.from)) return 'beyond'
+  // a table that hangs from this one is already a bridge: this one would be a bridge before a bridge
+  if (branchOf(m, alias).some((a) => a !== alias && tablesOf(m).find((x) => x.alias === a)?.join?.many)) return 'below'
   return tablesOf(m).filter((x) => x.join?.many).length >= MAX_MANY_JOINS ? 'full' : null
 }
 
@@ -539,7 +543,8 @@ function withSemi(m: SmModel, measure: string, change: (items: SmSemiItem[]) => 
 /** The attributes of the model a list may still take (the ones it does not name yet), the dates first. */
 export function semiChoices(m: SmModel, measure: string): string[] {
   const used = new Set(semiOf(m, measure).map((i) => i.attribute))
-  const free = attributesOf(m).filter((a) => !used.has(a.name))
+  // not the attributes beyond a many-to-many join: a fact row has several values of them, and the check refuses the item
+  const free = attributesOf(m).filter((a) => !used.has(a.name) && !beyondMany(m, a.table))
   return [...free.filter((a) => a.dates), ...free.filter((a) => !a.dates)].map((a) => a.name)
 }
 

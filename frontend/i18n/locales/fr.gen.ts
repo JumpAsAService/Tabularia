@@ -10298,6 +10298,7 @@ export default {
     "joinMany": "Plusieurs lignes pour une clé (à travers cette table)",
     "joinManyHelp": "À activer pour une table de liaison : elle a plusieurs lignes pour une clé de {from}. Une question qui regroupe par ce qui se trouve au-delà compte chaque ligne des faits une fois dans chaque groupe auquel elle appartient, donc les groupes ne s’additionnent pas au total. Une mesure ne peut pas lire cette table ni ce qui est au-delà ; les attributs et les filtres le peuvent.",
     "joinManyBeyond": "{from} est déjà au-delà d’une table à plusieurs lignes par clé : il n’y en a qu’une sur un chemin, cette jointure ne peut donc pas l’être.",
+    "joinManyBelow": "Une table qui dépend de celle-ci est déjà une table à plusieurs lignes par clé : il n’y en a qu’une sur un chemin, cette jointure ne peut donc pas l’être.",
     "joinManyFull": "Un modèle a au plus {n} jointures de ce genre.",
     "manyBadge": "multiple",
     "manyHint": "Au-delà d’une jointure à plusieurs lignes par clé : chaque ligne des faits est comptée une fois dans chaque groupe auquel elle appartient, donc les groupes ne s’additionnent pas au total.",

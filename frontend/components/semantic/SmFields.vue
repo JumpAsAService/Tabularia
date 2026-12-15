@@ -4,7 +4,7 @@
 // their buttons or with Enter on them (a hierarchy goes to the rows at its first level, to be drilled down). What each is made of is edited in the Diagram tab.
 import { useI18n } from 'vue-i18n'
 import { CalendarDays, Columns3, Hash, ListTree, Ruler, Plus } from 'lucide-vue-next'
-import { DATE_LEVELS, allTables, attributesOf, beyondMany, hierarchiesOf, measuresOf, type SmModel } from '~/composables/semanticDesign'
+import { DATE_LEVELS, allTables, attributeBeyondMany, attributesOf, beyondMany, hierarchiesOf, measuresOf, type SmModel } from '~/composables/semanticDesign'
 import { endSemanticDrag, startSemanticDrag } from '~/composables/semanticDrag'
 
 const props = defineProps<{ model: SmModel }>()
@@ -62,7 +62,7 @@ function onItemKey(e: KeyboardEvent, area: 'rows' | 'values' | 'columns', name: 
             <span class="nm">{{ h.name }}</span>
           </div>
           <button type="button" class="ico" :title="$t('semanticDesigner.addHierarchyToRows')" :aria-label="$t('semanticDesigner.addHierarchyToRows') + ': ' + h.name" @click="emit('placeHierarchy', h.name)"><Plus :size="13" /></button>
-          <ol class="levels steps"><li v-for="l in h.levels" :key="l" class="step">{{ levelText(l) }}</li></ol>
+          <ol class="levels steps"><li v-for="l in h.levels" :key="l" class="step">{{ levelText(l) }}<span v-if="attributeBeyondMany(model, l)" class="tag many" :title="$t('semanticDesigner.manyHint')">{{ $t('semanticDesigner.manyBadge') }}</span></li></ol>
         </li>
       </ul>
     </section>
@@ -77,6 +77,7 @@ function onItemKey(e: KeyboardEvent, area: 'rows' | 'values' | 'columns', name: 
             <CalendarDays v-if="a.dates" :size="13" class="kic" aria-hidden="true" /><Hash v-else :size="13" class="kic" aria-hidden="true" />
             <span class="nm">{{ a.name }}</span>
             <span class="src muted">{{ a.column ?? 'ƒ' }}</span>
+            <span v-if="attributeBeyondMany(model, a.name)" class="tag many" :title="$t('semanticDesigner.manyHint')">{{ $t('semanticDesigner.manyBadge') }}</span>
           </div>
           <button type="button" class="ico" :title="$t('semanticDesigner.addToRows')" :aria-label="$t('semanticDesigner.addToRows') + ': ' + a.name" @click="emit('place', 'rows', a.name)"><Plus :size="13" /></button>
           <button type="button" class="ico next" :title="$t('semanticDesigner.addToColumns')" :aria-label="$t('semanticDesigner.addToColumns') + ': ' + a.name" @click="emit('place', 'columns', a.name)"><Columns3 :size="13" /></button>
@@ -128,6 +129,7 @@ function onItemKey(e: KeyboardEvent, area: 'rows' | 'values' | 'columns', name: 
 .lrow > .item { flex: 1 1 0; }
 .steps { list-style: none; counter-reset: step; }
 .step { font-size: 11.5px; color: var(--muted); padding: 1px 6px; counter-increment: step; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step .tag { margin-left: 6px; }
 .step::before { content: counter(step) '. '; }
 .small { font-size: 12px; margin: 0; line-height: 1.45; }
 </style>

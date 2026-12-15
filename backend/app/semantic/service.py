@@ -410,7 +410,8 @@ def key_check(model: Model, sources: dict[str, dict], engine_impl: Any, engine: 
         result = engine_impl.preview(DataSource(**sources[t.alias]), ops, limit=1, use_cache=False)
         row = result.rows[0] if result.rows else {"keys": 0, "max_repeat": 0, "rows": 0}
         out.append({"table": t.alias, "on": [list(p) for p in t.join.on], "repeated_keys": int(row["keys"]),
-                    "max_repeat": int(row["max_repeat"]), "rows": int(row["rows"])})
+                    "max_repeat": int(row["max_repeat"]), "rows": int(row["rows"]),
+                    **({"beyond_many": True} if model.bridge_of(t.alias) is not None else {})})
     return out
 
 
@@ -419,9 +420,13 @@ def key_warnings(keys: list[dict]) -> list[dict]:
     for k in keys:
         if k["repeated_keys"]:
             cols = ", ".join(f"«{right}»" for _, right in k["on"])
+            effect = ("Beyond a many-to-many join a fact row is counted once in each distinct group, so rows that repeat with the same "
+                      "values change nothing, and repeated keys with different values put the fact row in each of their groups."
+                      if k.get("beyond_many") else
+                      "Every fact row that finds one of them is counted once for each, and the sums are inflated.")
             out.append({"code": "key_repeats", "table": k["table"], "repeated_keys": k["repeated_keys"], "message":
                         f"In table «{k['table']}» the key {cols} is not unique: {k['repeated_keys']} key(s) repeat, up to "
-                        f"{k['max_repeat']} times. Every fact row that finds one of them is counted once for each, and the sums are inflated."})
+                        f"{k['max_repeat']} times. {effect}"})
     return out
 
 

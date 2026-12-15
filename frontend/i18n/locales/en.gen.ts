@@ -10298,6 +10298,7 @@ export default {
     "joinMany": "Many rows for one key (through this table)",
     "joinManyHelp": "Turn this on for a bridge table: it has several rows for one key of {from}. A question that groups by something beyond it counts each row of the facts once in every group it belongs to, so the groups do not add up to the total. A measure cannot read this table or what lies beyond it; attributes and filters can.",
     "joinManyBeyond": "{from} is already beyond a table with many rows for one key: there is one such table on a path, so this join cannot be one too.",
+    "joinManyBelow": "A table that hangs from this one is already a table with many rows for one key: there is one such table on a path, so this join cannot be one too.",
     "joinManyFull": "A model has at most {n} joins of this kind.",
     "manyBadge": "many",
     "manyHint": "Beyond a join with many rows for one key: each row of the facts is counted once in every group it belongs to, so the groups do not add up to the total.",

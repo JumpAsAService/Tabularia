@@ -10298,6 +10298,7 @@ export default {
     "joinMany": "Molte righe per una chiave (attraverso questa tabella)",
     "joinManyHelp": "Attivalo per una tabella ponte: ha più righe per una chiave di {from}. Una domanda che raggruppa per qualcosa oltre il ponte conta ogni riga dei fatti una volta in ogni gruppo a cui appartiene, quindi i gruppi non si sommano al totale. Una misura non può leggere questa tabella né ciò che sta oltre; gli attributi e i filtri sì.",
     "joinManyBeyond": "{from} è già oltre una tabella con molte righe per una chiave: su un percorso ce n'è una sola, quindi questo collegamento non può esserlo.",
+    "joinManyBelow": "Una tabella che dipende da questa è già una tabella con molte righe per una chiave: su un percorso ce n'è una sola, quindi questo collegamento non può esserlo.",
     "joinManyFull": "Un modello ha al massimo {n} collegamenti di questo tipo.",
     "manyBadge": "molte",
     "manyHint": "Oltre un collegamento con molte righe per una chiave: ogni riga dei fatti è contata una volta in ogni gruppo a cui appartiene, quindi i gruppi non si sommano al totale.",

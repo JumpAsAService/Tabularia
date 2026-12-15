@@ -150,6 +150,9 @@ def covers(model: Model, ag: Aggregate, question: Any, rules: list | None, colum
     needed = [*asked, *[f.get("attribute") for f in question.filters if isinstance(f, dict)]]
     if not all(isinstance(n, str) and _in_grain(model, grain, n) for n in needed):
         return False
+    # across a bridge a fact row is in several groups: an aggregate (one row of the facts in one group) cannot answer
+    if any(model.crosses_many(model.level(n)[0].table) for n in needed if isinstance(n, str)):
+        return False
     for rule, values in zip(model.row_rules, rules or []):
         if not values.star and rule.attribute not in grain:
             return False

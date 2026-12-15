@@ -1019,7 +1019,7 @@ Where the text above was silent, the gateway (`semanticmodels/check.go`, `api/se
 - The same datasource may be on the canvas more than once, each time under an alias of its own and joined from its own column
   (`ship_date` and `order_date` both reach a calendar: `calendar` and `calendar_2`). Nothing in the format is new: the gateway resolves one
   table for each alias, the engine joins it once for each, and each role has its own attributes, filters and row rules. The tests ask
-  it on every engine (a table reached twice, a filter on each role, a row rule on one role only).
+  it on DuckDB, chDB and a ClickHouse server (a table reached twice, a filter on each role, a row rule on one role only); BigQuery is compiled, not run.
 - The designer helps with the names: the attribute made from a column of a table whose datasource is on the canvas under another alias
   too is named «<Column> (<alias>)», so that the two roles are told apart without a number; the card of a second role shows its alias as its title.
 
@@ -1045,15 +1045,30 @@ Where the text above was silent, the gateway (`semanticmodels/check.go`, `api/se
 
 **How the chain does it**
 
-- The chain compiles with the flows' own operations, so every engine gives the same result. When a question uses an attribute beyond a
-  many join, the facts get a **row identity** `__tab_row` right after they are read (a `compute` of `row_number() OVER ()`: it numbers the
-  facts' rows once, and the number travels with the row through the joins, so the copies a bridge makes carry the same one). After the joins,
-  the calculated attributes and the filters, the chain keeps the **distinct** rows (`select` of the columns that are still needed, then `unique`
-  with no subset: SQL's `DISTINCT *`) of `__tab_row`, the groups' columns, the columns the aggregates read and the columns the semi-additive
-  steps order by, and only then groups. The measures' columns depend on `__tab_row` only (a measure reads no table beyond a many join), so
-  this removes exactly the copies a bridge made and no row of the facts.
-- Hence every kind of measure gives the deduplicated answer: sums, counts, averages, `COUNTDISTINCT`, `SUMIF`/`COUNTIF` and the semi-additive
-  collapse (which works on the rows left). A question with columns (a pivot) and a drill are questions over the same chain.
+- The chain compiles with the flows' own operations, so every engine gives the same result, and **no fact row is numbered or
+  compared with another**. A bridge is not joined plainly (that would copy the fact rows): its join's right side is the bridge joined to
+  the tables beyond it, with the calculated attributes, the filters and the row rules that are beyond it worked out there, and
+  reduced with `unique` (SQL's `DISTINCT *`) to the distinct rows of **(the bridge's key columns, the columns the question groups by
+  that are beyond it)**. The fact rows then join that, and meet one row for each group they belong to.
+- Which join: with groups and no filter beyond the bridge, a **left** join (a fact row with no bridge row is in the group of NULL, as a
+  left join always gave); with a filter or a row rule beyond it, an **inner** join of the rows that pass, so that a fact row stays when
+  **at least one** bridge row passes all the filters of that bridge (with no group beyond it, the distinct keys alone: a semi-join);
+  when every filter beyond the bridge is `is_null`, a fact row with no bridge row at all passes as well (its NULL is null): the
+  join is a left join to the rows that pass (marked) and to the keys the bridge has, and a fact row stays when it has a hit or has no
+  key. Each bridge of a question is reduced on its own side; two bridges multiply their groups, and filters on different
+  bridges are independent. Two filters on the same bridge hold of the same bridge row.
+- **An attribute beyond a bridge is worked out on the bridge's side**, so it reads only the bridge and the tables beyond it: an
+  attribute whose formula reads the facts, or a table that is not beyond the same bridge, is refused by the check, naming the
+  column. A filter beyond a bridge also narrows the groups of that bridge: only the bridge rows that pass give their groups.
+- **The tables on the fact side are not touched by this**: a repeated key in an ordinary dimension still copies the fact rows, with
+  or without a bridge in the question (the key check warns of it, and says, for a dimension beyond a bridge, that rows with the same
+  values change nothing there). The same measure by an attribute therefore gives the same figure whether or not a filter on the
+  bridge is added.
+- Hence every kind of measure gives the deduplicated answer: sums, counts, averages, `COUNTDISTINCT`, `SUMIF`/`COUNTIF` and the
+  semi-additive collapse. A question with columns (a pivot) and a drill are questions over the same chain.
+- The tests: hand-worked cases, and a seeded comparison with an independent Python oracle (two bridges, NULLs, NaN, a bridge key that
+  is NULL or points at nothing, a bridge row twice, every operator, every kind of measure) on DuckDB, chDB and a ClickHouse server.
+  BigQuery is compiled, not run: a test reads its chain and checks it holds no window function over the facts.
 
 **Materialized models and aggregates**
 
@@ -1065,8 +1080,9 @@ Where the text above was silent, the gateway (`semanticmodels/check.go`, `api/se
 
 **The designer**
 
-- In the join's inspector, a switch «Many rows for one key (through this table)». The edge of a many join is drawn with a double line and
-  an «∞» at its end, and has its meaning in its aria label. In the Question tab an attribute beyond a many join carries a small «many» badge,
+- In the join's inspector, a switch «Many rows for one key (through this table)». The edge of a many join is drawn thicker, with an «∞» on it
+  (at the middle of the edge), and has its meaning in its aria label. In the Question tab, the hierarchies, an aggregate's grain and the semi-additive list, an attribute beyond a many join carries a small «many» badge
+  (and is not offered where it would be refused: the grain and the semi-additive list),
   and the help says, in generic words, that its rows do not add up to the total.
 
 ## Not in this spec
