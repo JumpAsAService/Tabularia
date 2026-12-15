@@ -699,3 +699,63 @@ def test_a_column_with_a_trailing_backslash_is_a_message_in_a_question_not_a_fai
     with pytest.raises(ModelError, match="has a backslash"):
         w.rows({"measures": ["Tot"], "attributes": ["Strano"]})
     assert w.rows({"measures": ["Tot"]}) == [{"Tot": 3.0}]  # the column it does not read does not matter
+
+
+# ── the seam of the measures that look outside their cell (spec piece 1) ─────
+def _builder(world: F.World):
+    from app.semantic import compile as sc
+    from app.semantic import model as semmodel
+    from app.semantic import service
+
+    schemas = service.resolve_schemas(world.tables, world.engine)
+    return sc._setup(semmodel.parse(world.model), schemas, service.sources_of(world.tables), "duckdb", None, None)
+
+
+def _grouped(world: F.World, b, attrs: list[str], filters: list[dict]) -> dict:
+    """The seam's operations for a grain and filters, run on the engine: {group: the sum of `amount`}."""
+    from app.engine.base import DataSource
+    from app.semantic import compile as sc
+    from app.semantic import formulas
+
+    cols = [b.attribute(a) for a in attrs]
+    held = [b.make_filter(f) for f in filters]
+    tree = sc._expanded(b.model, "Ricavi")
+    aggregates: list[formulas.Aggregate] = []
+    formulas.split(tree, aggregates, {})
+    for f in formulas.aggregate_fields(tree):
+        b.use(*f.split(".", 1))
+    g = sc._aggregate(b, cols, held, aggregates)
+    rows = world.engine.preview(DataSource(bucket=g.bucket, key=g.key), g.ops, limit=100, use_cache=False).rows
+    return {tuple(r[c] for c in g.by): r[aggregates[0].column] for r in rows}
+
+
+def test_the_seam_builds_a_chain_for_a_grain_and_filters_it_is_given(world):
+    """The same measure at the grain of the region under the filters given, under others, under none: each its own
+    chain from the same builder."""
+    b = _builder(world)
+    adults = {"attribute": "Fascia", "op": "=", "value": "Adulti"}
+    assert _grouped(world, b, ["Regione"], []) == {("Italia",): 250.0, ("Francia",): 200.0, (None,): 50.0}
+    assert _grouped(world, b, ["Regione"], [adults]) == {("Italia",): 100.0, ("Francia",): 200.0, (None,): 50.0}  # no customer: a NULL age is not < 30
+    young = _grouped(world, b, [], [{"attribute": "Fascia", "op": "=", "value": "Giovani"}])
+    assert list(young.values()) == [150.0]  # no grain: one group
+
+
+def test_a_chain_built_for_other_filters_leaves_the_lists_the_main_holds(world):
+    b = _builder(world)
+    b.filter({"attribute": "Fascia", "op": "=", "value": "Adulti"})
+    held = (list(b.filters), list(b.filter_bridge))
+    assert len(held[0]) == 1 and held[1] == [None]
+    _grouped(world, b, ["Regione"], [{"attribute": "Regione", "op": "=", "value": "Italia"}])
+    _grouped(world, b, [], [])
+    assert (b.filters, b.filter_bridge) == held
+    assert b.held_filters() == list(zip(*held))
+
+
+def test_the_question_asked_through_the_seam_is_the_question_asked_before(world):
+    """The main question calls the seam with the grain and the filters it holds: the filter comes before the group_by,
+    the arithmetic after it, and the cells are the same."""
+    q = {"measures": ["Ricavi", "Clienti"], "attributes": ["Regione"], "filters": [{"attribute": "Fascia", "op": "=", "value": "Adulti"}]}
+    kinds = [o["type"] for o in world.compile(q)["plan"]["operations"]]
+    assert kinds.index("filter") < kinds.index("group_by") < kinds.index("compute", kinds.index("group_by"))
+    rows = by(world.rows(q), "Regione")
+    assert rows["Italia"]["Ricavi"] == 100.0 and rows["Francia"]["Ricavi"] == 200.0 and rows[None]["Ricavi"] == 50.0 and len(rows) == 3

@@ -27,6 +27,13 @@ What differs from a report on purpose:
 - `TRIM` removes the spaces at both ends (a spreadsheet's TRIM), not tabs or line breaks.
 - `UPPER` and `LOWER` are the engine's own case mapping (ß stays ß), not Python's.
 - `TODAY()` is the day the question was compiled, written as a constant.
+
+The second half of the module (`window_sum`, `previous_value`, `key_is_null`, `key_or_constant`) is the fixed text of
+the pieces the measures that look outside their cell are built from (docs/specs/semantic-measures-context.md): a window
+over the already grouped rows, and the helper columns that make a join of grouped rows null-safe. Each text is
+DuckDB's, goes through `for_engine` like every formula, passes the guard of the compute expressions (a window over the
+row's own frame reads no table), and has a test that gives the same cells on DuckDB, chDB and ClickHouse
+(tests/test_semantic_windows_probe.py) and parses as BigQuery's SQL.
 """
 from __future__ import annotations
 
@@ -321,3 +328,65 @@ def for_engine(text: str, engine: str) -> str:
         tree = _wide_dates(sqlglot.parse_one(f"SELECT {text}", read="duckdb"))
         return tree.sql(dialect="clickhouse")[len("SELECT "):]
     return text
+
+
+# ── the texts of the windows and of the null-safe keys (the probe of tests/test_semantic_windows_probe.py) ──
+# A window runs on rows that are already grouped: its order is the question's own order, the attributes ascending
+# after it, NULLs last, which is what makes it unique (no tie is broken by the engine). The frame is always written.
+def _window(partition: list[str], order: list[tuple[str, bool]], frame: str) -> str:
+    parts = []
+    if partition:
+        parts.append("PARTITION BY " + ", ".join(rsql.quote(c) for c in partition))
+    if order:
+        parts.append("ORDER BY " + ", ".join(f"{rsql.quote(c)} {'DESC' if desc else 'ASC'} NULLS LAST" for c, desc in order))
+    return f"OVER ({' '.join([*parts, frame])})"
+
+
+CUMULATIVE_FRAME = "ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW"
+ROW_BEFORE_FRAME = "ROWS BETWEEN 1 PRECEDING AND 1 PRECEDING"
+# the type an aggregate gives on every engine (compile.py `_agg_kind`): a sum of whole numbers is whole (the
+# engines widen it: HUGEINT, Int128, a decimal), of anything else a double
+_SUM_TYPE = {INT: "BIGINT", FLOAT: "DOUBLE"}
+
+
+def window_sum(column: str, kind: str, partition: list[str], order: list[tuple[str, bool]]) -> str:
+    """The cumulative sum of a column of the grouped rows, from the first of its partition to this row, cast to the
+    type of the engines' own aggregate. A frame of NULLs only is NULL (never 0), as the sum of a group is."""
+    over = _window(partition, order, CUMULATIVE_FRAME)
+    return f"CAST(SUM({rsql.quote(column)}) {over} AS {_SUM_TYPE[kind]})"
+
+
+def window_extreme(func: str, column: str, partition: list[str], order: list[tuple[str, bool]]) -> str:
+    """The cumulative minimum or maximum (`func`: MIN or MAX); the column's own type, so no cast."""
+    if func not in ("MIN", "MAX"):
+        raise ValueError(func)
+    return f"{func}({rsql.quote(column)}) {_window(partition, order, CUMULATIVE_FRAME)}"
+
+
+_CAST_TYPE = {INT: "BIGINT", FLOAT: "DOUBLE", TEXT: "VARCHAR", BOOL: "BOOLEAN", DATE: "DATE", DATETIME: "TIMESTAMP"}
+
+
+def previous_value(column: str, kind: str, partition: list[str], order: list[tuple[str, bool]]) -> str:
+    """The value of the column on the row before in the partition, NULL on the first. `first_value` over a frame of
+    that one row: a SUM of it is 0 on ClickHouse for an empty frame, and `LAG` is not written alike by every engine.
+    The column is cast to its own kind first: on ClickHouse an empty frame of a column that cannot be NULL (a count)
+    gives 0 or '', and the cast makes it Nullable, so that the first row has NULL on every engine."""
+    return f"first_value(CAST({rsql.quote(column)} AS {_CAST_TYPE[kind]})) {_window(partition, order, ROW_BEFORE_FRAME)}"
+
+
+# the constant that stands for a NULL key in a join, by the kind of the key (the flag next to it tells them apart)
+_NULL_KEY = {INT: "0", FLOAT: "0.0", TEXT: "''", BOOL: "false", DATE: "DATE '1900-01-01'", DATETIME: "TIMESTAMP '1900-01-01 00:00:00'"}
+
+
+def key_is_null(column: str) -> str:
+    """1 when the key is NULL, else 0: a helper column of a join on keys that can be NULL (a SQL join never matches
+    NULLs, a `GROUP BY` puts them in one group)."""
+    return f"CASE WHEN {rsql.quote(column)} IS NULL THEN 1 ELSE 0 END"
+
+
+def key_or_constant(column: str, kind: str) -> str:
+    """The key with NULL replaced by a typed constant: joined on together with `key_is_null`, so that a real 0 or an
+    empty text is not taken for a NULL."""
+    if kind not in _NULL_KEY:
+        raise ValueError(f"no constant for a key of kind {kind}")
+    return f"COALESCE({rsql.quote(column)}, {_NULL_KEY[kind]})"

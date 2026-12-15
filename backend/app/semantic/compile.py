@@ -11,6 +11,14 @@ The aggregates are the group_by operation's, which is the engines' cross-engine 
 and the reports' interpreter alike: NULLs are skipped, a sum of NULLs only is NULL, COUNT([x])
 counts the values that are not NULL, COUNT() counts the rows, COUNTDISTINCT does not count NULL,
 SUMIF(c, x) is the sum of `IF(c, x)` (NULL where c is not true), COUNTIF(c) the count of `IF(c, 1)`.
+
+The seam for the measures that look outside their cell (docs/specs/semantic-measures-context.md): the question's own
+chain is `_aggregate(b, grain, filters, aggregates)`, which takes the grain (the columns grouped by), the filters (pairs
+of the filter's operation and the bridge it lives beyond, `_Build.make_filter`) and the aggregates, and gives back the
+operations from the source to the grouped rows (the semi-additive branches and their union included). The main
+question calls it with the grain and the filters it holds; a branch (a grain or filters of its own, over the same
+tables) will call it again with others, and `_Build` keeps the lists of the main as they are. The texts of the windows
+and of the null-safe join keys that the branches use are those of sqltext.py.
 """
 from __future__ import annotations
 
@@ -333,6 +341,14 @@ class _Build:
 
     # the pieces of a question
     def filter(self, f: dict) -> None:
+        """A filter of the question, held by the main chain."""
+        op, bridge = self.make_filter(f)
+        self.filters.append(op)
+        self.filter_bridge.append(bridge)
+
+    def make_filter(self, f: dict) -> tuple[dict, str | None]:
+        """The operation of a filter and the bridge its attribute lives beyond (None for the others), held by nobody: the
+        main question keeps them in `filters`, a branch passes its own list to `chain`."""
         attr = f.get("attribute")
         if not isinstance(attr, str) or not attr:
             raise ModelError("a filter names an attribute")
@@ -368,8 +384,7 @@ class _Build:
                 raise ModelError(f"the filter on «{attr}»: «{op}» takes one value")
             self._fit(attr, kind, value)
             params = {"column": col, "operator": OPERATORS[op], "value": value}
-        self.filters.append({"type": "filter", "params": params})
-        self.filter_bridge.append(self.col_bridge.get(col))
+        return {"type": "filter", "params": params}, self.col_bridge.get(col)
 
     @staticmethod
     def _fit(attr: str, kind: str, v: Any) -> None:
@@ -385,8 +400,15 @@ class _Build:
             raise ModelError(f"the filter on «{attr}» compares it with {v!r}, and it wants {what}")
 
     def rule(self, i: int, values: RuleValues) -> None:
+        made = self.make_rule(i, values)
+        if made is not None:
+            self.filters.append(made[0])
+            self.filter_bridge.append(made[1])
+
+    def make_rule(self, i: int, values: RuleValues) -> tuple[dict, str | None] | None:
+        """The filter a row rule makes (as `make_filter`); None for a rule that lets every value through."""
         if values.star:
-            return
+            return None
         attr = self.model.row_rules[i].attribute
         col = self.attribute(attr)
         kind = self.kinds[col]
@@ -403,8 +425,11 @@ class _Build:
                                   f"{ignored} value(s) of the permissions for «{attr}» are not {kind_name(kind)} values and were left out"})
         if not vals:
             raise NoRowsVisible("no rows visible")
-        self.filters.append({"type": "filter", "params": {"column": col, "operator": "in", "value": vals}})
-        self.filter_bridge.append(self.col_bridge.get(col))
+        return {"type": "filter", "params": {"column": col, "operator": "in", "value": vals}}, self.col_bridge.get(col)
+
+    def held_filters(self) -> list[tuple[dict, str | None]]:
+        """The filters the main question holds (its own and the row rules'), each with the bridge it lives beyond."""
+        return list(zip(self.filters, self.filter_bridge))
 
     # assembling the chain
     def tables_needed(self) -> list[str]:
@@ -441,14 +466,18 @@ class _Build:
             raise ModelError(f"table «{alias}» has no source to read")
         return {"bucket": src["bucket"], "key": src["key"]}
 
-    def chain(self, by: list[str] | None = None) -> tuple[str, str, list[dict], list[str]]:
+    def chain(self, by: list[str] | None = None, filters: list[tuple[dict, str | None]] | None = None) -> tuple[str, str, list[dict], list[str]]:
         """The chain up to the first compute and the filters: the facts, the joins, what is calculated, what is filtered.
-        `by`: the columns the question groups by, of which those beyond a bridge are brought by its join."""
+        `by`: the columns the question groups by, of which those beyond a bridge are brought by its join.
+        `filters`: the filters to apply, each with the bridge it lives beyond; those the main question holds when not
+        given. A chain for another grain or other filters is built with the same method and changes nothing the main
+        holds (the columns it computes are shared: a column computed once is one column)."""
         assert self.model.facts is not None
+        filters = self.held_filters() if filters is None else filters
         if self.flat is not None:
             # one table, no joins: every attribute is a column already; only the aggregates' arguments are computed
             flat_ops = [{"type": "compute", "params": {"columns": self.computes}}] if self.computes else []
-            return self.flat["bucket"], self.flat["key"], [*flat_ops, *self.filters], []
+            return self.flat["bucket"], self.flat["key"], [*flat_ops, *(f for f, _ in filters)], []
         facts = self.model.facts.alias
         # the key columns of the joins that are made
         for alias in list(self.tables_needed()):
@@ -464,13 +493,13 @@ class _Build:
             t = self.model.table(alias)
             assert t is not None and t.join is not None
             if t.join.many:
-                ops.extend(self.bridge_join(alias, order, by or []))
+                ops.extend(self.bridge_join(alias, order, by or [], filters))
             elif self.model.bridge_of(alias) is None:  # a table beyond a bridge is joined on the bridge's side
                 ops.append(self.join_op(alias))
         here = [c for c in self.computes if self.col_bridge.get(c["name"]) is None]
         if here:
             ops.append({"type": "compute", "params": {"columns": here}})
-        ops.extend(f for f, b in zip(self.filters, self.filter_bridge) if b is None)
+        ops.extend(f for f, b in filters if b is None)
         return src["bucket"], src["key"], ops, order
 
     def join_op(self, alias: str, how: str = "left", right: dict | None = None) -> dict:
@@ -483,7 +512,7 @@ class _Build:
             "right": right or {"source": self.source_of(alias), "operations": self.source_ops(alias)},
         }}
 
-    def bridge_join(self, bridge: str, order: list[str], by: list[str]) -> list[dict]:
+    def bridge_join(self, bridge: str, order: list[str], by: list[str], held: list[tuple[dict, str | None]]) -> list[dict]:
         """The join of a bridge (a `many` join) and of the tables beyond it. A bridge has several rows for one key of the
         table it joins from, so joining it plainly would copy the fact rows. Instead the bridge is joined to the tables beyond
         it ON ITS OWN SIDE, the filters and row rules that are beyond it are applied there, and what is left is reduced to the
@@ -507,7 +536,7 @@ class _Build:
         mine = [c for c in self.computes if self.col_bridge.get(c["name"]) == bridge]
         if mine:
             right.append({"type": "compute", "params": {"columns": mine}})
-        filters = [f for f, b in zip(self.filters, self.filter_bridge) if b == bridge]
+        filters = [f for f, b in held if b == bridge]
         right.extend(filters)
         groups = [c for c in dict.fromkeys(by) if self.col_bridge.get(c) == bridge]
         null_passes = bool(filters) and all(f["params"]["operator"] == "is_null" for f in filters)
@@ -673,59 +702,10 @@ def compile_question(model: Model, schemas: dict[str, Schema | None], sources: d
                 b.use(*parts)
         measures.append((name, formulas.split(tree, aggregates, index)))
 
-    # the arguments of the aggregates become columns, and the aggregates the group_by's
-    agg_out: list[dict] = []
-    agg_kinds: dict[str, str] = {}
     if agg is not None:
         aggregates, measures = _from_parts(agg, aggregates, measures)
-    for a in aggregates:
-        if agg is not None:
-            # the parts the aggregate holds, taken up again at the grain asked
-            part = agg.part(a.func, a.arg)
-            func = semagg.REAGGREGATE[a.func]
-            agg_out.append({"column": part.column, "func": func, "alias": a.column})
-            agg_kinds[a.column] = _agg_kind(func, b.kinds.get(part.column))
-            continue
-        col, arg_kind = _arg_column(b, a.arg, len(agg_out))
-        agg_out.append({"column": col, "func": a.func, "alias": a.column})
-        agg_kinds[a.column] = _agg_kind(a.func, arg_kind)
-    by = [col for _, col in attrs]
-    if not by:
-        b.compute(ALL, ex.Lit(0, 0, 1))
-        by = [ALL]
-    if not agg_out:
-        b.compute(ONE, ex.Lit(0, 0, 1))
-        agg_out.append({"column": ONE, "func": "count", "alias": NOTHING})
-
-    # the semi-additive aggregates: one plan for each distinct list (columns computed before the chain is cut)
-    plain = [g for g, a in zip(agg_out, aggregates) if not a.semi] if aggregates else list(agg_out)
-    semi_plans: list[_SemiPlan] = []
-    for sig in dict.fromkeys(a.semi for a in aggregates if a.semi):
-        mine = [g for g, a in zip(agg_out, aggregates) if a.semi == sig]
-        plan = _semi_plan(b, sig, by, mine)
-        if plan.steps:
-            semi_plans.append(plan)
-            if any(take == "avg" for _, take, _ in plan.steps):
-                for g in mine:
-                    agg_kinds[g["alias"]] = rsql.FLOAT
-        else:  # every attribute of the list is asked at its own grain: nothing to collapse, a plain aggregate
-            plain.extend(mine)
-
-    bucket, key, ops, tables = b.chain(by)
-    if not semi_plans:
-        ops.append({"type": "group_by", "params": {"by": by, "aggregations": agg_out}})
-    else:
-        base = ops
-        branches = ([_plain_ops(by, plain)] if plain else []) + [_semi_ops(by, p) for p in semi_plans]
-        ops = [*base, *branches[0]]
-        for extra in branches[1:]:
-            # the other branches read the same tables again, each from its own copy of the chain; the
-            # groups are the same everywhere, so the union is folded on the attributes: one row each,
-            # every column with its single value (a column no branch computes there is NULL)
-            ops.append({"type": "union", "params": {"right": {"source": {"bucket": bucket, "key": key},
-                                                             "operations": [*copy.deepcopy(base), *extra]}}})
-        ops.append({"type": "group_by", "params": {"by": by, "aggregations": [
-            {"column": g["alias"], "func": "max", "alias": g["alias"]} for g in agg_out]}})
+    grouped = _aggregate(b, [col for _, col in attrs], b.held_filters(), aggregates, agg)
+    bucket, key, ops, tables, by, agg_kinds = grouped.bucket, grouped.key, grouped.ops, grouped.tables, grouped.by, grouped.kinds
 
     # the arithmetic around the aggregates, after the grouping
     group_cols = {n: rsql.Col(rsql.quote(n), b.kinds[n]) for n in by}
@@ -751,6 +731,82 @@ def compile_question(model: Model, schemas: dict[str, Schema | None], sources: d
         ops.append({"type": "sort", "params": {"by": [k for k, _ in keys], "descending": [d for _, d in keys]}})
     ops.append({"type": "limit", "params": {"n": question.limit + 1}})
     return Plan(bucket, key, ops, columns, tables, question.limit, b.warnings, agg.name if agg is not None else None)
+
+
+@dataclass
+class _Grouped:
+    """The rows of a chain grouped at a grain: where they are read from, the operations that give them, the tables the
+    chain reads, the columns grouped by (`__tab_all` when the grain has none) and the kind of each aggregate's column."""
+
+    bucket: str
+    key: str
+    ops: list[dict]
+    tables: list[str]
+    by: list[str]
+    kinds: dict[str, str]
+
+
+def _aggregate(b: "_Build", grain: list[str], filters: list[tuple[dict, str | None]], aggregates: list[formulas.Aggregate],
+               agg: "semagg.AggInput | None" = None) -> _Grouped:
+    """The aggregation of a chain, from the source to the grouped rows: the arguments of the aggregates become columns,
+    the chain is cut at `filters`, and the aggregates are the `group_by`'s (the semi-additive ones in branches of the
+    same chain, united). `grain`: the columns grouped by (an attribute's column, as `_Build.attribute` gives it);
+    `filters`: the filters applied (`_Build.held_filters` for the question's own, others for a branch); `aggregates`:
+    already split (and, for an aggregate table, already in its parts: `_from_parts`). `agg`: read an aggregate table.
+
+    It adds columns to `b` (the arguments, the grain's, `__tab_all`) but changes none of the lists the main question
+    holds (`filters`, `filter_bridge`): the filters come in as an argument."""
+    agg_out: list[dict] = []
+    agg_kinds: dict[str, str] = {}
+    for a in aggregates:
+        if agg is not None:
+            # the parts the aggregate holds, taken up again at the grain asked
+            part = agg.part(a.func, a.arg)
+            func = semagg.REAGGREGATE[a.func]
+            agg_out.append({"column": part.column, "func": func, "alias": a.column})
+            agg_kinds[a.column] = _agg_kind(func, b.kinds.get(part.column))
+            continue
+        col, arg_kind = _arg_column(b, a.arg, len(agg_out))
+        agg_out.append({"column": col, "func": a.func, "alias": a.column})
+        agg_kinds[a.column] = _agg_kind(a.func, arg_kind)
+    by = list(grain)
+    if not by:
+        b.compute(ALL, ex.Lit(0, 0, 1))
+        by = [ALL]
+    if not agg_out:
+        b.compute(ONE, ex.Lit(0, 0, 1))
+        agg_out.append({"column": ONE, "func": "count", "alias": NOTHING})
+
+    # the semi-additive aggregates: one plan for each distinct list (columns computed before the chain is cut)
+    plain = [g for g, a in zip(agg_out, aggregates) if not a.semi] if aggregates else list(agg_out)
+    semi_plans: list[_SemiPlan] = []
+    for sig in dict.fromkeys(a.semi for a in aggregates if a.semi):
+        mine = [g for g, a in zip(agg_out, aggregates) if a.semi == sig]
+        plan = _semi_plan(b, sig, by, mine)
+        if plan.steps:
+            semi_plans.append(plan)
+            if any(take == "avg" for _, take, _ in plan.steps):
+                for g in mine:
+                    agg_kinds[g["alias"]] = rsql.FLOAT
+        else:  # every attribute of the list is asked at its own grain: nothing to collapse, a plain aggregate
+            plain.extend(mine)
+
+    bucket, key, ops, tables = b.chain(by, filters)
+    if not semi_plans:
+        ops.append({"type": "group_by", "params": {"by": by, "aggregations": agg_out}})
+    else:
+        base = ops
+        branches = ([_plain_ops(by, plain)] if plain else []) + [_semi_ops(by, p) for p in semi_plans]
+        ops = [*base, *branches[0]]
+        for extra in branches[1:]:
+            # the other branches read the same tables again, each from its own copy of the chain; the
+            # groups are the same everywhere, so the union is folded on the attributes: one row each,
+            # every column with its single value (a column no branch computes there is NULL)
+            ops.append({"type": "union", "params": {"right": {"source": {"bucket": bucket, "key": key},
+                                                             "operations": [*copy.deepcopy(base), *extra]}}})
+        ops.append({"type": "group_by", "params": {"by": by, "aggregations": [
+            {"column": g["alias"], "func": "max", "alias": g["alias"]} for g in agg_out]}})
+    return _Grouped(bucket, key, ops, tables, by, agg_kinds)
 
 
 def _from_parts(agg: "semagg.AggInput", aggregates: list[formulas.Aggregate],
