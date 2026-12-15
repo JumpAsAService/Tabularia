@@ -680,6 +680,44 @@ text = "Whether Administration → Settings may change some engine parameters at
 [var.ENGINE__DBT_EXPORT_TIMEOUT_SECONDS]
 text = "Seconds the gateway waits for the engine to build one dbt export; past it the download stops with a clear 504 instead of hanging until the ingress cuts it. Keep it, plus `AI__DBT_EXPORT_TIMEOUT_SECONDS`, under the ingress' read timeout."
 
+[var.ENGINE__OUTPUT_ROW_GROUP_ROWS]
+section = "engine-storage"
+text = "The most rows per row group of the parquet the DuckDB engine writes (a flow's output and the step cache); a wide table's groups are cut to about 10 M cells, because DuckDB holds a group in memory while writing it. They are also compressed with zstd, instead of snappy: files half the size and fewer, larger reads from the storage (the same question over 42 M rows went from 10.6 s to 6.4 s). Files written earlier are not rewritten: the next run replaces them. Separate from `INGEST__PARQUET_ROW_GROUP_ROWS`, which is tuned against the ingest's memory."
+
+[var.ENGINE__PARQUET_CACHE_DIR]
+section = "engine-storage"
+text = "A directory on the pod's local disk where previews, counts and profiles (and so the questions to a semantic model) keep the parquet files they read, so a file comes from the storage once per pod and then from the disk. Each read asks the storage for the file's ETag first, so a rewritten file is never served old. Flow runs do not use it. The chart mounts an `emptyDir` there."
+default = "empty (off)"
+helm = "`previewWorker.parquetCache.maxBytes` (sets it)"
+
+[var.ENGINE__PARQUET_CACHE_MAX_BYTES]
+section = "engine-storage"
+text = "The most the cache keeps, in bytes. The files used least recently are evicted first; a file larger than this is read in place as without a cache. The cap holds: room is reserved before a download, counting the files in use, and when there is none (or a source's parts are more than half the cap) the file is read in place. A reader is given a hard link, so a file in use is never evicted from under it. The chart sizes the volume at the cap plus 1 GiB."
+default = "`0` (off)"
+helm = "`previewWorker.parquetCache.maxBytes`"
+
+[var.GIT__CA_FILE]
+text = "A certificate authority (PEM file) the gateway and the orchestrator trust besides the public ones, for a Git server with a company certificate ([flows in Git](integrations/git.md))."
+helm = "`git.caCert` (the chart mounts it and sets the path)"
+
+[var.GIT__ALLOW_HTTP]
+text = "Allow an `http://` repository, for a Git server inside the cluster during a trial. Never for one reached over a network you do not trust."
+helm = "`git.allowHttp`"
+
+[var.GIT__WRITER_ID]
+text = "How this installation names itself in the folder it writes (`<folder>/.tabularia-writer`). Empty = a print of its encryption key (a rotated key keeps its folder). Set another value on a copy of the database run with the same key, or the exact content of that file when a folder is taken over."
+helm = "`git.writerId`"
+
+[var.GIT__COMMITTER_NAME]
+text = "The name of the committer (the author is the person who published), for a server whose push rules accept only known committers."
+default = "`Tabularia`"
+helm = "`git.committerName`"
+
+[var.GIT__COMMITTER_EMAIL]
+text = "The email of that committer."
+default = "`tabularia@localhost`"
+helm = "`git.committerEmail`"
+
 [var.OIDC__ISSUER]
 text = "Issuer URL, e.g. `https://keycloak.example.com/realms/tabularia` or, for Entra ID, `https://login.microsoftonline.com/<tenant-id>/v2.0`. Empty = SSO off."
 
@@ -1221,7 +1259,7 @@ text = "The most memory one query of Tabularia may take on the server, in bytes.
 text = "The same for all the queries of Tabularia's user running at one time: previews, runs and the Viewer are in parallel. 0 = none. Two thirds of the server's memory is a starting point."
 
 [var.CLICKHOUSE_EXTERNAL__MATERIALIZE_MIN_ROWS]
-text = "`s3` mode: a dataset the viewer reads with more rows than this is copied once into a MergeTree table on the server, 2–6× faster on full scans. 0 = off: the copy is built inside the request and, with large row groups, direct reads are already fast."
+text = "`s3` mode: a dataset the viewer reads with more rows than this is copied once into a MergeTree table on the server, 2–6× faster on full scans. 0 = off: the copy is built inside the request and, with large row groups, direct reads are already fast. The wide table of a materialized semantic model is also copied, sorted and indexed, when its run ends, and kept while questions read it (at most a week unread) or until the model's next run, as long as copies are on."
 
 [var.CLICKHOUSE_EXTERNAL__MATERIALIZE_DATABASE]
 text = "Database of those copies. Empty = the working database."
