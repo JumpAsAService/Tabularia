@@ -28,7 +28,13 @@ import (
 )
 
 func (h *objectsAPI) resolver(c *perm.Checker) *reports.Resolver {
-	return &reports.Resolver{Q: h.d.DB, C: c, Engine: h.d.Engine, Log: h.d.Log, SQL: h.d.SQL}
+	rs := &reports.Resolver{Q: h.d.DB, C: c, Engine: h.d.Engine, Log: h.d.Log, SQL: h.d.SQL, Models: semanticDatasets{h.d}}
+	if h.link {
+		// a share link reads with its creator's rights for someone with no account: a model whose rows depend on who looks
+		// cannot be shown through it
+		rs.NoRowRules = reports.LinkWithRules
+	}
+	return rs
 }
 
 // exportWait is routes/proxy.py export_wait: code (an API token, the API's routes) waits its

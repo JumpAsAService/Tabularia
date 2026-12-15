@@ -59,6 +59,9 @@ type grant struct {
 	cap     Capability
 }
 
+// User is the person this checker answers for.
+func (c *Checker) User() *auth.User { return c.user }
+
 // Checker answers one person's questions within one request.
 type Checker struct {
 	q       Querier

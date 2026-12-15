@@ -20,6 +20,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pystr"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/reportparams"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/semanticmodels"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/sqlscripts"
 )
 
@@ -73,6 +74,12 @@ type Resolver struct {
 	// Read, when not nil, gets the datasources the resolved datasets read (resolve_datasets'
 	// `read`: a flow group's Pushmail cell names them in its run)
 	Read map[int64]bool
+	// Models prepares what the engine is sent for a dataset that asks a semantic model, with the identity of the person
+	// this resolver reads for (C); nil: no model can be read here and the dataset says so
+	Models ModelPreparer
+	// NoRowRules, when set, says why a model with row rules may not be read where this resolver reads (a send, a share
+	// link: the rows are not for the person whose rights it is): the sentence, for the model's name
+	NoRowRules func(model string) string
 }
 
 func refusal(status int, format string, args ...any) *Refusal {
@@ -460,6 +467,9 @@ type Plan struct {
 	Filters      []any
 	Placeholders map[string]bool
 	Left         map[string]bool // the parameters to ignore that its SQL still names
+	// Model and Source: the dataset asks a semantic model (Kind "model"), as the reader may read it
+	Model  *semanticmodels.Model
+	Source pyjson.Object
 }
 
 var ops = map[string]string{"=": "eq", "<>": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge", "in": "in", "contains": "contains"}
@@ -646,9 +656,28 @@ func (rs *Resolver) plan(ctx context.Context, ds pyjson.Object, params map[strin
 		}
 		return p, nil
 	case "semantic_model":
-		// the reading of a model's answer is the next piece of docs/specs/semantic-model-consumers.md: until it lands a
-		// dataset of this kind is saved and checked but not read, and says so
-		return nil, refusal(422, "the dataset reads a semantic model, which a report or a dashboard cannot read yet")
+		if rs.Models == nil {
+			return nil, &Refusal{Status: 422, Detail: "This installation cannot read a semantic model here", Model: true}
+		}
+		m, err := ReadableModel(ctx, rs.Q, rs.C, asID(get(src, "model_id")))
+		if err != nil {
+			var r *Refusal
+			if errors.As(err, &r) {
+				// not published (any more): said in words, as the model's
+				return nil, &Refusal{Status: 422, Model: true,
+					Detail: "The model is not published (any more): ask whoever edits it to publish it"}
+			}
+			return nil, err
+		}
+		p := &Plan{Name: name, Kind: "model", Model: m, Source: src, Placeholders: map[string]bool{}}
+		for _, f := range list(or(get(src, "filters"), []any{})) {
+			for _, v := range modelValues(get(obj(f), "value")) {
+				if b, ok := reportparams.PlaceholderOf(v); ok {
+					p.Placeholders[b] = true
+				}
+			}
+		}
+		return p, nil
 	}
 	var target *Datasource
 	var operations []any
@@ -714,10 +743,10 @@ func InDataset(name string, err error) error {
 			}
 		}
 		status := r.Status
-		if status != 400 && status != 502 && status != 504 {
-			status = 422
+		if status != 400 && status != 502 && status != 504 && !r.Model {
+			status = 422 // a model's keeps its own (a 503 of an engine that is not there is not a 422)
 		}
-		return &Refusal{Status: status, Detail: fmt.Sprintf("The dataset «%s»: %s", name, pystr.Within(Text(r)))}
+		return &Refusal{Status: status, Model: r.Model, Detail: fmt.Sprintf("The dataset «%s»: %s", name, pystr.Within(Text(r)))}
 	case errors.As(err, &sqlr):
 		return &Refusal{Status: 422, Detail: fmt.Sprintf("The dataset «%s»: %s", name, pystr.Within(sqlr.Message))}
 	}
@@ -761,6 +790,9 @@ func (rs *Resolver) finish(ctx context.Context, p *Plan, def pyjson.Object, valu
 		n := pystr.Str(get(q, "name"))
 		types[n] = pystr.Str(get(q, "type"))
 		paramNames[n] = true
+	}
+	if p.Kind == "model" {
+		return rs.finishModel(ctx, p, values, placeholders, paramNames)
 	}
 	if p.Kind == "connection" || p.Kind == "sql" {
 		vals := map[string]any{}

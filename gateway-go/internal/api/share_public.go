@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -116,6 +117,7 @@ func findShared(ctx context.Context, d *Deps, token string) (*sharedLink, error)
 	default:
 		return nil, nil
 	}
+	s.h.link = true
 	if s.item, err = s.h.kind.Get(ctx, d.DB, l.ObjectID); err != nil {
 		return nil, err
 	}
@@ -674,6 +676,12 @@ func (s *sharedLink) comments(ctx context.Context, c *perm.Checker, def pyjson.O
 	values, datasets, err := s.h.resolver(c).Prepare(ctx, doc.definition, given, &dt)
 	if err != nil {
 		d.Log.Info("share link: the numbers of the AI comment not read", "link", s.link.ID, "err", err)
+		var refused *reports.Refusal
+		if errors.As(err, &refused) && refused.Model {
+			// what the link may not show (a model whose rows depend on who looks) has no comment either: the last one
+			// holds its figures
+			return nil, nil, map[string]any{"stale": true, "available": false}
+		}
 		return last()
 	}
 	doc.datasets, doc.params = datasets, pyjson.Object{}

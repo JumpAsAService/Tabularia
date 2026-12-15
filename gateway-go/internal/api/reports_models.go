@@ -6,10 +6,13 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/audit"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/auth"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/reports"
@@ -65,18 +68,30 @@ func (s semanticDatasets) Describe(ctx context.Context, c *perm.Checker, src pyj
 
 // semanticDatasetFailure says in a definition's words what stopped a model's source from being read: what is wrong with
 // the model or the engine is a refusal (a problem of the dataset); anything else is the gateway's own.
-func semanticDatasetFailure(err error) error {
+func semanticDatasetFailure(err error, reading ...bool) error {
 	var refusal *semanticRefusal
 	var r *semanticmodels.Refusal
 	var invalid *semanticmodels.Invalid
 	var gaps *semanticmodels.GapsError
+	var ours *reports.Refusal
+	model := len(reading) > 0 // read in a dashboard or a report: a tile says `model`
 	switch {
+	case errors.As(err, &ours):
+		if model && ours.Status < 500 {
+			// an engine the administrator turned off: the model cannot be asked now, said as the model's
+			return &reports.Refusal{Status: ours.Status, Detail: ours.Detail, Model: true}
+		}
+		return ours
 	case errors.As(err, &r):
-		return &reports.Refusal{Status: http.StatusUnprocessableEntity, Detail: r.Detail}
+		return &reports.Refusal{Status: http.StatusUnprocessableEntity, Detail: r.Detail, Model: model}
 	case errors.As(err, &refusal):
-		return &reports.Refusal{Status: http.StatusUnprocessableEntity, Detail: refusal.Detail}
+		status := http.StatusUnprocessableEntity
+		if model {
+			status = refusal.Status // a 503 of an engine that is not there stays one
+		}
+		return &reports.Refusal{Status: status, Detail: refusal.Detail, Model: model}
 	case errors.As(err, &invalid), errors.As(err, &gaps):
-		return &reports.Refusal{Status: http.StatusUnprocessableEntity, Detail: semanticmodels.MsgPublishedGone}
+		return &reports.Refusal{Status: http.StatusUnprocessableEntity, Detail: semanticmodels.MsgPublishedGone, Model: model}
 	}
 	return err
 }
@@ -84,4 +99,91 @@ func semanticDatasetFailure(err error) error {
 func modelID(src pyjson.Object) any {
 	v, _ := src.Get("model_id")
 	return v
+}
+
+// PrepareDataset is reports.ModelPreparer: the published version asked for the person of `c`, whose login, e-mail and
+// groups (without `@`) are the asker of the model's row rules, built as the question route builds them. The tables are
+// read with the publisher's authority, read again now; nothing of the asker is in a slot or any other name. Every read
+// is audited (without a value of a filter).
+func (s semanticDatasets) PrepareDataset(ctx context.Context, c *perm.Checker, m *semanticmodels.Model, dataset string,
+	q semanticmodels.Question, noRules func(model string) string) (*reports.ModelRead, error) {
+	d := s.d
+	reader := c.User()
+	env := semanticmodels.Env{Q: d.DB, Reader: c,
+		Publisher: func(ctx context.Context, m *semanticmodels.Model) (*perm.Checker, string, error) {
+			return semanticPublisher(ctx, d, m)
+		},
+		Engine: func(ctx context.Context, def *semanticmodels.Definition) (string, error) {
+			return d.semanticEngineName(ctx, c, def)
+		}}
+	prepared, err := semanticmodels.PrepareAsk(ctx, env, m, semanticmodels.Ask{Authority: c, Question: q,
+		Asker: func(p *semanticmodels.Prepared) (map[string]any, error) {
+			if noRules != nil && len(p.Definition.RowRules) > 0 {
+				return nil, &reports.Refusal{Status: http.StatusUnprocessableEntity, Model: true, Detail: noRules(m.Name)}
+			}
+			return semanticAsker(ctx, d, reader)
+		}})
+	if err != nil {
+		s.audit(ctx, reader, m, dataset, q, prepared, "failure")
+		return nil, semanticDatasetFailure(err, true)
+	}
+	s.audit(ctx, reader, m, dataset, q, prepared, "success")
+	raw, err := json.Marshal(prepared.Payload)
+	if err != nil {
+		return nil, err
+	}
+	out, err := pyjson.Loads(string(raw))
+	if err != nil {
+		return nil, err
+	}
+	payload, ok := out.(pyjson.Object)
+	if !ok {
+		return nil, fmt.Errorf("the prepared question of model %d is not an object", m.ID)
+	}
+	read := &reports.ModelRead{Payload: payload, Restricted: prepared.Restricted}
+	for _, src := range prepared.Sources {
+		if src.ID != 0 {
+			read.Sources = append(read.Sources, src.ID)
+		}
+	}
+	return read, nil
+}
+
+// audit records a read of a model by a dataset: what was asked and by whom, never a value of a filter.
+func (s semanticDatasets) audit(ctx context.Context, reader *auth.User, m *semanticmodels.Model, dataset string, q semanticmodels.Question,
+	p *semanticmodels.Prepared, outcome string) {
+	names := func(v []string) []any {
+		out := make([]any, 0, len(v))
+		for _, x := range v {
+			out = append(out, x)
+		}
+		return out
+	}
+	filters := []any{}
+	for _, f := range q.Filters {
+		var o struct {
+			Attribute string `json:"attribute"`
+			Op        string `json:"op"`
+		}
+		if json.Unmarshal(f, &o) == nil {
+			filters = append(filters, pyjson.Object{{Key: "attribute", Value: o.Attribute}, {Key: "op", Value: o.Op}})
+		}
+	}
+	var version any = "published"
+	var engineName string
+	read := []any{}
+	if p != nil {
+		if p.Version != nil {
+			version = *p.Version
+		}
+		engineName = p.Engine
+		for _, src := range p.Sources {
+			read = append(read, pyjson.Object{{Key: "id", Value: src.ID}, {Key: "name", Value: src.Name}})
+		}
+	}
+	info := pyjson.Object{{Key: "measures", Value: smAuditList(names(q.Measures))}, {Key: "attributes", Value: smAuditList(names(q.Attributes))},
+		{Key: "filters", Value: smAuditList(filters)}, {Key: "version", Value: version}, {Key: "engine", Value: engineName},
+		{Key: "datasources", Value: smAuditList(read)}, {Key: "via", Value: pyjson.Object{{Key: "kind", Value: "dataset"}, {Key: "dataset", Value: dataset}}}}
+	audit.Record(ctx, s.d.DB, s.d.Log, audit.Event{Actor: reader, Action: "semantic_model.query", Outcome: outcome,
+		TargetType: scPtrStr("semantic_model"), TargetID: scPtrInt(m.ID), TargetLabel: scPtrStr(m.Name), Detail: info})
 }

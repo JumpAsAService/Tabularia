@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/engine"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
@@ -256,7 +258,20 @@ func ResolveEach(ctx context.Context, rs *reports.Resolver, def pyjson.Object, v
 					{Key: "error", Value: fmt.Sprintf("You cannot read the dataset «%s» this tile needs: ask whoever manages its data", name)}})
 				continue
 			case errors.As(err, &r):
-				if o, ok := r.Detail.(pyjson.Object); r.Status >= 500 || (ok && has(o, "parameter")) {
+				if o, ok := r.Detail.(pyjson.Object); ok && has(o, "parameter") {
+					return nil, nil, err
+				}
+				if r.Model {
+					// the model cannot be asked now (not published, its publisher gone, rows that depend on who looks): the
+					// tile says so in words, without the dataset's prefix that a report's refusal carries
+					said := strings.TrimPrefix(reports.Text(r), fmt.Sprintf("The dataset «%s»: ", name))
+					if first, size := utf8.DecodeRuneInString(said); size > 0 {
+						said = string(unicode.ToUpper(first)) + said[size:] // `within` lowered it to follow the prefix
+					}
+					refused = refused.Set(name, pyjson.Object{{Key: "code", Value: "model"}, {Key: "error", Value: pystr.Cut(said, 2000)}})
+					continue
+				}
+				if r.Status >= 500 {
 					return nil, nil, err
 				}
 				refused = refused.Set(name, pyjson.Object{{Key: "code", Value: "dataset"}, {Key: "error", Value: pystr.Cut(reports.Text(r), 2000)}})

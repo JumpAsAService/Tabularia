@@ -242,6 +242,17 @@ func (d *Deps) pushmailDocErrors(ctx context.Context, c *perm.Checker, cfg pyjso
 		}
 		if problem != "" {
 			errs = append(errs, fmt.Sprintf("pushmail «%s»: the %s «%s»: %s", name, noun, item.Name, words(problem)))
+			continue
+		}
+		// a model with row rules answers each reader their own rows: until the recipients are checked against the rows of
+		// whoever schedules (a later piece), it is not sent
+		ruled, err := reports.RuleReads(ctx, d.DB, c, def)
+		if err != nil {
+			return nil, err
+		}
+		for _, rr := range ruled {
+			errs = append(errs, fmt.Sprintf("pushmail «%s»: the %s «%s» reads the model «%s» in the dataset «%s», which has row rules: sending it is not possible yet",
+				name, noun, item.Name, rr.Model, rr.Dataset))
 		}
 	}
 	return errs, nil
@@ -326,7 +337,9 @@ func (q *queue) cellDocuments(ctx context.Context, user *auth.User, cfg pyjson.O
 		var values, datasets pyjson.Object
 		if err == nil {
 			detail = detail.Set("parameters", reports.GivenDetail(given))
-			rs := &reports.Resolver{Q: d.DB, C: c, Engine: d.Engine, Log: d.Log, SQL: d.SQL, Read: read}
+			rs := &reports.Resolver{Q: d.DB, C: c, Engine: d.Engine, Log: d.Log, SQL: d.SQL, Read: read,
+				// the rows are the scheduler's: a model with row rules is not sent (the check of the recipients is a later piece)
+				Models: semanticDatasets{d}, NoRowRules: reports.SendWithRules}
 			values, datasets, err = rs.Prepare(ctx, def, given, &detail)
 		}
 		if err != nil {

@@ -6,12 +6,16 @@ package reports
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"strconv"
 
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pystr"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/reportdef"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/reportparams"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/semanticmodels"
 )
 
@@ -166,4 +170,212 @@ func ReadableModel(ctx context.Context, q perm.Querier, c *perm.Checker, id int6
 		return nil, &Refusal{Status: 422, Detail: "the model is not published yet"}
 	}
 	return m, nil
+}
+
+// ModelPreparer is what reading a dataset that asks a model needs of the gateway's models: the preparation of the ask for
+// the person whose rights `c` holds (docs/specs/semantic-model-consumers.md, «Reading a model dataset»).
+type ModelPreparer interface {
+	// PrepareDataset prepares the published version of `m` for the person of `c`, who is the asker of its row rules: it
+	// checks the model is still readable with its publisher's authority and chooses the engine, and answers what the engine
+	// reads (`{"semantic": …}`, the body of its question). `noRules`, when not nil, says why a model with row rules is not
+	// to be read here. A *Refusal with Model says what is wrong with the model in words; any other error is the gateway's.
+	PrepareDataset(ctx context.Context, c *perm.Checker, m *semanticmodels.Model, dataset string, q semanticmodels.Question,
+		noRules func(model string) string) (*ModelRead, error)
+}
+
+// ModelRead is a prepared dataset: what the engine reads, whether the reader may not read every table the model reads
+// (the engine then says nothing of its own errors), and the datasources the question reads.
+type ModelRead struct {
+	Payload    pyjson.Object
+	Restricted bool
+	Sources    []int64
+}
+
+// modelValues are the texts a filter's value holds, to find the placeholders in: the value itself or the items of a list.
+func modelValues(v any) []string {
+	switch x := v.(type) {
+	case string:
+		return []string{x}
+	case []any:
+		var out []string
+		for _, e := range x {
+			if s, ok := e.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// modelFilterValue is a filter's value with the parameters and the placeholders in place. A parameter with no value (or an
+// empty list) says `drop`: the filter is not made; a parameter with several values gives a list.
+func modelFilterValue(v any, between bool, params map[string]bool, values pyjson.Object, placeholders map[string]string) (out any, drop bool) {
+	one := func(s string) (any, bool) {
+		if m := paramRef.FindStringSubmatch(pystr.Strip(s)); m != nil && params[m[1]] {
+			given := get(values, m[1])
+			if l, isList := given.([]any); given == nil || (isList && len(l) == 0) {
+				return nil, true
+			}
+			return reportparams.ToJSON(given), false
+		}
+		if b, ok := reportparams.PlaceholderOf(s); ok {
+			return placeholders[b], false
+		}
+		return s, false
+	}
+	switch x := v.(type) {
+	case string:
+		return one(x)
+	case []any:
+		items := make([]any, 0, len(x))
+		for _, e := range x {
+			s, isText := e.(string)
+			if !isText {
+				items = append(items, e)
+				continue
+			}
+			got, gone := one(s)
+			if gone {
+				if between {
+					return nil, true // a bound with no value: nothing to be between
+				}
+				continue // the item of a list with no value is left out; the filter goes only when none is left
+			}
+			if l, isList := got.([]any); isList {
+				items = append(items, l...)
+			} else {
+				items = append(items, got)
+			}
+		}
+		if len(items) == 0 {
+			return nil, true
+		}
+		return items, false
+	}
+	return v, false
+}
+
+// modelFilters are the filters of a model dataset as the question takes them: the ones whose parameter has no value gone,
+// `=` and `!=` over several values turned into `in` and `not_in`, `in` and `not_in` over one value made a list.
+func modelFilters(src pyjson.Object, params map[string]bool, values pyjson.Object, placeholders map[string]string) ([]json.RawMessage, error) {
+	var out []json.RawMessage
+	for _, fv := range list(or(get(src, "filters"), []any{})) {
+		f := obj(fv)
+		op := pystr.Str(get(f, "op"))
+		filter := pyjson.Object{{Key: "attribute", Value: get(f, "attribute")}, {Key: "op", Value: op}}
+		if op != "is_null" && op != "not_null" {
+			value, drop := modelFilterValue(get(f, "value"), op == "between", params, values, placeholders)
+			if drop || reportdef.ModelEmpty(value) {
+				continue
+			}
+			l, isList := value.([]any)
+			switch {
+			case isList && len(l) > 1 && op == "=":
+				op = "in"
+			case isList && len(l) > 1 && op == "!=":
+				op = "not_in"
+			case isList && len(l) == 1 && (op == "=" || op == "!="):
+				value = l[0]
+			case !isList && (op == "in" || op == "not_in"):
+				value = []any{value}
+			}
+			filter = pyjson.Object{{Key: "attribute", Value: get(f, "attribute")}, {Key: "op", Value: op}, {Key: "value", Value: value}}
+		}
+		text, err := pyjson.Dumps(filter, pyjson.Options{Compact: true})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, json.RawMessage(text))
+	}
+	return out, nil
+}
+
+// finishModel is a dataset that asks a model, as the engine reads it: `{"semantic": the ask}`, prepared for the person
+// this resolver reads for, with the parameters' values in the filters. Nothing of who asks goes anywhere else.
+func (rs *Resolver) finishModel(ctx context.Context, p *Plan, values pyjson.Object, placeholders map[string]string,
+	paramNames map[string]bool) (pyjson.Object, error) {
+	filters, err := modelFilters(p.Source, paramNames, values, placeholders)
+	if err != nil {
+		return nil, err
+	}
+	q := semanticmodels.Question{Measures: texts2(get(p.Source, "measures")), Attributes: texts2(get(p.Source, "attributes")), Filters: filters}
+	for _, s := range list(or(get(p.Source, "sort"), []any{})) {
+		text, err := pyjson.Dumps(s, pyjson.Options{Compact: true})
+		if err != nil {
+			return nil, err
+		}
+		q.Sort = append(q.Sort, json.RawMessage(text))
+	}
+	read, err := rs.Models.PrepareDataset(ctx, rs.C, p.Model, p.Name, q, rs.NoRowRules)
+	if err != nil {
+		return nil, err
+	}
+	if rs.Read != nil {
+		for _, id := range read.Sources {
+			rs.Read[id] = true
+		}
+	}
+	out := pyjson.Object{{Key: "semantic", Value: read.Payload}}
+	if read.Restricted {
+		// the reader does not read every table of the model: the engine's own errors are not told to them
+		out = append(out, pyjson.KV{Key: "restricted", Value: true})
+	}
+	return out, nil
+}
+
+func texts2(v any) []string {
+	var out []string
+	for _, x := range list(or(v, []any{})) {
+		if s, ok := x.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// RuleRead is a dataset that reads a model with row rules.
+type RuleRead struct{ Dataset, Model string }
+
+// RuleReads are the datasets of a definition that read a model whose published version has row rules, as the person
+// (`c`) sees the models: what a send or a link cannot carry, because the rows depend on who looks. A model the person
+// does not see, or that is not published, is not here (its dataset says so when it is read).
+func RuleReads(ctx context.Context, q perm.Querier, c *perm.Checker, def pyjson.Object) ([]RuleRead, error) {
+	var out []RuleRead
+	for _, d := range list(or(get(def, "datasets"), []any{})) {
+		ds := obj(d)
+		src := obj(get(ds, "source"))
+		if get(src, "kind") != "semantic_model" {
+			continue
+		}
+		m, err := ReadableModel(ctx, q, c, asID(get(src, "model_id")))
+		if err != nil {
+			var u *Unreadable
+			var r *Refusal
+			if errors.As(err, &u) || errors.As(err, &r) {
+				continue
+			}
+			return nil, err
+		}
+		v, err := semanticmodels.GetVersion(ctx, q, m.ID, *m.PublishedVersion)
+		if err != nil {
+			return nil, err
+		}
+		if v == nil {
+			continue
+		}
+		if parsed, problems := semanticmodels.Check([]byte(v.Content), true); len(problems) == 0 && len(parsed.RowRules) > 0 {
+			out = append(out, RuleRead{Dataset: pystr.Str(get(ds, "name")), Model: m.Name})
+		}
+	}
+	return out, nil
+}
+
+// SendWithRules and LinkWithRules say why a model with row rules is not read in a send or through a link.
+func SendWithRules(model string) string {
+	return fmt.Sprintf("The model «%s» has row rules: sending it is not possible yet", model)
+}
+
+func LinkWithRules(string) string {
+	return "The rows of this model depend on who looks: it cannot be shown through a link"
 }

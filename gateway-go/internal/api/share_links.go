@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -376,6 +377,26 @@ func createShareLink(d *Deps) func(http.ResponseWriter, *http.Request, *auth.Pri
 		} else if !ok {
 			detail(w, http.StatusForbidden, "Only an administrator or whoever has MANAGE on its folder can share it")
 			return
+		}
+		// a link answers for someone with no account, with its creator's rights: a model whose rows depend on who looks
+		// cannot be shown through it (docs/specs/semantic-model-consumers.md, «Share links»)
+		if content, err := shareKind(in.Kind).ContentOf(ctx, d.DB, it, nil); err != nil {
+			fail500(d, w, "share links", err)
+			return
+		} else if def, ok := content.(pyjson.Object); ok {
+			if in.Kind == sharelinks.Dashboard {
+				def = dashboards.AsReport(def)
+			}
+			ruled, err := reports.RuleReads(ctx, d.DB, perm.For(d.DB, &p.User), def)
+			if err != nil {
+				fail500(d, w, "share links", err)
+				return
+			}
+			if len(ruled) > 0 {
+				detail(w, http.StatusUnprocessableEntity, fmt.Sprintf("The dataset «%s» reads the model «%s», whose rows depend on who looks: it cannot be shared through a link",
+					ruled[0].Dataset, ruled[0].Model))
+				return
+			}
 		}
 		label := strings.TrimSpace(in.Label)
 		if len([]rune(label)) > sharelinks.MaxLabel {

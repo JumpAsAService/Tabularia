@@ -160,7 +160,7 @@ func init() {
 				{Code: 201, Description: "The link and its token", Body: shareLinkCreatedOut{}},
 				apidocs.Err(403, "Made with an API token, share links are switched off, or no MANAGE on the folder"),
 				apidocs.Err(404, "No such object, or this person does not see it"),
-				apidocs.Err(422, "A value is not valid (label, expiry, parameters, downloads, the temporary password, origins), or an embeddable link is not confirmed"),
+				apidocs.Err(422, "A value is not valid (label, expiry, parameters, downloads, the temporary password, origins), an embeddable link is not confirmed, or the object reads a semantic model whose rows depend on who looks (it has row rules)"),
 			},
 		},
 		apidocs.Op{

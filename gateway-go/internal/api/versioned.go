@@ -30,6 +30,8 @@ type objectsAPI struct {
 	kind     *versioned.Kind
 	pushmail versioned.Pushmail
 	param    string // the path parameter of its id: "report_id"
+	// link: serving a share link (its creator's rights, a reader with no account)
+	link bool
 	// openAudit is the audit of an opening in the viewer ("": none, as for a report)
 	openAudit string
 	// the bodies' models (pyd/gatewaymodels) and a new definition (empty())

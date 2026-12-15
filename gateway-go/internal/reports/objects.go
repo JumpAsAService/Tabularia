@@ -26,6 +26,9 @@ func (u *Unreadable) Error() string { return u.Message }
 type Refusal struct {
 	Status int
 	Detail any
+	// Model: what stopped it is the semantic model a dataset asks (not published, its publisher gone, a rule that
+	// forbids this reader), which a dashboard's tile says as `model` and not as `dataset`
+	Model bool
 }
 
 func (r *Refusal) Error() string { return fmt.Sprint(r.Detail) }
