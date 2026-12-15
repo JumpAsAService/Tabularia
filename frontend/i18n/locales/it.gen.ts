@@ -722,6 +722,8 @@ export default {
       "unknownName": "Nome sconosciuto {name}: i campi vanno tra parentesi quadre, le funzioni con le loro parentesi.",
       "callOpen": "{name}( non è chiusa: aggiungi ) dopo gli argomenti, separati da virgole.",
       "unknownFunction": "Funzione sconosciuta {name}.",
+      "modelOnly": "{name} esiste solo in un modello semantico.",
+      "reportOnly": "{name} non esiste in un modello semantico.",
       "unknownFunctionNear": "Funzione sconosciuta {name}: intendevi {near}?",
       "arity": "{name} vuole altri argomenti ({given} dati): {usage}",
       "paramQuoted": "PARAM vuole il nome di un parametro tra virgolette: PARAM(\"regione\").",
@@ -731,6 +733,9 @@ export default {
       "empty": "L'espressione è vuota.",
       "closeAlone": "Una ) senza la sua (.",
       "missingOperator": "{what} inatteso: manca un operatore (+ - * / & = AND OR) prima?"
+    },
+    "fnModel": {
+      "PERCENT": "In un modello: la misura come quota della stessa al livello superiore, o del gruppo nominato (il nome tra virgolette di un attributo del modello)."
     },
     "fn": {
       "SUM": "Somma i valori delle righe nell'ambito (il gruppo, la tabella), di un gruppo che lo contiene o di un dataset nominato.",
@@ -744,6 +749,8 @@ export default {
       "SUMIF": "Somma i valori delle righe in cui la condizione è vera.",
       "COUNTIF": "Quante righe hanno la condizione vera.",
       "PERCENT": "Un aggregato come quota dello stesso al livello superiore, o del gruppo nominato (una riga del suo gruppo, un gruppo del totale).",
+      "TOTAL": "Il totale della misura su tutti i gruppi che la domanda mostra, o sugli attributi che restano tolti quelli nominati. Solo in un modello semantico.",
+      "UNFILTERED": "La misura come se i filtri della domanda (quelli sugli attributi nominati, o tutti) non ci fossero. Solo in un modello semantico.",
       "RUNNING": "Un totale progressivo nel gruppo, riga dopo riga.",
       "PREVIOUS": "Lo stesso valore sulla riga sopra nel suo gruppo, o in un totale sul gruppo prima; vuoto sulla prima.",
       "LOOKUP": "Il risultato sulle righe di un dataset il cui campo chiave è uguale alla chiave: un campo della prima, o un loro aggregato.",
@@ -10154,6 +10161,9 @@ export default {
     "formula": "Formula",
     "attributeFormulaHelp": "Riga per riga, senza aggregati: legge le colonne della sua tabella e delle tabelle collegate.",
     "measureFormulaHelp": "Ogni colonna dentro un aggregato: SUM, AVG, MIN, MAX, COUNT, COUNTDISTINCT, SUMIF, COUNTIF. Può usare un'altra misura per nome, tra parentesi quadre, come [Nome].",
+    "looksOutside": "Guarda fuori dalla propria cella ({names}): ogni cella legge anche altri gruppi della risposta, o il modello senza i filtri della domanda.",
+    "looksOutsideShort": "fuori cella",
+    "looksOutsideHelp": "Una misura che legge fuori dalla propria cella: il totale, il gruppo superiore o i dati senza i filtri.",
     "dates": "È una data: aggiungi i suoi livelli (anno, trimestre, mese, giorno, settimana)",
     "datesHelp": "I livelli si chiedono come «Nome.year» e si possono trascinare dal modello.",
     "dateHierarchyAdd": "Aggiungi la sua gerarchia: anno › mese › giorno",

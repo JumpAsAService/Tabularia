@@ -4,6 +4,7 @@
 // their buttons or with Enter on them (a hierarchy goes to the rows at its first level, to be drilled down). What each is made of is edited in the Diagram tab.
 import { useI18n } from 'vue-i18n'
 import { CalendarDays, Columns3, Hash, ListTree, Ruler, Plus } from 'lucide-vue-next'
+import { contextCalls } from '~/composables/reportExpressions'
 import { DATE_LEVELS, allTables, attributeBeyondMany, attributesOf, beyondMany, hierarchiesOf, measuresOf, type SmModel } from '~/composables/semanticDesign'
 import { endSemanticDrag, startSemanticDrag } from '~/composables/semanticDrag'
 
@@ -43,6 +44,7 @@ function onItemKey(e: KeyboardEvent, area: 'rows' | 'values' | 'columns', name: 
                @dragstart="startSemanticDrag($event, { kind: 'measure', name: x.name })" @dragend="endSemanticDrag" @keydown="onItemKey($event, 'values', x.name)">
             <Ruler :size="13" class="kic" aria-hidden="true" />
             <span class="nm">{{ x.name }}</span>
+            <span v-if="contextCalls(x.expression).length" class="tag" data-outside :title="$t('semanticDesigner.looksOutsideHelp')">{{ $t('semanticDesigner.looksOutsideShort') }}</span>
             <span v-if="x.certified" class="tag">{{ $t('semanticDesigner.certifiedShort') }}</span>
           </div>
           <button type="button" class="ico" :title="$t('semanticDesigner.addToValues')" :aria-label="$t('semanticDesigner.addToValues') + ': ' + x.name" @click="emit('place', 'values', x.name)"><Plus :size="13" /></button>

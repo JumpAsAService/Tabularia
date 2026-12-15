@@ -12,7 +12,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  FUNCTIONS, callAt, checkExpression, completionAt, highlightTokens, stillWriting, type ExprError, type TokenKind,
+  functionsFor, callAt, checkExpression, completionAt, highlightTokens, stillWriting, type ExprError, type TokenKind,
 } from '~/composables/reportExpressions'
 import { fieldRef, type DField } from '~/composables/reportDesignModel'
 import RdFieldIcon from '~/components/report/designer/RdFieldIcon.vue'
@@ -35,6 +35,8 @@ const props = defineProps<{
   live?: { message: string; pos: number | null; length: number } | null
   multiline?: boolean
   disabled?: boolean
+  /** where the expression lives: the functions offered and refused follow it (default: a report) */
+  mode?: 'report' | 'model'
 }>()
 const emit = defineEmits<{ (e: 'update:modelValue', v: string): void; (e: 'edited'): void }>()
 const { t, te } = useI18n()
@@ -56,7 +58,7 @@ const edited = ref(false)
 function rawCheck(v: string): ExprError | null {
   const expr = !props.textMode || v.startsWith('=')
   if (!expr || !v.trim() || (props.textMode && v.trim() === '=')) return null
-  return checkExpression(v, { fields: props.fields ? props.fields.map((f) => f.name) : null, params: props.params ?? [] })
+  return checkExpression(v, { fields: props.fields ? props.fields.map((f) => f.name) : null, params: props.params ?? [], mode: props.mode ?? 'report' })
 }
 function checkOf(v: string): ExprError | null {
   const err = rawCheck(v)
@@ -83,7 +85,7 @@ function runCheck() {
 }
 // typing, a completion, an undo: whatever changed the text
 watch(text, recheck)
-watch(() => [props.fields, props.params], runCheck, { deep: true })
+watch(() => [props.fields, props.params, props.mode], runCheck, { deep: true })
 onBeforeUnmount(() => { if (timer) clearTimeout(timer) })
 runCheck()
 
@@ -168,10 +170,12 @@ function compute(force = false): Option[] {
   }
   if (ctx.kind === 'name' || force) {
     const q = ctx.kind === 'name' ? ctx.prefix.toUpperCase() : ''
-    const fns: Option[] = FUNCTIONS.filter((f) => f.name.startsWith(q)).map((f) => {
+    const mode = props.mode ?? 'report'
+    const fns: Option[] = functionsFor(mode).filter((f) => f.name.startsWith(q)).map((f) => {
       const empty = f.max === 0
-      return { label: f.name, insert: empty ? `${f.name}()` : `${f.name}(`, detail: f.sig, kind: 'fn' as const,
-               desc: t(`reportDesigner.fn.${f.name}`) }
+      // a function of both places that means something else in a model has a note for each side
+      const own = mode === 'model' && te(`reportDesigner.fnModel.${f.name}`) ? `reportDesigner.fnModel.${f.name}` : `reportDesigner.fn.${f.name}`
+      return { label: f.name, insert: empty ? `${f.name}()` : `${f.name}(`, detail: f.sig, kind: 'fn' as const, desc: t(own) }
     })
     const kws: Option[] = ['AND', 'OR', 'NOT', 'TRUE', 'FALSE', 'NULL'].filter((k) => q && k.startsWith(q) && k !== q)
       .map((k) => ({ label: k, insert: k, detail: '', kind: 'kw' as const }))
@@ -319,7 +323,7 @@ defineExpose({ focus: () => ta.value?.focus() })
     </div>
     <p v-if="sigParts" class="rx-sig">
       <span class="rx-fn">{{ sigParts.name }}</span>(<template v-for="(a, i) in sigParts.args" :key="i"><span :class="{ on: a.on }">{{ a.text }}</span><template v-if="i < sigParts.args.length - 1">, </template></template>)
-      <span v-if="call" class="rx-desc">{{ $t(`reportDesigner.fn.${call.fn.name}`) }}</span>
+      <span v-if="call" class="rx-desc">{{ props.mode === 'model' && te(`reportDesigner.fnModel.${call.fn.name}`) ? $t(`reportDesigner.fnModel.${call.fn.name}`) : $t(`reportDesigner.fn.${call.fn.name}`) }}</span>
     </p>
     <p v-if="shown" :id="`${uid}-err`" class="rx-err" :role="shown.server ? 'alert' : undefined">
       <span>{{ shown.message }}</span>

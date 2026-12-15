@@ -722,6 +722,8 @@ export default {
       "unknownName": "Nombre desconocido {name}: los campos van entre corchetes, las funciones con sus paréntesis.",
       "callOpen": "{name}( no está cerrado: añada ) tras sus argumentos, separados por comas.",
       "unknownFunction": "Función desconocida {name}.",
+      "modelOnly": "{name} solo existe en un modelo semántico.",
+      "reportOnly": "{name} no existe en un modelo semántico.",
       "unknownFunctionNear": "Función desconocida {name}: ¿quería decir {near}?",
       "arity": "{name} espera otros argumentos ({given} dados): {usage}",
       "paramQuoted": "PARAM espera el nombre de un parámetro entre comillas: PARAM(\"region\").",
@@ -731,6 +733,9 @@ export default {
       "empty": "La expresión está vacía.",
       "closeAlone": "Un ) sin su (.",
       "missingOperator": "Inesperado: {what}. ¿Falta antes un operador (+ - * / & = AND OR)?"
+    },
+    "fnModel": {
+      "PERCENT": "En un modelo: la medida como parte de la misma un nivel más arriba, o del grupo nombrado (el nombre entre comillas de un atributo del modelo)."
     },
     "fn": {
       "SUM": "Suma los valores de las filas en el ámbito (el grupo, la tabla), de un grupo que lo contiene o de un dataset nombrado.",
@@ -744,6 +749,8 @@ export default {
       "SUMIF": "Suma los valores de las filas en las que la condición es verdadera.",
       "COUNTIF": "Cuántas filas cumplen la condición.",
       "PERCENT": "Un agregado como parte del mismo un nivel más arriba, o del grupo nombrado (una fila de su grupo, un grupo del total).",
+      "TOTAL": "El total de la medida sobre todos los grupos que muestra la pregunta, o sobre los atributos que quedan quitados los nombrados. Solo en un modelo semántico.",
+      "UNFILTERED": "La medida como si los filtros de la pregunta (los de los atributos nombrados, o todos) no estuvieran. Solo en un modelo semántico.",
       "RUNNING": "Un total acumulado dentro del grupo, fila tras fila.",
       "PREVIOUS": "El mismo valor en la fila de arriba de su grupo, o en un total en el grupo anterior; vacío en la primera.",
       "LOOKUP": "El resultado en las filas de un dataset cuyo campo clave es igual a la clave: un campo de la primera, o un agregado de ellas.",
@@ -10154,6 +10161,9 @@ export default {
     "formula": "Fórmula",
     "attributeFormulaHelp": "Fila por fila, sin agregados: lee las columnas de su tabla y de las tablas unidas.",
     "measureFormulaHelp": "Cada columna dentro de un agregado: SUM, AVG, MIN, MAX, COUNT, COUNTDISTINCT, SUMIF, COUNTIF. Puede usar otra medida por su nombre, entre corchetes, como [Nombre].",
+    "looksOutside": "Mira fuera de su celda ({names}): cada celda lee también otros grupos de la respuesta, o el modelo sin los filtros de la pregunta.",
+    "looksOutsideShort": "fuera de celda",
+    "looksOutsideHelp": "Una medida que lee fuera de su propia celda: el total, el grupo superior o los datos sin los filtros.",
     "dates": "Es una fecha: añadir sus niveles (año, trimestre, mes, día, semana)",
     "datesHelp": "Los niveles se piden como «Nombre.year» y se pueden arrastrar desde el modelo.",
     "dateHierarchyAdd": "Añadir su jerarquía: año › mes › día",

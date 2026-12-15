@@ -9,6 +9,7 @@ import { ArrowDown, ArrowLeftRight, ArrowUp, CircleAlert, Plus, Trash2, X } from
 import RdExprInput from '~/components/report/designer/RdExprInput.vue'
 import Select from '~/components/ui/Select.vue'
 import { reverseJoin } from '~/composables/semanticCanvas'
+import { contextCalls } from '~/composables/reportExpressions'
 import {
   addSemiItem, attributeBeyondMany, MAX_MANY_JOINS, aggregatesOf, attributesOf, columnsOfTable, formulaFields, hierarchiesOf, isDateType, MAX_GRAIN, patchAggregate, joinableFrom, levelChoices, measuresOf, moveSemiItem, patchAttribute, patchHierarchy,
   MAX_SEMI_ITEMS, patchSemiItem, removeSemiItem, SEMI_TAKES, semiChoices, semiFocusAfter, semiKeys, semiUses, spotOf,
@@ -128,6 +129,8 @@ function commitName() {
   }
 }
 
+/** the measure's calls that look outside its cell (TOTAL, PERCENT, UNFILTERED): the line under its formula */
+const outside = computed(() => contextCalls(measure.value?.expression ?? ''))
 const fields = computed(() => formulaFields(props.model, props.datasources, measure.value?.name))
 const exprProblem = computed(() => {
   const kind = props.selection.kind === 'measure' ? 'measures' : 'attributes'
@@ -347,7 +350,7 @@ const hid = (s: string) => `${uid}-${s}`
       </label>
       <div v-else class="f">
         <label :for="hid('expr')">{{ $t('semanticDesigner.formula') }}</label>
-        <RdExprInput :id="hid('expr')" :model-value="attribute.expression ?? ''" :fields="fields" :params="[]" :problem="exprProblem" :disabled="!editable" multiline
+        <RdExprInput :id="hid('expr')" :model-value="attribute.expression ?? ''" :fields="fields" :params="[]" :problem="exprProblem" :disabled="!editable" multiline mode="model"
                      :label="$t('semanticDesigner.formula')" placeholder="IF([table.column] < 10, &quot;A&quot;, &quot;B&quot;)"
                      @update:model-value="(v: string) => edit(patchAttribute(model, attribute!.name, { expression: v }))" />
         <p class="muted small">{{ $t('semanticDesigner.attributeFormulaHelp') }}</p>
@@ -375,10 +378,11 @@ const hid = (s: string) => `${uid}-${s}`
       </label>
       <div class="f">
         <label :for="hid('expr')">{{ $t('semanticDesigner.formula') }}</label>
-        <RdExprInput :id="hid('expr')" :model-value="measure.expression" :fields="fields" :params="[]" :problem="exprProblem" :disabled="!editable" multiline
+        <RdExprInput :id="hid('expr')" :model-value="measure.expression" :fields="fields" :params="[]" :problem="exprProblem" :disabled="!editable" multiline mode="model"
                      :label="$t('semanticDesigner.formula')" :placeholder="$t('semanticDesigner.formulaPlaceholder')"
                      @update:model-value="(v: string) => edit(patchMeasure(model, measure!.name, { expression: v }))" />
         <p class="muted small">{{ $t('semanticDesigner.measureFormulaHelp') }}</p>
+        <p v-if="outside.length" class="muted small" data-outside>{{ $t('semanticDesigner.looksOutside', { names: outside.join(', ') }) }}</p>
       </div>
       <div class="f">
         <label :for="hid('fmt')">{{ $t('semanticDesigner.format') }}</label>

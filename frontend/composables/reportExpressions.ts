@@ -21,9 +21,12 @@ const HINTS: Record<string, string> = { '!=': 'notEqual', '==': 'doubleEqual', '
 
 // ── the functions ────────────────────────────────────────────────────────────
 export type FnGroup = 'aggregate' | 'logic' | 'math' | 'text' | 'date' | 'format' | 'report'
-export interface FnInfo { name: string; sig: string; group: FnGroup; min: number; max: number | null }
+/** Where a function exists: `both` in a report and in a semantic model, `report` only in a report,
+ *  `model` only in a model (docs/specs/semantic-measures-context.md, «Designer»). */
+export type FnScope = 'both' | 'report' | 'model'
+export interface FnInfo { name: string; sig: string; group: FnGroup; min: number; max: number | null; scope: FnScope }
 
-const F = (name: string, sig: string, group: FnGroup, min: number, max: number | null): FnInfo => ({ name, sig, group, min, max })
+const F = (name: string, sig: string, group: FnGroup, min: number, max: number | null, scope: FnScope = 'both'): FnInfo => ({ name, sig, group, min, max, scope })
 
 /** Every function of the language, its signature as the completion shows it and its
  *  arguments (backend/app/reports/expressions.py, ARITY). The descriptions are the
@@ -35,15 +38,17 @@ export const FUNCTIONS: FnInfo[] = [
   F('MAX', 'MAX(value, [dataset or group])', 'aggregate', 1, 2),
   F('COUNT', 'COUNT([value], [dataset or group])', 'aggregate', 0, 2),
   F('COUNTDISTINCT', 'COUNTDISTINCT(value, [dataset or group])', 'aggregate', 1, 2),
-  F('FIRST', 'FIRST(value, [dataset or group])', 'aggregate', 1, 2),
-  F('LAST', 'LAST(value, [dataset or group])', 'aggregate', 1, 2),
+  F('FIRST', 'FIRST(value, [dataset or group])', 'aggregate', 1, 2, 'report'),
+  F('LAST', 'LAST(value, [dataset or group])', 'aggregate', 1, 2, 'report'),
   F('SUMIF', 'SUMIF(condition, value, [dataset or group])', 'aggregate', 2, 3),
   F('COUNTIF', 'COUNTIF(condition, [dataset or group])', 'aggregate', 1, 2),
   F('PERCENT', 'PERCENT(aggregate, [group])', 'aggregate', 1, 2),
-  F('RUNNING', 'RUNNING(aggregate)', 'aggregate', 1, 1),
-  F('PREVIOUS', 'PREVIOUS(value)', 'aggregate', 1, 1),
-  F('LOOKUP', 'LOOKUP(key, key field, result, [dataset])', 'aggregate', 3, 4),
-  F('ROWNUMBER', 'ROWNUMBER()', 'aggregate', 0, 0),
+  F('TOTAL', 'TOTAL(measure, ["attribute", …])', 'aggregate', 1, null, 'model'),
+  F('UNFILTERED', 'UNFILTERED(measure, ["attribute", …])', 'aggregate', 1, null, 'model'),
+  F('RUNNING', 'RUNNING(aggregate)', 'aggregate', 1, 1, 'report'),
+  F('PREVIOUS', 'PREVIOUS(value)', 'aggregate', 1, 1, 'report'),
+  F('LOOKUP', 'LOOKUP(key, key field, result, [dataset])', 'aggregate', 3, 4, 'report'),
+  F('ROWNUMBER', 'ROWNUMBER()', 'aggregate', 0, 0, 'report'),
   F('IF', 'IF(condition, then, else)', 'logic', 2, 3),
   F('IFS', 'IFS(condition1, value1, …, else)', 'logic', 2, null),
   F('ISNULL', 'ISNULL(value)', 'logic', 1, 1),
@@ -73,13 +78,26 @@ export const FUNCTIONS: FnInfo[] = [
   F('DATEADD', 'DATEADD("d"|"w"|"m"|"y", n, date)', 'date', 3, 3),
   F('DATEDIFF', 'DATEDIFF("d"|"w"|"m"|"y", start, end)', 'date', 3, 3),
   F('TODAY', 'TODAY()', 'date', 0, 0),
-  F('NOW', 'NOW()', 'date', 0, 0),
-  F('FORMAT', 'FORMAT(value, "#,##0.00")', 'format', 2, 2),
-  F('PAGE', 'PAGE()', 'report', 0, 0),
-  F('PAGES', 'PAGES()', 'report', 0, 0),
-  F('PARAM', 'PARAM("name")', 'report', 1, 1),
-  F('REPORT', 'REPORT()', 'report', 0, 0),
+  F('NOW', 'NOW()', 'date', 0, 0, 'report'),
+  F('FORMAT', 'FORMAT(value, "#,##0.00")', 'format', 2, 2, 'report'),
+  F('PAGE', 'PAGE()', 'report', 0, 0, 'report'),
+  F('PAGES', 'PAGES()', 'report', 0, 0, 'report'),
+  F('PARAM', 'PARAM("name")', 'report', 1, 1, 'report'),
+  F('REPORT', 'REPORT()', 'report', 0, 0, 'report'),
 ]
+/** The functions an expression of this kind may use: those of its scope and those of both. */
+export const functionsFor = (mode: 'report' | 'model'): FnInfo[] => FUNCTIONS.filter((f) => f.scope === 'both' || f.scope === mode)
+/** The functions of a model's measure that look outside its cell (the question's grain): the
+ *  names, in order of appearance, without repeats. A measure with any of them has a badge. */
+export const CONTEXT_CALLS = new Set(['TOTAL', 'PERCENT', 'UNFILTERED'])
+export function contextCalls(expr: string): string[] {
+  const out: string[] = []
+  for (const t of highlightTokens(expr)) {
+    const n = t.text.toUpperCase()
+    if (t.kind === 'fn' && CONTEXT_CALLS.has(n) && !out.includes(n)) out.push(n)
+  }
+  return out
+}
 export const FN = new Map(FUNCTIONS.map((f) => [f.name, f]))
 export const AGGREGATES = new Set(['SUM', 'AVG', 'MIN', 'MAX', 'COUNT', 'COUNTDISTINCT', 'FIRST', 'LAST', 'SUMIF', 'COUNTIF'])
 /** How many arguments come before an aggregate's scope. */
@@ -275,6 +293,9 @@ export interface CheckContext {
   /** the fields of the expression's dataset; null = not known (any name passes) */
   fields: string[] | null
   params: string[]
+  /** where the expression lives: a report (the default) or a semantic model, which have
+   *  not the same functions (`FnInfo.scope`) */
+  mode?: 'report' | 'model'
 }
 
 const COMPARE = new Set(['=', '<>', '<', '>', '<=', '>='])
@@ -385,6 +406,9 @@ export function checkExpression(text: string, ctx: CheckContext): ExprError | nu
           const near = closest(word, FUNCTIONS.map((f) => f.name))
           stop(near ? 'unknownFunctionNear' : 'unknownFunction', t.pos, t.end - t.pos, { name: word, near: near ?? '' })
         }
+        const mode = ctx.mode ?? 'report'
+        if (mode === 'report' && info!.scope === 'model') stop('modelOnly', t.pos, t.end - t.pos, { name: word })
+        if (mode === 'model' && info!.scope === 'report') stop('reportOnly', t.pos, t.end - t.pos, { name: word })
         if (count < info!.min || (info!.max != null && count > info!.max)) {
           stop('arity', t.pos, close.end - t.pos, { name: word, usage: info!.sig, given: count })
         }

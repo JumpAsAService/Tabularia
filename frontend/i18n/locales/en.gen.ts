@@ -722,6 +722,8 @@ export default {
       "unknownName": "Unknown name {name}: fields go in brackets, functions with their parentheses.",
       "callOpen": "{name}( is not closed: add ) after its arguments, separated by commas.",
       "unknownFunction": "Unknown function {name}.",
+      "modelOnly": "{name} is only available in a semantic model.",
+      "reportOnly": "{name} is not available in a semantic model.",
       "unknownFunctionNear": "Unknown function {name}: did you mean {near}?",
       "arity": "{name} takes other arguments ({given} given): {usage}",
       "paramQuoted": "PARAM takes the name of a parameter in quotes: PARAM(\"region\").",
@@ -731,6 +733,9 @@ export default {
       "empty": "The expression is empty.",
       "closeAlone": "A ) without its (.",
       "missingOperator": "Unexpected {what}: an operator (+ - * / & = AND OR) is missing before it?"
+    },
+    "fnModel": {
+      "PERCENT": "In a model: the measure as a share of the same one level up, or of the group named (the quoted name of an attribute of the model)."
     },
     "fn": {
       "SUM": "Adds the values of the rows in scope (the group, the table), of a group around it or of a named dataset.",
@@ -744,6 +749,8 @@ export default {
       "SUMIF": "Adds the values of the rows where the condition is true.",
       "COUNTIF": "How many rows have the condition true.",
       "PERCENT": "An aggregate as a share of the same one level up, or of the group named (a row of its group, a group of the whole).",
+      "TOTAL": "The whole of the measure over every group the question shows, or over the attributes left once those named are taken off. Only in a semantic model.",
+      "UNFILTERED": "The measure as if the question's filters (those on the attributes named, or all of them) were not there. Only in a semantic model.",
       "RUNNING": "A running total within the group, row after row.",
       "PREVIOUS": "The same value on the row above in its group, or in a total on the group before; empty on the first.",
       "LOOKUP": "The result on the rows of a dataset whose key field equals the key: a field of the first, or an aggregate of them.",
@@ -10154,6 +10161,9 @@ export default {
     "formula": "Formula",
     "attributeFormulaHelp": "Row by row, with no aggregate: it reads the columns of its table and of the tables it joins through.",
     "measureFormulaHelp": "Every column inside an aggregate: SUM, AVG, MIN, MAX, COUNT, COUNTDISTINCT, SUMIF, COUNTIF. It may use another measure by its name, in square brackets, as [Name].",
+    "looksOutside": "Looks outside its cell ({names}): each cell also reads other groups of the answer, or the model without the question's filters.",
+    "looksOutsideShort": "outside",
+    "looksOutsideHelp": "A measure that reads outside its own cell: the whole, the parent group or the data without the filters.",
     "dates": "It is a date: add its levels (year, quarter, month, day, week)",
     "datesHelp": "The levels are asked as «Name.year», and can be dragged from the model.",
     "dateHierarchyAdd": "Add its hierarchy: year › month › day",

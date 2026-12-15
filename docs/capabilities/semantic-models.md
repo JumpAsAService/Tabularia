@@ -158,7 +158,7 @@ is a way to drill down in the Question tab (see below); a question may group by 
 attribute can be **hidden**: it is not offered alone but stays for hierarchies, filters and row
 rules, and a hierarchy's hidden levels are asked through the hierarchy.
 
-Names are unique across attributes and measures. A name with a backslash is refused.
+Names are unique across attributes and measures. A name with a backslash, or one that starts with `__tab_` (the engine's own column names), is refused.
 
 ## Measures
 
@@ -187,7 +187,9 @@ COUNTDISTINCT([orders.cliente_id])
   `UNFILTERED([Revenue], "Year")`. They are right for every measure (the total of a distinct
   count is the distinct count of all the rows, not the sum of the lines), they never show a row
   the asker's rules hide, a `limit` does not change them, and a question can ask for at most six
-  different views. `TOTAL` and `UNFILTERED` exist only in models; a report refuses them.
+  different views. `TOTAL` and `UNFILTERED` exist only in models; a report refuses them. In the designer the
+  formula field lists the functions a model has (a report's `PARAM` or `RUNNING` are underlined),
+  and a measure that looks outside its cell has a badge in the field list and a line under its formula.
 - **The functions around the aggregates** are a closed list, the same on every engine:
   arithmetic and comparisons, `IF`, `IFS`, `ISNULL`, `COALESCE`, `ROUND`, `ABS`, `FLOOR`,
   `CEILING`, `POWER`, the text functions, `DATE`, `YEAR`, `MONTH`, `DAY`, `WEEKDAY`, `DATEADD`,

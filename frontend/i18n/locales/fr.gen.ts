@@ -722,6 +722,8 @@ export default {
       "unknownName": "Nom inconnu {name} : les champs s'écrivent entre crochets, les fonctions avec leurs parenthèses.",
       "callOpen": "{name}( n'est pas fermée : ajoutez ) après ses arguments, séparés par des virgules.",
       "unknownFunction": "Fonction inconnue {name}.",
+      "modelOnly": "{name} n'existe que dans un modèle sémantique.",
+      "reportOnly": "{name} n'existe pas dans un modèle sémantique.",
       "unknownFunctionNear": "Fonction inconnue {name} : vouliez-vous dire {near} ?",
       "arity": "{name} attend d'autres arguments ({given} donnés) : {usage}",
       "paramQuoted": "PARAM attend le nom d'un paramètre entre guillemets : PARAM(\"region\").",
@@ -731,6 +733,9 @@ export default {
       "empty": "L'expression est vide.",
       "closeAlone": "Une ) sans sa (.",
       "missingOperator": "Inattendu : {what}. Il manque un opérateur (+ - * / & = AND OR) avant ?"
+    },
+    "fnModel": {
+      "PERCENT": "Dans un modèle : la mesure comme part de la même un niveau au-dessus, ou du groupe nommé (le nom entre guillemets d'un attribut du modèle)."
     },
     "fn": {
       "SUM": "Additionne les valeurs des lignes de la portée (le groupe, le tableau), d'un groupe qui l'englobe ou d'un dataset nommé.",
@@ -744,6 +749,8 @@ export default {
       "SUMIF": "Additionne les valeurs des lignes où la condition est vraie.",
       "COUNTIF": "Combien de lignes vérifient la condition.",
       "PERCENT": "Un agrégat comme part du même un niveau au-dessus, ou du groupe nommé (une ligne de son groupe, un groupe du tout).",
+      "TOTAL": "Le total de la mesure sur tous les groupes que la question montre, ou sur les attributs restants une fois ceux nommés retirés. Seulement dans un modèle sémantique.",
+      "UNFILTERED": "La mesure comme si les filtres de la question (ceux des attributs nommés, ou tous) n'existaient pas. Seulement dans un modèle sémantique.",
       "RUNNING": "Un cumul dans le groupe, ligne après ligne.",
       "PREVIOUS": "La même valeur sur la ligne au-dessus dans son groupe, ou dans un total sur le groupe précédent ; vide sur la première.",
       "LOOKUP": "Le résultat sur les lignes d'un dataset dont le champ clé est égal à la clé : un champ de la première, ou un agrégat d'entre elles.",
@@ -10154,6 +10161,9 @@ export default {
     "formula": "Formule",
     "attributeFormulaHelp": "Ligne par ligne, sans agrégat : elle lit les colonnes de sa table et des tables jointes.",
     "measureFormulaHelp": "Chaque colonne dans un agrégat : SUM, AVG, MIN, MAX, COUNT, COUNTDISTINCT, SUMIF, COUNTIF. Elle peut utiliser une autre mesure par son nom, entre crochets, comme [Nom].",
+    "looksOutside": "Regarde hors de sa cellule ({names}) : chaque cellule lit aussi d'autres groupes de la réponse, ou le modèle sans les filtres de la question.",
+    "looksOutsideShort": "hors cellule",
+    "looksOutsideHelp": "Une mesure qui lit hors de sa propre cellule : le total, le groupe parent ou les données sans les filtres.",
     "dates": "C'est une date : ajouter ses niveaux (année, trimestre, mois, jour, semaine)",
     "datesHelp": "Les niveaux se demandent comme «Nom.year» et peuvent être glissés depuis le modèle.",
     "dateHierarchyAdd": "Ajouter sa hiérarchie : année › mois › jour",

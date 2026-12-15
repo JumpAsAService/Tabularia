@@ -306,6 +306,15 @@ def test_a_name_with_a_backslash_is_refused_with_a_message():
     assert paths == ["attributes[0].name", "measures[0].name"]  # an alias cannot have one: the model's reading refuses it
 
 
+def test_a_name_that_starts_like_the_engines_columns_is_refused_and_an_alias_may_do_it():
+    m = F.model()
+    m["attributes"][0]["name"] = "__tab_x"
+    m["measures"][0]["name"] = "__tab_p0"
+    found = [p for p in problems(m) if "__tab_" in p.message]
+    assert sorted(p.path for p in found) == ["attributes[0].name", "measures[0].name"]
+    assert all(p.message == "A name cannot start with «__tab_»: the engine names its own columns that way" for p in found)
+
+
 def test_a_column_with_a_trailing_backslash_is_refused_where_a_formula_reads_it():
     cols = {"sales": {"id": "Int64", "weird\\": "String", "amount": "Float64"}}
     m = {"format": 1, "facts": {"alias": "sales", "datasource_id": 1}, "tables": [], "mode": "live",

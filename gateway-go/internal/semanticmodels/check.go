@@ -301,6 +301,20 @@ func (c *checker) list(o map[string]any, key, path, item string, max int) []any 
 	return l
 }
 
+// engineColumnPrefix starts the columns the engine names for itself while it compiles a question (`__tab_p0`, `__tab_one`…): an
+// attribute or a measure that starts so could be taken for one of them. A table's alias is not refused: its columns are
+// `alias.column`, with a dot, which no name of the engine's has.
+const engineColumnPrefix = "__tab_"
+
+// ownName is `name` for an attribute or a measure, which are the names of the answer's columns: it also refuses the engine's prefix.
+func (c *checker) ownName(o map[string]any, path, item string) string {
+	n := c.name(o, path, item)
+	if strings.HasPrefix(n, engineColumnPrefix) {
+		c.add(join(path, "name"), item, "A name cannot start with «%s»: the engine names its own columns that way", engineColumnPrefix)
+	}
+	return n
+}
+
 // name checks the name of an attribute, a measure or a hierarchy: the interface shows it, formulas
 // name measures by it in brackets, and a date level is `<attribute>.<level>`, so none of
 // «.», «[» and «]» can be in it.
@@ -504,7 +518,7 @@ func (c *checker) definition(top any, publish bool) *Definition {
 		if ao == nil {
 			continue
 		}
-		a := Attribute{Name: c.name(ao, path, "An attribute")}
+		a := Attribute{Name: c.ownName(ao, path, "An attribute")}
 		it := "An attribute"
 		if a.Name != "" {
 			it = "attribute «" + a.Name + "»"
@@ -545,7 +559,7 @@ func (c *checker) definition(top any, publish bool) *Definition {
 		if mo == nil {
 			continue
 		}
-		m := Measure{Name: c.name(mo, path, "A measure")}
+		m := Measure{Name: c.ownName(mo, path, "A measure")}
 		it := "A measure"
 		if m.Name != "" {
 			it = "measure «" + m.Name + "»"

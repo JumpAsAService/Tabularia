@@ -722,6 +722,8 @@ export default {
       "unknownName": "Unbekannter Name {name}: Felder stehen in eckigen Klammern, Funktionen mit ihren Klammern.",
       "callOpen": "{name}( ist nicht geschlossen: fügen Sie ) nach den Argumenten hinzu, durch Kommas getrennt.",
       "unknownFunction": "Unbekannte Funktion {name}.",
+      "modelOnly": "{name} gibt es nur in einem semantischen Modell.",
+      "reportOnly": "{name} gibt es in einem semantischen Modell nicht.",
       "unknownFunctionNear": "Unbekannte Funktion {name}: meinten Sie {near}?",
       "arity": "{name} erwartet andere Argumente ({given} angegeben): {usage}",
       "paramQuoted": "PARAM erwartet den Namen eines Parameters in Anführungszeichen: PARAM(\"region\").",
@@ -731,6 +733,9 @@ export default {
       "empty": "Der Ausdruck ist leer.",
       "closeAlone": "Eine ) ohne ihre (.",
       "missingOperator": "Unerwartet: {what}. Fehlt davor ein Operator (+ - * / & = AND OR)?"
+    },
+    "fnModel": {
+      "PERCENT": "In einem Modell: die Kennzahl als Anteil derselben eine Ebene höher oder der genannten Gruppe (der Name eines Attributs des Modells in Anführungszeichen)."
     },
     "fn": {
       "SUM": "Summiert die Werte der Zeilen im Bereich (die Gruppe, die Tabelle), einer umgebenden Gruppe oder eines benannten Datasets.",
@@ -744,6 +749,8 @@ export default {
       "SUMIF": "Summiert die Werte der Zeilen, in denen die Bedingung wahr ist.",
       "COUNTIF": "Wie viele Zeilen die Bedingung erfüllen.",
       "PERCENT": "Ein Aggregat als Anteil desselben eine Ebene höher oder der genannten Gruppe (eine Zeile ihrer Gruppe, eine Gruppe des Ganzen).",
+      "TOTAL": "Die Summe der Kennzahl über alle Gruppen, die die Frage zeigt, oder über die Attribute, die nach Abzug der genannten bleiben. Nur in einem semantischen Modell.",
+      "UNFILTERED": "Die Kennzahl, als gäbe es die Filter der Frage (die auf den genannten Attributen, oder alle) nicht. Nur in einem semantischen Modell.",
       "RUNNING": "Eine laufende Summe in der Gruppe, Zeile für Zeile.",
       "PREVIOUS": "Derselbe Wert in der Zeile darüber in ihrer Gruppe, oder in einer Summe in der Gruppe davor; leer in der ersten.",
       "LOOKUP": "Das Ergebnis auf den Zeilen eines Datasets, deren Schlüsselfeld dem Schlüssel entspricht: ein Feld der ersten oder ein Aggregat von ihnen.",
@@ -10154,6 +10161,9 @@ export default {
     "formula": "Formel",
     "attributeFormulaHelp": "Zeile für Zeile, ohne Aggregat: Sie liest die Spalten ihrer Tabelle und der verknüpften Tabellen.",
     "measureFormulaHelp": "Jede Spalte in einem Aggregat: SUM, AVG, MIN, MAX, COUNT, COUNTDISTINCT, SUMIF, COUNTIF. Andere Kennzahlen lassen sich über den Namen in eckigen Klammern verwenden: [Name].",
+    "looksOutside": "Schaut über die eigene Zelle hinaus ({names}): Jede Zelle liest auch andere Gruppen der Antwort oder das Modell ohne die Filter der Frage.",
+    "looksOutsideShort": "über Zelle",
+    "looksOutsideHelp": "Eine Kennzahl, die über ihre eigene Zelle hinaus liest: die Gesamtsumme, die übergeordnete Gruppe oder die Daten ohne die Filter.",
     "dates": "Es ist ein Datum: Ebenen hinzufügen (Jahr, Quartal, Monat, Tag, Woche)",
     "datesHelp": "Die Ebenen werden als «Name.year» gefragt und lassen sich aus dem Modell ziehen.",
     "dateHierarchyAdd": "Ihre Hierarchie hinzufügen: Jahr › Monat › Tag",
