@@ -11,7 +11,7 @@ import pytest
 
 from app.core.config import ClickHouseExternalSettings
 from app.engine.base import DataSource
-from app.engine.matview import TABLE_PREFIX, MatViewStore
+from app.engine.matview import ATIME_ZSET, TABLE_PREFIX, MatViewStore
 from tests.fakes import FakeRedis
 
 
@@ -40,9 +40,10 @@ class FakeCtx:
     def matview_exists(self, db: str, table: str) -> bool:
         return table in self.tables
 
-    def matview_build(self, db: str, table: str, source, sort_keys=None) -> None:
+    def matview_build(self, db: str, table: str, source, sort_keys=None, indexes=None) -> None:
         self.built.append(table)
         self.built_keys = list(sort_keys or [])
+        self.built_indexes = indexes
         self.tables[table] = time.time()
 
     def matview_drop(self, db: str, table: str) -> None:
@@ -124,7 +125,7 @@ def test_a_build_failure_falls_back_to_s3():
     store = _store()
 
     class Boom(FakeCtx):
-        def matview_build(self, db, table, source, sort_keys=None):
+        def matview_build(self, db, table, source, sort_keys=None, indexes=None):
             raise RuntimeError("permesso negato sul database")
 
     assert store.resolve(Boom(rows=5_000_000), SRC) is None
@@ -221,3 +222,177 @@ def test_different_sort_keys_are_different_tables():
 def test_same_sort_keys_are_the_same_table():
     store = _store()
     assert store._sid(SRC, ["id", "data"]) == store._sid(SRC, ["id", "data"])
+
+
+# ── pinned copies of a model's wide table ─────────────────────────────────────────
+INDEXES = {"minmax": ["Date"], "bloom": ["Region"]}
+
+
+def test_the_indexes_are_part_of_the_identity():
+    store = _store()
+    plain = store._sid(SRC, ["Region"])
+    assert store._sid(SRC, ["Region"], {"minmax": [], "bloom": []}) == plain
+    indexed = store._sid(SRC, ["Region"], INDEXES)
+    assert indexed != plain and "|ix=" in indexed
+    assert store._sid(SRC, ["Region"], {"minmax": ["Date"], "bloom": []}) != indexed
+    assert store.table_name(indexed) != store.table_name(plain)
+
+
+def test_a_question_with_the_same_layout_finds_the_pinned_copy():
+    store = _store()
+    ctx = FakeCtx(rows=5_000_000)
+    store.pin(ctx, SRC, ["Region"], INDEXES, "semantic-model:7")
+    assert len(ctx.built) == 1 and ctx.built_indexes == INDEXES and ctx.built_keys == ["Region"]
+    assert store.resolve(ctx, SRC, ["Region"], INDEXES) is not None
+    assert len(ctx.built) == 1  # not made again
+    # the viewer's own copy (no indexes) is another one
+    store.resolve(ctx, SRC, ["Region"])
+    assert len(ctx.built) == 2
+
+
+def test_a_pinned_copy_does_not_expire_but_an_unpinned_one_does():
+    store = _store()
+    ctx = FakeCtx(rows=5_000_000)
+    store.pin(ctx, SRC, ["Region"], INDEXES, "g")
+    sid = store._sid(SRC, ["Region"], INDEXES)
+    store.redis.zadd(ATIME_ZSET, {sid: time.time() - 100_000})
+    assert store.evict(ctx, 1800) == 0 and ctx.dropped == []
+    # the group pins a newer table: the old one goes back to the normal cycle, with its inactivity starting now
+    new = DataSource(bucket="data-prep", key="datasets/7/big2.parquet")
+    store.pin(ctx, new, ["Region"], INDEXES, "g")
+    assert store.evict(ctx, 1800) == 0 and ctx.dropped == []
+    assert store.redis.zscore(ATIME_ZSET, sid) > time.time() - 60
+    store.redis.zadd(ATIME_ZSET, {sid: time.time() - 100_000})
+    assert store.evict(ctx, 1800) == 1 and ctx.dropped == [store.table_name(sid)]
+    assert store._pinned() == {store._sid(new, ["Region"], INDEXES)}
+
+
+def test_pinning_follows_the_threshold_and_the_switch():
+    store = _store()
+    small = FakeCtx(rows=10)
+    store.pin(small, SRC, ["Region"], INDEXES, "g")
+    assert small.built == []
+    off = _store(_cfg(materialize_min_rows=0))
+    big = FakeCtx(rows=5_000_000)
+    off.pin(big, SRC, ["Region"], INDEXES, "g")
+    assert big.built == []
+
+
+def test_a_group_that_gets_small_unpins_its_last_copy():
+    store = _store()
+    ctx = FakeCtx(rows=5_000_000)
+    store.pin(ctx, SRC, ["Region"], INDEXES, "g")
+    ctx.rows = 5
+    store.pin(ctx, DataSource(bucket="data-prep", key="datasets/7/tiny.parquet"), ["Region"], INDEXES, "g")
+    assert store._pinned() == set()
+
+
+def test_a_failure_of_the_build_never_raises_when_pinning_and_lets_the_old_copy_go():
+    store = _store()
+    ctx = FakeCtx(rows=5_000_000)
+    store.pin(ctx, SRC, ["Region"], INDEXES, "g")
+    old = store._sid(SRC, ["Region"], INDEXES)
+    assert store._pinned() == {old}
+
+    class Boom(FakeCtx):
+        def matview_build(self, *a, **k):
+            raise RuntimeError("no grant")
+
+    boom = Boom(rows=5_000_000, existing=ctx.tables)
+    boom.tables = ctx.tables
+    new = DataSource(bucket="data-prep", key="datasets/7/big2.parquet")
+    store.pin(boom, new, ["Region"], INDEXES, "g")  # nothing raised
+    assert store._pinned() == set()  # the copy of data that is gone is not kept for ever
+    store.redis.zadd(ATIME_ZSET, {old: time.time() - 100_000})
+    assert store.evict(ctx, 1800) == 1 and ctx.dropped == [store.table_name(old)]
+
+
+def test_a_cap_full_of_pins_is_freed_by_the_run_that_cannot_pin():
+    from app.engine.matview import MAX_TABLES
+
+    store = _store()
+    ctx = FakeCtx(rows=5_000_000)
+    for g in range(MAX_TABLES):
+        store.pin(ctx, DataSource(bucket="b", key=f"datasets/{g}/r1.parquet"), ["Region"], INDEXES, f"semantic-model:{g}")
+    old = store._sid(DataSource(bucket="b", key="datasets/0/r1.parquet"), ["Region"], INDEXES)
+    store.pin(ctx, DataSource(bucket="b", key="datasets/0/r2.parquet"), ["Region"], INDEXES, "semantic-model:0")
+    assert old not in store._pinned() and len(store._pinned()) == MAX_TABLES - 1
+    store.redis.zadd(ATIME_ZSET, {old: time.time() - 100_000})
+    assert store.evict(ctx, 1800) == 1  # and the cap has a place again
+
+
+def test_the_pins_are_let_go_when_the_copies_are_switched_off():
+    store = _store()
+    ctx = FakeCtx(rows=5_000_000)
+    store.pin(ctx, SRC, ["Region"], INDEXES, "g")
+    sid = store._sid(SRC, ["Region"], INDEXES)
+    store.redis.zadd(ATIME_ZSET, {sid: time.time() - 100_000})
+    store.cfg = _cfg(materialize_min_rows=0)
+    assert store.evict(ctx, 1800) == 1 and store._pinned() == set()
+
+
+def test_a_pin_nobody_reads_for_a_week_is_let_go():
+    from app.engine.matview import PINNED_MAX_IDLE_SECONDS
+
+    store = _store()
+    ctx = FakeCtx(rows=5_000_000)
+    store.pin(ctx, SRC, ["Region"], INDEXES, "g")
+    sid = store._sid(SRC, ["Region"], INDEXES)
+    store.redis.zadd(ATIME_ZSET, {sid: time.time() - PINNED_MAX_IDLE_SECONDS + 3600})
+    assert store.evict(ctx, 1800) == 0 and store._pinned() == {sid}  # a week not yet
+    store.redis.zadd(ATIME_ZSET, {sid: time.time() - PINNED_MAX_IDLE_SECONDS - 3600})
+    assert store.evict(ctx, 1800) == 1 and store._pinned() == set()
+
+
+def test_the_reconcile_leaves_a_pin_written_since_its_snapshot():
+    store = _store()
+    ctx = FakeCtx(rows=5_000_000)
+    store.pin(ctx, SRC, ["Region"], INDEXES, "g")
+    sid = store._sid(SRC, ["Region"], INDEXES)
+    store.redis.srem("dataprep:matview", sid)  # the registry lost it: its pin is stale...
+    other = DataSource(bucket="data-prep", key="datasets/7/other.parquet")
+    real_hgetall = store.redis.hgetall
+
+    def racing(key):
+        snapshot = real_hgetall(key)
+        store.pin(ctx, other, ["Region"], INDEXES, "g")  # ...but the group pins another copy meanwhile
+        return snapshot
+
+    store.redis.hgetall = racing
+    store._reconcile()
+    assert store._pinned() == {store._sid(other, ["Region"], INDEXES)}
+
+
+def test_when_the_registry_does_not_answer_nothing_is_built_and_s3_is_read():
+    from tests.fakes import BrokenRedis
+
+    store = MatViewStore(BrokenRedis(), _cfg())
+    ctx = FakeCtx(rows=5_000_000)
+    assert store.resolve(ctx, SRC, ["Region"], INDEXES) is None
+    store.pin(ctx, SRC, ["Region"], INDEXES, "g")
+    assert ctx.built == []
+
+
+def test_the_names_of_the_keys_and_indexes_are_stripped_in_the_identity():
+    store = _store()
+    assert store._sid(SRC, [" Region "], {"minmax": ["Date "], "bloom": []}) == store._sid(SRC, ["Region"], {"minmax": ["Date"], "bloom": []})
+
+
+def test_a_pin_survives_when_the_pins_cannot_be_read():
+    from tests.fakes import FakeRedis
+
+    store = _store()
+    ctx = FakeCtx(rows=5_000_000)
+    store.pin(ctx, SRC, ["Region"], INDEXES, "g")
+    sid = store._sid(SRC, ["Region"], INDEXES)
+    store.redis.zadd(ATIME_ZSET, {sid: time.time() - 100_000})
+
+    class NoHashes(FakeRedis):
+        def hvals(self, key):
+            import redis
+            raise redis.RedisError("down")
+
+    broken = NoHashes()
+    broken.sets, broken.zsets, broken.hashes = store.redis.sets, store.redis.zsets, store.redis.hashes
+    store.redis = broken
+    assert store.evict(ctx, 1800) == 0 and ctx.dropped == []

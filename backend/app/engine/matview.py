@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import logging
 import time
 
@@ -46,6 +47,10 @@ ATIME_ZSET = "dataprep:matview:atime"  # ZSET: source id -> last access (unix ts
 # sorted set, so the TTL sweep can prune it: every refresh is a new source id.
 SMALL_ZSET = "dataprep:matview:small:z"
 SMALL_SET = "dataprep:matview:small"  # the unpruned SET of earlier releases: deleted by the sweep
+# HASH: group → the source id of the copy pinned for it. A pinned copy is one a run has built for a model
+# (semantic/layout.py): it does not expire by inactivity, as it would be built again by the first question; it lives
+# until the group pins another one.
+PINNED_HASH = "dataprep:matview:pinned"
 FAILED_ZSET = "dataprep:matview:failed"  # ZSET: source id -> when it last failed
 # After a failure, a wait before trying again: without it EVERY preview starts the
 # copy of the whole dataset again (a missing grant, a full disk, a worker killed by
@@ -55,6 +60,23 @@ FAILURE_BACKOFF_SECONDS = 600
 # the keys makes distinct copies of the same data. The TTL alone is not enough to
 # protect the shared server's disk.
 MAX_TABLES = 32
+# A pinned copy that nobody has read for this long is let go: the model it belonged to may be deleted, be live again
+# or run on another engine, and nothing else would ever say so. It goes back to the normal cycle of the TTL.
+PINNED_MAX_IDLE_SECONDS = 7 * 24 * 3600
+
+
+def clean_keys(sort_keys) -> list[str]:
+    """The ORDER BY columns, as written once for the pin, the question and the build (names are stripped)."""
+    return [k.strip() for k in (sort_keys or []) if isinstance(k, str) and k.strip()]
+
+
+def clean_indexes(indexes) -> dict[str, list[str]]:
+    """{"minmax": [...], "bloom": [...]} with only the non-empty names, whatever came in."""
+    out: dict[str, list[str]] = {}
+    for kind in ("minmax", "bloom"):
+        names = (indexes or {}).get(kind) if isinstance(indexes, dict) else None
+        out[kind] = [n.strip() for n in (names or []) if isinstance(n, str) and n.strip()]
+    return out
 
 
 class MatViewStore:
@@ -86,12 +108,18 @@ class MatViewStore:
 
     # ── identity ────────────────────────────────────────────────────────────
     @staticmethod
-    def _sid(source, sort_keys=None) -> str:
+    def _sid(source, sort_keys=None, indexes=None) -> str:
         # the keys are part of the IDENTITY: changing them must give a new table (with
-        # another ORDER BY), not reuse the old one
+        # another ORDER BY), not reuse the old one. So are the indexes, marked, so that a
+        # copy with them is never taken for the one the viewer made with the same keys
         base = f"{source.bucket}/{source.key}"
-        keys = [k for k in (sort_keys or []) if k]
-        return f"{base}|sk={','.join(keys)}" if keys else base
+        keys = clean_keys(sort_keys)
+        sid = f"{base}|sk={','.join(keys)}" if keys else base
+        ix = clean_indexes(indexes)
+        if ix["minmax"] or ix["bloom"]:
+            digest = hashlib.sha256(json.dumps(ix, separators=(",", ":")).encode()).hexdigest()[:12]
+            sid += f"|ix={digest}"
+        return sid
 
     def _secret(self) -> bytes:
         # the Fernet key is required (check_required_secrets): the fallback only keeps
@@ -106,21 +134,24 @@ class MatViewStore:
         return f"{_qi(self.cfg.matview_database)}.{_qi(table)}"
 
     # ── decision (called by ClickHouseContext.scan on the root source) ──
-    def resolve(self, ctx, source, sort_keys=None) -> str | None:
+    def resolve(self, ctx, source, sort_keys=None, indexes=None) -> str | None:
         """The qualified name of the table to read instead of `s3()`, or None to stay on
         `s3()`. Materializes lazily at the first request for a dataset above the
         threshold; for the others a no-op after the first time. The copy inherits
-        `sort_keys` as its ORDER BY (see ctx.matview_build)."""
+        `sort_keys` as its ORDER BY and `indexes` as its skipping indexes (see ctx.matview_build)."""
         cfg = self.cfg
         if not cfg.materialize_enabled:
             return None
-        sid = self._sid(source, sort_keys)
+        sid = self._sid(source, sort_keys, indexes)
         db = cfg.matview_database
         table = self.table_name(sid)
         try:
             if self._is_small(sid) or self._failed_recently(sid):
                 return None
-            if self._is_known(sid):
+            known = self._known(sid)
+            if known is None:
+                return None  # the registry does not answer: a copy made now could not be recorded, s3() it is
+            if known:
                 if ctx.matview_exists(db, table):
                     self._touch(sid)
                     return self._qualified(table)
@@ -140,7 +171,7 @@ class MatViewStore:
                     live, MAX_TABLES, sid,
                 )
                 return None
-            ctx.matview_build(db, table, source, sort_keys)
+            ctx.matview_build(db, table, source, sort_keys, indexes)
             self._mark(sid)
             logger.info("materialized the source %s in %s (%d rows)", sid, table, rows)
             return self._qualified(table)
@@ -154,10 +185,56 @@ class MatViewStore:
             logger.warning("materialization failed for %s, staying on s3(): %s", sid, e)
             return None
 
-    def discard(self, source, sort_keys=None) -> None:
+    def discard(self, source, sort_keys=None, indexes=None) -> None:
         """Forgets the copy of a source whose table went away under a query, so the
         next preview reads the parquet or builds it again instead of failing."""
-        self._forget(self._sid(source, sort_keys))
+        self._forget(self._sid(source, sort_keys, indexes))
+
+    def pin(self, ctx, source, sort_keys, indexes, group: str) -> None:
+        """Builds the copy of `source` now, as `resolve` would at the first question, and pins it to `group`: it
+        is exempt from the TTL until the group pins another copy (a model's next run). The copy it replaces is
+        not dropped (a question may be reading it this moment): it goes back to the normal cycle and expires
+        after the TTL of inactivity. The same rules as `resolve` (switched on, above the threshold, under the
+        cap) and the same best effort: nothing is raised, but an interruption."""
+        cfg = self.cfg
+        if not cfg.materialize_enabled or not group:
+            return
+        sid = self._sid(source, sort_keys, indexes)
+        db = cfg.matview_database
+        table = self.table_name(sid)
+        try:
+            known = self._known(sid)
+            if known is None:
+                return  # the registry does not answer: nothing could be recorded
+            if known and ctx.matview_exists(db, table):
+                self._touch(sid)
+            else:
+                self._forget(sid)
+                rows = ctx.matview_count(source)
+                if rows < cfg.materialize_min_rows:
+                    self._mark_small(sid)
+                    self._unpin(group)  # this run has no copy: the last one is of data that is gone
+                    return
+                try:
+                    live = len(ctx.matview_list(db, TABLE_PREFIX))
+                except Exception:
+                    live = 0
+                if live >= MAX_TABLES:
+                    logger.warning("matview: %d copies there already (cap %d), not pinning %s", live, MAX_TABLES, sid)
+                    self._unpin(group)  # the last copy is of data that is gone, and would hold a place of the cap for ever
+                    return
+                ctx.matview_build(db, table, source, sort_keys, indexes)
+                self._mark(sid)
+                logger.info("materialized and pinned the source %s in %s (%d rows)", sid, table, rows)
+            self._pin(group, sid)
+        except Exception as e:  # best effort, as resolve: the first question builds the copy instead
+            from app.engine.query_tag import was_interrupted
+
+            if was_interrupted(e):
+                raise
+            self._mark_failed(sid)
+            self._unpin(group)
+            logger.warning("pinning the copy of %s failed: %s", sid, e)
 
     # ── periodic drop (called by the beat task) ───────────────────────────────
     def evict(self, ctx, ttl_seconds: int) -> int:
@@ -170,7 +247,16 @@ class MatViewStore:
         self._reconcile()
         self._prune(cutoff)
 
-        for sid in self._expired(cutoff):
+        # A pinned copy does not expire. When the pins cannot be read, none is dropped by the TTL: this fails
+        # CLOSED, as the sweep of the orphans below
+        self._expire_pins()
+        pinned = self._pinned(strict=True)
+        expired = self._expired(cutoff) if pinned is not None else []
+        if pinned is None:
+            logger.warning("matview: pins unreadable, skipping the TTL drop")
+        for sid in expired:
+            if sid in pinned:
+                continue
             # read again right before the drop: a preview may have used the copy
             # since the list above was taken, and is reading it now
             if self._accessed_since(sid, cutoff):
@@ -212,10 +298,14 @@ class MatViewStore:
 
     # ── Valkey registry (best effort: when it is down, the feature simply does nothing) ──
     def _is_known(self, sid: str) -> bool:
+        return bool(self._known(sid))
+
+    def _known(self, sid: str) -> bool | None:
+        """Whether the copy is registered; None when Valkey does not answer."""
         try:
             return bool(self.redis.sismember(INDEX_SET, sid))
         except redis.RedisError:
-            return False
+            return None
 
     def _all_known(self, strict: bool = False) -> set | None:
         """The registered ids. `strict=True` returns None when Valkey does not answer, to tell
@@ -224,6 +314,52 @@ class MatViewStore:
             return set(self.redis.smembers(INDEX_SET))
         except redis.RedisError:
             return None if strict else set()
+
+    def _expire_pins(self) -> None:
+        """Lets go of the pins that must not outlive their reason: all of them when the copies are switched off (the
+        administrator turned them off: they expire as any copy does), and those not read for PINNED_MAX_IDLE_SECONDS."""
+        try:
+            if not self.cfg.materialize_enabled:
+                self.redis.delete(PINNED_HASH)
+                return
+            cutoff = time.time() - PINNED_MAX_IDLE_SECONDS
+            for group, sid in self.redis.hgetall(PINNED_HASH).items():
+                atime = self.redis.zscore(ATIME_ZSET, sid)
+                if atime is None or atime < cutoff:
+                    self.redis.hdel(PINNED_HASH, group)
+        except redis.RedisError:
+            pass
+
+    def _pinned(self, strict: bool = False) -> set | None:
+        """The source ids pinned. `strict=True` returns None when Valkey does not answer (see evict)."""
+        try:
+            return set(self.redis.hvals(PINNED_HASH))
+        except redis.RedisError:
+            return None if strict else set()
+
+    def _pin(self, group: str, sid: str) -> None:
+        try:
+            before = self.redis.hget(PINNED_HASH, group)
+            self.redis.hset(PINNED_HASH, group, sid)
+            if before is not None and before != sid:
+                self._release(before)
+        except redis.RedisError:
+            pass
+
+    def _unpin(self, group: str) -> None:
+        try:
+            before = self.redis.hget(PINNED_HASH, group)
+            if before is not None:
+                self.redis.hdel(PINNED_HASH, group)
+                self._release(before)
+        except redis.RedisError:
+            pass
+
+    def _release(self, sid: str) -> None:
+        """A copy no longer pinned: its time of inactivity starts now, so a question that is reading it is not cut."""
+        if sid in (self._pinned() or ()):
+            return  # another group holds it too
+        self._touch(sid)
 
     def _mark(self, sid: str) -> None:
         try:
@@ -260,6 +396,11 @@ class MatViewStore:
                 self.redis.zadd(ATIME_ZSET, {sid: now})  # adopted into the TTL cycle
             for sid in in_zset - in_set:
                 self.redis.zrem(ATIME_ZSET, sid)
+            # a pin of a copy that is not in the registry any more (dropped, or forgotten after a failure)
+            for group, sid in self.redis.hgetall(PINNED_HASH).items():
+                # read again: a pin written since the snapshot is another one, and stays
+                if sid not in in_set and self.redis.hget(PINNED_HASH, group) == sid:
+                    self.redis.hdel(PINNED_HASH, group)
         except redis.RedisError:
             pass
 

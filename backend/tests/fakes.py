@@ -51,6 +51,23 @@ class FakeRedis:
         self.sets: dict[str, set] = defaultdict(set)
         self.zsets: dict[str, dict[str, float]] = defaultdict(dict)  # member -> score
         self.counters: dict[str, int] = defaultdict(int)
+        self.hashes: dict[str, dict[str, str]] = defaultdict(dict)
+
+    # ── HASH ─────────────────────────────────────────────────────────────
+    def hset(self, key, field, value):
+        self.hashes[key][field] = value
+
+    def hget(self, key, field):
+        return self.hashes[key].get(field)
+
+    def hdel(self, key, field):
+        self.hashes[key].pop(field, None)
+
+    def hvals(self, key):
+        return list(self.hashes[key].values())
+
+    def hgetall(self, key):
+        return dict(self.hashes[key])
 
     # ── SET ──────────────────────────────────────────────────────────────
     def sismember(self, key, member):
@@ -122,6 +139,7 @@ class FakeRedis:
             self.sets.pop(k, None)
             getattr(self, "strings", {}).pop(k, None)
             self.zsets.pop(k, None)
+            self.hashes.pop(k, None)
             self.counters.pop(k, None)
             getattr(self, "strings", {}).pop(k, None)
 

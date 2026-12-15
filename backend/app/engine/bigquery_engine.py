@@ -659,6 +659,7 @@ class BigQueryEngine(Engine):
         use_cache: bool = True,
         sort_keys: list[str] | None = None,
         frame: bool = False,
+        indexes: dict[str, list[str]] | None = None,
     ) -> PreviewResult:
         ops = _coerce_ops(operations)
         tmp: list[str] = []

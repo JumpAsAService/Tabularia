@@ -337,6 +337,16 @@ now published**. A model published again since is asked live, over its own table
 write, so an attribute added meanwhile is never missing from the table it reads. The figure is the
 same either way, within the engines' tolerance for floats.
 
+### Faster filters on the table
+
+On DuckDB and ClickHouse the table is written **sorted** by the columns questions filter by most: first the attributes of the row
+rules, then the main date of the model (BigQuery writes it as it comes). A filter on a rule or on a range of dates then reads less
+of the table: the more the filter narrows the first columns of the order, the less it reads (a range of dates helps less when
+the rules come first). On ClickHouse, when the administrator has switched on copies on the server, the run also builds the table's
+copy there, sorted and with indexes on the dates, the numbers and the text attributes, so it is ready after the run and the first
+question does not wait for it. The copy of the previous run is dropped some time after the new one is ready; a copy nobody asks
+for in a week, or any copy once the administrator switches the copies off, is let go as the others are.
+
 ### The folder of a table with row rules
 
 A model with row rules writes its table **only into a folder whose readers all have `*` on every

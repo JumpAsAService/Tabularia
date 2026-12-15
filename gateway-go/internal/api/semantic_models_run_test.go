@@ -113,6 +113,11 @@ func TestAMaterializedModelWritesItsTableAsASQLScriptDoes(t *testing.T) {
 		!strings.HasPrefix(fmt.Sprint(write["output_key"]), "datasets/new/") || write["operations"] == nil {
 		t.Errorf("the write given to the engine: %v", write)
 	}
+	// only a ClickHouse run is given the copy to keep: no other engine has one, and a worker not yet upgraded would
+	// refuse an argument it does not know
+	if write["copy"] != nil {
+		t.Errorf("a copy asked of the engine %v: %v", write["engine"], write["copy"])
+	}
 	// the chain is a list of operations, not its JSON text (the engine refuses a string)
 	if ops, isList := write["operations"].([]any); !isList || len(ops) == 0 {
 		t.Errorf("the operations given to the engine are %T, not a list: %v", write["operations"], write["operations"])
@@ -132,10 +137,17 @@ func TestAMaterializedModelWritesItsTableAsASQLScriptDoes(t *testing.T) {
 		Version     int64             `json:"version"`
 		Datasources []int64           `json:"datasources"`
 		Warnings    []json.RawMessage `json:"warnings"`
+		Layout      struct {
+			OrderBy []string `json:"order_by"`
+		} `json:"layout"`
 	}
 	if err := json.Unmarshal([]byte(w.text(`SELECT script FROM runs WHERE id = $1`, run.RunID)), &record); err != nil ||
 		record.Version != 1 || len(record.Datasources) != 1 || record.Datasources[0] != w.facts || record.Warnings == nil {
 		t.Errorf("the run's record: %+v %v", record, err)
+	}
+	// the layout the engine worked out is kept in the record, whatever the engine
+	if len(record.Layout.OrderBy) != 2 || record.Layout.OrderBy[0] != "Regione" {
+		t.Errorf("the layout in the run's record: %+v", record.Layout)
 	}
 	// audited as a script's write is
 	if a := w.audited("semantic_model.run"); len(a) != 1 || a[0]["outcome"] != "success" || a[0]["target"] != "Sales" ||
@@ -932,6 +944,11 @@ func TestAModelWritesItsAggregatesBesideTheTableAndAsksThemWhileTheyAreFromTheVe
 	if len(offered) != 1 {
 		t.Fatalf("aggregates offered: %v", offered)
 	}
+	// the table is asked with the layout its run recorded, to be used as it is
+	flat, _ := w.eng.last(t, "/semantic/query").Body["flat"].(map[string]any)
+	if lay, _ := flat["layout"].(map[string]any); lay == nil || fmt.Sprint(lay["order_by"]) != "[Regione Data ordine]" {
+		t.Errorf("the layout given with the table: %v", flat["layout"])
+	}
 	o := offered[0].(map[string]any)
 	if o["name"] != "per cliente" || o["parts"] != "sig-1" || o["key"] != first[0].Key || o["bucket"] == "" || fmt.Sprint(o["rows"]) != "42" {
 		t.Errorf("the aggregate offered: %v", o)
@@ -1038,5 +1055,20 @@ func TestAnAggregateFilesFollowTheModelIntoTheTrashAndOut(t *testing.T) {
 	}
 	if n := w.count(`SELECT count(*) FROM pending_blob_deletions WHERE key = $1 AND reason = $2`, key, semanticFilesReason(m.ID)); n != 1 {
 		t.Fatalf("the files of a deleted model are not queued: %d", n)
+	}
+}
+
+func TestAClickHouseRunIsGivenTheCopyOfItsTableToKeep(t *testing.T) {
+	w := newSemanticWorld(t)
+	m := w.create(w.editor, w.folder, "Sales", w.materialized(w.folder, map[string]any{"engine": "clickhouse"}))
+	w.publish(w.editor, m.ID)
+	if _, code, body := w.run(w.editor, m.ID); code != http.StatusAccepted {
+		t.Fatalf("a run: %d %s", code, body)
+	}
+	write := w.eng.last(t, "/tasks/transform-data").Body
+	copied, _ := write["copy"].(map[string]any)
+	if order, _ := copied["order_by"].([]any); write["engine"] != "clickhouse" || len(order) != 2 || order[0] != "Regione" ||
+		copied["group"] != fmt.Sprintf("semantic-model:%d", m.ID) || fmt.Sprint(copied["bloom"]) != "[Cliente]" {
+		t.Errorf("the copy given to the engine: %v (engine %v)", write["copy"], write["engine"])
 	}
 }

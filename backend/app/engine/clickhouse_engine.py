@@ -46,7 +46,7 @@ from app.core.config import ClickHouseExternalSettings, get_settings
 from app.engine import parts, storage_direct
 from app.engine.base import DataSource, Engine, Operation, PreviewResult, RunResult, preview_rows
 from app.engine.cache import StepCache, plan_hashes, source_fingerprint
-from app.engine.matview import MatViewStore
+from app.engine.matview import MatViewStore, clean_indexes, clean_keys
 from app.engine.chdb_ops import _lit, _qi, get_chdb_operation, temporal_safe_sql
 from app.engine.principal import AI, current_principal
 from app.engine.exceptions import EngineError, OperationError, SourceNotFoundError
@@ -81,6 +81,11 @@ _SCAN_HEAVY = frozenset({"group_by", "pivot", "unpivot", "sort", "join", "union"
 # a lower cap the copy fails by itself, cleanly: cleanup done, backoff recorded,
 # preview served from s3().
 _MATERIALIZE_MAX_SECONDS = 60
+# a text column with at most this many distinct values gets a `set` index, any other a bloom filter
+_SET_MAX = 256
+# the cardinality is measured on this many rows, in this many seconds at most
+_DISTINCT_SAMPLE_ROWS = 1_000_000
+_DISTINCT_MAX_SECONDS = 20
 
 # one ClickHouse client per thread (see _client): the handshake costs more than the query
 _CLIENTS_PER_THREAD = threading.local()
@@ -327,6 +332,14 @@ def _is_unknown_table(e: BaseException) -> bool:
         seen = seen.__cause__
     return False
 
+def _is_text_type(typ: str) -> bool:
+    """Whether a column's server type holds text (the one a bloom filter index takes)."""
+    t = str(typ)
+    while t.startswith(("Nullable(", "LowCardinality(")):  # in any nesting: LowCardinality(Nullable(String))
+        t = t[t.index("(") + 1:-1]
+    return t.startswith(("String", "FixedString"))
+
+
 class ClickHouseContext:
     """The state of a chain running on the server: client, storage, transport, staging
     tables and temporary files to clean up. It has the same interface as `ChdbContext`
@@ -336,7 +349,7 @@ class ClickHouseContext:
 
     def __init__(self, client, storage, cfg: ClickHouseExternalSettings, tmp: list[str],
                  preview_limit: int | None = None, matviews=None, allow_matview: bool = False,
-                 sort_keys=None, cache=None):
+                 sort_keys=None, cache=None, indexes=None):
         self.client = client
         self.storage = storage
         self.cfg = cfg
@@ -348,7 +361,9 @@ class ClickHouseContext:
         self.matviews = matviews
         self.allow_matview = allow_matview
         # the ORDER BY columns the materialized copy must inherit
-        self.sort_keys = [k.strip() for k in (sort_keys or []) if k and k.strip()]
+        self.sort_keys = clean_keys(sort_keys)
+        # and the data skipping indexes it is given ({"minmax": [...], "bloom": [...]}, see semantic/layout.py)
+        self.indexes = clean_indexes(indexes)
         # where the ROOT source was read from: the MergeTree copy covers a narrow
         # case (the viewer's root, above the threshold, use_cache=False, transport
         # s3), so the NORMAL case stays s3(). Without this, a `query=5000ms` in the
@@ -598,7 +613,7 @@ class ClickHouseContext:
         # only the viewer's root SOURCE (not the cache blobs, not the join sides):
         # when it is large, it is read from the MergeTree copy instead of s3()
         if root and self.allow_matview and self.matviews is not None:
-            table = self.matviews.resolve(self, source, self.sort_keys)
+            table = self.matviews.resolve(self, source, self.sort_keys, self.indexes)
             if table:
                 if root:
                     self.root_source = "matview"
@@ -639,7 +654,7 @@ class ClickHouseContext:
             f"SELECT count() FROM system.tables WHERE database = {_lit(db)} AND name = {_lit(table)}"
         ) > 0
 
-    def matview_build(self, db: str, table: str, source: DataSource, sort_keys=None) -> None:
+    def matview_build(self, db: str, table: str, source: DataSource, sort_keys=None, indexes=None) -> None:
         """CREATE + INSERT + RENAME. Scaleway's managed database is `Replicated` and refuses
         `CREATE AS SELECT`, hence explicit DDL (from DESCRIBE) and a separate INSERT. The
         RENAME makes the table visible only once the INSERT is COMPLETE: whoever looks at
@@ -653,16 +668,53 @@ class ClickHouseContext:
         # ORDER BY only on the keys that really exist in the schema (a wrong key must
         # not fail the copy); none → tuple() as before
         present = {name for name, _ in cols}
-        keys = [k for k in (sort_keys or []) if k in present]
+        keys = [k for k in clean_keys(sort_keys) if k in present]
         order = f"({', '.join(_qi(k) for k in keys)})" if keys else "tuple()"
         # the parquet's columns are Nullable: a nullable sorting key is refused
         # (code 44) without this setting → without it the ORDER BY would NEVER work.
         # Irrelevant with tuple().
         opts = " SETTINGS allow_nullable_key = 1" if keys else ""
+        # data skipping indexes, over the columns the schema has (a wrong name must not fail the copy). The
+        # names are made here, never from a column's text; a column is quoted as everywhere
+        # (is it a text index, its definition): the text ones are the first to go when the server refuses the indexes
+        skips: list[tuple[bool, str]] = []
+        types = dict(cols)
+        for col in (indexes or {}).get("minmax") or []:
+            if col in present:
+                skips.append((False, f"{_qi(col)} TYPE minmax GRANULARITY 4"))
+        # A bloom filter refuses most types (a Date32, seen on 24.8): only text gets one. And a text column with
+        # few distinct values is better served by a `set`: exact, and a bloom filter would answer «maybe» to a few
+        # percent of the granules for nothing. The kind is chosen by measuring the cardinality of those columns
+        texts = [c for c in (indexes or {}).get("bloom") or [] if c in present and _is_text_type(types[c])]
+        distinct = self._distinct_counts(s3, texts)
+        for col in texts:
+            kind = f"set({_SET_MAX})" if distinct.get(col, _SET_MAX + 1) <= _SET_MAX else "bloom_filter(0.01)"
+            skips.append((True, f"{_qi(col)} TYPE {kind} GRANULARITY 4"))
         final = f"{_qi(db)}.{_qi(table)}"
-        tmp = f"{_qi(db)}.{_qi(table + '_tmp_' + uuid.uuid4().hex[:8])}"
         cap = {"max_execution_time": _MATERIALIZE_MAX_SECONDS}
-        self.command(f"CREATE TABLE {tmp} ({ddl}) ENGINE = MergeTree ORDER BY {order}{opts}", settings=cap)
+
+        # The copy is made with the indexes; when the server refuses them, without the text ones, then without any. Each
+        # try has a table name of its own: on a replicated server a CREATE that went through but timed out for us would
+        # fail the next with «already exists»
+        tries = [skips, [x for x in skips if not x[0]], []]
+        tries = [t for n, t in enumerate(tries) if n == 0 or t != tries[n - 1]]
+        tmp = ""
+        for n, chosen in enumerate(tries):
+            tmp = f"{_qi(db)}.{_qi(table + '_tmp_' + uuid.uuid4().hex[:8])}"
+            extra = "".join(f", INDEX ix_{k} {d}" for k, (_, d) in enumerate(chosen))
+            try:
+                self.command(f"CREATE TABLE {tmp} ({ddl}{extra}) ENGINE = MergeTree ORDER BY {order}{opts}", settings=cap)
+                break
+            except Exception as e:
+                if was_interrupted(e):
+                    raise
+                try:
+                    self.command(f"DROP TABLE IF EXISTS {tmp} SYNC")
+                except Exception:  # noqa: BLE001 - it may not exist: nothing to clean
+                    pass
+                if n == len(tries) - 1:
+                    raise
+                logger.warning("materialization: the server refused the indexes (%s), making the copy with fewer", e)
         try:
             self.command(f"INSERT INTO {tmp} SELECT * FROM {s3}", settings=cap)
             try:
@@ -675,6 +727,23 @@ class ClickHouseContext:
         except Exception:
             self.command(f"DROP TABLE IF EXISTS {tmp} SYNC")
             raise
+
+    def _distinct_counts(self, s3: str, columns: list[str]) -> dict[str, int]:
+        """The approximate number of distinct values of each column over the first rows of the source, in ONE pass
+        reading only those columns, with a short time limit. Empty when it cannot be measured (an error, the time
+        limit): the caller then chooses as for a column of many values, and the copy is made all the same. A column
+        that has few values in the sample and more beyond only makes its `set` index useless where it overflows."""
+        if not columns:
+            return {}
+        try:
+            picked = ", ".join(_qi(c) for c in columns)
+            sql = (f"SELECT {', '.join(f'uniqCombined({_qi(c)})' for c in columns)} "
+                   f"FROM (SELECT {picked} FROM {s3} LIMIT {_DISTINCT_SAMPLE_ROWS})")
+            row = self.client.query(sql, settings=self._sent({"max_execution_time": _DISTINCT_MAX_SECONDS})).result_rows[0]
+            return {c: int(n) for c, n in zip(columns, row)}
+        except Exception as e:  # noqa: BLE001 - only a choice between two kinds of index
+            logger.warning("materialization: the distinct values could not be counted (%s), using bloom filters", e)
+            return {}
 
     def matview_drop(self, db: str, table: str) -> None:
         self.command(f"DROP TABLE IF EXISTS {_qi(db)}.{_qi(table)} SYNC")
@@ -1040,6 +1109,7 @@ class ClickHouseEngine(DeferredStepCache, Engine):
         use_cache: bool = True,
         sort_keys: list[str] | None = None,
         frame: bool = False,
+        indexes: dict[str, list[str]] | None = None,
     ) -> PreviewResult:
         # A stopwatch by PHASE: when a preview "takes too long" one needs to know WHICH
         # part, not the total. The phases are disjoint; what is missing from the time
@@ -1069,7 +1139,7 @@ class ClickHouseEngine(DeferredStepCache, Engine):
                                 # `ai` user is read-only, so it reads the parquet. A
                                 # profile's sample neither: see _through_sql
                                 allow_matview=not use_cache and not self._as_ai() and not sampling,
-                                sort_keys=sort_keys, cache=self._step_cache())
+                                sort_keys=sort_keys, cache=self._step_cache(), indexes=indexes)
         # a preview's rows, and a profile's sample, are the FIRST ones, in the file's order,
         # as on the other engines: without it the server reads the row groups in parallel
         # and a LIMIT keeps whichever came first, other rows at every request (measured on
@@ -1117,7 +1187,7 @@ class ClickHouseEngine(DeferredStepCache, Engine):
                 # the copy went away under the query (dropped by its TTL, or by
                 # hand): read the parquet as if it had never been made
                 logger.warning("preview: the materialized copy of %s vanished, reading the parquet", source.key)
-                self.matviews.discard(source, sort_keys)
+                self.matviews.discard(source, sort_keys, indexes)
                 ctx.allow_matview = False
                 sql = self._sql_from_cache(ctx, source, ops, hashes, record=True, use_cache=use_cache)
                 raw = ctx.parquet_bytes(_rows_sql(sql))
@@ -1226,6 +1296,25 @@ class ClickHouseEngine(DeferredStepCache, Engine):
             # connection drops the validation in _client() replaces it.
 
     # ── Upkeep of the viewer's copies (called by the beat task) ───────────────
+    def pin_copy(self, destination: DataSource, copy: dict) -> None:
+        """Builds the server's copy of a table a run has just written, sorted and indexed as `copy` says
+        ({"order_by", "minmax", "bloom", "group"}), and pins it, so the first question finds it ready and it
+        lives until the group's next run replaces it (matview.py). Best effort: a run is never failed by it."""
+        try:
+            if self.cfg.transport != "s3" or self._as_ai():
+                return
+            client = self._client()
+            ctx = ClickHouseContext(client, self.storage, self.cfg, [], cache=self._step_cache())
+            try:
+                self.matviews.pin(ctx, destination, copy.get("order_by"),
+                                  {"minmax": copy.get("minmax"), "bloom": copy.get("bloom")}, str(copy.get("group") or ""))
+            finally:
+                ctx.cleanup()  # the client stays with the thread (see _client)
+        except Exception as e:  # noqa: BLE001 - the copy is an extra: the run has written its table already
+            if _was_interrupted(e):
+                raise
+            logger.warning("the copy of %s could not be pinned: %s", destination.key, e)
+
     def evict_matviews(self) -> int:
         """Drops the expired and orphaned materialized tables. A no-op only when ClickHouse
         is not configured (or the transport is push): with the materialization OFF the

@@ -666,6 +666,56 @@ Explore gets the type «Semantic model» (icon and colour of its own, no logo) w
 8. **Around it.** Lineage, the documentation page (docs and site), the guide for kind,
    a bug hunt.
 
+## The wide table's order and indexes
+
+Decided 2026-12-15. The questions asked of a materialized model filter its wide table by the same few columns: the row rules
+of whoever asks (an `IN` for each) and a range of dates. Written in the order of the tables' rows, every such filter reads
+the whole file. So the table is written **sorted**, and on ClickHouse its copy on the server is built when the run ends.
+The layout is worked out by the engine (`semantic/layout.py`) from the model and the table's columns only, so the run and a
+question work out the same one without agreeing on anything.
+
+- **`order_by`**, at most 4 columns of the wide table: the attributes of the row rules, in their order and without doubles; then
+  the main date: the date that opens the first hierarchy that begins with a date (or a level of one), else the first
+  attribute with `dates: true`, else the first attribute that is a date. With neither rules nor dates, the levels of the first
+  hierarchy. It may be empty (then nothing is sorted). Ascending, NULLs last, the `sort` operation of every engine. The `sort`
+  is put in the chains only for DuckDB, chDB and ClickHouse: on BigQuery an `ORDER BY` with no `LIMIT` does not keep the order
+  of what is downloaded and risks «Resources exceeded». The layout is in the plan whatever the engine.
+- **The layout is recorded.** The run keeps the layout in its record (`runs.script`, key `layout`, no migration) and the gateway
+  gives it back to the engine with `flat.layout`; a question uses it as it is, names stripped. Only for a run from before it was
+  recorded, or one that does not read, is it worked out again from the table's columns (the two ways may differ, for instance for
+  a column that is all NULL).
+- **`minmax`**: the attributes that are dates, date-times or numbers, and the date levels, except the first column of
+  `order_by` (the primary index already). **`bloom`**: the text attributes that are not in `order_by`. At most 32 indexes
+  together, in the order of the model's attributes. The list called `bloom` is the text columns: the kind of index each gets is
+  chosen on the server (below).
+- **The chains.** `compile_flatten` puts a `sort` before the final `select` and the plan says its `layout`. `compile_aggregate`
+  sorts by the grain's columns, those of `order_by` first. An aggregate is small: it has an order and no copy.
+- **A question** over the wide table (not over an aggregate, not over the live tables) gives `preview` the `order_by` as
+  `sort_keys` and the indexes as `indexes`. Only the ClickHouse engine uses them (the others ignore them as they ignore
+  `sort_keys`): the copy's identity is the source, the keys and the indexes, so a question finds the copy the run built.
+- **The copy on ClickHouse.** The gateway hands the layout, plus `group = semantic-model:<id>`, to `/tasks/transform-data` as
+  `copy`; the task, once the output and the side outputs are written, asks the engine to `pin_copy`. The copy is a `MergeTree`
+  with `ORDER BY` the `order_by` and the indexes named `ix_<n>` (never from the text of a column), `GRANULARITY 4`.
+  `minmax` columns get `minmax`. A text column gets `set(256)` when it has at most 256 distinct values, `bloom_filter(0.01)`
+  otherwise. The values are counted when the copy is built: `uniqCombined` of all those columns in one pass over the first
+  1,000,000 rows, with a 20 s limit (a column with more values beyond the sample only has a `set` that overflows, and is useless,
+  where it does); if the count fails or times out, every one gets a bloom filter. A column that is not in the table, or a bloom
+  filter on a type that refuses it, is left out. **The fall-back:** if the server refuses the CREATE with the indexes, it is
+  tried again without the text indexes, then without any, each try under a table name of its own (a replicated server may have
+  made the one that timed out for us); an interruption is not retried. An index never costs the copy.
+- **Pinned.** The copy is built under the same rules as the viewer's (switched on by the administrator, above the row threshold,
+  under the cap of copies) and is **pinned** to its group (`dataprep:matview:pinned`): it does not expire for inactivity until the
+  group pins another one, when the old copy goes back to the normal cycle (it is not dropped: a question may be reading it).
+  A group that cannot pin the new copy (below the threshold, at the cap, a failure) lets its old pin go too: it is of data that is
+  gone, and would hold a place of the cap for ever. A pin does not outlive its reason either: when copies are switched off all the
+  pins are forgotten, and a pinned copy not read for 7 days (`PINNED_MAX_IDLE_SECONDS`: the model deleted, live again, on another
+  engine) goes back to the normal cycle. When the registry (Valkey) does not answer nothing is built and nothing is dropped:
+  questions read `s3()`. A failure never fails the run, and the pin is made only once the output is really delivered (not for a
+  contract that refused it); the first question builds the copy as before.
+- **Who is asked.** The gateway sends `copy` only for a ClickHouse run, the only engine with copies. An aggregate over the row
+  threshold may have the lazy copy of `resolve` as any source does, without indexes.
+- **Not done: projections.** The aggregates do their work on every engine, not only on one.
+
 ## Materializing (piece 6): what the gateway decided
 
 Where the text above was silent, the gateway (`api/semantic_models_run.go`, `semanticmodels/run.go`, the reconcile in

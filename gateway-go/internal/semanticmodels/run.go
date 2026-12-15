@@ -30,6 +30,9 @@ type RunRecord struct {
 	// Aggregates are the files the run wrote besides the table, one for each aggregate of the version
 	// (docs/specs/semantic-models.md, «Aggregates»); a run of a model with none has none.
 	Aggregates []RunAggregate `json:"aggregates"`
+	// Layout is the sort order and the indexes the engine worked out for the wide table when the run wrote it
+	// (the engine's `layout`, not read here): a question over the table gets it back. Absent in runs before it.
+	Layout json.RawMessage `json:"layout,omitempty"`
 }
 
 // RunAggregate is an aggregate file a run wrote: which aggregate of the version, its grain (as the version said it),
@@ -208,6 +211,8 @@ type Flat struct {
 	// Aggregates are the aggregate files the same run wrote (in the table's bucket): a question may be answered
 	// from one of them instead of the table.
 	Aggregates []RunAggregate
+	// Layout is the one the run recorded for the table, as the engine said it; empty for a run that recorded none.
+	Layout json.RawMessage
 }
 
 // FlatFor finds the wide table a published version of a model may be asked over: the datasource the
@@ -256,5 +261,5 @@ func FlatFor(ctx context.Context, c *perm.Checker, q perm.Querier, m *Model, ver
 	if !ok {
 		return nil, nil
 	}
-	return &Flat{Source: src, Columns: cols, Aggregates: rec.Aggregates}, nil
+	return &Flat{Source: src, Columns: cols, Aggregates: rec.Aggregates, Layout: rec.Layout}, nil
 }

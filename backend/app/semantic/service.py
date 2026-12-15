@@ -21,6 +21,7 @@ from app.semantic import compile as semcompile
 from app.semantic import model as semmodel
 from app.semantic import sqltext
 from app.semantic.compile import Plan, RuleValues
+from app.semantic.layout import layout as wide_layout
 from app.semantic.model import Model, ModelError, NoRowsVisible, Schema
 
 logger = logging.getLogger(__name__)
@@ -148,8 +149,21 @@ def _flat(payload: dict) -> dict | None:
         return None
     if not (isinstance(flat, dict) and flat.get("bucket") and flat.get("key") and isinstance(flat.get("columns"), list)):
         raise ModelError("«flat» is the materialized table: {bucket, key, columns: [{name, dtype}]}")
-    return {"bucket": flat["bucket"], "key": flat["key"],
+    return {"bucket": flat["bucket"], "key": flat["key"], "layout": _recorded_layout(flat.get("layout")),
             "columns": {c["name"]: str(c.get("dtype") or "") for c in flat["columns"] if isinstance(c, dict) and "name" in c}}
+
+
+def _recorded_layout(raw: Any) -> dict | None:
+    """The layout the run recorded for the table (`flat.layout`), when it reads as one: three lists of names."""
+    if not isinstance(raw, dict):
+        return None
+    out = {}
+    for kind in ("order_by", "minmax", "bloom"):
+        names = raw.get(kind)
+        if not (isinstance(names, list) and all(isinstance(n, str) and n.strip() for n in names)):
+            return None
+        out[kind] = [n.strip() for n in names]
+    return out
 
 
 def _now(payload: dict) -> datetime:
@@ -208,6 +222,28 @@ def compile_payload(payload: dict, engines: Engines = default_engines, question:
     return {"empty": False, "plan": plan.to_json()}
 
 
+def _wide_hints(payload: dict, plan: dict) -> dict:
+    """What an engine is told about a question that reads the wide table the run wrote: the order it was written in
+    and the indexes the server's copy of it has (layout.py). The same layout the run worked out from the same model, so
+    the copy a question asks for is the one the run built. Nothing for a question over the tables or over an aggregate:
+    there is no copy of those."""
+    flat = _flat(payload)
+    if flat is None or plan.get("aggregate"):
+        return {}
+    # the layout the run used, as it is; only a run from before it was recorded has it worked out again, from the columns
+    wide = flat.get("layout")
+    if wide is None:
+        columns = []
+        for name, dtype in flat["columns"].items():
+            kind = sqltext.kind_of_dtype(dtype)
+            if kind is not None:
+                columns.append({"name": name, "kind": semcompile.kind_name(kind)})
+        wide = wide_layout(semmodel.parse(payload.get("model")), columns)
+    if not wide["order_by"] and not wide["minmax"] and not wide["bloom"]:
+        return {}
+    return {"sort_keys": wide["order_by"], "indexes": {"minmax": wide["minmax"], "bloom": wide["bloom"]}}
+
+
 def _no_rows() -> dict:
     return {"code": "no_rows_visible", "message": NO_ROWS}
 
@@ -242,7 +278,7 @@ def query_payload(payload: dict, engines: Engines = default_engines) -> dict:
     plan = compiled["plan"]
     engine = semcompile.check_engine(payload.get("engine"))
     result = engines(engine).preview(DataSource(bucket=plan["bucket"], key=plan["input_key"]), plan["operations"],
-                                     limit=question.limit, use_cache=False)
+                                     limit=question.limit, use_cache=False, **_wide_hints(payload, plan))
     out = {"columns": plan["columns"], "rows": result.rows, "truncated": bool(result.truncated),
            "warnings": plan["warnings"], "tables": plan["tables"]}
     if plan.get("aggregate"):
@@ -282,7 +318,7 @@ def _query_pivot(payload: dict, question: semcompile.Question, engines: Engines)
         return no_rows(found)
     plan = found["plan"]
     seen = engine_impl.preview(DataSource(bucket=plan["bucket"], key=plan["input_key"]), plan["operations"],
-                               limit=MAX_PIVOT_COLUMNS + 1, use_cache=False)
+                               limit=MAX_PIVOT_COLUMNS + 1, use_cache=False, **_wide_hints(payload, plan))
     if len(seen.rows) > MAX_PIVOT_COLUMNS:
         raise ModelError(f"The columns «{'», «'.join(question.columns)}» have more than {MAX_PIVOT_COLUMNS} distinct combinations, "
                          f"that is more than {MAX_PIVOT_COLUMNS} new columns (maximum {MAX_PIVOT_COLUMNS}). Are these the right columns?")
@@ -303,7 +339,7 @@ def _query_pivot(payload: dict, question: semcompile.Question, engines: Engines)
         return no_rows(compiled)
     plan = compiled["plan"]
     long = engine_impl.preview(DataSource(bucket=plan["bucket"], key=plan["input_key"]), plan["operations"],
-                               limit=long_limit, use_cache=False)
+                               limit=long_limit, use_cache=False, **_wide_hints(payload, plan))
 
     # 3. one row for each group (they come together: the rows are sorted by the rows' attributes first)
     groups: dict[tuple, list[dict]] = {}

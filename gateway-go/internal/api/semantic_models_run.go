@@ -307,6 +307,9 @@ func (d *Deps) semanticLaunch(ctx context.Context, user *auth.User, model *seman
 			Bucket     string          `json:"bucket"`
 			InputKey   string          `json:"input_key"`
 			Operations json.RawMessage `json:"operations"`
+			// the wide table's sort order and indexes, worked out by the engine (it has the columns): the gateway
+			// does not read them, it hands them back to the task that writes the table
+			Layout json.RawMessage `json:"layout"`
 		} `json:"plan"`
 	}
 	if err := json.Unmarshal(raw, &compiled); err != nil || compiled.Empty || compiled.Plan.Bucket == "" || len(compiled.Plan.Operations) == 0 {
@@ -340,6 +343,23 @@ func (d *Deps) semanticLaunch(ctx context.Context, user *auth.User, model *seman
 	}
 	if len(side) > 0 {
 		body = append(body, pyjson.KV{Key: "side_outputs", Value: side})
+	}
+	// The layout the engine worked out for the table is kept in the run's record: a question over the table is given
+	// it back and uses it as it is, not worked out again from the columns it reads back (which may differ).
+	var layout any
+	if text := strings.TrimSpace(string(compiled.Plan.Layout)); text != "" && text != "null" {
+		if value, err := pyjson.Loads(text); err == nil {
+			if _, isObject := value.(pyjson.Object); isObject {
+				layout = value
+			}
+		}
+	}
+	// The copy the engine keeps of the wide table on its server, sorted and indexed as the layout says: only a ClickHouse
+	// run, the only engine with copies (the others get no new argument, so a worker not yet upgraded does not refuse their
+	// runs). The group is the model's: its next run replaces this copy.
+	if obj, isObject := layout.(pyjson.Object); isObject && engineName == "clickhouse" {
+		copied := append(pyjson.Object{}, obj...)
+		body = append(body, pyjson.KV{Key: "copy", Value: append(copied, pyjson.KV{Key: "group", Value: fmt.Sprintf("semantic-model:%d", m.ID)})})
 	}
 	env := d.flowEnv()
 	tx, err := d.DB.Begin(ctx)
@@ -377,6 +397,9 @@ func (d *Deps) semanticLaunch(ctx context.Context, user *auth.User, model *seman
 	}
 	record := pyjson.Object{{Key: "version", Value: version}, {Key: "datasources", Value: sourceIDs(res.Sources)},
 		{Key: "warnings", Value: rawValues(warnings)}, {Key: "aggregates", Value: written}}
+	if layout != nil {
+		record = append(record, pyjson.KV{Key: "layout", Value: layout})
+	}
 	script, _ := pyjson.Dumps(record, pyjson.Options{EnsureASCII: true})
 	description := fmt.Sprintf("Written by the semantic model «%s»", m.Name)
 	if plan.target != nil && plan.target.Description != "" {

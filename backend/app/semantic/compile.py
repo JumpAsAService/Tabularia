@@ -27,6 +27,7 @@ from app.reports import sql as rsql
 from app.semantic import aggregates as semagg
 from app.semantic import check as semcheck
 from app.semantic import formulas, sqltext
+from app.semantic.layout import layout as wide_layout
 from app.semantic.model import DATE_LEVELS, TAKES, Model, ModelError, NoRowsVisible, Schema
 
 MAX_LIMIT = 10_000
@@ -86,11 +87,12 @@ class Plan:
     warnings: list[dict] = field(default_factory=list)
     aggregate: str | None = None  # the aggregate the chain reads, when it does not read the tables
     parts: str | None = None  # of an aggregate's writing: the signature of the parts it holds (aggregates.parts_signature)
+    layout: dict | None = None  # of the wide table's writing: its sort order and indexes (layout.py)
 
     def to_json(self) -> dict:
         return {"bucket": self.bucket, "input_key": self.input_key, "operations": self.operations,
                 "columns": [c.to_json() for c in self.columns], "tables": self.tables, "warnings": self.warnings,
-                "aggregate": self.aggregate, "parts": self.parts}
+                "aggregate": self.aggregate, "parts": self.parts, "layout": self.layout}
 
 
 @dataclass
@@ -794,8 +796,16 @@ def compile_flatten(model: Model, schemas: dict[str, Schema | None], sources: di
         dup = next(n for n in names if names.count(n) > 1)
         raise ModelError(f"Two columns of the table would be named «{dup}»: rename the attribute")
     bucket, key, ops, tables = b.chain()
+    # Written in the order the questions filter by (layout.py): the rows that a rule or a range of dates lets
+    # through sit together, so the engines read a few row groups and not the whole file. Before the `select`, so
+    # the sort may use any column the chain has; ascending, NULLs last, on every engine (operations.sort_keys).
+    wide = wide_layout(model, columns)
+    # not on BigQuery: an ORDER BY without a LIMIT does not keep the order of what is downloaded, and costs
+    # the «Resources exceeded» of a sort of everything
+    if wide["order_by"] and b.engine != "bigquery":
+        ops.append({"type": "sort", "params": {"by": wide["order_by"], "descending": [False] * len(wide["order_by"])}})
     ops.append({"type": "select", "params": {"columns": names}})
-    return Plan(bucket, key, ops, columns, tables)
+    return Plan(bucket, key, ops, columns, tables, layout=wide)
 
 
 _KIND_OF_NAME = {v: k for k, v in _KIND_NAME.items() if k != rsql.NUM}
@@ -834,5 +844,11 @@ def compile_aggregate(model: Model, schemas: dict[str, Schema | None], sources: 
     ops.append({"type": "group_by", "params": {"by": by, "aggregations": agg_out}})
     names = [*by, *(p.column for p in parts)]
     ops.append({"type": "select", "params": {"columns": names}})
+    # sorted like the wide table is: the grain's columns the wide table is sorted by first, in its order, then
+    # the others in the grain's order. An aggregate is small: only its order is kept, there is no copy of it.
+    first = [c for c in (flat_plan.layout or {}).get("order_by", []) if c in by]
+    ordered = [*first, *(c for c in by if c not in first)]
+    if b.engine != "bigquery":  # as the wide table: see compile_flatten
+        ops.append({"type": "sort", "params": {"by": ordered, "descending": [False] * len(ordered)}})
     columns = [Column(n, kind_name(b.kinds[n])) for n in by] + [Column(p.column, kind_name(kinds[p.column])) for p in parts]
     return Plan(bucket, key, ops, columns, tables, None, b.warnings, name, semagg.parts_signature(model))

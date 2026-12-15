@@ -139,7 +139,7 @@ def _preview_engine(monkeypatch, ctx, root_from_copy=True):
     eng.storage = None
     eng.matviews = MatViewStore(FakeRedis(), eng.cfg)
     discarded = []
-    monkeypatch.setattr(eng.matviews, "discard", lambda source, keys=None: discarded.append((source.key, keys)))
+    monkeypatch.setattr(eng.matviews, "discard", lambda source, keys=None, indexes=None: discarded.append((source.key, keys)))
     monkeypatch.setattr(ce, "ClickHouseContext", lambda *a, **k: ctx)
     monkeypatch.setattr(eng, "_client", lambda: object())
     monkeypatch.setattr(eng, "_source_id", lambda source: "sid")

@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field, field_validator
-from typing import Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 
 
 
@@ -45,6 +45,17 @@ class TransformDataRequest(BaseModel):
     # more files the same run writes, each from its own chain (a semantic model's aggregates): they are not
     # published as datasources, the gateway records where they are. All or none: one that fails fails the task.
     side_outputs: Optional[list["SideOutput"]] = Field(default=None, max_length=50, description="More parquet files this run writes")
+    # a semantic model's wide table: how its copy on the server is sorted and indexed, and which model's it is
+    # (named apart because `copy` is a method of every model)
+    table_copy: Optional["TableCopy"] = Field(default=None, alias="copy", description="The sort order and indexes of the server's copy of the output")
+
+
+class TableCopy(BaseModel):
+    """The copy of the output a server engine keeps, as the model's layout asks (semantic/layout.py)."""
+    order_by: list[Annotated[str, Field(min_length=1, max_length=300)]] = Field(default_factory=list, max_length=8)
+    minmax: list[Annotated[str, Field(min_length=1, max_length=300)]] = Field(default_factory=list, max_length=64)
+    bloom: list[Annotated[str, Field(min_length=1, max_length=300)]] = Field(default_factory=list, max_length=64)
+    group: str = Field(min_length=1, max_length=100)
 
 
 class SideOutput(BaseModel):

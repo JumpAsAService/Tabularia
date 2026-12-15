@@ -391,9 +391,14 @@ def transform_data_task(
     contract: dict[str, Any] | None = None,
     publish_parts: dict[str, Any] | None = None,
     side_outputs: list[dict[str, Any]] | None = None,
+    copy: dict[str, Any] | None = None,
 ) -> dict:
     """
     Runs a transformation flow (a whole run) on a parquet of the storage.
+
+    `copy` (`{order_by, minmax, bloom, group}`): the table just written is a semantic model's wide table and the
+    engine, when it keeps copies on a server, builds and pins its copy now, sorted and indexed so (see
+    semantic/layout.py and engine/matview.py). Best effort: a copy that cannot be made never fails the run.
 
     `side_outputs` (`[{name, input_key, output_key, operations}]`): more files the same task writes, each from its
     own chain over the same bucket (the aggregates of a semantic model). They are written after the output and
@@ -601,6 +606,15 @@ def transform_data_task(
                 logger.error("❌ sending the email failed, the run fails: %s", e)
                 raise
             logger.warning("⚠️ sending the email failed (the run stays valid): %s", e)
+
+    # The copy on the server comes last, when the output is really delivered: not for one a contract refused (returned
+    # above), nor for a run that failed on its destination or its email
+    pin = getattr(engine_impl, "pin_copy", None)
+    if copy and pin is not None:
+        try:
+            pin(DataSource(bucket=bucket, key=output_key), copy)
+        except Exception as e:  # noqa: BLE001 - the table is written: the first question builds the copy instead
+            logger.warning("the server's copy of %s was not made: %s", output_key, e)
 
     logger.info(
         f"✅ Completed transform_data_task: {output_key} "

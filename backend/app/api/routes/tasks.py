@@ -80,6 +80,8 @@ def submit_transform_data_task(request: TransformDataRequest):
             ("publish_parts", publish_parts),
             # likewise: a worker that does not know it must not write the output and leave out the files that go with it
             ("side_outputs", side_outputs),
+            # the wide table's sort order and indexes, for the copy on the server: an old worker would refuse the task
+            ("copy", request.table_copy.model_dump() if request.table_copy else None),
         )
         if v is not None
     }

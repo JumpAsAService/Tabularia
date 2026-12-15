@@ -803,7 +803,11 @@ func (s *smAsk) answer() {
 	req := map[string]any{"model": json.RawMessage(content), "tables": tables, "permissions": perms, "question": question,
 		"asker": asker, "engine": s.engineName, "slot": slot, "explain": s.in.Explain}
 	if flat != nil {
-		req["flat"] = map[string]any{"bucket": flat.Source.Bucket, "key": flat.Source.Key, "columns": flat.Columns}
+		wide := map[string]any{"bucket": flat.Source.Bucket, "key": flat.Source.Key, "columns": flat.Columns}
+		if len(flat.Layout) > 0 && string(flat.Layout) != "null" {
+			wide["layout"] = flat.Layout // the one the run used: the copy the engine finds is the one the run built
+		}
+		req["flat"] = wide
 		// the aggregates the same run wrote: the engine picks the smallest that covers the question, or none
 		if len(flat.Aggregates) > 0 {
 			offered := make([]map[string]any, 0, len(flat.Aggregates))

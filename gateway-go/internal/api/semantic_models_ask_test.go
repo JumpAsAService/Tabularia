@@ -89,6 +89,12 @@ func (e *semanticEngine) defaults(a semanticAsked) (int, string) {
 		wide, _ := a.Body["wide"].(map[string]any)
 		return 200, fmt.Sprintf(`{"empty": false, "plan": {"bucket": %q, "input_key": %q, "operations": [{"type": "group_by", "params": {}}],
 			"columns": [], "tables": [], "warnings": [], "aggregate": %q, "parts": "sig-1"}}`, wide["bucket"], wide["key"], a.Body["aggregate"])
+	case a.Path == "/semantic/compile" && a.Body["form"] == "flatten":
+		// the wide table also says how it is sorted and indexed
+		return 200, `{"empty": false, "plan": {"bucket": "data-prep", "input_key": "datasets/sales.parquet",
+			"operations": [{"type": "select", "params": {"columns": ["Cliente"]}}], "columns": [{"name": "Cliente", "kind": "text", "format": ""}],
+			"tables": ["sales", "customer"], "warnings": [],
+			"layout": {"order_by": ["Regione", "Data ordine"], "minmax": ["Data ordine.year"], "bloom": ["Cliente"]}}}`
 	case a.Path == "/semantic/compile":
 		return 200, `{"empty": false, "plan": {"bucket": "data-prep", "input_key": "datasets/sales.parquet",
 			"operations": [{"type": "select", "params": {"columns": ["Cliente"]}}], "columns": [{"name": "Cliente", "kind": "text", "format": ""}],
