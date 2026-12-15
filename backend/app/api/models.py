@@ -48,6 +48,8 @@ class TransformDataRequest(BaseModel):
     # a semantic model's wide table: how its copy on the server is sorted and indexed, and which model's it is
     # (named apart because `copy` is a method of every model)
     table_copy: Optional["TableCopy"] = Field(default=None, alias="copy", description="The sort order and indexes of the server's copy of the output")
+    # a semantic model's run on DuckDB: the preview worker downloads its tables ahead of the first question
+    warm: bool = Field(default=False, description="Warm the preview worker's parquet cache with the output and its side files")
 
 
 class TableCopy(BaseModel):

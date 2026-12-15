@@ -23,6 +23,7 @@ bucket, and the worker's files, from a preview with VIEW alone (audit 2026-11-02
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 # scalar functions that read data not in the row (or the server itself)
 _FORBIDDEN_FUNCTIONS = re.compile(
@@ -61,8 +62,19 @@ def has_statement_separator(expr: str, dialect: str = "clickhouse") -> bool:
     return any(t.token_type == TokenType.SEMICOLON for t in tokens)
 
 
+_REMEMBERED_CHARS = 2000  # a longer expression (a flow's compute node has no cap) is checked again rather than kept in memory
+
+
 def forbidden_expression(expr: str, dialect: str = "clickhouse") -> bool:
-    """True when the compute expression is NOT a plain scalar expression."""
+    """True when the compute expression is NOT a plain scalar expression. Remembered for the expressions of a usual length:
+    the check is pure on its two strings, a parse of sqlglot costs milliseconds and a question asks again and again."""
+    if len(expr) > _REMEMBERED_CHARS:
+        return _forbidden_expression.__wrapped__(expr, dialect)
+    return _forbidden_expression(expr, dialect)
+
+
+@lru_cache(maxsize=4096)
+def _forbidden_expression(expr: str, dialect: str) -> bool:
     import sqlglot
     from sqlglot import exp
 
@@ -85,3 +97,6 @@ def forbidden_expression(expr: str, dialect: str = "clickhouse") -> bool:
         if isinstance(node, exp.Func) and _FORBIDDEN_FUNCTIONS.match(_function_name(node) or ""):
             return True
     return False
+
+
+forbidden_expression.cache_info = _forbidden_expression.cache_info  # type: ignore[attr-defined]

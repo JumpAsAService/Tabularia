@@ -378,6 +378,16 @@ def _write_side_outputs(engine_impl, bucket: str, specs: list[dict[str, Any]], m
     return written
 
 
+def _warm_preview_cache(bucket: str, output_key: str, side: list[dict[str, Any]]) -> None:
+    """Asks the preview worker to read the run's tables ahead into its local parquet cache (the aggregates first:
+    they are small and what most questions read; the wide table after). Best effort: it never fails the run."""
+    try:
+        celery_app.send_task("app.tasks.semantic_jobs.warm_cache_task", kwargs={
+            "bucket": bucket, "keys": [*(w["key"] for w in side), output_key]}, queue="preview")
+    except Exception as e:  # noqa: BLE001 - the table is written: the first question downloads it instead
+        logger.warning("the cache warm-up of %s was not asked: %s", output_key, e)
+
+
 @celery_app.task(name="app.tasks.jobs.transform_data_task")
 def transform_data_task(
     bucket: str,
@@ -392,9 +402,14 @@ def transform_data_task(
     publish_parts: dict[str, Any] | None = None,
     side_outputs: list[dict[str, Any]] | None = None,
     copy: dict[str, Any] | None = None,
+    warm: bool = False,
 ) -> dict:
     """
     Runs a transformation flow (a whole run) on a parquet of the storage.
+
+    `warm`: the run is a semantic model's on an engine that reads through the preview worker's parquet cache
+    (DuckDB): once written, the preview worker is asked to download the table and its aggregates ahead of the first
+    question. Best effort: a warm-up that is not asked never fails the run.
 
     `copy` (`{order_by, minmax, bloom, group}`): the table just written is a semantic model's wide table and the
     engine, when it keeps copies on a server, builds and pins its copy now, sorted and indexed so (see
@@ -615,6 +630,9 @@ def transform_data_task(
             pin(DataSource(bucket=bucket, key=output_key), copy)
         except Exception as e:  # noqa: BLE001 - the table is written: the first question builds the copy instead
             logger.warning("the server's copy of %s was not made: %s", output_key, e)
+
+    if warm:  # a semantic model's run on DuckDB: its tables are about to be asked about
+        _warm_preview_cache(bucket, output_key, out.get("side_outputs") or [])
 
     logger.info(
         f"✅ Completed transform_data_task: {output_key} "

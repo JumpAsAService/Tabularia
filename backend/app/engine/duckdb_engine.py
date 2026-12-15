@@ -94,10 +94,18 @@ class DuckContext:
         self.limit_output: int | None = None
         # the cumulative budget of the foreach iterations (against nested explosions)
         self.foreach_iterations = 0
+        self._direct_enabled = False
 
     def uid(self, prefix: str) -> str:
         self._n += 1
         return f"_{prefix}{self._n}"
+
+    def _enable_direct(self) -> None:
+        """Loads httpfs and the storage secret on the first read in place only: a question answered from the local
+        cache or from files downloaded never pays for them (~34 ms a connection)."""
+        if not self._direct_enabled:
+            storage_direct.duckdb_enable(self.con)
+            self._direct_enabled = True
 
     def tempfile(self) -> str:
         path = tempfile.mkstemp(suffix=".parquet", prefix="duckdb_")[1]
@@ -113,6 +121,7 @@ class DuckContext:
         if kept is not None:
             rel = self.con.read_parquet(kept[0] if len(kept) == 1 else kept)
         elif addresses is not None:
+            self._enable_direct()
             # by ranges: the footer, then only the columns and row groups the query needs
             try:
                 rel = self.con.read_parquet(addresses[0] if len(addresses) == 1 else addresses)
@@ -313,8 +322,11 @@ class DuckDBEngine(DeferredStepCache, Engine):
         # this child's share of memory and CPUs, not the container's; more threads when the
         # sources are read over the network (duckdb_budget: a thread waits for its request)
         duckdb_budget.apply(con, remote=self.direct and whole_scan)
-        if self.direct:
-            storage_direct.duckdb_enable(con)
+        # the parquet footers of a file are read once per connection, not once per step of the chain
+        try:
+            con.execute("SET parquet_metadata_cache = true")
+        except duckdb.Error:  # a DuckDB without the setting: each step reads the footer, as before
+            pass
         try:
             con.execute("SET TimeZone = 'UTC'")  # the TIMESTAMPTZ read become naive UTC
         except Exception:  # without the ICU extension DuckDB is in UTC anyway

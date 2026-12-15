@@ -361,6 +361,11 @@ func (d *Deps) semanticLaunch(ctx context.Context, user *auth.User, model *seman
 		copied := append(pyjson.Object{}, obj...)
 		body = append(body, pyjson.KV{Key: "copy", Value: append(copied, pyjson.KV{Key: "group", Value: fmt.Sprintf("semantic-model:%d", m.ID)})})
 	}
+	// On DuckDB the questions read the table through the preview worker's parquet cache: the run asks it to download
+	// the table and its aggregates ahead of the first question (only this engine, for the same reason as the copy).
+	if engineName == "duckdb" {
+		body = append(body, pyjson.KV{Key: "warm", Value: true})
+	}
 	env := d.flowEnv()
 	tx, err := d.DB.Begin(ctx)
 	if err != nil {

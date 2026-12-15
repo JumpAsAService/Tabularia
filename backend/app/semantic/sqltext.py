@@ -44,6 +44,7 @@ row's own frame reads no table), and has a test that gives the same cells on Duc
 from __future__ import annotations
 
 from datetime import date, datetime
+from functools import lru_cache
 from typing import Any
 
 from app.reports import expressions as ex
@@ -93,6 +94,7 @@ def _unsupported(what: str) -> Untranslatable:
 _GUARD_DIALECT = {"duckdb": "duckdb", "bigquery": "duckdb", "clickhouse": "clickhouse", "chdb": "clickhouse"}
 
 
+@lru_cache(maxsize=4096)  # pure on two strings: the same formulas are checked at every question
 def refused_by_the_guard(text: str) -> str | None:
     """The engine whose guard of compute expressions (app/engine/expressions.py) would refuse this text, as that
     engine receives it; None when all four take it. The check and the question say the same thing as the engine."""
@@ -334,6 +336,7 @@ def _wide_dates(tree):
     return tree
 
 
+@lru_cache(maxsize=4096)  # pure on two strings (the text is a str: an immutable key)
 def for_engine(text: str, engine: str) -> str:
     """DuckDB's text for the engine that runs it: ClickHouse (and chDB) read it through
     sqlglot, with the wide date types; DuckDB and BigQuery take it as it is (BigQuery's engine

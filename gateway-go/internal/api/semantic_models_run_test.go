@@ -118,6 +118,10 @@ func TestAMaterializedModelWritesItsTableAsASQLScriptDoes(t *testing.T) {
 	if write["copy"] != nil {
 		t.Errorf("a copy asked of the engine %v: %v", write["engine"], write["copy"])
 	}
+	// the warm-up of the preview worker's parquet cache is asked only of a DuckDB run, the engine that reads through it
+	if (write["warm"] == true) != (write["engine"] == "duckdb") {
+		t.Errorf("the warm-up asked of the engine %v: %v", write["engine"], write["warm"])
+	}
 	// the chain is a list of operations, not its JSON text (the engine refuses a string)
 	if ops, isList := write["operations"].([]any); !isList || len(ops) == 0 {
 		t.Errorf("the operations given to the engine are %T, not a list: %v", write["operations"], write["operations"])
@@ -1105,5 +1109,8 @@ func TestAClickHouseRunIsGivenTheCopyOfItsTableToKeep(t *testing.T) {
 	if order, _ := copied["order_by"].([]any); write["engine"] != "clickhouse" || len(order) != 2 || order[0] != "Regione" ||
 		copied["group"] != fmt.Sprintf("semantic-model:%d", m.ID) || fmt.Sprint(copied["bloom"]) != "[Cliente]" {
 		t.Errorf("the copy given to the engine: %v (engine %v)", write["copy"], write["engine"])
+	}
+	if write["warm"] != nil {
+		t.Errorf("a ClickHouse run asked to warm the preview cache: %v", write["warm"])
 	}
 }

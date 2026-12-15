@@ -104,6 +104,8 @@ celery_app.conf.update(
         "app.tasks.report_jobs.report_choices_task": {"queue": "preview"},
         # a semantic model's check, compilation and questions are asked as a preview is
         "app.tasks.semantic_jobs.semantic_task": {"queue": "preview"},
+        # the read-ahead of a run's tables into the preview worker's local cache (the questions are asked there)
+        "app.tasks.semantic_jobs.warm_cache_task": {"queue": "preview"},
         # a contract's checks asked for by hand are as interactive as a preview; the one
         # on a saved script's output is a run's, as heavy as the data (exact names first)
         "app.tasks.contract_jobs.check_before_publish_task": {"queue": "celery"},

@@ -53,3 +53,19 @@ def semantic_task(action: str, payload: dict[str, Any]) -> dict:
         if was_interrupted(e):
             return {"ok": False, "error": "superseded", "detail": "Superseded by a more recent request"}
         raise
+
+
+@celery_app.task(name="app.tasks.semantic_jobs.warm_cache_task")
+def warm_cache_task(bucket: str, keys: list[str]) -> dict:
+    """Reads ahead, into the preview worker's local parquet cache, the files a semantic model's run has just
+    written, so that the first question after the run does not pay their download. Without the cache
+    (ENGINE__PARQUET_CACHE_DIR / _MAX_BYTES) it does nothing; it never fails: errors are only logged. With several
+    preview replicas one of them (the one that takes the task) is warmed."""
+    try:
+        from app.engine import parquet_cache
+        from app.utils import get_storage_service
+
+        return parquet_cache.warm(get_storage_service(), bucket, list(keys))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("cache warm-up of %s failed: %s", bucket, e)
+        return {"kept": 0, "present": 0, "skipped": len(keys)}

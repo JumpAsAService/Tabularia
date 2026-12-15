@@ -319,3 +319,32 @@ def local_paths(storage, bucket: str, keys: list[str], tmp: list[str]) -> list[s
 
 class _NotKept(Exception):
     pass
+
+
+def warm(storage, bucket: str, keys: list[str]) -> dict[str, int]:
+    """Brings `keys` into the cache before anyone asks (the table a semantic model's run has just written and its
+    aggregates), so the first question after the run reads the disk instead of paying the download.
+    Does nothing when the cache is off. Never raises: a file that cannot be kept is skipped (it is read in place, as
+    without a cache). Returns how many were kept, already there, and skipped."""
+    cache = get_cache()
+    counts = {"kept": 0, "present": 0, "skipped": 0}
+    if cache is None or not hasattr(storage, "head_object"):
+        counts["skipped"] = len(keys)
+        return counts
+    for key in dict.fromkeys(keys):
+        try:
+            head = cache.head(storage, bucket, key)
+            if head is None:
+                counts["skipped"] += 1
+                continue
+            present = os.path.exists(cache._path(bucket, key, cache._version_of(head)))
+            if cache.fetch(storage, bucket, key, head=head) is None:
+                counts["skipped"] += 1
+            else:
+                counts["present" if present else "kept"] += 1
+        except Exception as e:  # noqa: BLE001 - a warm-up is an optimisation: it never fails what called it
+            if was_interrupted(e):
+                raise
+            logger.warning("parquet cache: %s/%s not warmed (%s)", bucket, key, str(e)[:160])
+            counts["skipped"] += 1
+    return counts

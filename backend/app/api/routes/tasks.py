@@ -82,6 +82,8 @@ def submit_transform_data_task(request: TransformDataRequest):
             ("side_outputs", side_outputs),
             # the wide table's sort order and indexes, for the copy on the server: an old worker would refuse the task
             ("copy", request.table_copy.model_dump() if request.table_copy else None),
+            # the warm-up of the preview cache: sent only when asked, so an old worker is never given it otherwise
+            ("warm", True if request.warm else None),
         )
         if v is not None
     }
