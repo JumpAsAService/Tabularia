@@ -406,3 +406,24 @@ def test_the_bigquery_chain_compiles_and_its_window_texts_parse(storage):
     assert len(found) == 5  # the sum, the count, the minimum, the maximum and the row above
     for t in found:
         sqlglot.parse_one(f"SELECT {to_bigquery_expr(t)} FROM t", read="bigquery")
+
+
+def test_a_window_never_partitions_by_a_float_for_bigquery(storage):
+    """BigQuery does not partition by a FLOAT64: a float key goes by its text, on every engine (the same value, the same text)."""
+    from app.engine.bigquery_ops import to_bigquery_expr
+
+    m = model(attributes=[*model()["attributes"], {"name": "Importo", "table": "sales", "column": "amount"}],
+              measures=[{"name": "Ricavi", "expression": "SUM([sales.amount])"}, {"name": "Cumulato importo", "expression": 'RUNNING([Ricavi], "Importo")'},
+                        {"name": "Precedente importo", "expression": 'PREVIOUS([Ricavi], "Importo")'}])
+    w = F.World(storage, model_json=m, sales=SALES)
+    rows = w.rows({"measures": ["Cumulato importo", "Precedente importo"], "attributes": ["Importo", "Regione"]})
+    assert len(rows) == 8  # every (amount, region) is a group
+    # each amount runs by itself: 100 is Nord (2025-01-10) and Sud (2026-03-02), 100 + 100 in the order of the regions
+    assert [r["Cumulato importo"] for r in rows if r["Importo"] == 100.0] == [100.0, 200.0]
+    plan = w.compile({"measures": ["Cumulato importo", "Precedente importo"], "attributes": ["Importo", "Regione"]}, engine="bigquery")["plan"]
+    texts = [c["expr"] for o in plan["operations"] if o["type"] == "compute" for c in o["params"]["columns"] if "OVER" in c["expr"]]
+    assert texts
+    for t in texts:
+        out = to_bigquery_expr(t)
+        assert "PARTITION BY `__tab_k" in out and "PARTITION BY `Importo`" not in out, out
+        sqlglot.parse_one(f"SELECT {out} FROM t", read="bigquery")

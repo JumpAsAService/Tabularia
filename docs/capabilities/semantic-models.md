@@ -201,6 +201,19 @@ COUNTDISTINCT([orders.cliente_id])
   sums. `RUNNING` is not for measures that count distinct values or are semi-additive (the sentence
   says which); `PREVIOUS` is for every measure. A question cannot be sorted by a measure that uses
   them. Nothing more is read from the tables, and a `limit` shows each line with its complete value.
+  In a pivot they follow the rows that have data, not the cells the pivot draws: a cell shown empty (a region with no sales in
+  2025) is no row, so its running total is empty and the «previous» of that region's 2026 is its 2024.
+- **A measure can look at the year before**: `PREVIOUSYEAR([Revenue])` is the revenue of the same period one year
+  earlier, shown on this year's line: in «Year, Month» each month shows the same month of the year before, and a filter on 2026
+  compares with 2025. The change on the year before is written by you, `[Revenue] / PREVIOUSYEAR([Revenue]) - 1`. Where the year
+  before has no rows the value is empty, not zero, and a line that existed only a year ago is not added. The question must
+  say which year it is about: the year, the day, the date or the week in the rows, or, with none of them, a filter on the date that has an
+  end on both sides (`=`, `in`, `between`, or a start and an end); a start or an end alone is refused, because the year before would
+  have an open end. Months or quarters of every year together have no «year before» and the answer says so, and a week cannot be asked together
+  with days or the date. With more than one date in the question, name it:
+  `PREVIOUSYEAR([Revenue], "Order date")`. The 29th of February stays in its month and its year; the day 29 February itself has no
+  year before, and a filter whose value is the 29th goes to the 28th or to 1 March, whichever keeps the meaning of its operator (`<=` and `=` the 28th, `<` and `>=` 1 March). A filter on a year made from the date (an attribute of your own, not a level of the date) is not moved back: the answer warns you and says which level to filter on. It is right for every measure,
+  models only (a report refuses it), and counts as one of the six views.
 - **The functions around the aggregates** are a closed list, the same on every engine:
   arithmetic and comparisons, `IF`, `IFS`, `ISNULL`, `COALESCE`, `ROUND`, `ABS`, `FLOOR`,
   `CEILING`, `POWER`, the text functions, `DATE`, `YEAR`, `MONTH`, `DAY`, `WEEKDAY`, `DATEADD`,
@@ -211,7 +224,7 @@ COUNTDISTINCT([orders.cliente_id])
 - A measure has a **format** (`#,##0.00 €`, `0.0"%"`, `0%`, or a preset), a description, and two
   marks: **certified** (a badge, for whoever has EDIT to say «this is the figure to trust») and
   **hidden**.
-- Time intelligence (the same period last year, year to date) is [not here yet](#not-yet).
+- Time intelligence: the same period last year is `PREVIOUSYEAR`, above; the year to date is [not here yet](#not-yet).
 
 A measure that is a stock, a balance or a headcount can be made [semi-additive](#semi-additive-measures).
 
@@ -670,7 +683,7 @@ that does not answer never makes a publication fail. The file is the export of t
 
 ## Not yet
 
-- **Time intelligence**: the same period last year, year to date.
+- **Time intelligence**: the year to date, and the other periods (month to date, a moving window, a fiscal year).
 - **Aggregates for a live model** (they are written with the materialized table), and grains
   suggested from the questions people ask most.
 - **Consumers that ask a model in its own terms**: dashboards and reports picking measures, the

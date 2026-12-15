@@ -12,7 +12,7 @@ which of its functions are allowed, and where a field may stand:
   `COUNTIF(cond)`): the form of the reports with a dataset or a group named after it
   (`SUM([amount], "orders")`) is refused;
 - a function outside `sqltext.FUNCTIONS` is refused, naming it;
-- a CONTEXT function (`TOTAL`, `PERCENT`, `UNFILTERED`, `RUNNING`, `PREVIOUS`, `sqltext.CONTEXT_FUNCTIONS`) is for a
+- a CONTEXT function (`TOTAL`, `PERCENT`, `UNFILTERED`, `RUNNING`, `PREVIOUS`, `PREVIOUSYEAR`, `sqltext.CONTEXT_FUNCTIONS`) is for a
   measure only: its first argument is a measure (an aggregate with arithmetic around it, or the name of another), the others
   are quoted names of attributes. `cut_context` takes each one out of the measure, as `split` takes the aggregates, and
   leaves the field of the column that will hold its value; the argument is a measure of its own, computed over other rows
@@ -386,6 +386,8 @@ def check_context(node: ex.Node, model: Model, names_only: bool = False) -> None
 
 
 def _check_names(call: ex.Call, model: Model) -> None:
+    if call.name == "PREVIOUSYEAR" and not any(x.dates for x in model.attributes):
+        raise FormulaError("PREVIOUSYEAR needs a date attribute in the model (an attribute with «dates» on)", *_at(call))
     for a in call.args[1:]:
         name = a.value  # type: ignore[union-attr]
         try:
@@ -398,6 +400,14 @@ def _check_names(call: ex.Call, model: Model) -> None:
             close = difflib.get_close_matches(name, known, n=1)
             hint = f" (did you mean «{close[0]}»?)" if close else ""
             raise FormulaError(f"there is no attribute «{name}» in the model{hint}", *_at(a)) from None
+        if call.name == "PREVIOUSYEAR":
+            found = model.attribute(name)
+            if found is None:
+                raise FormulaError(f"PREVIOUSYEAR follows a date attribute, named without its level: «{name}» is a level, "
+                                   f"name «{name.rpartition('.')[0]}»", *_at(a))
+            if not found.dates:
+                raise FormulaError(f"PREVIOUSYEAR follows a date attribute and «{name}» is not one: turn «dates» on for it in the model, "
+                                   "or name another", *_at(a))
 
 
 def running_parts(node: ex.Node) -> ex.Node:

@@ -13,7 +13,7 @@ import SmAnswerTable from '~/components/semantic/SmAnswerTable.vue'
 import SmAskAs from '~/components/semantic/SmAskAs.vue'
 import {
   FILTER_OPS, answerWarnings, attributeBeyondMany, canDrillDown, drillDown, drillTo, drillTrail, dropField, levelChoices, measuresOf, moveField, noRowsVisible, opArity,
-  isAskable, placeField, placeHierarchy,
+  followsSort, isAskable, placeField, placeHierarchy,
   type DrillCrumb, type DrillValue, type PanelArea, type PanelDrill, type PanelFilter, type PanelQuestion, type SmAskAs as SmAskAsValue, type SmModel, type ValueKind,
 } from '~/composables/semanticDesign'
 import { draggedSemantic, endSemanticDrag, semanticDragOf } from '~/composables/semanticDrag'
@@ -55,7 +55,8 @@ const attrChoices = computed(() => levelChoices(props.model))
 const measureNames = computed(() => measuresOf(props.model).map((x) => x.name))
 const attrOptions = computed(() => attrChoices.value.map((n) => ({ value: n, label: n, hint: attributeBeyondMany(props.model, n) ? t('semanticDesigner.manyBadge') : undefined })))
 // with columns the answer is sorted by the rows' attributes only
-const sortOptions = computed(() => [...props.question.rows, ...(props.question.columns.length ? [] : props.question.values)].map((n) => ({ value: n, label: n })))
+// a measure that works in the order of the answer (RUNNING, PREVIOUS) cannot be sorted by
+const sortOptions = computed(() => [...props.question.rows, ...(props.question.columns.length ? [] : props.question.values.filter((n) => !followsSort(props.model, n)))].map((n) => ({ value: n, label: n })))
 const levelLabel = (n: string) => {
   const cut = n.lastIndexOf('.')
   const lvl = cut > 0 ? n.slice(cut + 1) : ''
@@ -145,6 +146,7 @@ const sortBy = computed(() => props.question.sort?.by ?? null)
         <ul class="chips">
           <li v-for="(n, i) in question.values" :key="n" class="chip" :class="{ lost: !known('values', n) }">
             <span class="cn">{{ n }}</span>
+            <span v-if="followsSort(model, n)" class="tag" data-follows-sort :title="$t('semanticDesigner.followsSortHelp')">{{ $t('semanticDesigner.followsSort') }}</span>
             <button type="button" class="cb" :disabled="i === 0" :aria-label="$t('semanticDesigner.moveEarlier') + ': ' + n" @click="set(moveField(question, 'values', n, -1))"><ArrowLeft :size="12" /></button>
             <button type="button" class="cb" :disabled="i === question.values.length - 1" :aria-label="$t('semanticDesigner.moveLater') + ': ' + n" @click="set(moveField(question, 'values', n, 1))"><ArrowRight :size="12" /></button>
             <button type="button" class="cb" :aria-label="$t('semanticDesigner.removeFromQuestion') + ': ' + n" @click="set(dropField(question, 'values', n))"><X :size="12" /></button>
@@ -286,6 +288,7 @@ const sortBy = computed(() => props.question.sort?.by ?? null)
 .chip { display: inline-flex; align-items: center; gap: 1px; padding: 2px 3px 2px 9px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); font-size: 12.5px; max-width: 100%; }
 .chip.lost { border-color: var(--danger); color: var(--danger-text); }
 .cn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 3px; }
+.chip .tag { font-size: 10px; letter-spacing: 0.02em; padding: 0 6px; border-radius: var(--radius-control); background: var(--bg); border: 1px solid var(--border); color: var(--muted); white-space: nowrap; flex: none; margin-right: 3px; }
 .cb { border: 0; background: transparent; box-shadow: none; padding: 3px; color: var(--muted); display: inline-grid; place-items: center; border-radius: 50%; }
 .cb:hover:not(:disabled) { color: var(--text); background: var(--bg-soft); box-shadow: none; }
 .cb:disabled { opacity: 0.3; }

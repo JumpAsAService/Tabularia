@@ -65,9 +65,9 @@ endpoint, data APIs, the assistant) come later, each with its own spec.
   `ROUND(100 * … / …, 1)`, `IF(COUNT() > 0, …)`). Not allowed: `FIRST`, `LAST` (a model has
   no row order), `ROWNUMBER`, `LOOKUP`, `PAGE`, `PAGES`, `REPORT`, `PARAM`. A measure may
   use another measure by its name (`[Ricavi] - [Costi]`), expanded before compiling,
-  without cycles. Time intelligence (same period last year, year to date) is a later piece.
+  without cycles. Time intelligence is partly here: `PREVIOUSYEAR` (below); the year to date is a later piece.
   What a measure may also do is look outside its cell with `TOTAL`, `PERCENT`, `UNFILTERED`,
-  `RUNNING` and `PREVIOUS` (the next paragraphs; the rest of
+  `RUNNING`, `PREVIOUS` and `PREVIOUSYEAR` (the next paragraphs; the rest of
   `docs/specs/semantic-measures-context.md` is still to come).
 - **Measures that look outside their cell: `TOTAL`, `PERCENT`, `UNFILTERED`.** Their first
   argument is a measure (an aggregate with arithmetic around it, or another measure's
@@ -115,6 +115,46 @@ endpoint, data APIs, the assistant) come later, each with its own spec.
   need, shared between measures). Over a bridge a running value adds the groups' cells, a fact
   row in two groups counting in both, as the sum of the groups does. An aggregate table holds
   their parts and answers them when it covers the question; the wide table answers as the tables.
+  In a pivot they run over the answer's long form (one row for each cell that has data): a cell the pivot shows empty
+  (Sud with no 2025) is no row, so its `RUNNING` is empty and the `PREVIOUS` of Sud's 2026 is Sud's 2024, the row above
+  in the long form, not the empty cell of 2025. Window texts order with a NULL flag key first
+  (`CASE WHEN c IS NULL THEN 1 ELSE 0 END ASC, c`), not `NULLS LAST`, which BigQuery's text loses on the windows of aggregates, and a
+  float key is partitioned by its text (BigQuery does not partition by FLOAT64).
+- **The same period a year earlier: `PREVIOUSYEAR(m)` and `PREVIOUSYEAR(m, "Date attribute")`.** `m` over the
+  rows one year before the cell's period, shown on the cell. It is a **branch** like `TOTAL`'s, with the date moved:
+  the question's filters on the date attribute (any level, or the date) are written one year earlier as
+  constants (the year level minus one, a day or a date the same day a year before, a week 364 days before, a
+  quarter or a month unchanged; a value that is the 29th of February becomes the 28th, the only approximation),
+  the rows with no date are left out (they have no year before and must not meet the cell that has none), the
+  branch is grouped by the question's own grain **unshifted**, and then (on the grouped rows, cheap) the date's
+  keys are moved **forward**: the year level plus one, a day or the date itself by `DATE(YEAR(d) + 1, MONTH(d),
+  DAY(d))`, a week by 364 days, a quarter or a month as they are; the branch's rows are joined to the cells on
+  those keys (NULL keys null-safe, as always). Moving the levels after the grouping, not the rows' dates before,
+  keeps 29 February in its month, quarter and year (2025 compares with the year that holds it), while the cell
+  of the day 2024-02-29 itself has NULL for its year before (2025-02-29 does not exist) and the day 2025-02-28 compares
+  with 2024-02-28 alone. No cell is invented: a year with no row a year before gives NULL, not 0, and a cell that
+  existed only a year ago is not added. The change on the year before is a division written by whoever needs
+  it (`[Ricavi] / PREVIOUSYEAR([Ricavi]) - 1`, NULL on a zero or empty denominator). The date is the one
+  attribute with `dates` on that the question uses (levels in the rows or filters), or the one the second argument
+  names (needed when the question uses two: a date that is only filtered «not empty» or by month is not a second one). The question
+  must **know the year**: the rows have the year, the day, the date or the week (an open filter such as `>= 2025` is then right,
+  the cell's own year is in the rows), or, with none of them, a **closed** filter on the date: `=`, `in`, `between`, or a start AND an end
+  (`>=` with `<=` or `<`, on the year, the day, the week or the date). A start or an end alone is refused («close the period»): moved back a
+  year its other end stays open and the current year would come in as the year before. Months or quarters of every year together are
+  refused, and so is a date-time grouped by itself («ask its day level»), a question with no date at all, and a **week used together with
+  the days or the date** (rows or filters): the week goes back 364 days and the day to the same day, so the two would not agree
+  (a week with the year, the quarter or the month is fine). The sentences are those of
+  `docs/specs/semantic-measures-context.md`. A filter on the month or the quarter says nothing of the year and
+  stays. **29 February in a filter** goes where its operator keeps its meaning (the year before has no 29th): `<`, `>=` and the first end of
+  `between` to 1 March, `=`, `in`, `<=`, `>` and the second end to 28 February, `!=` and `not_in` lose the value (there is no day to leave out).
+  A filter on an attribute that is **not a level of the date** but is made from it (an attribute calculated from the date's column, or another
+  attribute of a calendar table the date lives in) is not moved: it stays as written in the year before, which may then be empty; the answer's
+  `warnings` say so («previous_year_filter_not_moved») and name the level to filter on instead. It is right for every measure (a distinct count, an average, a semi-additive stock: the stock of the last day with data of the
+  year before), shares a branch with every other `PREVIOUSYEAR` of the question (one read, however many
+  measures), counts as one of the six contexts, and is never the cell's own context. An aggregate table answers when it covers
+  the main chain, which covers the branch (the same attributes and filters, other constants; a distinct count only at the
+  aggregate's exact grain). Models only (a report refuses it), for measures (not calculated attributes), one level deep (for
+  now `PREVIOUSYEAR(YTD(…))` is the only nesting planned, and `YTD` is not built yet).
 - **Who does what, through the folder.** VIEW on the model's folder opens the model, reads
   its definition and asks it questions; EDIT saves, publishes, renames, moves, duplicates,
   deletes it; RUN materializes it now and sets its schedule. Administrators see every
@@ -1140,7 +1180,7 @@ Where the text above was silent, the gateway (`semanticmodels/check.go`, `api/se
   the `query` route. The materialized table is usable by all of them already, as a
   datasource.
 - **Aggregates of a live model**, and grains suggested from the audit log: later; see «Aggregates» above.
-- **Time intelligence.**
+- **Time intelligence beyond `PREVIOUSYEAR`**: the year to date, `PREVIOUSYEAR(YTD(…))`, other periods, a fiscal year.
 - **Row-level security on datasources** themselves (on every path to a parquet: flows,
   notebooks, exports): here it holds only through the model.
 - **Polars** as a model's engine.

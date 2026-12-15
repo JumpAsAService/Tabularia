@@ -11,6 +11,7 @@ has no server here: its text is tested as text (it parses as GoogleSQL, it casts
 """
 from __future__ import annotations
 
+import re
 import datetime as dt
 import importlib.util
 import math
@@ -352,9 +353,18 @@ def test_the_bigquery_text_of_every_window_parses_as_googlesql(name):
 
 def test_the_bigquery_text_has_the_frames_and_the_types_it_needs():
     s = bigquery_of(T.window_sum("s", T.FLOAT, PARTITION, [("mon", True)]))
-    assert "ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW" in s and "FLOAT64" in s and "NULLS" in s.upper() or "DESC" in s
+    assert "ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW" in s and "FLOAT64" in s and "DESC" in s
     assert "INT64" in bigquery_of(T.window_sum("n", T.INT, PARTITION, ORDER))
     p = bigquery_of(T.previous_value("s", T.FLOAT, PARTITION, ORDER))
     assert "FIRST_VALUE" in p.upper() and "ROWS BETWEEN 1 PRECEDING AND 1 PRECEDING" in p
     assert "IS NULL" in bigquery_of(T.key_is_null("k"))
     assert "DATE(" in bigquery_of(T.key_or_constant("k", T.DATE)) or "'1900-01-01'" in bigquery_of(T.key_or_constant("k", T.DATE))
+
+
+def test_the_bigquery_text_keeps_the_nulls_of_an_order_last_in_every_window():
+    """sqlglot drops `NULLS LAST` from the window of an aggregate for BigQuery, whose ASC puts NULLs first: the order carries a
+    flag key of its own, which survives, so an ascending order has its NULLs at the end on every engine."""
+    for text in (T.window_sum("s", T.FLOAT, PARTITION, [("mon", False)]), T.window_extreme("MAX", "s", PARTITION, [("mon", False)]),
+                 T.previous_value("s", T.FLOAT, PARTITION, [("mon", False)])):
+        out = bigquery_of(text)
+        assert re.search(r"ORDER BY CASE WHEN `mon` IS NULL THEN 1 ELSE 0 END ASC( NULLS LAST)?, `mon` ASC", out), out

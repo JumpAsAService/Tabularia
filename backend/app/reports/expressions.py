@@ -457,7 +457,7 @@ ARITY: dict[str, tuple[int, int | None]] = {
 }
 FUNCTIONS = frozenset(ARITY)
 # the functions of a semantic model's measures that a report does not have: said so, not «unknown function»
-MODEL_ONLY = frozenset({"TOTAL", "UNFILTERED"})
+MODEL_ONLY = frozenset({"TOTAL", "UNFILTERED", "PREVIOUSYEAR"})
 _DATE_UNITS = ("d", "w", "m", "y")
 _USAGE = {
     "IF": 'IF(condition, value if true, value if false)', "IFS": "IFS(condition1, value1, condition2, value2, …, else)",

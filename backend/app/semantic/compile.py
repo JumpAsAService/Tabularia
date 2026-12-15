@@ -12,7 +12,7 @@ and the reports' interpreter alike: NULLs are skipped, a sum of NULLs only is NU
 counts the values that are not NULL, COUNT() counts the rows, COUNTDISTINCT does not count NULL,
 SUMIF(c, x) is the sum of `IF(c, x)` (NULL where c is not true), COUNTIF(c) the count of `IF(c, 1)`.
 
-The measures that look outside their cell (`TOTAL`, `PERCENT`, `UNFILTERED`; docs/specs/semantic-measures-context.md) are
+The measures that look outside their cell (`TOTAL`, `PERCENT`, `UNFILTERED`, `PREVIOUSYEAR`; docs/specs/semantic-measures-context.md) are
 computed by BRANCHES of the chain. `formulas.cut_context` takes each call out of the measure, `context.resolve` says for
 which grain and which filters it is to be computed (its context), and each distinct context (not the cell's own: that
 one is no branch) is the same chain read again: `_aggregate` at the context's grain, with the question's filters less
@@ -25,6 +25,11 @@ at most `context.MAX_CONTEXTS` are made. An aggregate table answers the question
 every branch (aggregates.covers). The columns the arguments of the aggregates are computed into are named by what they
 compute (`_arg_column`), so a branch with other aggregates, or the same in another order, never meets a column of the
 main with another meaning.
+
+`PREVIOUSYEAR` is a branch too, with the date moved (`_branch`): the filters on the date go back a year as constants, the rows with no
+date are left out, the branch is grouped by the question's grain unshifted and its date keys are moved FORWARD a year on the grouped
+rows (year + 1, a day a year later with 29 February dropped, a week 364 days), then joined on the null-safe keys; it is never the cell's
+own context and `context.resolve` refuses the questions it has no meaning in (no date, two dates, months of every year together).
 
 `RUNNING` and `PREVIOUS` make no branch and read nothing more: they are WINDOW COLUMNS, `compute`s over the grouped rows (after the
 `group_by` and the branches' joins, before `sort` and `limit`) in the order of the answer: the question's sort, then its
@@ -777,8 +782,9 @@ def compile_question(model: Model, schemas: dict[str, Schema | None], sources: d
     # RUNNING and PREVIOUS (`is_window`) have no rows of their own: they are windows over the answer's rows, in its order
     ctx_calls = [c for c in calls if not c.is_window]
     win_calls = [c for c in calls if c.is_window]
-    resolved = {c.column: semcontext.resolve(model, question, c, owner[c.column]) for c in ctx_calls}
     grain_names = [n for n, _ in attrs]
+    kinds_of_grain = {n: b.kinds[col] for n, col in attrs}
+    resolved = {c.column: semcontext.resolve(model, question, c, owner[c.column], kinds_of_grain) for c in ctx_calls}
     own = {c.column: c.arg for c in ctx_calls if resolved[c.column].is_own(grain_names)}
     # the calls of one context that evaluate the same measure are ONE column of that branch, whichever function asked
     # (`PERCENT([R])` and `TOTAL([R], "Anno")` at the same grain): the others are renamed to the first
@@ -838,7 +844,7 @@ def compile_question(model: Model, schemas: dict[str, Schema | None], sources: d
         rules_n = len(held) - len(question.filters)  # the row rules come first in the filters the main holds
         joins = []
         for ci, (ctx, in_ctx) in enumerate(contexts.items()):
-            joins.append(_branch(b, ci, ctx, in_ctx, attrs, held, rules_n, agg, ctx_kinds))
+            joins.append(_branch(b, ci, ctx, in_ctx, attrs, question, held, rules_n, agg, ctx_kinds))
         keys_used = sorted({attrs_pos for ctx in contexts for attrs_pos in _positions(ctx, grain_names)})
         helpers = []
         for j in keys_used:
@@ -932,8 +938,20 @@ def _windows(b: "_Build", calls: list[formulas.ContextCall], owner: dict[str, st
         group_cols[name] = rsql.Col(rsql.quote(name), kind)
         into.append({"name": name, "expr": sqltext.for_engine(text, b.engine)})
 
+    safe: dict[str, str] = {}
+
+    def key(col: str) -> str:
+        """A column to partition by: BigQuery does not partition by a FLOAT64, so there (only there) a float key goes by its text
+        (the same value, the same text; NULL stays NULL, as a group of its own)."""
+        if b.kinds[col] != rsql.FLOAT or b.engine != "bigquery":  # the others partition by a double (DuckDB tells 0.0 from -0.0 by text)
+            return col
+        if col not in safe:
+            safe[col] = f"__tab_k{len(safe)}"
+            put(ahead, safe[col], f"CAST({rsql.quote(col)} AS VARCHAR)", rsql.TEXT)
+        return safe[col]
+
     for c in calls:
-        part = [cols[a] for a in parts[c.column]]
+        part = [key(cols[a]) for a in parts[c.column]]
         outer = outers[c.column]
         if c.func == "RUNNING":
             mapping: dict[str, ex.Node] = {}
@@ -976,19 +994,42 @@ def _positions(ctx: "semcontext.Context", grain: list[str]) -> list[int]:
 
 
 def _branch(b: "_Build", ci: int, ctx: "semcontext.Context", calls: list[formulas.ContextCall],
-            attrs: list[tuple[str, str]], held: list[tuple[dict, str | None]], rules_n: int,
+            attrs: list[tuple[str, str]], question: Question, held: list[tuple[dict, str | None]], rules_n: int,
             agg: "semagg.AggInput | None", ctx_kinds: dict[str, str]) -> dict:
     """The join of one context's branch to the cells. The branch is the chain again, grouped by the attributes the context
     keeps, over the rows of the question less the filters it takes off (the row rules, the first `rules_n` of `held`, are
     never taken off), with the aggregates of every call that has the context, the arithmetic of each call computed on the
     grouped rows (its column goes into `ctx_kinds`), and the null-safe keys; it is joined to the main's grouped rows on those
-    keys. A branch has no `limit`, and its columns are named with the context's number so that they never meet the main's."""
+    keys. A branch has no `limit`, and its columns are named with the context's number so that they never meet the main's.
+
+    `PREVIOUSYEAR` (`ctx.shift`, the date attribute): the question's filters on that date are written one year earlier (constants,
+    `context.move_filter`; the row rules never move), the rows with no date are left out (they have no year before: they must not
+    meet the cell that has none), the branch is grouped by the question's own grain, UNSHIFTED, and after the grouping (cheap) the
+    date's keys are moved FORWARD one year: `year` + 1, a day or a date the same day a year later (29 February has none, and the
+    rows of that day, which have no day to be compared with, are dropped), a week 364 days later, a quarter or a month as they are.
+    The branch's value of year Y - 1 is then on the key of year Y, where the join finds it."""
     pre = f"__tab_x{ci}_"
     grain_names = [n for n, _ in attrs]
     cols = dict(attrs)
     kept = [cols[k] for k in ctx.kept]
-    # the filters: the rules always, the question's less those the context takes off
+    # the filters: the rules always, the question's less those the context takes off (or moved back a year)
     filters = [*held[:rules_n], *(h for i, h in enumerate(held[rules_n:]) if i not in ctx.removed)]
+    moves: dict[int, str] = {}
+    if ctx.shift is not None:
+        moves = semcontext.key_moves(b.model, grain_names, ctx.shift)
+        filters = list(held[:rules_n])
+        dated: str | None = grain_names[min(moves)] if moves else None
+        for i, f in enumerate(question.filters):
+            if semcontext.shifted(b.model, f, ctx.shift):
+                dated = dated or f.get("attribute")
+                moved_f = semcontext.move_filter(b.model, f)
+                if moved_f is not None:  # `!=` the 29th of February: no day to leave out a year before
+                    filters.append(b.make_filter(moved_f))
+            else:
+                filters.append(held[rules_n + i])
+        _warn_unmoved(b, question, ctx.shift)
+        # the rows with no date have no year before (a column of the date, whichever level the question has)
+        filters.append(b.make_filter({"attribute": dated, "op": "not_null"}))
     aggs: list[formulas.Aggregate] = []
     index: dict[str, str] = {}
     outers = [(c.column, formulas.split(c.arg, aggs, index, prefix=f"{pre}g")) for c in calls]
@@ -1004,10 +1045,28 @@ def _branch(b: "_Build", ci: int, ctx: "semcontext.Context", calls: list[formula
     helpers: list[dict] = []
     left_on: list[str] = []
     right_on: list[str] = []
+    forward: list[dict] = []
+    moved: dict[int, str] = {}
+    for j, how in moves.items():  # the date's keys, one year ahead
+        if how == "same":
+            continue
+        col = cols[grain_names[j]]
+        moved[j] = f"{pre}m{j}"
+        text = {"year": f"{formulas.bracket(col)} + 1",
+                "day": f"DATE(YEAR({formulas.bracket(col)}) + 1, MONTH({formulas.bracket(col)}), DAY({formulas.bracket(col)}))",
+                "week": f'DATEADD("d", 364, {formulas.bracket(col)})'}[how]
+        s_ = sqltext.translator({col: rsql.Col(rsql.quote(col), b.kinds[col])}, b.now)(formulas.parse(text))
+        forward.append({"name": moved[j], "expr": sqltext.for_engine(s_.text, b.engine)})
+    if forward:
+        grouped.ops.append({"type": "compute", "params": {"columns": forward}})
+        # 29 February has no day a year later: its rows are nobody's year before
+        grouped.ops.extend({"type": "filter", "params": {"column": moved[j], "operator": "is_not_null"}}
+                           for j, how in moves.items() if how in ("day", "week"))
     for k, col in zip(ctx.kept, kept):
         j = grain_names.index(k)
-        helpers.append({"name": f"{pre}f{j}", "expr": sqltext.for_engine(sqltext.key_is_null(col), b.engine)})
-        helpers.append({"name": f"{pre}v{j}", "expr": sqltext.for_engine(sqltext.key_or_constant(col, b.kinds[col]), b.engine)})
+        src = moved.get(j, col)
+        helpers.append({"name": f"{pre}f{j}", "expr": sqltext.for_engine(sqltext.key_is_null(src), b.engine)})
+        helpers.append({"name": f"{pre}v{j}", "expr": sqltext.for_engine(sqltext.key_or_constant(src, b.kinds[col]), b.engine)})
         left_on += [f"{NF}{j}", f"{NV}{j}"]
         right_on += [f"{pre}f{j}", f"{pre}v{j}"]
     if not kept:
@@ -1030,6 +1089,40 @@ def _branch(b: "_Build", ci: int, ctx: "semcontext.Context", calls: list[formula
     ops.append({"type": "select", "params": {"columns": [h["name"] for h in helpers] + [v["name"] for v in values]}})
     return {"type": "join", "params": {"how": "left", "left_on": left_on, "right_on": right_on,
                                        "right": {"source": {"bucket": grouped.bucket, "key": grouped.key}, "operations": ops}}}
+
+
+def _fields_of(a) -> set[str]:
+    if a.column:
+        return {f"{a.table}.{a.column}"}
+    try:
+        return ex.fields_of(formulas.parse(a.expression))
+    except formulas.FormulaError:
+        return set()
+
+
+def _derived_from(model: Model, a, date) -> bool:
+    """Whether an attribute is the date's own in another form: it reads the date's column (an attribute calculated from it), or
+    it is an attribute of the date's table when that table is a dimension (a calendar's «Year»), not the facts."""
+    if _fields_of(a) & _fields_of(date):
+        return True
+    return a.table == date.table and model.facts is not None and a.table != model.facts.alias
+
+
+def _warn_unmoved(b: "_Build", question: Question, date_attr: str) -> None:
+    """A filter on an attribute that is no level of the date but sits in the date's own table (a calendar's «Year», an attribute
+    calculated from the date) stays as it is in the year before: it does not know that the date moved, and may leave nothing there.
+    Said once for each such attribute, with the name of the attribute that does move."""
+    date = b.model.attribute(date_attr)
+    for f in question.filters:
+        name = f.get("attribute") if isinstance(f, dict) else None
+        found = b.model.attribute(name) if isinstance(name, str) else None
+        if found is None or date is None or found.name == date.name or not _derived_from(b.model, found, date):
+            continue
+        text = (f"The filter on «{found.name}» is not moved back a year by PREVIOUSYEAR (it is no level of «{date.name}», it is another "
+                f"attribute of the same table): the year before is read with it as it is, and may be empty. Filter on «{date.name}.year» "
+                f"or another level of «{date.name}» instead.")
+        if not any(w.get("code") == "previous_year_filter_not_moved" and w["message"] == text for w in b.warnings):
+            b.warnings.append({"code": "previous_year_filter_not_moved", "message": text})
 
 
 @dataclass

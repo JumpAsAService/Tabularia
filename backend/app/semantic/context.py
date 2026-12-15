@@ -6,6 +6,11 @@ question's filters (`removed`). That pair is a **context**: two calls with the s
 chain, whatever function asked for it. A context equal to the cell's own (every attribute kept, no filter left out) is no
 branch: the value is the cell's.
 
+`PREVIOUSYEAR(m)` is a branch whose context also moves a date (`shift`: the date attribute): the filters on that date go back
+one year as constants, the branch groups by the question's own grain, and its date keys are moved FORWARD one year after the
+grouping (`key_moves`), so that the previous year's value lands on the cell of the year it is compared with. Moving the
+rows' levels after the grouping and not the rows' dates before is what keeps 29 February in its year.
+
 `RUNNING(m)` and `PREVIOUS(m)` make no branch: they are windows over the already grouped rows, in the order of the answer,
 and what `partition` says is the group they restart in.
 
@@ -15,8 +20,12 @@ cannot be answered because of a name or because there are too many views of the 
 """
 from __future__ import annotations
 
+import calendar
+import re
 from dataclasses import dataclass
+from datetime import date, timedelta
 
+from app.semantic import sqltext
 from app.semantic.formulas import ContextCall
 from app.semantic.model import Model, ModelError
 
@@ -28,9 +37,10 @@ MAX_WINDOWS = 8  # the most window columns (running parts and previous values) o
 class Context:
     kept: tuple[str, ...]  # the question's attributes the branch groups by, in the order of the question's grain
     removed: tuple[int, ...]  # the positions in the question's filters of those the branch leaves out
+    shift: str | None = None  # the date attribute moved back one year (PREVIOUSYEAR): its filters, and its keys forward
 
     def is_own(self, grain: list[str]) -> bool:
-        return not self.removed and set(self.kept) == set(grain)
+        return not self.removed and self.shift is None and set(self.kept) == set(grain)
 
 
 def _attribute_of(model: Model, name: object) -> str | None:
@@ -57,12 +67,199 @@ def _goes(model: Model, filter_: object, names: tuple[str, ...], grain: list[str
     return any(attr == n or (_attribute_of(model, attr) == n) for n in names)
 
 
-def resolve(model: Model, question, call: ContextCall, measure: str) -> Context:
+# the operators of a filter that say which year(s) a question is about (a bound on at least one side)
+_PINNING = ("=", "in", "between", "<", "<=", ">", ">=")
+
+
+def _date_levels(model: Model, name: object) -> tuple[str, str | None] | None:
+    """(the date attribute, the level) a name or a filter's attribute is about, None for what is no date attribute."""
+    if not isinstance(name, str):
+        return None
+    try:
+        a, level = model.level(name)
+    except ModelError:
+        return None
+    return (a.name, level) if a.dates else None
+
+
+def key_moves(model: Model, grain: list[str], date_attr: str) -> dict[int, str]:
+    """How each key of the grain that belongs to the date moves FORWARD one year after the grouping: `year` + 1, `same` for
+    a quarter or a month, `day` the same day a year later (the date itself or its day level), `week` 364 days later.
+    The position in the grain → the move; the keys of other attributes are not in it."""
+    out: dict[int, str] = {}
+    for i, n in enumerate(grain):
+        found = _date_levels(model, n)
+        if found is None or found[0] != date_attr:
+            continue
+        out[i] = {"year": "year", "quarter": "same", "month": "same", "day": "day", "week": "week", None: "day"}[found[1]]
+    return out
+
+
+def shifted(model: Model, f: dict, date_attr: str) -> bool:
+    """Whether a filter of the question is on the date PREVIOUSYEAR follows (any level of it, or the date)."""
+    found = _date_levels(model, f.get("attribute"))
+    return found is not None and found[0] == date_attr
+
+
+def _year_back(text: str, feb29: str = "28") -> str:
+    """An ISO date (or date-time) one year earlier; what is no date is left as it is. The 29th of February has no day a year
+    before (when that year has no 29th): `feb29` says where it goes, the 28th of February or the 1st of March (`move_filter`)."""
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})(.*)$", text, re.S)
+    if m is None:
+        return text
+    y, mo, d = int(m.group(1)) - 1, int(m.group(2)), int(m.group(3))
+    if y < 1:
+        return text
+    if mo == 2 and d == 29 and not calendar.isleap(y):
+        mo, d = (3, 1) if feb29 == "march" else (2, 28)
+    return f"{y:04d}-{mo:02d}-{d:02d}{m.group(4)}"
+
+
+def _is_feb29(text: object) -> bool:
+    return isinstance(text, str) and re.match(r"^\d{4}-02-29", text) is not None and not calendar.isleap(int(text[:4]) - 1)
+
+
+def _weeks_back(text: str) -> str:
+    try:
+        return (date.fromisoformat(text[:10]) - timedelta(days=364)).isoformat() + text[10:]
+    except ValueError:
+        return text
+
+
+def move_filter(model: Model, f: dict) -> dict | None:
+    """A filter on a date attribute written one year earlier, its values being constants: the year level minus one, a day or
+    a date the same day a year before, a week 364 days before; a quarter or a month says nothing of the year and stays. The
+    operator and everything else are the filter's own.
+
+    A 29th of February has no same day a year before (the year before has none): the value goes where the operator keeps its
+    meaning. `<`, `>=` and the first end of `between` go to the 1st of March (`< 29 Feb` is «until 28 Feb», `>= 29 Feb` is
+    «from 1 Mar»), `=`, `in`, `<=`, `>` and the second end of `between` to the 28th, `!=` and `not_in` have no day to leave
+    out and lose the value (None: the filter goes altogether when nothing is left of it)."""
+    found = _date_levels(model, f.get("attribute"))
+    level = found[1] if found else None
+    if level in ("quarter", "month"):
+        return dict(f)
+    op = f.get("op")
+
+    def back(v, feb29="28"):
+        if level == "year":
+            return v - 1 if isinstance(v, (int, float)) and not isinstance(v, bool) else v
+        if not isinstance(v, str):
+            return v
+        return _weeks_back(v) if level == "week" else _year_back(v, feb29)
+
+    out = dict(f)
+    if level != "week" and op in ("!=", "not_in"):
+        for key in ("value", "values"):
+            v = f.get(key)
+            if isinstance(v, list):
+                out[key] = [back(x) for x in v if not _is_feb29(x)]
+            elif v is not None:
+                if _is_feb29(v):
+                    return None
+                out[key] = back(v)
+        return out if out.get("value") is not None or out.get("values") else None
+    first = "march" if op in ("<", ">=") else "28"
+    for key in ("value", "values"):
+        v = f.get(key)
+        if isinstance(v, list):
+            out[key] = [back(x, "march" if (op == "between" and i == 0) else "28") for i, x in enumerate(v)] if op == "between" \
+                else [back(x) for x in v]
+        elif v is not None:
+            out[key] = back(v, first)
+    return out
+
+
+def _pins(model: Model, f: dict) -> bool:
+    """A filter that bounds a date on the year, the day, the week or the date itself, on one side at least (not a month or a
+    quarter, nor «not empty», nor «other than»)."""
+    found = _date_levels(model, f.get("attribute"))
+    return found is not None and f.get("op") in _PINNING and found[1] in ("year", "day", "week", None)
+
+
+def _date_of(model: Model, question, call: ContextCall, measure: str, kinds: dict[str, str] | None) -> str:
+    """The date attribute `PREVIOUSYEAR` follows for this question: the one it names, or the only one the question uses (its
+    levels in the grain, or its filters). ModelError with the sentence of the spec when there is none, when there are two,
+    when the year is not known (the months or quarters of every year together) or a date-time is grouped by itself."""
+    grain = list(question.attributes)
+    where = f"PREVIOUSYEAR in «{measure}»"
+    # the dates the question is about: those of its rows and of the filters that say which year (a filter that does not, such as
+    # «not empty», says nothing and is not a second date); only when nothing else tells, any filter on a date
+    strong: list[str] = []
+    weak: list[str] = []
+    for n, f in [*((n, None) for n in grain), *((f.get("attribute"), f) for f in question.filters if isinstance(f, dict))]:
+        found = _date_levels(model, n)
+        if found is None:
+            continue
+        if found[0] not in weak:
+            weak.append(found[0])
+        if (f is None or _pins(model, f)) and found[0] not in strong:
+            strong.append(found[0])
+    used = strong or weak
+    if call.names:
+        name = call.names[0]
+        a = model.attribute(name)
+        if a is None or not a.dates:
+            raise ModelError(f"«{name}» is not a date attribute (an attribute with «dates» on): PREVIOUSYEAR follows a date")
+        date_attr = a.name
+    elif len(used) > 1:
+        shown = " and ".join(f"«{u}»" for u in used) if len(used) == 2 else ", ".join(f"«{u}»" for u in used[:-1]) + f" and «{used[-1]}»"
+        written = call.label or measure
+        raise ModelError(f"this question uses {shown}: say which one PREVIOUSYEAR follows, as PREVIOUSYEAR([{written}], \"{used[0]}\")")
+    elif used:
+        date_attr = used[0]
+    else:
+        date_attr = None
+    mine = [n for n in grain if (_date_levels(model, n) or ("", None))[0] == date_attr] if date_attr else []
+    own_filters = [f for f in question.filters if isinstance(f, dict) and date_attr and shifted(model, f, date_attr)]
+    if date_attr is None or not (mine or own_filters):
+        dates = [a.name for a in model.attributes if a.dates]
+        first = date_attr or (dates[0] if dates else "date")
+        if len(dates) > 1 and date_attr is None:
+            names = " or ".join(f"«{d}»" for d in dates[:3])
+            raise ModelError(f"{where} needs a date: group by a level of {names} ({first}.year, {first}.month, …) or filter on it; "
+                             "this question does neither")
+        raise ModelError(f"{where} needs a date: group by a level of «{first}» ({first}.year, {first}.month, …) or filter on it; "
+                         "this question does neither")
+    moves = key_moves(model, grain, date_attr)
+    plain = [grain[i] for i, m in moves.items() if _date_levels(model, grain[i])[1] is None]  # type: ignore[index]
+    if kinds is not None and any(kinds.get(n) == sqltext.DATETIME for n in plain):
+        raise ModelError(f"{where}: «{plain[0]}» is a date-time grouped by itself: ask its day level («{plain[0]}.day»), "
+                         "a year before is counted in days")
+    levels = {(_date_levels(model, n) or ("", None))[1] for n in [*mine, *(f.get("attribute") for f in own_filters)]}
+    if "week" in levels and (None in levels or "day" in levels):
+        raise ModelError(f"{where}: this question uses the week of «{date_attr}» together with its days or its date: a week goes back "
+                         "364 days and a day to the same day a year before, so the two would not agree: ask by week only, or by day only")
+    in_rows = any(m in ("year", "day", "week") for m in moves.values())
+    # with no year, day, week or date in the rows only a CLOSED filter fixes the year: an open end (`>= 2026-01-01`) would let the
+    # current year in at the top of the year before, whose own end is moved back and so is no end at all
+    closed = [f for f in own_filters if _pins(model, f) and f.get("op") in ("=", "in", "between")]
+    bounded = {"low": False, "high": False}
+    for f in own_filters:
+        if _pins(model, f):
+            bounded["low"] |= f.get("op") in (">", ">=")
+            bounded["high"] |= f.get("op") in ("<", "<=")
+    if not (in_rows or closed or (bounded["low"] and bounded["high"])):
+        months = [grain[i] for i, m in moves.items() if m == "same"]
+        if any(_pins(model, f) for f in own_filters):
+            raise ModelError(f"{where}: this question filters «{date_attr}» with a start or an end only, and shows no year, day or "
+                             f"week: close the period (a start and an end, or =, in, between) or add «{date_attr}.year» to the rows")
+        shows = "shows" if months else "filters"
+        what = "months" if any(n.endswith(".month") for n in months or [str(f.get("attribute")) for f in own_filters]) else "quarters"
+        raise ModelError(f"{where}: this question {shows} the {what} of every year together, so there is no year before: add "
+                         f"«{date_attr}.year» to the rows or filter the year")
+    return date_attr
+
+
+def resolve(model: Model, question, call: ContextCall, measure: str, kinds: dict[str, str] | None = None) -> Context:
     """The context of a call, for this question. ModelError, naming the measure, for an attribute the question does not
-    group by (`TOTAL`, `PERCENT`: the cell has no value of it to keep)."""
+    group by (`TOTAL`, `PERCENT`: the cell has no value of it to keep) and for the questions PREVIOUSYEAR has no meaning in.
+    `kinds`: the kind of each attribute of the grain (compile.py knows them), to refuse a date-time grouped by itself."""
     grain = list(question.attributes)
     across = [a for a in grain if a in set(getattr(question, "across", []))]
     rows = [a for a in grain if a not in across]
+    if call.func == "PREVIOUSYEAR":
+        return Context(tuple(grain), (), _date_of(model, question, call, measure, kinds))
     if call.func == "UNFILTERED":
         removed = tuple(i for i, f in enumerate(question.filters) if _goes(model, f, call.names, grain))
         return Context(tuple(grain), removed)

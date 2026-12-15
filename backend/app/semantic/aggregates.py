@@ -23,7 +23,7 @@ the tables give (the tests compare the two on every engine). What makes an aggre
   and the aggregate has no row of that attribute any more;
 - COUNTDISTINCT unless the question's groups are exactly the grain (the distinct values of two groups
   cannot be added; there are no approximate counts); a measure that looks outside its cell (`TOTAL`, `PERCENT`,
-  `UNFILTERED`, compile.py) reads the data once more for each context, and every one of those reads must be covered by
+  `UNFILTERED`, `PREVIOUSYEAR`, compile.py) reads the data once more for each context, and every one of those reads must be covered by
   these same rules, with the groups of its own: `TOTAL([Clienti])` is read from the tables, `[Ricavi] / TOTAL([Ricavi])`
   is answered from an aggregate that covers the question; `RUNNING` and `PREVIOUS` read no more data: they are windows
   over the grouped rows, and their parts (an average as its sum and its count) are those the aggregate holds;

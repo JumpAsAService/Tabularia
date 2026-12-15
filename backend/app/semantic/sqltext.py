@@ -28,7 +28,7 @@ What differs from a report on purpose:
 - `UPPER` and `LOWER` are the engine's own case mapping (ß stays ß), not Python's.
 - `TODAY()` is the day the question was compiled, written as a constant.
 
-`CONTEXT_FUNCTIONS` (`TOTAL`, `PERCENT`, `UNFILTERED`, `RUNNING`, `PREVIOUS`) are the closed list of what a measure may call
+`CONTEXT_FUNCTIONS` (`TOTAL`, `PERCENT`, `UNFILTERED`, `RUNNING`, `PREVIOUS`, `PREVIOUSYEAR`) are the closed list of what a measure may call
 that looks outside its cell: they are not SQL of a row and are not in `FUNCTIONS`; the compiler cuts them out of the measure
 and computes each with a branch of the chain (compile.py) or, for the two `WINDOW_FUNCTIONS`, with a window over the grouped
 rows. `PERCENT`, `RUNNING` and `PREVIOUS` are no longer in `REFUSED`: they mean in a model what they mean in a report, over
@@ -63,10 +63,12 @@ FUNCTIONS = SCALAR_FUNCTIONS | AGGREGATE_FUNCTIONS
 # The «context functions»: measures that look outside their cell (docs/specs/semantic-measures-context.md). They are
 # neither scalar nor aggregate and are not written as SQL of a row: `formulas.cut_context` cuts them out of a measure, the
 # question's compiler computes each one with a branch of the chain. name → (fewest, most arguments): the first is a
-# measure, the others the quoted names of attributes of the model. PERCENT has the reports' name and meaning; TOTAL and
-# UNFILTERED are the model's own (a report refuses them: `expressions.MODEL_ONLY`).
+# measure, the others the quoted names of attributes of the model (PREVIOUSYEAR: at most one, a date attribute). PERCENT,
+# RUNNING and PREVIOUS have the reports' names and meanings; TOTAL, UNFILTERED and PREVIOUSYEAR are the model's own (a report
+# refuses them: `expressions.MODEL_ONLY`).
 CONTEXT_FUNCTIONS: dict[str, tuple[int, int | None]] = {"TOTAL": (1, None), "PERCENT": (1, None), "UNFILTERED": (1, None),
-                                                          "RUNNING": (1, None), "PREVIOUS": (1, None)}
+                                                          "RUNNING": (1, None), "PREVIOUS": (1, None),
+                                                          "PREVIOUSYEAR": (1, 2)}
 # of them, those that are worked out over the rows of the answer in their order (a window over the grouped rows) and not
 # by a branch of the chain: `RUNNING` accumulates the parts of its measure, `PREVIOUS` is its value on the row above
 WINDOW_FUNCTIONS = frozenset({"RUNNING", "PREVIOUS"})
@@ -346,13 +348,16 @@ def for_engine(text: str, engine: str) -> str:
 
 # ── the texts of the windows and of the null-safe keys (the probe of tests/test_semantic_windows_probe.py) ──
 # A window runs on rows that are already grouped: its order is the question's own order, the attributes ascending
-# after it, NULLs last, which is what makes it unique (no tie is broken by the engine). The frame is always written.
+# after it, NULLs last (a flag key, see `_window`), which is what makes it unique (no tie is broken by the engine). The frame is always written.
 def _window(partition: list[str], order: list[tuple[str, bool]], frame: str) -> str:
     parts = []
     if partition:
         parts.append("PARTITION BY " + ", ".join(rsql.quote(c) for c in partition))
     if order:
-        parts.append("ORDER BY " + ", ".join(f"{rsql.quote(c)} {'DESC' if desc else 'ASC'} NULLS LAST" for c, desc in order))
+        # NULLs last, written as a key of its own: BigQuery's text (sqlglot) drops `NULLS LAST` from the window of an aggregate
+        # and its ASC puts NULLs first; the flag says the same on the four engines
+        parts.append("ORDER BY " + ", ".join(
+            f"CASE WHEN {rsql.quote(c)} IS NULL THEN 1 ELSE 0 END ASC, {rsql.quote(c)} {'DESC' if desc else 'ASC'}" for c, desc in order))
     return f"OVER ({' '.join([*parts, frame])})"
 
 

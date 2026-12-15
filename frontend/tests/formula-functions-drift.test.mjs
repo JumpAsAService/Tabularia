@@ -74,8 +74,9 @@ test('the context functions of a model have the arity of CONTEXT_FUNCTIONS (the 
   for (const m of body.matchAll(/"([A-Z]+)": \((\d+), (\d+|None)\)/g)) {
     const f = FUNCTIONS.find((x) => x.name === m[1])
     assert.ok(f, m[1])
-    if (f.scope === 'both') continue
-    assert.deepEqual([f.min, f.max], [Number(m[2]), m[3] === 'None' ? null : Number(m[3])], m[1])
+    // a function of both places has its own arguments in a model (`model.max`): that is what CONTEXT_FUNCTIONS says
+    const max = f.scope === 'both' ? (f.model ? f.model.max : f.max) : f.max
+    assert.deepEqual([f.min, max], [Number(m[2]), m[3] === 'None' ? null : Number(m[3])], m[1])
   }
 })
 
@@ -85,7 +86,7 @@ test('every function has its words in the five languages, and the three of both 
     for (const f of FUNCTIONS) assert.ok(key(tree, `reportDesigner.fn.${f.name}`), `${lang}: reportDesigner.fn.${f.name}`)
     for (const f of ['PERCENT', 'RUNNING', 'PREVIOUS']) assert.ok(key(tree, `reportDesigner.fnModel.${f}`), `${lang}: fnModel.${f}`)
     for (const k of ['modelOnly', 'reportOnly']) assert.ok(key(tree, `reportDesigner.expr.${k}`), `${lang}: ${k}`)
-    for (const k of ['looksOutside', 'looksOutsideShort', 'looksOutsideHelp', 'looksOutsideOrder', 'looksOutsideAdds']) assert.ok(key(tree, `semanticDesigner.${k}`), `${lang}: ${k}`)
+    for (const k of ['looksOutside', 'looksOutsideShort', 'looksOutsideHelp', 'looksOutsideOrder', 'looksOutsideAdds', 'looksOutsideDate', 'followsSort', 'followsSortHelp']) assert.ok(key(tree, `semanticDesigner.${k}`), `${lang}: ${k}`)
   }
 })
 
@@ -93,6 +94,10 @@ test('the editor refuses a function of the other place, and the report and the m
   const ctx = (m) => ({ fields: null, params: [], mode: m })
   assert.equal(checkExpression('TOTAL(SUM([a]))', ctx('report'))?.code, 'modelOnly')
   assert.equal(checkExpression('UNFILTERED(SUM([a]))', ctx('report'))?.code, 'modelOnly')
+  assert.equal(checkExpression('PREVIOUSYEAR(SUM([a]))', ctx('report'))?.code, 'modelOnly')
+  assert.equal(checkExpression('PREVIOUSYEAR([Sales])', ctx('model')), null)
+  assert.equal(checkExpression('PREVIOUSYEAR([Sales], "Order date")', ctx('model')), null)
+  assert.equal(checkExpression('PREVIOUSYEAR([Sales], "Order date", "Region")', ctx('model'))?.code, 'arity')
   assert.equal(checkExpression('TOTAL([Sales])', ctx('model')), null)
   assert.equal(checkExpression('PERCENT([Sales], "Region")', ctx('model')), null)
   assert.equal(checkExpression('PERCENT(SUM([a]))', ctx('report')), null)
@@ -106,7 +111,7 @@ test('the editor refuses a function of the other place, and the report and the m
   assert.equal(checkExpression('RUNNING(SUM([a]), "x")', ctx('report'))?.code, 'arity')
   assert.equal(checkExpression('RUNNING(SUM([a]))', ctx('report')), null)
   assert.equal(checkExpression('SUM([a])', ctx('model')), null)
-  assert.ok(!functionsFor('report').some((f) => f.name === 'TOTAL' || f.name === 'UNFILTERED'))
+  assert.ok(!functionsFor('report').some((f) => f.name === 'TOTAL' || f.name === 'UNFILTERED' || f.name === 'PREVIOUSYEAR'))
   assert.ok(functionsFor('model').some((f) => f.name === 'TOTAL'))
 })
 
@@ -115,4 +120,5 @@ test('a measure that looks outside its cell is told by the calls it has', () => 
   assert.deepEqual(contextCalls('SUM([t.a])'), [])
   assert.deepEqual(contextCalls('UNFILTERED([Sales], "Year")'), ['UNFILTERED'])
   assert.deepEqual(contextCalls('[Sales] - PREVIOUS([Sales]) + running([Sales])'), ['PREVIOUS', 'RUNNING'])
+  assert.deepEqual(contextCalls('[Sales] / PREVIOUSYEAR([Sales]) - 1'), ['PREVIOUSYEAR'])
 })

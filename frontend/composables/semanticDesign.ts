@@ -4,6 +4,7 @@
 // returns a new model and leaves the old one alone, so the page can hold an undo and compare a
 // draft with what was saved.
 import { fieldKind } from '~/composables/reportDesignModel'
+import { highlightTokens, ORDER_CALLS } from '~/composables/reportExpressions'
 import type {
   SemanticAsk, SemanticChecked, SemanticFilter, SemanticLastCheck, SemanticProblem, SemanticRuleWriters, SemanticWarning,
 } from '~/composables/useSemanticModels'
@@ -59,6 +60,19 @@ const list = (m: SmModel, k: string): any[] => (Array.isArray(m[k]) ? m[k] : [])
 export const tablesOf = (m: SmModel): SmTable[] => list(m, 'tables')
 export const attributesOf = (m: SmModel): SmAttribute[] => list(m, 'attributes')
 export const measuresOf = (m: SmModel): SmMeasure[] => list(m, 'measures')
+
+/** Whether a measure works in the order of the answer (RUNNING or PREVIOUS in its formula, or in a measure it names, however
+ *  deep): the answer cannot be sorted by it, because it runs over the order of the sort. */
+export function followsSort(model: SmModel, name: string, seen: Set<string> = new Set()): boolean {
+  if (seen.has(name)) return false
+  seen.add(name)
+  const expr = measuresOf(model).find((x) => x.name === name)?.expression ?? ''
+  for (const t of highlightTokens(expr)) {
+    if (t.kind === 'fn' && ORDER_CALLS.has(t.text.toUpperCase())) return true
+    if (t.kind === 'field' && t.text.endsWith(']') && followsSort(model, t.text.slice(1, -1).replaceAll(']]', ']'), seen)) return true
+  }
+  return false
+}
 export const hierarchiesOf = (m: SmModel): SmHierarchy[] => list(m, 'hierarchies')
 export const rowRulesOf = (m: SmModel): SmRowRule[] => list(m, 'row_rules')
 export const aggregatesOf = (m: SmModel): SmAggregate[] => list(m, 'aggregates')
