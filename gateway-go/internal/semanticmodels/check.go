@@ -28,7 +28,10 @@ const (
 	MaxHierarchies = 100
 	MaxLevels      = 20
 	MaxKeyPairs    = 8
-	MaxRowRules    = 20
+	// MaxManyJoins is how many joins may be many-to-many (a bridge table): each is a way a fact row is counted in
+	// several groups, and the engine's chain deduplicates for each.
+	MaxManyJoins = 4
+	MaxRowRules  = 20
 	// MaxAggregates is how many aggregate tables a model may have: each is a file written at every run and a
 	// candidate the engine looks at for every question.
 	MaxAggregates = 20
@@ -122,9 +125,11 @@ type Table struct {
 }
 
 // Join says «from» which table, on which pairs of columns [column of from, column of this table].
+// Many: the table has many rows for one key of «from» (a bridge); what is beyond it counts a fact row once in each group.
 type Join struct {
 	From string
 	On   [][2]string
+	Many bool
 }
 
 // Attribute is what a question groups and filters by: a column, or a row-level expression.
@@ -450,8 +455,9 @@ func (c *checker) definition(top any, publish bool) *Definition {
 		}
 		if jv, present := to["join"]; !present || jv == nil {
 			c.add(join(path, "join"), it, "A table other than the facts must say how it joins")
-		} else if jo, _ := c.object(jv, join(path, "join"), it, "from", "on"); jo != nil {
+		} else if jo, _ := c.object(jv, join(path, "join"), it, "from", "on", "many"); jo != nil {
 			j := &Join{From: c.str(jo, "from", join(path, "join"), it, true, MaxAlias)}
+			j.Many = c.boolean(jo, "many", join(path, "join"), it)
 			for k, pv := range c.list(jo, "on", join(path, "join"), it, MaxKeyPairs) {
 				pp := index(join(join(path, "join"), "on"), k)
 				pair, isList := pv.([]any)
@@ -485,6 +491,7 @@ func (c *checker) definition(top any, publish bool) *Definition {
 		def.Tables = []Table{}
 	}
 	c.joinTree(def, aliases)
+	c.manyJoins(def)
 	c.diagram(o, aliases)
 
 	// attributes and measures share one namespace: a question names either
@@ -701,6 +708,9 @@ func (c *checker) aggregates(o map[string]any, def *Definition, attrs map[string
 			if !levelExists(s, attrs) {
 				c.add(gp, it, "«%s» is no attribute of the model, nor a date level of one that has «dates»: a date level is written <attribute>.<%s>",
 					s, strings.Join(DateLevels, "|"))
+			} else if def.BeyondMany(attributeOf(s, attrs).Table) {
+				c.add(gp, it, "«%s» is beyond a many-to-many join: an aggregate holds one row of the facts in one group, and an attribute across a bridge "+
+					"puts it in several; ask it from the model's own tables", s)
 			}
 			a.Grain = append(a.Grain, s)
 		}
@@ -823,6 +833,94 @@ func levelExists(s string, attrs map[string]Attribute) bool {
 		}
 	}
 	return false
+}
+
+// attributeOf is the attribute a name stands for: the attribute itself, or the one whose date level it is.
+func attributeOf(s string, attrs map[string]Attribute) Attribute {
+	if a, ok := attrs[s]; ok {
+		return a
+	}
+	name, _, _ := strings.Cut(s, ".")
+	return attrs[name]
+}
+
+// BeyondMany says whether a table is reached through a many-to-many join: its own, or one of the tables on its way to
+// the facts. What is across one has several rows for a fact row, so a question that groups or filters by it counts a
+// fact row once in each group, and the materialized table (one row for each fact row) does not hold it.
+func (d *Definition) BeyondMany(alias string) bool {
+	byAlias := map[string]Table{}
+	for _, t := range d.Tables {
+		byAlias[t.Alias] = t
+	}
+	for steps := 0; steps <= len(d.Tables); steps++ {
+		t, ok := byAlias[alias]
+		if !ok || t.Join == nil {
+			return false
+		}
+		if t.Join.Many {
+			return true
+		}
+		alias = t.Join.From
+	}
+	return false // a circle: said by joinTree
+}
+
+// NeedsTables says whether a question cannot be asked of the materialized table and must read the model's own tables:
+// it names (as an attribute of its rows or columns, or in a filter) an attribute that is beyond a many-to-many join, or
+// the model has a row rule on one. The wide table has a row for each fact row and holds none of them. `filters` are the
+// filters as they came, raw: only their `attribute` is read.
+func (d *Definition) NeedsTables(attributes, columns []string, filters []json.RawMessage) bool {
+	attrs := map[string]Attribute{}
+	for _, a := range d.Attributes {
+		attrs[a.Name] = a
+	}
+	beyond := func(name string) bool {
+		a, ok := attrs[name]
+		if !ok {
+			base, _, _ := strings.Cut(name, ".")
+			a, ok = attrs[base]
+		}
+		return ok && d.BeyondMany(a.Table)
+	}
+	for _, r := range d.RowRules {
+		if beyond(r.Attribute) {
+			return true
+		}
+	}
+	for _, n := range append(append([]string{}, attributes...), columns...) {
+		if beyond(n) {
+			return true
+		}
+	}
+	for _, raw := range filters {
+		var f struct {
+			Attribute string `json:"attribute"`
+		}
+		if json.Unmarshal(raw, &f) == nil && beyond(f.Attribute) {
+			return true
+		}
+	}
+	return false
+}
+
+// manyJoins checks the many-to-many joins: at most MaxManyJoins, and none from a table that is itself beyond one (one
+// bridge on a path keeps the meaning simple).
+func (c *checker) manyJoins(def *Definition) {
+	count := 0
+	for i, t := range def.Tables {
+		if t.Join == nil || !t.Join.Many {
+			continue
+		}
+		count++
+		path := join(join(index("tables", i), "join"), "many")
+		it := "table «" + t.Alias + "»"
+		if count > MaxManyJoins {
+			c.add(path, it, "A model has at most %d many-to-many joins", MaxManyJoins)
+		}
+		if def.BeyondMany(t.Join.From) {
+			c.add(path, it, "«%s» is already beyond a many-to-many join: there is one bridge on a path, so a many-to-many join cannot start from it", t.Join.From)
+		}
+	}
 }
 
 // joinTree checks that every dimension joins from a table of the model and that the joins make

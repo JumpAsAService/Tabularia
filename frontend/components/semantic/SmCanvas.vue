@@ -149,7 +149,7 @@ const badTables = computed(() => {
 })
 const edges = computed(() => joinEdges(props.model, at.value, shownColumns).map((e) => {
   const on = props.selection?.kind === 'join' && props.selection.key === e.table
-  const classes = [on ? 'sel' : '', badTables.value.has(e.table) ? 'bad' : ''].filter(Boolean).join(' ')
+  const classes = [on ? 'sel' : '', badTables.value.has(e.table) ? 'bad' : '', e.many ? 'many' : ''].filter(Boolean).join(' ')
   return {
     id: e.id,
     source: e.source,
@@ -158,8 +158,10 @@ const edges = computed(() => joinEdges(props.model, at.value, shownColumns).map(
     targetHandle: e.targetHandle,
     selectable: true,
     focusable: true,
-    ariaLabel: t('semanticDesigner.edgeLabel', { join: e.label }),
+    ariaLabel: t(e.many ? 'semanticDesigner.edgeLabelMany' : 'semanticDesigner.edgeLabel', { join: e.label }),
     class: classes,
+    // a many-to-many join is drawn thicker, with the infinity mark at the end where the many rows are
+    ...(e.many ? { label: '∞', labelShowBg: true, labelBgPadding: [3, 1] as [number, number], labelBgBorderRadius: 6 } : {}),
     markerEnd: { type: MarkerType.ArrowClosed, color: on ? 'var(--accent)' : MARK, width: 16, height: 16 },
   }
 }))
@@ -480,6 +482,9 @@ defineExpose({ fit })
 @media (hover: hover) and (pointer: fine) { .smc :deep(.vue-flow__edge:hover .vue-flow__edge-path) { stroke: var(--accent); } }
 .smc :deep(.vue-flow__edge.sel .vue-flow__edge-path), .smc :deep(.vue-flow__edge.selected .vue-flow__edge-path) { stroke: var(--accent); stroke-width: 2.6; }
 .smc :deep(.vue-flow__edge.bad .vue-flow__edge-path) { stroke: var(--danger); }
+.smc :deep(.vue-flow__edge.many .vue-flow__edge-path) { stroke-width: 3.5; }
+.smc :deep(.vue-flow__edge.many .vue-flow__edge-text) { fill: var(--text); font-size: 15px; font-weight: 600; }
+.smc :deep(.vue-flow__edge.many .vue-flow__edge-textbg) { fill: var(--bg); }
 .smc :deep(.vue-flow__edge:focus-visible) { outline: none; }
 .smc :deep(.vue-flow__edge:focus-visible .vue-flow__edge-path) { stroke: var(--accent); stroke-width: 2.6; }
 .smc :deep(.vue-flow__connection-path) { stroke: var(--accent); stroke-width: 1.8; stroke-dasharray: 5 4; }

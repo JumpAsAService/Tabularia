@@ -724,8 +724,10 @@ func (s *smAsk) answer() {
 	// A materialized model's published version is asked over the table its run wrote (the engine's `flat`) when the
 	// datasource is, as it stands, what a run wrote from this very version (spec «Materializing (piece 6)»); any
 	// other case (published again since, the datasource gone or unreadable, the draft) is asked over the model's own tables.
+	// A question that uses an attribute beyond a many-to-many join (a bridge) is asked over the tables too: the wide table
+	// has one row for each fact row and holds none of them.
 	var flat *semanticmodels.Flat
-	if !s.draft && def.Mode == semanticmodels.ModeMaterialized {
+	if !s.draft && def.Mode == semanticmodels.ModeMaterialized && !def.NeedsTables(s.in.Attributes, s.in.Columns, s.in.Filters) {
 		if flat, err = semanticmodels.FlatFor(ctx, authority, d.DB, m, *m.PublishedVersion); err != nil {
 			s.failed(err)
 			return

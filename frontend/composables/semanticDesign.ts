@@ -9,7 +9,8 @@ import type {
 } from '~/composables/useSemanticModels'
 
 export type SmModel = Record<string, any>
-export interface SmJoin { from: string, on: [string, string][] }
+/** `many`: the table has many rows for one key of `from` (a bridge): what is beyond it counts a fact row once in each group. */
+export interface SmJoin { from: string, on: [string, string][], many?: boolean }
 export interface SmTable { alias: string, datasource_id: number, join?: SmJoin }
 export interface SmAttribute {
   name: string
@@ -179,13 +180,48 @@ export function removeTable(m: SmModel, alias: string, opts: { toLoose?: boolean
   return { model: dropAttributeUses(next, lost), tables: gone, attributes: lost, rules, semi }
 }
 
-export function setJoin(m: SmModel, alias: string, patch: Partial<{ from: string, datasource_id: number, on: [string, string][] }>): SmModel {
+export function setJoin(m: SmModel, alias: string, patch: Partial<{ from: string, datasource_id: number, on: [string, string][], many: boolean }>): SmModel {
   const next = clone(m)
   const t = tablesOf(next).find((x) => x.alias === alias)
   if (!t) return next
   if (patch.datasource_id !== undefined) t.datasource_id = patch.datasource_id
-  if (patch.from !== undefined || patch.on !== undefined) t.join = { from: patch.from ?? t.join?.from ?? '', on: patch.on ?? t.join?.on ?? [] }
+  if (patch.from !== undefined || patch.on !== undefined || patch.many !== undefined) {
+    const many = patch.many ?? t.join?.many
+    // `many` is written only when it is true: a model that has none keeps the JSON it had
+    t.join = { from: patch.from ?? t.join?.from ?? '', on: patch.on ?? t.join?.on ?? [], ...(many ? { many: true } : {}) }
+  }
   return next
+}
+
+// ── many-to-many: a bridge table ─────────────────────────────────────────────
+
+/** The most joins of a model that may be many-to-many (the gateway's own limit). */
+export const MAX_MANY_JOINS = 4
+
+/** Whether a table is reached through a many-to-many join: its own, or one of the tables on its way to the facts. */
+export function beyondMany(m: SmModel, alias: string): boolean {
+  const byAlias = new Map(tablesOf(m).map((t) => [t.alias, t]))
+  let cur = byAlias.get(alias)
+  for (let steps = 0; cur?.join && steps <= byAlias.size; steps++) {
+    if (cur.join.many) return true
+    cur = byAlias.get(cur.join.from)
+  }
+  return false
+}
+
+/** Whether an attribute (or one of its date levels) is beyond a many-to-many join: its rows do not add up to the total. */
+export function attributeBeyondMany(m: SmModel, name: string): boolean {
+  const a = attributesOf(m).find((x) => x.name === name) ?? attributesOf(m).find((x) => x.dates && name.startsWith(`${x.name}.`))
+  return !!a && beyondMany(m, a.table)
+}
+
+/** Why a join cannot be made many-to-many (null when it can): the model has as many as it may, or the table it joins
+ * from is already beyond one (one bridge on a path). A join that is many already may always be turned off. */
+export function manyRefusal(m: SmModel, alias: string): 'full' | 'beyond' | null {
+  const t = tablesOf(m).find((x) => x.alias === alias)
+  if (!t?.join || t.join.many) return null
+  if (beyondMany(m, t.join.from)) return 'beyond'
+  return tablesOf(m).filter((x) => x.join?.many).length >= MAX_MANY_JOINS ? 'full' : null
 }
 
 /** The tables a table may join from: every one but itself and the ones that hang from it (that
@@ -367,9 +403,17 @@ export function withoutDiagram(m: SmModel): SmModel {
 
 // ── attributes, measures, hierarchies ────────────────────────────────────────
 
+/** The first name of an attribute made of a column: «Order date», and «Order date (calendar_2)» when the table is a
+ * role of a datasource that is on the canvas under another alias too: two roles of one table are told apart by their alias. */
+export function defaultAttributeName(m: SmModel, table: string, column: string): string {
+  const ds = tableDatasource(m, table)
+  const shared = ds !== null && canvasTables(m).some((t) => t.alias !== table && t.datasource_id === ds)
+  return shared ? `${labelOfColumn(column)} (${table})` : labelOfColumn(column)
+}
+
 export function addAttribute(m: SmModel, a: { table: string, column: string, dates?: boolean, name?: string }): SmModel {
   const next = clone(m)
-  const name = uniqueName(a.name ?? labelOfColumn(a.column), itemNames(next))
+  const name = uniqueName(a.name ?? defaultAttributeName(next, a.table, a.column), itemNames(next))
   next.attributes = [...attributesOf(next), { name, table: a.table, column: a.column, ...(a.dates ? { dates: true } : {}) }]
   return a.dates ? withDateHierarchy(next, name) : next
 }

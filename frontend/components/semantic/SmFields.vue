@@ -4,7 +4,7 @@
 // their buttons or with Enter on them (a hierarchy goes to the rows at its first level, to be drilled down). What each is made of is edited in the Diagram tab.
 import { useI18n } from 'vue-i18n'
 import { CalendarDays, Columns3, Hash, ListTree, Ruler, Plus } from 'lucide-vue-next'
-import { DATE_LEVELS, allTables, attributesOf, hierarchiesOf, measuresOf, type SmModel } from '~/composables/semanticDesign'
+import { DATE_LEVELS, allTables, attributesOf, beyondMany, hierarchiesOf, measuresOf, type SmModel } from '~/composables/semanticDesign'
 import { endSemanticDrag, startSemanticDrag } from '~/composables/semanticDrag'
 
 const props = defineProps<{ model: SmModel }>()
@@ -68,7 +68,8 @@ function onItemKey(e: KeyboardEvent, area: 'rows' | 'values' | 'columns', name: 
     </section>
 
     <section v-for="tb in tables()" :key="tb.alias" class="grp" :aria-label="tb.alias">
-      <h2 class="mono">{{ tb.alias }}</h2>
+      <h2 class="mono">{{ tb.alias }} <span v-if="beyondMany(model, tb.alias)" class="tag many" :title="$t('semanticDesigner.manyHint')">{{ $t('semanticDesigner.manyBadge') }}</span></h2>
+      <p v-if="beyondMany(model, tb.alias)" class="muted small">{{ $t('semanticDesigner.manyHint') }}</p>
       <ul class="flat">
         <li v-for="a in attrsOf(tb.alias)" :key="a.name" class="row">
           <div class="item" role="button" tabindex="0" draggable="true" :aria-label="a.name" :aria-description="$t('semanticDesigner.itemKeys')"

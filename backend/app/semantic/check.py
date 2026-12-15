@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 
 from app.reports import expressions as ex
 from app.semantic import formulas, sqltext
-from app.semantic.model import TAKES, Model, ModelError, Schema
+from app.semantic.model import MAX_MANY, TAKES, Model, ModelError, Schema
 
 _FAMILY = {sqltext.INT: "number", sqltext.FLOAT: "number", sqltext.TEXT: "text", sqltext.DATE: "date",
            sqltext.DATETIME: "date", sqltext.BOOL: "condition"}
@@ -81,6 +81,25 @@ def check_fields(model: Model, schemas: dict[str, Schema | None], names: set[str
     return None
 
 
+def beyond_many_field(model: Model, names: set[str]) -> str | None:
+    """The first field of `names` (a measure's aggregated columns) that is on a table reached through a `many` join."""
+    for name in sorted(names):
+        parts = split_field(name)
+        if parts is not None and model.table(parts[0]) is not None:
+            try:
+                if model.crosses_many(parts[0]):
+                    return name
+            except ModelError:
+                continue
+    return None
+
+
+def beyond_many_message(measure: str, field: str) -> str:
+    return (f"measure «{measure}» reads [{field}], which is beyond a many-to-many join: a measure reads the facts and the tables "
+            "reached without crossing one, because a fact row would be counted once for each of its rows there. "
+            "Use that column as an attribute or a filter instead")
+
+
 def check_model(model: Model, schemas: dict[str, Schema | None], permissions: list[Schema | None] | None = None) -> list[Problem]:
     """Every problem of the model, sorted by path."""
     c = Checked()
@@ -126,6 +145,8 @@ def check_model(model: Model, schemas: dict[str, Schema | None], permissions: li
             if len(kinds) == 2 and kinds[0] != kinds[1]:
                 c.add(path, item, f"The key «{left}» of «{t.join.from_}» is a {kinds[0]} and «{right}» of «{t.alias}» is a "
                                   f"{kinds[1]}: they would never be equal; convert one of them first")
+
+    _check_many(c, model)
 
     # attributes
     attribute_kinds: dict[str, str] = {}
@@ -194,6 +215,26 @@ def check_model(model: Model, schemas: dict[str, Schema | None], permissions: li
     return sorted(c.problems, key=lambda p: p.path)
 
 
+def _check_many(c: Checked, model: Model) -> None:
+    """The `many` joins (a bridge): at most MAX_MANY, and none from a table that is itself beyond one. One bridge on a
+    path keeps the meaning simple (a fact row is in the groups of one bridge's rows, not of their product)."""
+    count = 0
+    for i, t in enumerate(model.tables):
+        if t.join is None or not t.join.many:
+            continue
+        count += 1
+        path, item = f"tables[{i}].join.many", f"table «{t.alias}»"
+        if count > MAX_MANY:
+            c.add(path, item, f"A model has at most {MAX_MANY} many-to-many joins")
+        try:
+            beyond = model.crosses_many(t.join.from_)
+        except ModelError:
+            continue  # a circle of joins: said at its own table
+        if beyond:
+            c.add(path, item, f"«{t.join.from_}» is already beyond a many-to-many join: there is one bridge on a path, "
+                              "so a many-to-many join cannot start from it")
+
+
 def _check_aggregates(c: Checked, model: Model) -> None:
     """The aggregates: a name each, a grain that is not empty and names attributes (or their date levels) once."""
     seen: set[str] = set()
@@ -207,7 +248,10 @@ def _check_aggregates(c: Checked, model: Model) -> None:
         done: set[str] = set()
         for j, g in enumerate(ag.grain):
             try:
-                model.level(g)
+                a, _ = model.level(g)
+                if model.crosses_many(a.table):
+                    c.add(f"aggregates[{i}].grain[{j}]", item, f"«{g}» is beyond a many-to-many join: an aggregate holds one row of the facts "
+                          "in one group, and an attribute across a bridge puts it in several; ask it from the model's own tables")
             except ModelError as e:
                 c.add(f"aggregates[{i}].grain[{j}]", item, str(e))
             if g in done:
@@ -245,6 +289,9 @@ def _check_semi_additive(c: Checked, model: Model, m, i: int, kinds: dict[str, s
                 pass
             c.add(f"{path}.attribute", item, f"There is no attribute «{attribute}» in the model{hint}")
             continue
+        if model.crosses_many(a.table):
+            c.add(f"{path}.attribute", item, f"The attribute «{attribute}» is beyond a many-to-many join: a fact row has several values of it, "
+                                             "and a semi-additive measure needs one to take the first or the last by")
         if attribute in seen:
             c.add(f"{path}.attribute", item, f"The attribute «{attribute}» is already in the list: each one appears once")
         seen.add(attribute)
@@ -302,6 +349,9 @@ def _check_measure(model: Model, schemas: dict[str, Schema | None], all_fields: 
         problem = check_fields(model, schemas, formulas.aggregate_fields(expanded), None)
         if problem:
             raise formulas.FormulaError(problem)
+        beyond = beyond_many_field(model, formulas.aggregate_fields(expanded))
+        if beyond:
+            raise formulas.FormulaError(beyond_many_message(measure.name, beyond))
         formulas.type_of(expanded, all_fields, aggregates=True)
         _translatable_measure(expanded, all_fields)
     except formulas.FormulaError as e:

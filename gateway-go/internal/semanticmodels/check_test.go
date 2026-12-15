@@ -565,3 +565,111 @@ func TestLooseTablesLiveInTheDiagram(t *testing.T) {
 		t.Fatalf("not refused: %v", problems)
 	})
 }
+
+// Roles and many-to-many (spec «Roles and many-to-many: what was decided»).
+
+// withBridge is `valid` plus a bridge from the facts and a table joined from it.
+func withBridge(m map[string]any) {
+	m["tables"] = append(list(m, "tables"),
+		map[string]any{"alias": "sale_promo", "datasource_id": 20, "join": map[string]any{"from": "sales", "on": []any{[]any{"id", "sale_id"}}, "many": true}},
+		map[string]any{"alias": "promo", "datasource_id": 21, "join": map[string]any{"from": "sale_promo", "on": []any{[]any{"promo_id", "id"}}}})
+	m["attributes"] = append(list(m, "attributes"), map[string]any{"name": "Promozione", "table": "promo", "column": "name"},
+		map[string]any{"name": "Peso", "table": "sale_promo", "column": "weight"})
+}
+
+func TestTwoAliasesOfOneDatasourceAreTwoRolesOfATable(t *testing.T) {
+	def, problems := Check(edited(t, func(m map[string]any) {
+		m["tables"] = append(list(m, "tables"), map[string]any{"alias": "calendar_2", "datasource_id": 9,
+			"join": map[string]any{"from": "sales", "on": []any{[]any{"ship_date", "day"}}}})
+		m["attributes"] = append(list(m, "attributes"), map[string]any{"name": "Mese spedizione", "table": "calendar_2", "column": "month"})
+	}), true)
+	if len(problems) > 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	refs := 0
+	for _, r := range def.Datasources() {
+		if r.ID == 9 {
+			refs++
+		}
+	}
+	if refs != 2 {
+		t.Errorf("the datasource is named by two tables, got %d references", refs)
+	}
+}
+
+func TestAManyJoinIsReadAndItsAttributesAreBeyondIt(t *testing.T) {
+	def, problems := Check(edited(t, withBridge), true)
+	if len(problems) > 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	if !def.Tables[3].Join.Many || def.Tables[4].Join.Many || def.Tables[0].Join.Many {
+		t.Errorf("many read wrong: %+v", def.Tables)
+	}
+	for alias, want := range map[string]bool{"sales": false, "customer": false, "region": false, "sale_promo": true, "promo": true, "nowhere": false} {
+		if got := def.BeyondMany(alias); got != want {
+			t.Errorf("BeyondMany(%s) = %v, want %v", alias, got, want)
+		}
+	}
+	filters := func(attr string) []json.RawMessage {
+		return []json.RawMessage{json.RawMessage(`{"attribute":"` + attr + `","op":"=","value":"x"}`)}
+	}
+	cases := []struct {
+		name               string
+		attrs, cols        []string
+		filters            []json.RawMessage
+		needsTables        bool
+		rowRuleOnTheBridge bool
+	}{
+		{name: "the facts' side only", attrs: []string{"Regione", "Data ordine.year"}, filters: filters("Cliente")},
+		{name: "an attribute beyond", attrs: []string{"Promozione"}, needsTables: true},
+		{name: "a column beyond", attrs: []string{"Regione"}, cols: []string{"Peso"}, needsTables: true},
+		{name: "a filter beyond", attrs: []string{"Regione"}, filters: filters("Promozione"), needsTables: true},
+		{name: "a rule beyond", attrs: []string{"Regione"}, needsTables: true, rowRuleOnTheBridge: true},
+	}
+	for _, c := range cases {
+		d := *def
+		if c.rowRuleOnTheBridge {
+			d.RowRules = append(append([]RowRule{}, def.RowRules...), RowRule{Attribute: "Promozione"})
+		}
+		if got := d.NeedsTables(c.attrs, c.cols, c.filters); got != c.needsTables {
+			t.Errorf("%s: NeedsTables = %v, want %v", c.name, got, c.needsTables)
+		}
+	}
+}
+
+func TestManyMustBeTrueOrFalseAndTheLimitsHold(t *testing.T) {
+	_, problems := Check(edited(t, func(m map[string]any) { obj(table(m, 0)["join"])["many"] = "yes" }), true)
+	if len(problems) != 1 || problems[0].Path != "tables[0].join.many" {
+		t.Errorf("a text for many: %v", problems)
+	}
+	// five many joins: the fifth is one too many
+	_, problems = Check(edited(t, func(m map[string]any) {
+		for i := 0; i < 5; i++ {
+			m["tables"] = append(list(m, "tables"), map[string]any{"alias": fmt.Sprintf("b%d", i), "datasource_id": 30 + i,
+				"join": map[string]any{"from": "sales", "on": []any{[]any{"id", "x"}}, "many": true}})
+		}
+	}), true)
+	if len(problems) != 1 || problems[0].Path != "tables[7].join.many" || !strings.Contains(problems[0].Message, "at most 4") {
+		t.Errorf("five many joins: %v", problems)
+	}
+	// a many join from a table that is beyond one
+	_, problems = Check(edited(t, func(m map[string]any) {
+		withBridge(m)
+		m["tables"] = append(list(m, "tables"), map[string]any{"alias": "deeper", "datasource_id": 40,
+			"join": map[string]any{"from": "promo", "on": []any{[]any{"id", "x"}}, "many": true}})
+	}), true)
+	if len(problems) != 1 || problems[0].Path != "tables[5].join.many" || !strings.Contains(problems[0].Message, "one bridge on a path") {
+		t.Errorf("a bridge beyond a bridge: %v", problems)
+	}
+}
+
+func TestAnAggregateGrainCannotNameAnAttributeBeyondAManyJoin(t *testing.T) {
+	_, problems := Check(edited(t, func(m map[string]any) {
+		withBridge(m)
+		m["aggregates"] = []any{map[string]any{"name": "ok", "grain": []any{"Regione"}},
+			map[string]any{"name": "bad", "grain": []any{"Regione", "Promozione"}}}
+	}), true)
+	if len(problems) != 1 || problems[0].Path != "aggregates[1].grain[1]" || !strings.Contains(problems[0].Message, "many-to-many") {
+		t.Errorf("a grain beyond the bridge: %v", problems)
+	}
+}

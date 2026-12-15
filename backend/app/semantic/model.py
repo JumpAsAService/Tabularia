@@ -22,6 +22,7 @@ MAX_SEMI = 8  # attributes a measure may be non-additive along
 TAKES = ("last", "first", "min", "max", "avg", "sum")
 MAX_AGGREGATES = 20  # aggregate tables a model may have (each one is a file written at every run)
 MAX_GRAIN = 16  # attributes (or date levels) in one aggregate's grain
+MAX_MANY = 4  # joins that may be `many` (a bridge): each one is a way a fact row is counted in several groups
 
 
 class ModelError(ValueError):
@@ -36,6 +37,8 @@ class NoRowsVisible(ModelError):
 class Join:
     from_: str
     on: tuple[tuple[str, str], ...]  # (column of `from_`, column of this table)
+    # the table has MANY rows for one key of `from_` (a bridge): what is beyond it counts a fact row once in each group
+    many: bool = False
 
 
 @dataclass(frozen=True)
@@ -118,6 +121,18 @@ class Model:
             out.append(t.join.from_)
             seen.add(t.join.from_)
 
+    def crosses_many(self, alias: str) -> bool:
+        """Whether the table is reached through a `many` join: its own, or one of the tables on its way to the facts.
+        What is across one gives a fact row in several rows of its own (a bridge), so a measure cannot read it."""
+        seen: set[str] = set()
+        cur = self.table(alias)
+        while cur is not None and cur.join is not None and cur.alias not in seen:
+            if cur.join.many:
+                return True
+            seen.add(cur.alias)
+            cur = self.table(cur.join.from_)
+        return False
+
     def level(self, name: str) -> tuple[Attribute, str | None]:
         """An attribute, or one of its date levels written `<attribute>.<level>`."""
         a = self.attribute(name)
@@ -176,7 +191,10 @@ def _table(v: Any, what: str, dimension: bool) -> Table:
             pairs.append((p[0], p[1]))
         if not pairs:
             raise ModelError(f"{what}: a join needs at least one pair of key columns")
-        join = Join(_str(j, "from", what), tuple(pairs))
+        many = j.get("many")
+        if many is not None and not isinstance(many, bool):
+            raise ModelError(f"{what}: «many» is true or false")
+        join = Join(_str(j, "from", what), tuple(pairs), many is True)
     return Table(alias, _int_or_none(o.get("datasource_id")), join)
 
 

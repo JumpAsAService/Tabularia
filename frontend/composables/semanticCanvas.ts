@@ -269,6 +269,8 @@ export interface CanvasEdge {
   target: string
   targetHandle: string
   label: string
+  /** a many-to-many join: the table has many rows for one key of the table it joins from */
+  many: boolean
 }
 
 /** The alias a join's arc belongs to. */
@@ -299,6 +301,7 @@ export function joinEdges(
         target: t.alias,
         targetHandle: handleId(sideTo, p && toCols.has(p[1]) ? p[1] : null),
         label: p ? `${j.from}.${p[0]} = ${t.alias}.${p[1]}` : `${j.from} → ${t.alias}`,
+        many: j.many === true,
       })
     })
   }

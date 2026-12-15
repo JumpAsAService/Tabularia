@@ -88,8 +88,8 @@ by its key. A dimension already in the model is joined to another the same way.
 - Dragging onto a dimension that already joins from that table adds a pair of columns (a
   compound key); onto one that joins from another table asks whether to replace the join.
 - Every join is **many-to-one and a left join**: a fact row whose key finds nothing in the
-  dimension keeps its measures, with empty attributes. There are no cycles, no many-to-many and
-  one path between two tables.
+  dimension keeps its measures, with empty attributes. There are no cycles and one path between
+  two tables. A bridge table is the one exception: see [Many-to-many](#many-to-many-through-a-bridge-table).
 - Click an arrow to see its pairs, add or remove one, **Reverse** it (when the other table is
   not the facts and this one has the key columns) or **Remove the join**: the table and what hangs
   from it leave the model, with their attributes, and stay on the canvas, loose, after asking.
@@ -99,6 +99,40 @@ by its key. A dimension already in the model is joined to another the same way.
 Without a mouse: add a datasource with the button on its entry, join a column with its **Join
 to…** button, move between the cards and the arrows with Tab, open one with Enter and remove the
 selected join with Delete. Where the cards sit is saved with the model and changes no answer.
+
+### One table in several roles
+
+The same datasource may be on the canvas more than once, each time joined from its own column: a
+calendar reached by the order date and again by the ship date is two tables of the model, `calendar`
+and `calendar_2`, each with its own attributes, filters and row rules. Add the datasource again from the
+catalog (its plus button, or drag it onto the canvas) and join a column of the facts to it. The card shows the
+alias as its title, and an attribute made of a column of a table whose datasource is on the canvas
+under another alias too is named «Column (alias)», so the two roles are told apart: «Month (calendar)»,
+«Month (calendar_2)». Rename an alias with its field in the inspector and every formula that uses it follows.
+
+### Many-to-many through a bridge table
+
+Some relations are many-to-many: one fact row belongs to several things (a sale with several promotions).
+Put a **bridge** table between them: join it from the facts, select its join and turn on **Many rows for one
+key (through this table)**; join the table that describes the things (the promotions) from the bridge as an
+ordinary dimension. The arrow of the bridge is drawn thicker, with an «∞».
+
+- **A measure reads the facts, and the tables reached without crossing the bridge.** One that reads a column of the
+  bridge, or of what lies beyond it, is refused by **Verify**, with the measure's name: summing it would count a fact row once for
+  each of its bridge rows. Use that column as an attribute or a filter instead.
+- **Grouping** by an attribute beyond the bridge counts each fact row **once in each group it belongs to**: a sale
+  with two promotions is in both rows, so the groups do **not** add up to the total. The Question tab says so, and marks these
+  attributes with a «many» badge.
+- **Filtering** by such an attribute keeps a fact row when **at least one** of its bridge rows matches, and counts it once,
+  however many match. A row rule on one works the same way.
+- **A question that uses nothing beyond the bridge does not join it**: its totals are exact and as fast as before.
+- Every kind of measure gives the deduplicated answer: sums, counts, averages, `COUNTDISTINCT`, `SUMIF` and `COUNTIF`, and
+  the semi-additive ones. Columns (a pivot) and a drill work the same.
+- **A materialized model's table holds no attribute beyond the bridge** (one row per fact row). A question that uses
+  one is answered from the model's own tables, as when the table is not of the published version; an aggregate's grain cannot
+  name one. A semi-additive list cannot name one either.
+- Limits: at most 4 many-to-many joins in a model, and no bridge from a table that is itself beyond a bridge (one bridge
+  on a path). **Verify** does not warn that the key of a bridge repeats: it is expected.
 
 ## Attributes, dates and hierarchies
 
@@ -544,7 +578,8 @@ Then **Publish**: a colleague with VIEW on the folder asks the same model withou
 - A semi-additive list has up to 8 items.
 - A model has up to 20 aggregates, with up to 16 attributes in a grain; aggregates are written
   only by a materialized model.
-- A key that repeats inflates sums: **Verify** says where.
+- A key that repeats inflates sums: **Verify** says where. (A bridge is the case where it is meant.)
+- A model has up to 4 many-to-many joins, with one bridge on a path.
 - The model follows its datasources: a new version of a datasource is read as it comes, and
   removing a column the model uses makes its check fail, naming the measure or attribute.
 - The materialized table has no row rules when read directly; see
@@ -555,8 +590,6 @@ Then **Publish**: a colleague with VIEW on the folder asks the same model withou
 ## Not yet
 
 - **Time intelligence**: the same period last year, year to date.
-- **Many-to-many joins** and **dimensions with several roles** (a calendar joined twice, for the
-  order date and the ship date).
 - **Aggregates for a live model** (they are written with the materialized table), and grains
   suggested from the questions people ask most.
 - **Consumers that ask a model in its own terms**: dashboards and reports picking measures, the

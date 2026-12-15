@@ -404,6 +404,41 @@ func TestAPublishedMaterializedModelIsAskedOverItsTableOnlyWhileTheTableIsFromTh
 	}
 }
 
+func TestAQuestionBeyondAManyJoinIsNeverAskedOverTheTable(t *testing.T) {
+	w := newSemanticWorld(t)
+	bridge := []any{map[string]any{"alias": "customer", "datasource_id": w.facts,
+		"join": map[string]any{"from": "sales", "on": []any{[]any{"customer_id", "id"}}, "many": true}}}
+	m := w.create(w.editor, w.folder, "Sales", w.materialized(w.folder, map[string]any{"tables": bridge}))
+	w.publish(w.editor, m.ID)
+	run, code, body := w.run(w.editor, m.ID)
+	if code != http.StatusAccepted {
+		t.Fatalf("%d %s", code, body)
+	}
+	w.finish(w.editor, run.RunID)
+	asked := func(q map[string]any) map[string]any {
+		t.Helper()
+		if rec, _ := w.ask(w.viewer, m.ID, q); rec.Code != http.StatusOK {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		return w.eng.last(t, "/semantic/query").Body
+	}
+	// the facts' own columns: the table answers
+	if got := asked(map[string]any{"measures": []string{"Ricavi"}}); got["flat"] == nil {
+		t.Errorf("a question with no attribute beyond the bridge was not asked over the table")
+	}
+	// an attribute, a column or a filter beyond the bridge: the model's own tables
+	for name, q := range map[string]map[string]any{
+		"attribute": {"measures": []string{"Ricavi"}, "attributes": []string{"Cliente"}},
+		"column":    {"measures": []string{"Ricavi"}, "columns": []string{"Cliente"}},
+		"filter":    {"measures": []string{"Ricavi"}, "filters": []any{map[string]any{"attribute": "Cliente", "op": "=", "value": "x"}}},
+	} {
+		got := asked(q)
+		if got["flat"] != nil || len(got["tables"].(map[string]any)) != 2 {
+			t.Errorf("a %s beyond the bridge was asked over the table: flat=%v tables=%v", name, got["flat"], got["tables"])
+		}
+	}
+}
+
 func TestAModelWithRowRulesWritesOnlyWhereEveryReaderSeesEveryRow(t *testing.T) {
 	w := newSemanticWorld(t)
 	perms, _ := w.ds("permissions", w.folder)

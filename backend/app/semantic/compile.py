@@ -35,6 +35,8 @@ DEFAULT_LIMIT = 1000
 MAX_FILTER_VALUES = 1000
 ENGINES = ("duckdb", "chdb", "clickhouse", "bigquery")
 ONE, ALL, NOTHING = "__tab_one", "__tab_all", "__tab_n"
+# the facts' row identity, when a question reaches beyond a `many` join (a bridge makes copies of a fact row: this is what they share)
+ROW = "__tab_row"
 
 OPERATORS = {"=": "eq", "!=": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge", "in": "in", "not_in": "not_in",
              "between": "between", "is_null": "is_null", "not_null": "is_not_null"}
@@ -214,6 +216,9 @@ class _Build:
         self.computes: list[dict] = []  # the first `compute`: attributes, levels, the aggregates' arguments
         self.filters: list[dict] = []
         self.warnings: list[dict] = []
+        # an attribute, a filter or a row rule of the question is beyond a `many` join: the chain numbers the facts' rows
+        # and keeps each one once per group (see `dedup`)
+        self.many_used = False
         if flat is not None:
             for name, dtype in flat["columns"].items():
                 k = sqltext.kind_of_dtype(dtype)
@@ -279,9 +284,14 @@ class _Build:
                 return name
             # an aggregate holds a date and not each of its levels: the level is computed from the date
             if level is None or a.name not in self.kinds or self.kinds[a.name] not in (rsql.DATE, rsql.DATETIME):
+                if self.model.crosses_many(a.table):
+                    raise ModelError(f"«{a.name}» is beyond a many-to-many join, which the materialized table does not hold: "
+                                     "a question that uses it reads the model's own tables")
                 raise ModelError(f"The materialized table has no column «{name}»: run the model again")
             self.compute(name, formulas.parse(formulas.level_formula(level, a.name, self.kinds[a.name])))
             return name
+        if self.model.crosses_many(a.table):
+            self.many_used = True
         if a.name not in self.kinds:
             if a.column:
                 node: ex.Node = ex.Field(0, 0, self.use(a.table, a.column))
@@ -398,6 +408,14 @@ class _Build:
             remaining = [t for t in remaining if t.alias not in order]
         return order
 
+    def dedup(self, keep: list[str]) -> list[dict]:
+        """After the joins, the computes and the filters of a question that reaches beyond a `many` join: each fact row once
+        for each distinct combination of what is still read (its groups, the columns the aggregates read, the columns the
+        semi-additive steps order by). What the measures read depends on the fact row alone, so this removes the copies the
+        bridge made and nothing else: a row in two groups stays in both, a row that matches a filter twice is one."""
+        cols = list(dict.fromkeys([ROW, *keep]))
+        return [{"type": "select", "params": {"columns": cols}}, {"type": "unique", "params": {}}]
+
     def source_ops(self, alias: str) -> list[dict]:
         cols = self.needs.get(alias) or []
         s = self.schemas.get(alias)
@@ -432,6 +450,11 @@ class _Build:
         order = self.tables_needed()
         src = self.source_of(facts)
         ops = self.source_ops(facts)
+        if self.many_used:
+            # the identity of each fact row, made before any join so that the copies a bridge makes carry the same one
+            ops.append({"type": "compute", "params": {"columns": [
+                {"name": ROW, "expr": sqltext.for_engine("row_number() OVER ()", self.engine)}]}})
+            self.kinds[ROW] = rsql.INT
         for alias in order[1:]:
             t = self.model.table(alias)
             assert t is not None and t.join is not None
@@ -516,6 +539,16 @@ def _expanded(model: Model, name: str) -> ex.Node:
     return tree
 
 
+def _refuse_beyond_many(model: Model, name: str, tree: ex.Node) -> None:
+    """A measure reads the facts and the tables reached without crossing a `many` join: across one a fact row has several rows, and
+    a sum of them would count it once for each."""
+    from app.semantic.check import beyond_many_field, beyond_many_message
+
+    field_ = beyond_many_field(model, formulas.aggregate_fields(tree))
+    if field_ is not None:
+        raise ModelError(beyond_many_message(name, field_))
+
+
 def _arg_column(b: "_Build", arg: ex.Node | None, n: int) -> tuple[str, str]:
     """The column an aggregate reads: the rows' constant, a field of the chain, or a computed column
     named by `n` (its place among the aggregates). Returns the column and its kind."""
@@ -567,6 +600,7 @@ def compile_question(model: Model, schemas: dict[str, Schema | None], sources: d
     measures = []
     for name in question.measures:
         tree = _expanded(model, name)
+        _refuse_beyond_many(model, name, tree)
         if agg is None:
             for f in formulas.aggregate_fields(tree):
                 parts = semcheck.split_field(f)
@@ -614,6 +648,8 @@ def compile_question(model: Model, schemas: dict[str, Schema | None], sources: d
             plain.extend(mine)
 
     bucket, key, ops, tables = b.chain()
+    if b.many_used:
+        ops.extend(b.dedup([*by, *(g["column"] for g in agg_out), *(f for p in semi_plans for _, _, f in p.steps)]))
     if not semi_plans:
         ops.append({"type": "group_by", "params": {"by": by, "aggregations": agg_out}})
     else:
@@ -691,6 +727,8 @@ def _semi_plan(b: "_Build", sig: tuple, asked: list[str], aggs: list[dict]) -> _
         a = b.model.attribute(name)
         if a is None:
             raise ModelError(f"there is no attribute «{name}» in the model (a semi-additive list names an attribute, not a date level)")
+        if b.model.crosses_many(a.table):
+            raise ModelError(f"the attribute «{name}» is beyond a many-to-many join: a semi-additive measure cannot take its first or last by it")
         base = b.attribute(name)
         kind = b.kinds[base]
         if kind == rsql.BOOL:
@@ -774,6 +812,8 @@ def compile_flatten(model: Model, schemas: dict[str, Schema | None], sources: di
     for a in model.attributes:
         if a.name not in wanted:
             continue
+        if model.crosses_many(a.table):
+            continue  # across a bridge a fact row has several values: a question that uses it reads the tables (see `dedup`)
         col = b.attribute(a.name)
         names.append(col)
         columns.append(Column(col, kind_name(b.kinds[col])))
@@ -784,6 +824,7 @@ def compile_flatten(model: Model, schemas: dict[str, Schema | None], sources: di
                 columns.append(Column(col, kind_name(b.kinds[col])))
     for m in model.measures:
         tree = _expanded(model, m.name)
+        _refuse_beyond_many(model, m.name, tree)
         for f in sorted(formulas.aggregate_fields(tree)):
             parts = semcheck.split_field(f)
             if parts is None or model.table(parts[0]) is None:

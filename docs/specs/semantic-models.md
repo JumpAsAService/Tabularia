@@ -50,7 +50,9 @@ endpoint, data APIs, the assistant) come later, each with its own spec.
 - **Joins are many-to-one, from the facts outwards.** Every other table joins to a table
   already in the model (a star or a snowflake: customer → region is fine), by one or more
   key columns, as a LEFT JOIN: a fact row whose key finds nothing keeps its measures, with
-  empty attributes. No cycles, no many-to-many, one path between two tables.
+  empty attributes. No cycles, one path between two tables. The one exception is a join the
+  author marks `many` (a bridge table, see «Roles and many-to-many: what was decided»); a
+  table may be on the canvas more than once, each time in a role of its own.
 - **A key that is not unique warns.** When a dimension's key has duplicates the join
   multiplies fact rows and inflates sums. The model is still saved and still answers; the
   designer and every answer carry a warning naming the table, the key and how many keys
@@ -131,7 +133,8 @@ endpoint, data APIs, the assistant) come later, each with its own spec.
   version of it is read as it comes); removing a column a model uses makes the model's
   check fail with the measure or attribute that names it.
 - `join.on`: pairs `[column of "from", column of this table]`; several pairs = a compound
-  key.
+  key. `join.many` (optional, a boolean): the table has many rows for one key of the table it
+  joins from, a bridge (see «Roles and many-to-many: what was decided»).
 - `attributes`: what a question groups and filters by. A column, or a row-level
   `expression` (no aggregates) over the columns of its `table` and the tables on its join
   path. Names are unique across attributes and measures. `description` and `hidden`
@@ -1006,6 +1009,66 @@ inspector the grain as a list (add from the attributes and the date levels, move
 published version has one of that name with another grain», or «Written only when the model is materialized». An attribute renamed
 is renamed in the grains; one removed leaves them, and a grain left empty is refused by the check.
 
+## Roles and many-to-many: what was decided
+
+Where the text above was silent, the gateway (`semanticmodels/check.go`, `api/semantic_models_ask.go`), the engine
+(`app/semantic/model.py`, `check.py`, `compile.py`, `service.py`) and the designer do this. **No migration:** the model is JSON.
+
+**A table in several roles**
+
+- The same datasource may be on the canvas more than once, each time under an alias of its own and joined from its own column
+  (`ship_date` and `order_date` both reach a calendar: `calendar` and `calendar_2`). Nothing in the format is new: the gateway resolves one
+  table for each alias, the engine joins it once for each, and each role has its own attributes, filters and row rules. The tests ask
+  it on every engine (a table reached twice, a filter on each role, a row rule on one role only).
+- The designer helps with the names: the attribute made from a column of a table whose datasource is on the canvas under another alias
+  too is named «<Column> (<alias>)», so that the two roles are told apart without a number; the card of a second role shows its alias as its title.
+
+**Many-to-many through a bridge table**
+
+- A join may say `"many": true`: the table joined has MANY rows for one key of the table it joins from (a bridge: one sale, several
+  promotions). A table joined from the bridge is many-to-one as usual (bridge → promotion). The format is `join: {from, on, many?}`;
+  `many` is a boolean, `false` when absent.
+- **What a measure reads.** A measure reads only columns of the facts and of tables reached **without crossing a many join** (the
+  bridge itself is across it). The engine's check refuses a measure that reads beyond one, naming the measure and the column; a question
+  that asks such a measure is refused with the same sentence (the gateway never parses a formula). An attribute, a filter or a row rule
+  may be beyond a many join.
+- **Grouping** by an attribute beyond a many join counts each fact row **once in each group it belongs to**: a sale with two promotions
+  is in both rows, and the groups do not add up to the total (the standard meaning of a many-to-many relation; the designer says so).
+- **Filtering** by such an attribute keeps a fact row when **at least one** of its bridge rows matches, and counts it once.
+- **A row rule** on such an attribute is a filter of the same kind: a fact row is seen when at least one of its bridge rows is allowed.
+- **A question that uses no attribute beyond a many join does not join those tables at all** (as a table that gives nothing is not
+  joined today), so its totals are exact.
+- **Limits:** at most 4 many joins in a model, and a many join may not start from a table that is itself beyond a many join (one bridge on
+  a path): the meaning stays simple. A semi-additive list cannot name an attribute beyond a many join (the collapse needs one value of it for a
+  fact row); the check says so.
+- **No warning for the key.** The key check (repeated keys) skips a many join: that its key repeats is what it says.
+
+**How the chain does it**
+
+- The chain compiles with the flows' own operations, so every engine gives the same result. When a question uses an attribute beyond a
+  many join, the facts get a **row identity** `__tab_row` right after they are read (a `compute` of `row_number() OVER ()`: it numbers the
+  facts' rows once, and the number travels with the row through the joins, so the copies a bridge makes carry the same one). After the joins,
+  the calculated attributes and the filters, the chain keeps the **distinct** rows (`select` of the columns that are still needed, then `unique`
+  with no subset: SQL's `DISTINCT *`) of `__tab_row`, the groups' columns, the columns the aggregates read and the columns the semi-additive
+  steps order by, and only then groups. The measures' columns depend on `__tab_row` only (a measure reads no table beyond a many join), so
+  this removes exactly the copies a bridge made and no row of the facts.
+- Hence every kind of measure gives the deduplicated answer: sums, counts, averages, `COUNTDISTINCT`, `SUMIF`/`COUNTIF` and the semi-additive
+  collapse (which works on the rows left). A question with columns (a pivot) and a drill are questions over the same chain.
+
+**Materialized models and aggregates**
+
+- The wide table holds only the attributes reached **without** crossing a many join (and the columns the measures read, which are all of
+  that kind). A question that uses an attribute beyond one, in its rows, columns, filters or in a row rule of the model, is asked of the
+  **model's own tables** (the live path), as a question is when the table is not of the published version; the gateway decides, because it
+  knows the joins. The engine refuses a materialized-table question that names such an attribute, and says why.
+- An aggregate's grain cannot name such an attribute: the gateway and the engine's check refuse it. The wide table's order and indexes ignore them.
+
+**The designer**
+
+- In the join's inspector, a switch «Many rows for one key (through this table)». The edge of a many join is drawn with a double line and
+  an «∞» at its end, and has its meaning in its aria label. In the Question tab an attribute beyond a many join carries a small «many» badge,
+  and the help says, in generic words, that its rows do not add up to the total.
+
 ## Not in this spec
 
 - **Consumers** asking a model in its own terms: dashboards and reports picking measures,
@@ -1013,8 +1076,7 @@ is renamed in the grains; one removed leaves them, and a grain left empty is ref
   the `query` route. The materialized table is usable by all of them already, as a
   datasource.
 - **Aggregates of a live model**, and grains suggested from the audit log: later; see «Aggregates» above.
-- **Time intelligence**, many-to-many joins, role-playing dimensions (the same calendar
-  joined twice).
+- **Time intelligence.**
 - **Row-level security on datasources** themselves (on every path to a parquet: flows,
   notebooks, exports): here it holds only through the model.
 - **Polars** as a model's engine; **Git** for models (the flow Git code is generic enough

@@ -389,10 +389,10 @@ def _query_pivot(payload: dict, question: semcompile.Question, engines: Engines)
 def key_check(model: Model, sources: dict[str, dict], engine_impl: Any, engine: str) -> list[dict]:
     """For each dimension: how many keys repeat in it (compound keys too). A key that repeats multiplies
     the facts' rows in the join and inflates the sums: it is a warning, never a stop. One row of counts
-    comes back per table, whatever its size."""
+    comes back per table, whatever its size. A `many` join (a bridge) is left out: its key repeats by design."""
     out = []
     for t in model.tables:
-        if t.join is None:
+        if t.join is None or t.join.many:  # that the key of a bridge repeats is what it says: no warning
             continue
         if t.alias not in sources:
             raise ModelError(f"The table «{t.alias}» has no source to read its keys from")

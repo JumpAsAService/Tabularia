@@ -10,9 +10,9 @@ import RdExprInput from '~/components/report/designer/RdExprInput.vue'
 import Select from '~/components/ui/Select.vue'
 import { reverseJoin } from '~/composables/semanticCanvas'
 import {
-  addSemiItem, aggregatesOf, attributesOf, columnsOfTable, formulaFields, hierarchiesOf, isDateType, MAX_GRAIN, patchAggregate, joinableFrom, levelChoices, measuresOf, moveSemiItem, patchAttribute, patchHierarchy,
+  addSemiItem, MAX_MANY_JOINS, aggregatesOf, attributesOf, columnsOfTable, formulaFields, hierarchiesOf, isDateType, MAX_GRAIN, patchAggregate, joinableFrom, levelChoices, measuresOf, moveSemiItem, patchAttribute, patchHierarchy,
   MAX_SEMI_ITEMS, patchSemiItem, removeSemiItem, SEMI_TAKES, semiChoices, semiFocusAfter, semiKeys, semiUses, spotOf,
-  addCalculatedAttribute, patchMeasure, patchRowRule, problemOnField, problemsAt, removeAttribute, renameAlias, renameItem, rowRulesOf, allTables, canvasTables, isLoose, setFacts, setJoin, setLooseDatasource, tablesOf,
+  addCalculatedAttribute, patchMeasure, patchRowRule, problemOnField, problemsAt, removeAttribute, renameAlias, renameItem, rowRulesOf, allTables, canvasTables, isLoose, manyRefusal, setFacts, setJoin, setLooseDatasource, tablesOf,
   warningText, writersLine, hasDateHierarchy, withDateHierarchy,
   type SmDatasource, type SmModel, type SmSel,
 } from '~/composables/semanticDesign'
@@ -54,6 +54,8 @@ const isLooseTable = computed(() => !!table.value && isLoose(props.model, table.
 const isFacts = computed(() => !!table.value && props.model.facts?.alias === table.value.alias)
 const tableWarning = computed(() => (table.value ? (props.keyWarnings?.[table.value.alias] ?? []).map(warningText).join(' ') : ''))
 const colNames = (alias: string) => columnsOfTable(props.model, props.datasources, alias).map((c) => c.name)
+// why this join cannot be made many-to-many, when it cannot (a join that is many already may always be turned off)
+const manyNo = computed(() => (joined.value ? manyRefusal(props.model, joined.value.alias) : null))
 const reversed = computed(() => (joined.value ? reverseJoin(props.model, joined.value.alias, colNames) : null))
 function setDatasource(v: number) {
   const t = table.value
@@ -308,6 +310,14 @@ const hid = (s: string) => `${uid}-${s}`
         <button v-if="editable" type="button" class="linkb" @click="addPair"><Plus :size="12" /> {{ $t('semanticDesigner.addPair') }}</button>
       </div>
       <p class="muted small">{{ $t('semanticDesigner.joinDirection') }}</p>
+      <label class="chk">
+        <input
+          type="checkbox" :checked="!!joined.join?.many" :disabled="!editable || (!joined.join?.many && !!manyNo)" :aria-describedby="`${uid}-many`"
+          @change="edit(setJoin(model, joined!.alias, { many: ($event.target as HTMLInputElement).checked }), true)"
+        >
+        <span>{{ $t('semanticDesigner.joinMany') }}</span>
+      </label>
+      <p :id="`${uid}-many`" class="muted small">{{ manyNo ? $t(manyNo === 'beyond' ? 'semanticDesigner.joinManyBeyond' : 'semanticDesigner.joinManyFull', { from: joined.join?.from ?? '', n: MAX_MANY_JOINS }) : $t('semanticDesigner.joinManyHelp', { from: joined.join?.from ?? '' }) }}</p>
       <div v-if="editable" class="row">
         <button type="button" :disabled="!reversed" :title="reversed ? $t('semanticDesigner.joinReverseHelp', { table: joined.alias, from: joined.join?.from ?? '' }) : $t('semanticDesigner.joinReverseNo')" @click="turnRound"><ArrowLeftRight :size="13" /> {{ $t('semanticDesigner.joinReverse') }}</button>
         <button type="button" class="danger-b" @click="emit('remove-table', joined.alias, true)"><Trash2 :size="13" /> {{ $t('semanticDesigner.joinRemove') }}</button>
