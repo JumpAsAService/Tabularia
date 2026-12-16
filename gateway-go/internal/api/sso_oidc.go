@@ -79,6 +79,7 @@ type oidcCfg struct {
 	GroupsClaim, GroupAllowlist, SuperuserGroup            string
 	AllowedEmailDomains, PostLoginURL, ButtonLabel, CAFile string
 	AutoCreateGroups, Authoritative, RequireAllowlisted    bool
+	EmailFromUsername                                      bool
 	VerifyTLS                                              bool
 	DiscoveryTTL, LoginTxTTL                               int64
 	Timeout                                                float64
@@ -148,6 +149,7 @@ func oidcEnv() oidcCfg {
 		AutoCreateGroups: boolean("OIDC__AUTO_CREATE_GROUPS", false), Authoritative: boolean("OIDC__AUTHORITATIVE", true),
 		SuperuserGroup: str("OIDC__SUPERUSER_GROUP", ""), AllowedEmailDomains: str("OIDC__ALLOWED_EMAIL_DOMAINS", ""),
 		RequireAllowlisted: boolean("OIDC__REQUIRE_ALLOWLISTED_GROUP", false),
+		EmailFromUsername:  boolean("OIDC__EMAIL_FROM_USERNAME", false),
 		PostLoginURL:       str("OIDC__POST_LOGIN_URL", "http://localhost:3000/auth/callback"),
 		ButtonLabel:        str("OIDC__BUTTON_LABEL", "Single sign-on"), DiscoveryTTL: integer("OIDC__DISCOVERY_TTL_SECONDS", 3600),
 		Timeout: timeout, CAFile: str("OIDC__CA_FILE", ""), VerifyTLS: boolean("OIDC__VERIFY_TLS", true),
@@ -1002,43 +1004,22 @@ func provisionAndSync(ctx context.Context, d *Deps, cfg oidcCfg, claims map[stri
 	if issuer == "" || subject == "" {
 		return nil, nil, ssoErr("no_identity", "the id_token contains no iss/sub")
 	}
-	email := ""
+	// The e-mail names the person (the sign-in finds them by it, the row rules of a model ask for it): it is taken from the
+	// IdP only where it is vouched for. The `email` claim must be declared verified (`email_verified`); the user name and the
+	// UPN are no e-mail unless the installation says its IdP makes them one (OIDC__EMAIL_FROM_USERNAME).
+	email, trusted := "", false
 	for _, f := range []string{"email", "preferred_username", "upn"} {
+		if f != "email" && !cfg.EmailFromUsername {
+			continue
+		}
 		if v := strings.TrimSpace(claimStr(claims[f])); strings.Contains(v, "@") {
-			email = strings.ToLower(v)
-			break
-		}
-	}
-	if email == "" {
-		return nil, nil, ssoErr("no_email", "the id_token contains no email (nor UPN)")
-	}
-	// ensure_admitted
-	if domains := cfg.allowedDomains(); len(domains) > 0 {
-		domain := strings.ToLower(email[strings.LastIndex(email, "@")+1:])
-		if !domains[domain] {
-			return nil, nil, ssoErr("not_allowed", "domain %s is not allowed to sign in", domain)
-		}
-	}
-	allow := cfg.allowlist()
-	if cfg.RequireAllowlisted {
-		allowed := map[string]bool{}
-		for k := range allow {
-			allowed[k] = true
-		}
-		if cfg.SuperuserGroup != "" {
-			allowed[cfg.SuperuserGroup] = true
-		}
-		if len(allowed) == 0 {
-			return nil, nil, ssoErr("config_error", "OIDC__REQUIRE_ALLOWLISTED_GROUP is on but OIDC__GROUP_ALLOWLIST is empty")
-		}
-		in := false
-		for g := range asserted {
-			if allowed[g] {
-				in = true
+			vouched := f != "email" || claimIsTrue(claims["email_verified"])
+			if email == "" || (vouched && !trusted) { // an address nobody vouches for gives way to one that is
+				email, trusted = strings.ToLower(v), vouched
 			}
-		}
-		if !in {
-			return nil, nil, ssoErr("not_allowed", "%s does not belong to any allowed group", email)
+			if trusted {
+				break
+			}
 		}
 	}
 	tx, err := d.DB.Begin(ctx)
@@ -1065,13 +1046,56 @@ func provisionAndSync(ctx context.Context, d *Deps, cfg oidcCfg, claims map[stri
 	if err != nil {
 		return nil, nil, err
 	}
+	// who signs in, for the checks that follow: an identity the IdP already linked (issuer + subject) is the account it is
+	// linked to, with the e-mail the account has, whatever the token says now; only a new one needs an e-mail of the token
+	who := email
+	if u != nil {
+		who = u.email
+	} else if email == "" {
+		return nil, nil, ssoErr("no_email", "the id_token contains no email (nor UPN)")
+	}
+	// ensure_admitted
+	if domains := cfg.allowedDomains(); len(domains) > 0 {
+		if u == nil && !trusted { // an address nobody vouches for proves no domain
+			return nil, nil, ssoErr("email_unverified", "the IdP does not declare the email %s verified, so its domain cannot be checked", email)
+		}
+		domain := strings.ToLower(who[strings.LastIndex(who, "@")+1:])
+		if !domains[domain] {
+			return nil, nil, ssoErr("not_allowed", "domain %s is not allowed to sign in", domain)
+		}
+	}
+	allow := cfg.allowlist()
+	if cfg.RequireAllowlisted {
+		allowed := map[string]bool{}
+		for k := range allow {
+			allowed[k] = true
+		}
+		if cfg.SuperuserGroup != "" {
+			allowed[cfg.SuperuserGroup] = true
+		}
+		if len(allowed) == 0 {
+			return nil, nil, ssoErr("config_error", "OIDC__REQUIRE_ALLOWLISTED_GROUP is on but OIDC__GROUP_ALLOWLIST is empty")
+		}
+		in := false
+		for g := range asserted {
+			if allowed[g] {
+				in = true
+			}
+		}
+		if !in {
+			return nil, nil, ssoErr("not_allowed", "%s does not belong to any allowed group", who)
+		}
+	}
 	created, linked := false, false
 	if u == nil {
-		same, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM users WHERE email = $1 LIMIT 1`, email))
+		same, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM users WHERE lower(email) = $1 LIMIT 1`, email))
 		if err != nil {
 			return nil, nil, err
 		}
 		switch {
+		case !trusted:
+			// before anything is said of the account that has the address: an unverified one learns nothing of who exists
+			return nil, nil, ssoErr("email_unverified", "the IdP does not declare the email %s verified: no account is created from it, none is linked by it", email)
 		case same == nil:
 			name := claimStr(claims["name"])
 			if !pyjson.Truthy(claims["name"]) {
@@ -1092,8 +1116,6 @@ func provisionAndSync(ctx context.Context, d *Deps, cfg oidcCfg, claims map[stri
 			return nil, nil, ssoErr("identity_conflict", "%s is a service account", email)
 		case same.subject != nil && *same.subject != "":
 			return nil, nil, ssoErr("identity_conflict", "the account %s is already linked to another IdP identity", email)
-		case !claimIsTrue(claims["email_verified"]):
-			return nil, nil, ssoErr("email_unverified", "the IdP does not declare the email %s verified", email)
 		default:
 			if _, err := tx.Exec(ctx, `UPDATE users SET oidc_issuer = $1, oidc_subject = $2 WHERE id = $3`, issuer, subject, same.id); err != nil {
 				return nil, nil, err
@@ -1105,10 +1127,20 @@ func provisionAndSync(ctx context.Context, d *Deps, cfg oidcCfg, claims map[stri
 		return nil, nil, ssoErr("user_disabled", "user %s is deactivated in Tabularia", u.email)
 	}
 	renamed := pyjson.Object{}
-	if u.email != email {
+	if email == "" {
+		// the token names no address: the account keeps its own
+	} else if u.email != email && !trusted {
+		// the identity (issuer and subject) is who signs in; an address nobody vouches for does not rename the account
+		d.Log.Warn("SSO: the e-mail of the token is not verified: the account keeps its own", "user", u.id)
+	} else if u.email != email {
 		var other int64
-		err := tx.QueryRow(ctx, `SELECT id FROM users WHERE email = $1 AND id != $2 LIMIT 1`, email, u.id).Scan(&other)
+		err := tx.QueryRow(ctx, `SELECT id FROM users WHERE lower(email) = $1 AND id != $2 LIMIT 1`, email, u.id).Scan(&other)
 		if errors.Is(err, pgx.ErrNoRows) {
+			if domains := cfg.allowedDomains(); len(domains) > 0 {
+				if domain := strings.ToLower(email[strings.LastIndex(email, "@")+1:]); !domains[domain] {
+					return nil, nil, ssoErr("not_allowed", "domain %s is not allowed to sign in", domain)
+				}
+			}
 			renamed = append(renamed, pyjson.KV{Key: "email", Value: pyjson.Object{{Key: "from", Value: u.email}, {Key: "to", Value: email}}})
 			u.email = email
 		} else if err != nil {

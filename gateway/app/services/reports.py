@@ -53,7 +53,7 @@ from sqlmodel import Session, select
 from app.core.engine_client import CHECK, get_engine_client
 from app.models import Connection, Datasource, Report, ReportVersion, SavedView, SqlScript, User
 from app.models.permission import Capability
-from app.services import ai_comment, audit, metadata_only, report_definition, report_params, sql_scripts
+from app.services import ai_comment, audit, metadata_only, protected, report_definition, report_params, sql_scripts
 from app.services import permissions as perm_service
 from app.services.engine_policy import pick_engine
 from app.services.permissions import is_admin
@@ -310,6 +310,8 @@ def _datasource(session: Session, user: User, datasource_id: int) -> Datasource:
     ds = session.get(Datasource, datasource_id)
     if ds is None or not _readable(session, user, ds.project_id):
         raise _unreadable(f"a datasource ({datasource_id}) that does not exist or that you cannot read")
+    if ds.id in protected.protected_datasource_ids(session):
+        raise _unreadable(f"the table of a semantic model whose rows depend on who looks (the datasource «{ds.name}»)")
     return ds
 
 
@@ -662,6 +664,10 @@ async def _plan(session: Session, user: User, ds: dict, params: dict, engines: _
     true (the choices of a parameter). The SQL is checked before and after: it is no less
     checked for it. A filter on them leaves by itself: they have no value (`_filter_ops`)."""
     src, name = ds["source"], ds["name"]
+    if src["kind"] == "semantic_model":
+        # a dataset that asks a semantic model is prepared by the Go gateway, with the asker's row rules: this service has
+        # no way to read it, and says so instead of failing on a source it does not know
+        raise HTTPException(status_code=422, detail="AI comments are not available for dashboards that read a semantic model")
     if src["kind"] in ("sql", "sql_script"):
         sql, conn, engine = _sql_of(session, user, src)
         if conn is None:

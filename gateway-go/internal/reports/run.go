@@ -188,6 +188,9 @@ func (rs *Resolver) Prepare(ctx context.Context, def pyjson.Object, given Given,
 			shown = append(shown, pyjson.KV{Key: kv.Key, Value: Shown(reportparams.ToJSON(kv.Value))})
 		}
 		*detail = detail.Set("parameters", shown)
+		if ReadsModel(def) {
+			*detail = detail.Set("reads_model", true)
+		}
 	}
 	datasets, err := rs.ResolveDatasets(ctx, def, values, nil, nil)
 	if err != nil {
@@ -305,6 +308,16 @@ type RenderRequest struct {
 	// link's, docs/specs/share-links.md): sent to the engine only when not nil
 	Comments pyjson.Object
 	Reading  any
+}
+
+// ReadsModel says whether a dataset of the document asks a semantic model.
+func ReadsModel(def pyjson.Object) bool {
+	for _, d := range list(or(get(def, "datasets"), []any{})) {
+		if o, ok := d.(pyjson.Object); ok && get(obj(or(get(o, "source"), pyjson.Object{})), "kind") == "semantic_model" {
+			return true
+		}
+	}
+	return false
 }
 
 // Render is render (without the audit, which the caller writes with the outcome and the detail):

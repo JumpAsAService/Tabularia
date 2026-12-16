@@ -218,9 +218,10 @@ func createUser(d *Deps) authedFunc {
 			return
 		}
 		ctx := r.Context()
-		email := body.Get("email").(string)
+		// the e-mail names a person (the sign-in, the row rules of a model): one account per e-mail, whatever its case
+		email := pyd.Lower(pyd.Strip(body.Get("email").(string)))
 		var taken bool
-		if err := d.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE email = $1)`, email).Scan(&taken); err != nil {
+		if err := d.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE lower(email) = $1)`, email).Scan(&taken); err != nil {
 			fail(d, w, "reading the users", err)
 			return
 		}

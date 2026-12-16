@@ -9,6 +9,10 @@ Signing in with an email and a password keeps working next to it, for the admini
 the chart creates: it is the way in when Keycloak is down. The other integrations are
 listed in [Integrations](integrations/README.md).
 
+## E-mail of new accounts
+
+A new account takes its address from the token's `email` claim, and only when the provider declares it verified (`email_verified`). People already linked to the provider (issuer and subject) keep signing in with the address their account has, whatever the token says. **Microsoft Entra ID** sends `preferred_username` and `upn` and usually no `email`: set `OIDC__EMAIL_FROM_USERNAME=true` (chart `oidc.emailFromUsername`) for new accounts, and the user name or UPN is used when there is no verified `email`. Leave it off where the user name is not a real address you trust.
+
 ## How it works
 
 1. On the sign-in page a button (*Sign in with …*) sends the browser to Keycloak.
@@ -182,7 +186,7 @@ and the audit log the code (*Failed SSO login*).
 | `idp_untrusted` | Keycloak's certificate is signed by an authority the gateway does not trust: a company one, or none. Give the authority in `oidc.caCert` or `oidc.caConfigMap`, or accept the certificate with `oidc.verifyTls: false` ([a certificate the gateway does not trust](#a-certificate-the-gateway-does-not-trust)). The gateway log names the host and the reason |
 | `idp_unreachable` | The gateway cannot reach Keycloak at the issuer address: name resolution or network policy from the cluster (with `networkPolicy.egressCIDRs` restricted, allow Keycloak's address) |
 | `idp_denied` | Keycloak did not let the person in (disabled account, a required action refused) |
-| `email_unverified` | An account with that e-mail exists in Tabularia and Keycloak does not say the address is verified: tick *Email verified* on the user, or have them verify it |
+| `email_unverified` | Keycloak does not say the address is verified, so no account is created from it, none is linked by it and a domain restriction cannot be checked: tick *Email verified* on the user, or have them verify it |
 | `not_allowed` | The person is outside `allowedEmailDomains`, or without a group of `groupAllowlist` while `requireAllowlistedGroup` is on |
 
 A person who signs in but lands without groups: their token does not carry them. Check

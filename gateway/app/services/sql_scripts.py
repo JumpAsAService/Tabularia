@@ -39,7 +39,7 @@ from sqlmodel import Session, select
 from app.core.engine_client import get_engine_client
 from app.models import Connection, Datasource, SqlScript, SqlScriptVersion, User
 from app.models.permission import Capability
-from app.services import audit
+from app.services import audit, protected
 from app.services import permissions as perm_service
 from app.services.engine_policy import DEFAULT_ENGINE, KNOWN_ENGINES, pick_engine
 from app.services.permissions import is_admin
@@ -227,8 +227,9 @@ def readable_datasources(session: Session, user: User) -> list[Datasource]:
     readable = perm_service.readable_project_ids(session, user)
     if not readable:
         return []
-    return list(session.exec(select(Datasource).where(Datasource.project_id.in_(readable))  # type: ignore[attr-defined]
-                             .order_by(Datasource.name)).all())
+    held = protected.protected_datasource_ids(session)  # the tables of the models with row rules are no table here
+    return [d for d in session.exec(select(Datasource).where(Datasource.project_id.in_(readable))  # type: ignore[attr-defined]
+                                    .order_by(Datasource.name)).all() if d.id not in held]
 
 
 # ── from the person's SQL to the engine's ────────────────────────────────────

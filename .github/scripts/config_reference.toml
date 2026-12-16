@@ -754,6 +754,9 @@ text = "Only people with an e-mail in these domains may sign in, separated by co
 [var.OIDC__REQUIRE_ALLOWLISTED_GROUP]
 text = "`true`: signing in requires one of the groups of `OIDC__GROUP_ALLOWLIST` (or the administrators' group)."
 
+[var.OIDC__EMAIL_FROM_USERNAME]
+text = "`true`: when the token has no `email`, the account's e-mail is taken from `preferred_username` or `upn` if it is an address. Turn it on only where your identity provider makes the user name a real, vouched-for address (the UPN of a directory): the e-mail names the person in the row rules of a semantic model and in the sign-in. Off: only the `email` claim counts, and only when the provider declares it verified (`email_verified`), otherwise no account is created and no account is renamed."
+
 [var.OIDC__POST_LOGIN_URL]
 text = "The interface page that receives the session after SSO, e.g. `https://tabularia.example.com/auth/callback`."
 

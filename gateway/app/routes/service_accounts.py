@@ -81,7 +81,7 @@ def create_service_account(
         raise HTTPException(status_code=422, detail="A name is required (at most 80 characters)")
     root = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40] or "service"
     email = f"{root}@{DOMAIN}"
-    if session.exec(select(User).where(User.email == email)).first() is not None:
+    if session.exec(select(User).where(func.lower(User.email) == email.lower())).first() is not None:
         email = f"{root}-{secrets.token_hex(3)}@{DOMAIN}"
     u = User(email=email, full_name=name, hashed_password=None, is_service=True)
     session.add(u)

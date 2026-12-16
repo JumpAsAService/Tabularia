@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/protected"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pystr"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/sqlscripts"
@@ -160,6 +161,14 @@ func ReadableDatasource(ctx context.Context, q perm.Querier, c *perm.Checker, id
 			return nil, err
 		}
 		if ok {
+			// the table of a model with row rules is read directly only by whoever has «*» in them
+			why, err := protected.Check(ctx, q, c.User(), []int64{d.ID}, nil)
+			if err != nil {
+				return nil, err
+			}
+			if why != "" {
+				return nil, &Refusal{Status: 403, Detail: why, Model: true}
+			}
 			return d, nil
 		}
 	}

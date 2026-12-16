@@ -13,6 +13,7 @@ import (
 
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/copynames"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/protected"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/trash"
 )
 
@@ -394,7 +395,11 @@ func (s *Store) inTx(ctx context.Context, f func(pgx.Tx) error) error {
 	if err := f(tx); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	err = tx.Commit(ctx)
+	if err == nil {
+		protected.Invalidate() // a publication, a delete or a restore changes which tables are protected
+	}
+	return err
 }
 
 // copyDraft is a duplicate's draft: the source's, live and with no output. A draft that does

@@ -199,6 +199,15 @@ func forObserver(e AuditEntryOut) AuditEntryOut {
 		e.TargetLabel = &m
 	}
 	e.IP, e.UserAgent = nil, nil
+	// the values (parameters, filters, clicks) of an entry that reads a semantic model say whose rows were looked at; those of any other entry stay
+	if o, ok := e.Detail.(pyjson.Object); ok && o.Value("reads_model") == true {
+		for _, k := range []string{"parameters", "filters", "clicks"} {
+			if _, has := o.Get(k); has {
+				o = o.Set(k, "…")
+			}
+		}
+		e.Detail = o
+	}
 	e.Detail = detailForObserver(e.Detail, "", false)
 	return e
 }

@@ -7,10 +7,13 @@ package api
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
 
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/reports"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/server"
 )
 
@@ -69,4 +72,25 @@ func init() {
 		}
 		return out
 	})
+}
+
+// commentedProtected answers, when it is so, that a document with an AI comment reads the table of a model with row rules as a
+// datasource or a view: the AI service, which has nobody to ask for the «*» of the person, would read it for anybody who can see
+// the folder. True once answered (422, the sentence).
+func (d *Deps) commentedProtected(w http.ResponseWriter, r *http.Request, def any) bool {
+	o, ok := def.(pyjson.Object)
+	if !ok {
+		return false
+	}
+	held, err := reports.ProtectedReads(r.Context(), d.DB, o)
+	if err != nil {
+		fail(d, w, "the tables of an AI comment", err)
+		return true
+	}
+	if held == nil {
+		return false
+	}
+	detail(w, http.StatusUnprocessableEntity, fmt.Sprintf("The dataset «%s» reads «%s», the table of the semantic model «%s», whose rows depend on who looks: "+
+		"a document with an AI comment cannot read it", held.Dataset, held.Datasource, held.Model))
+	return true
 }

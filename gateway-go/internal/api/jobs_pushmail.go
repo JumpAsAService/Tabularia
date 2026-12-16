@@ -17,6 +17,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/dashboards"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/jobs"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/protected"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pystr"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/reportparams"
@@ -169,6 +170,16 @@ func (d *Deps) pushmailErrors(ctx context.Context, user *auth.User, cfg pyjson.O
 			errs = append(errs, fmt.Sprintf("pushmail «%s»: datasource %d not found", name, id))
 		}
 	}
+	// the table of a model with row rules is never attached: the recipients are not asked, and the sender's star is not theirs
+	held, err := protected.Ids(ctx, d.DB, unique)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range unique {
+		if m, ok := held[id]; ok {
+			errs = append(errs, fmt.Sprintf("pushmail «%s»: the datasource «%s» is the table of the semantic model «%s», whose rows depend on who looks: it cannot be sent as a file", name, m.DSName, m.Name))
+		}
+	}
 	checked := map[int64]bool{} // the models whose recipients were checked: once for each, whatever reads it
 	more, err := d.pushmailDocErrors(ctx, c, cfg, name, false, checked)
 	if err != nil {
@@ -244,6 +255,14 @@ func (d *Deps) pushmailDocErrors(ctx context.Context, c *perm.Checker, cfg pyjso
 		}
 		if problem != "" {
 			errs = append(errs, fmt.Sprintf("pushmail «%s»: the %s «%s»: %s", name, noun, item.Name, words(problem)))
+			continue
+		}
+		// the table of a model with row rules is not sent either, however the document reads it
+		if held, err := reports.ProtectedReads(ctx, d.DB, def); err != nil {
+			return nil, err
+		} else if held != nil {
+			errs = append(errs, fmt.Sprintf("pushmail «%s»: the %s «%s»: the dataset «%s» reads «%s», the table of the semantic model «%s», whose rows depend on who looks: it cannot be sent",
+				name, noun, item.Name, held.Dataset, held.Datasource, held.Model))
 			continue
 		}
 		// a model with row rules answers each reader their own rows: the send holds the scheduler's, so every recipient
@@ -359,7 +378,9 @@ func (q *queue) cellDocuments(ctx context.Context, user *auth.User, cfg pyjson.O
 			rs := &reports.Resolver{Q: d.DB, C: c, Engine: d.Engine, Log: d.Log, SQL: d.SQL, Read: read,
 				// the rows are the scheduler's: a model with row rules is read only when every recipient is entitled to them, checked
 				// on the very preparation the read is made with, at every run (a change of version or of permissions holds)
-				Models: semanticDatasets{d}, NoRowRules: d.pushmailGate(user, cfg)}
+				Models: semanticDatasets{d}, NoRowRules: d.pushmailGate(user, cfg),
+				// and the table of such a model is never sent: its readers are the recipients, who are not asked
+				NoProtectedTables: "its rows depend on who looks, and a send goes to people who are not asked"}
 			values, datasets, err = rs.Prepare(ctx, def, given, &detail)
 		}
 		if err != nil {

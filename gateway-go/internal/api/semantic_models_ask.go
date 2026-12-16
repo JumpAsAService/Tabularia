@@ -866,7 +866,8 @@ func (s *smAsk) audit(outcome string) {
 	}
 	info := pyjson.Object{{Key: "measures", Value: smAuditList(measures)}, {Key: "attributes", Value: smAuditList(attributes)}, {Key: "columns", Value: smAuditList(columns)},
 		{Key: "filters", Value: smAuditList(filters)}, {Key: "version", Value: version}, {Key: "explain", Value: s.in.Explain},
-		{Key: "engine", Value: s.engineName}, {Key: "datasources", Value: smAuditList(read)}, {Key: "rows", Value: int64(s.rows)}}
+		{Key: "engine", Value: s.engineName}, {Key: "datasources", Value: smAuditList(read)}, {Key: "rows", Value: int64(s.rows)},
+		{Key: "reads_model", Value: true}}
 	if s.aggregate != "" {
 		info = append(info, pyjson.KV{Key: "aggregate", Value: s.aggregate})
 	}

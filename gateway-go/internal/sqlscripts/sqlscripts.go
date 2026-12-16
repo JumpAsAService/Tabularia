@@ -15,6 +15,7 @@ import (
 
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/auth"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/protected"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
 )
 
@@ -415,7 +416,26 @@ func ReadableDatasources(ctx context.Context, c *perm.Checker, q Querier) ([]Dat
 		}
 		out = append(out, *d)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	// the table of a model with row rules is read directly only by whoever has «*» in them: for the others it is not there
+	ids := make([]int64, len(out))
+	for i := range out {
+		ids[i] = out[i].ID
+	}
+	hidden, err := protected.Hidden(ctx, q, c.User(), ids)
+	if err != nil || len(hidden) == 0 {
+		return out, err
+	}
+	kept := out[:0]
+	for _, d := range out {
+		if !hidden[d.ID] {
+			kept = append(kept, d)
+		}
+	}
+	return kept, nil
 }
 
 // ── the datasource it writes (services/sql_script_runs.py) ────────────────────

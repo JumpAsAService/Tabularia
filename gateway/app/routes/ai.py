@@ -44,6 +44,7 @@ from app.services.agent import REGISTRY as AGENT_TOOLS, chat as agent_chat
 from app.services.ai_models import enabled_model_ids, is_chat_model, provider_models
 from app.services.engine_policy import pick_engine
 from app.services.permissions import readable_project_ids
+from app.services.protected import protected_datasource_ids
 from app.core.routing import ReleasingRoute
 
 logger = logging.getLogger(__name__)
@@ -409,7 +410,7 @@ async def export_step(
     # the permissions are checked NOW: the conversation may be old and whoever wrote it may
     # have lost access meanwhile
     ds = session.get(Datasource, datasource_id)
-    if ds is None or ds.project_id not in readable_project_ids(session, user):
+    if ds is None or ds.project_id not in readable_project_ids(session, user) or ds.id in protected_datasource_ids(session):
         raise HTTPException(status_code=404, detail="Datasource not available")
     name = re.sub(r"[^A-Za-z0-9._-]+", "_", ds.name)[:60] or "result"
     payload = {

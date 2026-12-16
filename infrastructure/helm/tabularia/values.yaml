@@ -339,6 +339,7 @@ oidc:
   # an active account: pointed at a company directory, that is everyone.
   allowedEmailDomains: ""         # comma-separated; empty = any domain
   requireAllowlistedGroup: false  # signing in requires a group from groupAllowlist
+  emailFromUsername: false        # no `email` claim: take the address from preferred_username / upn (only if the IdP vouches for it)
   autoCreateGroups: false
   # true = the provider owns group membership and revokes what it no longer
   # asserts. This is the application default; setting it to false here would

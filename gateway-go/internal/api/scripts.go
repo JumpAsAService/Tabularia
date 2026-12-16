@@ -17,6 +17,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/copynames"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/openlineage"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/protected"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyd"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyd/gatewaymodels"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
@@ -180,6 +181,14 @@ func scriptInputs(ctx context.Context, c *perm.Checker, q perm.Querier, content 
 		ok, err := c.Has(ctx, ds.ProjectID, perm.View)
 		if err != nil {
 			return nil, err
+		}
+		if ok {
+			// the table of a model with row rules is not known to whoever has not «*» in them
+			if why, err := protected.Check(ctx, q, c.User(), []int64{ds.ID}, nil); err != nil {
+				return nil, err
+			} else if why != "" {
+				ok = false
+			}
 		}
 		if !ok {
 			out = append(out, scriptInput{DatasourceID: ds.ID, Alias: a, Columns: []string{}, State: "hidden"})

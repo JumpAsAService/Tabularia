@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/protected"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pystr"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/reportdef"
@@ -447,9 +448,54 @@ func RuleReads(ctx context.Context, q perm.Querier, c *perm.Checker, def pyjson.
 	return out, nil
 }
 
+// ProtectedRead is a dataset that reads the table of a model with row rules directly.
+type ProtectedRead struct{ Dataset, Datasource, Model string }
+
+// ProtectedReads is the first dataset of a document that reads, as a datasource or through a view of it, the table of a model with
+// row rules (nil: none): for the places that never send or show it. A dataset that reads it through SQL is refused when it is
+// read, where the catalog hides it.
+func ProtectedReads(ctx context.Context, q perm.Querier, def pyjson.Object) (*ProtectedRead, error) {
+	for _, d := range list(or(get(def, "datasets"), []any{})) {
+		ds, ok := d.(pyjson.Object)
+		if !ok {
+			continue
+		}
+		src := obj(or(get(ds, "source"), pyjson.Object{}))
+		var id int64
+		switch get(src, "kind") {
+		case "datasource":
+			id = asID(get(src, "datasource_id"))
+		case "view":
+			var dsID int64
+			if err := q.QueryRow(ctx, `SELECT datasource_id FROM saved_views WHERE id = $1`, asID(get(src, "view_id"))).Scan(&dsID); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					continue
+				}
+				return nil, err
+			}
+			id = dsID
+		default:
+			continue
+		}
+		held, err := protected.Ids(ctx, q, []int64{id})
+		if err != nil {
+			return nil, err
+		}
+		if m, ok := held[id]; ok {
+			return &ProtectedRead{Dataset: pystr.Str(get(ds, "name")), Datasource: m.DSName, Model: m.Name}, nil
+		}
+	}
+	return nil, nil
+}
+
 // SendWithRules and LinkWithRules say why a model with row rules is not read in a send or through a link.
 func SendWithRules(model string) string {
 	return fmt.Sprintf("The model «%s» has row rules and this send was not checked against the people it goes to", model)
+}
+
+// AppWithRules is said where a notebook app, which runs as its author for whoever opens it, reads such a model.
+func AppWithRules(string) string {
+	return "The rows of this model depend on who looks: a notebook app runs as its author and cannot read it"
 }
 
 func LinkWithRules(string) string {

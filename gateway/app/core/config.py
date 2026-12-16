@@ -230,6 +230,10 @@ class OidcSettings(BaseModel):
     # env: OIDC__REQUIRE_ALLOWLISTED_GROUP — only whoever belongs to at least one group of
     # `group_allowlist` (or to the group that grants admin) signs in
     require_allowlisted_group: bool = False
+    # env: OIDC__EMAIL_FROM_USERNAME — the e-mail of a person may come from the IdP's `preferred_username` or `upn` when the
+    # token has no `email` (an IdP that makes the user name an address and vouches for it); off by default: the e-mail is
+    # taken from the `email` claim only, and only when `email_verified` is true
+    email_from_username: bool = False
     # env: OIDC__POST_LOGIN_URL — the FRONTEND page that receives the token
     post_login_url: str = "http://localhost:3000/auth/callback"
     # env: OIDC__BUTTON_LABEL — the button's label on the login page

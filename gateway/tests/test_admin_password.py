@@ -131,3 +131,20 @@ def test_an_sso_only_administrator_is_left_alone(settings, db_engine):
 def test_the_known_list_is_checked_case_insensitively():
     assert config_module.is_known_admin_password("Admin")
     assert not config_module.is_known_admin_password(GOOD)
+
+
+def test_an_administrator_email_in_capitals_is_the_one_that_exists(settings, db_engine):
+    """The e-mail is stored in lower case and unique whatever its case (migration 0058): a
+    seed that looked it up exactly would try to create it again and stop the start-up."""
+    with Session(db_engine) as s:
+        make_user(s, email="admin@x.it", hashed_password=hash_password(GOOD), is_superuser=True)
+    settings(admin_password=GOOD, admin_email=" Admin@X.it ")
+    seed.seed_admin()
+    with Session(db_engine) as s:
+        assert [u.email for u in s.exec(select(User)).all()] == ["admin@x.it"]
+
+
+def test_an_administrator_email_in_capitals_is_created_in_lower_case(settings, db_engine):
+    settings(admin_password=GOOD, admin_email="Admin@X.it")
+    seed.seed_admin()
+    assert _admin(db_engine).is_superuser

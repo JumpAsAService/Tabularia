@@ -17,6 +17,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/engine"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/enginepolicy"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/protected"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pystr"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/reportparams"
@@ -80,6 +81,10 @@ type Resolver struct {
 	// NoRowRules, when set, decides whether a model with row rules may be read where this resolver reads (a send, a share
 	// link: the rows are not for the person whose rights it is), with the very preparation the read will use
 	NoRowRules RowRulesGate
+	// NoProtectedTables, when set, is why the table of a model with row rules, read as a plain datasource, is not read where
+	// this resolver reads (a share link, a notebook app: its readers are not the person whose rights it has, and have no
+	// star of their own to be asked for)
+	NoProtectedTables string
 }
 
 func refusal(status int, format string, args ...any) *Refusal {
@@ -713,6 +718,16 @@ func (rs *Resolver) plan(ctx context.Context, ds pyjson.Object, params map[strin
 		operations = ViewOperations(spec, target)
 		engineV = get(spec, "engine")
 	}
+	if rs.NoProtectedTables != "" {
+		held, err := protected.Ids(ctx, rs.Q, []int64{target.ID})
+		if err != nil {
+			return nil, err
+		}
+		if m, ok := held[target.ID]; ok {
+			return nil, &Refusal{Status: 403, Model: true,
+				Detail: fmt.Sprintf("«%s» is the table of the semantic model «%s»: %s", target.Name, m.Name, rs.NoProtectedTables)}
+		}
+	}
 	if target.Key == "" {
 		return nil, refusal(422, "the datasource «%s» has no data yet", target.Name)
 	}
@@ -847,6 +862,9 @@ func (rs *Resolver) finish(ctx context.Context, p *Plan, def pyjson.Object, valu
 func (rs *Resolver) resolveCatalog(ctx context.Context, sql, engineName string) (*sqlscripts.Resolved, error) {
 	if rs.SQL == nil {
 		return nil, errNoAIService
+	}
+	if rs.NoProtectedTables != "" {
+		ctx = protected.Nobody(ctx) // the tables of the catalog a link, an app or a send reads exclude the protected ones
 	}
 	resolved, err := sqlscripts.Resolve(ctx, rs.Q, rs.C, rs.SQL, sql, engineName)
 	return resolved, fromSQLScripts(err)

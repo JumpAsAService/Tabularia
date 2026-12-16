@@ -31,6 +31,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/copynames"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/dataapis"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/protected"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/server"
 )
@@ -465,6 +466,15 @@ func checkDataAPIDefinition(ctx context.Context, d *Deps, c *perm.Checker, def d
 	if def.Xmla.Enabled && !xmlaOn(d) {
 		return def, &dataAPIRefusal{status: http.StatusConflict, code: "xmla_off",
 			text: "XMLA is not offered on this installation (DATA_API__XMLA_ENABLED): switch it off in the definition"}, nil
+	}
+	held, err := protected.Ids(ctx, d.DB, ids)
+	if err != nil {
+		return def, nil, err
+	}
+	for _, r := range def.Resources {
+		if m, ok := held[r.Source.ID]; ok {
+			return def, refused422(errors.New("the resource «" + r.Name + "»: " + protected.ForData(m))), nil
+		}
 	}
 	old := map[string]dataapis.Resource{}
 	for _, r := range before {

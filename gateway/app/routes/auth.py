@@ -4,7 +4,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel
-from sqlmodel import Session, select
+from sqlmodel import Session, func, select
 
 from app.core.config import get_settings
 from app.core.security import hash_password, verify_password
@@ -44,7 +44,7 @@ def login(body: LoginRequest, request: Request, response: Response, session: Ses
             detail=f"Too many sign-in attempts. Try again in {int(wait) + 1} seconds.",
             headers={"Retry-After": str(int(wait) + 1)},
         )
-    user = session.exec(select(User).where(User.email == body.email)).first()
+    user = session.exec(select(User).where(func.lower(User.email) == body.email.strip().lower())).first()
     # the hash the password is checked against: the session will be born only if it is
     # still that one (see sessions.open_session)
     verified = user.hashed_password if user is not None else None

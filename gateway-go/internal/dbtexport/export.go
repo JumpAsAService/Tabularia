@@ -23,6 +23,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/flowresolver"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/protected"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pystr"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyval"
@@ -681,6 +682,14 @@ func (p *Project) source(key any, depth int) pyjson.Object {
 		pyval.Throw(fmt.Errorf("a parquet key that is not text: %v", key)) // Python's database refuses the comparison
 	}
 	ds := p.datasource(`WHERE key = $1 LIMIT 1`, k)
+	// the table of a model with row rules is read directly only by whoever has «*» in them: an export, which writes the rows into
+	// files, never takes it
+	held, err := protected.Of(p.ctx, p.q, nil, []string{k})
+	pyval.Check(err)
+	if len(held) > 0 {
+		refuse("the datasource «"+held[0].DSName+"» is the table of the semantic model «"+held[0].Name+"», whose rows depend on who looks: it is not exported",
+			"source_protected", "source", held[0].DSName)
+	}
 	var ref pyjson.Object
 	switch {
 	case ds != nil && ds.Kind == "database" && ds.SourceType != nil &&

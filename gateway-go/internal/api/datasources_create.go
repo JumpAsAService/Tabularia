@@ -19,6 +19,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/copynames"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/cron"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/protected"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyd"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyd/gatewaymodels"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pydconv"
@@ -491,6 +492,14 @@ func duplicateDatasource(d *Deps) authedFunc {
 			return
 		}
 		if ref, err := c.Ensure(ctx, src.ProjectID, perm.Edit); refuse(d, w, ref, err) {
+			return
+		}
+		// a copy is a table anybody who reads its folder reads: not of a model's table with row rules, unless «*» in them
+		if why, err := protected.Check(ctx, d.DB, &p.User, []int64{src.ID}, nil); err != nil {
+			fail500(d, w, "datasources", err)
+			return
+		} else if why != "" {
+			server.Refuse(w, &auth.Refusal{Status: http.StatusForbidden, Detail: why})
 			return
 		}
 		if src.ConnectionID != nil {

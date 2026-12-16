@@ -414,8 +414,13 @@ for whom the rows are made**, always a Tabularia user (login, e-mail, groups wit
 | The designer's **preview**, the dialog's rows | The person editing | No «preview as another person» in this spec. |
 | A **PDF, image or Excel downloaded** from the viewer, `GET /…/render` with a token | The person (or the token's owner) who asks | Their own rows; what they do with the file is theirs. |
 | A **scheduled flow group** that sends or renders a report or dashboard (Pushmail cell), also «run now» | **Whoever scheduled** it (`run_scheduled_by`, or the person who launches a manual run) | And the recipients' check below. |
-| A **notebook** `tabularia.report()`, a data API that renders | The person who runs it | No recipients are involved. |
-| A **share link** (password or embedded) | The link's **creator**, for a recipient with no account | Refused for a model with row rules, below. |
+| A **notebook in edit mode** `tabularia.report()`, a data API that renders | The person who runs it | No recipients are involved. |
+| A **notebook app** (any session that is not `edit`) | Its **author**, for whoever opens it | Refused for a model with row rules, like a link: an app is seen by people other than the author. |
+| A **share link** (password or embedded) | The link's **creator**, for a recipient with no account | Refused for a model with row rules, below; so is the AI comment, new or kept. |
+
+**The wide table of such a model** (`materialized_datasource_id` of a model whose published version has row rules) is read
+directly by none of these consumers unless the person has `*` in every rule (`semantic-models.md`, «The materialized table and
+the rules»). Where nobody can be asked (a share link, a notebook app, a data API, the assistant), it is not read at all.
 
 ### The check of a scheduled send
 

@@ -23,6 +23,7 @@ from sqlalchemy import or_
 
 from app.models import Datasource, Flow, Run, Upload, User
 from app.services import permissions as perm_service
+from app.services import protected
 
 # the managed storage's prefixes (everything else cannot be addressed by the clients)
 MANAGED_PREFIXES = ("datasets/", "out/", "raw/", "cache/")
@@ -137,6 +138,8 @@ def ensure_can_run_keys(session: Session, user: User, keys: Iterable[str]) -> No
     runs, flows' definitions — only the set of projects changes: those with RUN, not
     those with VIEW."""
     keys = set(keys)
+    if keys:
+        protected.ensure_keys_not_protected(session, keys)  # nobody reads the table of a model with row rules here
     if not keys or perm_service.is_admin(session, user):
         return
     runnable = perm_service.runnable_project_ids(session, user)
@@ -151,6 +154,8 @@ def ensure_can_run_keys(session: Session, user: User, keys: Iterable[str]) -> No
 def ensure_can_read_keys(session: Session, user: User, keys: Iterable[str]) -> None:
     """403 at the first managed key the user cannot read."""
     keys = set(keys)
+    if keys:
+        protected.ensure_keys_not_protected(session, keys)
     if not keys or perm_service.is_admin(session, user):
         return
     readable = perm_service.readable_project_ids(session, user)

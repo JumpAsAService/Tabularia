@@ -700,3 +700,40 @@ def test_0057_adds_the_semantic_models_and_leaves_what_was_there(temporary_datab
         c.execute(text("DELETE FROM semantic_models"))
     with temporary_database.connect() as c:
         assert c.execute(text("SELECT count(*), count(semantic_model_id) FROM runs")).one() == (1, 0)
+
+
+def _user(c, uid, email):
+    c.execute(text("INSERT INTO users (id, email, full_name, is_active, is_superuser, is_observer, created_at) "
+                   "VALUES (:i, :e, '', true, false, false, now())"), {"i": uid, "e": email})
+
+
+def test_0058_puts_the_emails_in_lower_case_and_makes_them_unique_without_regard_to_case(temporary_database):
+    with temporary_database.begin() as c:
+        command.upgrade(m._config(c), "0057")
+        _user(c, 1, "Anna.Rossi@Example.com")
+        _user(c, 2, "  bob@example.com ")
+        _user(c, 3, "carla@example.com")
+    m.migra(temporary_database)  # stops if the database and the models differ
+    with temporary_database.connect() as c:
+        assert c.execute(text("SELECT email FROM users ORDER BY id")).scalars().all() == [
+            "anna.rossi@example.com", "bob@example.com", "carla@example.com"]
+    with pytest.raises(Exception, match="uq_users_email_lower"):
+        with temporary_database.begin() as c:
+            _user(c, 4, "CARLA@example.com")
+
+
+def test_0058_stops_on_two_accounts_with_the_same_email_and_changes_nothing(temporary_database):
+    with temporary_database.begin() as c:
+        command.upgrade(m._config(c), "0057")
+        _user(c, 1, "Anna@example.com")
+        _user(c, 2, "anna@example.com ")
+        _user(c, 3, "Zed@example.com")
+    with pytest.raises(Exception) as stopped:
+        with temporary_database.begin() as c:
+            command.upgrade(m._config(c), "0058")
+    said = str(stopped.value)
+    assert "id 1 «Anna@example.com»" in said and "id 2 «anna@example.com »" in said and "Zed" not in said
+    with temporary_database.connect() as c:
+        assert c.execute(text("SELECT email FROM users ORDER BY id")).scalars().all() == [
+            "Anna@example.com", "anna@example.com ", "Zed@example.com"]
+        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0057"

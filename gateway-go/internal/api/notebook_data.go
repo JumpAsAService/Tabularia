@@ -6,6 +6,7 @@ package api
 // lineage catalog.
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/objects"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/openlineage"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/protected"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyd"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyd/gatewaymodels"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
@@ -132,8 +134,17 @@ func ndCaller(d *Deps, readBody bool, h ndHandler) http.Handler {
 }
 
 // ndReadable is _readable: the datasources the person may read, by name.
-func ndReadable(d *Deps, r *http.Request, user *auth.User) ([]sqlscripts.Datasource, error) {
-	return sqlscripts.ReadableDatasources(r.Context(), perm.For(d.DB, user), d.DB)
+func ndReadable(d *Deps, r *http.Request, call *ndCall) ([]sqlscripts.Datasource, error) {
+	return sqlscripts.ReadableDatasources(ndContext(r, call), perm.For(d.DB, call.user), d.DB)
+}
+
+// ndContext is the request's, for a session that is not the person's own (an app runs as its author for whoever opens it):
+// the tables of the models with row rules are not there for it, whatever star its author has.
+func ndContext(r *http.Request, call *ndCall) context.Context {
+	if call.sessionMode != "edit" {
+		return protected.Nobody(r.Context())
+	}
+	return r.Context()
 }
 
 // ndColumns is _columns: the names of the columns, those that have one.
@@ -165,7 +176,7 @@ func ndDatasources(d *Deps, w http.ResponseWriter, r *http.Request, call *ndCall
 		return
 	}
 	paths := sqlscripts.Paths(folders, "/")
-	list, err := ndReadable(d, r, call.user)
+	list, err := ndReadable(d, r, call)
 	if err != nil {
 		fail(d, w, "notebook data: the datasources", err)
 		return
@@ -267,7 +278,7 @@ func ndRead(d *Deps, w http.ResponseWriter, r *http.Request, call *ndCall, body 
 		return
 	}
 	ctx := r.Context()
-	list, err := ndReadable(d, r, call.user)
+	list, err := ndReadable(d, r, call)
 	if err != nil {
 		fail(d, w, "notebook data: the datasources", err)
 		return
@@ -295,7 +306,7 @@ func ndRead(d *Deps, w http.ResponseWriter, r *http.Request, call *ndCall, body 
 	if refusal, err := objects.EnsureReadsPinned(ctx, c, map[string]any{"bucket": ds.Bucket, "key": ds.Key}, d.Config.EngineBucket); scAnswer(d, w, "notebook data: the bucket", refusal, err) {
 		return
 	}
-	if refusal, err := objects.EnsureCanReadKeys(ctx, c, d.DB, call.user, map[string]bool{ds.Key: true}); scAnswer(d, w, "notebook data: the key", refusal, err) {
+	if refusal, err := objects.EnsureCanReadKeys(ndContext(r, call), c, d.DB, call.user, map[string]bool{ds.Key: true}); scAnswer(d, w, "notebook data: the key", refusal, err) {
 		return
 	}
 	query := "bucket=" + url.QueryEscape(ds.Bucket) + "&key=" + url.QueryEscape(ds.Key) + "&expires=600"

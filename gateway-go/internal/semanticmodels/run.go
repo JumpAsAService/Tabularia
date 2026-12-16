@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/auth"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
 )
 
@@ -200,6 +201,28 @@ func Readers(ctx context.Context, c *perm.Checker, q perm.Querier, folder int64)
 		out[at[id]].Groups = append(out[at[id]].Groups, name)
 	}
 	return out, false, gr.Err()
+}
+
+// ReaderOf is the person as the check of the readers sees them: their login and e-mail, and the groups of Tabularia they are
+// in, except the ones whose name contains «@».
+func ReaderOf(ctx context.Context, q perm.Querier, u *auth.User) (Reader, error) {
+	r := Reader{Login: u.Email, Email: u.Email, Groups: []string{}}
+	rows, err := q.Query(ctx, `SELECT g.name FROM user_groups ug JOIN groups g ON g.id = ug.group_id WHERE ug.user_id = $1
+		ORDER BY g.name`, u.ID)
+	if err != nil {
+		return r, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return r, err
+		}
+		if !strings.Contains(name, "@") {
+			r.Groups = append(r.Groups, name)
+		}
+	}
+	return r, rows.Err()
 }
 
 // ── the wide table, asked ────────────────────────────────────────────────────

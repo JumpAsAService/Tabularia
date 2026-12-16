@@ -273,6 +273,10 @@ func TestACcRecipientIsCheckedAsTheOthersAre(t *testing.T) {
 
 func TestAnAddressOfMoreThanOneUserIsRefused(t *testing.T) {
 	w := newCoversWorld(t, "reports")
+	// the unique index on lower(email) now makes twins impossible; the check stays for a database that was not migrated whole
+	if _, err := w.db.Exec(w.ctx, `DROP INDEX uq_users_email_lower`); err != nil {
+		t.Fatal(err)
+	}
 	w.mk("users", row{"email": "Twin@x.test", "full_name": "Twin one", "is_active": true})
 	w.mk("users", row{"email": "twin@x.test", "full_name": "Twin two", "is_active": true})
 	got := w.problems(w.ruled, "twin@x.test", w.viewer.Email)

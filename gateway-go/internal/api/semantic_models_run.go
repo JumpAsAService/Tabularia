@@ -182,21 +182,9 @@ func (d *Deps) semanticReadersCheck(ctx context.Context, c *perm.Checker, conten
 		return fmt.Sprintf("The folder «%s» has too many readers (over %d) to be sure each of them sees every row: write the table in another", name,
 			semanticmodels.MaxReaders), nil
 	}
-	_, perms := semanticTables(res)
-	raw, err := d.semanticEngineCall(ctx, "/semantic/readers", map[string]any{"model": json.RawMessage(content), "permissions": perms,
-		"readers": readers, "engine": engineName, "slot": slot}, false)
+	out, err := d.semanticReadersAsk(ctx, content, res, readers, engineName, slot)
 	if err != nil {
 		return "", err
-	}
-	var out struct {
-		Count   int `json:"lacking_count"`
-		Lacking []struct {
-			Login string   `json:"login"`
-			Rules []string `json:"rules"`
-		} `json:"lacking"`
-	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return "", fmt.Errorf("the engine's readers: %w: %.200s", err, raw)
 	}
 	if out.Count == 0 {
 		return "", nil
@@ -207,6 +195,32 @@ func (d *Deps) semanticReadersCheck(ctx context.Context, c *perm.Checker, conten
 			"in a folder they cannot read", where, out.Count), nil
 	}
 	return semanticReadersMessage(where, out.Lacking, out.Count), nil
+}
+
+// semanticReadersAnswer is what the engine says of the people it was asked about: how many lack «*» in the permissions
+// of a rule, and the first of them with the rules.
+type semanticReadersAnswer struct {
+	Count   int `json:"lacking_count"`
+	Lacking []struct {
+		Login string   `json:"login"`
+		Rules []string `json:"rules"`
+	} `json:"lacking"`
+}
+
+// semanticReadersAsk asks the engine which of `readers` lack «*» in the permissions of a rule of the model.
+func (d *Deps) semanticReadersAsk(ctx context.Context, content string, res *semanticmodels.Resolved, readers []semanticmodels.Reader,
+	engineName, slot string) (*semanticReadersAnswer, error) {
+	_, perms := semanticTables(res)
+	raw, err := d.semanticEngineCall(ctx, "/semantic/readers", map[string]any{"model": json.RawMessage(content), "permissions": perms,
+		"readers": readers, "engine": engineName, "slot": slot}, false)
+	if err != nil {
+		return nil, err
+	}
+	var out semanticReadersAnswer
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("the engine's readers: %w: %.200s", err, raw)
+	}
+	return &out, nil
 }
 
 // ── the run ───────────────────────────────────────────────────────────────────

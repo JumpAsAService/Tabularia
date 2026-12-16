@@ -17,6 +17,7 @@ import (
 
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/auth"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/protected"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
 )
 
@@ -174,8 +175,20 @@ func ensureKeys(ctx context.Context, c *perm.Checker, q perm.Querier, user *auth
 	if len(keys) == 0 {
 		return nil, nil
 	}
-	if admin, err := c.IsAdmin(ctx); err != nil || admin {
+	// the table of a model with row rules is read directly only by whoever has «*» in them: an administrator is no exception
+	// (a barrier against accidents more than a boundary: they can change the model). It is asked after the rights on the key
+	// for everybody else, so that nobody learns the name of a table of a folder they do not see
+	protect := func() (*auth.Refusal, error) {
+		why, err := protected.Check(ctx, q, user, nil, sortedKeys(keys))
+		if err != nil || why == "" {
+			return nil, err
+		}
+		return &auth.Refusal{Status: http.StatusForbidden, Detail: why}, nil
+	}
+	if admin, err := c.IsAdmin(ctx); err != nil {
 		return nil, err
+	} else if admin {
+		return protect()
 	}
 	allowed, err := c.Projects(ctx, needed)
 	if err != nil {
@@ -191,7 +204,7 @@ func ensureKeys(ctx context.Context, c *perm.Checker, q perm.Querier, user *auth
 			return &auth.Refusal{Status: http.StatusForbidden, Detail: refuse(k)}, nil
 		}
 	}
-	return nil, nil
+	return protect()
 }
 
 // EnsureCanReadKeys is ensure_can_read_keys: a 403 at the first key (in order) not readable.

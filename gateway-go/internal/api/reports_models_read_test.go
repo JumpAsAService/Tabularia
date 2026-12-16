@@ -569,6 +569,35 @@ func TestAShareLinkMadeBeforeTheModelGotRulesAnswersModelAndNoComment(t *testing
 	if comments != nil || meta["available"] != false {
 		t.Errorf("the comment served for a link on a model with rules: %v %v", comments, meta)
 	}
+	if got := w.text(`SELECT ai_last FROM share_links WHERE id = $1`, linkID); got != "" {
+		t.Errorf("the kept comment was not forgotten: %s", got)
+	}
+	// the comment kept for the very values asked is not reused either (a click on the pages), nor served when the AI service
+	// cannot be asked, nor through the route
+	if _, err := w.db.Exec(w.ctx, `UPDATE share_links SET ai_last = $2 WHERE id = $1`, linkID, kept); err != nil {
+		t.Fatal(err)
+	}
+	s, err = findShared(w.ctx, w.d, made.Token)
+	if err != nil || s == nil {
+		t.Fatalf("the link: %v %v", s, err)
+	}
+	comments, _, meta = s.comments(w.ctx, perm.For(w.d.DB, s.creator), def, nil, true)
+	if comments != nil || meta["available"] != false || meta["stale"] != true {
+		t.Errorf("the comment reused for a link on a model with rules: %v %v", comments, meta)
+	}
+	if _, err := w.db.Exec(w.ctx, `UPDATE share_links SET ai_last = $2 WHERE id = $1`, linkID, kept); err != nil {
+		t.Fatal(err)
+	}
+	cr := httptest.NewRequest(http.MethodPost, "/share/"+made.Token+"/comment", strings.NewReader("{}"))
+	cr.Header.Set("X-Tabularia-Csrf", "1")
+	cr.Header.Set("Content-Type", "application/json")
+	cr.Header.Set(sharelinks.SessionHeader, session())
+	cr.RemoteAddr = "192.0.2.10:5555"
+	crec := httptest.NewRecorder()
+	w.mux.ServeHTTP(crec, cr)
+	if strings.Contains(crec.Body.String(), "revenue is 10") {
+		t.Errorf("the route served the kept comment: %d %s", crec.Code, crec.Body)
+	}
 }
 
 func TestASendResolverRefusesAModelWithRowRulesWhateverTheCheckSaid(t *testing.T) {
@@ -614,5 +643,35 @@ func TestASendResolverRefusesAModelWithRowRulesWhateverTheCheckSaid(t *testing.T
 	rec := w.call(w.editor, http.MethodPost, fmt.Sprintf("/projects/%d/flow-groups", w.folder), map[string]any{"name": "Monday", "definition": def})
 	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "is not a user of this installation, and the model «Ruled» has row rules") {
 		t.Errorf("a group that sends it: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestANotebookAppIsRefusedAModelWithRowRulesAndAnEditSessionReadsAsWhoEdits(t *testing.T) {
+	w := newSemanticWorld(t)
+	ruled, plain := w.ruledModel("AppRuled"), w.published("AppPlain")
+	def := defOf(t, nil, modelDataset("ruled", ruled.ID, nil), modelDataset("plain", plain.ID, nil))
+	h := &objectsAPI{d: w.d}
+	for _, mode := range []string{"app", "run", ""} {
+		resolved, refused, err := dashboards.ResolveEach(w.ctx, h.notebookResolver(perm.For(w.d.DB, w.editor), mode), def, pyjson.Object{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		semanticOf(t, resolved, "plain") // no rules: unchanged
+		o := pyjson.Obj(refused.Value("ruled"))
+		if o.Value("code") != "model" || o.Value("error") != "The rows of this model depend on who looks: a notebook app runs as its author and cannot read it" {
+			t.Errorf("mode %q: the tile of a model with rules: %v", mode, o)
+		}
+		if _, has := resolved.Get("ruled"); has {
+			t.Errorf("mode %q: a model with row rules was prepared", mode)
+		}
+	}
+	resolved, refused, err := dashboards.ResolveEach(w.ctx, h.notebookResolver(perm.For(w.d.DB, w.editor), "edit"), def, pyjson.Object{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	semanticOf(t, resolved, "ruled")
+	semanticOf(t, resolved, "plain")
+	if len(refused) != 0 {
+		t.Errorf("an edit session refused: %v", refused)
 	}
 }

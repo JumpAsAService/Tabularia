@@ -138,7 +138,8 @@ func login(d *Deps) http.HandlerFunc {
 			return
 		}
 		ctx := r.Context()
-		email, password := body.Get("email").(string), body.Get("password").(string)
+		// the e-mail is stored in lower case and found whatever the case it is typed in (and counted so by the throttle)
+		email, password := pyd.Lower(pyd.Strip(body.Get("email").(string))), body.Get("password").(string)
 		ip := clientIP(r)
 		failed := func(actor *auth.User, label, reason string) {
 			audit.Record(ctx, d.DB, d.Log, audit.Event{Actor: actor, ActorLabel: label, Action: "auth.login_failed",
@@ -154,7 +155,7 @@ func login(d *Deps) http.HandlerFunc {
 			tooMany(w, "Too many sign-in attempts. Try again in %d seconds.", wait)
 			return
 		}
-		u, err := scanUserRow(d.DB.QueryRow(ctx, `SELECT `+userRowColumns+` FROM users WHERE email = $1 LIMIT 1`, email))
+		u, err := scanUserRow(d.DB.QueryRow(ctx, `SELECT `+userRowColumns+` FROM users WHERE lower(email) = $1 LIMIT 1`, email))
 		if errors.Is(err, pgx.ErrNoRows) {
 			u, err = nil, nil
 		}

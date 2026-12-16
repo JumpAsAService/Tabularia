@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from typing import Optional
-from sqlalchemy import Column, Index, Text
+from sqlalchemy import Column, Index, Text, func, text
 from sqlmodel import SQLModel, Field
 
 
@@ -21,6 +21,9 @@ class User(SQLModel, table=True):
         # an IdP identity (issuer + subject) belongs to ONE account only: it is the constraint
         # that prevents signing into someone else's account with SSO
         Index("uq_users_oidc_identity", "oidc_issuer", "oidc_subject", unique=True),
+        # the e-mail names a person (the sign-in, the row rules of a semantic model): one account per e-mail whatever
+        # its case (migration 0058; the code stores it in lower case)
+        Index("uq_users_email_lower", func.lower(text("email")), unique=True),
     )
     id: Optional[int] = Field(default=None, primary_key=True)
     email: str = Field(index=True, unique=True)

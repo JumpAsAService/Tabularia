@@ -26,6 +26,17 @@ func init() {
 	})
 }
 
+// notebookResolver reads for the notebook's session. An app runs as its author for whoever opens it: a model whose rows
+// depend on who looks is not read for it. Only an edit session is the person who looks.
+func (h *objectsAPI) notebookResolver(c *perm.Checker, sessionMode string) *reports.Resolver {
+	rs := h.resolver(c)
+	if sessionMode != "edit" {
+		rs.NoRowRules = reports.Refuse(reports.AppWithRules)
+		rs.NoProtectedTables = "its rows depend on who looks, and a notebook app runs as its author"
+	}
+	return rs
+}
+
 // ndReport is POST /notebook-data/report (render_report).
 func ndReport(d *Deps, w http.ResponseWriter, r *http.Request, call *ndCall, body pyd.Body) {
 	var ps pyd.Params
@@ -63,6 +74,9 @@ func ndReport(d *Deps, w http.ResponseWriter, r *http.Request, call *ndCall, bod
 		return
 	}
 	if reports.HasComment(content) { // the comment is written first, by the AI service
+		if d.commentedProtected(w, r, content) {
+			return
+		}
 		toAIService(d, w, r, rawOf(r))
 		return
 	}
@@ -94,7 +108,7 @@ func ndReport(d *Deps, w http.ResponseWriter, r *http.Request, call *ndCall, bod
 	}
 	owner := fmt.Sprintf("user:%d", call.user.ID)
 	name := it.Name
-	started, detailOut, err := h.resolver(c).Render(ctx, def, reports.RenderRequest{Name: &name, Format: format, Given: given,
+	started, detailOut, err := h.notebookResolver(c, call.sessionMode).Render(ctx, def, reports.RenderRequest{Name: &name, Format: format, Given: given,
 		Origin: "notebook", Owner: owner, Wait: d.Config.ReportsAPIWaitSeconds})
 	if err != nil {
 		h.auditRender(ctx, p, it, "failure", withExtra(detailOut))

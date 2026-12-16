@@ -20,6 +20,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/dataapis"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/db"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/protected"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyd"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/server"
@@ -328,6 +329,7 @@ func restoreTrash(d *Deps) adminHandler {
 			adminFail(d, w, "trash: restoring", err)
 			return
 		}
+		protected.Invalidate() // a model back, or a datasource back, changes which tables are protected
 		kind := trash.KindOf(back.Kind)
 		detail := pyjson.Object{{Key: "deleted_by", Value: back.ByLabel}}
 		if o.Name != "" {

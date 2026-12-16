@@ -19,6 +19,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/jobs"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/kube"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/protected"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/savedscripts"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/scriptcfg"
@@ -938,6 +939,12 @@ func (d *Deps) checkInputs(ctx context.Context, user *auth.User, content pyjson.
 		} else if !ok {
 			return nil, &scriptFailed{fmt.Sprintf("%s can no longer read the datasource «%s» (input %s)", user.Email, ds.Name, alias)}
 		}
+		// the table of a model with row rules is an input only of whoever has «*» in them
+		if why, err := protected.Check(ctx, d.DB, user, []int64{ds.ID}, nil); err != nil {
+			return nil, err
+		} else if why != "" {
+			return nil, &scriptFailed{fmt.Sprintf("input %s: %s", alias, why)}
+		}
 		if ds.Key == "" {
 			return nil, &scriptFailed{fmt.Sprintf("the datasource «%s» (input %s) has no data yet", ds.Name, alias)}
 		}
@@ -1055,6 +1062,10 @@ func (d *Deps) gapsOfScript(ctx context.Context, user *auth.User, s *savedscript
 			return nil, err
 		} else if !ok {
 			gaps = append(gaps, fmt.Sprintf("read access to '%s', input %s of '%s'", ds.Name, pyjson.Str(item.Value("alias")), s.Name))
+		} else if why, err := protected.Check(ctx, d.DB, c.User(), []int64{ds.ID}, nil); err != nil {
+			return nil, err
+		} else if why != "" {
+			gaps = append(gaps, fmt.Sprintf("«*» in the row rules of the model whose table is '%s', input %s of '%s'", ds.Name, pyjson.Str(item.Value("alias")), s.Name))
 		}
 	}
 	output := pyjson.Obj(pyjson.Or(content.Value("output"), pyjson.Object{}))

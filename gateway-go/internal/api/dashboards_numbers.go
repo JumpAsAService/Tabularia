@@ -136,6 +136,9 @@ func (h *objectsAPI) dashboardRender(ctx context.Context, p *auth.Principal, c *
 		a.Clicks = []any{}
 	}
 	detail := pyjson.Object{{Key: "format", Value: format}, {Key: "from", Value: origin}, {Key: "parameters", Value: reports.GivenDetail(given)}}
+	if reports.ReadsModel(def) {
+		detail = detail.Set("reads_model", true) // the observers do not see which values it was read with
+	}
 	owner := fmt.Sprintf("user:%d", p.User.ID)
 	rs := h.resolver(c)
 	started, err := func() (*reports.Started, error) {
@@ -260,6 +263,9 @@ func (h *objectsAPI) renderDashboard(w http.ResponseWriter, r *http.Request, p *
 		return
 	}
 	if reports.HasComment(def) { // the comment is written first, by the AI service
+		if h.d.commentedProtected(w, r, def) {
+			return
+		}
 		toAIService(h.d, w, r, raw)
 		return
 	}
@@ -301,6 +307,9 @@ func (h *objectsAPI) renderDashboardFile(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	if reports.HasComment(def) { // the comment is written first, by the AI service
+		if h.d.commentedProtected(w, r, def) {
+			return
+		}
 		toAIService(h.d, w, r, nil)
 		return
 	}

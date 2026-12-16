@@ -8,6 +8,14 @@ exposes at `/system/info` and in the app's settings menu.
 Development on `main` for the next release. 1.5 is the current line; the long-term support
 line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 
+- **Upgrade note, single sign-on and e-mails.** E-mails are now stored in lower case and are unique without
+  regard to case (database revision 0058: the upgrade **stops, listing them**, when two accounts differ only by
+  case; rename or delete one, then upgrade again). An account is created from the `email` claim only when the
+  identity provider declares it verified (`email_verified`); people already signed in through SSO keep entering.
+  **Microsoft Entra ID** (tokens with `preferred_username`/`upn` and no `email`): set
+  `OIDC__EMAIL_FROM_USERNAME=true` (chart `oidc.emailFromUsername`) so that **new** accounts get their address
+  from it. See [Single sign-on](docs/sso-keycloak.md#e-mail-of-new-accounts).
+
 - **Semantic models.** A model says once what the data means: which table holds the facts, which
   describe them (customers, products, the calendar), how they join, which measures exist
   («Revenue», «Margin %», «Distinct customers») and how the attributes nest (Year → Quarter →

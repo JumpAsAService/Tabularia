@@ -149,6 +149,7 @@ OIDC__GROUP_ALLOWLIST: {{ include "tabularia.env" (.Values.oidc.groupAllowlist) 
 # Who may sign in (empty / false = no filter, the historical behaviour)
 OIDC__ALLOWED_EMAIL_DOMAINS: {{ include "tabularia.env" (.Values.oidc.allowedEmailDomains) }}
 OIDC__REQUIRE_ALLOWLISTED_GROUP: {{ include "tabularia.env" (.Values.oidc.requireAllowlistedGroup) }}
+OIDC__EMAIL_FROM_USERNAME: {{ include "tabularia.env" (.Values.oidc.emailFromUsername) }}
 OIDC__AUTO_CREATE_GROUPS: {{ include "tabularia.env" (.Values.oidc.autoCreateGroups) }}
 OIDC__AUTHORITATIVE: {{ include "tabularia.env" (.Values.oidc.authoritative) }}
 OIDC__SUPERUSER_GROUP: {{ include "tabularia.env" (.Values.oidc.superuserGroup) }}

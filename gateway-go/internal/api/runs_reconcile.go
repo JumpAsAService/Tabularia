@@ -17,6 +17,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/flowaccess"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/jobs"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/protected"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyd"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/runlaunch"
@@ -518,6 +519,7 @@ func (q *request) reconcile(run *runRow, progress progressOf) (*runRow, error) {
 			return q.readRun(run.ID)
 		}
 		if err == nil {
+			protected.Invalidate()                       // the table a run published is protected from now on, committed
 			q.d.Lineage.RunClosed(q.ctx, q.d.DB, run.ID) // after the commit: tells a fact written already
 			return q.readRun(run.ID)
 		}

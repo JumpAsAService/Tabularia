@@ -46,6 +46,7 @@ from pydantic_ai.capabilities import AbstractCapability  # noqa: E402
 from pydantic_ai.exceptions import UsageLimitExceeded  # noqa: E402
 from sqlmodel import Session, select
 
+from app.services.protected import protected_datasource_ids
 from app.core.config import get_settings
 from app.core.engine_client import get_engine_client
 from app.models import Datasource, Project, User
@@ -252,6 +253,11 @@ def _readable_datasource(session: Session, user: User, datasource_id: int) -> Da
     ds = session.get(Datasource, datasource_id)
     if ds is None or ds.project_id not in readable_project_ids(session, user):
         raise ModelRetry(f"No datasource with id {datasource_id} is available to this user. Call list_datasources first.")
+    if ds.id in protected_datasource_ids(session):
+        raise ModelRetry(
+            f"The datasource «{ds.name}» is the table of a semantic model whose rows depend on who looks: "
+            "it is not read directly, ask the semantic model instead."
+        )
     return ds
 
 
@@ -260,10 +266,11 @@ def readable_focus(session: Session, user: User, ids: list[int]) -> list[dict[st
     if not ids:
         return []
     readable = readable_project_ids(session, user)
+    held = protected_datasource_ids(session)
     out = []
     for ds_id in ids[:8]:
         ds = session.get(Datasource, ds_id)
-        if ds is not None and ds.project_id in readable and ds.key:
+        if ds is not None and ds.project_id in readable and ds.key and ds.id not in held:
             out.append({"id": ds.id, "name": ds.name})
     return out
 
@@ -420,7 +427,9 @@ async def list_datasources(ctx: RunContext[ChatDeps], search: str = "") -> dict[
         readable = readable_project_ids(session, deps.user)
         if not readable:
             return {"datasources": [], "note": "This user has no readable datasource."}
-        rows = session.exec(select(Datasource).where(Datasource.project_id.in_(readable))).all()  # type: ignore[attr-defined]
+        held = protected_datasource_ids(session)
+        rows = [d for d in session.exec(select(Datasource).where(Datasource.project_id.in_(readable))).all()  # type: ignore[attr-defined]
+                if d.id not in held]
         projects = {p.id: p.name for p in session.exec(select(Project)).all()}
         items = []
         for ds in sorted(rows, key=lambda d: d.name.lower()):

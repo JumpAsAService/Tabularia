@@ -33,6 +33,7 @@ func (h *objectsAPI) resolver(c *perm.Checker) *reports.Resolver {
 		// a share link reads with its creator's rights for someone with no account: a model whose rows depend on who looks
 		// cannot be shown through it
 		rs.NoRowRules = reports.Refuse(reports.LinkWithRules)
+		rs.NoProtectedTables = "its rows depend on who looks, and this cannot be shown through a link"
 	}
 	return rs
 }
@@ -131,6 +132,9 @@ func (h *objectsAPI) render(w http.ResponseWriter, r *http.Request, p *auth.Prin
 		return
 	}
 	if reports.HasComment(content) { // the comment is written first, by the AI service
+		if h.d.commentedProtected(w, r, content) {
+			return
+		}
 		toAIService(h.d, w, r, raw)
 		return
 	}
@@ -164,6 +168,9 @@ func (h *objectsAPI) preview(w http.ResponseWriter, r *http.Request, p *auth.Pri
 	}
 	definition := toPython(b.Get("definition"))
 	if reports.HasComment(definition) { // the comment is written first, by the AI service
+		if h.d.commentedProtected(w, r, definition) {
+			return
+		}
 		toAIService(h.d, w, r, raw)
 		return
 	}
@@ -222,6 +229,9 @@ func (h *objectsAPI) renderFile(w http.ResponseWriter, r *http.Request, p *auth.
 		return
 	}
 	if reports.HasComment(content) { // the comment is written first, by the AI service
+		if h.d.commentedProtected(w, r, content) {
+			return
+		}
 		toAIService(h.d, w, r, nil)
 		return
 	}

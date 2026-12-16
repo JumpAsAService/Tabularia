@@ -31,7 +31,7 @@ from urllib.parse import urlencode
 import httpx
 import jwt
 from sqlalchemy import or_
-from sqlmodel import Session, select
+from sqlmodel import Session, func, select
 
 from app.core.config import OidcSettings, get_settings
 from app.core.security import CLOCK_SKEW_SECONDS
@@ -529,7 +529,7 @@ def provision_and_sync(session: Session, claims: dict, cfg: Optional[OidcSetting
 
     if user is None:
         # 2) An identity never seen. Is there an account with that email already?
-        same_name = session.exec(select(User).where(User.email == email)).first()
+        same_name = session.exec(select(User).where(func.lower(User.email) == email.lower())).first()
         if same_name is None:
             # an SSO-only user: no local password (nullable column)
             user = User(
@@ -577,7 +577,7 @@ def provision_and_sync(session: Session, claims: dict, cfg: Optional[OidcSetting
     # not touched when the address belongs to someone else already (UNIQUE constraint).
     renamed: dict[str, dict] = {}
     if user.email != email:
-        busy_one = session.exec(select(User).where(User.email == email, User.id != user.id)).first()
+        busy_one = session.exec(select(User).where(func.lower(User.email) == email.lower(), User.id != user.id)).first()
         if busy_one is None:
             renamed["email"] = {"from": user.email, "to": email}
             user.email = email

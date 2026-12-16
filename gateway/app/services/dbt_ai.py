@@ -46,6 +46,7 @@ from app.core.engine_client import get_engine_client
 from app.models import Datasource, DbtAiText, Flow, FlowVersion, User
 from app.services import ai_chats, ai_models, ai_pricing, ai_prompts, metadata_only
 from app.services.ai_models import enabled_model_ids
+from app.services.protected import protected_datasource_ids
 from app.services.dbt_export import DbtExportError
 
 logger = logging.getLogger(__name__)
@@ -411,6 +412,7 @@ async def _describe_missing(session: Session, user: User, flow: Flow, version: i
     _check_caps(session, user)
     # the few sample values, for the columns to describe (one read per datasource)
     samples: dict[int, dict[str, list[str]]] = {}
+    held = protected_datasource_ids(session)  # the table of a model with row rules is sent to nobody, the AI included
     if not metadata_only.on("chat"):
         for v in missing:
             m = re.match(r"col:ds:(\d+):", v["key"])
@@ -419,7 +421,7 @@ async def _describe_missing(session: Session, user: User, flow: Flow, version: i
             ds_id = int(m.group(1))
             if ds_id not in samples:
                 ds = session.get(Datasource, ds_id)
-                samples[ds_id] = await _samples_within(ds, deadline) if ds is not None and ds.key else {}
+                samples[ds_id] = await _samples_within(ds, deadline) if ds is not None and ds.key and ds_id not in held else {}
             v["samples"] = samples[ds_id].get(v["column"], [])
     texts = await _ask(model_id, missing, session, user, deadline)
     remaining = [v for v in missing if v["key"] not in texts]

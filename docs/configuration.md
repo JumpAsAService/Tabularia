@@ -58,11 +58,11 @@ SFTP, S3, APIs, SharePoint) belong to each connection, encrypted with
 | Read by | Variables |
 |---|---|
 | [Shared by the gateway and the engine](#shared-by-the-gateway-and-the-engine) | 7 |
-| [Gateway](#gateway) | 177 |
+| [Gateway](#gateway) | 178 |
 | [Engine and workers](#engine-and-workers) | 114 |
 | [Frontend](#frontend) | 7 |
 | [Compose and Helm only](#compose-and-helm-only) | 64 |
-| **Total** | **369** |
+| **Total** | **370** |
 
 ## Before production
 
@@ -170,6 +170,7 @@ Optional: Keycloak, Microsoft Entra ID, Auth0, Okta… Off while `OIDC__ISSUER` 
 | `OIDC__SUPERUSER_GROUP` | string | empty | `oidc.superuserGroup` | Members of this group are administrators. Empty = nobody becomes one through SSO. |
 | `OIDC__ALLOWED_EMAIL_DOMAINS` | string | empty | `oidc.allowedEmailDomains` | Only people with an e-mail in these domains may sign in, separated by commas. Empty = anyone the identity provider authenticates, which may be a whole company directory. Also adjustable in Administration → Settings. |
 | `OIDC__REQUIRE_ALLOWLISTED_GROUP` | boolean | `false` | `oidc.requireAllowlistedGroup` | `true`: signing in requires one of the groups of `OIDC__GROUP_ALLOWLIST` (or the administrators' group). Also adjustable in Administration → Settings. |
+| `OIDC__EMAIL_FROM_USERNAME` | boolean | `false` | `oidc.emailFromUsername` | `true`: when the token has no `email`, the account's e-mail is taken from `preferred_username` or `upn` if it is an address. Turn it on only where your identity provider makes the user name a real, vouched-for address (the UPN of a directory): the e-mail names the person in the row rules of a semantic model and in the sign-in. Off: only the `email` claim counts, and only when the provider declares it verified (`email_verified`), otherwise no account is created and no account is renamed. |
 | `OIDC__POST_LOGIN_URL` | string | `http://localhost:3000/auth/callback` | `oidc.postLoginUrl` | The interface page that receives the session after SSO, e.g. `https://tabularia.example.com/auth/callback`. |
 | `OIDC__BUTTON_LABEL` | string | `Single sign-on` | `oidc.buttonLabel` | Label of the SSO button on the sign-in page. Also adjustable in Administration → Settings. |
 | `OIDC__DISCOVERY_TTL_SECONDS` | integer | `3600` | `extraEnv` | How long the identity provider's discovery document is trusted before it is fetched again. Also adjustable in Administration → Settings. |

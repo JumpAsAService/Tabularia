@@ -21,6 +21,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/dataapis"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/dataapiwire"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/protected"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/server"
 )
 
@@ -133,6 +134,10 @@ func buildManifest(ctx context.Context, d *Deps, a *dataapis.API) (*dataapiwire.
 	if err != nil {
 		return nil, err
 	}
+	held, err := protected.Ids(ctx, d.DB, ids)
+	if err != nil {
+		return nil, err
+	}
 	for _, res := range def.Resources {
 		out := dataapis.WireResource(res)
 		ds, file := sources[res.Source.ID], files[res.Source.ID]
@@ -140,6 +145,10 @@ func buildManifest(ctx context.Context, d *Deps, a *dataapis.API) (*dataapiwire.
 		if ds != nil && res.Source.Kind == dataapis.SourceDatasource {
 			if readable, err = c.Has(ctx, ds.ProjectID, perm.View); err != nil {
 				return nil, err
+			}
+			// the table of a model with row rules is never served: its readers here are people the rules cannot be asked of
+			if _, isHeld := held[res.Source.ID]; isHeld {
+				readable = false
 			}
 		}
 		switch {

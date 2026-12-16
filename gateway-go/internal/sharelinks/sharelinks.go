@@ -536,6 +536,12 @@ func TakeAICall(ctx context.Context, q Querier, linkID int64, perHour int, now t
 	return tag.RowsAffected() == 1, nil
 }
 
+// ForgetAILast takes away the comments the link was last given (the document may no longer be shown through it).
+func ForgetAILast(ctx context.Context, q Querier, linkID int64) error {
+	_, err := q.Exec(ctx, `UPDATE share_links SET ai_last = NULL WHERE id = $1`, linkID)
+	return err
+}
+
 // KeepAILast stores the last comments the link was given.
 func KeepAILast(ctx context.Context, q Querier, linkID int64, last string) error {
 	_, err := q.Exec(ctx, `UPDATE share_links SET ai_last = $2 WHERE id = $1`, linkID, last)

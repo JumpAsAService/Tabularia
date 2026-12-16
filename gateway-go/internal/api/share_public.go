@@ -638,6 +638,35 @@ func (s *sharedLink) comments(ctx context.Context, c *perm.Checker, def pyjson.O
 			}
 		}
 	}
+	// What the link may not show (a model whose rows depend on who looks, which may have got its rules after the link was
+	// made) has no comment either, new or kept: the kept one holds the figures of before. Asked before every way out,
+	// the reuse of the last and the last when the AI service cannot be asked included.
+	asRead := def
+	if s.link.Kind == sharelinks.Dashboard {
+		asRead = dashboards.AsReport(def)
+	}
+	forget := func() (pyjson.Object, any, map[string]any) {
+		if s.link.AILast != nil {
+			if err := sharelinks.ForgetAILast(ctx, d.DB, s.link.ID); err != nil {
+				d.Log.Error("share link: the last AI comment not forgotten", "link", s.link.ID, "err", err)
+			}
+			s.link.AILast = nil
+		}
+		return nil, nil, map[string]any{"stale": true, "available": false}
+	}
+	ruled, err := reports.RuleReads(ctx, d.DB, c, asRead)
+	if err != nil {
+		d.Log.Error("share link: the models of the AI comment", "link", s.link.ID, "err", err)
+		return nil, nil, map[string]any{"stale": true, "available": false}
+	}
+	held, err := reports.ProtectedReads(ctx, d.DB, asRead) // and the table of a model with rules, read as a datasource
+	if err != nil {
+		d.Log.Error("share link: the tables of the AI comment", "link", s.link.ID, "err", err)
+		return nil, nil, map[string]any{"stale": true, "available": false}
+	}
+	if len(ruled) > 0 || held != nil {
+		return forget()
+	}
 	last := func() (pyjson.Object, any, map[string]any) {
 		if s.link.AILast == nil {
 			return nil, nil, map[string]any{"stale": true, "available": false}
@@ -678,9 +707,9 @@ func (s *sharedLink) comments(ctx context.Context, c *perm.Checker, def pyjson.O
 		d.Log.Info("share link: the numbers of the AI comment not read", "link", s.link.ID, "err", err)
 		var refused *reports.Refusal
 		if errors.As(err, &refused) && refused.Model {
-			// what the link may not show (a model whose rows depend on who looks) has no comment either: the last one
-			// holds its figures
-			return nil, nil, map[string]any{"stale": true, "available": false}
+			// what the link may not show (a model whose rows depend on who looks, or its table read through a SQL) has no comment
+			// either: the last one holds its figures
+			return forget()
 		}
 		return last()
 	}

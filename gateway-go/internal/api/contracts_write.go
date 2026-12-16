@@ -173,7 +173,7 @@ func putContract(d *Deps) func(http.ResponseWriter, *http.Request, *auth.Princip
 			return
 		}
 		ds, done := contractDatasourceByID(d, w, ctx, p, idV, perm.Edit)
-		if done {
+		if done || contractProtected(d, w, r, p, ds) {
 			return
 		}
 		notify, ref, err := contractNotifyTargets(ctx, d, p, ds.ID, optStr(body, "notify_emails"), optInt(body, "notify_connection_id"))

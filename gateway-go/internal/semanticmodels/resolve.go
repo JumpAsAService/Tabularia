@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/protected"
 )
 
 // Source is a datasource as the engine reads it: where its current version is.
@@ -66,8 +67,16 @@ func lookup(ctx context.Context, c *perm.Checker, q perm.Querier, ids []int64) (
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	// the table of a model with row rules is read directly only by whoever has «*» in them: for the others, it is not there
+	hidden, err := protected.Hidden(ctx, q, c.User(), ids)
+	if err != nil {
+		return nil, err
+	}
 	may := map[int64]bool{}
 	for _, s := range found {
+		if hidden[s.ID] {
+			continue
+		}
 		ok, known := may[s.ProjectID]
 		if !known {
 			var err error

@@ -15,6 +15,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/audit"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/auth"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/protected"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyd"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/server"
@@ -220,7 +221,7 @@ func contractOrRefuse(d *Deps, w http.ResponseWriter, ctx context.Context, dsID 
 func getContract(d *Deps) func(http.ResponseWriter, *http.Request, *auth.Principal) {
 	return func(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
 		ds, checker, done := contractDatasource(d, w, r, p, nil, perm.View)
-		if done {
+		if done || contractProtected(d, w, r, p, ds) { // its last report holds sample values of the table
 			return
 		}
 		c, done := contractOrRefuse(d, w, r.Context(), ds.ID)
@@ -252,7 +253,7 @@ func contractHistory(d *Deps) func(http.ResponseWriter, *http.Request, *auth.Pri
 			limitV = ps.Query(query, "limit", pyd.Int(), 30)
 			withReportV = ps.Query(query, "with_report", pyd.Bool(), false)
 		}, perm.View)
-		if done {
+		if done || contractProtected(d, w, r, p, ds) {
 			return
 		}
 		limit := int64(200)
@@ -404,12 +405,27 @@ func recordResult(ctx context.Context, tx pgx.Tx, c *contractRow, report *pyd.Ob
 	return err
 }
 
+// contractProtected answers, when it is so, that the datasource is the table of a model with row rules that this person
+// does not read directly (a check or a profile of it would show its rows): true once answered.
+func contractProtected(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.Principal, ds *datasourceRow) bool {
+	why, err := protected.Check(r.Context(), d.DB, &p.User, []int64{ds.ID}, nil)
+	if err != nil {
+		fail500(d, w, "contracts", err)
+		return true
+	}
+	if why != "" {
+		server.Refuse(w, &auth.Refusal{Status: http.StatusForbidden, Detail: why})
+		return true
+	}
+	return false
+}
+
 // checkContract is POST /datasources/{ds_id}/contract/check: the contract checked now on
 // the data the datasource serves; the report kept only if the contract did not change.
 func checkContract(d *Deps) func(http.ResponseWriter, *http.Request, *auth.Principal) {
 	return func(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
 		ds, _, done := contractDatasource(d, w, r, p, nil, perm.Edit)
-		if done {
+		if done || contractProtected(d, w, r, p, ds) {
 			return
 		}
 		ctx := r.Context()
@@ -471,7 +487,7 @@ func checkContract(d *Deps) func(http.ResponseWriter, *http.Request, *auth.Princ
 func proposeContract(d *Deps) func(http.ResponseWriter, *http.Request, *auth.Principal) {
 	return func(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
 		ds, _, done := contractDatasource(d, w, r, p, nil, perm.Edit)
-		if done {
+		if done || contractProtected(d, w, r, p, ds) {
 			return
 		}
 		answer, why, err := askContractEngine(r.Context(), d, "/contracts/profile",

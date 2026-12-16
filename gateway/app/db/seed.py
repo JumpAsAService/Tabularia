@@ -17,7 +17,7 @@ password; production ignores it.
 """
 import logging
 
-from sqlalchemy import delete
+from sqlalchemy import delete, func
 from sqlmodel import Session, select
 
 from app.core.config import admin_password_problem, get_settings
@@ -53,8 +53,10 @@ def seed_admin() -> None:
         return
     problem = admin_password_problem(password)
     allowed = s.auth.allow_known_admin_password and not s.is_production()
+    # the e-mail is an identity: stored in lower case, unique whatever its case (migration 0058)
+    admin_email = s.auth.admin_email.strip().lower()
     with Session(engine) as session:
-        existing = session.exec(select(User).where(User.email == s.auth.admin_email)).first()
+        existing = session.exec(select(User).where(func.lower(User.email) == admin_email)).first()
         if existing:
             published = _published_password_of(existing)
             if published is None:
@@ -85,7 +87,7 @@ def seed_admin() -> None:
                 f"to a password of your own (at least 12 characters, not 'admin') and start again."
             )
         admin = User(
-            email=s.auth.admin_email,
+            email=admin_email,
             full_name=s.auth.admin_name,
             hashed_password=hash_password(password),
             is_active=True,

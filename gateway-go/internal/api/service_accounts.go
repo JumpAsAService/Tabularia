@@ -135,7 +135,7 @@ func createServiceAccount(d *Deps) authedFunc {
 		}
 		email := root + "@" + serviceDomain
 		var taken bool
-		if err := d.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE email = $1)`, email).Scan(&taken); err != nil {
+		if err := d.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE lower(email) = $1)`, email).Scan(&taken); err != nil {
 			fail(d, w, "reading the users", err)
 			return
 		}

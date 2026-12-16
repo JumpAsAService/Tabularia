@@ -359,6 +359,32 @@ the place where the query is written by us.
   whose readers all have `*` on every rule; otherwise publishing a materialized version or
   running is refused, naming who would see too much. The check runs again at every run
   (readers and permissions change).
+  **Decided with the owner on 2026-12-16 («protected datasource»).** The folder check is no longer the only guard: the table is
+  a **protected datasource**, a state derived and never stored (it is the `materialized_datasource_id` of a model whose
+  published version has row rules). Whoever reads it directly, on any road (the preview of Explore, a flow, the dataset of a
+  report or a dashboard, a SQL script, a notebook, a copy of it, a data contract, the model of another model), must have `*` in
+  the permissions of every rule, computed as the folder check computes it, asked of the engine at every read (kept for ten
+  seconds at most). Administrators follow the same rule. A run the check refuses leaves the old table where it is, readable
+  only by those who have `*`. A share link and a notebook app never read it (nobody is there to ask), the AI assistant does
+  not read it, and a data API does not serve it. The single point of the key-based reads is `objects.ensureKeys`; the others
+  are `reports.ReadableDatasource`, `sqlscripts.ReadableDatasources`, `semanticmodels.Resolve` and the routes that copy or
+  check a datasource.
+
+  Added after the review of the same day. **Saved Python/R scripts** (their inputs), **notebook apps** (the list and the read
+  of datasources) and the **SQL datasets of a link, an app or a send** (the catalog hides every protected table there, whatever
+  star the author has) follow the same rule. A **Pushmail** never sends the table: not as an attachment, nor through a report or
+  a dashboard that reads it (refused at the save and at every run, the recipients are not asked). The **dbt export** and the
+  **contracts' reports** (samples of the rows) refuse it. A **model in the trash** keeps protecting its table from everybody
+  (decided: the table is not moved to the trash with the model, which would reach the references that keep a datasource in
+  place; protection ends when the model is gone for good, and the table is then an ordinary datasource of its folder). The set
+  of protected tables is kept in each gateway for five seconds (its own writes drop it at once), so that a read costs nothing
+  where no model with rules has a table. **For an administrator the protection is a barrier against accidents, not a security
+  boundary**: they can change the model or its permissions, and the aggregate files a run writes beside the table
+  (`semantic/<id>/…`) are reachable by key by whoever may read them as an administrator does.
+  The set holds the model's current table, **every table a run of it wrote** (a new version that renames the table or
+  moves it leaves the old one protected), and the table of a model in the trash. The Python services (the assistant and MCP,
+  the AI comments of reports and dashboards, the SQL tools, the flow assistant's previews) have nobody to ask for the star:
+  they refuse a protected table to everybody, administrators included. The tables of a model's runs stay protected while the model is in the trash too (the trash remembers which runs were its). A table a run of the model wrote once stays protected even if a flow of its own writes it again later with the same name: the rule errs by closing too much. The set is read as the pairs (model, table), never run by run, so it costs the same after years of scheduled runs.
 - **Who can change the permissions decides who sees what.** The designer shows who can
   write the permissions datasource and warns when its folder is more open to writing than
   the model's. Its reads by the model are with the model's authority, so askers need not

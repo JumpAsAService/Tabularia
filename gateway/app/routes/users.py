@@ -1,7 +1,7 @@
 """Users management and group membership. Superuser only."""
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, select
+from sqlmodel import Session, func, select
 
 from app.core.security import hash_password, verify_password
 from app.db.session import get_session
@@ -95,10 +95,10 @@ def create_user(
     from app.routes.api_tokens import deny_if_from_token
 
     deny_if_from_token(request)
-    if session.exec(select(User).where(User.email == body.email)).first():
+    if session.exec(select(User).where(func.lower(User.email) == body.email.strip().lower())).first():
         raise HTTPException(status_code=409, detail="This email is already registered")
     user = User(
-        email=body.email,
+        email=body.email.strip().lower(),
         full_name=body.full_name,
         hashed_password=hash_password(body.password),
         is_superuser=body.is_superuser,
