@@ -841,7 +841,12 @@ class _Builder:
                         passed.append(b)
                 else:
                     passed = []
-                    blocks.append({"k": "table", "gap": _round_mm(max(it.y - prev_bottom, 0)), **self.typst_table(out)})
+                    shown_from = self.data.get(self.item_dataset(it) or "")
+                    if shown_from is not None and shown_from.notice == "no_rows_visible":
+                        # the row rules of a model let the reader see nothing of this table's rows: a line where it would be
+                        blocks.append(self.no_rows_band(it, max(it.y - prev_bottom, 0)))
+                    else:
+                        blocks.append({"k": "table", "gap": _round_mm(max(it.y - prev_bottom, 0)), **self.typst_table(out)})
                     above = self.blocks[noted:]
                     if above and all(kind == "text" for kind, _ in above):
                         # a row of texts right above a table introduces it (its title): the email
@@ -861,6 +866,13 @@ class _Builder:
             b.pop("sticky", None)
         self.in_body = False
         return blocks
+
+    def no_rows_band(self, it: Any, gap: float) -> dict:
+        """The line a table says in its place when the row rules of its model leave its reader no row to see."""
+        height = 7.0
+        text = {"k": "text", "x": _round_mm(it.x), "y": 0.0, "w": _round_mm(it.w), "h": height, "parts": [self.loc.texts["no_rows"]],
+                "st": {"size": 8, "color": PALETTE["muted"], "pad": 1.5, "valign": "horizon"}}
+        return {"k": "band", "gap": _round_mm(gap), "h": height, "items": [text]}
 
     def page_band(self, band: rd.Band, which: str) -> dict | None:
         if band.height <= 0 and not band.items:

@@ -243,7 +243,8 @@ def compile_payload(payload: dict, engines: Engines = default_engines, question:
         sources = {} if flat or chosen else sources_of(tables)
         plan = semcompile.compile_question(model, schemas, sources, question, engine=engine, now=now, rules=rules, flat=flat, agg=chosen)
     except NoRowsVisible:
-        return {"empty": True, "plan": None, "columns": _empty_columns(model, question), "warnings": [_no_rows()]}
+        return {"empty": True, "plan": None, "columns": _typed_empty_columns(payload, model, question, engine_impl, engine, flat, now),
+                "warnings": [_no_rows()]}
     return {"empty": False, "plan": plan.to_json()}
 
 
@@ -323,6 +324,40 @@ def _empty_columns(model: Model, question: semcompile.Question) -> list[dict]:
     cols = [{"name": n, "kind": "text", "format": ""} for n in question.attributes]
     cols += [{"name": n, "kind": "float", "format": (model.measure(n).format if model.measure(n) else "")} for n in question.measures]
     return cols
+
+
+def _typed_empty_columns(payload: dict, model: Model, question: semcompile.Question, engine_impl: Any, engine: str,
+                         flat: dict | None, now: Any) -> list[dict]:
+    """`_empty_columns` with the kinds the model says (a date is a date, a count an int), as `describe_payload` compiles them:
+    the row rules let every value through, they change the rows and never the columns. An answer with no rows typed as text
+    would make `[Data.year] >= 2024` a text against a number, an error where the person has only to be told they see nothing.
+    Whatever stops the compile (a table's schema that cannot be read now) leaves the plain columns."""
+    from app.engine.query_tag import was_interrupted
+
+    try:
+        if flat:
+            schemas, sources = {}, {}
+        else:
+            tables = _tables(payload, model)
+            schemas, sources = resolve_schemas(tables, engine_impl), sources_of(tables)
+        rules = [RuleValues(star=True) for _ in model.row_rules] or None
+        plan = semcompile.compile_question(model, schemas, sources, question, engine=engine, now=now, rules=rules, flat=flat)
+        kinds = {c.name: c for c in plan.columns}
+        return [{"name": n, "kind": kinds[n].kind, "format": kinds[n].format} for n in [*question.attributes, *question.measures]]
+    except Exception as e:  # noqa: BLE001 — the plain columns are what it was before
+        if was_interrupted(e):
+            raise
+        return _empty_columns(model, question)
+
+
+_EMPTY_DTYPES = {"int": "Int64", "float": "Float64", "bool": "Boolean", "date": "Date", "datetime": "Datetime"}
+
+
+def _empty_frame(cols: list[dict]) -> Any:
+    """The frame of an answer with no rows: a column of each kind the model says."""
+    import polars as pl
+
+    return pl.DataFrame({c["name"]: pl.Series(c["name"], [], dtype=getattr(pl, _EMPTY_DTYPES.get(c["kind"], "String"))) for c in cols})
 
 
 def query_payload(payload: dict, engines: Engines = default_engines) -> dict:
@@ -772,8 +807,7 @@ def count_frame(payload: dict, cap: int, seconds: float, head: int = 20, engines
             compiled = compile_payload({**payload, "form": "question"}, engines, question)
             if compiled["empty"]:
                 cols = compiled["columns"]
-                frame = pl.DataFrame({c["name"]: pl.Series(c["name"], [], dtype=pl.Float64 if c["kind"] == "float" else pl.String)
-                                      for c in cols})
+                frame = _empty_frame(cols)
                 return CountAnswer(cols, {n: str(t) for n, t in frame.schema.items()}, frame, 0, False, compiled["warnings"],
                                    no_rows_visible=True)
             plan = compiled["plan"]
@@ -826,20 +860,30 @@ def chain_key(payload: dict, cap: int, engines: Engines | None = None) -> str:
     import json
     import uuid
 
-    from app.engine.query_tag import was_interrupted
+    from app.core.config import get_settings
+    from app.engine.query_tag import query_tag, was_interrupted
+    from app.semantic.deadline import Overrun, deadline
 
     engines = engines or default_engines
     try:
         question = _dataset_question(payload, cap)
         engine = semcompile.check_engine(payload.get("engine"))
-        compiled = compile_payload({**payload, "form": "question"}, engines, question)
+        # the compile reads the permissions' table and the tables' schemas: it has the time of a read, and its queries carry
+        # a label, so that the engine can stop them on the server (an `Overrun` is a key of its own, as any compile that fails)
+        with query_tag(f"tab-model:{uuid.uuid4().hex}"), deadline(get_settings().semantic.dataset_seconds):
+            compiled = compile_payload({**payload, "form": "question"}, engines, question)
         if compiled["empty"]:
-            what: Any = {"empty": True, "columns": compiled["columns"]}
+            # the model and its version are in it: the entry keeps what the model says of each column (`classes`), and two
+            # models can be asked the same names and see nothing
+            what: Any = {"empty": True, "columns": compiled["columns"],
+                         "model": hashlib.sha256(json.dumps(payload.get("model"), sort_keys=True, default=str).encode()).hexdigest()}
         else:
             plan = compiled["plan"]
             what = {"bucket": plan["bucket"], "key": plan["input_key"], "operations": plan["operations"]}
     except Exception as e:  # noqa: BLE001 — a key is still needed for whatever the read will say
-        if was_interrupted(e):
+        # an `Overrun` comes from the interruption the deadline raised, which stays in its `__context__`: it is this key's own
+        # failure, not a request knocked down (the tiles that read no model must not be told «superseded»)
+        if not isinstance(e, Overrun) and was_interrupted(e):
             raise
         # unique to this request: the key holds nothing of the asker, so the rows a read under it gets (the read that
         # follows may succeed where the compile failed, e.g. a moment's timeout of the permissions table) must never
@@ -872,8 +916,7 @@ def query_frame(payload: dict, cap: int, seconds: float, engines: Engines | None
             compiled = compile_payload({**payload, "form": "question"}, engines, question)
             if compiled["empty"]:
                 cols = compiled["columns"]
-                frame = pl.DataFrame({c["name"]: pl.Series(c["name"], [], dtype=pl.Float64 if c["kind"] == "float" else pl.String)
-                                      for c in cols})
+                frame = _empty_frame(cols)
                 return FrameAnswer(cols, {n: str(t) for n, t in frame.schema.items()}, frame, False, compiled["warnings"],
                                    no_rows_visible=True)
             plan = compiled["plan"]

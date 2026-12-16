@@ -32,7 +32,11 @@ class NotAdditive(ReportError):
 
 
 class OverCap(ReportError):
-    """A dataset with more rows than a report reads."""
+    """A dataset with more rows than a report reads. `model`: one that asks a semantic model, whose own ceiling (`cap`) is
+    the one that was passed."""
+
+    model = False
+    cap: int | None = None
 
 
 def worker_killed(e: object) -> bool:

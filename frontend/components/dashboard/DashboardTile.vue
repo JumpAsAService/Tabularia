@@ -6,7 +6,7 @@
 // (TileComment) has an answer of its own, which the numbers do not wait for.
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Clock, LoaderCircle, Lock, RefreshCw, TriangleAlert } from 'lucide-vue-next'
+import { Clock, EyeOff, LoaderCircle, Lock, RefreshCw, TriangleAlert } from 'lucide-vue-next'
 import KpiCard from '~/components/ui/KpiCard.vue'
 import TileChart from '~/components/dashboard/TileChart.vue'
 import TileComment from '~/components/dashboard/TileComment.vue'
@@ -58,6 +58,8 @@ const errorTitle = computed(() => {
   const code = failure.value?.code ?? 'error'
   return t(te(`dashboard.err_${code}`) ? `dashboard.err_${code}` : 'dashboard.err_error')
 })
+// the row rules of a semantic model let this reader see none of the rows the tile shows: not an error, said once, in small
+const noRows = computed(() => numbers.value?.notice === 'no_rows_visible')
 const noAccess = computed(() => failure.value?.code === 'no_access')
 // a message longer than a small tile scrolls, and fades at its foot while more of it is below: a
 // line cut at the tile's edge looks like the end of the sentence, and a scroll bar is not always drawn
@@ -114,6 +116,10 @@ const chosenColumns = computed(() => clicksOfTile(props.clicks ?? [], props.tile
     </header>
     <p v-if="showStale" class="stale" :class="{ over: !headed }" role="status" :title="$t('dashboard.staleTitle', { error: state.trouble! })">
       <Clock :size="11" aria-hidden="true" /> <span>{{ $t('dashboard.staleFrom', { time: staleTime }) }}</span>
+    </p>
+
+    <p v-if="noRows" class="norows" :class="{ over: !headed }" role="note" :title="$t('dashboard.noRowsVisible')">
+      <EyeOff :size="11" aria-hidden="true" /> <span>{{ $t('dashboard.noRowsVisible') }}</span>
     </p>
 
     <div class="tbody">
@@ -210,6 +216,15 @@ const chosenColumns = computed(() => clicksOfTile(props.clicks ?? [], props.tile
   margin: 0 0 4px; padding: 1px 6px; display: flex; align-items: center; gap: 4px; align-self: flex-start; max-width: 100%; flex-shrink: 0;
   font-size: 11px; color: var(--warning); background: var(--panel-2); border: 1px solid color-mix(in srgb, var(--warning) 40%, var(--border)); border-radius: var(--radius-small);
 }
+.norows {
+  margin: 0 0 4px; padding: 1px 6px; display: flex; align-items: center; gap: 4px; align-self: flex-start; max-width: 100%; flex-shrink: 0;
+  font-size: 11px; color: var(--muted); background: var(--panel-2); border: 1px solid var(--border-soft); border-radius: var(--radius-small);
+}
+.norows span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.norows svg { flex-shrink: 0; }
+/* both in the corner of a card with no title: one under the other */
+.stale.over + .norows.over { top: 30px; }
+.norows.over { position: absolute; top: 8px; right: 10px; margin: 0; z-index: 2; max-width: calc(100% - 20px); }
 .stale span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stale svg { flex-shrink: 0; }
 /* where it would push a small card's figure out: over it, in the corner */

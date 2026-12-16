@@ -14,6 +14,22 @@ logger = logging.getLogger(__name__)
 ACTIONS = ("check", "compile", "query", "describe", "readers", "covers")
 
 
+def _within(action: str, payload: dict[str, Any], work: Any) -> Any:
+    """`work()`, and for a query that asks it (`deadline_seconds`: the gateway's check of what a click chose) with that long to
+    answer: past it the work is interrupted and the engine stops its query on the server, as a dataset's read is stopped."""
+    seconds = payload.get("deadline_seconds") if action == "query" else None
+    if not isinstance(seconds, (int, float)) or isinstance(seconds, bool) or seconds <= 0:
+        return work()
+    from app.semantic import service
+    from app.semantic.deadline import Overrun, deadline
+
+    try:
+        with deadline(float(seconds)):
+            return work()
+    except Overrun:
+        raise service.ModelTimeout(service.TOO_LONG) from None
+
+
 def run(action: str, payload: dict[str, Any], engines=None) -> dict:
     """The tagged answer of an action; `engines` is the engine factory (the tests give their own)."""
     from app.engine.exceptions import EngineError, OperationError, SourceNotFoundError, UnknownOperationError
@@ -27,7 +43,7 @@ def run(action: str, payload: dict[str, Any], engines=None) -> dict:
     if action not in work:
         return {"ok": False, "error": "bad_request", "detail": f"unknown action: {action}"}
     try:
-        return {"ok": True, "result": work[action](payload, engines or service.default_engines)}
+        return {"ok": True, "result": _within(action, payload, lambda: work[action](payload, engines or service.default_engines))}
     except (ModelError, FormulaError) as e:  # a formula that does not read is the model's, not a 500
         return {"ok": False, "error": "unprocessable", "detail": getattr(e, "message", None) or str(e)}
     except SourceNotFoundError as e:

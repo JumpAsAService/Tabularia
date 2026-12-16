@@ -56,6 +56,7 @@ class SemanticQuery(SemanticRequest):
     flat: Optional[dict] = Field(default=None, description="Ask the materialized table: {bucket, key, columns: [{name, dtype}]}")
     aggregates: Optional[list[dict]] = Field(default=None, max_length=100, description="A question may be asked of one of these written aggregates: [{name, bucket, key, rows?}]")
     explain: bool = Field(default=False, description="Also answer `chain`: the operations, with sources and the rules' values")
+    deadline_seconds: Optional[float] = Field(default=None, gt=0, le=600, description="The time the engine has to answer: past it the query is stopped on the server (the gateway's check of what a click chose)")
 
 
 class SemanticDescribe(SemanticRequest):

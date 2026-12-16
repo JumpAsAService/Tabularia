@@ -30,6 +30,7 @@ func newSemanticWorld(t *testing.T) *semanticWorld {
 }
 
 func semanticWorldOf(w *trashWorld) *semanticWorld {
+	modelRowsKept.reset() // the checks of clicks are kept for seconds, by process: a test counting the engine's calls starts from nothing
 	s := &semanticWorld{trashWorld: w, viewer: w.user("viewer", false), stranger: w.user("stranger", false)}
 	w.mk("permissions", row{"project_id": w.folder, "user_id": s.viewer.ID, "capability": "view"})
 	s.facts = w.mk("datasources", row{"name": "sales", "project_id": w.folder})

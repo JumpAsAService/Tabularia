@@ -663,6 +663,9 @@ func (rs *Resolver) plan(ctx context.Context, ds pyjson.Object, params map[strin
 		if err != nil {
 			var r *Refusal
 			if errors.As(err, &r) {
+				if r.Model {
+					return nil, r // in the trash: its own words
+				}
 				// not published (any more): said in words, as the model's
 				return nil, &Refusal{Status: 422, Model: true,
 					Detail: "The model is not published (any more): ask whoever edits it to publish it"}

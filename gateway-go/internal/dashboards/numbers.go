@@ -282,6 +282,13 @@ func ResolveEach(ctx context.Context, rs *reports.Resolver, def pyjson.Object, v
 // read ({"code", "error"}); an error is the gateway's own, or a parameter that does not fit.
 func resolveOne(ctx context.Context, rs *reports.Resolver, def pyjson.Object, values pyjson.Object, name string,
 	engines *reports.Engines) (pyjson.Object, pyjson.Object, error) {
+	return resolveOneAs(ctx, rs, def, values, name, name, engines)
+}
+
+// resolveOneAs is resolveOne for a dataset that is read under a name of its own (`name`: the one a click made for it) and
+// said, to the person, by `shown`: the dataset they wrote.
+func resolveOneAs(ctx context.Context, rs *reports.Resolver, def pyjson.Object, values pyjson.Object, name, shown string,
+	engines *reports.Engines) (pyjson.Object, pyjson.Object, error) {
 	got, err := rs.ResolveDatasets(ctx, def, values, map[string]bool{name: true}, engines)
 	if err == nil {
 		return got, nil, nil
@@ -291,7 +298,7 @@ func resolveOne(ctx context.Context, rs *reports.Resolver, def pyjson.Object, va
 	switch {
 	case errors.As(err, &u):
 		return nil, pyjson.Object{{Key: "code", Value: "no_access"},
-			{Key: "error", Value: fmt.Sprintf("You cannot read the dataset «%s» this tile needs: ask whoever manages its data", name)}}, nil
+			{Key: "error", Value: fmt.Sprintf("You cannot read the dataset «%s» this tile needs: ask whoever manages its data", shown)}}, nil
 	case errors.As(err, &r):
 		if o, ok := r.Detail.(pyjson.Object); ok && has(o, "parameter") {
 			return nil, nil, err
@@ -300,6 +307,7 @@ func resolveOne(ctx context.Context, rs *reports.Resolver, def pyjson.Object, va
 			// the model cannot be asked now (not published, its publisher gone, rows that depend on who looks): the
 			// tile says so in words, without the dataset's prefix that a report's refusal carries
 			said := strings.TrimPrefix(reports.Text(r), fmt.Sprintf("The dataset «%s»: ", name))
+			said = strings.ReplaceAll(said, "«"+name+"»", "«"+shown+"»")
 			if first, size := utf8.DecodeRuneInString(said); size > 0 {
 				said = string(unicode.ToUpper(first)) + said[size:] // `within` lowered it to follow the prefix
 			}
@@ -308,7 +316,8 @@ func resolveOne(ctx context.Context, rs *reports.Resolver, def pyjson.Object, va
 		if r.Status >= 500 {
 			return nil, nil, err
 		}
-		return nil, pyjson.Object{{Key: "code", Value: "dataset"}, {Key: "error", Value: pystr.Cut(reports.Text(r), 2000)}}, nil
+		return nil, pyjson.Object{{Key: "code", Value: "dataset"},
+			{Key: "error", Value: pystr.Cut(strings.ReplaceAll(reports.Text(r), "«"+name+"»", "«"+shown+"»"), 2000)}}, nil
 	}
 	return nil, nil, err
 }

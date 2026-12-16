@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pystr"
@@ -164,12 +166,41 @@ func ReadableModel(ctx context.Context, q perm.Querier, c *perm.Checker, id int6
 		return nil, err
 	}
 	if refused != nil || m == nil {
+		// in the trash, for a person who could see it: said in words (a tile says `model`), and not as a model that is not there
+		if trashed, err := modelInTrash(ctx, q, c, id); err != nil {
+			return nil, err
+		} else if trashed {
+			return nil, &Refusal{Status: 422, Model: true, Detail: ModelInTrash}
+		}
 		return nil, &Unreadable{Message: "a semantic model (" + strconv.FormatInt(id, 10) + ") that does not exist or that you cannot read"}
 	}
 	if m.PublishedVersion == nil {
 		return nil, &Refusal{Status: 422, Detail: "the model is not published yet"}
 	}
 	return m, nil
+}
+
+// ModelInTrash is what a tile or a check says of a model whose deletion is waiting in the trash.
+const ModelInTrash = "The model is in the trash: ask whoever edits it to restore it"
+
+// modelInTrash says whether the model is in the trash and the person could see it in its folder: one they could not see is as
+// if it was not there, in the trash or out of it.
+func modelInTrash(ctx context.Context, q perm.Querier, c *perm.Checker, id int64) (bool, error) {
+	var folder *int64
+	err := q.QueryRow(ctx, `SELECT project_id FROM trash_items WHERE kind = 'semantic_model' AND object_id = $1`, id).Scan(&folder)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if admin, err := c.IsAdmin(ctx); err != nil || admin {
+		return admin, err
+	}
+	if folder == nil {
+		return false, nil
+	}
+	return c.Has(ctx, *folder, perm.View)
 }
 
 // ModelPreparer is what reading a dataset that asks a model needs of the gateway's models: the preparation of the ask for

@@ -59,6 +59,7 @@ logger = logging.getLogger(__name__)
 PAGE_ROWS = 50  # a table's page
 MAX_POINTS = 10_000  # a scatter's points: what a browser draws and a person reads; past it, aggregate
 MAX_WALKED = 100_000  # the rows a RUNNING or a PREVIOUS turns into Python's values to reach a page
+NOTICED = ("kpi", "chart", "table")  # the tiles that say `notice` (the row rules let the reader see nothing of what they show)
 MAX_SAFE_INT = 2 ** 53  # past it a browser's JSON changes an int: it goes as a text
 
 
@@ -110,6 +111,10 @@ class Click:
     paths: list[list]
     written: list
     reads: list[str]
+    # a click on a tile of a dataset that asks a model (the gateway's `base`): it never cuts rows, whichever tile reads the
+    # dataset (a measure is right only at the grain it was asked at): the tiles it touches read a dataset of their own, the
+    # model asked again with it, and one that has none (the click counts for nothing) reads the rows as they are
+    model: bool = False
 
 
 def click_levels(it: Any, on: str = "rows") -> list[str]:
@@ -147,13 +152,14 @@ def clicks_of(report: rd.Report, clicks: Iterable[dict], refused: dict[str, dict
         # clicks narrow it: the values are judged on the rows of the dataset it was made on, not on what they leave
         base = raw.get("base")
         dataset = base if isinstance(base, str) and report.dataset(base) is not None else dataset_of(report, it)
-        out.append(Click(it.id, on, dataset, levels, [v if isinstance(v, list) else [v] for v in written], written, reads))
+        out.append(Click(it.id, on, dataset, levels, [v if isinstance(v, list) else [v] for v in written], written, reads,
+                         model=isinstance(base, str) and dataset == base))
     return out
 
 
 def touching(it_id: str, dataset: str | None, reads: Iterable[str], clicks: list[Click]) -> list[Click]:
     """The clicks that filter this tile: on another tile, on a dataset it reads as its own."""
-    return [c for c in clicks if c.tile != it_id and c.dataset == dataset and dataset in reads]
+    return [c for c in clicks if c.tile != it_id and c.dataset == dataset and dataset in reads and not c.model]
 
 
 def needing(report: rd.Report, it: Any, needs: list[str], clicks: list[Click]) -> list[str]:
@@ -257,7 +263,7 @@ class _Tiles(rmodel._Builder):
 
     def rows_of(self, name: str | None) -> Any:
         rows = super().rows_of(name)
-        filters = tuple(c for c in self.clicks if c.dataset == name and c.tile != self.tile)
+        filters = tuple(c for c in self.clicks if c.dataset == name and c.tile != self.tile and not c.model)
         if not filters:
             return rows
         memo = (self.d is self.py, name, tuple(id(c) for c in filters))
@@ -569,7 +575,10 @@ def _load(definition: dict) -> rd.Report:
     return report
 
 
-def _over_cap(name: str, cap: int) -> dict:
+def _over_cap(name: str, cap: int, model: bool = False) -> dict:
+    if model:  # its own ceiling (SEMANTIC__DATASET_MAX_ROWS, or the dashboard's when that is less), and a way out that fits a model
+        return _failure(f"The dataset «{name}» has more than {cap:,} rows, the most one that asks a model may have, so this tile "
+                        "shows no number on part of them: ask at a coarser grain or filter more", "truncated")
     return _failure(f"The dataset «{name}» has more than {cap:,} rows, the most a dashboard reads, so this tile shows no "
                     "number on part of them: aggregate it — in its query or in a flow — or filter it", "truncated")
 
@@ -650,6 +659,10 @@ class Reading:
                  title: str = "", cap: int | None = None, now: datetime | None = None,
                  read: Callable[[str, Any, int, Any], rdata.DataSet] = rdata.read_dataset, clicks: list[dict] | None = None):
         refused = refused or {}
+        # the datasets the gateway made of a click on a model (`of`: the dataset they are the model asked again for): a person
+        # knows the dataset they wrote, never the name made for the click
+        self.aliases = {n: s["of"] for n, s in datasets.items() if isinstance(s, dict) and isinstance(s.get("of"), str)
+                        and n.startswith("__click_")}
         self.report = report = _load(definition)
         if locale:
             report.locale = locale if locale in formats.LOCALES else report.locale
@@ -675,11 +688,11 @@ class Reading:
             try:
                 self.data[name] = read(name, datasets.get(name), self.cap, tz)
                 self.truncated[name] = False
-            except OverCap:
+            except OverCap as e:
                 self.truncated[name] = True
-                self.failed[name] = _over_cap(name, self.cap)
+                self.failed[name] = _over_cap(name, e.cap, True) if e.model and e.cap else _over_cap(name, self.cap)
             except ReportError as e:
-                self.failed[name] = _failure(_sentence(e.message))
+                self.failed[name] = _failure(_sentence(e.message), e.code)  # `model` for what the model says; `error` for the rest
 
         # the tile's expressions against the columns the data really has
         columns = {name: ds.columns for name, ds in self.data.items()}
@@ -696,8 +709,20 @@ class Reading:
                 if p.code:
                     self.wrong_code[p.item] = p.code
 
+    def said(self, answer: dict | None) -> dict | None:
+        """A tile's failure with the datasets made for a click named as the ones they are of."""
+        if not answer or not self.aliases or not isinstance(answer.get("error"), str):
+            return answer
+        text = answer["error"]
+        for name, of in self.aliases.items():
+            text = text.replace(f"«{name}»", f"«{of}»")
+        return {**answer, "error": text}
+
     def stopped(self, it: Any) -> dict | None:
         """What stops this tile before anything is worked out; None when nothing does."""
+        return self.said(self._stopped(it))
+
+    def _stopped(self, it: Any) -> dict | None:
         if it.id in self.answers:
             return self.answers[it.id]
         data = next((self.failed[n] for n in self.needs[it.id] if n in self.failed), None)
@@ -708,6 +733,11 @@ class Reading:
             if c.tile in self.wrong or any(n in self.failed for n in c.reads):
                 return _failure(f"The click on «{c.tile}» cannot be applied: its tile cannot read its data. Clear that click")
         return _failure(_said(self.wrong[it.id], it.id), self.wrong_code.get(it.id, "error")) if it.id in self.wrong else None
+
+    def notice_of(self, it: Any) -> str | None:
+        """What the datasets this tile reads say of the reader: `no_rows_visible` when the row rules of a model let them see
+        nothing of one of them. Only a dataset that asks a model has one."""
+        return next((self.data[n].notice for n in self.needs[it.id] if n in self.data and self.data[n].notice), None)
 
     def read_when(self, it: Any) -> tuple[str, bool]:
         """When the rows of a tile were read from their source (the oldest of them), and
@@ -750,7 +780,13 @@ def compute(definition: dict, datasets: dict[str, dict], params: dict[str, Any] 
             if it.id in r.answers:
                 continue
             stopped = r.stopped(it)
-            r.answers[it.id] = stopped if stopped is not None else _tile(b, it, page_of(pages.get(it.id)), *r.read_when(it))
+            if stopped is None:
+                numbers = r.said(_tile(b, it, page_of(pages.get(it.id)), *r.read_when(it)))
+                notice = r.notice_of(it)
+                # said beside the numbers, for the tiles that show data: the person sees nothing of the model, which is not an error
+                r.answers[it.id] = {**numbers, "notice": notice} if notice and "error" not in numbers and not numbers.get("hidden") and it.type in NOTICED else numbers
+            else:
+                r.answers[it.id] = stopped
 
     r.work(work)
     return {"tiles": {it.id: r.answers[it.id] for it in r.items}, "truncated": r.truncated}

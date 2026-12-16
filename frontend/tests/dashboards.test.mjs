@@ -1647,3 +1647,16 @@ test('the viewer never says a moment the gateway keeps for documents', () => {
   const page = readFileSync(new URL('../pages/dashboard.vue', import.meta.url), 'utf8')
   assert.ok(!page.includes("'document'"))
 })
+
+test('every tile code the engine can say has its words in the five languages, and the notice of a reader who sees no row too', async () => {
+  const page = readFileSync(new URL('../components/dashboard/DashboardTile.vue', import.meta.url), 'utf8')
+  assert.ok(page.includes("?.notice === 'no_rows_visible'") && page.includes('dashboard.noRowsVisible'))
+  for (const lang of ['en', 'it', 'de', 'es', 'fr']) {
+    const { dashboard } = (await import(`../i18n/locales/${lang}.gen.ts`)).default
+    // the codes of a tile (docs/specs/dashboards.md): the title above the message of a tile that cannot be shown
+    for (const code of ['no_access', 'truncated', 'dataset', 'error', 'model', 'not_additive']) {
+      assert.ok(typeof dashboard[`err_${code}`] === 'string' && dashboard[`err_${code}`].length > 3, `${lang}: err_${code}`)
+    }
+    assert.ok(typeof dashboard.noRowsVisible === 'string' && dashboard.noRowsVisible.length > 10, `${lang}: noRowsVisible`)
+  }
+})

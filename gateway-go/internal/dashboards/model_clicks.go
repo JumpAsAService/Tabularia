@@ -203,9 +203,9 @@ func checkModelValues(tileID string, values []any) error {
 	return nil
 }
 
-// a date, or a date and a time (a space or a T between, seconds and up to six decimals optional), then a zone that is left out:
-// 1 the date, 2 the time of day («10:30:00.5») or nothing
-var isoMoment = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?)(?:Z|[+-]\d{2}:\d{2})?)?$`)
+// a date, or a date and a time (a space or a T between, seconds and up to six decimals optional), then a zone:
+// 1 the date, 2 the time of day («10:30:00.5») or nothing, 3 the zone or nothing
+var isoMoment = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?)(Z|[+-]\d{2}:\d{2})?)?$`)
 
 func zeroTime(t string) bool { return strings.Trim(t, "0:.") == "" }
 
@@ -257,7 +257,120 @@ func (c *ModelClick) key() string { return c.Tile + "." + c.On }
 
 // coerce is a value a click gave as the model's attribute holds it: an address has only texts, a chart its raw keys. A value that
 // is not one the attribute can hold names nothing, and is left out, as one that is no longer there is.
-func coerce(typ string, v any) (any, bool) {
+func coerce(typ string, v any) (any, bool) { return coerceIn(typ, v, nil) }
+
+// reportZone is the zone a dashboard's date-times are shown in: its `timezone`, UTC when it says none or one that is not known (the
+// engine reads it the same way). The model's date-times are UTC; a click's keys are the ones the tile shows.
+func reportZone(def pyjson.Object) *time.Location {
+	name := strings.TrimSpace(pystr.Str(get(def, "timezone")))
+	if name == "" || name == "UTC" {
+		return nil
+	}
+	loc, err := time.LoadLocation(name)
+	if err != nil || loc == time.UTC {
+		return nil
+	}
+	return loc
+}
+
+// utcMoments are a date-time key as the model holds it: the tile shows it in the dashboard's zone (a key without a zone is that
+// local time; one with a zone is an instant, whatever zone it says), the model compares it in UTC. Nil zone: nothing to convert.
+// The hour that a clock change repeats (Europe/Rome, 2024-10-27 02:30) is two instants: both are returned, since the key does not
+// say which one it was. An hour that does not exist is the one Go reads it as. The text is the engine's own (`isoformat`): the
+// fraction, in microseconds, only when there is one.
+func utcMoments(date, clock, zone string, loc *time.Location) ([]string, bool) {
+	if loc == nil && zone == "" {
+		if clock == "" {
+			return []string{date}, true
+		}
+		return []string{date + "T" + clock}, true
+	}
+	if clock == "" {
+		clock = "00:00:00"
+	}
+	if strings.Count(clock, ":") == 1 {
+		clock += ":00"
+	}
+	var instants []time.Time
+	if zone != "" {
+		at, err := time.Parse("2006-01-02T15:04:05.999999999Z07:00", date+"T"+clock+zone)
+		if err != nil {
+			return nil, false
+		}
+		instants = []time.Time{at}
+	} else {
+		at, err := time.ParseInLocation("2006-01-02T15:04:05.999999999", date+"T"+clock, loc)
+		if err != nil {
+			return nil, false
+		}
+		instants = []time.Time{at}
+		// the other reading of the same wall clock, when the zone had another offset a day before or after
+		wall := time.Date(at.Year(), at.Month(), at.Day(), at.Hour(), at.Minute(), at.Second(), at.Nanosecond(), time.UTC)
+		for _, day := range []time.Duration{-24 * time.Hour, 24 * time.Hour} {
+			_, offset := at.Add(day).Zone()
+			other := wall.Add(-time.Duration(offset) * time.Second)
+			if _, now := other.In(loc).Zone(); now == offset && !other.Equal(at) && !hasInstant(instants, other) {
+				instants = append(instants, other)
+			}
+		}
+	}
+	sort.Slice(instants, func(a, b int) bool { return instants[a].Before(instants[b]) })
+	out := make([]string, 0, len(instants))
+	for _, at := range instants {
+		utc := at.UTC()
+		layout := "2006-01-02T15:04:05"
+		if utc.Nanosecond()/1000 != 0 {
+			layout += ".000000"
+		}
+		out = append(out, utc.Format(layout))
+	}
+	return out, true
+}
+
+func hasInstant(l []time.Time, t time.Time) bool {
+	for _, x := range l {
+		if x.Equal(t) {
+			return true
+		}
+	}
+	return false
+}
+
+// coerceIn is `coerce` for a dashboard whose date-times are shown in `loc` (nil: UTC).
+func coerceIn(typ string, v any, loc *time.Location) (any, bool) {
+	all, ok := coerceAllIn(typ, v, loc)
+	if !ok {
+		return nil, false
+	}
+	return all[0], true
+}
+
+// coerceAllIn is `coerceIn` with every value the key can mean: one, but for a date-time in the hour a clock change repeats.
+func coerceAllIn(typ string, v any, loc *time.Location) ([]any, bool) {
+	if typ == "datetime" {
+		if text, isText := v.(string); isText {
+			if m := isoMoment.FindStringSubmatch(strings.TrimSpace(text)); m != nil {
+				if _, err := time.Parse("2006-01-02", m[1]); err == nil {
+					if outs, ok := utcMoments(m[1], m[2], m[3], loc); ok {
+						all := make([]any, len(outs))
+						for i, o := range outs {
+							all[i] = o
+						}
+						return all, true
+					}
+				}
+			}
+		}
+		return nil, false
+	}
+	one, ok := coerceOne(typ, v)
+	if !ok {
+		return nil, false
+	}
+	return []any{one}, true
+}
+
+func coerceOne(typ string, v any) (any, bool) {
 	text, isText := v.(string)
 	switch typ {
 	case "integer":
@@ -303,18 +416,6 @@ func coerce(typ string, v any) (any, bool) {
 				}
 			}
 		}
-	case "datetime":
-		// the forms the engine's own keys come in: a date, or with a time of day, microseconds, a zone; the model's are naive
-		if isText {
-			if m := isoMoment.FindStringSubmatch(strings.TrimSpace(text)); m != nil {
-				if _, err := time.Parse("2006-01-02", m[1]); err == nil {
-					if m[2] == "" {
-						return m[1], true
-					}
-					return m[1] + "T" + m[2], true
-				}
-			}
-		}
 	default: // a text
 		if isText && !strings.ContainsRune(text, 0) {
 			return text, true
@@ -327,6 +428,7 @@ func coerce(typ string, v any) (any, bool) {
 // through). One whose values none is one the attributes can hold is one that counts for nothing (`Nothing`), and still a click on a model.
 func ModelClicks(def pyjson.Object, clicks []any) []*ModelClick {
 	tiles := tilesByID(def)
+	zone := reportZone(def)
 	var out []*ModelClick
 	for _, cv := range clicks {
 		click := objOf(cv)
@@ -359,9 +461,13 @@ func ModelClicks(def pyjson.Object, clicks []any) []*ModelClick {
 					wasEmpty = true
 					continue
 				}
-				if c, ok := coerce(levels[k].Type, x); ok && !seen[valueKey(c)] {
-					seen[valueKey(c)] = true
-					level.Values = append(level.Values, c)
+				if all, ok := coerceAllIn(levels[k].Type, x, zone); ok {
+					for _, c := range all {
+						if !seen[valueKey(c)] {
+							seen[valueKey(c)] = true
+							level.Values = append(level.Values, c)
+						}
+					}
 				}
 			}
 			switch {
@@ -567,7 +673,7 @@ func resolveVariants(ctx context.Context, rs *reports.Resolver, shaped pyjson.Ob
 		base, _ := datasetNamed(shaped, v.Of)
 		src := append(pyjson.Object{}, objOf(get(base, "source"))...).Set("click", v.Filters).Set("click_of", v.Of)
 		own := append(pyjson.Object{}, base...).Set("name", v.Name).Set("source", src)
-		got, said, err := resolveOne(ctx, rs, with(shaped, "datasets", []any{own}), values, v.Name, engines)
+		got, said, err := resolveOneAs(ctx, rs, with(shaped, "datasets", []any{own}), values, v.Name, v.Of, engines)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -576,6 +682,10 @@ func resolveVariants(ctx context.Context, rs *reports.Resolver, shaped pyjson.Ob
 			continue
 		}
 		for _, kv := range got {
+			// `of`: the dataset it is the model asked again for, so that what the engine says of it names the one the person wrote
+			if spec, ok := kv.Value.(pyjson.Object); ok && kv.Key == v.Name {
+				kv.Value = append(pyjson.Object{}, spec...).Set("of", v.Of)
+			}
 			datasets = datasets.Set(kv.Key, kv.Value)
 		}
 	}

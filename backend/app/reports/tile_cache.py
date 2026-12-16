@@ -183,6 +183,25 @@ def generation(root: str) -> str:
     return _safely(lambda r: r.get(f"{PREFIX}gen:{root}"), "") or ""
 
 
+def identity_of(spec: Any) -> str | None:
+    """What a dataset that asks a model is, whoever asks: its question without the asker. The rows' key (`rows_hash`) holds the
+    values the row rules gave one reader, so a refresh by hand that only moved the generation of the asker's key would leave
+    every other reader, with other values, on the numbers they had; this one is the same for all of them. None for the others."""
+    if not (isinstance(spec, dict) and isinstance(spec.get("semantic"), dict)):
+        return None
+    return _hash("identity", VERSION, {k: v for k, v in spec["semantic"].items() if k != "asker"})
+
+
+def versioned(root: str, spec: Any) -> str:
+    """The generation the rows of `root` must say: its own, and for a model's dataset the refresh of the dataset for everyone."""
+    ident = identity_of(spec)
+    own = generation(root)
+    if ident is None:
+        return own
+    shared = generation(ident)
+    return f"{own}|{shared}" if shared else own
+
+
 def _generations(roots: list[str], fresh: str | None) -> dict[str, str]:
     """The generation of each root: a new one, `fresh`, when this is a refresh."""
     if fresh:
@@ -363,7 +382,8 @@ def _from_file(name: str, h: str, entry: dict, at: datetime, tz: Any) -> rdata.D
             _safely(lambda r: r.delete(f"{PREFIX}rows:{h}"))
             return None
     ds = rdata.dataset_from(name, entry["columns"], df, tz)
-    ds.warnings, ds.notice = entry.get("warnings") or [], entry.get("notice")
+    # the warnings are the first reader's («N permission values dropped»): whoever reads from the cache is not told them
+    ds.warnings, ds.notice = [], entry.get("notice")
     ds.model_classes = entry.get("classes") or {}
     ds.read_at, ds.from_cache = at, True
     _count("rows_hits")
@@ -439,7 +459,7 @@ def read_rows(name: str, spec: Any, cap: int, tz: Any, seconds: int, root: str |
     if not isinstance(spec, dict) or not ("connection" in spec or "input_key" in spec or "semantic" in spec):
         return rdata.read_dataset(name, spec, cap, tz)
     h = _hash("reading", VERSION, spec, cap, reading) if reading else rows_hash(spec, cap)
-    version = generation(root or h)
+    version = versioned(root or h, spec)
     deadline = time.monotonic() + WAIT_SECONDS
     delay = 0.02
     while True:
@@ -621,14 +641,20 @@ def _asked(request: dict, seconds: int, fresh: str | None) -> _Asked:
     reads = {it.id: rtiles.needing(report, it, needs[it.id], usable) for it in readable}
 
     cap = rtiles.max_rows()
-    roots = {name: rows_hash(datasets.get(name), cap) for it in readable for name in reads[it.id]}
-    generations = _generations(sorted(set(roots.values())), fresh)
+    # once for each dataset, however many tiles read it (a model's key is a compile: it reads the permissions and the schemas)
+    roots = {name: rows_hash(datasets.get(name), cap) for name in dict.fromkeys(n for it in readable for n in reads[it.id])}
+    # a model's dataset is also named by what it is whoever asks (`identity_of`): a refresh by hand moves that one for every
+    # model dataset of the dashboard, so that readers with other values of the rules do not stay on the numbers they had
+    idents = {name: i for name in (datasets if fresh else roots) if (i := identity_of(datasets.get(name))) is not None}
+    generations = _generations(sorted({*roots.values(), *idents.values()}), fresh)
     described = {d["name"]: {k: v for k, v in d.items() if k != "source"} for d in definition.get("datasets") or []}
     raw = {i.get("id"): i for i in definition["sections"]["body"]["items"]}
     states = (request.get("state") or {}).get("items") if isinstance(request.get("state"), dict) else None
     pages = request.get("pages") or {}
     hashes = {it.id: tile_hash(raw.get(it.id) or {}, {name: {"reads": roots[name], "generation": generations[roots[name]],
-                                                             "described": described.get(name)} for name in reads[it.id]},
+                                                             "described": described.get(name),
+                                                             **({"shared": generations[idents[name]]} if name in idents else {})}
+                                                      for name in reads[it.id]},
                                request.get("params") or {}, definition.get("parameters"), rtiles.page_of(pages.get(it.id)),
                                states.get(it.id) if isinstance(states, dict) else None, request.get("locale"),
                                definition.get("timezone"), request.get("title") or "", cap, seconds,
@@ -672,10 +698,11 @@ async def choices(request: dict, cache: dict, run: Callable[[dict, float], dict]
     definition, name = request["definition"], request["dataset"]
     spec = (request.get("datasets") or {}).get(name)
     root = rows_hash(spec, rtiles.max_rows())
-    made = await run_in_threadpool(_generations, [root], cache.get("fresh"))  # Valkey: may wait for its timeout
+    ident = identity_of(spec)
+    made = await run_in_threadpool(_generations, [root, *([ident] if ident else [])], cache.get("fresh"))  # Valkey: may wait for its timeout
     described = next(({k: v for k, v in d.items() if k != "source"} for d in definition.get("datasets") or []
                       if isinstance(d, dict) and d.get("name") == name), None)
-    h = _hash("choices", VERSION, root, made[root], described, definition.get("parameters"), definition.get("timezone"),
+    h = _hash("choices", VERSION, root, made[root], *([made[ident]] if ident else []), described, definition.get("parameters"), definition.get("timezone"),
               request.get("params"), request.get("value"), request.get("label"), request.get("limit"), request.get("locale"), seconds)
 
     def work(names: list[str], left: float) -> dict[str, tuple[dict, float]]:

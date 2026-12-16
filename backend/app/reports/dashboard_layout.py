@@ -339,7 +339,10 @@ def _noted(answer: dict, x: float, y: float, w: float, h: float, lang: str) -> d
     """What a tile says instead of its numbers. Of a dataset refused, that it is, and nothing else:
     not even the sentence that came with it, which names the dataset."""
     code = answer.get("code")
-    parts = [REFUSED[lang]] if code == "no_access" else [_LEADS.get(code, FAILED)[lang], "\n", str(answer.get("error"))[:500]]
+    if code == rdata.NO_ROWS_VISIBLE:
+        parts = [formats.locale(lang).texts["no_rows"]]
+    else:
+        parts = [REFUSED[lang]] if code == "no_access" else [_LEADS.get(code, FAILED)[lang], "\n", str(answer.get("error"))[:500]]
     return _text(x, y, w, h, parts, size=7.5, color=rmodel.PALETTE["muted"], fill=rmodel.PALETTE["head"], pad=2.0, valign="horizon", align="center")
 
 
@@ -409,7 +412,8 @@ def _document(r: rtiles.Reading, store: Any, tiles: list[dict], state: dict | No
     names = {it.id: grid.get(it.id, {}).get("title") or getattr(it, "label", "") or it.id for it in r.items}
 
     def stops(it: Any, answer: dict) -> dict:
-        if strict and it.type != "comment":
+        answer = r.said(answer) or answer
+        if strict and it.type != "comment" and answer.get("code") != rdata.NO_ROWS_VISIBLE:
             raise ReportError(f"the tile «{names[it.id]}»: {answer.get('error')}", "unprocessable")
         return answer
 
@@ -441,6 +445,11 @@ def _document(r: rtiles.Reading, store: Any, tiles: list[dict], state: dict | No
                 visible, stopped = rtiles.attempt(it.id, lambda it=it: b.either(it, shows, it))
                 if stopped is None and (not visible or (it.type == "image" and not it.asset)):
                     continue
+        if stopped is None and it.type in rtiles.NOTICED and r.notice_of(it):
+            # the row rules of a model let this reader see nothing of what the tile shows: it says so, as the screen does
+            # (only a tile that is shown: a hidden one `continue`d above)
+            stopped = {"error": "", "code": rdata.NO_ROWS_VISIBLE}
+            tables.pop(it.id, None)
         if stopped is not None:
             notes[it.id] = stops(it, stopped)
             if it.type == "table":

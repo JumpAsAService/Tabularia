@@ -6,10 +6,13 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"sync"
+	"time"
 
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/audit"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/auth"
@@ -208,16 +211,28 @@ func (s semanticDatasets) audit(ctx context.Context, reader *auth.User, m *seman
 
 // Rows is reports.ModelRows: the question a dataset was prepared with, changed, asked of the engine as the dataset is (the
 // asker is in it): its rows. Nothing is audited here: it is no question of a person, it checks what a click chose.
+//
+// A check is made at every click and at every refresh of a dashboard that has one, for the same values: the answer is kept for a few
+// seconds, by what was asked (the asker is in it: another person's rows are another key), and the question is given a time of its
+// own (`deadline_seconds`), past which the engine stops it on its server, as a dataset's read is stopped: the gateway giving up
+// leaves a query running there.
 func (s semanticDatasets) Rows(ctx context.Context, payload pyjson.Object, restricted bool) ([]map[string]any, error) {
 	text, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
 	}
+	key := sha256.Sum256(append(text, byte(0), boolByte(restricted)))
+	if rows, ok := modelRowsKept.get(key); ok {
+		return rows, nil
+	}
 	var req map[string]any
 	if err := json.Unmarshal(text, &req); err != nil {
 		return nil, err
 	}
-	raw, err := s.d.semanticEngineCall(ctx, "/semantic/query", req, restricted)
+	req["deadline_seconds"] = modelRowsSeconds
+	cctx, cancel := context.WithTimeout(ctx, (modelRowsSeconds+5)*time.Second)
+	defer cancel()
+	raw, err := s.d.semanticEngineCall(cctx, "/semantic/query", req, restricted)
 	if err != nil {
 		return nil, err
 	}
@@ -227,5 +242,67 @@ func (s semanticDatasets) Rows(ctx context.Context, payload pyjson.Object, restr
 	if err := json.Unmarshal(raw, &answer); err != nil {
 		return nil, err
 	}
+	modelRowsKept.put(key, answer.Rows)
 	return answer.Rows, nil
+}
+
+const (
+	// modelRowsSeconds is the time a check of a click has, in the engine; modelRowsKeptFor how long its answer is kept
+	modelRowsSeconds = 20
+	modelRowsKeptFor = 10 * time.Second
+	modelRowsKeptMax = 256
+)
+
+func boolByte(b bool) byte {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// modelRowsCache is the answers of the checks, for a few seconds.
+type modelRowsCache struct {
+	mu   sync.Mutex
+	rows map[[32]byte]keptRows
+}
+
+type keptRows struct {
+	rows []map[string]any
+	at   time.Time
+}
+
+var modelRowsKept = &modelRowsCache{rows: map[[32]byte]keptRows{}}
+
+// reset forgets every answer: the tests that count the engine's calls start from nothing.
+func (c *modelRowsCache) reset() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.rows = map[[32]byte]keptRows{}
+}
+
+func (c *modelRowsCache) get(key [32]byte) ([]map[string]any, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	hit, ok := c.rows[key]
+	if !ok || time.Since(hit.at) > modelRowsKeptFor {
+		delete(c.rows, key)
+		return nil, false
+	}
+	return hit.rows, true
+}
+
+func (c *modelRowsCache) put(key [32]byte, rows []map[string]any) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.rows) >= modelRowsKeptMax {
+		for k, v := range c.rows { // those that ended first; when none has, the whole is started again
+			if time.Since(v.at) > modelRowsKeptFor {
+				delete(c.rows, k)
+			}
+		}
+		if len(c.rows) >= modelRowsKeptMax {
+			c.rows = map[[32]byte]keptRows{}
+		}
+	}
+	c.rows[key] = keptRows{rows: rows, at: time.Now()}
 }

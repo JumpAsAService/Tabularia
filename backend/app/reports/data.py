@@ -375,8 +375,10 @@ def live_of(data: dict[str, Any]) -> dict[str, dict[str, dict]]:
 
 def over_cap(name: str, max_rows: int, model: bool = False) -> OverCap:
     if model:
-        return OverCap(f"the dataset «{name}» has more than {max_rows:,} rows, the most one that asks a model may have: "
-                       "ask at a coarser grain or filter more")
+        e = OverCap(f"the dataset «{name}» has more than {max_rows:,} rows, the most one that asks a model may have: "
+                    "ask at a coarser grain or filter more")
+        e.model, e.cap = True, max_rows
+        return e
     return OverCap(f"the dataset «{name}» has more than {max_rows:,} rows, the most a report reads: "
                    "aggregate it — in its query or in a flow — or filter it")
 
