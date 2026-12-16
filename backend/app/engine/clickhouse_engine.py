@@ -384,7 +384,9 @@ class ClickHouseContext:
         # the ORDER BY columns the materialized copy must inherit
         self.sort_keys = clean_keys(sort_keys)
         # and the data skipping indexes it is given ({"minmax": [...], "bloom": [...]}, see semantic/layout.py)
-        self.indexes = clean_indexes(indexes)
+        # None for the viewer, which has no layout: a dict, even an empty one, marks the copy of a model's table
+        # (matview.is_model_copy), which follows the models' own setting and is never built by a question
+        self.indexes = clean_indexes(indexes) if indexes is not None else None
         # where the ROOT source was read from: the MergeTree copy covers a narrow
         # case (the viewer's root, above the threshold, use_cache=False, transport
         # s3), so the NORMAL case stays s3(). Without this, a `query=5000ms` in the

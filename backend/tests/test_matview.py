@@ -428,3 +428,24 @@ def test_the_pins_stay_when_only_the_viewers_copies_are_off():
     store.pin(ctx, SRC, ["Region"], INDEXES, "g")
     store.evict(ctx, 1800)
     assert store._pinned() == {store._sid(SRC, ["Region"], INDEXES)}
+
+
+# ── the context's layout: the viewer's reads are not a model's copy ─────────────────
+def test_the_viewers_context_has_no_layout_so_its_copy_follows_the_viewers_setting():
+    from app.engine.clickhouse_engine import ClickHouseContext
+    from app.engine.matview import is_model_copy
+
+    cfg = _cfg(materialize_min_rows=1_000_000)
+    viewer = ClickHouseContext(object(), None, cfg, [])
+    model = ClickHouseContext(object(), None, cfg, [], indexes={})
+    assert viewer.indexes is None and not is_model_copy(viewer.indexes)
+    assert model.indexes == {"minmax": [], "bloom": []} and is_model_copy(model.indexes)
+    # a report's or a dashboard's read of a large datasource builds the viewer's copy, as before the models
+    store = _store(cfg)
+    ctx = FakeCtx(rows=5_000_000)
+    assert store.resolve(ctx, SRC, viewer.sort_keys, viewer.indexes) is not None and len(ctx.built) == 1
+    # and with the viewer's copies switched off it does not even ask the registry
+    off = _store(_cfg(materialize_min_rows=0))
+    quiet = FakeCtx(rows=5_000_000)
+    assert off.resolve(quiet, SRC, viewer.sort_keys, viewer.indexes) is None
+    assert quiet.counts == 0 and quiet.built == []
