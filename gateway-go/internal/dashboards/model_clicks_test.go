@@ -548,7 +548,7 @@ func TestADatasetOfTheModelATileNamesIsFilteredByTheClickToo(t *testing.T) {
 	def := parse(t, strings.Replace(modelDashboard, `"tiles":[`, `"tiles":[
   {"id":"total","type":"kpi","dataset":"by_region","value":"MAX([Ricavi], \"company\")"},
   {"id":"far","type":"kpi","dataset":"by_region","value":"MAX([Costi], \"other\")"},
-  {"id":"grand","type":"table","dataset":"by_region","grand_total":true,"columns":[{"value":"[Ricavi]","total":"MAX([Ricavi], 'company')"}]},`, 1))
+  {"id":"grand","type":"table","dataset":"by_region","grand_total":true,"columns":[{"value":"[Ricavi]","total":"MAX([Ricavi], \"company\")"}]},`, 1))
 	all := []any{click("bars", "Nord")}
 	plan := planModelClicks(def, ModelClicks(def, all), ModelClicks(def, all), resolvedOf("by_region", "company", "other", "plain"), nil, false, all)
 	company := plan.Renames["total"]["company"]
@@ -565,7 +565,7 @@ func TestADatasetOfTheModelATileNamesIsFilteredByTheClickToo(t *testing.T) {
 	}
 	shaped := plan.Rewrite(AsReport(def))
 	text := dump(shaped)
-	if !strings.Contains(text, `MAX([Ricavi], \"`+company+`\")`) || !strings.Contains(text, `MAX([Ricavi], '`+company+`')`) {
+	if strings.Count(text, `MAX([Ricavi], \"`+company+`\")`) != 2 {
 		t.Errorf("the tiles still read the company by its name: %s", text)
 	}
 	if !strings.Contains(text, `MAX([Costi], \"other\")`) {
@@ -575,7 +575,34 @@ func TestADatasetOfTheModelATileNamesIsFilteredByTheClickToo(t *testing.T) {
 	if again := (&ModelPlan{}).Rewrite(AsReport(def)); dump(again) != dump(AsReport(def)) {
 		t.Error("a plan with no variants changes the dashboard")
 	}
-	if renamedIn("a company of 7", map[string]string{"company": "x"}) != "a company of 7" {
-		t.Error("a word that is not a quoted dataset name was rewritten")
+	// a text that is not the dataset an aggregate or a LOOKUP reads is what it was: a title, a label, a literal of a filter
+	for _, same := range []string{`a "company" of 7`, `[Regione] = "company"`, `SUMIF([Regione] = "company", [Ricavi])`, `IF([Regione] = "company", 1, 0)`,
+		`SUM([Ricavi]) & "company"`, `COUNT([a], "x", "company")`} {
+		if got := renamedIn(same, map[string]string{"company": "x"}); got != same {
+			t.Errorf("%s was rewritten: %v", same, got)
+		}
+	}
+	// and the ones that are the dataset are, wherever they are written
+	for from, to := range map[string]string{`MAX([a], "company")`: `MAX([a], "x")`, `ROUND(SUM([a], "company"), 2) & "company"`: `ROUND(SUM([a], "x"), 2) & "company"`,
+		`LOOKUP([k], [k], [v], "company")`: `LOOKUP([k], [k], [v], "x")`, `SUMIF([a] = 1, [v], "company")`: `SUMIF([a] = 1, [v], "x")`, `COUNT("company")`: `COUNT("x")`} {
+		if got := renamedIn(from, map[string]string{"company": "x"}); got != to {
+			t.Errorf("%s became %v, want %s", from, got, to)
+		}
+	}
+	// a call that names a dataset inside an argument of another that does, written as a longer name: neither moves the other
+	long := map[string]string{"c": "__click_0123456789ab", "X": "__click_x", "Y": "__click_y"}
+	for from, to := range map[string]string{
+		`SUM(LOOKUP([k],[k],[v],"c"),"c")`:                  `SUM(LOOKUP([k],[k],[v],"__click_0123456789ab"),"__click_0123456789ab")`,
+		`LOOKUP(LOOKUP([a],[a],[k],"X"),[k],[v],"Y")`:       `LOOKUP(LOOKUP([a],[a],[k],"__click_x"),[k],[v],"__click_y")`,
+		`MAX(SUM([a], "c") + LOOKUP([k],[k],[v],"X"), "Y")`: `MAX(SUM([a], "__click_0123456789ab") + LOOKUP([k],[k],[v],"__click_x"), "__click_y")`} {
+		if got := renamedIn(from, long); got != to {
+			t.Errorf("%s became %v, want %s", from, got, to)
+		}
+	}
+	// a tile whose title and filter say the dataset's name keeps them
+	titled := parse(t, `{"id":"t","type":"kpi","title":"\"company\" at a glance","filter":"[Regione] = \"company\"","value":"MAX([Ricavi], \"company\")"}`)
+	got := dump(renamedIn(titled, map[string]string{"company": "x"}))
+	if !strings.Contains(got, `"title":"\"company\" at a glance"`) || !strings.Contains(got, `[Regione] = \"company\"`) || !strings.Contains(got, `MAX([Ricavi], \"x\")`) {
+		t.Errorf("the tile as rewritten: %s", got)
 	}
 }

@@ -196,7 +196,7 @@ test('every word of the designers\' model kind is in the five languages, the plu
   const dataset = ['kindModel', 'model', 'noModels', 'modelNotPublished', 'modelLoading', 'needModel', 'needQuestion', 'modelHelp', 'modelNoColumns', 'modelCost', 'modelCostGo',
     'previewModel', 'previewRows', 'mf_attribute', 'mf_measure', 'mfRollup_sum', 'mfRollup_min', 'mfRollup_max', 'mfNotAdditive', 'mfNotAdditiveWhy', 'notAdditiveSentence', 'manySentence']
   const model = ['title', 'grainWhy', 'totalWhy', 'askAtGrain', 'addTotal', 'cannotMake', 'grainMade', 'grainReused', 'totalMade', 'totalReused', 'notThisTile', 'fieldGone',
-    'fieldsTitle', 'fieldsHelp', 'chooseModel']
+    'fieldsTitle', 'fieldsHelp', 'chooseModel', 'why_keys', 'why_reads', 'why_filter', 'why_footer', 'why_many', 'why_measures', 'why_nothing', 'why_footertotals']
   for (const [lang, cat] of Object.entries(langs)) {
     for (const k of dataset) assert.ok(cat.reportDesigner.dataset[k], `${lang}: reportDesigner.dataset.${k}`)
     for (const k of model) assert.ok(cat.dashboardDesigner.model[k], `${lang}: dashboardDesigner.model.${k}`)

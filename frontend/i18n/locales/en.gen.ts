@@ -5890,7 +5890,8 @@ export default {
       "why_footer": "The footer of a group reads {names}, and the total of the whole would be wrong there: keep the whole total only, or read a measure of the model that adds up.",
       "why_many": "{names} is added across an attribute of a many-to-many join: keep that attribute in the grouping of this tile, or ask the model without it.",
       "why_measures": "This tile reads no measure of the model: there is nothing to ask at this grain.",
-      "why_nothing": "There is nothing to change in this tile."
+      "why_nothing": "There is nothing to change in this tile.",
+      "why_footertotals": "Each group's footer reads {names}, a dataset with no attribute: every footer shows the total of the whole. Switch the footers off, or read a dataset at the group's grain."
     },
     "pageSize": "Page of the PDF and the image",
     "pageOrientation": "Orientation",

@@ -567,6 +567,8 @@ class DuckDBEngine(DeferredStepCache, Engine):
         operations: list[Operation] | list[dict[str, Any]],
         at_most: int,
         use_cache: bool = False,
+        sort_keys: list[str] | None = None,
+        indexes: dict[str, list[str]] | None = None,
     ) -> int:
         """As the base's, but the count goes on the relation: the chain's last step keeps
         a preview's limit (a `sql` step followed by others computed its whole result)."""

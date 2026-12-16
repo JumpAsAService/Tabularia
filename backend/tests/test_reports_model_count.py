@@ -80,3 +80,39 @@ def test_a_reader_who_does_not_read_every_table_is_told_nothing_of_the_engine(wo
     with pytest.raises(ReportError) as plain:
         rcount.count(spec(world, ATTRIBUTES, ["Ricavi"]), 100)
     assert "secret_hr.salaries" in str(plain.value)
+
+
+def test_a_count_over_more_than_a_preview_and_a_page_is_the_whole_of_it_up_to_a_cap_that_is_big(world):
+    # the chain a count sees is the dataset's own, not the preview's: the rows are counted past the 21 a preview's chain would hold
+    rows = world.rows(question(["Cliente", "Regione", "Data ordine.year"], ["Ricavi"]))
+    attrs = ["Cliente", "Regione", "Data ordine.year"]
+    got = rcount.count(spec(world, attrs, ["Ricavi"]), 100_000)
+    assert got["rows"] == len(rows) and got["over"] is False and len(got["preview"]) == min(len(rows), rcount.PREVIEW_ROWS)
+    assert got["max_rows"] == 100_000
+
+
+def test_the_count_is_told_what_the_wide_table_s_copy_is_and_asks_bigquery_once(world, monkeypatch):
+    seen = {"count": [], "ask": []}
+    real_count = world.engine.count_rows
+    real_preview = world.engine.preview
+
+    def count_rows(source, operations, at_most, use_cache=False, **told):
+        seen["count"].append(told)
+        return real_count(source, operations, at_most, use_cache)
+
+    def preview(*a, **k):
+        seen["ask"].append(k.get("limit"))
+        return real_preview(*a, **k)
+
+    monkeypatch.setattr(world.engine, "count_rows", count_rows)
+    monkeypatch.setattr(world.engine, "preview", preview)
+    monkeypatch.setattr(service, "_wide_hints", lambda payload, plan: {"sort_keys": ["Regione"], "indexes": {"minmax": [], "bloom": []}})
+    rcount.count(spec(world, ATTRIBUTES, ["Ricavi"]), 1000)
+    assert seen["count"] == [{"sort_keys": ["Regione"], "indexes": {"minmax": [], "bloom": []}}]  # the copy it was told of
+    assert seen["ask"].count(rcount.PREVIEW_ROWS) == 1  # a short preview, apart from the count (whose own reads are of one row)
+    # on an engine that charges for the bytes a query scans, one question: asked up to the cap, counted on what came back
+    seen["count"].clear()
+    seen["ask"].clear()
+    monkeypatch.setattr(service.semcompile, "check_engine", lambda name: "bigquery")
+    got = rcount.count(spec(world, ATTRIBUTES, ["Ricavi"]), 1000)
+    assert seen["count"] == [] and seen["ask"].count(1000) == 1 and got["rows"] > 0  # the one-row reads are the compile's own

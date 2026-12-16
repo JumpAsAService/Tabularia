@@ -5890,7 +5890,8 @@ export default {
       "why_footer": "Die Fußzeile einer Gruppe liest {names}, und der Gesamtwert wäre dort falsch: Behalten Sie nur die Gesamtsumme oder lesen Sie eine Kennzahl des Modells, die sich addiert.",
       "why_many": "{names} wird über ein Attribut einer Viele-zu-viele-Verknüpfung addiert: Behalten Sie dieses Attribut in der Gruppierung der Kachel oder fragen Sie das Modell ohne es.",
       "why_measures": "Diese Kachel liest keine Kennzahl des Modells: Auf dieser Ebene gibt es nichts zu fragen.",
-      "why_nothing": "In dieser Kachel ist nichts zu ändern."
+      "why_nothing": "In dieser Kachel ist nichts zu ändern.",
+      "why_footertotals": "Die Fußzeile jeder Gruppe liest {names}, ein Dataset ohne Attribut: jede Fußzeile zeigt den Gesamtwert. Schalten Sie die Fußzeilen aus oder lesen Sie ein Dataset auf der Ebene der Gruppe."
     },
     "pageSize": "Seite von PDF und Bild",
     "pageOrientation": "Ausrichtung",

@@ -300,6 +300,20 @@ class Judge {
 /** The dataset a tile reads: its own, or the only one there is. */
 const datasetOf = (doc: Pick<DDefinition, 'datasets'>, tile: Tile): string | null => tile.dataset ?? (doc.datasets.length === 1 ? doc.datasets[0].name : null)
 
+/** Whether an expression holds an aggregate (the engine's `is_aggregate`). */
+function isAggregate(expr: string): boolean {
+  const walk = (calls: Call[]): boolean => calls.some((c) => AGGREGATES.has(c.name) || c.name === 'PERCENT' || c.name === 'RUNNING' || c.args.some((a) => walk(a.calls)))
+  return walk(callsIn(highlightTokens(expr)))
+}
+
+/** Whether a chart's series reduces the rows of a group to one: not an xy chart, which reads x and y on each row, nor a scatter or
+ *  a density chart whose series is not an aggregate (a mark for each row). */
+function reduces(tile: Tile, value: unknown): boolean {
+  if (tile.kind === 'xy') return false
+  if (['scatter', 'density'].includes(tile.kind) && typeof value === 'string') return isAggregate(value)
+  return true
+}
+
 /** Everything the engine's check judges in a tile over a dataset from a model, element by element, as it does (`_Checks.item`:
  *  a table's rows, its group labels and totals at each level, a chart's categories and the total beyond them, a KPI's value). */
 export function tileRefusals(doc: Pick<DDefinition, 'datasets'>, tile: Tile): Refusal[] {
@@ -308,6 +322,7 @@ export function tileRefusals(doc: Pick<DDefinition, 'datasets'>, tile: Tile): Re
   const name = datasetOf(doc, tile)
   if (!name || !doc.datasets.some((d) => d.name === name)) return []
   const j = new Judge(doc, name)
+  j.expr(tile.visible, 'visible', { points: [[]], bare: true })
   if (tile.type === 'text') {
     if (typeof tile.value === 'string' && tile.value.trim().startsWith('=')) j.expr(tile.value.trim().slice(1), 'value', { points: [[]], bare: true })
   } else if (tile.type === 'kpi') {
@@ -319,13 +334,13 @@ export function tileRefusals(doc: Pick<DDefinition, 'datasets'>, tile: Tile): Re
     const drawn = [tile.category, tile.split_by].filter((k) => typeof k === 'string' && k.trim())
     const places: string[][] = tile.kind === 'xy' ? [[]] : [drawn]
     if (['pie', 'donut', 'waterfall'].includes(tile.kind) || tile.options?.top) places.push([])
-    ;(tile.series ?? []).forEach((s: any, i: number) => j.expr(s.value, `series[${i}].value`, { points: places, up: [[]], bare: tile.kind !== 'xy' }))
-    if (typeof tile.options?.target === 'string') j.expr(tile.options.target, 'options.target')
+    ;(tile.series ?? []).forEach((s: any, i: number) => j.expr(s.value, `series[${i}].value`, { points: places, up: [[]], bare: reduces(tile, s.value) }))
+    if (typeof tile.options?.target === 'string') j.expr(tile.options.target, 'options.target', { points: [[]], bare: true })
     if (tile.kind === 'xy') {
       ;(tile.series ?? []).forEach((s: any, i: number) => j.expr(s.label, `series[${i}].label`))
       j.expr(tile.options?.y_categories, 'options.y_categories')
       const t = tile.options?.target_x
-      for (const [i, x] of (Array.isArray(t) ? t : t == null ? [] : [t]).entries()) j.expr(x, `options.target_x[${i}]`)
+      for (const [i, x] of (Array.isArray(t) ? t : t == null ? [] : [t]).entries()) j.expr(x, `options.target_x[${i}]`, { points: [[]], bare: true })
     }
   } else if (tile.type === 'table') {
     const groups: any[] = tile.groups ?? []
@@ -338,14 +353,14 @@ export function tileRefusals(doc: Pick<DDefinition, 'datasets'>, tile: Tile): Re
     const ends = [...footers.map((i) => bys.slice(0, i + 1)), ...(grand ? [[]] : [])]
     const above = [...footers.map((i) => bys.slice(0, i)), ...(grand ? [[]] : [])]
     j.expr(tile.filter, 'filter')
-    groups.forEach((g, i) => j.expr(g.label, `groups[${i}].label`, { points: [bys.slice(0, i + 1)], scopes, running: [bys.slice(0, i)], up: [bys.slice(0, i)] }))
+    groups.forEach((g, i) => j.expr(g.label, `groups[${i}].label`, { points: [bys.slice(0, i + 1)], scopes, running: [bys.slice(0, i)], up: [bys.slice(0, i)], bare: true }))
     ;(tile.columns ?? []).forEach((c: any, i: number) => {
       j.expr(c.value, `columns[${i}].value`, { points: every, scopes })
       j.expr(c.total, `columns[${i}].total`, { points: ends, scopes, running: above, up: above, bare: true })
       ;(c.rules ?? []).forEach((r: any, k: number) => j.expr(r.when, `columns[${i}].rules[${k}].when`, { points: every, scopes }))
     })
     if (tile.matrix) {
-      const levels: string[] = [tile.matrix.columns_by].filter((x) => typeof x === 'string' && x.trim())
+      const levels: string[] = ([] as unknown[]).concat(tile.matrix.columns_by ?? []).filter((x): x is string => typeof x === 'string' && !!x.trim())
       const inner = names.length - 1
       const lv = names.length ? [...footers.filter((i) => i < inner), inner] : []
       const rows = [...lv.map((i) => bys.slice(0, i + 1)), ...(grand || !lv.length ? [[]] : [])]
@@ -391,7 +406,7 @@ export function tileReads(tile: unknown): string[] {
  *  expression, which names no attribute. */
 export function tileKeys(tile: Tile): string[] | null {
   const raw: unknown[] = tile.type === 'chart' ? [tile.category, tile.split_by]
-    : tile.type === 'table' ? [...(tile.groups ?? []).map((g: any) => g.by), tile.matrix?.columns_by] : []
+    : tile.type === 'table' ? [...(tile.groups ?? []).map((g: any) => g.by), ...([] as unknown[]).concat(tile.matrix?.columns_by ?? [])] : []
   const keys: string[] = []
   for (const r of raw) {
     if (typeof r !== 'string' || !r.trim()) continue
@@ -567,3 +582,22 @@ export function addTotals(doc: DDefinition, tile: Tile): Made | Problem {
   return { ...got, changed }
 }
 
+
+/** The datasets of a model with no attribute that the totals of a table's columns read while the table has the footer of a group:
+ *  a total is worked out at the end of each group with a footer, and `MAX([m], "totals")` is the whole's in every one of them
+ *  (the engine allows it: the dataset is one row). Said in the tile's section, so that a footer turned on later does not go unseen. */
+export function totalsInFooters(doc: Pick<DDefinition, 'datasets'>, tile: Tile): string[] {
+  if (tile.type !== 'table' || tile.matrix || !(tile.groups ?? []).some((g: any) => g.footer)) return []
+  if (!doc.datasets.some((d) => d.source?.kind === 'semantic_model')) return []
+  const named = new Set<string>()
+  const datasets = doc.datasets.map((d) => d.name)
+  for (const c of tile.columns ?? []) {
+    if (typeof c.total !== 'string') continue
+    for (const { call } of aggregatesOf(callsIn(highlightTokens(c.total)))) {
+      const scope = scopeOf(call, datasets, [])
+      const ds = scope == null ? undefined : doc.datasets.find((d) => d.name === scope)
+      if (ds && sourceOf(ds) && !(sourceOf(ds)!.attributes ?? []).length) named.add(ds.name)
+    }
+  }
+  return [...named]
+}

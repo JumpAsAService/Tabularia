@@ -750,10 +750,11 @@ class CountAnswer:
 
 
 def count_frame(payload: dict, cap: int, seconds: float, head: int = 20, engines: Engines | None = None) -> CountAnswer:
-    """A dataset's question counted, for the designer's dialog: the same compile as `query_frame`, then the first `head` rows
-    and, apart, the rows counted up to `cap` by the engine (`count_rows`: it stops at the cap and sends no row), so that
-    `cap` + 1 rows are never held in memory to be counted. The chain is read twice (a short preview, a count): the cost of
-    the second is a scan that stops at the cap, against a frame of a million rows."""
+    """A dataset's question counted, for the designer's dialog: the same compile as `query_frame` (the chain ends with the cap's
+    own limit, so that the count sees `cap` + 1 rows at most), then the first `head` rows and, apart, the rows counted up to
+    `cap` by the engine (`count_rows`: it stops at the cap and sends no row), so that `cap` + 1 rows are never held in memory
+    to be counted. Both reads are told what the wide table's copy is (`_wide_hints`), as a question's are. On BigQuery, which
+    charges for the bytes a query scans, the question is asked once, up to the cap, and counted on what came back."""
     import inspect
     import uuid
 
@@ -763,9 +764,8 @@ def count_frame(payload: dict, cap: int, seconds: float, head: int = 20, engines
     from app.semantic.deadline import Overrun, deadline
 
     engines = engines or default_engines
+    question = _dataset_question(payload, cap)  # the chain is the dataset's, whole: it is the count that is capped, not the question
     head = min(head, cap)  # never more rows shown than the count says there are
-    question = _dataset_question(payload, cap)
-    question.limit = head
     try:
         with query_tag(f"tab-model:{uuid.uuid4().hex}"), deadline(seconds):
             compiled = compile_payload({**payload, "form": "question"}, engines, question)
@@ -776,13 +776,18 @@ def count_frame(payload: dict, cap: int, seconds: float, head: int = 20, engines
                 return CountAnswer(cols, {n: str(t) for n, t in frame.schema.items()}, frame, 0, False, compiled["warnings"],
                                    no_rows_visible=True)
             plan = compiled["plan"]
-            engine = engines(semcompile.check_engine(payload.get("engine")))
-            args: dict[str, Any] = {"limit": head, "use_cache": False, **_wide_hints(payload, plan)}
+            name = semcompile.check_engine(payload.get("engine"))
+            engine = engines(name)
+            hints = _wide_hints(payload, plan)
             framed = "frame" in inspect.signature(engine.preview).parameters
-            if framed:
-                args["frame"] = True
-            result = _ask(engine, plan, **args)
-            counted = engine.count_rows(DataSource(bucket=plan["bucket"], key=plan["input_key"]), plan["operations"], cap)
+            extra: dict[str, Any] = {"frame": True} if framed else {}
+            if name == "bigquery":
+                result = _ask(engine, plan, limit=cap, use_cache=False, **hints, **extra)
+                got = result.frame if framed and result.frame is not None else pl.DataFrame(result.rows)
+                return CountAnswer(plan["columns"], {c.name: c.dtype for c in result.columns}, got.head(head), min(got.height, cap),
+                                   bool(result.truncated), plan["warnings"])
+            result = _ask(engine, plan, limit=head, use_cache=False, **hints, **extra)
+            counted = engine.count_rows(DataSource(bucket=plan["bucket"], key=plan["input_key"]), plan["operations"], cap, **hints)
     except Overrun:
         raise ModelTimeout(TOO_LONG) from None
     frame = result.frame if framed and result.frame is not None else pl.DataFrame(result.rows)

@@ -465,9 +465,10 @@ async function fromModel(from: { id: number; model: SmModel }, item: ModelItem, 
   const tile = usable ? tiles.value.find((x) => x.id === usable.id) ?? null : null
   if (usable && !tile) { toast.error(t('dashboardDesigner.model.notThisTile')); return }
   const doc = store.doc.value
+  // the definition may have changed while the model answered: a step is recorded only for a change that can be made
+  if (!ensureDataset(JSON.parse(JSON.stringify(doc)), wanted, fields)) { toast.error(t('dashboardDesigner.model.cannotMake', { n: 10 })); return }
   store.record()
-  const got = ensureDataset(doc, wanted, fields)
-  if (!got) { toast.error(t('dashboardDesigner.model.cannotMake', { n: 10 })); return }
+  const got = ensureDataset(doc, wanted, fields)!
   if (tile) {
     const before = tile.dataset
     tile.dataset = got.dataset

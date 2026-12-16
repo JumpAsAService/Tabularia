@@ -4,7 +4,8 @@ GROUP BY shows before the first preview reads it (docs/specs/reports.md, «Datas
 
 The dataset as the gateway resolved it, the same three shapes a render reads
 (app/reports/data.py): a chain on the catalog, counted by its engine; a query on a
-connection, counted by the database; rows given as they are. No row is read into memory.
+connection, counted by the database; rows given as they are. No row is read into memory,
+but on BigQuery for a dataset that asks a semantic model (`_count_semantic`).
 """
 from __future__ import annotations
 
@@ -48,7 +49,7 @@ def _count_semantic(spec: dict, cap: int) -> dict:
     """A dataset that asks a semantic model (docs/specs/semantic-model-consumers.md, «The designers»): the question is asked and
     its rows counted up to the cap a dataset reads under, the least of this one and the model's own
     (`SEMANTIC__DATASET_MAX_ROWS`). `preview` holds the first rows. The count is the engine's (it stops at the cap and sends no
-    row), never a frame of `cap` + 1 rows held to be counted. What the model says of itself in words (a name that is gone, the
+    row); on BigQuery the one query reads up to `cap` rows, as the render would, rather than scanning twice. What the model says of itself in words (a name that is gone, the
     time it took) is the ReportError; for a reader who does not read every table, in general words."""
     from app.core.config import get_settings
     from app.reports import data as rdata

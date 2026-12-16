@@ -511,7 +511,7 @@ func planModelClicks(def pyjson.Object, every, clicks []*ModelClick, resolved py
 		for _, other := range list(get(def, "datasets")) {
 			od := objOf(other)
 			on := pystr.Str(get(od, "name"))
-			if m, isM := modelOf(od); on == name || !isM || m != model || !mentions(tile, on) {
+			if m, isM := modelOf(od); on == name || !isM || m != model || !namesScope(tile, on) {
 				continue
 			}
 			if _, read := resolved.Get(on); !read {
@@ -612,13 +612,196 @@ func (p *ModelPlan) Rewrite(shaped pyjson.Object) pyjson.Object {
 	return with(with(shaped, "datasets", datasets), "sections", with(sections, "body", with(body, "items", items)))
 }
 
-// renamedIn is a tile with the datasets it names as a text (`"totals"`, `'totals'`) written as the variants that replace them, on a
-// copy; what is not a text naming one is as it was.
+// scopeSpan is a text in an expression that names a dataset as the one an aggregate or a LOOKUP reads: where it is, and what it says.
+type scopeSpan struct {
+	start, end int
+	name       string
+}
+
+// exprToken is a piece of an expression: a text ("…"), a column ([…]), a name, a bracket or a comma; anything else is skipped.
+type exprToken struct {
+	kind       byte // 's' text, 'f' column, 'n' name, '(' ')' ','
+	start, end int
+	text       string
+}
+
+// exprTokens reads an expression as far as the calls in it need: the texts with their quotes doubled, the columns with their
+// brackets doubled, the names and the punctuation between.
+func exprTokens(s string) []exprToken {
+	var out []exprToken
+	i := 0
+	for i < len(s) {
+		c := s[i]
+		switch {
+		case c == '"':
+			j := i + 1
+			var b strings.Builder
+			for j < len(s) {
+				if s[j] == '"' {
+					if j+1 < len(s) && s[j+1] == '"' {
+						b.WriteByte('"')
+						j += 2
+						continue
+					}
+					j++
+					break
+				}
+				b.WriteByte(s[j])
+				j++
+			}
+			out = append(out, exprToken{'s', i, j, b.String()})
+			i = j
+		case c == '[':
+			j := i + 1
+			for j < len(s) {
+				if s[j] == ']' {
+					if j+1 < len(s) && s[j+1] == ']' {
+						j += 2
+						continue
+					}
+					j++
+					break
+				}
+				j++
+			}
+			out = append(out, exprToken{'f', i, j, s[i:j]})
+			i = j
+		case c == '(' || c == ')' || c == ',':
+			out = append(out, exprToken{c, i, i + 1, string(c)})
+			i++
+		case c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z':
+			j := i + 1
+			for j < len(s) && (s[j] == '_' || s[j] >= 'a' && s[j] <= 'z' || s[j] >= 'A' && s[j] <= 'Z' || s[j] >= '0' && s[j] <= '9') {
+				j++
+			}
+			out = append(out, exprToken{'n', i, j, strings.ToUpper(s[i:j])})
+			i = j
+		default:
+			i++
+		}
+	}
+	return out
+}
+
+// valueArgs is how many arguments an aggregate takes before the dataset it may name.
+var valueArgs = map[string]int{"SUMIF": 2, "COUNTIF": 1}
+
+var aggregateNames = map[string]bool{"SUM": true, "AVG": true, "MIN": true, "MAX": true, "COUNT": true, "COUNTDISTINCT": true,
+	"FIRST": true, "LAST": true, "SUMIF": true, "COUNTIF": true}
+
+// scopesIn finds the texts of an expression that are the dataset an aggregate (its last argument, after its values) or a LOOKUP (its
+// fourth) reads: `SUM([x], "sales")`, `LOOKUP([k], [k], [v], "sales")`. A text anywhere else (a filter's `[a] = "Nord"`, a label) is
+// not one.
+func scopesIn(s string) []scopeSpan {
+	toks := exprTokens(s)
+	var out []scopeSpan
+	for i, t := range toks {
+		if t.kind != 'n' || i+1 >= len(toks) || toks[i+1].kind != '(' || !(aggregateNames[t.text] || t.text == "LOOKUP") {
+			continue
+		}
+		depth := 0
+		var args [][]exprToken
+		var cur []exprToken
+		closed := false
+		for k := i + 1; k < len(toks); k++ {
+			x := toks[k]
+			if x.kind == '(' {
+				depth++
+				if depth == 1 {
+					continue
+				}
+			}
+			if x.kind == ')' {
+				depth--
+				if depth == 0 {
+					closed = true
+					break
+				}
+			}
+			if x.kind == ',' && depth == 1 {
+				args = append(args, cur)
+				cur = nil
+				continue
+			}
+			cur = append(cur, x)
+		}
+		if !closed {
+			continue
+		}
+		if len(cur) > 0 || len(args) > 0 {
+			args = append(args, cur)
+		}
+		var last []exprToken
+		if len(args) > 0 {
+			last = args[len(args)-1]
+		}
+		if len(last) != 1 || last[0].kind != 's' {
+			continue
+		}
+		n := len(args)
+		scoped := false
+		switch {
+		case t.text == "LOOKUP":
+			scoped = n == 4
+		case n == valuesOf(t.text)+1:
+			scoped = true
+		case t.text == "COUNT" && n == 1:
+			scoped = true
+		}
+		if scoped {
+			out = append(out, scopeSpan{last[0].start, last[0].end, last[0].text})
+		}
+	}
+	return out
+}
+
+// valuesOf is how many arguments an aggregate takes before the dataset it may name.
+func valuesOf(name string) int {
+	if n, ok := valueArgs[name]; ok {
+		return n
+	}
+	return 1
+}
+
+// namesScope says whether a tile reads the dataset by name in an expression: as the dataset an aggregate or a LOOKUP reads.
+func namesScope(node any, name string) bool {
+	switch x := node.(type) {
+	case string:
+		for _, sp := range scopesIn(x) {
+			if sp.name == name {
+				return true
+			}
+		}
+	case pyjson.Object:
+		for _, kv := range x {
+			if namesScope(kv.Value, name) {
+				return true
+			}
+		}
+	case []any:
+		for _, e := range x {
+			if namesScope(e, name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// renamedIn is a tile with the datasets it reads by name (`SUM([m], "totals")`) written as the variants that replace them, on a
+// copy. Only the text that is the dataset of an aggregate or a LOOKUP is rewritten: a title, a label, a literal in a filter that
+// says the same word is what it was.
 func renamedIn(node any, names map[string]string) any {
 	switch x := node.(type) {
 	case string:
-		for from, to := range names {
-			x = strings.ReplaceAll(strings.ReplaceAll(x, `"`+from+`"`, `"`+to+`"`), "'"+from+"'", "'"+to+"'")
+		spans := scopesIn(x)
+		// right to left, so a rewrite never moves the text of one still to come: scopesIn gives the outer call before the
+		// inner one, and an inner call in an argument that is not the last sits to the left of the outer's dataset
+		sort.Slice(spans, func(i, j int) bool { return spans[i].start < spans[j].start })
+		for i := len(spans) - 1; i >= 0; i-- {
+			if to, ok := names[spans[i].name]; ok {
+				x = x[:spans[i].start] + `"` + strings.ReplaceAll(to, `"`, `""`) + `"` + x[spans[i].end:]
+			}
 		}
 		return x
 	case pyjson.Object:

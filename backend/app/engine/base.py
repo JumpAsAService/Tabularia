@@ -143,6 +143,8 @@ class Engine(ABC):
         operations: list[Operation] | list[dict[str, Any]],
         at_most: int,
         use_cache: bool = False,
+        sort_keys: list[str] | None = None,
+        indexes: dict[str, list[str]] | None = None,
     ) -> int:
         """How many rows the chain gives, counted up to `at_most` + 1 and no further (one
         more says «more»): the chain capped and counted, read as a preview. Polars and the
@@ -159,7 +161,9 @@ class Engine(ABC):
         else:
             ops += [{"type": "limit", "params": {"n": rows}},
                     {"type": "sql", "params": {"query": "SELECT COUNT(*) AS n FROM self"}}]
-        result = self.preview(source, ops, limit=1, use_cache=use_cache)
+        # what the copy of a table is told (a question over a wide table's): only when there is something to tell
+        told = {k: v for k, v in (("sort_keys", sort_keys), ("indexes", indexes)) if v is not None}
+        result = self.preview(source, ops, limit=1, use_cache=use_cache, **told)
         # the copies a preview leaves to make would be of the capped chain: none of them
         take_pending = getattr(self, "take_pending", None)
         if use_cache and take_pending is not None:

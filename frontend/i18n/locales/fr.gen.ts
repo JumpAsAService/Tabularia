@@ -5890,7 +5890,8 @@ export default {
       "why_footer": "Le pied d'un groupe lit {names}, et le total de l'ensemble y serait faux : gardez seulement le total général, ou lisez une mesure du modèle qui s'additionne.",
       "why_many": "{names} est additionnée à travers un attribut d'une jointure plusieurs-à-plusieurs : gardez cet attribut dans le regroupement de cette tuile, ou interrogez le modèle sans lui.",
       "why_measures": "Cette tuile ne lit aucune mesure du modèle : il n'y a rien à demander à ce niveau.",
-      "why_nothing": "Il n'y a rien à changer dans cette tuile."
+      "why_nothing": "Il n'y a rien à changer dans cette tuile.",
+      "why_footertotals": "Le pied de chaque groupe lit {names}, un jeu de données sans attribut : chaque pied montre le total de l'ensemble. Désactivez les pieds, ou lisez un jeu de données au niveau du groupe."
     },
     "pageSize": "Page du PDF et de l'image",
     "pageOrientation": "Orientation",

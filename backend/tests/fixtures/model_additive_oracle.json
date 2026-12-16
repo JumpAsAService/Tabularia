@@ -253,7 +253,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Margine"
+    [
+     "Margine",
+     "grain",
+     "value"
+    ]
    ]
   },
   {
@@ -265,7 +269,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Clienti"
+    [
+     "Clienti",
+     "grain",
+     "value"
+    ]
    ]
   },
   {
@@ -277,7 +285,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Margine"
+    [
+     "Margine",
+     "grain",
+     "value"
+    ]
    ]
   },
   {
@@ -289,7 +301,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Margine"
+    [
+     "Margine",
+     "grain",
+     "value"
+    ]
    ]
   },
   {
@@ -312,7 +328,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Margine"
+    [
+     "Margine",
+     "grain",
+     "compare"
+    ]
    ]
   },
   {
@@ -344,7 +364,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Margine"
+    [
+     "Margine",
+     "grain",
+     "value"
+    ]
    ]
   },
   {
@@ -372,7 +396,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Margine"
+    [
+     "Margine",
+     "grain",
+     "series[0].value"
+    ]
    ]
   },
   {
@@ -407,7 +435,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Margine"
+    [
+     "Margine",
+     "grain",
+     "series[0].value"
+    ]
    ]
   },
   {
@@ -443,7 +475,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Margine"
+    [
+     "Margine",
+     "grain",
+     "series[0].value"
+    ]
    ]
   },
   {
@@ -465,7 +501,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Margine"
+    [
+     "Margine",
+     "grain",
+     "series[0].value"
+    ]
    ]
   },
   {
@@ -484,7 +524,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Margine"
+    [
+     "Margine",
+     "grain",
+     "series[0].value"
+    ]
    ]
   },
   {
@@ -520,7 +564,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Margine"
+    [
+     "Margine",
+     "grain",
+     "series[0].value"
+    ]
    ]
   },
   {
@@ -539,7 +587,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Margine"
+    [
+     "Margine",
+     "grain",
+     "series[0].value"
+    ]
    ]
   },
   {
@@ -622,7 +674,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Clienti"
+    [
+     "Clienti",
+     "grain",
+     "columns[1].total"
+    ]
    ]
   },
   {
@@ -677,7 +733,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Margine"
+    [
+     "Margine",
+     "grain",
+     "columns[0].total"
+    ]
    ]
   },
   {
@@ -705,7 +765,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Margine"
+    [
+     "Margine",
+     "grain",
+     "columns[0].total"
+    ]
    ]
   },
   {
@@ -725,7 +789,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Margine"
+    [
+     "Margine",
+     "grain",
+     "columns[0].total"
+    ]
    ]
   },
   {
@@ -780,7 +848,7 @@
    "refused": []
   },
   {
-   "name": "a group's label reads a ratio freely",
+   "name": "a group's label reads a bare ratio as the first row's",
    "tile": {
     "id": "t1",
     "type": "table",
@@ -798,7 +866,170 @@
     ],
     "dataset": "rm"
    },
+   "refused": [
+    [
+     "Margine",
+     "grain",
+     "groups[0].label"
+    ]
+   ]
+  },
+  {
+   "name": "a scatter reads its rows one by one",
+   "tile": {
+    "id": "t1",
+    "type": "chart",
+    "kind": "scatter",
+    "category": "[Ricavi]",
+    "series": [
+     {
+      "value": "[Margine]"
+     }
+    ],
+    "dataset": "rm"
+   },
    "refused": []
+  },
+  {
+   "name": "a scatter that aggregates reduces them",
+   "tile": {
+    "id": "t1",
+    "type": "chart",
+    "kind": "scatter",
+    "category": "[Regione]",
+    "series": [
+     {
+      "value": "SUM([Margine])"
+     }
+    ],
+    "dataset": "rm"
+   },
+   "refused": [
+    [
+     "Margine",
+     "grain",
+     "series[0].value"
+    ]
+   ]
+  },
+  {
+   "name": "a density chart reads its rows one by one",
+   "tile": {
+    "id": "t1",
+    "type": "chart",
+    "kind": "density",
+    "category": "[Ricavi]",
+    "series": [
+     {
+      "value": "[Margine]"
+     }
+    ],
+    "dataset": "rm"
+   },
+   "refused": []
+  },
+  {
+   "name": "an item's visible is read where rows are reduced",
+   "tile": {
+    "id": "t1",
+    "type": "kpi",
+    "value": "SUM([Ricavi])",
+    "visible": "[Margine] > 0",
+    "dataset": "rm"
+   },
+   "refused": [
+    [
+     "Margine",
+     "grain",
+     "visible"
+    ]
+   ]
+  },
+  {
+   "name": "a gauge's target is read where rows are reduced",
+   "tile": {
+    "id": "t1",
+    "type": "chart",
+    "kind": "gauge",
+    "series": [
+     {
+      "value": "SUM([Ricavi])"
+     }
+    ],
+    "options": {
+     "target": "[Margine]"
+    },
+    "dataset": "rm"
+   },
+   "refused": [
+    [
+     "Margine",
+     "grain",
+     "options.target"
+    ]
+   ]
+  },
+  {
+   "name": "a matrix whose columns are a list of levels",
+   "tile": {
+    "id": "t1",
+    "type": "table",
+    "columns": [
+     {
+      "header": "h",
+      "value": "[Regione]"
+     }
+    ],
+    "groups": [
+     {
+      "by": "[Regione]",
+      "footer": false
+     }
+    ],
+    "matrix": {
+     "columns_by": [
+      "[Mese]"
+     ],
+     "value": "SUM([Margine])",
+     "total": false
+    },
+    "dataset": "rm"
+   },
+   "refused": []
+  },
+  {
+   "name": "a matrix whose levels in a list do not cover",
+   "tile": {
+    "id": "t1",
+    "type": "table",
+    "columns": [
+     {
+      "header": "h",
+      "value": "[Regione]"
+     }
+    ],
+    "groups": [
+     {
+      "by": "[Regione]",
+      "footer": false
+     }
+    ],
+    "matrix": {
+     "columns_by": [
+      "[Regione]"
+     ],
+     "value": "SUM([Margine])",
+     "total": false
+    },
+    "dataset": "rm"
+   },
+   "refused": [
+    [
+     "Margine",
+     "grain",
+     "matrix.value"
+    ]
+   ]
   },
   {
    "name": "a group's label is worked out in its group",
@@ -820,7 +1051,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Margine"
+    [
+     "Margine",
+     "grain",
+     "groups[0].label"
+    ]
    ]
   },
   {
@@ -874,7 +1109,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Margine"
+    [
+     "Margine",
+     "grain",
+     "matrix.value"
+    ]
    ]
   },
   {
@@ -903,7 +1142,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Margine"
+    [
+     "Margine",
+     "grain",
+     "matrix.value"
+    ]
    ]
   },
   {
@@ -930,7 +1173,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Margine"
+    [
+     "Margine",
+     "grain",
+     "matrix.value"
+    ]
    ]
   },
   {
@@ -946,7 +1193,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Margine"
+    [
+     "Margine",
+     "grain",
+     "sparkline.value"
+    ]
    ]
   },
   {
@@ -958,7 +1209,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Margine"
+    [
+     "Margine",
+     "grain",
+     "value"
+    ]
    ]
   },
   {
@@ -970,7 +1225,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Margine"
+    [
+     "Margine",
+     "grain",
+     "value"
+    ]
    ]
   },
   {
@@ -982,7 +1241,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Margine"
+    [
+     "Margine",
+     "grain",
+     "value"
+    ]
    ]
   },
   {
@@ -1004,7 +1267,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Rapp"
+    [
+     "Rapp",
+     "grain",
+     "value"
+    ]
    ]
   },
   {
@@ -1026,7 +1293,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Solo"
+    [
+     "Solo",
+     "grain",
+     "value"
+    ]
    ]
   },
   {
@@ -1054,7 +1325,11 @@
     "dataset": "rmt"
    },
    "refused": [
-    "Ricavi"
+    [
+     "Ricavi",
+     "many",
+     "series[0].value"
+    ]
    ]
   },
   {
@@ -1083,7 +1358,11 @@
     "dataset": "rmt"
    },
    "refused": [
-    "Ricavi"
+    [
+     "Ricavi",
+     "many",
+     "value"
+    ]
    ]
   },
   {
@@ -1101,7 +1380,16 @@
     "dataset": "rmt"
    },
    "refused": [
-    "Margine"
+    [
+     "Margine",
+     "grain",
+     "series[0].value"
+    ],
+    [
+     "Margine",
+     "many",
+     "series[0].value"
+    ]
    ]
   },
   {
@@ -1113,7 +1401,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Margine"
+    [
+     "Margine",
+     "grain",
+     "value"
+    ]
    ]
   },
   {
@@ -1146,7 +1438,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Margine"
+    [
+     "Margine",
+     "grain",
+     "columns[0].value"
+    ]
    ]
   },
   {
@@ -1196,7 +1492,11 @@
     "dataset": "rm"
    },
    "refused": [
-    "Margine"
+    [
+     "Margine",
+     "grain",
+     "columns[0].total"
+    ]
    ]
   }
  ]

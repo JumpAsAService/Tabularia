@@ -5890,7 +5890,8 @@ export default {
       "why_footer": "El pie de un grupo lee {names}, y el total del conjunto sería falso ahí: deje solo el total general, o lea una medida del modelo que se suma.",
       "why_many": "{names} se suma a través de un atributo de una unión de varios a varios: mantenga ese atributo en la agrupación de este mosaico, o pregunte al modelo sin él.",
       "why_measures": "Este mosaico no lee ninguna medida del modelo: no hay nada que preguntar en este nivel.",
-      "why_nothing": "No hay nada que cambiar en este mosaico."
+      "why_nothing": "No hay nada que cambiar en este mosaico.",
+      "why_footertotals": "El pie de cada grupo lee {names}, un conjunto de datos sin atributo: cada pie muestra el total del conjunto. Desactive los pies, o lea un conjunto de datos en el nivel del grupo."
     },
     "pageSize": "Página del PDF y de la imagen",
     "pageOrientation": "Orientación",

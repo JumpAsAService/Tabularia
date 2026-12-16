@@ -5890,7 +5890,8 @@ export default {
       "why_footer": "Il piè di pagina di un gruppo legge {names}, e il totale dell'insieme lì sarebbe sbagliato: tenga solo il totale generale, oppure legga una misura del modello che si somma.",
       "why_many": "{names} è sommata attraverso un attributo di un join molti-a-molti: tenga quell'attributo nel raggruppamento di questo riquadro, oppure chieda il modello senza di esso.",
       "why_measures": "Questo riquadro non legge alcuna misura del modello: non c'è nulla da chiedere a questo livello.",
-      "why_nothing": "In questo riquadro non c'è nulla da cambiare."
+      "why_nothing": "In questo riquadro non c'è nulla da cambiare.",
+      "why_footertotals": "Il piè di ogni gruppo legge {names}, un dataset senza attributi: ogni piè mostra il totale dell'insieme. Spenga i piè, oppure legga un dataset al livello del gruppo."
     },
     "pageSize": "Pagina del PDF e dell'immagine",
     "pageOrientation": "Orientamento",

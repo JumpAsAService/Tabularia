@@ -966,7 +966,7 @@ class _Checks:
             return
         ds = self.dataset_of(it, "dataset")
         base = dict(header=header)
-        self.expr(it.visible, it.id, "visible", self.env(ds, want=ex.BOOL, **base))
+        self.expr(it.visible, it.id, "visible", self.env(ds, want=ex.BOOL, **base), bare=True)
         self.pattern(it.style.format, it.id, "style.format")
         if it.type == "text":
             text, is_expr = ex.text_value(it.value)
@@ -1015,7 +1015,7 @@ class _Checks:
                 ds, groups=names, reach=i + 1, previous=None if it.matrix else "group",
                 no_previous=_NO_PREVIOUS_MATRIX if it.matrix else "",
                 outside="the label of a group sees its rows and those of the groups around it: the group «{}» is inside it"),
-                points=[bys[:i + 1]], scopes=scopes, running=[bys[:i]], up=[bys[:i]])
+                points=[bys[:i + 1]], scopes=scopes, running=[bys[:i]], up=[bys[:i]], bare=True)
         for i, s in enumerate(it.sort):
             self.expr(s.by, it.id, f"sort[{i}].by", self.env(ds, aggregates=False, rownumber=False))
         # a table's rows are inside all its groups; its totals, inside those above their own level
@@ -1085,9 +1085,9 @@ class _Checks:
         for i, s in enumerate(it.series):
             self.expr(s.value, it.id, f"series[{i}].value",
                       self.env(ds, previous="group" if along else None, no_previous="" if along else reason), points=places,
-                      up=[[]], bare=it.kind != "xy")  # an xy chart reads x and y on each row: nothing is reduced
+                      up=[[]], bare=self._reduces(it, s.value))
         if isinstance(it.options.target, str):
-            self.expr(it.options.target, it.id, "options.target", self.env(ds))
+            self.expr(it.options.target, it.id, "options.target", self.env(ds), bare=True)
         if it.kind == "xy":
             self.xy(it, ds)
         else:
@@ -1099,6 +1099,16 @@ class _Checks:
             self.problems.append(Problem(f"a {it.kind} chart needs a category (what goes along its axis)", it.id,
                                          "category"))
 
+
+    @staticmethod
+    def _reduces(it: ChartItem, value: str | None) -> bool:
+        """Whether a chart's series reduces the rows of a group to one: not an xy chart, which reads x and y on each row, nor a
+        scatter or a density chart whose series is not an aggregate (a mark for each row)."""
+        if it.kind == "xy":
+            return False
+        if it.kind in ("scatter", "density") and value is not None and _parses(value):
+            return ex.is_aggregate(parse(value))
+        return True
 
     def xy(self, it: ChartItem, ds: str) -> None:
         """An `xy` chart: a mark for each series, a band's two edges side by side (low, then
@@ -1125,7 +1135,7 @@ class _Checks:
             self.problems.append(Problem(f"an xy chart draws at most {MAX_XY_TARGETS_X} vertical lines", it.id, "options.target_x"))
         for i, t in enumerate(targets):
             if isinstance(t, str):
-                self.expr(t, it.id, f"options.target_x[{i}]", self.env(ds))
+                self.expr(t, it.id, f"options.target_x[{i}]", self.env(ds), bare=True)
         if it.options.x_time and it.options.log_x:
             self.problems.append(Problem("an axis of dates is not logarithmic: x_time or log_x", it.id, "options.log_x"))
         if it.options.x_time and it.options.x_format:

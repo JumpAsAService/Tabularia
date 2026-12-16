@@ -235,8 +235,11 @@ def test_a_label_a_detail_row_and_a_calculation_per_row_read_a_ratio_freely(worl
     defn = report([d], [table("t", ["[Regione]"], [
         {"header": "m", "value": "[Margine %]", "rules": [{"when": "[Margine %] > 10"}]},
         {"header": "x", "value": "FORMAT([Margine %], \"0.0\") & [Alto]"}])])
-    defn["sections"]["body"]["items"][0]["groups"][0]["label"] = "[Regione] & FORMAT([Margine %], \"0\")"
     assert rd.check(defn) == []
+    # a group's label is read where the rows of the group are reduced to one: a ratio written bare there is the first row's
+    defn["sections"]["body"]["items"][0]["groups"][0]["label"] = "[Regione] & FORMAT([Margine %], \"0\")"
+    [problem] = rd.check(defn)
+    assert problem.code == "not_additive" and problem.field == "groups[0].label"
     # but a KPI reads the rows of its dataset reduced to one: a ratio written bare there is the first row's, said as an aggregate is
     assert any("«Margine %»" in m for m in messages(report([d], [kpi("k", "[Margine %]")])))
 
@@ -617,3 +620,28 @@ def test_a_bare_ratio_is_refused_at_save_where_the_check_says_so(world):
     look = table("t", ["[Regione]"], [{"header": "h", "value": "LOOKUP([Regione], [Regione], [Clienti])"}])
     [problem] = rd.check(report([dataset(world, "m", ATTRIBUTES, ["Clienti"])], [look]))
     assert problem.code == "not_additive"
+
+
+def test_the_run_stops_a_bare_ratio_in_a_label_a_visible_and_a_target_as_the_check_does(world, either):
+    stale = dataset(world, "m", [], ["Clienti"])
+    stale["fields"] = [{"name": "Regione", "type": "string"}, *stale["fields"]]
+    label = table("t", ["[Regione]"], [{"header": "h", "value": "[Regione]"}])
+    label["groups"][0]["label"] = "[Regione] & FORMAT([Clienti], \"0\")"
+    hidden = {**kpi("v", "COUNT()"), "visible": "[Clienti] > 0"}
+    target = {"id": "g", "type": "chart", "dataset": "m", "kind": "gauge", "series": [{"value": "COUNT()"}], "options": {"target": "[Clienti]"}}
+    defn = report([stale], [label, hidden, target, kpi("ok", "COUNT()")])
+    got = run(world, defn, {"m": (ATTRIBUTES, ["Clienti"])})
+    for tile in ("t", "v", "g"):
+        assert got[tile]["code"] == "not_additive" and "«Clienti»" in got[tile]["error"], (tile, got[tile])
+    assert "error" not in got["ok"]
+    # each says the same where the check does, at its own field
+    fields = {p.item: p.field for p in rd.check(report([dataset(world, "m", ATTRIBUTES, ["Clienti"])], [label, hidden, target]))
+              if p.code == "not_additive"}
+    assert fields == {"t": "groups[0].label", "v": "visible", "g": "options.target"}
+
+
+def test_a_scatter_reads_its_rows_one_by_one_and_is_not_refused_for_a_bare_series(world):
+    scatter = {"id": "s", "type": "chart", "dataset": "m", "kind": "scatter", "category": "[Ricavi]", "series": [{"value": "[Clienti]"}]}
+    assert rd.check(report([dataset(world, "m", ATTRIBUTES, ["Ricavi", "Clienti"])], [scatter])) == []
+    column = {**scatter, "kind": "column", "category": "[Regione]"}
+    assert [p.code for p in rd.check(report([dataset(world, "m", ATTRIBUTES, ["Ricavi", "Clienti"])], [column]))] == ["not_additive"]

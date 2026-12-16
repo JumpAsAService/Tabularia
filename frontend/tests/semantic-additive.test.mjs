@@ -16,8 +16,9 @@ const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
 
 for (const c of ORACLE.cases) {
   test(`the mirror refuses what the engine does: ${c.name}`, () => {
-    const got = [...new Set(A.tileRefusals({ datasets: ORACLE.datasets }, c.tile).map((r) => r.measure))].sort()
-    assert.deepEqual(got, c.refused)
+    // the measure, what is wrong with it and where the tile reads it: the engine's own triples
+    const got = [...new Set(A.tileRefusals({ datasets: ORACLE.datasets }, c.tile).map((r) => JSON.stringify([r.measure, r.kind, r.at])))].map((x) => JSON.parse(x))
+    assert.deepEqual(got.sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)), c.refused)
   })
 }
 
@@ -207,4 +208,36 @@ test('a designer that uses no model reads no list of models: the section asks wh
   assert.doesNotMatch(lists, /useSemanticModels/)
   assert.match(dialog, /if \(k !== 'semantic_model' \|\| modelsAsked\) return/)
   assert.match(dialog, /catch \(e\) \{ modelError\.value = errMessage\(e\) \} finally \{ modelsLoaded\.value = true \}/)
+})
+
+test('a footer turned on later says that a total read from a dataset of no attribute is the whole\'s in every one', () => {
+  const d = doc('rm', 't')
+  const t = { id: 't1', type: 'table', dataset: 'rm', groups: [{ by: '[Regione]', footer: false }], columns: [{ value: '[Ricavi]', total: 'MAX([Margine], "t")' }] }
+  assert.deepEqual(A.totalsInFooters(d, t), []) // no footer: the total is the table's own
+  t.groups[0].footer = true
+  assert.deepEqual(A.totalsInFooters(d, t), ['t'])
+  t.columns[0].total = 'SUM([Ricavi])'
+  assert.deepEqual(A.totalsInFooters(d, t), []) // a total of its own dataset
+  t.columns[0].total = 'MAX([Margine], "r")'
+  assert.deepEqual(A.totalsInFooters(doc('rm', 'r'), t), []) // a dataset with an attribute is a grain of its own
+  assert.deepEqual(A.totalsInFooters(plainDoc(), { ...t, dataset: 'p', columns: [{ value: '[x]', total: 'MAX([Margine], "p")' }] }), [])
+})
+
+test('a change is recorded as a step only when it is made, and a total that changes nothing leaves no dataset', () => {
+  const needs = read('../components/report/designer/RdModelNeeds.vue')
+  const tried = needs.slice(needs.indexOf('function tried('), needs.indexOf('function askAtGrain()'))
+  // tried on a copy first; recorded, then done for real, only when the copy changed something
+  assert.ok(tried.indexOf('JSON.parse(JSON.stringify(store.doc.value))') < tried.indexOf('store.record()'))
+  assert.match(tried, /if \('problem' in first \|\| first\.changed === 0\) return/)
+  assert.equal(tried.split('store.record()').length - 1, 1)
+  // a total with nothing to rewrite is tried on the copy, which is thrown away: no dataset is left on the definition
+  const d = doc('rm')
+  const copy = JSON.parse(JSON.stringify(d))
+  const nothing = { id: 'k', type: 'kpi', dataset: 'rm', value: 'SUM([Margine])', compare: 'SUM([Ricavi])' }
+  const first = A.addTotals(copy, nothing)
+  assert.equal(first.changed, 1)
+  assert.equal(d.datasets.length, 1)
+  const page = read('../pages/dashboard-design.vue')
+  const fn = page.slice(page.indexOf('async function fromModel('), page.indexOf('// ── dialogs and the data panel'))
+  assert.ok(fn.indexOf('if (!ensureDataset(JSON.parse(JSON.stringify(doc)), wanted, fields))') < fn.lastIndexOf('store.record()'))
 })
