@@ -197,6 +197,10 @@ def _str(o: dict, key: str, what: str, required: bool = True) -> str:
         return ""
     if not isinstance(v, str):
         raise ModelError(f"{what}: «{key}» must be a text")
+    if not v.strip():  # a text of spaces is none (as the gateway reads it); any other text is kept as it is: a column may end with a space
+        if required:
+            raise ModelError(f"{what}: «{key}» must not be empty")
+        return ""
     return v
 
 

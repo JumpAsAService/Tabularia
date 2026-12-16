@@ -316,6 +316,9 @@ func (c *checker) ownName(o map[string]any, path, item string) string {
 	if strings.HasPrefix(n, engineColumnPrefix) {
 		c.add(join(path, "name"), item, "A name cannot start with «%s»: the engine names its own columns that way", engineColumnPrefix)
 	}
+	if strings.Contains(n, "\\") {
+		c.add(join(path, "name"), item, "A name cannot hold a backslash (\\): the engines do not write it alike")
+	}
 	return n
 }
 
@@ -682,6 +685,9 @@ func (c *checker) definition(top any, publish bool) *Definition {
 			}
 			r.Permissions.Who = c.str(po, "who", pp, it, true, MaxColumn)
 			r.Permissions.Value = c.str(po, "value", pp, it, true, MaxColumn)
+			if r.Permissions.Who != "" && r.Permissions.Who == r.Permissions.Value {
+				c.add(join(pp, "value"), it, "«who» and «value» are the same column: the permissions need one column for the user and another for the value")
+			}
 		}
 		def.RowRules = append(def.RowRules, r)
 	}

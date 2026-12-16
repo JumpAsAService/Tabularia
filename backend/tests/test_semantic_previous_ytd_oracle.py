@@ -631,3 +631,75 @@ def test_the_bigquery_chain_compiles_and_its_texts_parse(storage):
         # the branch's date filter is moved back and widened to the year: no filter on the date itself is left
         flt = [o["params"] for o in j["params"]["right"]["operations"] if o["type"] == "filter"]
         assert any(p.get("operator") == "between" and p["value"] == [2025, 2025] for p in flt), flt
+
+
+# ── an attribute that is not made from the date alone is a key of its own ────
+CHANNEL_MODEL = {
+    "tables": [{"alias": "orders", "datasource_id": 2, "join": {"from": "sales", "on": [["order_id", "id"]]}}],
+    "attributes": [{"name": "Data ordine", "table": "orders", "column": "day", "dates": True}, {"name": "Canale", "table": "orders", "column": "channel"}],
+    "hierarchies": [], "measures": [{"name": "Ricavi", "expression": "SUM([sales.amount])"}, {"name": "Da inizio anno", "expression": "YTD([Ricavi])"},
+                                    {"name": PY, "expression": "PREVIOUSYEAR(YTD([Ricavi]))"}, {"name": "Cumulato", "expression": "RUNNING([Ricavi])"}]}
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_column_of_the_header_table_is_taken_for_a_calendar_and_the_answer_says_it(storage, engine):
+    """Known limit: from the schema alone a header table that carries the date and a channel cannot be told from a calendar, so the channel is
+    treated as part of the date's period (as before); the answer carries a warning that says so, and the year before alone keeps it a key."""
+    lines = pl.DataFrame({"id": list(range(1, 7)), "order_id": list(range(1, 7)), "amount": [10.0, 20.0, 5.0, 1.0, 2.0, 3.0]})
+    orders = pl.DataFrame({"id": list(range(1, 7)), "channel": ["Web", "Shop", "Web", "Web", "Shop", "Web"],
+                           "day": [D(2025, 1, 5), D(2025, 1, 20), D(2025, 2, 10), D(2026, 1, 7), D(2026, 1, 21), D(2026, 2, 11)]})
+    w = F.World(storage, engine=engine, model_json=F.model(**CHANNEL_MODEL), sales=lines, orders=orders)
+    keys = ["Data ordine.year", "Data ordine.month", "Canale"]
+    flt = [{"attribute": "Data ordine.year", "op": "=", "value": 2026}]
+    answer = w.query({"measures": ["Da inizio anno", PY], "attributes": keys, "filters": flt})
+    assert [x for x in answer["warnings"] if x["code"] == "ytd_attribute_taken_for_calendar"]
+    # with the day in the rows there is nothing to say
+    answer = w.query({"measures": ["Da inizio anno"], "attributes": ["Data ordine.day", "Canale"], "filters": flt})
+    assert not [x for x in answer["warnings"] if x["code"] == "ytd_attribute_taken_for_calendar"]
+
+
+MIXED = pl.DataFrame({"id": [1, 2, 3, 4, 5], "date": [D(2025, 1, 10), D(2025, 1, 10), D(2025, 2, 10), D(2026, 1, 10), D(2026, 1, 10)],
+                      "region": ["Nord", "Sud", "Nord", "Nord", "Sud"], "customer": ["c"] * 5, "amount": [10.0, 20.0, 5.0, 1.0, 2.0]})
+MISTO = {"name": "Misto", "table": "sales", "expression": 'IF([sales.date] > DATE(2000, 1, 1), [sales.region], "x")'}
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_an_expression_that_reads_the_date_and_another_column_is_a_key_of_its_own(storage, engine):
+    w = world(storage, engine, sales=MIXED, attributes=[*model()["attributes"], MISTO])
+    for keys in ([Y, M, "Misto"], [DAY, "Misto"]):
+        rows = rows_of(w, keys, ["Da inizio anno", PY], filters=[Y26])
+        if len(keys) == 3:
+            check(rows, keys, "Da inizio anno", {(2026, 1, "Nord"): 1.0, (2026, 1, "Sud"): 2.0})
+            check(rows, keys, PY, {(2026, 1, "Nord"): 10.0, (2026, 1, "Sud"): 20.0})
+        else:
+            check(rows, keys, PY, {(D(2026, 1, 10), "Nord"): 10.0, (D(2026, 1, 10), "Sud"): 20.0})
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_an_expression_over_a_calendar_joined_by_the_date_is_made_from_the_date(storage, engine):
+    """A calendar joined by the facts' date column (one row for each date) decides its columns: an expression over it and the date is no
+    partition, the year to date accumulates across its values as it always did."""
+    days = sorted({d for d in SALES["date"].to_list() if d is not None})
+    cal = pl.DataFrame({"d": days, "mname": [f"m{d.month}" for d in days]})
+    m = model(tables=[{"alias": "cal", "datasource_id": 2, "join": {"from": "sales", "on": [["date", "d"]]}}],
+              attributes=[*model()["attributes"], {"name": "Mese cal", "table": "cal", "expression": '[cal.mname] & TEXT(YEAR([sales.date]))'}])
+    w = F.World(storage, engine=engine, model_json=m, sales=SALES, cal=cal)
+    rows = rows_of(w, [Y, M, "Mese cal"], ["Da inizio anno", PY], filters=[Y26])
+    check(rows, [Y, M, "Mese cal"], "Da inizio anno", {(2026, 1, "m12026"): 120.0, (2026, 2, "m22026"): 260.0, (2026, 3, "m32026"): 360.0})
+    check(rows, [Y, M, "Mese cal"], PY, {(2026, 1, "m12026"): 140.0, (2026, 2, "m22026"): 190.0, (2026, 3, "m32026"): 190.0})
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_the_facts_column_that_joins_the_calendar_of_the_date_is_made_from_the_date(storage, engine):
+    """The other way round: the date is the calendar's day, joined from the facts by their `date`. That column of the facts equals the
+    date on every row, so an expression over it and the calendar is no partition either (as before the year to date had partitions)."""
+    days = sorted({d for d in SALES["date"].to_list() if d is not None})
+    cal = pl.DataFrame({"d": days, "mname": [f"m{d.month}" for d in days]})
+    attrs = [{"name": "Regione", "table": "sales", "column": "region"}, {"name": "Cliente", "table": "sales", "column": "customer"},
+             {"name": "Data", "table": "cal", "column": "d", "dates": True},
+             {"name": "Mese cal", "table": "cal", "expression": '[cal.mname] & TEXT(YEAR([sales.date]))'}]
+    m = model(tables=[{"alias": "cal", "datasource_id": 2, "join": {"from": "sales", "on": [["date", "d"]]}}], attributes=attrs)
+    w = F.World(storage, engine=engine, model_json=m, sales=SALES, cal=cal)
+    rows = rows_of(w, [Y, M, "Mese cal"], ["Da inizio anno", PY], filters=[Y26])
+    check(rows, [Y, M, "Mese cal"], "Da inizio anno", {(2026, 1, "m12026"): 120.0, (2026, 2, "m22026"): 260.0, (2026, 3, "m32026"): 360.0})
+    check(rows, [Y, M, "Mese cal"], PY, {(2026, 1, "m12026"): 140.0, (2026, 2, "m22026"): 190.0, (2026, 3, "m32026"): 190.0})

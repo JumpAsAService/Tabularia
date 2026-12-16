@@ -78,6 +78,20 @@ def volatile(node: ex.Node | None) -> bool:
     return node is not None and any(isinstance(n, ex.Call) and n.name == "TODAY" for n in formulas._walk(node))
 
 
+def volatile_attributes(model: Model) -> set[str]:
+    """The calculated attributes that depend on the moment (`TODAY()`): their value is worked out for each question, so the
+    wide table does not hold them (nor their date levels) and an aggregate never answers a question that needs one."""
+    out: set[str] = set()
+    for a in model.attributes:
+        if a.expression:
+            try:
+                if volatile(formulas.parse(a.expression)):
+                    out.add(a.name)
+            except formulas.FormulaError:
+                continue
+    return out
+
+
 def parts_signature(model: Model) -> str:
     """A short hash of the parts, in their order, with the column of each: what an aggregate file was written with.
     The run records it, and a question offered the file compares it with what the model would write now: after an
@@ -185,6 +199,14 @@ def _ytd_dates(model: Model, question: Any, name: str) -> list[str]:
     return [d for c in calls if (c.func == "YTD" or c.nested) and (d := semcontext.resolve(model, question, c, name).ytd) is not None]
 
 
+def _base_name(model: Model, name: str) -> str:
+    """The attribute a name is about (the date level `Data.month` is about `Data`)."""
+    try:
+        return model.level(name)[0].name
+    except ModelError:
+        return name
+
+
 def covers(model: Model, ag: Aggregate, question: Any, rules: list | None, columns: dict[str, str] | None = None) -> bool:
     """Whether the aggregate can answer the question exactly (see the module's text). `columns`: what the
     written file holds, to verify; None skips that (the first, cheap pass)."""
@@ -198,6 +220,12 @@ def covers(model: Model, ag: Aggregate, question: Any, rules: list | None, colum
     # across a bridge a fact row is in several groups: an aggregate (one row of the facts in one group) cannot answer
     if any(model.crosses_many(model.level(n)[0].table) for n in needed if isinstance(n, str)):
         return False
+    moving = volatile_attributes(model)
+    if moving:
+        # an aggregate holds the value an attribute had on the day of the run: a question that needs one reads the wide table
+        names = [*needed, *(r.attribute for r, v in zip(model.row_rules, rules or []) if not v.star)]
+        if any(isinstance(n, str) and _base_name(model, n) in moving for n in names):
+            return False
     for rule, values in zip(model.row_rules, rules or []):
         if not values.star and rule.attribute not in grain:
             return False

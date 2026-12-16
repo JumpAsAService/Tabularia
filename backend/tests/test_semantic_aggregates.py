@@ -38,17 +38,17 @@ def agg(name: str, *grain: str) -> dict:
     return {"name": name, "grain": list(grain)}
 
 
-def written(w: F.World) -> list[dict]:
+def written(w: F.World, **extra) -> list[dict]:
     """Write the model as a run does: the wide table first (the engine's chain of `form: flatten`, kept as `w.flat`, what a
     question over a materialized model reads), then every aggregate of the model WORKED OUT FROM THAT TABLE."""
-    plan = w.compile(form="flatten")["plan"]
+    plan = w.compile(form="flatten", **extra)["plan"]
     wide = "semantic/wide.parquet"
     done = w.engine.run(source=DataSource(bucket=plan["bucket"], key=plan["input_key"]), operations=plan["operations"],
                         destination=DataSource(bucket=plan["bucket"], key=wide))
     w.flat = {"bucket": plan["bucket"], "key": wide, "columns": [{"name": c.name, "dtype": c.dtype} for c in done.columns]}
     out = []
     for a in w.model.get("aggregates", []):
-        plan = w.compile(form="aggregate", aggregate=a["name"], wide={"bucket": plan["bucket"], "key": wide})["plan"]
+        plan = w.compile(form="aggregate", aggregate=a["name"], wide={"bucket": plan["bucket"], "key": wide}, **extra)["plan"]
         assert plan["input_key"] == wide, "an aggregate is read from the wide table, not from the facts"
         key = f"semantic/aggregates/{a['name']}.parquet"
         done = w.engine.run(source=DataSource(bucket=plan["bucket"], key=plan["input_key"]), operations=plan["operations"],
@@ -373,3 +373,68 @@ def test_an_aggregate_whose_parts_are_not_the_ones_the_model_would_write_now_is_
     other = modelled(agg("a", "Regione"))
     other["measures"] = other["measures"][:2]
     assert aggregates.parts_signature(semmodel.parse(other)) != aggregates.parts_signature(semmodel.parse(w.model))
+
+
+# ── an attribute that depends on the day (TODAY()) is worked out for each question, never frozen by the run ──
+RECENT = {"name": "Recente", "table": "sales", "expression": 'DATEADD("d", -30, TODAY()) <= [sales.order_date]'}
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_an_attribute_of_the_day_is_the_questions_day_over_the_tables_the_wide_table_and_an_aggregate(storage, engine):
+    m = modelled(agg("per recente", "Recente", "Regione"), attributes=[*F.model()["attributes"], RECENT])
+    w = F.World(storage, engine=engine, model_json=m)
+    offered = written(w, now="2025-02-01T10:00:00")  # the run: 2025-01-02 and later are recent
+    wide = w.compile(form="flatten", now="2025-02-01T10:00:00")["plan"]
+    assert "Recente" not in [c["name"] for c in wide["columns"]] and "sales.order_date" in [c["name"] for c in wide["columns"]]
+    asked = "2025-03-10T09:00:00"  # the question, 37 days later: 2025-02-08 and later are recent
+    q = {"measures": ["Ricavi"], "attributes": ["Recente"]}
+    by_tables = {bool(r["Recente"]): r["Ricavi"] for r in w.rows(q, now=asked)}
+    assert by_tables == {False: 470.0, True: 30.0}  # recent: 2025-02-14 (10) and 2025-03-02 (20); a frozen column has 2025-01-05 recent too
+    # the wide table and the aggregate agree with the tables, which a frozen column would not (it would say 2025-01-05 is recent)
+    from_wide = w.query(q, flat=w.flat, now=asked)
+    assert {bool(r["Recente"]): r["Ricavi"] for r in from_wide["rows"]} == by_tables
+    both(w, offered, q, None, now=asked)
+    both(w, offered, {"measures": ["Ricavi"], "attributes": ["Regione"], "filters": [{"attribute": "Recente", "op": "=", "value": True}]}, None, now=asked)
+    # an aggregate that does not need the attribute is still read
+    both(w, [{**o, "name": "per recente"} for o in offered], {"measures": ["Ricavi"], "attributes": ["Regione"]}, "per recente", now=asked)
+    # a table written by an older run holds the column with the day of that run: it is not read
+    old = {**w.flat, "columns": [*w.flat["columns"], {"name": "Recente", "dtype": "Boolean"}]}
+    assert {bool(r["Recente"]): r["Ricavi"] for r in w.query(q, flat=old, now=asked)["rows"]} == by_tables
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_wide_table_written_before_with_no_raw_column_gives_the_value_it_holds(storage, engine, tmp_path):
+    """A table of the version before holds the attribute's column and not the column it is worked out from: it is read as it is (the
+    day of its run) until the model is run again, and no question fails."""
+    m = modelled(attributes=[*F.model()["attributes"], RECENT])
+    w = F.World(storage, engine=engine, model_json=m)
+    path = str(tmp_path / "old_wide.parquet")
+    pl.DataFrame({"Recente": [True, False], "sales.amount": [1.0, 2.0]}).write_parquet(path)
+    storage.upload_file(path, F.BUCKET, "semantic/old_wide.parquet")
+    flat = {"bucket": F.BUCKET, "key": "semantic/old_wide.parquet", "columns": [{"name": "Recente", "dtype": "Boolean"}, {"name": "sales.amount", "dtype": "Float64"}]}
+    rows = w.query({"measures": ["Ricavi"], "attributes": ["Recente"]}, flat=flat, now="2025-03-10T09:00:00")["rows"]
+    assert {bool(r["Recente"]): r["Ricavi"] for r in rows} == {True: 1.0, False: 2.0}
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_volatile_attribute_named_like_a_table_does_not_take_the_tables_columns_away(storage, engine):
+    """The attribute «sales» (TODAY()) and the facts table «sales»: the wide table's columns `sales.amount` are the table's, not the attribute's."""
+    same = {"name": "sales", "table": "sales", "expression": 'DATEADD("d", -30, TODAY()) <= [sales.order_date]'}
+    w = F.World(storage, engine=engine, model_json=modelled(attributes=[*F.model()["attributes"], same]))
+    written(w, now="2025-02-01T10:00:00")
+    q = {"measures": ["Ricavi"], "attributes": ["Regione"]}
+    by_tables = {r["Regione"]: r["Ricavi"] for r in w.rows(q, now="2025-03-10T09:00:00")}
+    assert {r["Regione"]: r["Ricavi"] for r in w.query(q, flat=w.flat, now="2025-03-10T09:00:00")["rows"]} == by_tables
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_column_named_like_a_date_level_is_no_level_of_a_volatile_attribute_without_dates(storage, engine):
+    """The attribute «sales» (TODAY(), no dates) and a column `day` of the facts: `sales.day` of the wide table is the column, no level."""
+    same = {"name": "sales", "table": "sales", "expression": 'DATEADD("d", -30, TODAY()) <= [sales.order_date]'}
+    m = modelled(attributes=[*F.model()["attributes"], same])
+    m["measures"] = [*m["measures"], {"name": "Giorni", "expression": "SUM([sales.day])"}]
+    w = F.World(storage, engine=engine, model_json=m, sales=F.SALES.with_columns(day=pl.lit(1)))
+    written(w, now="2025-02-01T10:00:00")
+    q = {"measures": ["Giorni"], "attributes": ["Regione"]}
+    by_tables = {r["Regione"]: r["Giorni"] for r in w.rows(q, now="2025-03-10T09:00:00")}
+    assert by_tables and {r["Regione"]: r["Giorni"] for r in w.query(q, flat=w.flat, now="2025-03-10T09:00:00")["rows"]} == by_tables

@@ -8,6 +8,7 @@ words and the message; a formula's problem says where in the text it is when it 
 """
 from __future__ import annotations
 
+import unicodedata
 from dataclasses import dataclass, field
 
 from app.reports import expressions as ex
@@ -100,6 +101,9 @@ def beyond_many_message(measure: str, field: str) -> str:
             "Use that column as an attribute or a filter instead")
 
 
+ROW_RULE_SAME_COLUMN = "«who» and «value» are the same column: the permissions need one column for the user and another for the value"
+
+
 def check_model(model: Model, schemas: dict[str, Schema | None], permissions: list[Schema | None] | None = None) -> list[Problem]:
     """Every problem of the model, sorted by path."""
     c = Checked()
@@ -121,6 +125,13 @@ def check_model(model: Model, schemas: dict[str, Schema | None], permissions: li
             c.add(path, f"{kind} «{name}»", "A name cannot start with «__tab_»: the engine names its own columns that way")
         if "\\" in name:
             c.add(path, f"{kind} «{name}»", "A name cannot hold a backslash (\\): the engines do not write it alike")
+        if kind in ("attribute", "measure"):
+            if name != name.strip():
+                c.add(path, f"{kind} «{name}»", "The name must not start or end with a space")
+            if any(ch in name for ch in ".[]"):
+                c.add(path, f"{kind} «{name}»", "The name must not contain «.», «[» or «]»: formulas and date levels use them")
+            if any(unicodedata.category(ch) == "Cc" for ch in name):
+                c.add(path, f"{kind} «{name}»", "The name must not contain control characters")
 
     # joins: the key columns are there and of one kind
     for i, t in enumerate(model.tables):
@@ -155,7 +166,8 @@ def check_model(model: Model, schemas: dict[str, Schema | None], permissions: li
     for i, a in enumerate(model.attributes):
         path, item = f"attributes[{i}]", f"attribute «{a.name}»"
         if model.table(a.table) is None:
-            continue  # the gateway says it
+            c.add(f"{path}.table", item, f"There is no table «{a.table}» in the model")
+            continue
         schema = schemas.get(a.table)
         kind = None
         if bool(a.column) == bool(a.expression):
@@ -199,7 +211,11 @@ def check_model(model: Model, schemas: dict[str, Schema | None], permissions: li
 
     # hierarchies
     for i, (hname, levels) in enumerate(model.hierarchies):
+        if not levels:
+            c.add(f"hierarchies[{i}].levels", f"hierarchy «{hname}»", "A hierarchy needs at least one level")
         for j, lv in enumerate(levels):
+            if lv in levels[:j]:
+                c.add(f"hierarchies[{i}].levels[{j}]", f"hierarchy «{hname}»", f"The level «{lv}» is there twice")
             try:
                 model.level(lv)
             except ModelError as e:
@@ -210,6 +226,8 @@ def check_model(model: Model, schemas: dict[str, Schema | None], permissions: li
         item = f"row rule on «{r.attribute}»"
         if model.attribute(r.attribute) is None:
             c.add(f"row_rules[{i}].attribute", item, f"There is no attribute «{r.attribute}» in the model")
+        if r.who and r.who == r.value:
+            c.add(f"row_rules[{i}].permissions.value", item, ROW_RULE_SAME_COLUMN)
         perm = permissions[i] if permissions and i < len(permissions) else None
         if perm is not None:
             for key, col in (("who", r.who), ("value", r.value)):

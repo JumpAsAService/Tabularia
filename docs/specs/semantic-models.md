@@ -338,6 +338,7 @@ the place where the query is written by us.
   HR registry for instance), with a column naming **who** — a user (login or e-mail) or a
   group of Tabularia — and a column with **an allowed value** of the attribute. A row
   whose value is `*` means «every value».
+  The two columns are different ones: a rule whose `who` and `value` name the same column is refused when the model is checked.
 - **The rule is a semi-join added to every question**: `WHERE <attribute> IN (SELECT value
   FROM permissions WHERE who IN (<the asker>, <the asker's groups>))`, or nothing for
   whoever has `*`. A semi-join, not a join: no rows multiplied, no columns added. Several
@@ -1125,6 +1126,13 @@ record, `runs.script`, which already holds the version the run wrote.
   filters: an aggregate holds every row at its grain, and the rules are applied when it is read.
 - **Parts that depend on the moment are not stored.** A part whose argument calls `TODAY()` would freeze the day of the writing; it is left
   out, and a question that needs it (every measure that uses it) is read from the table. The signature below leaves it out too.
+- **Attributes that depend on the moment are not stored either.** A calculated attribute that calls `TODAY()` (the last 30 days) would
+  freeze the day of the run in the wide table, so the table holds the columns it reads and not the attribute (nor its date levels): every
+  question works it out with its own `now`, from the wide table, the tables or an aggregate alike. An aggregate never answers a question
+  that asks, filters by or sorts by such an attribute (or a date level of it), nor one under a row rule on it. A wide table written
+  before is read as follows: when it holds the columns the attribute reads, its old column is not read and the attribute is worked out again;
+  when it holds only the old column (nothing else read the raw column), that column is read as it is, with the day of its run, until the
+  model is run again.
 - **The signature of the parts.** The compile answers `parts`, a short hash of the parts in order (column and canonical key). The run
   records it with the aggregate and the gateway offers it back with the file; the engine reads the file only when the model would write the
   same parts now, so that an upgrade that changes their order or their form never makes a question read a column by position wrongly.

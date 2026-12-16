@@ -767,3 +767,134 @@ def test_a_float_key_is_partitioned_as_it_is_off_bigquery(storage, engine):
         plan = w.compile({"measures": ["C"], "attributes": ["Prezzo", "Regione"]}, engine=target)["plan"]
         return " ".join(c["expr"] for o in plan["operations"] if o["type"] == "compute" for c in o["params"]["columns"])
     assert "__tab_k" not in texts(engine) and "__tab_k" in texts("bigquery")
+
+
+# ── an attribute made from the date next to the date's levels ────────────────
+WEEKDAYS = pl.DataFrame({"id": [1, 2, 3, 4], "date": [D(2025, 1, 10), D(2025, 3, 2), D(2026, 3, 2), D(2026, 3, 3)], "region": ["Nord"] * 4,
+                         "customer": ["c"] * 4, "amount": [5.0, 100.0, 1.0, 2.0]})
+WEEKDAY = {"name": "Giorno sett", "table": "sales", "expression": "WEEKDAY([sales.date])"}
+PERIOD = {"name": "Periodo", "table": "sales", "expression": 'TEXT(YEAR([sales.date])) & "-" & TEXT(MONTH([sales.date]))'}
+Y26 = {"attribute": Y, "op": "=", "value": 2026}
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_an_attribute_whose_value_changes_between_the_years_is_no_key_of_the_year_before(storage, engine):
+    """2026-03-02 and 2025-03-02 are not the same weekday: the cell has the revenue of its own day a year before, whatever the weekday says."""
+    w = world(storage, engine, sales=WEEKDAYS, attributes=[*model()["attributes"], WEEKDAY, PERIOD])
+    rows = rows_of(w, [DAY, "Giorno sett"], ["Ricavi", "Prima"], filters=[Y26])
+    assert len(rows) == 2
+    assert {r[DAY]: r["Prima"] for r in rows} == {D(2026, 3, 2): 100.0, D(2026, 3, 3): None}  # 2025-03-03 has no row
+    assert {r[DAY]: r["Ricavi"] for r in rows} == {D(2026, 3, 2): 1.0, D(2026, 3, 3): 2.0}
+    # the label of the period next to the day: 2026-3 against 2025-3 is the same month, whatever the text says
+    rows = rows_of(w, [DAY, "Periodo"], ["Prima"], filters=[Y26])
+    assert {r[DAY]: r["Prima"] for r in rows} == {D(2026, 3, 2): 100.0, D(2026, 3, 3): None}
+    # with no day the label stays a key (the month's cell meets the label of the year before, which is another): empty, and said
+    answer = w.query({"measures": ["Prima"], "attributes": [Y, M, "Periodo"], "filters": [Y26]})
+    check(answer["rows"], [Y, M, "Periodo"], "Prima", {(2026, 3, "2026-3"): None})
+    assert [x for x in answer["warnings"] if x["code"] == "previous_year_period_is_the_attribute"]
+    answer = w.query({"measures": ["Prima"], "attributes": [Y, "Periodo"], "filters": [Y26]})
+    assert [x for x in answer["warnings"] if x["code"] == "previous_year_period_is_the_attribute"]
+
+
+WEEKDAYS2 = pl.DataFrame({"id": [1, 2, 3, 4, 5], "date": [D(2025, 3, 2), D(2025, 3, 3), D(2025, 3, 4), D(2026, 3, 2), D(2026, 3, 3)],
+                          "region": ["Nord"] * 5, "customer": ["c"] * 5, "amount": [100.0, 7.0, 9.0, 1.0, 2.0]})  # Sun Mon Tue / Mon Tue
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_weekday_next_to_the_month_or_the_week_keeps_its_weekday_of_the_year_before(storage, engine):
+    """«March 2026, Monday» is compared with the Mondays of March 2025 (7), not with the whole month; the same with the week, whose
+    364 days keep the weekday."""
+    w = world(storage, engine, sales=WEEKDAYS2, attributes=[*model()["attributes"], WEEKDAY])
+    for keys in ([Y, M, "Giorno sett"], [Y, WEEK, "Giorno sett"]):
+        rows = rows_of(w, keys, ["Ricavi", "Prima"], filters=[Y26])
+        assert len(rows) == 2
+        assert {r["Ricavi"]: r["Prima"] for r in rows} == {1.0: 7.0, 2.0: 9.0}, keys
+    # next to the day itself the weekday is no key: each day has its own day of the year before
+    rows = rows_of(w, [DAY, "Giorno sett"], ["Ricavi", "Prima"], filters=[Y26])
+    assert {r["Ricavi"]: r["Prima"] for r in rows} == {1.0: 100.0, 2.0: 7.0}
+
+
+CHANNEL_MODEL = {
+    "tables": [{"alias": "orders", "datasource_id": 2, "join": {"from": "sales", "on": [["order_id", "id"]]}}],
+    "attributes": [{"name": "Data ordine", "table": "orders", "column": "day", "dates": True}, {"name": "Canale", "table": "orders", "column": "channel"}],
+    "hierarchies": [], "measures": [{"name": "Ricavi", "expression": "SUM([sales.amount])"}, {"name": "Prima", "expression": "PREVIOUSYEAR([Ricavi])"}]}
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_an_attribute_of_the_dates_own_table_stays_a_key_of_the_year_before(storage, engine):
+    """A header table carries the date and the channel: the channel is not made from the date, each channel has its own year before."""
+    lines = pl.DataFrame({"id": [1, 2, 3, 4], "order_id": [1, 2, 3, 4], "amount": [10.0, 20.0, 1.0, 2.0]})
+    orders = pl.DataFrame({"id": [1, 2, 3, 4], "day": [D(2025, 3, 5), D(2025, 3, 10), D(2026, 3, 2), D(2026, 3, 9)],
+                           "channel": ["Web", "Shop", "Web", "Shop"]})
+    w = F.World(storage, engine=engine, model_json=F.model(**CHANNEL_MODEL), sales=lines, orders=orders)
+    for keys in (["Data ordine.year", "Data ordine.month", "Canale"], ["Data ordine.year", "Data ordine.month", "Data ordine.day", "Canale"]):
+        rows = w.rows({"measures": ["Ricavi", "Prima"], "attributes": keys, "filters": [{"attribute": "Data ordine.year", "op": "=", "value": 2026}]})
+        want = {"Web": 10.0, "Shop": 20.0} if len(keys) == 3 else {"Web": None, "Shop": None}  # a day has no day a year before here
+        assert {r["Canale"]: r["Prima"] for r in rows} == want, keys
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_running_previous_and_ytd_with_an_attribute_made_from_the_date_in_the_rows(storage, engine):
+    extra = {"Cumulato": "RUNNING([Ricavi])", "Precedente": "PREVIOUS([Ricavi])", "Anno a oggi": "YTD([Ricavi])"}
+    attrs = [*model()["attributes"], WEEKDAY]
+    ms = [{"name": k, "expression": v} for k, v in {**MEASURES, **extra}.items()]
+    w = F.World(storage, engine=engine, model_json=base_model(attributes=attrs, measures=ms), sales=WEEKDAYS)
+    rows = rows_of(w, [DAY, "Giorno sett"], ["Cumulato", "Precedente", "Anno a oggi"], filters=[Y26])
+    by = {r[DAY]: r for r in rows}
+    # RUNNING and PREVIOUS go by the other keys: an attribute next to the day (the weekday) is one of them by design, so each weekday
+    # has a row of its own to accumulate; only the year to date follows the date's own period across the weekdays
+    assert by[D(2026, 3, 2)]["Cumulato"] == 1.0 and by[D(2026, 3, 3)]["Cumulato"] == 2.0
+    assert by[D(2026, 3, 2)]["Precedente"] is None and by[D(2026, 3, 3)]["Precedente"] is None
+    assert by[D(2026, 3, 2)]["Anno a oggi"] == 1.0 and by[D(2026, 3, 3)]["Anno a oggi"] == 3.0
+
+
+DELIVERY = pl.DataFrame({"id": [1, 2, 3, 4], "date": [D(2025, 3, 2), D(2025, 3, 2), D(2026, 3, 2), D(2026, 3, 2)], "region": ["Nord", "Sud", "Nord", "Sud"],
+                         "customer": ["c"] * 4, "amount": [100.0, 40.0, 1.0, 2.0], "ship": [D(2025, 3, 5), D(2025, 3, 3), D(2026, 3, 5), D(2026, 3, 3)]})
+DELIVERY_DAYS = {"name": "Giorni di consegna", "table": "sales", "expression": 'DATEDIFF("d", [sales.date], [sales.ship])'}
+MISTO = {"name": "Misto", "table": "sales", "expression": 'IF([sales.date] > DATE(2000, 1, 1), [sales.region], "x")'}
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_an_expression_that_reads_more_than_the_date_is_a_key_next_to_the_day(storage, engine):
+    """The days of delivery and the mixed IF read another column besides the date: each cell has its own value a year before."""
+    w = world(storage, engine, sales=DELIVERY, attributes=[*model()["attributes"], DELIVERY_DAYS, MISTO])
+    rows = rows_of(w, [DAY, "Giorni di consegna"], ["Ricavi", "Prima"], filters=[Y26])
+    assert {r["Giorni di consegna"]: (r["Ricavi"], r["Prima"]) for r in rows} == {3: (1.0, 100.0), 1: (2.0, 40.0)}
+    rows = rows_of(w, [DAY, "Misto"], ["Ricavi", "Prima"], filters=[Y26])
+    assert {r["Misto"]: (r["Ricavi"], r["Prima"]) for r in rows} == {"Nord": (1.0, 100.0), "Sud": (2.0, 40.0)}
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_date_that_reads_two_columns_leaves_every_attribute_a_key(storage, engine):
+    """When the date is itself an expression over two columns, an attribute that reads the same two columns (the days of a delivery) is no
+    function of the date alone: it stays a key next to the day."""
+    date = {"name": "Data", "table": "sales", "expression": "IF([sales.ship] > [sales.date], [sales.date], [sales.ship])", "dates": True}
+    attrs = [*(a for a in model()["attributes"] if a["name"] != "Data"), date, DELIVERY_DAYS]
+    w = world(storage, engine, sales=DELIVERY, attributes=attrs)
+    rows = rows_of(w, [DAY, "Giorni di consegna"], ["Ricavi", "Prima"], filters=[Y26])
+    assert {r["Giorni di consegna"]: (r["Ricavi"], r["Prima"]) for r in rows} == {3: (1.0, 100.0), 1: (2.0, 40.0)}
+
+
+HOURS = pl.DataFrame({"id": [1, 2, 3, 4], "date": [dt.datetime(2025, 3, 2, 9), dt.datetime(2025, 3, 2, 15), dt.datetime(2026, 3, 2, 9), dt.datetime(2026, 3, 2, 15)],
+                      "region": ["Nord"] * 4, "customer": ["c"] * 4, "amount": [100.0, 40.0, 1.0, 2.0]})
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_an_attribute_finer_than_the_day_is_a_key_next_to_the_day(storage, engine):
+    """The date is a date-time and the attribute is its own value (the hour): the same day a year before has other hours, so the hour stays a
+    key and is never answered with the whole day repeated."""
+    w = world(storage, engine, sales=HOURS, attributes=[*model()["attributes"], {"name": "Istante", "table": "sales", "expression": "[sales.date]"}])
+    rows = rows_of(w, [DAY, "Istante"], ["Ricavi", "Prima"], filters=[Y26])
+    assert sorted((r["Ricavi"], r["Prima"]) for r in rows) == [(1.0, None), (2.0, None)]
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_calendar_that_is_a_bridge_is_no_calendar_of_the_day(storage, engine):
+    """A table joined by the date's column that holds many rows for a date is a bridge, not a calendar: its label stays a key next to the day."""
+    cal = pl.DataFrame({"d": [D(2025, 3, 2), D(2026, 3, 2), D(2026, 3, 3)], "label": ["2025", "2026", "2026"]})
+    m = F.model(tables=[{"alias": "cal", "datasource_id": 2, "join": {"from": "sales", "on": [["date", "d"]], "many": True}}], hierarchies=[],
+                measures=[{"name": "Ricavi", "expression": "SUM([sales.amount])"}, {"name": "Prima", "expression": "PREVIOUSYEAR([Ricavi])"}],
+                attributes=[{"name": "Data", "table": "cal", "column": "d", "dates": True}, {"name": "Etichetta", "table": "cal", "column": "label"}])
+    w = F.World(storage, engine=engine, model_json=m, sales=WEEKDAYS, cal=cal)
+    rows = rows_of(w, [DAY, "Etichetta"], ["Ricavi", "Prima"], filters=[Y26])
+    assert {r[DAY]: r["Prima"] for r in rows} == {D(2026, 3, 2): None, D(2026, 3, 3): None}  # the label of 2025 is not the label of 2026

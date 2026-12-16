@@ -310,9 +310,22 @@ class _Build:
         # and its date levels; and each date level → (the date's column, the level). What `prefilters` may narrow the facts by.
         self.strict: dict[str, tuple[str, str]] = {}
         self.levels: dict[str, tuple[str, str]] = {}
+        # the attributes that depend on the moment (`TODAY()`) are worked out for each question, from the columns they read: a table
+        # written before this (or by a run of another day) may hold their value of the day it was written, which is never read
+        self.volatile = semagg.volatile_attributes(model)
+        self.stale: dict[str, dict[str, str]] = {}  # a volatile attribute → its columns of a table written before (name → kind)
+        self.frozen: set[str] = set()  # the volatile attributes read from such columns: the table has no column they are worked out from
         if flat is not None:
             for name, dtype in flat["columns"].items():
                 k = sqltext.kind_of_dtype(dtype)
+                base = name.partition(".")[0]
+                # a volatile attribute, or a date level of one that has dates (`Recente.year`); never a column `alias.column` of a
+                # table named like it, a column called `day` or `year` included
+                va = model.attribute(base) if base in self.volatile else None
+                if name in self.volatile or (va is not None and va.dates and name.partition(".")[2] in DATE_LEVELS):
+                    if k is not None:
+                        self.stale.setdefault(base, {})[name] = k
+                    continue
                 if k is not None:
                     self.kinds[name] = k
 
@@ -388,7 +401,13 @@ class _Build:
     def attribute(self, name: str) -> str:
         """The name of the column that holds the attribute (or its date level) in the chain."""
         a, level = self.model.level(name)
-        if self.flat is not None:
+        if self.flat is not None and a.name in self.volatile and a.name in self.stale and a.name not in self.frozen:
+            # a table written before holds the column and not what it is worked out from: the value of the day of the run, until the
+            # model is run again
+            if not all(f in self.flat["columns"] for f in ex.fields_of(formulas.parse(a.expression))):
+                self.kinds.update(self.stale[a.name])
+                self.frozen.add(a.name)
+        if self.flat is not None and (a.name not in self.volatile or a.name in self.frozen):
             if name in self.kinds:
                 return name
             # an aggregate holds a date and not each of its levels: the level is computed from the date
@@ -409,7 +428,7 @@ class _Build:
                 except formulas.FormulaError as e:
                     raise ModelError(f"attribute «{a.name}»: {e.message}") from None
                 route = self.model.path(a.table)
-                problem = semcheck.check_fields(self.model, self.schemas, ex.fields_of(node), route)
+                problem = None if self.flat is not None else semcheck.check_fields(self.model, self.schemas, ex.fields_of(node), route)
                 if problem:
                     raise ModelError(f"attribute «{a.name}»: {problem}")
             self.compute(a.name, node)
@@ -1297,8 +1316,20 @@ def _branch(b: "_Build", ci: int, ctx: "semcontext.Context", calls: list[formula
     pre = f"__tab_x{ci}_"
     grain_names = [n for n, _ in attrs]
     cols = dict(attrs)
-    kept = [cols[k] for k in ctx.kept]
     nested = ctx.shift is not None and ctx.ytd is not None
+    keys_of = list(ctx.kept)
+    if ctx.shift is not None and not nested:
+        # an attribute CALCULATED from the date (a weekday, a «2026-3» label) has another value in the year before: next to the day (or the
+        # date) it is no key of the branch, which is grouped and joined by the other keys (the date's levels move forward), so every cell
+        # gets the value of its own day. Elsewhere it stays a key (the mondays of a month meet the mondays of the month a year before), and
+        # when it may then be empty a warning says so. An attribute that is only of the date's table (a channel) is always a key.
+        found = semcontext.key_moves(b.model, grain_names, ctx.shift)
+        calculated = [k for k in keys_of if grain_names.index(k) not in found and _follows_date(b, k, ctx.shift)]
+        if calculated and semcontext.has_day_level(b.model, grain_names, ctx.shift):
+            keys_of = [k for k in keys_of if k not in calculated]
+        elif calculated:
+            _warn_calculated(b, calculated[0], ctx.shift)
+    kept = [cols[k] for k in keys_of]
     # the filters: the rules always, the question's less those the context takes off (or moved back a year)
     filters = [*held[:rules_n], *(h for i, h in enumerate(held[rules_n:]) if i not in ctx.removed)]
     moves: dict[int, str] = {}
@@ -1335,6 +1366,7 @@ def _branch(b: "_Build", ci: int, ctx: "semcontext.Context", calls: list[formula
                     filters.append(held[rules_n + i])
             filters.append(b.make_filter({"attribute": grain_names[min(ytd_levels)], "op": "not_null"}))  # no date, no year to date
         _warn_period(b, grain_names, ytd_levels, ctx.ytd)
+        _warn_calendar(b, grain_names, ctx.ytd)
         if nested:  # one sentence for both: the filter stays as it is in the year before and in the accumulation
             _warn_unmoved(b, question, ctx.ytd, "previous_ytd_filter_kept", _both_text)
         else:
@@ -1401,7 +1433,7 @@ def _branch(b: "_Build", ci: int, ctx: "semcontext.Context", calls: list[formula
         # 29 February has no day a year later: its rows are nobody's year before
         grouped.ops.extend({"type": "filter", "params": {"column": moved[j], "operator": "is_not_null"}}
                            for j, how in moves.items() if how in ("day", "week"))
-    for k, col in zip(ctx.kept, kept):
+    for k, col in zip(keys_of, kept):
         j = grain_names.index(k)
         src = moved.get(j, col)
         helpers.append({"name": f"{pre}f{j}", "expr": sqltext.for_engine(sqltext.key_is_null(src), b.engine)})
@@ -1548,11 +1580,9 @@ def _ytd_windows(b: "_Build", pre: str, grouped: "_Grouped", group_cols: dict[st
             year = f"{pre}y"
             s_ = sqltext.translator({source: rsql.Col(rsql.quote(source), kind_of[source])}, b.now)(formulas.parse(f"YEAR({formulas.bracket(source)})"))
             ahead.append({"name": year, "expr": sqltext.for_engine(s_.text, b.engine)})
-    date = b.model.attribute(date_attr)
 
     def derived(n: str) -> bool:
-        a = b.model.attribute(n)
-        return a is not None and date is not None and a.name != date.name and _derived_from(b.model, a, date)
+        return _made_from(b, n, date_attr)
 
     others = [keys[j] for j, n in enumerate(grain_names) if j not in levels and not derived(n)]
     others += [flags[j] for j, n in enumerate(grain_names) if flags and j not in levels and not derived(n)]
@@ -1607,11 +1637,98 @@ def _derived_from(model: Model, a, date) -> bool:
     return a.table == date.table and model.facts is not None and a.table != model.facts.alias
 
 
+def _mixed(b: "_Build", a, date) -> bool:
+    """Whether an attribute is an expression that reads a column the date does not decide: one of another table than the date's, or, when
+    the date is a column of the facts, another column of the facts (the days of a delivery, an IF between the date and a region). Its
+    value is no function of the date, so it is no part of the date's period: a partition of a year to date, a key of its year before."""
+    if not a.expression:
+        return False
+    date_columns = _fields_of(date)
+    facts = b.model.facts.alias if b.model.facts is not None else None
+    for f in _fields_of(a):
+        table = f.partition(".")[0]
+        if table != date.table and not _joined_by_date(b, table, date) and not _joins_the_date(b, f, date):
+            return True
+        if table == date.table and date.table == facts and f not in date_columns:
+            return True
+    return False
+
+
+def _joined_by_date(b: "_Build", alias: str, date) -> bool:
+    """Whether a table is joined to the date's own table by the date's single column (a calendar for the facts' date), not many: each of its
+    rows is the one of a date, so its columns are decided by the date."""
+    t = b.model.table(alias)
+    return bool(t is not None and t.join is not None and not t.join.many and t.join.from_ == date.table and len(t.join.on) == 1
+                and date.column and t.join.on[0][0] == date.column)
+
+
+def _joins_the_date(b: "_Build", field: str, date) -> bool:
+    """Whether a column is the one the date's own table is joined by, from the column's table (the facts' `date` that joins a calendar
+    whose day is the date), by that single column, not many: it equals the date on every row. That column alone, not the others of
+    its table."""
+    alias, _, column = field.partition(".")
+    t = b.model.table(date.table)
+    return bool(t is not None and t.join is not None and not t.join.many and t.join.from_ == alias and len(t.join.on) == 1
+                and date.column and t.join.on[0][1] == date.column and t.join.on[0][0] == column)
+
+
 def _made_from(b: "_Build", name: str, date_attr: str) -> bool:
     """Whether a grain attribute is made from the date (calculated from its column, or another attribute of the calendar table it
-    lives in): no level of it, and no key of its own in a year to date."""
+    lives in): no level of it, and no key of its own in a year to date. An expression that reads a column the date does not decide
+    (`_mixed`) is not."""
     a, date = b.model.attribute(name), b.model.attribute(date_attr)
-    return a is not None and date is not None and a.name != date.name and _derived_from(b.model, a, date)
+    return a is not None and date is not None and a.name != date.name and _derived_from(b.model, a, date) and not _mixed(b, a, date)
+
+
+def _follows_date(b: "_Build", name: str, date_attr: str) -> bool:
+    """Whether a grain attribute has the value of the date's own day, whatever the year: an expression over the date's one column and
+    nothing else (a weekday, a label), or a column of a calendar that has one row for each date (it joins by that single column).
+    Only these have another value for the same day a year before, and are no key of PREVIOUSYEAR next to the day."""
+    a, date = b.model.attribute(name), b.model.attribute(date_attr)
+    if a is None or date is None or a.name == date.name:
+        return False
+    if rsql.DATETIME in (b.kinds.get(name), b.kinds.get(date_attr)):
+        return False  # finer than the day: the hour of the same day a year before is no day's value
+    if a.expression:
+        read = _fields_of(date)
+        return len(read) == 1 and _fields_of(a) == read
+    t = b.model.table(a.table)
+    return bool(a.table == date.table and date.column and t is not None and t.join is not None and not t.join.many
+                and len(t.join.on) == 1 and t.join.on[0][1] == date.column)
+
+
+def _warn_calculated(b: "_Build", calculated: str, date_attr: str) -> None:
+    """A PREVIOUSYEAR with an attribute calculated from the date that stays a key (no day or date level in the rows): its answer may
+    be empty where the attribute changes between the years. Said once."""
+    text = (f"PREVIOUSYEAR compares «{calculated}», calculated from «{date_attr}», with the same value a year before: the answer "
+            f"may be empty if the attribute changes between the years (a label of the period, a weekday of a day). Add «{date_attr}.day» "
+            f"to the rows to compare each day with its own day a year before.")
+    if not any(w.get("code") == "previous_year_period_is_the_attribute" for w in b.warnings):
+        b.warnings.append({"code": "previous_year_period_is_the_attribute", "message": text})
+
+
+def _warn_calendar(b: "_Build", grain_names: list[str], date_attr: str) -> None:
+    """A column of the date's table (not the facts), in the rows of a year to date with no day: the table is taken for a calendar (it is
+    treated as the date's own), and if it is not (a channel on the order's header), the accumulation mixes its values. A table that joins by
+    the date's single column is a calendar for sure, and says nothing. Said once."""
+    date = b.model.attribute(date_attr)
+    if date is None or b.model.facts is None or date.table == b.model.facts.alias or semcontext.has_day_level(b.model, grain_names, date_attr):
+        return
+    t = b.model.table(date.table)
+    if t is not None and t.join is not None and not t.join.many and len(t.join.on) == 1 and date.column and t.join.on[0][1] == date.column:
+        return
+    for n in grain_names:
+        a = b.model.attribute(n)
+        if a is None or a.name == date.name or a.table != date.table:
+            continue
+        read = _fields_of(a)
+        # a column of the table, or an expression over its columns that is no function of the date alone (UPPER([header.channel]))
+        if not a.expression or (read and not read <= _fields_of(date) and all(f.partition(".")[0] == date.table for f in read)):
+            text = (f"«{a.name}» is treated as part of the calendar «{date.name}» is in; if it is not (a channel on the order header, for "
+                    f"instance), the accumulation mixes its values. Add «{date.name}.day» to the rows, or leave it out.")
+            if not any(w.get("code") == "ytd_attribute_taken_for_calendar" for w in b.warnings):
+                b.warnings.append({"code": "ytd_attribute_taken_for_calendar", "message": text})
+            return
 
 
 def _both_text(found, date) -> str:
@@ -1881,6 +1998,18 @@ def compile_flatten(model: Model, schemas: dict[str, Schema | None], sources: di
             continue
         if model.crosses_many(a.table):
             continue  # across a bridge a fact row has several values: a question that uses it reads the tables (see `bridge_join`)
+        if a.name in b.volatile:
+            # TODAY() is the day of the QUESTION, not of the run: the table holds the columns the attribute reads and every question works it out
+            node = formulas.parse(a.expression)
+            for f in sorted(ex.fields_of(node)):
+                parts = semcheck.split_field(f)
+                if parts is None or model.table(parts[0]) is None:
+                    raise ModelError(f"attribute «{a.name}»: [{f}] is no column of any table of the model")
+                col = b.use(*parts)
+                if col not in names:
+                    names.append(col)
+                    columns.append(Column(col, kind_name(b.kinds[col])))
+            continue
         col = b.attribute(a.name)
         names.append(col)
         columns.append(Column(col, kind_name(b.kinds[col])))

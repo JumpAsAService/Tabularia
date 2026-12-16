@@ -1,0 +1,2803 @@
+{
+ "base": {
+  "format": 1,
+  "facts": {
+   "alias": "sales",
+   "datasource_id": 1
+  },
+  "tables": [
+   {
+    "alias": "customer",
+    "datasource_id": 2,
+    "join": {
+     "from": "sales",
+     "on": [
+      [
+       "customer_id",
+       "id"
+      ]
+     ]
+    }
+   },
+   {
+    "alias": "region",
+    "datasource_id": 3,
+    "join": {
+     "from": "customer",
+     "on": [
+      [
+       "region_code",
+       "code"
+      ]
+     ]
+    }
+   }
+  ],
+  "attributes": [
+   {
+    "name": "Cliente",
+    "table": "customer",
+    "column": "name"
+   },
+   {
+    "name": "Regione",
+    "table": "region",
+    "column": "name"
+   },
+   {
+    "name": "Fascia",
+    "table": "customer",
+    "expression": "IF([customer.age] < 30, \"Giovani\", \"Adulti\")"
+   },
+   {
+    "name": "Data ordine",
+    "table": "sales",
+    "column": "order_date",
+    "dates": true
+   }
+  ],
+  "hierarchies": [
+   {
+    "name": "Geografia",
+    "levels": [
+     "Regione",
+     "Cliente"
+    ]
+   }
+  ],
+  "measures": [
+   {
+    "name": "Ricavi",
+    "expression": "SUM([sales.amount])"
+   },
+   {
+    "name": "Costi",
+    "expression": "SUM([sales.cost])"
+   }
+  ],
+  "mode": "materialized",
+  "materialized": {
+   "name": "Vendite",
+   "project_id": 4
+  },
+  "row_rules": [
+   {
+    "attribute": "Regione",
+    "permissions": {
+     "datasource_id": 77,
+     "who": "utente",
+     "value": "regione"
+    }
+   }
+  ],
+  "aggregates": [
+   {
+    "name": "per regione",
+    "grain": [
+     "Regione",
+     "Data ordine.year"
+    ]
+   }
+  ]
+ },
+ "cases": [
+  {
+   "name": "the base model is valid",
+   "verdict": "ok"
+  },
+  {
+   "name": "a model of a live mode with no aggregates and no materialization",
+   "verdict": "ok",
+   "set": {
+    "mode": "live",
+    "aggregates": []
+   },
+   "unset": [
+    "materialized"
+   ]
+  },
+  {
+   "name": "a table with several key pairs",
+   "verdict": "ok",
+   "set": {
+    "tables.0.join.on": [
+     [
+      "customer_id",
+      "id"
+     ],
+     [
+      "customer_id",
+      "name"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "a name with a space inside and an accent",
+   "verdict": "ok",
+   "set": {
+    "attributes.4": {
+     "name": "Nome cliente à",
+     "table": "sales",
+     "column": "qty"
+    }
+   }
+  },
+  {
+   "name": "a table's join may be many",
+   "verdict": "ok",
+   "set": {
+    "tables.1.join.many": true,
+    "aggregates": []
+   }
+  },
+  {
+   "name": "a date level as a hierarchy level",
+   "verdict": "ok",
+   "set": {
+    "hierarchies.0.levels": [
+     "Data ordine.year",
+     "Data ordine.month"
+    ]
+   }
+  },
+  {
+   "name": "sort_by an attribute of the same table",
+   "verdict": "ok",
+   "set": {
+    "attributes.0.sort_by": "Fascia"
+   }
+  },
+  {
+   "name": "a semi-additive list",
+   "verdict": "ok",
+   "set": {
+    "measures.0.semi_additive": [
+     {
+      "attribute": "Data ordine",
+      "take": "last"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a measure of a semi-additive list of every take",
+   "verdict": "ok",
+   "set": {
+    "measures.0.semi_additive": [
+     {
+      "attribute": "Data ordine",
+      "take": "sum"
+     },
+     {
+      "attribute": "Regione",
+      "take": "avg"
+     }
+    ]
+   }
+  },
+  {
+   "name": "the format is not 1",
+   "verdict": "error",
+   "set": {
+    "format": 2
+   },
+   "gateway_only": "the engine is reached with a model the gateway has read: the format is the gateway's",
+   "path": "format"
+  },
+  {
+   "name": "the format is missing",
+   "verdict": "error",
+   "unset": [
+    "format"
+   ],
+   "gateway_only": "the engine is reached with a model the gateway has read: the format is the gateway's",
+   "path": "format"
+  },
+  {
+   "name": "the facts are missing",
+   "verdict": "error",
+   "unset": [
+    "facts"
+   ],
+   "path": "attributes[3].table"
+  },
+  {
+   "name": "the facts' alias is empty",
+   "verdict": "error",
+   "set": {
+    "facts.alias": ""
+   },
+   "path": "attributes[3].table"
+  },
+  {
+   "name": "the facts' alias has a dash",
+   "verdict": "error",
+   "set": {
+    "facts.alias": "sa-les"
+   },
+   "path": "attributes[3].table"
+  },
+  {
+   "name": "the facts' alias has a space",
+   "verdict": "error",
+   "set": {
+    "facts.alias": "my sales"
+   },
+   "path": "attributes[3].table"
+  },
+  {
+   "name": "the facts' alias has a dot",
+   "verdict": "error",
+   "set": {
+    "facts.alias": "my.sales"
+   },
+   "path": "attributes[3].table"
+  },
+  {
+   "name": "the facts' datasource is missing",
+   "verdict": "error",
+   "unset": [
+    "facts.datasource_id"
+   ],
+   "gateway_only": "the engine is given the tables by alias: where they are stored is the gateway's",
+   "path": "facts.datasource_id"
+  },
+  {
+   "name": "the facts' datasource is zero",
+   "verdict": "error",
+   "set": {
+    "facts.datasource_id": 0
+   },
+   "gateway_only": "the engine is given the tables by alias: where they are stored is the gateway's",
+   "path": "facts.datasource_id"
+  },
+  {
+   "name": "the facts' datasource is negative",
+   "verdict": "error",
+   "set": {
+    "facts.datasource_id": -3
+   },
+   "gateway_only": "the engine is given the tables by alias: where they are stored is the gateway's",
+   "path": "facts.datasource_id"
+  },
+  {
+   "name": "the facts' datasource is a text",
+   "verdict": "error",
+   "set": {
+    "facts.datasource_id": "1"
+   },
+   "gateway_only": "the engine is given the tables by alias: where they are stored is the gateway's",
+   "path": "facts.datasource_id"
+  },
+  {
+   "name": "a table has the alias of the facts",
+   "verdict": "error",
+   "set": {
+    "tables.0.alias": "sales"
+   },
+   "path": "attributes[0].table"
+  },
+  {
+   "name": "two tables have the same alias",
+   "verdict": "error",
+   "set": {
+    "tables.1.alias": "customer"
+   },
+   "path": "attributes[1].table"
+  },
+  {
+   "name": "a table has no join",
+   "verdict": "error",
+   "unset": [
+    "tables.0.join"
+   ],
+   "path": "tables[0].join"
+  },
+  {
+   "name": "a join has no from",
+   "verdict": "error",
+   "unset": [
+    "tables.0.join.from"
+   ],
+   "path": "tables[0].join.from"
+  },
+  {
+   "name": "a join is from a table that is not there",
+   "verdict": "error",
+   "set": {
+    "tables.0.join.from": "nowhere"
+   },
+   "path": "tables[0].join.from"
+  },
+  {
+   "name": "a table joins from itself",
+   "verdict": "error",
+   "set": {
+    "tables.0.join.from": "customer"
+   },
+   "path": "tables[0].join.from",
+   "python_path": "attributes[0].table",
+   "path_note": "the engine finds a circle of joins where it walks the join path of an attribute, before it reads the join"
+  },
+  {
+   "name": "the joins go round in a circle",
+   "verdict": "error",
+   "set": {
+    "tables.0.join.from": "region"
+   },
+   "path": "tables[0].join.from",
+   "python_path": "attributes[0].table",
+   "path_note": "the engine finds a circle of joins where it walks the join path of an attribute, before it reads the join"
+  },
+  {
+   "name": "a join has no key pair",
+   "verdict": "error",
+   "set": {
+    "tables.0.join.on": []
+   },
+   "path": "tables[0].join.on"
+  },
+  {
+   "name": "a join has no on",
+   "verdict": "error",
+   "unset": [
+    "tables.0.join.on"
+   ],
+   "path": "tables[0].join.on"
+  },
+  {
+   "name": "a key pair has three columns",
+   "verdict": "error",
+   "set": {
+    "tables.0.join.on": [
+     [
+      "a",
+      "b",
+      "c"
+     ]
+    ]
+   },
+   "path": "tables[0].join.on[0]"
+  },
+  {
+   "name": "a key pair has one column",
+   "verdict": "error",
+   "set": {
+    "tables.0.join.on": [
+     [
+      "a"
+     ]
+    ]
+   },
+   "path": "tables[0].join.on[0]"
+  },
+  {
+   "name": "a key column is empty",
+   "verdict": "error",
+   "set": {
+    "tables.0.join.on": [
+     [
+      "",
+      "id"
+     ]
+    ]
+   },
+   "path": "tables[0].join.on[0][0]"
+  },
+  {
+   "name": "a key column is spaces",
+   "verdict": "error",
+   "set": {
+    "tables.0.join.on": [
+     [
+      "customer_id",
+      "   "
+     ]
+    ]
+   },
+   "path": "tables[0].join.on[0][1]",
+   "python_path": "tables[0].join.on[0]",
+   "path_note": "the engine looks the text up as a column of the table, and says there is none"
+  },
+  {
+   "name": "a key column is a number",
+   "verdict": "error",
+   "set": {
+    "tables.0.join.on": [
+     [
+      "customer_id",
+      3
+     ]
+    ]
+   },
+   "path": "tables[0].join.on[0][1]"
+  },
+  {
+   "name": "a join has more than 8 key pairs",
+   "verdict": "error",
+   "set": {
+    "tables.0.join.on": [
+     [
+      "a0",
+      "b0"
+     ],
+     [
+      "a1",
+      "b1"
+     ],
+     [
+      "a2",
+      "b2"
+     ],
+     [
+      "a3",
+      "b3"
+     ],
+     [
+      "a4",
+      "b4"
+     ],
+     [
+      "a5",
+      "b5"
+     ],
+     [
+      "a6",
+      "b6"
+     ],
+     [
+      "a7",
+      "b7"
+     ],
+     [
+      "a8",
+      "b8"
+     ]
+    ]
+   },
+   "path": "tables[0].join.on"
+  },
+  {
+   "name": "many is not a boolean",
+   "verdict": "error",
+   "set": {
+    "tables.0.join.many": "yes"
+   },
+   "path": "tables[0].join.many"
+  },
+  {
+   "name": "a join has an unknown field",
+   "verdict": "error",
+   "set": {
+    "tables.0.join.kind": "left"
+   },
+   "gateway_only": "the engine reads the shape kindly: a field it does not know is ignored",
+   "path": "tables[0].join.kind"
+  },
+  {
+   "name": "a table has an unknown field",
+   "verdict": "error",
+   "set": {
+    "tables.0.schema": "public"
+   },
+   "gateway_only": "the engine reads the shape kindly: a field it does not know is ignored",
+   "path": "tables[0].schema"
+  },
+  {
+   "name": "the model has an unknown field",
+   "verdict": "error",
+   "set": {
+    "colour": "red"
+   },
+   "gateway_only": "the engine reads the shape kindly: a field it does not know is ignored",
+   "path": "colour"
+  },
+  {
+   "name": "a many join starts from a table beyond another",
+   "verdict": "error",
+   "set": {
+    "tables.0.join.many": true,
+    "tables.1.join.many": true
+   },
+   "path": "aggregates[0].grain[0]"
+  },
+  {
+   "name": "four many joins",
+   "verdict": "ok",
+   "set": {
+    "tables": [
+     {
+      "alias": "t0",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ],
+       "many": true
+      }
+     },
+     {
+      "alias": "t1",
+      "datasource_id": 11,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ],
+       "many": true
+      }
+     },
+     {
+      "alias": "t2",
+      "datasource_id": 12,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ],
+       "many": true
+      }
+     },
+     {
+      "alias": "t3",
+      "datasource_id": 13,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ],
+       "many": true
+      }
+     }
+    ],
+    "attributes": [],
+    "hierarchies": [],
+    "measures": [],
+    "row_rules": [],
+    "aggregates": []
+   }
+  },
+  {
+   "name": "five many joins",
+   "verdict": "error",
+   "set": {
+    "tables": [
+     {
+      "alias": "t0",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ],
+       "many": true
+      }
+     },
+     {
+      "alias": "t1",
+      "datasource_id": 11,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ],
+       "many": true
+      }
+     },
+     {
+      "alias": "t2",
+      "datasource_id": 12,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ],
+       "many": true
+      }
+     },
+     {
+      "alias": "t3",
+      "datasource_id": 13,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ],
+       "many": true
+      }
+     },
+     {
+      "alias": "t4",
+      "datasource_id": 14,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ],
+       "many": true
+      }
+     }
+    ],
+    "attributes": [],
+    "hierarchies": [],
+    "measures": [],
+    "row_rules": [],
+    "aggregates": []
+   },
+   "path": "tables[4].join.many"
+  },
+  {
+   "name": "more than 63 tables besides the facts",
+   "verdict": "error",
+   "set": {
+    "tables": [
+     {
+      "alias": "t0",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t1",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t2",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t3",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t4",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t5",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t6",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t7",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t8",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t9",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t10",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t11",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t12",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t13",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t14",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t15",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t16",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t17",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t18",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t19",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t20",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t21",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t22",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t23",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t24",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t25",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t26",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t27",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t28",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t29",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t30",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t31",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t32",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t33",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t34",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t35",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t36",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t37",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t38",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t39",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t40",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t41",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t42",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t43",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t44",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t45",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t46",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t47",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t48",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t49",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t50",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t51",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t52",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t53",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t54",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t55",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t56",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t57",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t58",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t59",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t60",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t61",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t62",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     },
+     {
+      "alias": "t63",
+      "datasource_id": 10,
+      "join": {
+       "from": "sales",
+       "on": [
+        [
+         "k",
+         "k"
+        ]
+       ]
+      }
+     }
+    ],
+    "attributes": [],
+    "hierarchies": [],
+    "measures": [],
+    "row_rules": [],
+    "aggregates": []
+   },
+   "gateway_only": "a size limit of the gateway that stores the model",
+   "path": "tables"
+  },
+  {
+   "name": "an attribute is not in a table of the model",
+   "verdict": "error",
+   "set": {
+    "attributes.0.table": "nowhere"
+   },
+   "path": "attributes[0].table"
+  },
+  {
+   "name": "an attribute has both a column and an expression",
+   "verdict": "error",
+   "set": {
+    "attributes.0.expression": "[customer.age]"
+   },
+   "path": "attributes[0]"
+  },
+  {
+   "name": "an attribute has neither a column nor an expression",
+   "verdict": "error",
+   "unset": [
+    "attributes.0.column"
+   ],
+   "path": "attributes[0]"
+  },
+  {
+   "name": "an attribute has an expression of spaces and no column",
+   "verdict": "error",
+   "set": {
+    "attributes.0.expression": "  "
+   },
+   "unset": [
+    "attributes.0.column"
+   ],
+   "path": "attributes[0]"
+  },
+  {
+   "name": "an expression of spaces is none: the column is the attribute's",
+   "verdict": "ok",
+   "set": {
+    "attributes.0.column": "name",
+    "attributes.0.expression": " "
+   }
+  },
+  {
+   "name": "an attribute has no name",
+   "verdict": "error",
+   "set": {
+    "attributes.4": {
+     "table": "sales",
+     "column": "qty"
+    }
+   },
+   "path": "attributes[4].name"
+  },
+  {
+   "name": "an attribute's name is spaces",
+   "verdict": "error",
+   "set": {
+    "attributes.4": {
+     "name": "  ",
+     "table": "sales",
+     "column": "qty"
+    }
+   },
+   "path": "attributes[4].name"
+  },
+  {
+   "name": "an attribute's name starts with a space",
+   "verdict": "error",
+   "set": {
+    "attributes.4": {
+     "name": " Cliente",
+     "table": "sales",
+     "column": "qty"
+    }
+   },
+   "path": "attributes[4].name"
+  },
+  {
+   "name": "an attribute's name ends with a space",
+   "verdict": "error",
+   "set": {
+    "attributes.4": {
+     "name": "Cliente ",
+     "table": "sales",
+     "column": "qty"
+    }
+   },
+   "path": "attributes[4].name"
+  },
+  {
+   "name": "an attribute's name has a dot",
+   "verdict": "error",
+   "set": {
+    "attributes.4": {
+     "name": "Nome.cliente",
+     "table": "sales",
+     "column": "qty"
+    }
+   },
+   "path": "attributes[4].name"
+  },
+  {
+   "name": "an attribute's name has a bracket",
+   "verdict": "error",
+   "set": {
+    "attributes.4": {
+     "name": "Nome[1]",
+     "table": "sales",
+     "column": "qty"
+    }
+   },
+   "path": "attributes[4].name"
+  },
+  {
+   "name": "an attribute's name has a closing bracket",
+   "verdict": "error",
+   "set": {
+    "attributes.4": {
+     "name": "Nome]",
+     "table": "sales",
+     "column": "qty"
+    }
+   },
+   "path": "attributes[4].name"
+  },
+  {
+   "name": "an attribute's name has a control character",
+   "verdict": "error",
+   "set": {
+    "attributes.4": {
+     "name": "Nome\u0007",
+     "table": "sales",
+     "column": "qty"
+    }
+   },
+   "path": "attributes[4].name"
+  },
+  {
+   "name": "an attribute's name has a backslash",
+   "verdict": "error",
+   "set": {
+    "attributes.4": {
+     "name": "Nome\\cliente",
+     "table": "sales",
+     "column": "qty"
+    }
+   },
+   "path": "attributes[4].name"
+  },
+  {
+   "name": "an attribute's name starts with the engine's prefix",
+   "verdict": "error",
+   "set": {
+    "attributes.4": {
+     "name": "__tab_x",
+     "table": "sales",
+     "column": "qty"
+    }
+   },
+   "path": "attributes[4].name"
+  },
+  {
+   "name": "a measure's name has a backslash",
+   "verdict": "error",
+   "set": {
+    "measures.2": {
+     "name": "Ric\\avi",
+     "expression": "SUM([sales.qty])"
+    }
+   },
+   "path": "measures[2].name"
+  },
+  {
+   "name": "a measure's name starts with the engine's prefix",
+   "verdict": "error",
+   "set": {
+    "measures.2": {
+     "name": "__tab_Ricavi",
+     "expression": "SUM([sales.qty])"
+    }
+   },
+   "path": "measures[2].name"
+  },
+  {
+   "name": "a measure's name has a dot",
+   "verdict": "error",
+   "set": {
+    "measures.2": {
+     "name": "Ricavi.tot",
+     "expression": "SUM([sales.qty])"
+    }
+   },
+   "path": "measures[2].name"
+  },
+  {
+   "name": "a measure's name is the name of an attribute",
+   "verdict": "error",
+   "set": {
+    "measures.2": {
+     "name": "Cliente",
+     "expression": "SUM([sales.qty])"
+    }
+   },
+   "path": "measures[2].name"
+  },
+  {
+   "name": "two attributes have one name",
+   "verdict": "error",
+   "set": {
+    "attributes.4": {
+     "name": "Cliente",
+     "table": "sales",
+     "column": "qty"
+    }
+   },
+   "path": "attributes[4].name"
+  },
+  {
+   "name": "two measures have one name",
+   "verdict": "error",
+   "set": {
+    "measures.2": {
+     "name": "Ricavi",
+     "expression": "SUM([sales.qty])"
+    }
+   },
+   "path": "measures[2].name"
+  },
+  {
+   "name": "an attribute's name is longer than 120 characters",
+   "verdict": "error",
+   "set": {
+    "attributes.4": {
+     "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "table": "sales",
+     "column": "qty"
+    }
+   },
+   "gateway_only": "a size limit of the gateway that stores the model",
+   "path": "attributes[4].name"
+  },
+  {
+   "name": "a column with a space at its end is that column",
+   "verdict": "ok",
+   "set": {
+    "attributes.4": {
+     "name": "Importo",
+     "table": "sales",
+     "column": "Importo "
+    }
+   }
+  },
+  {
+   "name": "an attribute's name of 120 characters",
+   "verdict": "ok",
+   "set": {
+    "attributes.4": {
+     "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "table": "sales",
+     "column": "qty"
+    }
+   }
+  },
+  {
+   "name": "an attribute's column is longer than 255 characters",
+   "verdict": "error",
+   "set": {
+    "attributes.0.column": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+   },
+   "path": "attributes[0]",
+   "python_path": "attributes[0].column",
+   "path_note": "the engine does not read the limit: it says the column is not in the table"
+  },
+  {
+   "name": "an attribute's expression is longer than 4000 characters",
+   "verdict": "error",
+   "set": {
+    "attributes.0.column": "",
+    "attributes.0.expression": "[customer.age]                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                "
+   },
+   "gateway_only": "a size limit of the gateway that stores the model",
+   "path": "attributes[0]"
+  },
+  {
+   "name": "dates is not a boolean",
+   "verdict": "error",
+   "set": {
+    "attributes.3.dates": "yes"
+   },
+   "path": "aggregates[0].grain[1]"
+  },
+  {
+   "name": "a measure has no expression",
+   "verdict": "error",
+   "unset": [
+    "measures.0.expression"
+   ],
+   "path": "measures[0].expression"
+  },
+  {
+   "name": "a measure's expression is spaces",
+   "verdict": "error",
+   "set": {
+    "measures.0.expression": "   "
+   },
+   "path": "measures[0].expression"
+  },
+  {
+   "name": "a measure's expression is a number",
+   "verdict": "error",
+   "set": {
+    "measures.0.expression": 3
+   },
+   "path": "measures[0].expression"
+  },
+  {
+   "name": "a measure has no name",
+   "verdict": "error",
+   "unset": [
+    "measures.0.name"
+   ],
+   "path": "measures[0].name"
+  },
+  {
+   "name": "a measure's format is a number",
+   "verdict": "error",
+   "set": {
+    "measures.0.format": 3
+   },
+   "path": "measures[0].format"
+  },
+  {
+   "name": "hidden is not a boolean",
+   "verdict": "error",
+   "set": {
+    "measures.0.hidden": "no"
+   },
+   "gateway_only": "the engine reads «hidden» as true only when it is true",
+   "path": "measures[0].hidden"
+  },
+  {
+   "name": "certified is not a boolean",
+   "verdict": "error",
+   "set": {
+    "measures.0.certified": "no"
+   },
+   "gateway_only": "the engine does not read «certified»",
+   "path": "measures[0].certified"
+  },
+  {
+   "name": "sort_by an attribute that is not there",
+   "verdict": "error",
+   "set": {
+    "attributes.0.sort_by": "Nope"
+   },
+   "path": "attributes[0].sort_by"
+  },
+  {
+   "name": "sort_by the attribute itself",
+   "verdict": "error",
+   "set": {
+    "attributes.0.sort_by": "Cliente"
+   },
+   "path": "attributes[0].sort_by"
+  },
+  {
+   "name": "sort_by a date level of itself",
+   "verdict": "error",
+   "set": {
+    "attributes.3.sort_by": "Data ordine.year"
+   },
+   "path": "attributes[3].sort_by"
+  },
+  {
+   "name": "sort_by an attribute of another table",
+   "verdict": "error",
+   "set": {
+    "attributes.0.sort_by": "Regione"
+   },
+   "path": "attributes[0].sort_by"
+  },
+  {
+   "name": "sort_by a chain",
+   "verdict": "error",
+   "set": {
+    "attributes.0.sort_by": "Fascia",
+    "attributes.2.sort_by": "Cliente"
+   },
+   "path": "attributes[0].sort_by"
+  },
+  {
+   "name": "sort_by a date level of a date of the same table",
+   "verdict": "ok",
+   "set": {
+    "attributes.4": {
+     "name": "Giorno",
+     "table": "sales",
+     "expression": "DAY([sales.order_date])",
+     "sort_by": "Data ordine.day"
+    }
+   }
+  },
+  {
+   "name": "sort_by a date level of an attribute with no dates",
+   "verdict": "error",
+   "set": {
+    "attributes.0.sort_by": "Fascia.year"
+   },
+   "path": "attributes[0].sort_by"
+  },
+  {
+   "name": "sort_by itself beyond a many join",
+   "verdict": "error",
+   "set": {
+    "tables.1.join.many": true,
+    "attributes.4": {
+     "name": "Sigla",
+     "table": "region",
+     "column": "code",
+     "sort_by": "Regione"
+    }
+   },
+   "path": "aggregates[0].grain[0]"
+  },
+  {
+   "name": "a semi-additive item names no attribute",
+   "verdict": "error",
+   "set": {
+    "measures.0.semi_additive": [
+     {
+      "attribute": "Nope",
+      "take": "last"
+     }
+    ]
+   },
+   "path": "measures[0].semi_additive[0].attribute"
+  },
+  {
+   "name": "a semi-additive item names a date level",
+   "verdict": "error",
+   "set": {
+    "measures.0.semi_additive": [
+     {
+      "attribute": "Data ordine.year",
+      "take": "last"
+     }
+    ]
+   },
+   "path": "measures[0].semi_additive[0].attribute"
+  },
+  {
+   "name": "a semi-additive take is unknown",
+   "verdict": "error",
+   "set": {
+    "measures.0.semi_additive": [
+     {
+      "attribute": "Data ordine",
+      "take": "median"
+     }
+    ]
+   },
+   "path": "measures[0].semi_additive[0].take"
+  },
+  {
+   "name": "a semi-additive attribute is there twice",
+   "verdict": "error",
+   "set": {
+    "measures.0.semi_additive": [
+     {
+      "attribute": "Data ordine",
+      "take": "last"
+     },
+     {
+      "attribute": "Data ordine",
+      "take": "first"
+     }
+    ]
+   },
+   "path": "measures[0].semi_additive[1].attribute"
+  },
+  {
+   "name": "a semi-additive item has no take",
+   "verdict": "error",
+   "set": {
+    "measures.0.semi_additive": [
+     {
+      "attribute": "Data ordine"
+     }
+    ]
+   },
+   "path": "measures[0].semi_additive[0].take"
+  },
+  {
+   "name": "a semi-additive item has no attribute",
+   "verdict": "error",
+   "set": {
+    "measures.0.semi_additive": [
+     {
+      "take": "last"
+     }
+    ]
+   },
+   "path": "measures[0].semi_additive[0].attribute"
+  },
+  {
+   "name": "a semi-additive list of nine items",
+   "verdict": "error",
+   "set": {
+    "measures.0.semi_additive": [
+     {
+      "attribute": "Data ordine",
+      "take": "last"
+     },
+     {
+      "attribute": "Data ordine",
+      "take": "last"
+     },
+     {
+      "attribute": "Data ordine",
+      "take": "last"
+     },
+     {
+      "attribute": "Data ordine",
+      "take": "last"
+     },
+     {
+      "attribute": "Data ordine",
+      "take": "last"
+     },
+     {
+      "attribute": "Data ordine",
+      "take": "last"
+     },
+     {
+      "attribute": "Data ordine",
+      "take": "last"
+     },
+     {
+      "attribute": "Data ordine",
+      "take": "last"
+     },
+     {
+      "attribute": "Data ordine",
+      "take": "last"
+     }
+    ]
+   },
+   "path": "measures[0].semi_additive"
+  },
+  {
+   "name": "a semi-additive list is no list",
+   "verdict": "error",
+   "set": {
+    "measures.0.semi_additive": "last"
+   },
+   "path": "measures[0].semi_additive"
+  },
+  {
+   "name": "a semi-additive list on a measure with no aggregate of its own",
+   "verdict": "error",
+   "set": {
+    "measures.2": {
+     "name": "Margine",
+     "expression": "[Ricavi] - [Costi]",
+     "semi_additive": [
+      {
+       "attribute": "Data ordine",
+       "take": "last"
+      }
+     ]
+    }
+   },
+   "engine_only": "the gateway does not read formulas: the engine says it",
+   "path": "measures[2].semi_additive"
+  },
+  {
+   "name": "a hierarchy has no name",
+   "verdict": "error",
+   "unset": [
+    "hierarchies.0.name"
+   ],
+   "path": "hierarchies[0].name"
+  },
+  {
+   "name": "a hierarchy has no levels",
+   "verdict": "error",
+   "set": {
+    "hierarchies.0.levels": []
+   },
+   "path": "hierarchies[0].levels"
+  },
+  {
+   "name": "a hierarchy has a level that is not there",
+   "verdict": "error",
+   "set": {
+    "hierarchies.0.levels": [
+     "Regione",
+     "Nope"
+    ]
+   },
+   "path": "hierarchies[0].levels[1]"
+  },
+  {
+   "name": "a hierarchy has a level twice",
+   "verdict": "error",
+   "set": {
+    "hierarchies.0.levels": [
+     "Regione",
+     "Regione"
+    ]
+   },
+   "path": "hierarchies[0].levels[1]"
+  },
+  {
+   "name": "a hierarchy level is a date level of an attribute with no dates",
+   "verdict": "error",
+   "set": {
+    "hierarchies.0.levels": [
+     "Cliente.year"
+    ]
+   },
+   "path": "hierarchies[0].levels[0]"
+  },
+  {
+   "name": "a hierarchy level is a date level that does not exist",
+   "verdict": "error",
+   "set": {
+    "hierarchies.0.levels": [
+     "Data ordine.hour"
+    ]
+   },
+   "path": "hierarchies[0].levels[0]"
+  },
+  {
+   "name": "two hierarchies have one name",
+   "verdict": "error",
+   "set": {
+    "hierarchies.1": {
+     "name": "Geografia",
+     "levels": [
+      "Regione"
+     ]
+    }
+   },
+   "gateway_only": "the engine does not use the names of the hierarchies",
+   "path": "hierarchies[1].name"
+  },
+  {
+   "name": "a hierarchy's name has a dot",
+   "verdict": "error",
+   "set": {
+    "hierarchies.0.name": "Geo.grafia"
+   },
+   "gateway_only": "the engine does not use the names of the hierarchies",
+   "path": "hierarchies[0].name"
+  },
+  {
+   "name": "a hierarchy level is a number",
+   "verdict": "error",
+   "set": {
+    "hierarchies.0.levels": [
+     "Regione",
+     3
+    ]
+   },
+   "path": "hierarchies[0].levels[1]"
+  },
+  {
+   "name": "the mode is neither live nor materialized",
+   "verdict": "error",
+   "set": {
+    "mode": "hybrid"
+   },
+   "gateway_only": "the engine does not read the mode",
+   "path": "aggregates"
+  },
+  {
+   "name": "a materialized model has no materialized table",
+   "verdict": "error",
+   "unset": [
+    "materialized"
+   ],
+   "gateway_only": "the engine does not read the mode",
+   "path": "materialized"
+  },
+  {
+   "name": "a materialized table has no name",
+   "verdict": "error",
+   "unset": [
+    "materialized.name"
+   ],
+   "gateway_only": "the engine does not read where a model is written",
+   "path": "materialized.name"
+  },
+  {
+   "name": "a materialized table has no project",
+   "verdict": "error",
+   "unset": [
+    "materialized.project_id"
+   ],
+   "gateway_only": "the engine does not read where a model is written",
+   "path": "materialized.project_id"
+  },
+  {
+   "name": "the engine is not one there is",
+   "verdict": "error",
+   "set": {
+    "engine": "oracle"
+   },
+   "gateway_only": "the engine does not read the engine of the model",
+   "path": "engine"
+  },
+  {
+   "name": "the engine is duckdb",
+   "verdict": "ok",
+   "set": {
+    "engine": "duckdb"
+   }
+  },
+  {
+   "name": "a row rule has no attribute",
+   "verdict": "error",
+   "unset": [
+    "row_rules.0.attribute"
+   ],
+   "path": "row_rules[0].attribute"
+  },
+  {
+   "name": "a row rule names an attribute that is not there",
+   "verdict": "error",
+   "set": {
+    "row_rules.0.attribute": "Nope"
+   },
+   "path": "row_rules[0].attribute"
+  },
+  {
+   "name": "a row rule has no permissions",
+   "verdict": "error",
+   "unset": [
+    "row_rules.0.permissions"
+   ],
+   "path": "row_rules[0].permissions"
+  },
+  {
+   "name": "a row rule has no who",
+   "verdict": "error",
+   "unset": [
+    "row_rules.0.permissions.who"
+   ],
+   "path": "row_rules[0].permissions.who"
+  },
+  {
+   "name": "a row rule has no value",
+   "verdict": "error",
+   "unset": [
+    "row_rules.0.permissions.value"
+   ],
+   "path": "row_rules[0].permissions.value"
+  },
+  {
+   "name": "a row rule's who is spaces",
+   "verdict": "error",
+   "set": {
+    "row_rules.0.permissions.who": "  "
+   },
+   "path": "row_rules[0].permissions.who"
+  },
+  {
+   "name": "a row rule's who is its value",
+   "verdict": "error",
+   "set": {
+    "row_rules.0.permissions.value": "utente"
+   },
+   "path": "row_rules[0].permissions.value"
+  },
+  {
+   "name": "a row rule has no datasource",
+   "verdict": "error",
+   "unset": [
+    "row_rules.0.permissions.datasource_id"
+   ],
+   "gateway_only": "the engine is given the permissions' columns, not where they are",
+   "path": "row_rules[0].permissions.datasource_id"
+  },
+  {
+   "name": "more than 20 row rules",
+   "verdict": "error",
+   "set": {
+    "row_rules": [
+     {
+      "attribute": "Regione",
+      "permissions": {
+       "datasource_id": 77,
+       "who": "u",
+       "value": "r"
+      }
+     },
+     {
+      "attribute": "Regione",
+      "permissions": {
+       "datasource_id": 77,
+       "who": "u",
+       "value": "r"
+      }
+     },
+     {
+      "attribute": "Regione",
+      "permissions": {
+       "datasource_id": 77,
+       "who": "u",
+       "value": "r"
+      }
+     },
+     {
+      "attribute": "Regione",
+      "permissions": {
+       "datasource_id": 77,
+       "who": "u",
+       "value": "r"
+      }
+     },
+     {
+      "attribute": "Regione",
+      "permissions": {
+       "datasource_id": 77,
+       "who": "u",
+       "value": "r"
+      }
+     },
+     {
+      "attribute": "Regione",
+      "permissions": {
+       "datasource_id": 77,
+       "who": "u",
+       "value": "r"
+      }
+     },
+     {
+      "attribute": "Regione",
+      "permissions": {
+       "datasource_id": 77,
+       "who": "u",
+       "value": "r"
+      }
+     },
+     {
+      "attribute": "Regione",
+      "permissions": {
+       "datasource_id": 77,
+       "who": "u",
+       "value": "r"
+      }
+     },
+     {
+      "attribute": "Regione",
+      "permissions": {
+       "datasource_id": 77,
+       "who": "u",
+       "value": "r"
+      }
+     },
+     {
+      "attribute": "Regione",
+      "permissions": {
+       "datasource_id": 77,
+       "who": "u",
+       "value": "r"
+      }
+     },
+     {
+      "attribute": "Regione",
+      "permissions": {
+       "datasource_id": 77,
+       "who": "u",
+       "value": "r"
+      }
+     },
+     {
+      "attribute": "Regione",
+      "permissions": {
+       "datasource_id": 77,
+       "who": "u",
+       "value": "r"
+      }
+     },
+     {
+      "attribute": "Regione",
+      "permissions": {
+       "datasource_id": 77,
+       "who": "u",
+       "value": "r"
+      }
+     },
+     {
+      "attribute": "Regione",
+      "permissions": {
+       "datasource_id": 77,
+       "who": "u",
+       "value": "r"
+      }
+     },
+     {
+      "attribute": "Regione",
+      "permissions": {
+       "datasource_id": 77,
+       "who": "u",
+       "value": "r"
+      }
+     },
+     {
+      "attribute": "Regione",
+      "permissions": {
+       "datasource_id": 77,
+       "who": "u",
+       "value": "r"
+      }
+     },
+     {
+      "attribute": "Regione",
+      "permissions": {
+       "datasource_id": 77,
+       "who": "u",
+       "value": "r"
+      }
+     },
+     {
+      "attribute": "Regione",
+      "permissions": {
+       "datasource_id": 77,
+       "who": "u",
+       "value": "r"
+      }
+     },
+     {
+      "attribute": "Regione",
+      "permissions": {
+       "datasource_id": 77,
+       "who": "u",
+       "value": "r"
+      }
+     },
+     {
+      "attribute": "Regione",
+      "permissions": {
+       "datasource_id": 77,
+       "who": "u",
+       "value": "r"
+      }
+     },
+     {
+      "attribute": "Regione",
+      "permissions": {
+       "datasource_id": 77,
+       "who": "u",
+       "value": "r"
+      }
+     }
+    ]
+   },
+   "path": "row_rules"
+  },
+  {
+   "name": "an aggregate has no name",
+   "verdict": "error",
+   "unset": [
+    "aggregates.0.name"
+   ],
+   "path": "aggregates[0].name"
+  },
+  {
+   "name": "two aggregates have one name",
+   "verdict": "error",
+   "set": {
+    "aggregates.1": {
+     "name": "per regione",
+     "grain": [
+      "Cliente"
+     ]
+    }
+   },
+   "path": "aggregates[1].name"
+  },
+  {
+   "name": "an aggregate has no grain",
+   "verdict": "error",
+   "set": {
+    "aggregates.0.grain": []
+   },
+   "path": "aggregates[0].grain"
+  },
+  {
+   "name": "an aggregate's grain names an attribute that is not there",
+   "verdict": "error",
+   "set": {
+    "aggregates.0.grain": [
+     "Nope"
+    ]
+   },
+   "path": "aggregates[0].grain[0]"
+  },
+  {
+   "name": "an aggregate's grain names a date level of an attribute with no dates",
+   "verdict": "error",
+   "set": {
+    "aggregates.0.grain": [
+     "Cliente.year"
+    ]
+   },
+   "path": "aggregates[0].grain[0]"
+  },
+  {
+   "name": "an aggregate's grain has an element twice",
+   "verdict": "error",
+   "set": {
+    "aggregates.0.grain": [
+     "Regione",
+     "Regione"
+    ]
+   },
+   "path": "aggregates[0].grain[1]"
+  },
+  {
+   "name": "an aggregate's grain has an empty name",
+   "verdict": "error",
+   "set": {
+    "aggregates.0.grain": [
+     ""
+    ]
+   },
+   "path": "aggregates[0].grain[0]"
+  },
+  {
+   "name": "an aggregate's grain has a number",
+   "verdict": "error",
+   "set": {
+    "aggregates.0.grain": [
+     3
+    ]
+   },
+   "path": "aggregates[0].grain[0]"
+  },
+  {
+   "name": "an aggregate's grain has 17 elements",
+   "verdict": "error",
+   "set": {
+    "aggregates.0.grain": [
+     "Data ordine.year",
+     "Data ordine.quarter",
+     "Data ordine.month",
+     "Data ordine.day",
+     "Data ordine.week",
+     "Regione",
+     "Cliente",
+     "Fascia",
+     "Regione",
+     "Regione",
+     "Regione",
+     "Regione",
+     "Regione",
+     "Regione",
+     "Regione",
+     "Regione",
+     "Regione"
+    ]
+   },
+   "path": "aggregates[0].grain"
+  },
+  {
+   "name": "an aggregate's grain is beyond a many join",
+   "verdict": "error",
+   "set": {
+    "tables.1.join.many": true,
+    "aggregates.0.grain": [
+     "Regione"
+    ]
+   },
+   "path": "aggregates[0].grain[0]"
+  },
+  {
+   "name": "an aggregate's name has a dot",
+   "verdict": "error",
+   "set": {
+    "aggregates.0.name": "per.regione"
+   },
+   "gateway_only": "the engine does not use the characters of an aggregate's name",
+   "path": "aggregates[0].name"
+  },
+  {
+   "name": "more than 20 aggregates",
+   "verdict": "error",
+   "set": {
+    "aggregates": [
+     {
+      "name": "a0",
+      "grain": [
+       "Regione"
+      ]
+     },
+     {
+      "name": "a1",
+      "grain": [
+       "Regione"
+      ]
+     },
+     {
+      "name": "a2",
+      "grain": [
+       "Regione"
+      ]
+     },
+     {
+      "name": "a3",
+      "grain": [
+       "Regione"
+      ]
+     },
+     {
+      "name": "a4",
+      "grain": [
+       "Regione"
+      ]
+     },
+     {
+      "name": "a5",
+      "grain": [
+       "Regione"
+      ]
+     },
+     {
+      "name": "a6",
+      "grain": [
+       "Regione"
+      ]
+     },
+     {
+      "name": "a7",
+      "grain": [
+       "Regione"
+      ]
+     },
+     {
+      "name": "a8",
+      "grain": [
+       "Regione"
+      ]
+     },
+     {
+      "name": "a9",
+      "grain": [
+       "Regione"
+      ]
+     },
+     {
+      "name": "a10",
+      "grain": [
+       "Regione"
+      ]
+     },
+     {
+      "name": "a11",
+      "grain": [
+       "Regione"
+      ]
+     },
+     {
+      "name": "a12",
+      "grain": [
+       "Regione"
+      ]
+     },
+     {
+      "name": "a13",
+      "grain": [
+       "Regione"
+      ]
+     },
+     {
+      "name": "a14",
+      "grain": [
+       "Regione"
+      ]
+     },
+     {
+      "name": "a15",
+      "grain": [
+       "Regione"
+      ]
+     },
+     {
+      "name": "a16",
+      "grain": [
+       "Regione"
+      ]
+     },
+     {
+      "name": "a17",
+      "grain": [
+       "Regione"
+      ]
+     },
+     {
+      "name": "a18",
+      "grain": [
+       "Regione"
+      ]
+     },
+     {
+      "name": "a19",
+      "grain": [
+       "Regione"
+      ]
+     },
+     {
+      "name": "a20",
+      "grain": [
+       "Regione"
+      ]
+     }
+    ]
+   },
+   "path": "aggregates"
+  },
+  {
+   "name": "an aggregate in a live model",
+   "verdict": "error",
+   "set": {
+    "mode": "live"
+   },
+   "unset": [
+    "materialized"
+   ],
+   "gateway_only": "the engine does not read the mode",
+   "path": "aggregates"
+  },
+  {
+   "name": "a model with a number for the attributes",
+   "verdict": "error",
+   "set": {
+    "attributes": 3
+   },
+   "path": "aggregates[0].grain[0]"
+  },
+  {
+   "name": "an attribute is not an object",
+   "verdict": "error",
+   "set": {
+    "attributes.0": 3
+   },
+   "path": "attributes[0]"
+  },
+  {
+   "name": "a measure is not an object",
+   "verdict": "error",
+   "set": {
+    "measures.0": "SUM(x)"
+   },
+   "path": "measures[0]"
+  },
+  {
+   "name": "the tables are not a list",
+   "verdict": "error",
+   "set": {
+    "tables": {
+     "a": 1
+    }
+   },
+   "path": "attributes[0].table"
+  },
+  {
+   "name": "the facts are not an object",
+   "verdict": "error",
+   "set": {
+    "facts": "sales"
+   },
+   "path": "attributes[3].table"
+  }
+ ]
+}

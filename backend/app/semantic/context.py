@@ -104,6 +104,17 @@ def key_moves(model: Model, grain: list[str], date_attr: str) -> dict[int, str]:
     return out
 
 
+def has_day_level(model: Model, grain: list[str], date_attr: str) -> bool:
+    """Whether the grain has the day of the date, or the date itself: only then does a day tell the period exactly, and an attribute
+    calculated from the date (a weekday) adds nothing to it. With a month or a week the attribute may still split the period (the
+    mondays of a month), and a week keeps the weekday anyway (364 days)."""
+    for n in grain:
+        found = _date_levels(model, n)
+        if found is not None and found[0] == date_attr and found[1] in ("day", None):
+            return True
+    return False
+
+
 def shifted(model: Model, f: dict, date_attr: str) -> bool:
     """Whether a filter of the question is on the date PREVIOUSYEAR follows (any level of it, or the date)."""
     found = _date_levels(model, f.get("attribute"))
