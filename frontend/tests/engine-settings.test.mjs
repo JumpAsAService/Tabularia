@@ -10,7 +10,7 @@ import { register } from 'node:module'
 
 register('./alias-hooks.mjs', import.meta.url)
 const { TEXT_FORMATS } = await import('../composables/useEngineSettings.ts')
-const { fromEngine } = await import('../composables/usePanelSettings.ts')
+const { fromEngine, GROUPS } = await import('../composables/usePanelSettings.ts')
 
 const SAMPLES = {
   host: { good: ['ch.example.com', '10.0.0.7', '::1', 'chpanel'], bad: ['https://ch.example.com', 'ch.example.com/db', 'ch example', 'ch.example.com:8443/x', '---'] },
@@ -44,4 +44,15 @@ test('a text reaches the panel with its length as limit, a secret as set or not'
     choices: ['s3', 'push'], rollout: ['engine'], min: 0, max: 0, env_var: 'CLICKHOUSE_EXTERNAL__TRANSPORT', env_value: 's3',
     value: null, applied: null, updated_at: null, updated_by: null }, [])
   assert.deepEqual(transport.choices, ['s3', 'push'])
+})
+
+// every group of the gateway's items (gateway-go/internal/settings/panel_items.go) has its box on the page: an item of
+// a group missing from GROUPS is listed by the API and shown nowhere (the semantic models' preview switch was)
+test('every group of the gateway panel items has a box on the page', async () => {
+  const { readFileSync } = await import('node:fs')
+  const go = readFileSync(new URL('../../gateway-go/internal/settings/panel_items.go', import.meta.url), 'utf8')
+  const groups = new Set([...go.matchAll(/\b[a-zA-Z]+\("[a-z0-9_.]+", "([a-z_]+)"/g)].map((m) => m[1]))
+  assert.ok(groups.has('semantic') && groups.size > 10, [...groups].join(' '))
+  const shown = new Set([...GROUPS.gateway, ...GROUPS.kubernetes])
+  for (const g of groups) assert.ok(shown.has(g), `the group «${g}» has no box in GROUPS`)
 })
