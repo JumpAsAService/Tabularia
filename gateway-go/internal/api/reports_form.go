@@ -1,6 +1,8 @@
 package api
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sync"
@@ -99,6 +101,11 @@ type fieldsOut struct {
 	Rows    *json64         `json:"rows,omitempty"`
 	Over    *bool           `json:"over,omitempty"`
 	MaxRows *json64         `json:"max_rows,omitempty"`
+	// of a dataset from a model (docs/specs/semantic-model-consumers.md, «The designers»): the first rows of the answer, what
+	// the model says when the answer has nothing to show the reader (`no_rows_visible`), and what stopped the question
+	Preview      []any  `json:"preview,omitempty"`
+	Notice       string `json:"notice,omitempty"`
+	PreviewError string `json:"preview_error,omitempty"`
 }
 
 type json64 = int64
@@ -149,6 +156,12 @@ func (h *objectsAPI) fields(w http.ResponseWriter, r *http.Request, p *auth.Prin
 func (h *objectsAPI) fieldsOf(w http.ResponseWriter, r *http.Request, c *perm.Checker, raw []byte, def pyjson.Object, dataset, slot string) {
 	ctx := r.Context()
 	rs := h.resolver(c)
+	if src := datasetSource(def, dataset); src != nil {
+		if kind, _ := src.Get("kind"); kind == "semantic_model" {
+			h.modelFieldsOf(w, r, c, rs, raw, def, src, dataset, slot, !asksNoCount(raw))
+			return
+		}
+	}
 	toCount, err := rs.ToCount(ctx, def, dataset)
 	if err != nil {
 		h.writeErr(w, r, raw, err)
@@ -181,4 +194,94 @@ func (h *objectsAPI) fieldsOf(w http.ResponseWriter, r *http.Request, c *perm.Ch
 		out.Rows, out.Over, out.MaxRows = &rv, &ov, &mv
 	}
 	server.JSON(w, http.StatusOK, out)
+}
+
+// datasetSource is the `source` of the dataset of that name, nil when the definition has none.
+func datasetSource(def pyjson.Object, dataset string) pyjson.Object {
+	datasets, _ := def.Get("datasets")
+	list, _ := datasets.([]any)
+	for _, d := range list {
+		o, _ := d.(pyjson.Object)
+		if name, _ := o.Get("name"); name == dataset {
+			v, _ := o.Get("source")
+			s, _ := v.(pyjson.Object)
+			return s
+		}
+	}
+	return nil
+}
+
+// modelFieldsOf is fields of a dataset that asks a semantic model (docs/specs/semantic-model-consumers.md, «The designers»):
+// the columns are what the model's describe says, with the role and the roll-up of each, nothing read; the question is then
+// asked, as a dataset reads it with the parameters' defaults, so that the rows are counted and the first of them shown. A
+// question that cannot be asked is said in the answer (`preview_error`), not as a refusal of the columns.
+func (h *objectsAPI) modelFieldsOf(w http.ResponseWriter, r *http.Request, c *perm.Checker, rs *reports.Resolver, raw []byte,
+	def, src pyjson.Object, dataset, slot string, count bool) {
+	ctx := r.Context()
+	cols, err := semanticDatasets{h.d}.Describe(ctx, c, src)
+	if err != nil {
+		h.writeErr(w, r, raw, err)
+		return
+	}
+	out := fieldsOut{Dataset: dataset, Fields: []reports.Field{}}
+	for _, f := range reports.ModelFields(cols) {
+		o, _ := f.(pyjson.Object)
+		name, _ := o.Get("name")
+		typ, _ := o.Get("type")
+		model, _ := o.Get("model")
+		n, _ := name.(string)
+		t, _ := typ.(string)
+		out.Fields = append(out.Fields, reports.Field{Name: n, Type: t, Model: model})
+	}
+	if !count {
+		server.JSON(w, http.StatusOK, out)
+		return
+	}
+	toCount, err := rs.ToCount(ctx, def, dataset)
+	if err != nil {
+		if h.inOurWords != nil {
+			err = h.inOurWords(err)
+		}
+		out.PreviewError = previewRefusalText(err)
+		server.JSON(w, http.StatusOK, out)
+		return
+	}
+	if toCount != nil {
+		counted, said := rs.CountModel(ctx, toCount, slot+":count")
+		out.PreviewError = said
+		if counted != nil {
+			rows, _ := counted.Get("rows")
+			over, _ := counted.Get("over")
+			maxRows, _ := counted.Get("max_rows")
+			rv, ov, mv := rows.(int64), over.(bool), maxRows.(int64)
+			out.Rows, out.Over, out.MaxRows = &rv, &ov, &mv
+			if p, ok := counted.Get("preview"); ok {
+				out.Preview, _ = p.([]any)
+			}
+			if n, ok := counted.Get("notice"); ok {
+				out.Notice, _ = n.(string)
+			}
+		}
+	}
+	server.JSON(w, http.StatusOK, out)
+}
+
+// asksNoCount is a request that says `"count": false`: the columns of a dataset from a model and nothing read (what the
+// designer wants when a field is dropped on a tile, to know its class without asking the model a question).
+func asksNoCount(raw []byte) bool {
+	var asked struct {
+		Count *bool `json:"count"`
+	}
+	return json.Unmarshal(raw, &asked) == nil && asked.Count != nil && !*asked.Count
+}
+
+// previewRefusalText is what a refusal says, in its words; any other error is said in general ones.
+func previewRefusalText(err error) string {
+	var ref *reports.Refusal
+	if errors.As(err, &ref) {
+		if d, ok := ref.Detail.(string); ok {
+			return d
+		}
+	}
+	return "The model could not be asked now: try again in a moment"
 }

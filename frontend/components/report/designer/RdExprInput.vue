@@ -15,6 +15,7 @@ import {
   functionsFor, sigFor, callAt, checkExpression, completionAt, highlightTokens, stillWriting, type ExprError, type TokenKind,
 } from '~/composables/reportExpressions'
 import { fieldRef, type DField } from '~/composables/reportDesignModel'
+import { problemSentence } from '~/composables/semanticDatasets'
 import RdFieldIcon from '~/components/report/designer/RdFieldIcon.vue'
 
 const props = defineProps<{
@@ -96,9 +97,9 @@ const localMessage = (e: ExprError) => {
 /** what is shown: the save's verdict first, then ours (at once, in the interface's
  *  language), then the live check's */
 const shown = computed(() => {
-  if (props.problem) return { message: props.problem.message, pos: props.problem.pos, length: props.problem.length, server: true }
+  if (props.problem) return { message: problemSentence(props.problem, t), pos: props.problem.pos, length: props.problem.length, server: true }
   if (localError.value) return { message: localMessage(localError.value), pos: localError.value.pos, length: localError.value.length, server: false }
-  if (props.live && !writing.value) return { message: props.live.message, pos: props.live.pos, length: props.live.length, server: false }
+  if (props.live && !writing.value) return { message: problemSentence(props.live, t), pos: props.live.pos, length: props.live.length, server: false }
   return null
 })
 

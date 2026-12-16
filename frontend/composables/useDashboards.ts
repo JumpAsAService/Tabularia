@@ -2,6 +2,7 @@
 // (docs/specs/dashboards.md). The rules are the gateway's (routes/dashboards.py): VIEW opens a
 // dashboard, EDIT changes it; what a tile reads is checked with the reader's rights.
 // a type only: useApi.ts reaches Nuxt at import time, and the tests load this module bare
+import type { FieldsRead } from '~/composables/useReportDesign'
 import type { Page } from '~/composables/useApi'
 import type { CommentMoment, TileComment } from '~/composables/dashboardComments'
 import {
@@ -194,9 +195,9 @@ export function useDashboards() {
     parametersOf: (id: number, definition: DashboardDefinition, params: ReportParams, signal?: AbortSignal) =>
       apiFetch<ReportParameter[]>(`/dashboards/${id}/parameters`, { method: 'POST', body: { definition, params }, signal }),
     /** a dataset's columns as the data has them, and its rows counted when they can be */
-    fields: (id: number, dataset: string, definition: unknown) =>
-      apiFetch<{ dataset: string; fields: { name: string; type: string }[]; rows?: number; over?: boolean; max_rows?: number }>(`/dashboards/${id}/fields`, {
-        method: 'POST', body: { dataset, definition },
+    fields: (id: number, dataset: string, definition: unknown, opts: { count?: boolean } = {}) =>
+      apiFetch<FieldsRead>(`/dashboards/${id}/fields`, {
+        method: 'POST', body: { dataset, definition, ...(opts.count === false ? { count: false } : {}) },
       }),
     duplicate: (id: number) => apiFetch<DashboardDetail>(`/dashboards/${id}/duplicate`, { method: 'POST' }),
     remove: (id: number) => apiFetch<void>(`/dashboards/${id}`, { method: 'DELETE' }),

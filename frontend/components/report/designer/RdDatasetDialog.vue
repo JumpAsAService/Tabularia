@@ -8,18 +8,23 @@
 // in a filter it is chosen from the report's list, and written `{name}` in the definition.
 import { computed, defineAsyncComponent, inject, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Database, FileCode, LoaderCircle, Plus, RefreshCw, Table2, Trash2, View } from 'lucide-vue-next'
+import { Boxes, Database, FileCode, LoaderCircle, Plus, RefreshCw, Table2, TriangleAlert, Trash2, View } from 'lucide-vue-next'
 import Modal from '~/components/ui/Modal.vue'
 import Select from '~/components/ui/Select.vue'
 import RdExprInput from '~/components/report/designer/RdExprInput.vue'
 import RdFieldIcon from '~/components/report/designer/RdFieldIcon.vue'
 import RdRowCount from '~/components/report/designer/RdRowCount.vue'
 import RdSeg from '~/components/report/designer/RdSeg.vue'
+import SemanticQuestionPicker from '~/components/semantic/SemanticQuestionPicker.vue'
+import SmFields from '~/components/semantic/SmFields.vue'
 import { ON_A_BOARD, useDesign, useDesignWords } from '~/composables/reportDesignStore'
-import { useReportDesign } from '~/composables/useReportDesign'
+import { useReportDesign, type FieldsRead } from '~/composables/useReportDesign'
 import { DB_TYPES, useConnections, type ConnectionInfo } from '~/composables/useConnections'
 import { useDatasources, type DatasourceInfo } from '~/composables/useDatasources'
 import { useSavedViews, type SavedView } from '~/composables/useSavedViews'
+import { useSemanticModels, type SemanticModel } from '~/composables/useSemanticModels'
+import { attributeKind, columnTypeIn, emptyQuestion, placeField, placeHierarchy, type PanelQuestion, type SmModel } from '~/composables/semanticDesign'
+import { isModelSource, questionOfSource, sourceOfQuestion } from '~/composables/semanticDatasets'
 import {
   QUERYABLE_DB_TYPES, catalogDialect, sqlIdent, sqlName, sqlTableRef, useSqlScripts, type SqlCatalogItem, type SqlScript, type SqlTable,
 } from '~/composables/useSqlScripts'
@@ -39,7 +44,7 @@ const props = defineProps<{
   name: string | null
   reportId: number | null
   /** how the fields are read, when what is edited is not a report */
-  readFields?: (dataset: string, definition: any) => Promise<{ fields: DField[]; rows?: number; over?: boolean; max_rows?: number }>
+  readFields?: (dataset: string, definition: any) => Promise<FieldsRead>
 }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'applied', name: string): void }>()
 const store = useDesign()
@@ -61,6 +66,9 @@ interface Draft {
   datasource_id: number | null
   view_id: number | null
   script_id: number | null
+  /** a dataset from a model: which one, and the question of its wells */
+  model_id: number | null
+  question: PanelQuestion
   filters: DFilter[]
   calculated: DCalculated[]
   fields: DField[]
@@ -91,6 +99,8 @@ function fromDataset(d: DDataset | null): Draft {
     datasource_id: s?.kind === 'datasource' ? s.datasource_id : null,
     view_id: s?.kind === 'view' ? s.view_id : null,
     script_id: s?.kind === 'sql_script' ? s.script_id : null,
+    model_id: isModelSource(s) ? s.model_id : null,
+    question: isModelSource(s) ? questionOfSource(s) : emptyQuestion(),
     filters: (JSON.parse(JSON.stringify((s && 'filters' in s && s.filters) || [])) as DFilter[]).map(meant),
     calculated: JSON.parse(JSON.stringify(d?.calculated ?? [])),
     fields: JSON.parse(JSON.stringify(d?.fields ?? [])),
@@ -117,6 +127,10 @@ watch(() => props.open, (o) => {
   fieldsFor.value = d ? JSON.stringify(d.source) : ''
   counted.value = d ? store.rowCounts.value[d.name] ?? null : null
   refreshError.value = ''
+  preview.value = null
+  previewError.value = ''
+  costAsked.value = false
+  costConfirmed.value = false
   opNotes.value = new Map()
   loadLists()
 }, { immediate: true })
@@ -127,6 +141,7 @@ const catalog = ref<SqlCatalogItem[]>([])
 const datasources = ref<DatasourceInfo[]>([])
 const views = ref<SavedView[]>([])
 const scripts = ref<SqlScript[]>([])
+const models = ref<SemanticModel[]>([])
 const listsRead = ref(false)
 let loaded = false
 async function loadLists() {
@@ -135,14 +150,15 @@ async function loadLists() {
   folderPaths.load()
   loadCatalog()
   const sql = useSqlScripts()
-  const [c, cat, ds, vw, sc] = await Promise.allSettled([
-    useConnections().list(), sql.catalog(), useDatasources().list(), useSavedViews().list(), sql.list(),
+  const [c, cat, ds, vw, sc, sm] = await Promise.allSettled([
+    useConnections().list(), sql.catalog(), useDatasources().list(), useSavedViews().list(), sql.list(), useSemanticModels().list(),
   ])
   if (c.status === 'fulfilled') connections.value = c.value.filter((x) => QUERYABLE_DB_TYPES.includes(x.db_type))
   if (cat.status === 'fulfilled') catalog.value = cat.value
   if (ds.status === 'fulfilled') datasources.value = ds.value
   if (vw.status === 'fulfilled') views.value = vw.value
   if (sc.status === 'fulfilled') scripts.value = sc.value
+  if (sm.status === 'fulfilled') models.value = sm.value
   listsRead.value = cat.status === 'fulfilled' && ds.status === 'fulfilled' && c.status === 'fulfilled'
 }
 
@@ -153,6 +169,7 @@ const kinds = computed(() => [
   { value: 'datasource', label: t('reportDesigner.dataset.kindDatasource'), icon: Database },
   { value: 'view', label: t('reportDesigner.dataset.kindView'), icon: View },
   { value: 'sql_script', label: t('reportDesigner.dataset.kindScript'), icon: Table2 },
+  { value: 'semantic_model', label: t('reportDesigner.dataset.kindModel'), icon: Boxes },
 ])
 const dbLabel = (dbType: string) => DB_TYPES.find((d) => d.value === dbType)?.label ?? dbType
 const sourceOptions = computed(() => [
@@ -166,7 +183,65 @@ const engineOptions = computed(() => [
 ])
 const datasourceOptions = computed(() => datasources.value.map((d) => ({ value: d.id, label: d.name, hint: folderPaths.pathOf(d.project_id) ?? '' })))
 const viewOptions = computed(() => views.value.map((v) => ({ value: v.id, label: v.name, hint: v.datasource_name ?? '' })))
+// the models this person may read, published at least once: a dataset always asks the published version
+const modelOptions = computed(() => models.value.filter((m) => m.published_version != null)
+  .map((m) => ({ value: m.id, label: m.name, hint: folderPaths.pathOf(m.project_id) ?? '' })))
 const scriptOptions = computed(() => scripts.value.map((s) => ({ value: s.id, label: s.name, hint: folderPaths.pathOf(s.project_id) ?? '' })))
+
+// ── a dataset from a model: the published version's names, for the wells ──
+const modelApi = useSemanticModels()
+const modelLoaded = ref<{ id: number; model: SmModel; engine: string | null } | null>(null)
+const modelError = ref('')
+const modelLoading = ref(false)
+let modelToken = 0
+watch(() => (draft.value?.kind === 'semantic_model' ? draft.value.model_id : null), async (id) => {
+  const token = ++modelToken
+  modelError.value = ''
+  if (id == null) { modelLoaded.value = null; return }
+  if (modelLoaded.value?.id === id) return
+  modelLoaded.value = null
+  modelLoading.value = true
+  try {
+    const listed = models.value.find((m) => m.id === id) ?? (await modelApi.get(id))
+    if (listed.published_version == null) throw new Error(t('reportDesigner.dataset.modelNotPublished'))
+    const version = await modelApi.version(id, listed.published_version)
+    if (token !== modelToken) return
+    modelLoaded.value = { id, model: version.model, engine: (version.model as SmModel).engine ?? null }
+  } catch (e) {
+    if (token === modelToken) modelError.value = errMessage(e)
+  } finally {
+    if (token === modelToken) modelLoading.value = false
+  }
+}, { immediate: true })
+const columnTypes = computed(() => (modelLoaded.value ? columnTypeIn(modelLoaded.value.model, datasources.value as any) : () => undefined))
+const kindOfAttribute = (a: string) => (modelLoaded.value ? attributeKind(modelLoaded.value.model, a, columnTypes.value) : 'unknown')
+const placeInQuestion = (area: 'rows' | 'values' | 'columns', name: string) => {
+  if (draft.value) draft.value.question = placeField(draft.value.question, area, name)
+}
+const placeLevels = (name: string) => {
+  if (draft.value && modelLoaded.value) draft.value.question = placeHierarchy(draft.value.question, modelLoaded.value.model, name)
+}
+/** A parameter the question's filters name that the definition does not have (a placeholder is a value, not a parameter). */
+const modelFilterProblem = computed(() => {
+  const d = draft.value
+  if (!d || d.kind !== 'semantic_model') return ''
+  for (const f of d.question.filters) {
+    for (const text of [f.text, f.to ?? '']) {
+      const written = paramWritten(text.trim(), paramNames.value)
+      if (written && !written.exists) {
+        return written.near ? t('reportDesigner.dataset.noParamNear', { name: written.name, near: written.near }) : t('reportDesigner.dataset.noParam', { name: written.name })
+      }
+    }
+  }
+  return ''
+})
+// a model asked on an engine that is somewhere else costs what it reads: said before the first question is asked
+const REMOTE_ENGINES = ['clickhouse', 'bigquery']
+const remoteEngine = computed(() => !!modelLoaded.value?.engine && REMOTE_ENGINES.includes(modelLoaded.value.engine))
+const costAsked = ref(false)
+const costConfirmed = ref(false)
+const preview = ref<{ rows: Record<string, unknown>[]; notice: string } | null>(null)
+const previewError = ref('')
 
 // ── the SQL's completion: the catalog, or the connection's tables ──
 const connection = computed(() => connections.value.find((c) => c.id === draft.value?.connection_id) ?? null)
@@ -281,6 +356,13 @@ const sourceError = computed(() => {
   if (d.kind === 'datasource' && d.datasource_id == null) return t('reportDesigner.dataset.needDatasource')
   if (d.kind === 'view' && d.view_id == null) return t('reportDesigner.dataset.needView')
   if (d.kind === 'sql_script' && d.script_id == null) return t('reportDesigner.dataset.needScript')
+  if (d.kind === 'semantic_model') {
+    if (d.model_id == null) return t('reportDesigner.dataset.needModel')
+    if (modelError.value) return modelError.value
+    if (!modelLoaded.value) return t('reportDesigner.dataset.modelLoading')
+    if (!d.question.rows.length && !d.question.values.length) return t('reportDesigner.dataset.needQuestion')
+    return modelFilterProblem.value
+  }
   return (d.kind === 'datasource' || d.kind === 'view') && d.filters.some((f) => f.column && filterError(f)) ? t('reportDesigner.dataset.fixFilter') : ''
 })
 const serverProblems = computed(() => (original.value ? store.problems.value.filter((p) => p.dataset === original.value) : []))
@@ -292,6 +374,7 @@ function built(): DDataset | null {
   if (d.kind === 'sql') source = { kind: 'sql', sql: d.sql, connection_id: d.connection_id, engine: d.connection_id == null ? d.engine : null }
   else if (d.kind === 'datasource') source = { kind: 'datasource', datasource_id: d.datasource_id!, filters: d.filters.filter((f) => f.column) }
   else if (d.kind === 'view') source = { kind: 'view', view_id: d.view_id!, filters: d.filters.filter((f) => f.column) }
+  else if (d.kind === 'semantic_model') source = sourceOfQuestion(d.model_id!, d.question, modelLoaded.value?.model ?? {}, columnTypes.value)
   else source = { kind: 'sql_script', script_id: d.script_id! }
   return {
     name: d.name, source, fields: d.fields,
@@ -305,6 +388,9 @@ const refreshError = ref('')
 async function refreshFields() {
   const ds = built()
   if (!ds || props.reportId == null || nameError.value || sourceError.value) return
+  // the question is really asked on the model's engine: said before it is, on one that charges for what it reads
+  if (draft.value?.kind === 'semantic_model' && remoteEngine.value && !costConfirmed.value) { costAsked.value = true; return }
+  costAsked.value = false
   refreshing.value = true
   refreshError.value = ''
   try {
@@ -315,6 +401,8 @@ async function refreshFields() {
     const got = await (props.readFields ? props.readFields(ds.name, def) : designApi.fields(props.reportId, ds.name, def))
     if (draft.value) draft.value.fields = got.fields
     fieldsFor.value = JSON.stringify(ds.source)
+    preview.value = got.preview ? { rows: got.preview, notice: got.notice ?? '' } : null
+    previewError.value = got.preview_error ?? ''
     const count = rowCountOf(got)
     counted.value = count ? { ...count, source: sourceKey(ds.source) } : null
   } catch (e) {
@@ -350,6 +438,15 @@ function apply() {
   emit('close')
 }
 
+function confirmCost() {
+  costConfirmed.value = true
+  refreshFields()
+}
+/** the preview, while the draft's question is the one it answered */
+const previewShown = computed(() => (preview.value && fieldsFor.value === JSON.stringify(built()?.source) ? preview.value : null))
+const previewColumns = computed(() => (draft.value?.fields ?? []).map((f) => f.name))
+const cell = (v: unknown) => (v == null ? '' : typeof v === 'number' ? new Intl.NumberFormat(undefined, { maximumFractionDigits: 6 }).format(v) : String(v))
+
 const params = computed(() => store.doc.value.parameters)
 const braced = (name: string) => `{${name}}`
 const calcProblem = (i: number) => serverProblems.value.find((p) => samePath(p.path, `calculated[${i}]`)) ?? null
@@ -367,7 +464,7 @@ const rowCount = computed(() => countFor(counted.value, built()?.source))
 </script>
 
 <template>
-  <Modal :open="open" :title="name ? $t('reportDesigner.dataset.editTitle', { name }) : $t('reportDesigner.dataset.newTitle')" :width="780" @close="closing">
+  <Modal :open="open" :title="name ? $t('reportDesigner.dataset.editTitle', { name }) : $t('reportDesigner.dataset.newTitle')" :width="draft?.kind === 'semantic_model' ? 960 : 780" @close="closing">
     <div v-if="draft" class="rdd">
       <div v-for="(p, i) in serverProblems" :key="i" class="rdd-alert" role="alert">{{ p.path ? `${p.path}: ` : '' }}{{ p.message }}</div>
       <div class="rp-row">
@@ -438,6 +535,24 @@ const rowCount = computed(() => countFor(counted.value, built()?.source))
         </div>
       </template>
 
+      <!-- a question to a semantic model: its wells, as the model's page has them -->
+      <template v-else-if="draft.kind === 'semantic_model'">
+        <label class="rp-f">
+          <span>{{ $t('reportDesigner.dataset.model') }}</span>
+          <Select :model-value="draft.model_id" :options="modelOptions" searchable :placeholder="$t('reportDesigner.dataset.choose')" :aria-label="$t('reportDesigner.dataset.model')"
+                  @update:model-value="draft.model_id = $event; draft.question = emptyQuestion()" />
+        </label>
+        <p v-if="modelOptions.length === 0 && listsRead" class="rp-help" role="status">{{ $t('reportDesigner.dataset.noModels') }}</p>
+        <p v-if="modelError" class="rp-err" role="alert">{{ modelError }}</p>
+        <p v-else-if="modelLoading" class="rp-help" role="status"><LoaderCircle :size="12" class="spin" /> {{ $t('reportDesigner.dataset.modelLoading') }}</p>
+        <div v-if="modelLoaded" class="rdd-model">
+          <aside class="rdd-mfields" :aria-label="$t('semanticDesigner.fieldsBand')"><SmFields :model="modelLoaded.model" @place="placeInQuestion" @place-hierarchy="placeLevels" /></aside>
+          <SemanticQuestionPicker v-model:question="draft.question" :model="modelLoaded.model" :kind-of="kindOfAttribute" :columns="false" />
+        </div>
+        <p class="rp-help">{{ $t('reportDesigner.dataset.modelHelp') }}</p>
+        <p v-if="draft.question.columns.length" class="rp-help">{{ $t('reportDesigner.dataset.modelNoColumns') }}</p>
+      </template>
+
       <!-- a saved SQL script -->
       <template v-else>
         <label class="rp-f">
@@ -467,14 +582,29 @@ const rowCount = computed(() => countFor(counted.value, built()?.source))
         <div class="rp-lhead">
           <span>{{ $t('reportDesigner.dataset.fields', { n: draft.fields.length }) }}</span>
           <button type="button" class="mini" :disabled="refreshing || reportId == null || !!nameError || !!sourceError" @click="refreshFields">
-            <LoaderCircle v-if="refreshing" :size="12" class="spin" /><RefreshCw v-else :size="12" /> {{ $t('reportDesigner.data.refreshFields') }}
+            <LoaderCircle v-if="refreshing" :size="12" class="spin" /><RefreshCw v-else :size="12" /> {{ draft.kind === 'semantic_model' ? $t('reportDesigner.dataset.previewModel') : $t('reportDesigner.data.refreshFields') }}
           </button>
         </div>
+        <p v-if="costAsked" class="rdd-cost" role="alert" data-model-cost>
+          <TriangleAlert :size="13" aria-hidden="true" /> <span>{{ $t('reportDesigner.dataset.modelCost', { engine: modelLoaded?.engine ?? '' }) }}</span>
+          <button type="button" class="mini" data-model-cost-go @click="confirmCost">{{ $t('reportDesigner.dataset.modelCostGo') }}</button>
+        </p>
         <p v-if="refreshError" class="rp-err" role="alert">{{ refreshError }}</p>
         <RdRowCount v-else :count="rowCount" />
+        <p v-if="previewError" class="rp-err" role="alert" data-model-preview-error>{{ previewError }}</p>
+        <p v-else-if="previewShown?.notice === 'no_rows_visible'" class="rp-help" role="status">{{ $t('semanticDesigner.noRowsVisible') }}</p>
+        <div v-else-if="previewShown && previewShown.rows.length" class="rdd-preview" tabindex="0" :aria-label="$t('reportDesigner.dataset.previewRows', { n: previewShown.rows.length })" data-model-preview>
+          <table>
+            <thead><tr><th v-for="c in previewColumns" :key="c" scope="col">{{ c }}</th></tr></thead>
+            <tbody><tr v-for="(r, i) in previewShown.rows" :key="i"><td v-for="c in previewColumns" :key="c">{{ cell(r[c]) }}</td></tr></tbody>
+          </table>
+        </div>
         <p v-if="!refreshError && !draft.fields.length" class="rp-help">{{ $t('reportDesigner.dataset.fieldsHelp') }}</p>
         <ul v-else class="rdd-fields">
-          <li v-for="f in draft.fields" :key="f.name"><RdFieldIcon :type="f.type" :size="12" /> <span class="rdd-mono">{{ f.name }}</span></li>
+          <li v-for="f in draft.fields" :key="f.name">
+            <RdFieldIcon :type="f.type" :size="12" /> <span class="rdd-mono">{{ f.name }}</span>
+            <span v-if="f.model" class="rdd-role" :data-role="f.model.role">{{ $t(`reportDesigner.dataset.mf_${f.model.role}`) }}</span>
+          </li>
         </ul>
       </div>
     </div>
@@ -513,4 +643,15 @@ const rowCount = computed(() => countFor(counted.value, built()?.source))
   color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, transparent); border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
 }
 .rdd-grow { flex: 1; }
+.rdd-model { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 12px; align-items: start; min-height: 0; }
+.rdd-mfields { max-height: 420px; overflow: auto; border: 1px solid var(--border-soft); border-radius: var(--radius-control); background: var(--panel); }
+.rdd-cost { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0; padding: 6px 10px; border: 1px solid color-mix(in srgb, var(--warning) 50%, var(--border)); border-radius: var(--radius-control); color: var(--warning); font-size: 12px; line-height: 1.4; }
+.rdd-cost span { flex: 1 1 200px; min-width: 0; }
+.rdd-role { font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; padding: 0 5px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--panel-2); color: var(--muted); }
+.rdd-preview { max-height: 220px; overflow: auto; border: 1px solid var(--border-soft); border-radius: var(--radius-control); }
+.rdd-preview:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.rdd-preview table { border-collapse: collapse; width: 100%; font-size: 12px; }
+.rdd-preview th, .rdd-preview td { padding: 3px 8px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--border-soft); }
+.rdd-preview th { position: sticky; top: 0; background: var(--panel-2); font-weight: 600; color: var(--muted); }
+@media (max-width: 860px) { .rdd-model { grid-template-columns: minmax(0, 1fr); } }
 </style>

@@ -19,12 +19,16 @@ import { placeTile, sizeOfNew, tilesOf, type DTile, type TileKind } from '~/comp
 import { emptySlots, type TileSlots } from '~/composables/dashboardTiles'
 import type { CommentSlots } from '~/composables/dashboardComments'
 import { DRAG_TYPE, dragged, useDesign } from '~/composables/reportDesignStore'
+import { draggedFromModel, draggedSemantic, endSemanticDrag, semanticDragOf, type SemanticDragged } from '~/composables/semanticDrag'
+import type { SmModel } from '~/composables/semanticDesign'
 
 const props = defineProps<{ slots: TileSlots; ctx: KindCtx; ready: (tile: Record<string, any>) => boolean; comments?: CommentSlots }>()
 const emit = defineEmits<{
   (e: 'add-dataset'): void
   (e: 'insert', kind: TileKind, at?: { x: number; y: number }): void
   (e: 'drop-field', dataset: string, field: { name: string; type: string }, at: { x: number; y: number }, on: string | null): void
+  /** an item of a model's list dropped: on a tile (`on`) it joins its question, on the canvas it makes a tile */
+  (e: 'drop-model', model: { id: number; model: SmModel }, item: SemanticDragged, at: { x: number; y: number }, on: string | null): void
   (e: 'said', text: string): void
 }>()
 const store = useDesign()
@@ -218,19 +222,22 @@ function cellAt(e: DragEvent, w: number, h: number): { x: number; y: number } {
     y: Math.max(0, Math.round((e.clientY - r.top) / STEP_Y - h / 2)),
   }
 }
+/** an item dragged from a model's list (its own drag, not the panels'): kept with the model it comes from */
+const modelItemOf = (e: DragEvent) => (semanticDragOf(e) && draggedFromModel.value ? { from: draggedFromModel.value, item: draggedSemantic.value! } : null)
 function onDragOver(e: DragEvent) {
   const p = payloadOf(e)
-  if (!p || !board.value) return
+  const m = p ? null : modelItemOf(e)
+  if ((!p && !m) || !board.value) return
   e.preventDefault()
   if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
-  if (p.kind === 'field') {
+  if (m || p?.kind === 'field') {
     const r = board.value.getBoundingClientRect()
     const step = (r.width + GRID_GAP_PX) / GRID_COLUMNS
     const [cx, cy] = [Math.floor((e.clientX - r.left) / step), Math.floor((e.clientY - r.top) / STEP_Y)]
     const over = tiles.value.find((x) => cx >= x.grid.x && cx < x.grid.x + x.grid.w && cy >= x.grid.y && cy < x.grid.y + x.grid.h)
     if (over) { dropHint.value = { ...over.grid, on: over.id }; return }
     dropHint.value = { ...cellAt(e, 3, 3), w: 3, h: 3, on: null }
-  } else if (p.kind === 'insert') {
+  } else if (p?.kind === 'insert') {
     const size = sizeOfNew(p.type as TileKind)
     dropHint.value = { ...cellAt(e, size.w, size.h), ...size, on: null }
   }
@@ -241,9 +248,17 @@ function onDragLeave(e: DragEvent) {
 }
 function onDrop(e: DragEvent) {
   const p = payloadOf(e)
+  const m = p ? null : modelItemOf(e)
   const hint = dropHint.value
   dropHint.value = null
   dragged.value = null
+  if (m && hint) {
+    e.preventDefault()
+    emit('drop-model', m.from, m.item, { x: hint.x, y: hint.y }, hint.on)
+    draggedFromModel.value = null
+    endSemanticDrag()
+    return
+  }
   if (!p || !hint) return
   e.preventDefault()
   if (p.kind === 'insert') emit('insert', p.type as TileKind, { x: hint.x, y: hint.y })

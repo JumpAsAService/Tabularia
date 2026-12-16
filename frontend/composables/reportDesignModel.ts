@@ -146,7 +146,10 @@ export interface DComment extends DBase {
 }
 export type DItem = DText | DImage | DLine | DRect | DTable | DChart | DKpi | DComment
 
-export interface DField { name: string; type: string }
+/** What a dataset from a model says of a column (docs/specs/semantic-model-consumers.md, «The dataset from a model»): its
+ *  role, how a measure may be rolled up (`reagg`: null is never), and an attribute beyond a many-to-many join. */
+export interface DModelField { role: 'attribute' | 'measure'; reagg?: 'sum' | 'min' | 'max' | null; many?: boolean }
+export interface DField { name: string; type: string; model?: DModelField }
 export interface DCalculated { name: string; expr: string }
 export interface DFilter { column: string; op: string; value?: unknown }
 /** A filter of a model's question (docs/specs/semantic-model-consumers.md): an attribute of the model, not a column. */
@@ -306,14 +309,17 @@ export function totalKind(c: DColumn): TotalKind {
 }
 
 /** The totals a column can have: nothing to add up without a value, and a field of text,
- *  dates or true and false has no sum and no average. What it already has stays on the list. */
+ *  dates or true and false has no sum and no average, nor has a measure of a model that does not add up (its total is the model's,
+ *  asked at no grain: written by hand, or by the tile's «Add the total»). What it already has stays on the list. */
 export function totalChoices(c: DColumn, fields: DField[] | null | undefined): TotalKind[] {
   const value = c.value.trim()
   const field = fields?.find((f) => fieldRef(f.name) === value)
   const unsummable = !!field && ['text', 'date', 'boolean'].includes(fieldKind(field.type))
+  const notAdding = field?.model?.role === 'measure' && !field.model.reagg
   const fits = (kind: TotalKind) => {
     if (kind === 'none' || kind === 'custom') return true
     if (kind === totalKind(c)) return true
+    if (notAdding) return false
     return !!value && !(unsummable && (kind === 'sum' || kind === 'avg'))
   }
   return (['none', 'sum', 'avg', 'min', 'max', 'count', 'custom'] as TotalKind[]).filter(fits)
@@ -556,6 +562,8 @@ export interface DesignProblem {
   length: number
   /** what the property held when the server judged it: once it changes, the problem goes */
   seen?: string
+  /** what a tile says it is, when the server gave it one (`not_additive`) */
+  code?: string
 }
 
 function datasetName(def: DDefinition, key: string): string | null {
@@ -596,6 +604,7 @@ function one(def: DDefinition, raw: any): DesignProblem {
     message, item, dataset, parameter, path: where,
     pos: typeof raw?.pos === 'number' ? raw.pos : null,
     length: typeof raw?.length === 'number' ? raw.length : 0,
+    ...(typeof raw?.code === 'string' && raw.code ? { code: raw.code } : {}),
   }
 }
 

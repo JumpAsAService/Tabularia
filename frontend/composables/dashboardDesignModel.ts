@@ -7,6 +7,7 @@ import {
   columnFor, emptyDefinition, fieldKind, fieldRef, forCheck, forSave, problemsOf, type DDefinition, type DField, type DItem, type DesignProblem,
 } from '~/composables/reportDesignModel'
 import { freeSpot, type GridBox } from '~/composables/dashboardGrid'
+import { rolledUp } from '~/composables/semanticDatasets'
 // a type only: useDashboards.ts reaches the API
 import type { DashboardDefinition, DashboardPage } from '~/composables/useDashboards'
 
@@ -87,10 +88,13 @@ function freeTileId(doc: DDefinition, prefix: string): string {
   for (let i = 1; ; i++) if (!taken.has(`${prefix}${i}`)) return `${prefix}${i}`
 }
 
-const isNumber = (f: DField) => fieldKind(f.type) === 'number'
+/** A number to add up: a field of numbers, or a measure of a model (an attribute of a model is a way to group, a year included). */
+const isNumber = (f: DField) => (f.model ? f.model.role === 'measure' : fieldKind(f.type) === 'number')
 /** What a new tile adds up: the last field of numbers, which is seldom a code as the first often is. */
 const measureOf = (fields: DField[]) => [...fields].reverse().find(isNumber) ?? null
-const summed = (f: DField | null) => (f ? `SUM(${fieldRef(f.name)})` : 'COUNT()')
+/** What adds it up: `SUM`, or for a measure of a model the roll-up of its class (`MIN`, `MAX`), and for one that does not add up
+ *  its plain reference, the tile then offering to ask the model at its grain (semanticDatasets.ts). */
+const summed = (f: DField | null) => (f ? (f.model ? rolledUp(f) : `SUM(${fieldRef(f.name)})`) : 'COUNT()')
 const fieldsOfDataset = (doc: DDefinition, name: string) => doc.datasets.find((d) => d.name === name)?.fields ?? []
 
 /** A new tile, on the first dataset, with data on it from the start: what is added up and along what

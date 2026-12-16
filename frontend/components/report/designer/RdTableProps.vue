@@ -15,6 +15,7 @@ import RdSeg from '~/components/report/designer/RdSeg.vue'
 import RdSection from '~/components/report/designer/RdSection.vue'
 import RdStyleFields from '~/components/report/designer/RdStyleFields.vue'
 import { useDesign, useDesignWords } from '~/composables/reportDesignStore'
+import { problemSentence } from '~/composables/semanticDatasets'
 import { chooseTotal, hasTotals, totalChoices, totalKind, totalRowsOn, type DColumn, type DGroup, type DTable, type TotalKind } from '~/composables/reportDesignModel'
 import { groupName } from '~/composables/reportExpressions'
 
@@ -80,7 +81,8 @@ function setTotal(c: DColumn, kind: TotalKind) {
 }
 const totalProblem = (i: number) => {
   const at = `columns[${i}].total`
-  return store.problemAt(id.value, at)?.message ?? store.liveAt(id.value, at)?.message ?? null
+  const found = store.problemAt(id.value, at) ?? store.liveAt(id.value, at)
+  return found ? problemSentence(found, t) : null
 }
 const noTotals = computed(() => !props.item.matrix && !hasTotals(props.item))
 const alignOptions = computed(() => [

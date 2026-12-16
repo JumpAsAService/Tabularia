@@ -563,10 +563,12 @@ func neutral(p pyjson.Object, today reportparams.Date) any {
 	return v
 }
 
-// Field is a column of a dataset: its name and type.
+// Field is a column of a dataset: its name and type; a column of a dataset from a model also says what the model makes
+// of it (`model`: its role, how a measure may be rolled up, an attribute beyond a many-to-many join).
 type Field struct {
-	Name string `json:"name"`
-	Type string `json:"type"`
+	Name  string `json:"name"`
+	Type  string `json:"type"`
+	Model any    `json:"model,omitempty"`
 }
 
 // Fields is fields: the columns of a dataset, read with the person's rights; the parameters
@@ -615,7 +617,7 @@ func (rs *Resolver) Fields(ctx context.Context, def pyjson.Object, dataset, slot
 				var out []Field
 				for _, c := range list(v) {
 					if co, ok := c.(pyjson.Object); ok {
-						out = append(out, Field{pystr.Str(get(co, "name")), FieldType(pystr.Str(or(get(co, "dtype"), "")))})
+						out = append(out, Field{Name: pystr.Str(get(co, "name")), Type: FieldType(pystr.Str(or(get(co, "dtype"), "")))})
 					}
 				}
 				if out == nil {
@@ -649,7 +651,7 @@ func (rs *Resolver) Fields(ctx context.Context, def pyjson.Object, dataset, slot
 	out := []Field{}
 	for _, c := range list(or(get(obj(v), "columns"), []any{})) {
 		if co, ok := c.(pyjson.Object); ok {
-			out = append(out, Field{pystr.Str(get(co, "name")), FieldType(pystr.Str(or(get(co, "dtype"), "")))})
+			out = append(out, Field{Name: pystr.Str(get(co, "name")), Type: FieldType(pystr.Str(or(get(co, "dtype"), "")))})
 		}
 	}
 	return out, nil
@@ -733,6 +735,48 @@ func (rs *Resolver) ToCount(ctx context.Context, def pyjson.Object, dataset stri
 		return nil, err
 	}
 	return obj(get(resolved, dataset)), nil
+}
+
+// ModelSeconds is how long a dataset from a model is waited for in the designer's dialog: the question is really asked.
+const ModelSeconds = 60
+
+// CountModel is the count of a dataset that asks a model, ToCount resolved: the question is asked, as a dataset reads it,
+// and the engine answers the rows counted up to the cap it reads under and the first of them (`preview`). Unlike a plain
+// count, what is wrong is said, in the words of the model or the engine: the second answer, empty when all went well.
+func (rs *Resolver) CountModel(ctx context.Context, resolved pyjson.Object, slot string) (pyjson.Object, string) {
+	cctx, cancel := context.WithTimeout(ctx, (ModelSeconds+10)*time.Second)
+	defer cancel()
+	res, raw, err := rs.Engine.JSON(cctx, http.MethodPost, "/reports/count", pyjson.Object{{Key: "dataset", Value: resolved},
+		{Key: "slot", Value: slot}, {Key: "seconds", Value: int64(ModelSeconds)}})
+	if err != nil {
+		return nil, "The engine is not answering: try again in a moment"
+	}
+	v, err := pyjson.Loads(string(raw))
+	if err != nil {
+		return nil, "The engine is not answering: try again in a moment"
+	}
+	got, _ := v.(pyjson.Object)
+	if res.StatusCode >= 400 {
+		detail := pystr.Str(get(got, "detail"))
+		if res.StatusCode == http.StatusGatewayTimeout || detail == "" {
+			return nil, "The model took too long: ask at a coarser grain or filter more"
+		}
+		return nil, detail
+	}
+	rows, okR := pystr.Number(get(got, "rows"))
+	maxRows, okM := pystr.Number(get(got, "max_rows"))
+	if !okR || !okM {
+		return nil, ""
+	}
+	out := pyjson.Object{{Key: "rows", Value: int64(rows)}, {Key: "over", Value: pystr.Truthy(get(got, "over"))},
+		{Key: "max_rows", Value: int64(maxRows)}}
+	if p, ok := got.Get("preview"); ok {
+		out = append(out, pyjson.KV{Key: "preview", Value: p})
+	}
+	if n := get(got, "notice"); n != nil {
+		out = append(out, pyjson.KV{Key: "notice", Value: n})
+	}
+	return out, ""
 }
 
 // CountRows is count_rows: the rows of a dataset ToCount resolved, counted by the engine up to

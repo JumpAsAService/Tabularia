@@ -147,7 +147,7 @@ test('an attribute beyond the bridge is not offered where the check would refuse
   assert.match(inspector, /hint: manyHint\(/)
   assert.match(read('../components/semantic/SmFields.vue'), /attributeBeyondMany\(model, a\.name\)/)
   assert.match(read('../components/semantic/SmFields.vue'), /attributeBeyondMany\(model, l\)/)
-  assert.match(read('../components/semantic/SmQuestion.vue'), /attributeBeyondMany\(props\.model, n\)/)
+  assert.match(read('../components/semantic/SemanticQuestionPicker.vue'), /attributeBeyondMany\(props\.model, n\)/)
 })
 
 test('the edge of a many join stays thick when it is selected or has the focus', () => {

@@ -1,6 +1,9 @@
 package api
 
-import "github.com/JumpAsAService/Tabularia/gateway-go/internal/apidocs"
+import (
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/apidocs"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/reports"
+)
 
 // A dataset that reads a semantic model (docs/specs/semantic-model-consumers.md, «The dataset from a model»): the schema of
 // the report's and the dashboard's definition is free in the reference (an object), so what a model's source and its
@@ -16,7 +19,18 @@ const datasetFromModel = "A dataset may ask a published semantic model a questio
 	"model answers, whatever the client sent: each is `{name, type, model: {role: \"attribute\" | \"measure\", reagg: \"sum\" | \"min\" | \"max\" | null, many}}` " +
 	"(`reagg` is how the measure may be rolled up, null never; `many` marks an attribute beyond a many-to-many join), the attributes first, then the measures."
 
+const fieldsOfModel = "For a dataset that asks a semantic model the answer also says, in each field, `model` (`{role, reagg, many}` as the saved `fields` have it) " +
+	"and, when the question could be asked with the parameters' defaults, `preview` (the first 20 rows of the answer; the person who asks is the asker of " +
+	"the model's row rules), `notice` (`no_rows_visible`) and, when it could not, `preview_error` in words. `rows` counts what a dataset reads, up to its cap. " +
+	"A request that says `\"count\": false` gets the fields only: no question is asked of the model."
+
 func init() {
+	// the answer of the fields routes also says what a model makes of each column, and the preview of a question to a model
+	docAlias(fieldsOut{}, "FieldsOut")
+	docAlias(reports.Field{}, "FieldOut")
+	for _, r := range [][2]string{{"POST", "/reports/{report_id}/fields"}, {"POST", "/dashboards/{dashboard_id}/fields"}} {
+		docPatch(apidocs.Patch{Method: r[0], Path: r[1], Description: fieldsOfModel})
+	}
 	for _, r := range [][2]string{{"PATCH", "/reports/{report_id}"}, {"PATCH", "/dashboards/{dashboard_id}"},
 		{"POST", "/projects/{project_id}/dashboards"}, {"POST", "/reports/check"}, {"POST", "/dashboards/check"}} {
 		docPatch(apidocs.Patch{Method: r[0], Path: r[1], Description: datasetFromModel})

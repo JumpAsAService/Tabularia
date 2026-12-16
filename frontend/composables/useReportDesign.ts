@@ -10,6 +10,20 @@ import {
 import type { DDefinition, DField } from '~/composables/reportDesignModel'
 import type { TileComment } from '~/composables/dashboardComments'
 
+/** A dataset's fields route answers. For a dataset from a model each field says what the model makes of it (`model`), and the rows are
+ *  those of its question with the parameters' defaults: the first of them (`preview`), what the model said of the reader's rows
+ *  (`notice`) and, when the question could not be asked, why (`preview_error`; the fields are there all the same). */
+export interface FieldsRead {
+  dataset: string
+  fields: DField[]
+  rows?: number
+  over?: boolean
+  max_rows?: number
+  preview?: Record<string, unknown>[]
+  notice?: string
+  preview_error?: string
+}
+
 export interface PreviewOutcome extends ReportScreen {
   warnings: string[]
   pages_count: number | null
@@ -50,9 +64,9 @@ export function useReportDesign() {
   /** A dataset's columns as the data has them, read from the definition being edited, and
    *  its rows with the parameters' defaults, counted up to the engine's cap (`rows`,
    *  `over`, `max_rows`: absent when they could not be counted; reportRowCount.ts). */
-  const fields = (id: number, dataset: string, definition: DDefinition) =>
-    apiFetch<{ dataset: string; fields: DField[]; rows?: number; over?: boolean; max_rows?: number }>(`/reports/${id}/fields`, {
-      method: 'POST', body: { dataset, definition },
+  const fields = (id: number, dataset: string, definition: DDefinition, opts: { count?: boolean } = {}) =>
+    apiFetch<FieldsRead>(`/reports/${id}/fields`, {
+      method: 'POST', body: { dataset, definition, ...(opts.count === false ? { count: false } : {}) },
     })
 
   /** **Try it**: an AI comment of a definition being edited; a 422 lists its problems. */

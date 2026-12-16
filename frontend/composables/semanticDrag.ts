@@ -21,6 +21,10 @@ export function endSemanticDrag() {
   draggedSemantic.value = null
 }
 
+/** The model an item is dragged from, when the list is not the model's own page but a dashboard's designer, where the canvas takes
+ *  it (docs/specs/semantic-model-consumers.md, «The designer», «A new tile from the model's fields»). */
+export const draggedFromModel = ref<{ id: number, model: Record<string, any> } | null>(null)
+
 /** The item a drag event carries, when it is one of ours. */
 export function semanticDragOf(e: DragEvent): SemanticDragged | null {
   return e.dataTransfer?.types.includes(SEMANTIC_DRAG_TYPE) ? draggedSemantic.value : null

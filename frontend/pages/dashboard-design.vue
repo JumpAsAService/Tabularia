@@ -18,6 +18,7 @@ import BrandMark from '~/components/ui/BrandMark.vue'
 import DdBoardProps from '~/components/dashboard/designer/DdBoardProps.vue'
 import DdCanvas from '~/components/dashboard/designer/DdCanvas.vue'
 import DdTileFields from '~/components/dashboard/designer/DdTileFields.vue'
+import DdModelFields from '~/components/dashboard/designer/DdModelFields.vue'
 import ReportParamsBar from '~/components/report/ReportParamsBar.vue'
 import RdDatasetDialog from '~/components/report/designer/RdDatasetDialog.vue'
 import RdParameterDialog from '~/components/report/designer/RdParameterDialog.vue'
@@ -36,6 +37,8 @@ import { COMMENT_TRIAL, DESIGN, ON_A_BOARD, createDesignStore } from '~/composab
 import { createLiveCheck } from '~/composables/reportLiveCheck'
 import { dropParamFilters, fieldKind, stillReported, usesOfParam, type DDataset, type DField, type DItem, type DesignProblem } from '~/composables/reportDesignModel'
 import { rowCountOf, sourceKey, type RowCount } from '~/composables/reportRowCount'
+import { ensureDataset, questionWith, sourceOf, unusedModelDatasets, type ModelItem } from '~/composables/semanticDatasets'
+import type { SmModel } from '~/composables/semanticDesign'
 import { useAi, type AiStatus } from '~/composables/useAi'
 import { errMessage } from '~/composables/useApi'
 import { useSessionPresent } from '~/composables/useAuth'
@@ -406,7 +409,8 @@ function useField(dataset: string, field: DField) {
   newFromField(dataset, field)
 }
 function newFromField(dataset: string, field: DField, at?: { x: number; y: number }) {
-  const number = fieldKind(field.type) === 'number'
+  // a field of a model is a measure to add up or an attribute to group by, whatever its type (a year is a whole number)
+  const number = field.model ? field.model.role === 'measure' : fieldKind(field.type) === 'number'
   const kind: TileKind = number ? 'kpi' : 'chart'
   const size = sizeOfNew(kind)
   const tile = newTile(store.doc.value, kind, at ?? freeSpot(tiles.value, size.w, size.h), dataset)
@@ -421,6 +425,58 @@ function dropField(dataset: string, field: DField, at: { x: number; y: number },
     return
   }
   newFromField(dataset, field, at)
+}
+
+// A field of a model's list: dropped on a tile (or added with its button, to the tile selected) it joins that tile's question; on
+// the canvas, or with no tile selected, it makes a tile. Either way the tile reads the dataset of its question, which is the one the
+// definition already has when it asks exactly that, else a new one (docs/specs/semantic-model-consumers.md, «The designer»). The
+// class of the measure, which says how it rolls up, comes from the model's describe: asked for the columns only, no data read.
+async function fromModel(from: { id: number; model: SmModel }, item: ModelItem, at: { x: number; y: number } | null, on: string | null) {
+  const doc = store.doc.value
+  const tile = (on ? tiles.value.find((x) => x.id === on) : (store.selected.value?.item as unknown as DTile | undefined)) ?? null
+  const old = tile ? doc.datasets.find((d) => d.name === tile.dataset) : undefined
+  const reading = sourceOf(old)
+  if (tile && ['kpi', 'chart', 'table'].includes(tile.type) && !(reading && reading.model_id === from.id)) {
+    toast.error(t('dashboardDesigner.model.notThisTile'))
+    return
+  }
+  const usable = tile && reading && ['kpi', 'chart', 'table'].includes(tile.type) ? tile : null
+  if (tiles.value.length >= 40 && !usable) {
+    toast.error(t('dashboardDesigner.tooManyTiles', { n: 40 }))
+    return
+  }
+  const wanted = questionWith(usable ? reading : null, from.id, item, item.firstLevel)
+  store.record()
+  const got = ensureDataset(doc, wanted, usable ? (old?.fields ?? []).filter((f) => [...(wanted.attributes ?? []), ...(wanted.measures ?? [])].includes(f.name)) : [])
+  if (!got) { toast.error(t('dashboardDesigner.model.cannotMake', { n: 10 })); return }
+  const name = item.kind === 'hierarchy' ? item.firstLevel ?? item.name : item.name
+  let ds = doc.datasets.find((d) => d.name === got.dataset)!
+  if (!(ds.fields ?? []).some((f) => f.name === name) && dashboardId.value != null) {
+    try {
+      const read = await api.fields(dashboardId.value, got.dataset, { ...definitionFrom(board()), tiles: [] }, { count: false })
+      ds = store.doc.value.datasets.find((d) => d.name === got.dataset) ?? ds
+      store.quietly(() => { ds.fields = read.fields })
+    } catch (e) {
+      toast.error(errMessage(e))
+      return
+    }
+  }
+  const field = (ds.fields ?? []).find((f) => f.name === name)
+  if (!field) { toast.error(t('dashboardDesigner.model.fieldGone', { name })); return }
+  if (usable) {
+    const before = usable.dataset
+    usable.dataset = got.dataset
+    const joined = fieldOnTile(usable, got.dataset, field)
+    if (!joined) { usable.dataset = before; toast.error(t('dashboardDesigner.model.notThisTile')) }
+    // the dataset the tile left, when nothing else reads it, goes with it (and the one made for nothing)
+    for (const gone of unusedModelDatasets(store.doc.value)) {
+      if (gone === before || gone === got.dataset) store.doc.value.datasets.splice(store.doc.value.datasets.findIndex((d) => d.name === gone), 1)
+    }
+    store.select(usable.id)
+  } else {
+    newFromField(got.dataset, field, at ?? undefined)
+  }
+  store.sideTab.value = 'data'
 }
 
 // ── dialogs and the data panel ───────────────────────────────────────────────
@@ -679,7 +735,9 @@ useHead(() => ({ title: name.value ? `${name.value} · ${t('dashboardDesigner.ti
         @remove-parameter="removeParameter"
         @insert="insert($event as TileKind)"
         @use-field="useField"
-      />
+      >
+        <template #data-extra><DdModelFields @use="(m, item) => fromModel(m, item, null, null)" /></template>
+      </RdSidebar>
       <main class="ddz-center">
         <div v-if="wholeProblem" class="ddz-whole" role="alert"><CircleAlert :size="14" aria-hidden="true" /> <span>{{ wholeProblem }}</span></div>
         <div v-if="parameters.length" class="ddz-params">
@@ -703,6 +761,7 @@ useHead(() => ({ title: name.value ? `${name.value} · ${t('dashboardDesigner.ti
           @add-dataset="datasetDialog = { open: true, name: null }"
           @insert="insert"
           @drop-field="dropField"
+          @drop-model="(m, item, at, on) => fromModel(m, item, at, on)"
           @said="announce = $event"
         />
       </main>

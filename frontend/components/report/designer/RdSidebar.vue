@@ -14,6 +14,7 @@ import RdFieldIcon from '~/components/report/designer/RdFieldIcon.vue'
 import RdRowCount from '~/components/report/designer/RdRowCount.vue'
 import { DRAG_TYPE, dragged, useDesign, type DragPayload } from '~/composables/reportDesignStore'
 import { countFor } from '~/composables/reportRowCount'
+import { reaggOf } from '~/composables/semanticDatasets'
 import {
   columnFor, fieldRef, newItem, type DDataset, type DField, type DText, type InsertKind,
 } from '~/composables/reportDesignModel'
@@ -138,6 +139,18 @@ function useField(ds: DDataset, f: DField) {
   store.settleRow(it)
 }
 
+/** What a column of a dataset from a model is, said on its row: its role, how a measure rolls up (Σ, min, max) or that it does not
+ *  add up, with the reason in the tooltip (docs/specs/semantic-model-consumers.md, «The designer»). Nothing for any other column. */
+function modelBadges(f: DField): { role: string; roll: string; rollTip: string; bad: boolean; many: boolean } | null {
+  if (!f.model) return null
+  const base = { role: t(`reportDesigner.dataset.mf_${f.model.role}`), many: !!f.model.many }
+  if (f.model.role !== 'measure') return { ...base, roll: '', rollTip: '', bad: false }
+  const r = reaggOf(f)
+  return r
+    ? { ...base, roll: r === 'sum' ? 'Σ' : r, rollTip: t(`reportDesigner.dataset.mfRollup_${r}`), bad: false }
+    : { ...base, roll: t('reportDesigner.dataset.mfNotAdditive'), rollTip: t('reportDesigner.dataset.mfNotAdditiveWhy'), bad: true }
+}
+
 const fieldTitle = computed(() => {
   if (props.board) return t('dashboardDesigner.fieldHint')
   return store.selected.value?.item.type === 'table' ? t('reportDesigner.data.fieldToTable') : t('reportDesigner.data.fieldToText')
@@ -234,14 +247,19 @@ const fieldTitle = computed(() => {
                   class="rds-field"
                   draggable="true"
                   :data-field="f.name"
-                  :title="`${f.name} · ${f.type}\n${fieldTitle}`"
+                  :title="`${f.name} · ${f.type}${modelBadges(f) ? ` · ${modelBadges(f)!.role}${modelBadges(f)!.roll ? ` · ${modelBadges(f)!.rollTip}` : ''}` : ''}\n${fieldTitle}`"
                   @dragstart="start($event, { kind: 'field', dataset: ds.name, field: f })"
                   @dragend="end"
                   @click="useField(ds, f)"
                 >
                   <RdFieldIcon :type="f.type" />
                   <span class="rds-fname">{{ f.name }}</span>
-                  <span class="rds-ftype">{{ f.type }}</span>
+                  <template v-if="modelBadges(f)">
+                    <span class="rds-mbadge" :data-model-role="f.model!.role">{{ modelBadges(f)!.role }}</span>
+                    <span v-if="modelBadges(f)!.roll" class="rds-mbadge" :class="{ bad: modelBadges(f)!.bad }" data-model-rollup :title="modelBadges(f)!.rollTip">{{ modelBadges(f)!.roll }}</span>
+                    <span v-if="modelBadges(f)!.many" class="rds-mbadge" :title="$t('semanticDesigner.manyHint')">{{ $t('semanticDesigner.manyBadge') }}</span>
+                  </template>
+                  <span v-else class="rds-ftype">{{ f.type }}</span>
                 </button>
               </li>
               <li v-for="c in ds.calculated ?? []" :key="`c-${c.name}`">
@@ -282,6 +300,7 @@ const fieldTitle = computed(() => {
           </button>
         </li>
       </ul>
+      <slot name="data-extra" />
     </div>
   </aside>
 </template>
@@ -352,4 +371,7 @@ const fieldTitle = computed(() => {
 .rds-pname { flex: 1; min-width: 0; border: 0; background: transparent; padding: 2px 4px; display: flex; flex-direction: column; align-items: flex-start; box-shadow: none; }
 .rds-pname:hover { box-shadow: none; }
 .rds-pname:hover .rds-mono { color: var(--accent); }
+.rds-fname + .rds-mbadge { margin-left: auto; }
+.rds-mbadge { font-size: 10px; letter-spacing: 0.03em; padding: 0 5px; border-radius: var(--radius-control); background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); white-space: nowrap; flex: none; }
+.rds-mbadge.bad { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 50%, var(--border)); }
 </style>
