@@ -18,6 +18,7 @@ import {
 import BrandMark from '~/components/ui/BrandMark.vue'
 import RdCanvas from '~/components/report/designer/RdCanvas.vue'
 import RdSidebar from '~/components/report/designer/RdSidebar.vue'
+import RdModelNeeds from '~/components/report/designer/RdModelNeeds.vue'
 import RdProperties from '~/components/report/designer/RdProperties.vue'
 import RdPageSetup from '~/components/report/designer/RdPageSetup.vue'
 import RdDatasetDialog from '~/components/report/designer/RdDatasetDialog.vue'
@@ -310,7 +311,10 @@ async function refreshFields(dataset: string) {
   }
   refreshing.value = dataset
   try {
-    const got = await api.fields(reportId.value, dataset, forSave(store.doc.value))
+    // a dataset from a model is not asked a question by this: its columns only (the question costs what the model's engine charges, and the
+    // dialog's preview is where a person asks it)
+    const modelOnly = store.doc.value.datasets.find((d) => d.name === dataset)?.source.kind === 'semantic_model'
+    const got = await api.fields(reportId.value, dataset, forSave(store.doc.value), modelOnly ? { count: false } : {})
     const ds = store.doc.value.datasets.find((d) => d.name === dataset)
     if (ds) store.quietly(() => { ds.fields = got.fields })
     keepRowCount(dataset, rowCountOf(got), ds?.source)
@@ -580,7 +584,9 @@ useHead(() => ({ title: name.value ? `${name.value} · ${t('reportDesigner.title
           @scale="(s: number) => (previewScale = s)"
         />
       </main>
-      <RdProperties v-show="mode === 'design'" class="rdz-right" @page-setup="setupOpen = true" />
+      <RdProperties v-show="mode === 'design'" class="rdz-right" @page-setup="setupOpen = true">
+        <template #model="{ item }"><RdModelNeeds :item="item" /></template>
+      </RdProperties>
     </div>
 
     <RdPageSetup :open="setupOpen" @close="setupOpen = false" />

@@ -22,6 +22,8 @@ export interface FieldsRead {
   preview?: Record<string, unknown>[]
   notice?: string
   preview_error?: string
+  /** the engine a dataset from a model is asked on: the model's own, or the installation's default */
+  engine?: string
 }
 
 export interface PreviewOutcome extends ReportScreen {
@@ -64,9 +66,9 @@ export function useReportDesign() {
   /** A dataset's columns as the data has them, read from the definition being edited, and
    *  its rows with the parameters' defaults, counted up to the engine's cap (`rows`,
    *  `over`, `max_rows`: absent when they could not be counted; reportRowCount.ts). */
-  const fields = (id: number, dataset: string, definition: DDefinition, opts: { count?: boolean } = {}) =>
+  const fields = (id: number, dataset: string, definition: DDefinition, opts: { count?: boolean; slot?: string } = {}) =>
     apiFetch<FieldsRead>(`/reports/${id}/fields`, {
-      method: 'POST', body: { dataset, definition, ...(opts.count === false ? { count: false } : {}) },
+      method: 'POST', body: { dataset, definition, ...(opts.count === false ? { count: false } : {}), ...(opts.slot ? { slot: opts.slot } : {}) },
     })
 
   /** **Try it**: an AI comment of a definition being edited; a 422 lists its problems. */

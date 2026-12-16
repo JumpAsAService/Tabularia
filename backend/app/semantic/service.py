@@ -736,6 +736,60 @@ class FrameAnswer:
     aggregate: str | None = None
 
 
+@dataclass
+class CountAnswer:
+    """What a dataset's question gives, counted and not read: the first rows as a frame, and how many there are up to the cap."""
+
+    columns: list[dict]
+    dtypes: dict[str, str]
+    head: Any  # polars.DataFrame, the first rows
+    rows: int  # at most `cap`
+    over: bool  # more rows than `cap`
+    warnings: list[dict] = field(default_factory=list)
+    no_rows_visible: bool = False
+
+
+def count_frame(payload: dict, cap: int, seconds: float, head: int = 20, engines: Engines | None = None) -> CountAnswer:
+    """A dataset's question counted, for the designer's dialog: the same compile as `query_frame`, then the first `head` rows
+    and, apart, the rows counted up to `cap` by the engine (`count_rows`: it stops at the cap and sends no row), so that
+    `cap` + 1 rows are never held in memory to be counted. The chain is read twice (a short preview, a count): the cost of
+    the second is a scan that stops at the cap, against a frame of a million rows."""
+    import inspect
+    import uuid
+
+    import polars as pl
+
+    from app.engine.query_tag import query_tag
+    from app.semantic.deadline import Overrun, deadline
+
+    engines = engines or default_engines
+    head = min(head, cap)  # never more rows shown than the count says there are
+    question = _dataset_question(payload, cap)
+    question.limit = head
+    try:
+        with query_tag(f"tab-model:{uuid.uuid4().hex}"), deadline(seconds):
+            compiled = compile_payload({**payload, "form": "question"}, engines, question)
+            if compiled["empty"]:
+                cols = compiled["columns"]
+                frame = pl.DataFrame({c["name"]: pl.Series(c["name"], [], dtype=pl.Float64 if c["kind"] == "float" else pl.String)
+                                      for c in cols})
+                return CountAnswer(cols, {n: str(t) for n, t in frame.schema.items()}, frame, 0, False, compiled["warnings"],
+                                   no_rows_visible=True)
+            plan = compiled["plan"]
+            engine = engines(semcompile.check_engine(payload.get("engine")))
+            args: dict[str, Any] = {"limit": head, "use_cache": False, **_wide_hints(payload, plan)}
+            framed = "frame" in inspect.signature(engine.preview).parameters
+            if framed:
+                args["frame"] = True
+            result = _ask(engine, plan, **args)
+            counted = engine.count_rows(DataSource(bucket=plan["bucket"], key=plan["input_key"]), plan["operations"], cap)
+    except Overrun:
+        raise ModelTimeout(TOO_LONG) from None
+    frame = result.frame if framed and result.frame is not None else pl.DataFrame(result.rows)
+    return CountAnswer(plan["columns"], {c.name: c.dtype for c in result.columns}, frame, min(counted, cap), counted > cap,
+                       plan["warnings"])
+
+
 def _dataset_question(payload: dict, cap: int) -> semcompile.Question:
     """The question as a dataset asks it: the ceiling of rows is the dataset's (`cap`, not the route's MAX_LIMIT) and
     a pivot is not a dataset."""

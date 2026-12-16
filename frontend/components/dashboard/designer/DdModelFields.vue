@@ -4,7 +4,7 @@
 // (docs/specs/semantic-model-consumers.md, «The designer»). The list is the model's own (SmFields), of the version the datasets read.
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { LoaderCircle } from 'lucide-vue-next'
+import { ChevronRight, LoaderCircle } from 'lucide-vue-next'
 import Select from '~/components/ui/Select.vue'
 import SmFields from '~/components/semantic/SmFields.vue'
 import { useSemanticModels, type SemanticModel } from '~/composables/useSemanticModels'
@@ -26,14 +26,18 @@ const loading = ref(false)
 const error = ref('')
 const options = computed(() => models.value.filter((m) => m.published_version != null)
   .map((m) => ({ value: m.id, label: m.name, hint: folders.pathOf(m.project_id) ?? '' })))
-let asked = false
+// nothing is asked until the section is opened: a designer of dashboards that use no model never reads the list of models
+const open = ref(false)
+const asked = ref(false)
+const loadingList = ref(false)
 async function load() {
-  if (asked) return
-  asked = true
+  if (asked.value) return
+  asked.value = true
+  loadingList.value = true
   folders.load()
-  try { models.value = await api.list() } catch (e) { error.value = errMessage(e) }
+  try { models.value = await api.list() } catch (e) { error.value = errMessage(e) } finally { loadingList.value = false }
 }
-load()
+watch(open, (o) => { if (o) load() })
 
 let token = 0
 watch(chosen, async (id) => {
@@ -67,22 +71,30 @@ function onEnd() { draggedFromModel.value = null; draggedSemantic.value = null }
 
 <template>
   <section class="dmf" :aria-label="$t('dashboardDesigner.model.fieldsTitle')" data-model-fields>
-    <h3 class="dmf-h">{{ $t('dashboardDesigner.model.fieldsTitle') }}</h3>
-    <p class="dmf-help">{{ $t('dashboardDesigner.model.fieldsHelp') }}</p>
-    <Select v-model="chosen" :options="options" searchable :placeholder="$t('dashboardDesigner.model.chooseModel')" :aria-label="$t('dashboardDesigner.model.chooseModel')" />
-    <p v-if="!options.length && !error" class="dmf-help">{{ $t('reportDesigner.dataset.noModels') }}</p>
-    <p v-if="error" class="dmf-err" role="alert">{{ error }}</p>
-    <p v-else-if="loading" class="dmf-help" role="status"><LoaderCircle :size="12" class="spin" /> {{ $t('reportDesigner.dataset.modelLoading') }}</p>
-    <div v-if="loaded" class="dmf-list" @dragstart="onStart" @dragend="onEnd">
-      <SmFields :model="loaded.model" @place="place" @place-hierarchy="placeHierarchy" />
-    </div>
+    <button type="button" class="dmf-toggle" :aria-expanded="open" data-model-fields-toggle @click="open = !open">
+      <ChevronRight :size="13" aria-hidden="true" /> {{ $t('dashboardDesigner.model.fieldsTitle') }}
+    </button>
+    <template v-if="open">
+      <p class="dmf-help">{{ $t('dashboardDesigner.model.fieldsHelp') }}</p>
+      <!-- a list that cannot be read is said here, quietly, to who opened the section: never in red to who does not use it -->
+      <p v-if="error && !models.length" class="dmf-help" role="status" data-model-fields-note>{{ error }}</p>
+      <p v-else-if="asked && !loadingList && !options.length" class="dmf-help" role="status">{{ $t('reportDesigner.dataset.noModels') }}</p>
+      <Select v-if="options.length" v-model="chosen" :options="options" searchable :placeholder="$t('dashboardDesigner.model.chooseModel')" :aria-label="$t('dashboardDesigner.model.chooseModel')" />
+      <p v-if="loading" class="dmf-help" role="status"><LoaderCircle :size="12" class="spin" /> {{ $t('reportDesigner.dataset.modelLoading') }}</p>
+      <div v-if="loaded" class="dmf-list" @dragstart="onStart" @dragend="onEnd">
+        <SmFields :model="loaded.model" @place="place" @place-hierarchy="placeHierarchy" />
+      </div>
+    </template>
   </section>
 </template>
 
 <style scoped>
 .dmf { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--border-soft); padding-top: 10px; }
 .dmf-h { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); }
+.dmf-toggle { display: flex; align-items: center; gap: 6px; border: 0; background: transparent; box-shadow: none; padding: 2px 0; font-size: 12px; font-weight: 600; color: var(--muted); }
+.dmf-toggle:hover { color: var(--text); box-shadow: none; }
+.dmf-toggle svg { transition: transform var(--dur-2) ease; }
+.dmf-toggle[aria-expanded='true'] svg { transform: rotate(90deg); }
 .dmf-help { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.45; display: flex; align-items: center; gap: 6px; }
-.dmf-err { margin: 0; font-size: 12px; color: var(--danger-text); overflow-wrap: anywhere; }
 .dmf-list { margin: 0 -10px; max-height: 360px; overflow: auto; }
 </style>

@@ -44,3 +44,39 @@ def test_a_name_that_is_gone_is_said_in_the_models_words(world):
     with pytest.raises(ReportError) as e:
         rcount.count(spec(world, ["Regione"], ["Ricavi netti"]), 1000)
     assert "Ricavi netti" in str(e.value)
+
+
+def test_what_a_preview_shows_is_plain_values_a_decimal_a_date_a_missing_number():
+    from datetime import date, datetime, time
+    from decimal import Decimal
+
+    j = rcount._jsonable
+    assert j(Decimal("1.50")) == 1.5 and j(Decimal("NaN")) is None and j(Decimal("Infinity")) is None
+    assert j(float("nan")) is None and j(float("inf")) is None and j(2.5) == 2.5
+    assert j(date(2026, 12, 1)) == "2026-12-01" and j(datetime(2026, 12, 1, 8, 30)) == "2026-12-01T08:30:00" and j(time(8, 30)) == "08:30:00"
+    assert j(None) is None and j(True) is True and j("x") == "x" and j(7) == 7
+    assert j({"a": 1}) == "{'a': 1}"  # anything else is its text, never a value JSON cannot hold
+
+
+def test_the_count_never_reads_a_frame_of_cap_plus_one_rows_to_count_them(world, monkeypatch):
+    def forbidden(*a, **k):
+        raise AssertionError("the count read the rows as a dataset reads them")
+
+    monkeypatch.setattr(service, "query_frame", forbidden)
+    got = rcount.count(spec(world, ATTRIBUTES, ["Ricavi"]), 3)
+    assert got["rows"] == 3 and got["over"] is True and len(got["preview"]) == 3  # a preview is never longer than the count
+
+
+def test_a_reader_who_does_not_read_every_table_is_told_nothing_of_the_engine(world, monkeypatch):
+    from app.engine.exceptions import EngineError
+
+    def failing(*a, **k):
+        raise EngineError("table secret_hr.salaries is not readable")
+
+    monkeypatch.setattr(service, "count_frame", failing)
+    with pytest.raises(ReportError) as general:
+        rcount.count(spec(world, ATTRIBUTES, ["Ricavi"], restricted=True), 100)
+    assert "secret_hr" not in str(general.value) and "tell whoever edits the model" in str(general.value)
+    with pytest.raises(ReportError) as plain:
+        rcount.count(spec(world, ATTRIBUTES, ["Ricavi"]), 100)
+    assert "secret_hr.salaries" in str(plain.value)

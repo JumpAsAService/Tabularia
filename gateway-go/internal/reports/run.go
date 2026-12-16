@@ -743,11 +743,11 @@ const ModelSeconds = 60
 // CountModel is the count of a dataset that asks a model, ToCount resolved: the question is asked, as a dataset reads it,
 // and the engine answers the rows counted up to the cap it reads under and the first of them (`preview`). Unlike a plain
 // count, what is wrong is said, in the words of the model or the engine: the second answer, empty when all went well.
-func (rs *Resolver) CountModel(ctx context.Context, resolved pyjson.Object, slot string) (pyjson.Object, string) {
+func (rs *Resolver) CountModel(ctx context.Context, resolved pyjson.Object, slot, of string) (pyjson.Object, string) {
 	cctx, cancel := context.WithTimeout(ctx, (ModelSeconds+10)*time.Second)
 	defer cancel()
 	res, raw, err := rs.Engine.JSON(cctx, http.MethodPost, "/reports/count", pyjson.Object{{Key: "dataset", Value: resolved},
-		{Key: "slot", Value: slot}, {Key: "seconds", Value: int64(ModelSeconds)}})
+		{Key: "slot", Value: slot}, {Key: "seconds", Value: int64(ModelSeconds)}, {Key: "of", Value: of}})
 	if err != nil {
 		return nil, "The engine is not answering: try again in a moment"
 	}

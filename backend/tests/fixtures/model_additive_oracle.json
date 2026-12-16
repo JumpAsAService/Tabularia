@@ -1,0 +1,1203 @@
+{
+ "datasets": [
+  {
+   "name": "rm",
+   "source": {
+    "kind": "semantic_model",
+    "model_id": 1,
+    "attributes": [
+     "Regione",
+     "Mese"
+    ],
+    "measures": [
+     "Ricavi",
+     "Margine",
+     "Clienti",
+     "Primo"
+    ]
+   },
+   "fields": [
+    {
+     "name": "Regione",
+     "type": "string",
+     "model": {
+      "role": "attribute"
+     }
+    },
+    {
+     "name": "Mese",
+     "type": "string",
+     "model": {
+      "role": "attribute"
+     }
+    },
+    {
+     "name": "Ricavi",
+     "type": "float",
+     "model": {
+      "role": "measure",
+      "reagg": "sum"
+     }
+    },
+    {
+     "name": "Margine",
+     "type": "float",
+     "model": {
+      "role": "measure",
+      "reagg": null
+     }
+    },
+    {
+     "name": "Clienti",
+     "type": "int",
+     "model": {
+      "role": "measure",
+      "reagg": null
+     }
+    },
+    {
+     "name": "Primo",
+     "type": "float",
+     "model": {
+      "role": "measure",
+      "reagg": "min"
+     }
+    }
+   ],
+   "calculated": [
+    {
+     "name": "Anno2",
+     "expr": "[Mese]"
+    },
+    {
+     "name": "Rapp",
+     "expr": "[Ricavi] - [Margine]"
+    },
+    {
+     "name": "Doppio",
+     "expr": "[Ricavi] * 2"
+    },
+    {
+     "name": "Solo",
+     "expr": "[Margine]"
+    }
+   ]
+  },
+  {
+   "name": "t",
+   "source": {
+    "kind": "semantic_model",
+    "model_id": 1,
+    "attributes": [],
+    "measures": [
+     "Margine",
+     "Ricavi"
+    ]
+   },
+   "fields": [
+    {
+     "name": "Margine",
+     "type": "float",
+     "model": {
+      "role": "measure",
+      "reagg": null
+     }
+    },
+    {
+     "name": "Ricavi",
+     "type": "float",
+     "model": {
+      "role": "measure",
+      "reagg": "sum"
+     }
+    }
+   ],
+   "calculated": []
+  },
+  {
+   "name": "rmt",
+   "source": {
+    "kind": "semantic_model",
+    "model_id": 1,
+    "attributes": [
+     "Regione",
+     "Tag"
+    ],
+    "measures": [
+     "Ricavi",
+     "Margine"
+    ]
+   },
+   "fields": [
+    {
+     "name": "Regione",
+     "type": "string",
+     "model": {
+      "role": "attribute"
+     }
+    },
+    {
+     "name": "Tag",
+     "type": "string",
+     "model": {
+      "role": "attribute",
+      "many": true
+     }
+    },
+    {
+     "name": "Ricavi",
+     "type": "float",
+     "model": {
+      "role": "measure",
+      "reagg": "sum"
+     }
+    },
+    {
+     "name": "Margine",
+     "type": "float",
+     "model": {
+      "role": "measure",
+      "reagg": null
+     }
+    }
+   ],
+   "calculated": []
+  },
+  {
+   "name": "r",
+   "source": {
+    "kind": "semantic_model",
+    "model_id": 1,
+    "attributes": [
+     "Regione"
+    ],
+    "measures": [
+     "Margine"
+    ]
+   },
+   "fields": [
+    {
+     "name": "Regione",
+     "type": "string",
+     "model": {
+      "role": "attribute"
+     }
+    },
+    {
+     "name": "Margine",
+     "type": "float",
+     "model": {
+      "role": "measure",
+      "reagg": null
+     }
+    }
+   ],
+   "calculated": []
+  },
+  {
+   "name": "p",
+   "source": {
+    "kind": "datasource",
+    "datasource_id": 1
+   },
+   "fields": [
+    {
+     "name": "x",
+     "type": "float"
+    },
+    {
+     "name": "g",
+     "type": "string"
+    }
+   ],
+   "calculated": []
+  }
+ ],
+ "cases": [
+  {
+   "name": "a sum that adds up is left alone",
+   "tile": {
+    "id": "t1",
+    "type": "kpi",
+    "value": "SUM([Ricavi])",
+    "dataset": "rm"
+   },
+   "refused": []
+  },
+  {
+   "name": "a statistic over an additive column is allowed",
+   "tile": {
+    "id": "t1",
+    "type": "kpi",
+    "value": "AVG([Ricavi])",
+    "dataset": "rm"
+   },
+   "refused": []
+  },
+  {
+   "name": "a roll-up of a min column",
+   "tile": {
+    "id": "t1",
+    "type": "kpi",
+    "value": "SUM([Primo])",
+    "dataset": "rm"
+   },
+   "refused": []
+  },
+  {
+   "name": "a ratio summed across rows",
+   "tile": {
+    "id": "t1",
+    "type": "kpi",
+    "value": "SUM([Margine])",
+    "dataset": "rm"
+   },
+   "refused": [
+    "Margine"
+   ]
+  },
+  {
+   "name": "a distinct count",
+   "tile": {
+    "id": "t1",
+    "type": "kpi",
+    "value": "COUNTDISTINCT([Clienti])",
+    "dataset": "rm"
+   },
+   "refused": [
+    "Clienti"
+   ]
+  },
+  {
+   "name": "a bare ratio in a KPI is read across rows",
+   "tile": {
+    "id": "t1",
+    "type": "kpi",
+    "value": "[Margine]",
+    "dataset": "rm"
+   },
+   "refused": [
+    "Margine"
+   ]
+  },
+  {
+   "name": "a bare ratio inside arithmetic",
+   "tile": {
+    "id": "t1",
+    "type": "kpi",
+    "value": "ROUND([Margine], 2) * 2",
+    "dataset": "rm"
+   },
+   "refused": [
+    "Margine"
+   ]
+  },
+  {
+   "name": "a bare sum column is allowed",
+   "tile": {
+    "id": "t1",
+    "type": "kpi",
+    "value": "[Ricavi]",
+    "dataset": "rm"
+   },
+   "refused": []
+  },
+  {
+   "name": "the KPI's comparison counts too",
+   "tile": {
+    "id": "t1",
+    "type": "kpi",
+    "value": "SUM([Ricavi])",
+    "compare": "SUM([Margine])",
+    "dataset": "rm"
+   },
+   "refused": [
+    "Margine"
+   ]
+  },
+  {
+   "name": "a KPI over the dataset with no attributes",
+   "tile": {
+    "id": "t1",
+    "type": "kpi",
+    "value": "[Margine]",
+    "dataset": "t"
+   },
+   "refused": []
+  },
+  {
+   "name": "a KPI that reads the dataset of totals by name",
+   "tile": {
+    "id": "t1",
+    "type": "kpi",
+    "value": "MAX([Margine], \"t\")",
+    "dataset": "rm"
+   },
+   "refused": []
+  },
+  {
+   "name": "a KPI that reads a dataset with attributes by name",
+   "tile": {
+    "id": "t1",
+    "type": "kpi",
+    "value": "MAX([Margine], \"rm\")",
+    "dataset": "rm"
+   },
+   "refused": [
+    "Margine"
+   ]
+  },
+  {
+   "name": "a KPI over a dataset of no model",
+   "tile": {
+    "id": "t1",
+    "type": "kpi",
+    "value": "SUM([x])",
+    "dataset": "p"
+   },
+   "refused": []
+  },
+  {
+   "name": "a chart by one of two attributes",
+   "tile": {
+    "id": "t1",
+    "type": "chart",
+    "kind": "column",
+    "category": "[Regione]",
+    "series": [
+     {
+      "value": "SUM([Margine])"
+     }
+    ],
+    "dataset": "rm"
+   },
+   "refused": [
+    "Margine"
+   ]
+  },
+  {
+   "name": "a chart by both attributes",
+   "tile": {
+    "id": "t1",
+    "type": "chart",
+    "kind": "column",
+    "category": "[Regione]",
+    "series": [
+     {
+      "value": "SUM([Margine])"
+     }
+    ],
+    "split_by": "[Mese]",
+    "dataset": "rm"
+   },
+   "refused": []
+  },
+  {
+   "name": "a bare series by one of two attributes",
+   "tile": {
+    "id": "t1",
+    "type": "chart",
+    "kind": "column",
+    "category": "[Regione]",
+    "series": [
+     {
+      "value": "[Margine]"
+     }
+    ],
+    "dataset": "rm"
+   },
+   "refused": [
+    "Margine"
+   ]
+  },
+  {
+   "name": "a bare series by both attributes",
+   "tile": {
+    "id": "t1",
+    "type": "chart",
+    "kind": "column",
+    "category": "[Regione]",
+    "series": [
+     {
+      "value": "[Margine]"
+     }
+    ],
+    "split_by": "[Mese]",
+    "dataset": "rm"
+   },
+   "refused": []
+  },
+  {
+   "name": "a pie has a total beyond its slices",
+   "tile": {
+    "id": "t1",
+    "type": "chart",
+    "kind": "pie",
+    "category": "[Regione]",
+    "series": [
+     {
+      "value": "[Margine]"
+     }
+    ],
+    "split_by": "[Mese]",
+    "dataset": "rm"
+   },
+   "refused": [
+    "Margine"
+   ]
+  },
+  {
+   "name": "a chart with top has an Other beyond its categories",
+   "tile": {
+    "id": "t1",
+    "type": "chart",
+    "kind": "column",
+    "category": "[Regione]",
+    "series": [
+     {
+      "value": "SUM([Margine])"
+     }
+    ],
+    "split_by": "[Mese]",
+    "options": {
+     "top": 3
+    },
+    "dataset": "rm"
+   },
+   "refused": [
+    "Margine"
+   ]
+  },
+  {
+   "name": "a waterfall has a total",
+   "tile": {
+    "id": "t1",
+    "type": "chart",
+    "kind": "waterfall",
+    "category": "[Regione]",
+    "series": [
+     {
+      "value": "SUM([Margine])"
+     }
+    ],
+    "split_by": "[Mese]",
+    "dataset": "rm"
+   },
+   "refused": [
+    "Margine"
+   ]
+  },
+  {
+   "name": "an xy chart reads a bare ratio on each row",
+   "tile": {
+    "id": "t1",
+    "type": "chart",
+    "kind": "xy",
+    "category": "[Ricavi]",
+    "series": [
+     {
+      "value": "[Margine]",
+      "as": "point"
+     }
+    ],
+    "dataset": "rm"
+   },
+   "refused": []
+  },
+  {
+   "name": "an xy chart reads its rows whole",
+   "tile": {
+    "id": "t1",
+    "type": "chart",
+    "kind": "xy",
+    "category": "[Ricavi]",
+    "series": [
+     {
+      "value": "SUM([Margine])",
+      "as": "point"
+     }
+    ],
+    "dataset": "rm"
+   },
+   "refused": [
+    "Margine"
+   ]
+  },
+  {
+   "name": "a key that is an expression leaves its attribute out",
+   "tile": {
+    "id": "t1",
+    "type": "chart",
+    "kind": "column",
+    "category": "UPPER([Regione])",
+    "series": [
+     {
+      "value": "SUM([Margine])"
+     }
+    ],
+    "split_by": "[Mese]",
+    "dataset": "rm"
+   },
+   "refused": [
+    "Margine"
+   ]
+  },
+  {
+   "name": "an alias of an attribute keys a group as it does",
+   "tile": {
+    "id": "t1",
+    "type": "table",
+    "columns": [
+     {
+      "header": "h",
+      "value": "[Regione]"
+     },
+     {
+      "header": "h",
+      "value": "[Ricavi]",
+      "total": "SUM([Margine])"
+     }
+    ],
+    "groups": [
+     {
+      "by": "[Regione]",
+      "footer": false
+     },
+     {
+      "by": "[Anno2]",
+      "footer": true
+     }
+    ],
+    "dataset": "rm"
+   },
+   "refused": []
+  },
+  {
+   "name": "a table's detail rows read the dataset's rows",
+   "tile": {
+    "id": "t1",
+    "type": "table",
+    "columns": [
+     {
+      "header": "h",
+      "value": "[Regione]"
+     },
+     {
+      "header": "h",
+      "value": "[Margine]"
+     }
+    ],
+    "groups": [
+     {
+      "by": "[Regione]",
+      "footer": false
+     }
+    ],
+    "dataset": "rm"
+   },
+   "refused": []
+  },
+  {
+   "name": "a footer of an outer group",
+   "tile": {
+    "id": "t1",
+    "type": "table",
+    "columns": [
+     {
+      "header": "h",
+      "value": "[Regione]"
+     },
+     {
+      "header": "h",
+      "value": "[Ricavi]",
+      "total": "COUNTDISTINCT([Clienti])"
+     }
+    ],
+    "groups": [
+     {
+      "by": "[Regione]",
+      "footer": true
+     }
+    ],
+    "dataset": "rm"
+   },
+   "refused": [
+    "Clienti"
+   ]
+  },
+  {
+   "name": "a footer at the innermost level that covers all attributes",
+   "tile": {
+    "id": "t1",
+    "type": "table",
+    "columns": [
+     {
+      "header": "h",
+      "value": "[Ricavi]",
+      "total": "SUM([Margine])"
+     }
+    ],
+    "groups": [
+     {
+      "by": "[Regione]",
+      "footer": false
+     },
+     {
+      "by": "[Mese]",
+      "footer": true
+     }
+    ],
+    "dataset": "rm"
+   },
+   "refused": []
+  },
+  {
+   "name": "the grand total over it",
+   "tile": {
+    "id": "t1",
+    "type": "table",
+    "columns": [
+     {
+      "header": "h",
+      "value": "[Ricavi]",
+      "total": "SUM([Margine])"
+     }
+    ],
+    "groups": [
+     {
+      "by": "[Regione]",
+      "footer": false
+     },
+     {
+      "by": "[Mese]",
+      "footer": true
+     }
+    ],
+    "grand_total": true,
+    "dataset": "rm"
+   },
+   "refused": [
+    "Margine"
+   ]
+  },
+  {
+   "name": "footers on both levels",
+   "tile": {
+    "id": "t1",
+    "type": "table",
+    "columns": [
+     {
+      "header": "h",
+      "value": "[Ricavi]",
+      "total": "SUM([Margine])"
+     }
+    ],
+    "groups": [
+     {
+      "by": "[Regione]",
+      "footer": true
+     },
+     {
+      "by": "[Mese]",
+      "footer": true
+     }
+    ],
+    "dataset": "rm"
+   },
+   "refused": [
+    "Margine"
+   ]
+  },
+  {
+   "name": "a grand total with no groups",
+   "tile": {
+    "id": "t1",
+    "type": "table",
+    "columns": [
+     {
+      "header": "h",
+      "value": "[Ricavi]",
+      "total": "SUM([Margine])"
+     }
+    ],
+    "groups": [],
+    "grand_total": true,
+    "dataset": "rm"
+   },
+   "refused": [
+    "Margine"
+   ]
+  },
+  {
+   "name": "a grand total nobody wrote asks for nothing",
+   "tile": {
+    "id": "t1",
+    "type": "table",
+    "columns": [
+     {
+      "header": "h",
+      "value": "[Regione]"
+     },
+     {
+      "header": "h",
+      "value": "[Margine]"
+     }
+    ],
+    "groups": [],
+    "grand_total": true,
+    "dataset": "rm"
+   },
+   "refused": []
+  },
+  {
+   "name": "a total that is an expression key does not cover",
+   "tile": {
+    "id": "t1",
+    "type": "table",
+    "columns": [
+     {
+      "header": "h",
+      "value": "[Ricavi]",
+      "total": "SUM([Margine])"
+     }
+    ],
+    "groups": [
+     {
+      "by": "[Regione]",
+      "footer": false
+     },
+     {
+      "by": "[Mese]",
+      "footer": false
+     },
+     {
+      "by": "UPPER([Mese])",
+      "footer": true
+     }
+    ],
+    "dataset": "rm"
+   },
+   "refused": []
+  },
+  {
+   "name": "a group's label reads a ratio freely",
+   "tile": {
+    "id": "t1",
+    "type": "table",
+    "columns": [
+     {
+      "header": "h",
+      "value": "[Ricavi]"
+     }
+    ],
+    "groups": [
+     {
+      "by": "[Regione]",
+      "label": "[Margine]"
+     }
+    ],
+    "dataset": "rm"
+   },
+   "refused": []
+  },
+  {
+   "name": "a group's label is worked out in its group",
+   "tile": {
+    "id": "t1",
+    "type": "table",
+    "columns": [
+     {
+      "header": "h",
+      "value": "[Ricavi]"
+     }
+    ],
+    "groups": [
+     {
+      "by": "[Regione]",
+      "label": "SUM([Margine])"
+     }
+    ],
+    "dataset": "rm"
+   },
+   "refused": [
+    "Margine"
+   ]
+  },
+  {
+   "name": "a matrix with its cells at every attribute",
+   "tile": {
+    "id": "t1",
+    "type": "table",
+    "columns": [
+     {
+      "header": "h",
+      "value": "[Regione]"
+     }
+    ],
+    "groups": [
+     {
+      "by": "[Regione]",
+      "footer": false
+     }
+    ],
+    "matrix": {
+     "columns_by": "[Mese]",
+     "value": "SUM([Margine])",
+     "total": false
+    },
+    "dataset": "rm"
+   },
+   "refused": []
+  },
+  {
+   "name": "a matrix with a total of its rows",
+   "tile": {
+    "id": "t1",
+    "type": "table",
+    "columns": [
+     {
+      "header": "h",
+      "value": "[Regione]"
+     }
+    ],
+    "groups": [
+     {
+      "by": "[Regione]",
+      "footer": false
+     }
+    ],
+    "matrix": {
+     "columns_by": "[Mese]",
+     "value": "SUM([Margine])",
+     "total": true
+    },
+    "dataset": "rm"
+   },
+   "refused": [
+    "Margine"
+   ]
+  },
+  {
+   "name": "a matrix with a grand total",
+   "tile": {
+    "id": "t1",
+    "type": "table",
+    "columns": [
+     {
+      "header": "h",
+      "value": "[Regione]"
+     }
+    ],
+    "groups": [
+     {
+      "by": "[Regione]",
+      "footer": false
+     }
+    ],
+    "grand_total": true,
+    "matrix": {
+     "columns_by": "[Mese]",
+     "value": "SUM([Margine])",
+     "total": false
+    },
+    "dataset": "rm"
+   },
+   "refused": [
+    "Margine"
+   ]
+  },
+  {
+   "name": "a matrix totals by default",
+   "tile": {
+    "id": "t1",
+    "type": "table",
+    "columns": [
+     {
+      "header": "h",
+      "value": "[Regione]"
+     }
+    ],
+    "groups": [
+     {
+      "by": "[Regione]",
+      "footer": false
+     }
+    ],
+    "matrix": {
+     "columns_by": "[Mese]",
+     "value": "SUM([Margine])"
+    },
+    "dataset": "rm"
+   },
+   "refused": [
+    "Margine"
+   ]
+  },
+  {
+   "name": "a KPI's sparkline is by one attribute",
+   "tile": {
+    "id": "t1",
+    "type": "kpi",
+    "value": "SUM([Ricavi])",
+    "sparkline": {
+     "category": "[Mese]",
+     "value": "SUM([Margine])"
+    },
+    "dataset": "rm"
+   },
+   "refused": [
+    "Margine"
+   ]
+  },
+  {
+   "name": "a PERCENT's denominator is the whole",
+   "tile": {
+    "id": "t1",
+    "type": "kpi",
+    "value": "PERCENT(SUM([Margine]))",
+    "dataset": "rm"
+   },
+   "refused": [
+    "Margine"
+   ]
+  },
+  {
+   "name": "a SUMIF reads the measure it is given",
+   "tile": {
+    "id": "t1",
+    "type": "kpi",
+    "value": "SUMIF([Regione] = \"Nord\", [Margine])",
+    "dataset": "rm"
+   },
+   "refused": [
+    "Margine"
+   ]
+  },
+  {
+   "name": "a SUM of an IF reads it too",
+   "tile": {
+    "id": "t1",
+    "type": "kpi",
+    "value": "SUM(IF([Regione] = \"Nord\", [Margine], 0))",
+    "dataset": "rm"
+   },
+   "refused": [
+    "Margine"
+   ]
+  },
+  {
+   "name": "a text in a SUMIF is not a scope",
+   "tile": {
+    "id": "t1",
+    "type": "kpi",
+    "value": "SUMIF([Regione] = \"rm\", [Ricavi])",
+    "dataset": "rm"
+   },
+   "refused": []
+  },
+  {
+   "name": "a calculated field that is a ratio of columns",
+   "tile": {
+    "id": "t1",
+    "type": "kpi",
+    "value": "SUM([Rapp])",
+    "dataset": "rm"
+   },
+   "refused": [
+    "Rapp"
+   ]
+  },
+  {
+   "name": "a calculated field that scales a sum column",
+   "tile": {
+    "id": "t1",
+    "type": "kpi",
+    "value": "SUM([Doppio])",
+    "dataset": "rm"
+   },
+   "refused": []
+  },
+  {
+   "name": "a calculated field that is a column",
+   "tile": {
+    "id": "t1",
+    "type": "kpi",
+    "value": "SUM([Solo])",
+    "dataset": "rm"
+   },
+   "refused": [
+    "Solo"
+   ]
+  },
+  {
+   "name": "a bare sum column over a many-to-many dataset is the cell's",
+   "tile": {
+    "id": "t1",
+    "type": "kpi",
+    "value": "[Ricavi]",
+    "dataset": "rmt"
+   },
+   "refused": []
+  },
+  {
+   "name": "a many-to-many attribute left out of a group",
+   "tile": {
+    "id": "t1",
+    "type": "chart",
+    "kind": "column",
+    "category": "[Regione]",
+    "series": [
+     {
+      "value": "SUM([Ricavi])"
+     }
+    ],
+    "dataset": "rmt"
+   },
+   "refused": [
+    "Ricavi"
+   ]
+  },
+  {
+   "name": "a many-to-many attribute kept in the grouping",
+   "tile": {
+    "id": "t1",
+    "type": "chart",
+    "kind": "column",
+    "category": "[Regione]",
+    "series": [
+     {
+      "value": "SUM([Ricavi])"
+     }
+    ],
+    "split_by": "[Tag]",
+    "dataset": "rmt"
+   },
+   "refused": []
+  },
+  {
+   "name": "a KPI over a many-to-many dataset",
+   "tile": {
+    "id": "t1",
+    "type": "kpi",
+    "value": "SUM([Ricavi])",
+    "dataset": "rmt"
+   },
+   "refused": [
+    "Ricavi"
+   ]
+  },
+  {
+   "name": "a ratio and a many-to-many attribute both",
+   "tile": {
+    "id": "t1",
+    "type": "chart",
+    "kind": "column",
+    "category": "[Regione]",
+    "series": [
+     {
+      "value": "SUM([Margine])"
+     }
+    ],
+    "dataset": "rmt"
+   },
+   "refused": [
+    "Margine"
+   ]
+  },
+  {
+   "name": "a text that reads a ratio",
+   "tile": {
+    "id": "t1",
+    "type": "text",
+    "value": "=[Margine]",
+    "dataset": "rm"
+   },
+   "refused": [
+    "Margine"
+   ]
+  },
+  {
+   "name": "a text that reads a ratio in a dataset of no attributes",
+   "tile": {
+    "id": "t1",
+    "type": "text",
+    "value": "=[Margine]",
+    "dataset": "t"
+   },
+   "refused": []
+  },
+  {
+   "name": "a LOOKUP of a key that is not the grain",
+   "tile": {
+    "id": "t1",
+    "type": "table",
+    "columns": [
+     {
+      "header": "h",
+      "value": "LOOKUP([Regione], [Regione], [Margine])"
+     }
+    ],
+    "groups": [
+     {
+      "by": "[Regione]",
+      "footer": false
+     }
+    ],
+    "dataset": "rm"
+   },
+   "refused": [
+    "Margine"
+   ]
+  },
+  {
+   "name": "a LOOKUP of a key that is the grain",
+   "tile": {
+    "id": "t1",
+    "type": "table",
+    "columns": [
+     {
+      "header": "h",
+      "value": "LOOKUP([Regione], [Regione], [Margine])"
+     }
+    ],
+    "groups": [
+     {
+      "by": "[Regione]",
+      "footer": false
+     }
+    ],
+    "dataset": "r"
+   },
+   "refused": []
+  },
+  {
+   "name": "a column total written bare",
+   "tile": {
+    "id": "t1",
+    "type": "table",
+    "columns": [
+     {
+      "header": "h",
+      "value": "[Ricavi]",
+      "total": "[Margine]"
+     }
+    ],
+    "groups": [
+     {
+      "by": "[Regione]",
+      "footer": false
+     },
+     {
+      "by": "[Mese]",
+      "footer": true
+     }
+    ],
+    "grand_total": true,
+    "dataset": "rm"
+   },
+   "refused": [
+    "Margine"
+   ]
+  }
+ ]
+}

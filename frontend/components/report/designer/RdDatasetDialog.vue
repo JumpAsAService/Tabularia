@@ -44,7 +44,7 @@ const props = defineProps<{
   name: string | null
   reportId: number | null
   /** how the fields are read, when what is edited is not a report */
-  readFields?: (dataset: string, definition: any) => Promise<FieldsRead>
+  readFields?: (dataset: string, definition: any, opts?: { count?: boolean; slot?: string }) => Promise<FieldsRead>
 }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'applied', name: string): void }>()
 const store = useDesign()
@@ -150,15 +150,14 @@ async function loadLists() {
   folderPaths.load()
   loadCatalog()
   const sql = useSqlScripts()
-  const [c, cat, ds, vw, sc, sm] = await Promise.allSettled([
-    useConnections().list(), sql.catalog(), useDatasources().list(), useSavedViews().list(), sql.list(), useSemanticModels().list(),
+  const [c, cat, ds, vw, sc] = await Promise.allSettled([
+    useConnections().list(), sql.catalog(), useDatasources().list(), useSavedViews().list(), sql.list(),
   ])
   if (c.status === 'fulfilled') connections.value = c.value.filter((x) => QUERYABLE_DB_TYPES.includes(x.db_type))
   if (cat.status === 'fulfilled') catalog.value = cat.value
   if (ds.status === 'fulfilled') datasources.value = ds.value
   if (vw.status === 'fulfilled') views.value = vw.value
   if (sc.status === 'fulfilled') scripts.value = sc.value
-  if (sm.status === 'fulfilled') models.value = sm.value
   listsRead.value = cat.status === 'fulfilled' && ds.status === 'fulfilled' && c.status === 'fulfilled'
 }
 
@@ -187,6 +186,16 @@ const viewOptions = computed(() => views.value.map((v) => ({ value: v.id, label:
 const modelOptions = computed(() => models.value.filter((m) => m.published_version != null)
   .map((m) => ({ value: m.id, label: m.name, hint: folderPaths.pathOf(m.project_id) ?? '' })))
 const scriptOptions = computed(() => scripts.value.map((s) => ({ value: s.id, label: s.name, hint: folderPaths.pathOf(s.project_id) ?? '' })))
+
+// the models are asked for when the kind «Semantic model» is chosen, and not before: a dialog of datasets of any other kind never reads them
+let modelsAsked = false
+const modelsLoaded = ref(false)
+watch(() => draft.value?.kind, async (k) => {
+  if (k !== 'semantic_model' || modelsAsked) return
+  modelsAsked = true
+  folderPaths.load()
+  try { models.value = await useSemanticModels().list() } catch (e) { modelError.value = errMessage(e) } finally { modelsLoaded.value = true }
+}, { immediate: true })
 
 // ── a dataset from a model: the published version's names, for the wells ──
 const modelApi = useSemanticModels()
@@ -237,7 +246,10 @@ const modelFilterProblem = computed(() => {
 })
 // a model asked on an engine that is somewhere else costs what it reads: said before the first question is asked
 const REMOTE_ENGINES = ['clickhouse', 'bigquery']
-const remoteEngine = computed(() => !!modelLoaded.value?.engine && REMOTE_ENGINES.includes(modelLoaded.value.engine))
+// the engine the question goes to: the one the gateway says (the model's own, or the installation's default when the model names none)
+const resolvedEngine = ref<{ id: number; engine: string } | null>(null)
+const engineName = computed(() => (resolvedEngine.value && resolvedEngine.value.id === draft.value?.model_id ? resolvedEngine.value.engine : modelLoaded.value?.engine ?? ''))
+const remoteEngine = computed(() => REMOTE_ENGINES.includes(engineName.value))
 const costAsked = ref(false)
 const costConfirmed = ref(false)
 const preview = ref<{ rows: Record<string, unknown>[]; notice: string } | null>(null)
@@ -388,8 +400,7 @@ const refreshError = ref('')
 async function refreshFields() {
   const ds = built()
   if (!ds || props.reportId == null || nameError.value || sourceError.value) return
-  // the question is really asked on the model's engine: said before it is, on one that charges for what it reads
-  if (draft.value?.kind === 'semantic_model' && remoteEngine.value && !costConfirmed.value) { costAsked.value = true; return }
+  const isModel = draft.value?.kind === 'semantic_model'
   costAsked.value = false
   refreshing.value = true
   refreshError.value = ''
@@ -398,7 +409,16 @@ async function refreshFields() {
     const at = def.datasets.findIndex((x: DDataset) => x.name === (original.value ?? ds.name))
     if (at >= 0) def.datasets[at] = ds
     else def.datasets.push(ds)
-    const got = await (props.readFields ? props.readFields(ds.name, def) : designApi.fields(props.reportId, ds.name, def))
+    const read = (opts: { count?: boolean; slot?: string }) => (props.readFields ? props.readFields(ds.name, def, opts) : designApi.fields(props.reportId!, ds.name, def, opts))
+    if (isModel && !costConfirmed.value) {
+      // which engine the question goes to is the gateway's to say (a model that names none goes to the installation's): asked
+      // for the columns only, nothing read, and the cost said before the question is asked on one that charges for what it reads
+      const probe = await read({ count: false })
+      resolvedEngine.value = { id: draft.value!.model_id!, engine: probe.engine ?? '' }
+      if (draft.value) draft.value.fields = probe.fields
+      if (remoteEngine.value) { costAsked.value = true; return }
+    }
+    const got = await read(isModel ? { slot: 'dialog' } : {})
     if (draft.value) draft.value.fields = got.fields
     fieldsFor.value = JSON.stringify(ds.source)
     preview.value = got.preview ? { rows: got.preview, notice: got.notice ?? '' } : null
@@ -542,7 +562,7 @@ const rowCount = computed(() => countFor(counted.value, built()?.source))
           <Select :model-value="draft.model_id" :options="modelOptions" searchable :placeholder="$t('reportDesigner.dataset.choose')" :aria-label="$t('reportDesigner.dataset.model')"
                   @update:model-value="draft.model_id = $event; draft.question = emptyQuestion()" />
         </label>
-        <p v-if="modelOptions.length === 0 && listsRead" class="rp-help" role="status">{{ $t('reportDesigner.dataset.noModels') }}</p>
+        <p v-if="modelOptions.length === 0 && modelsLoaded && !modelError" class="rp-help" role="status">{{ $t('reportDesigner.dataset.noModels') }}</p>
         <p v-if="modelError" class="rp-err" role="alert">{{ modelError }}</p>
         <p v-else-if="modelLoading" class="rp-help" role="status"><LoaderCircle :size="12" class="spin" /> {{ $t('reportDesigner.dataset.modelLoading') }}</p>
         <div v-if="modelLoaded" class="rdd-model">
@@ -586,7 +606,7 @@ const rowCount = computed(() => countFor(counted.value, built()?.source))
           </button>
         </div>
         <p v-if="costAsked" class="rdd-cost" role="alert" data-model-cost>
-          <TriangleAlert :size="13" aria-hidden="true" /> <span>{{ $t('reportDesigner.dataset.modelCost', { engine: modelLoaded?.engine ?? '' }) }}</span>
+          <TriangleAlert :size="13" aria-hidden="true" /> <span>{{ $t('reportDesigner.dataset.modelCost', { engine: engineName }) }}</span>
           <button type="button" class="mini" data-model-cost-go @click="confirmCost">{{ $t('reportDesigner.dataset.modelCostGo') }}</button>
         </p>
         <p v-if="refreshError" class="rp-err" role="alert">{{ refreshError }}</p>

@@ -5883,7 +5883,14 @@ export default {
       "fieldGone": "Le modèle n'a plus « {name} ».",
       "fieldsTitle": "Champs d'un modèle",
       "fieldsHelp": "Glissez une mesure ou un attribut sur la toile pour créer une tuile avec sa question, ou sur une tuile pour l'y ajouter.",
-      "chooseModel": "Choisir un modèle"
+      "chooseModel": "Choisir un modèle",
+      "why_keys": "Cette tuile regroupe par une expression, qui ne nomme aucun attribut du modèle : regroupez par l'attribut lui-même pour interroger le modèle à son niveau.",
+      "why_reads": "Cette tuile lit aussi {names} (dans un filtre, un tri, une règle ou une étiquette), ce qui rendrait le jeu de données plus fin que son regroupement : retirez-le, ou regroupez par lui.",
+      "why_filter": "Cette tuile filtre ses lignes, et le total de {names} ne suivrait pas le filtre : retirez le filtre, ou mettez-le dans la question du modèle.",
+      "why_footer": "Le pied d'un groupe lit {names}, et le total de l'ensemble y serait faux : gardez seulement le total général, ou lisez une mesure du modèle qui s'additionne.",
+      "why_many": "{names} est additionnée à travers un attribut d'une jointure plusieurs-à-plusieurs : gardez cet attribut dans le regroupement de cette tuile, ou interrogez le modèle sans lui.",
+      "why_measures": "Cette tuile ne lit aucune mesure du modèle : il n'y a rien à demander à ce niveau.",
+      "why_nothing": "Il n'y a rien à changer dans cette tuile."
     },
     "pageSize": "Page du PDF et de l'image",
     "pageOrientation": "Orientation",

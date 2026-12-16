@@ -28,6 +28,8 @@ func init() {
 	// the answer of the fields routes also says what a model makes of each column, and the preview of a question to a model
 	docAlias(fieldsOut{}, "FieldsOut")
 	docAlias(reports.Field{}, "FieldOut")
+	docAlias(fieldsRequest{}, "app__routes__reports__FieldsRequest")
+	docAlias(dashboardFieldsRequest{}, "app__routes__dashboards__FieldsRequest")
 	for _, r := range [][2]string{{"POST", "/reports/{report_id}/fields"}, {"POST", "/dashboards/{dashboard_id}/fields"}} {
 		docPatch(apidocs.Patch{Method: r[0], Path: r[1], Description: fieldsOfModel})
 	}

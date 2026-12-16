@@ -451,6 +451,9 @@ type ModelPlan struct {
 	Variants []*Variant
 	// TileDataset is the variant each touched tile reads, by tile id
 	TileDataset map[string]string
+	// Renames are, by tile id, the datasets of the same model a touched tile names in its expressions (`MAX([m], "totals")`), each
+	// with the variant it reads once the clicks narrow the model: the name is written to the variant in the tile's own text
+	Renames map[string]map[string]string
 	// Only is the dashboard's one dataset, when the items that name none read it: they name it once there is another
 	Only   string
 	Clicks []any
@@ -458,7 +461,7 @@ type ModelPlan struct {
 
 // planModelClicks finds the tiles the clicks touch and the datasets they read. `tiles` are those asked (nil: every one).
 func planModelClicks(def pyjson.Object, every, clicks []*ModelClick, resolved pyjson.Object, asked []any, hasTiles bool, all []any) *ModelPlan {
-	plan := &ModelPlan{TileDataset: map[string]string{}, Clicks: all}
+	plan := &ModelPlan{TileDataset: map[string]string{}, Renames: map[string]map[string]string{}, Clicks: all}
 	if len(every) == 0 {
 		return plan
 	}
@@ -503,6 +506,33 @@ func planModelClicks(def pyjson.Object, every, clicks []*ModelClick, resolved py
 			plan.Variants = append(plan.Variants, made[v])
 		}
 		plan.TileDataset[id] = v
+		// a dataset of the same model the tile names (a total asked of no attribute) is narrowed by the same clicks: the click filters
+		// what the tile says it reads, not only the dataset it reads by default
+		for _, other := range list(get(def, "datasets")) {
+			od := objOf(other)
+			on := pystr.Str(get(od, "name"))
+			if m, isM := modelOf(od); on == name || !isM || m != model || !mentions(tile, on) {
+				continue
+			}
+			if _, read := resolved.Get(on); !read {
+				continue
+			}
+			ov := variantName(on, touching)
+			if made[ov] == nil {
+				var filters []any
+				sorted := append([]*ModelClick{}, touching...)
+				sort.Slice(sorted, func(i, j int) bool { return sorted[i].key() < sorted[j].key() })
+				for _, c := range sorted {
+					filters = append(filters, c.Filters()...)
+				}
+				made[ov] = &Variant{Name: ov, Of: on, Filters: filters}
+				plan.Variants = append(plan.Variants, made[ov])
+			}
+			if plan.Renames[id] == nil {
+				plan.Renames[id] = map[string]string{}
+			}
+			plan.Renames[id][on] = ov
+		}
 	}
 	if ds := list(get(def, "datasets")); len(ds) == 1 && len(plan.Variants) > 0 {
 		plan.Only = pystr.Str(get(objOf(ds[0]), "name"))
@@ -569,6 +599,9 @@ func (p *ModelPlan) Rewrite(shaped pyjson.Object) pyjson.Object {
 	items := make([]any, 0)
 	for _, it := range list(get(body, "items")) {
 		item := objOf(it)
+		if renames := p.Renames[pystr.Str(get(item, "id"))]; len(renames) > 0 {
+			item = renamedIn(item, renames).(pyjson.Object)
+		}
 		if v, ok := p.TileDataset[pystr.Str(get(item, "id"))]; ok {
 			item = with(item, "dataset", v)
 		} else if p.Only != "" && !pystr.Truthy(get(item, "dataset")) && readsData(item) {
@@ -577,6 +610,31 @@ func (p *ModelPlan) Rewrite(shaped pyjson.Object) pyjson.Object {
 		items = append(items, item)
 	}
 	return with(with(shaped, "datasets", datasets), "sections", with(sections, "body", with(body, "items", items)))
+}
+
+// renamedIn is a tile with the datasets it names as a text (`"totals"`, `'totals'`) written as the variants that replace them, on a
+// copy; what is not a text naming one is as it was.
+func renamedIn(node any, names map[string]string) any {
+	switch x := node.(type) {
+	case string:
+		for from, to := range names {
+			x = strings.ReplaceAll(strings.ReplaceAll(x, `"`+from+`"`, `"`+to+`"`), "'"+from+"'", "'"+to+"'")
+		}
+		return x
+	case pyjson.Object:
+		out := make(pyjson.Object, len(x))
+		for i, kv := range x {
+			out[i] = pyjson.KV{Key: kv.Key, Value: renamedIn(kv.Value, names)}
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = renamedIn(e, names)
+		}
+		return out
+	}
+	return node
 }
 
 // norm is a value as a comparison sees it, whether the answer's JSON or the click gave it.

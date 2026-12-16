@@ -237,7 +237,8 @@ def test_a_label_a_detail_row_and_a_calculation_per_row_read_a_ratio_freely(worl
         {"header": "x", "value": "FORMAT([Margine %], \"0.0\") & [Alto]"}])])
     defn["sections"]["body"]["items"][0]["groups"][0]["label"] = "[Regione] & FORMAT([Margine %], \"0\")"
     assert rd.check(defn) == []
-    assert not any("«Margine %»" in m for m in messages(report([d], [kpi("k", "[Margine %]")])))
+    # but a KPI reads the rows of its dataset reduced to one: a ratio written bare there is the first row's, said as an aggregate is
+    assert any("«Margine %»" in m for m in messages(report([d], [kpi("k", "[Margine %]")])))
 
 
 def test_a_dataset_with_no_attributes_is_one_row_whatever_the_aggregate(world):
@@ -578,3 +579,41 @@ def test_an_engine_failure_is_said_in_general_words_to_a_restricted_reader(monke
     with pytest.raises(ReportError) as via:
         rdata.read_dataset("m", {"semantic": {"model": {}}, "restricted": True}, 100, ZoneInfo("UTC"))
     assert "secret_col" not in via.value.message
+
+
+# ── a measure that does not add up, written bare, is its first row's: the same refusal as for an aggregate ──
+@pytest.fixture(params=[False, None], ids=["interpreter", "columns"])
+def either(request, monkeypatch):
+    monkeypatch.setattr(frames, "COLUMNS", request.param)
+    return request.param
+
+
+def test_a_bare_ratio_is_stopped_at_run_where_rows_are_reduced_to_one(world, either):
+    stale = dataset(world, "m", [], ["Clienti"])  # says one row; the data has many
+    stale["fields"] = [{"name": "Regione", "type": "string"}, *stale["fields"]]
+    bar = {"id": "c", "type": "chart", "dataset": "m", "kind": "column", "category": "[Regione]", "series": [{"value": "[Clienti]"}]}
+    text = {"id": "x", "type": "text", "dataset": "m", "value": "=[Clienti]"}
+    defn = report([stale], [kpi("k", "[Clienti]"), bar, text, kpi("ok", "COUNT()")])
+    assert rd.check(defn) == []
+    got = run(world, defn, {"m": (ATTRIBUTES, ["Clienti"])})
+    for tile in ("k", "c"):
+        assert got[tile]["code"] == "not_additive" and "«Clienti»" in got[tile]["error"], tile
+    assert "error" not in got["ok"]
+
+
+def test_a_bare_ratio_that_is_one_row_of_its_dataset_is_the_models_own(world, either):
+    defn = report([dataset(world, "m", [], ["Clienti"])], [kpi("k", "[Clienti]")])
+    assert rd.check(defn) == []
+    got = run(world, defn, {"m": ([], ["Clienti"])})
+    assert got["k"]["value"] == world.rows(question([], ["Clienti"]))[0]["Clienti"]
+
+
+def test_a_bare_ratio_is_refused_at_save_where_the_check_says_so(world):
+    for item in (kpi("k", "[Clienti]"), {"id": "x", "type": "text", "dataset": "m", "value": "=[Clienti]"},
+                 table("t", ["[Regione]"], [{"header": "h", "value": "[Regione]", "total": "[Clienti]"}], grand_total=True)):
+        [problem] = rd.check(report([dataset(world, "m", ATTRIBUTES, ["Clienti"])], [item]))
+        assert problem.code == "not_additive" and "«Clienti»" in problem.message
+    # a LOOKUP of a key that is not the grain gives the first row of the many
+    look = table("t", ["[Regione]"], [{"header": "h", "value": "LOOKUP([Regione], [Regione], [Clienti])"}])
+    [problem] = rd.check(report([dataset(world, "m", ATTRIBUTES, ["Clienti"])], [look]))
+    assert problem.code == "not_additive"

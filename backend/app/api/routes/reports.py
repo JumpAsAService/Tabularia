@@ -134,6 +134,7 @@ class ReportCount(BaseModel):
     dataset: dict
     slot: Optional[str] = Field(default=None, max_length=200)  # a newer count on the same slot knocks this one down
     seconds: float = Field(default=20, gt=0, le=300)  # past it the count is stopped (504): it is only a hint
+    of: Optional[Literal["report", "dashboard"]] = None  # a dashboard counts under its own cap (DASHBOARDS__MAX_ROWS)
 
 
 class DashboardTiles(BaseModel):
@@ -250,7 +251,7 @@ def count(request: ReportCount) -> dict:
     reads (`rows` at most `max_rows`, `over` when there are more), without reading them."""
     from app.api.routes.tasks import _PREVIEW_ERROR_STATUS, on_preview_worker
 
-    payload = on_preview_worker("app.tasks.report_jobs.report_count_task", {"dataset": request.dataset}, request.slot,
+    payload = on_preview_worker("app.tasks.report_jobs.report_count_task", {"dataset": request.dataset, **({"of": request.of} if request.of else {})}, request.slot,
                                 seconds=request.seconds)
     if not payload.get("ok"):
         raise HTTPException(status_code=_PREVIEW_ERROR_STATUS.get(payload.get("error"), 400),

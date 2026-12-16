@@ -195,9 +195,9 @@ export function useDashboards() {
     parametersOf: (id: number, definition: DashboardDefinition, params: ReportParams, signal?: AbortSignal) =>
       apiFetch<ReportParameter[]>(`/dashboards/${id}/parameters`, { method: 'POST', body: { definition, params }, signal }),
     /** a dataset's columns as the data has them, and its rows counted when they can be */
-    fields: (id: number, dataset: string, definition: unknown, opts: { count?: boolean } = {}) =>
+    fields: (id: number, dataset: string, definition: unknown, opts: { count?: boolean; slot?: string } = {}) =>
       apiFetch<FieldsRead>(`/dashboards/${id}/fields`, {
-        method: 'POST', body: { dataset, definition, ...(opts.count === false ? { count: false } : {}) },
+        method: 'POST', body: { dataset, definition, ...(opts.count === false ? { count: false } : {}), ...(opts.slot ? { slot: opts.slot } : {}) },
       }),
     duplicate: (id: number) => apiFetch<DashboardDetail>(`/dashboards/${id}/duplicate`, { method: 'POST' }),
     remove: (id: number) => apiFetch<void>(`/dashboards/${id}`, { method: 'DELETE' }),

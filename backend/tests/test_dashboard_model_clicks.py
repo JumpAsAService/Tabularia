@@ -78,15 +78,18 @@ def test_percent_follows_the_click(world):
     alice = [{"attribute": "Cliente", "op": "in", "value": ["Alice"]}]
     grain = ["Regione", "Cliente"]
     defn = report([dataset("by_client", grain, ["Ricavi", "Quota"]), dataset("by_client_click", grain, ["Ricavi", "Quota"])],
-                  [bars("bars", "by_client", category="[Cliente]"), kpi("share", "[Quota]", "by_client_click")])
+                  [bars("bars", "by_client", category="[Cliente]"),
+                   # a ratio is read bare only where each group is one row of its dataset: by region and client
+                   {**bars("share", "by_client_click", category="[Cliente]"), "split_by": "[Regione]", "series": [{"value": "[Quota]"}]}])
     datasets = {"by_client": spec(world, grain, ["Ricavi", "Quota"]), "by_client_click": spec(world, grain, ["Ricavi", "Quota"], alice)}
     got = tiles.compute(defn, datasets, clicks=[click("bars", "Alice", base="by_client")])["tiles"]
     asked = {"measures": ["Ricavi", "Quota"], "attributes": grain}
     with_the_filter = world.rows({**asked, "filters": alice})
     assert "error" not in got["share"], got["share"]
-    assert len(with_the_filter) == 1 and got["share"]["value"] == pytest.approx(with_the_filter[0]["Quota"])
+    shown = [v for s in got["share"]["data"]["series"] for v in s["values"] if v is not None]
+    assert len(with_the_filter) == 1 and shown == [pytest.approx(with_the_filter[0]["Quota"])]
     before = next(r for r in world.rows(asked) if r["Cliente"] == "Alice")
-    assert before["Quota"] != pytest.approx(got["share"]["value"])  # the click changed it
+    assert before["Quota"] != pytest.approx(shown[0])  # the click changed it
 
 
 def test_a_click_is_judged_on_the_dataset_it_was_made_on_not_on_what_another_click_left(world):

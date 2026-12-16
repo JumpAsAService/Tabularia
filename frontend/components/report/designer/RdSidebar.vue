@@ -14,9 +14,9 @@ import RdFieldIcon from '~/components/report/designer/RdFieldIcon.vue'
 import RdRowCount from '~/components/report/designer/RdRowCount.vue'
 import { DRAG_TYPE, dragged, useDesign, type DragPayload } from '~/composables/reportDesignStore'
 import { countFor } from '~/composables/reportRowCount'
-import { reaggOf } from '~/composables/semanticDatasets'
+import { reaggOf, textOfField } from '~/composables/semanticDatasets'
 import {
-  columnFor, fieldRef, newItem, type DDataset, type DField, type DText, type InsertKind,
+  columnFor, newItem, type DDataset, type DField, type DText, type InsertKind,
 } from '~/composables/reportDesignModel'
 
 const props = defineProps<{ refreshing?: string | null; fieldErrors?: Record<string, string>; sourceLabel: (d: DDataset) => string; board?: boolean }>()
@@ -132,7 +132,7 @@ function useField(ds: DDataset, f: DField) {
   const spot = store.freeSpot('text', 7)
   const spotBand = spot.band === 'body' ? spot : { ...spot, band: 'body' as const }
   const it = newItem(store.doc.value, 'text', spotBand) as DText
-  it.value = `=${fieldRef(f.name)}`
+  it.value = `=${textOfField(f)}`
   it.dataset = ds.name
   store.keepInside('body', it)
   store.add('body', it)

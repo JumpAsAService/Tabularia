@@ -330,17 +330,32 @@ def read_semantic(name: str, spec: Any, max_rows: int, restricted: bool = False,
     read every table of the model, so what the engine says of itself is said in general words. `ref`: what the gateway
     says the dataset reads (`{"name", "version"}`), for the sentence of a model that changed under the dataset."""
     from app.core.config import get_settings
+
+    cap = semantic_cap(max_rows)
+    if not isinstance(spec, dict):
+        raise ReportError(f"dataset «{name}»: the question to the model was not sent")
+
+    def read() -> SemanticRead:
+        from app.semantic import service
+
+        answer = service.query_frame(spec, cap, get_settings().semantic.dataset_seconds)
+        return SemanticRead(answer.dtypes, answer.frame, answer.truncated, cap, answer.warnings,
+                            NO_ROWS_VISIBLE if answer.no_rows_visible else None, live_classes(spec))
+
+    return guarded_semantic(name, spec, restricted, ref, read)
+
+
+def guarded_semantic(name: str, spec: Any, restricted: bool, ref: Any, work: Any) -> Any:
+    """`work()` with what can go wrong with a question to a model said as a dataset says it: the model's own words
+    (`ModelUnavailable`, tile code `model`), the time, the engine (in general words for a reader who does not read every table)."""
     from app.engine.exceptions import EngineError, SourceNotFoundError
     from app.ingest.converters import IngestError
     from app.semantic import service
     from app.semantic.formulas import FormulaError
     from app.semantic.model import ModelError, NameGone
 
-    cap = semantic_cap(max_rows)
-    if not isinstance(spec, dict):
-        raise ReportError(f"dataset «{name}»: the question to the model was not sent")
     try:
-        answer = service.query_frame(spec, cap, get_settings().semantic.dataset_seconds)
+        return work()
     except service.ModelTimeout as e:
         raise ReportError(str(e), "timeout") from None
     except NameGone as e:
@@ -351,8 +366,6 @@ def read_semantic(name: str, spec: Any, max_rows: int, restricted: bool = False,
         raise ReportError(f"dataset «{name}»: {ENGINE_GENERIC if restricted else e}", "not_found") from None
     except (EngineError, IngestError) as e:
         raise ReportError(f"dataset «{name}»: {ENGINE_GENERIC if restricted else e}") from None
-    return SemanticRead(answer.dtypes, answer.frame, answer.truncated, cap, answer.warnings,
-                        NO_ROWS_VISIBLE if answer.no_rows_visible else None, live_classes(spec))
 
 
 def live_of(data: dict[str, Any]) -> dict[str, dict[str, dict]]:

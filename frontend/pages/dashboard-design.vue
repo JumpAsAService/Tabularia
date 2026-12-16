@@ -37,7 +37,7 @@ import { COMMENT_TRIAL, DESIGN, ON_A_BOARD, createDesignStore } from '~/composab
 import { createLiveCheck } from '~/composables/reportLiveCheck'
 import { dropParamFilters, fieldKind, stillReported, usesOfParam, type DDataset, type DField, type DItem, type DesignProblem } from '~/composables/reportDesignModel'
 import { rowCountOf, sourceKey, type RowCount } from '~/composables/reportRowCount'
-import { ensureDataset, questionWith, sourceOf, unusedModelDatasets, type ModelItem } from '~/composables/semanticDatasets'
+import { dropIfUnused, ensureDataset, questionWith, sourceOf, type ModelItem } from '~/composables/semanticDatasets'
 import type { SmModel } from '~/composables/semanticDesign'
 import { useAi, type AiStatus } from '~/composables/useAi'
 import { errMessage } from '~/composables/useApi'
@@ -377,8 +377,8 @@ provide(COMMENT_TRIAL, {
 })
 
 // ── tiles ────────────────────────────────────────────────────────────────────
-function addTile(tile: DTile, at?: { x: number; y: number }) {
-  store.record() // what came before is a step of its own, however quickly this one follows
+function addTile(tile: DTile, at?: { x: number; y: number }, record = true) {
+  if (record) store.record() // what came before is a step of its own, however quickly this one follows
   const layout = at ? pushed([...tiles.value, tile], tile.id, tile.grid) : null
   store.doc.value.sections.body.items.push(tile as unknown as DItem)
   if (layout) placeTile(store.doc.value, layout)
@@ -408,7 +408,7 @@ function useField(dataset: string, field: DField) {
   if (sel && fieldOnTile(sel, dataset, field)) return
   newFromField(dataset, field)
 }
-function newFromField(dataset: string, field: DField, at?: { x: number; y: number }) {
+function newFromField(dataset: string, field: DField, at?: { x: number; y: number }, record = true) {
   // a field of a model is a measure to add up or an attribute to group by, whatever its type (a year is a whole number)
   const number = field.model ? field.model.role === 'measure' : fieldKind(field.type) === 'number'
   const kind: TileKind = number ? 'kpi' : 'chart'
@@ -416,7 +416,7 @@ function newFromField(dataset: string, field: DField, at?: { x: number; y: numbe
   const tile = newTile(store.doc.value, kind, at ?? freeSpot(tiles.value, size.w, size.h), dataset)
   fieldOnTile(tile, dataset, field)
   if (number) tile.label = field.name
-  addTile(tile, at)
+  addTile(tile, at, record)
 }
 function dropField(dataset: string, field: DField, at: { x: number; y: number }, on: string | null) {
   const tile = on ? tiles.value.find((x) => x.id === on) : null
@@ -432,49 +432,51 @@ function dropField(dataset: string, field: DField, at: { x: number; y: number },
 // definition already has when it asks exactly that, else a new one (docs/specs/semantic-model-consumers.md, «The designer»). The
 // class of the measure, which says how it rolls up, comes from the model's describe: asked for the columns only, no data read.
 async function fromModel(from: { id: number; model: SmModel }, item: ModelItem, at: { x: number; y: number } | null, on: string | null) {
-  const doc = store.doc.value
-  const tile = (on ? tiles.value.find((x) => x.id === on) : (store.selected.value?.item as unknown as DTile | undefined)) ?? null
-  const old = tile ? doc.datasets.find((d) => d.name === tile.dataset) : undefined
+  const takes = (x: DTile | null | undefined) => !!x && ['kpi', 'chart', 'table'].includes(x.type)
+  const picked = (on ? tiles.value.find((x) => x.id === on) : (store.selected.value?.item as unknown as DTile | undefined)) ?? null
+  const old = picked ? store.doc.value.datasets.find((d) => d.name === picked.dataset) : undefined
   const reading = sourceOf(old)
-  if (tile && ['kpi', 'chart', 'table'].includes(tile.type) && !(reading && reading.model_id === from.id)) {
-    toast.error(t('dashboardDesigner.model.notThisTile'))
-    return
-  }
-  const usable = tile && reading && ['kpi', 'chart', 'table'].includes(tile.type) ? tile : null
-  if (tiles.value.length >= 40 && !usable) {
-    toast.error(t('dashboardDesigner.tooManyTiles', { n: 40 }))
-    return
-  }
+  const fits = takes(picked) && !!reading && reading.model_id === from.id
+  // dropped on a tile that cannot take it: said. Added with a button while another kind of tile is selected: a tile of its own
+  if (picked && on && !fits) { toast.error(t('dashboardDesigner.model.notThisTile')); return }
+  const usable = fits ? picked : null
+  if (!usable && tiles.value.length >= 40) { toast.error(t('dashboardDesigner.tooManyTiles', { n: 40 })); return }
   const wanted = questionWith(usable ? reading : null, from.id, item, item.firstLevel)
-  store.record()
-  const got = ensureDataset(doc, wanted, usable ? (old?.fields ?? []).filter((f) => [...(wanted.attributes ?? []), ...(wanted.measures ?? [])].includes(f.name)) : [])
-  if (!got) { toast.error(t('dashboardDesigner.model.cannotMake', { n: 10 })); return }
   const name = item.kind === 'hierarchy' ? item.firstLevel ?? item.name : item.name
-  let ds = doc.datasets.find((d) => d.name === got.dataset)!
-  if (!(ds.fields ?? []).some((f) => f.name === name) && dashboardId.value != null) {
+  const names = [...(wanted.attributes ?? []), ...(wanted.measures ?? [])]
+  // what the model says of the field is asked on a copy of the definition: nothing of the real one moves until it is known, so a
+  // failure leaves no dataset behind and what is done after is one step to undo
+  const probe = JSON.parse(JSON.stringify(store.doc.value)) as DBoard
+  const made = ensureDataset(probe, wanted, (old?.fields ?? []).filter((f) => names.includes(f.name)))
+  if (!made) { toast.error(t('dashboardDesigner.model.cannotMake', { n: 10 })); return }
+  let fields = probe.datasets.find((d) => d.name === made.dataset)?.fields ?? []
+  if (!fields.some((f) => f.name === name)) {
+    if (dashboardId.value == null) { toast.error(t('dashboardDesigner.model.fieldGone', { name })); return }
     try {
-      const read = await api.fields(dashboardId.value, got.dataset, { ...definitionFrom(board()), tiles: [] }, { count: false })
-      ds = store.doc.value.datasets.find((d) => d.name === got.dataset) ?? ds
-      store.quietly(() => { ds.fields = read.fields })
+      fields = (await api.fields(dashboardId.value, made.dataset, { ...definitionFrom(probe), tiles: [] }, { count: false })).fields
     } catch (e) {
       toast.error(errMessage(e))
       return
     }
   }
-  const field = (ds.fields ?? []).find((f) => f.name === name)
+  const field = fields.find((f) => f.name === name)
   if (!field) { toast.error(t('dashboardDesigner.model.fieldGone', { name })); return }
-  if (usable) {
-    const before = usable.dataset
-    usable.dataset = got.dataset
-    const joined = fieldOnTile(usable, got.dataset, field)
-    if (!joined) { usable.dataset = before; toast.error(t('dashboardDesigner.model.notThisTile')) }
+  // the definition may have changed while the model answered: the tile is found again
+  const tile = usable ? tiles.value.find((x) => x.id === usable.id) ?? null : null
+  if (usable && !tile) { toast.error(t('dashboardDesigner.model.notThisTile')); return }
+  const doc = store.doc.value
+  store.record()
+  const got = ensureDataset(doc, wanted, fields)
+  if (!got) { toast.error(t('dashboardDesigner.model.cannotMake', { n: 10 })); return }
+  if (tile) {
+    const before = tile.dataset
+    tile.dataset = got.dataset
+    if (!fieldOnTile(tile, got.dataset, field)) { tile.dataset = before; toast.error(t('dashboardDesigner.model.notThisTile')) }
     // the dataset the tile left, when nothing else reads it, goes with it (and the one made for nothing)
-    for (const gone of unusedModelDatasets(store.doc.value)) {
-      if (gone === before || gone === got.dataset) store.doc.value.datasets.splice(store.doc.value.datasets.findIndex((d) => d.name === gone), 1)
-    }
-    store.select(usable.id)
+    for (const gone of [before, got.dataset]) dropIfUnused(store.doc.value, gone)
+    store.select(tile.id)
   } else {
-    newFromField(got.dataset, field, at ?? undefined)
+    newFromField(got.dataset, field, at ?? undefined, false) // the step was recorded before the dataset was made
   }
   store.sideTab.value = 'data'
 }
@@ -485,7 +487,8 @@ const parameterDialog = ref<{ open: boolean; name: string | null }>({ open: fals
 const refreshing = ref<string | null>(null)
 const fieldErrorsOfData = ref<Record<string, string>>({})
 const waiting: string[] = []
-const readFields = (dataset: string, definition: any) => api.fields(dashboardId.value!, dataset, { ...definitionFrom(definition), tiles: [] })
+const readFields = (dataset: string, definition: any, opts: { count?: boolean; slot?: string } = {}) =>
+  api.fields(dashboardId.value!, dataset, { ...definitionFrom(definition), tiles: [] }, opts)
 /** What the dialog sends is the store's, written as a report's. */
 function definitionFrom(doc: DBoard) {
   return { v: 1, locale: doc.locale, timezone: doc.timezone, parameters: doc.parameters, datasets: doc.datasets }
@@ -499,7 +502,9 @@ async function refreshFields(dataset: string) {
   }
   refreshing.value = dataset
   try {
-    const got = await readFields(dataset, board())
+    // a dataset from a model is not asked a question by this (it costs what the model's engine charges): its columns only
+    const modelOnly = store.doc.value.datasets.find((d) => d.name === dataset)?.source.kind === 'semantic_model'
+    const got = await readFields(dataset, board(), modelOnly ? { count: false } : {})
     const ds = store.doc.value.datasets.find((d) => d.name === dataset)
     if (ds) store.quietly(() => { ds.fields = got.fields })
     keepRowCount(dataset, rowCountOf(got), ds?.source)

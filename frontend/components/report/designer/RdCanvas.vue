@@ -7,13 +7,14 @@
 // The rules of the definition are shown while one works: the header and the footer refuse
 // what they cannot hold, a table's row is its own (what is dropped beside it goes under
 // it), nothing leaves the page.
+import { textOfField } from '~/composables/semanticDatasets'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import RdItem from '~/components/report/designer/RdItem.vue'
 import RdChartGlyph from '~/components/report/designer/RdChartGlyph.vue'
 import { BANDS, DRAG_TYPE, dragged, useDesign, type DragPayload } from '~/composables/reportDesignStore'
 import {
-  CHART_KINDS, allowedIn, bodyPageHeight, boxOf, columnFor, contentWidth, fieldRef, mm1, newItem, pageSize, rowConflicts,
+  CHART_KINDS, allowedIn, bodyPageHeight, boxOf, columnFor, contentWidth, mm1, newItem, pageSize, rowConflicts,
   type BandName, type ChartKind, type DItem, type DText, type InsertKind, type ItemType,
 } from '~/composables/reportDesignModel'
 
@@ -601,7 +602,7 @@ function place(p: DragPayload, at: { band: BandName; x: number; y: number; targe
   let it: DItem
   if (p.kind === 'field') {
     const text = newItem(d, 'text', at) as DText
-    text.value = `=${fieldRef(p.field.name)}`
+    text.value = `=${textOfField(p.field)}`
     text.dataset = p.dataset
     it = text
   } else if (p.kind === 'snippet') {

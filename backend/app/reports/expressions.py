@@ -1313,7 +1313,7 @@ ADDITIVE_GUARD = "additive_guard"  # in a render's memo: {dataset: (measures tha
 # many-to-many join, every measure)} of the datasets that ask a semantic model (definition.py, `model_guards`)
 
 
-def additive_net(ctx: "Context", dataset: str | None, arg: Node | None, rows: list) -> None:
+def additive_net(ctx: "Context", dataset: str | None, arg: Node | None, rows: list, bare: bool = False) -> None:
     """The backstop of the additive rules for rows the interpreter holds (frames.Family does it for those in DuckDB): an
     aggregate over a measure that does not add up reads one row, and over any measure not two values of an attribute
     beyond a many-to-many join; NotAdditive otherwise."""
@@ -1326,6 +1326,8 @@ def additive_net(ctx: "Context", dataset: str | None, arg: Node | None, rows: li
         raise NotAdditive(f"«{sorted(read)[0]}» cannot be summed or averaged across rows of the model: a group of this element "
                           f"has more than one row of the dataset «{dataset}». Add a dataset of the model at the grain of this "
                           "element")
+    if bare:  # a column read outside an aggregate: only a measure that does not add up is judged; the cell of one that does is its own
+        return
     if fields_of(arg) & measures:
         for a in sorted(many):
             if len({repr(r.get(a)) for r in rows}) > 1:
@@ -1352,7 +1354,11 @@ class Evaluator:
         if row is None:
             scope = ctx.scopes[-1] if ctx.scopes else None
             if scope is not None and not isinstance(scope, list):
+                scope.guard_first(node)
                 return scope.first_value(node.name)
+            if scope:
+                # a column read outside an aggregate is the first row's: of a measure that does not add up, a group of one
+                additive_net(ctx, ctx.dataset, node, scope, bare=True)
             row = scope[0] if scope else None
             if row is None:
                 return None

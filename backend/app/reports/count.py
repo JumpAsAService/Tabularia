@@ -13,11 +13,15 @@ from typing import Any
 from app.reports.errors import ReportError
 
 
-def max_rows() -> int:
-    """REPORTS__MAX_ROWS: the most rows a render reads from one dataset."""
+def max_rows(of: str | None = None) -> int:
+    """REPORTS__MAX_ROWS: the most rows a render reads from one dataset; `of` "dashboard": DASHBOARDS__MAX_ROWS, which a
+    dashboard reads under, by default the same."""
     from app.core.config import get_settings
 
-    return get_settings().reports.max_rows
+    settings = get_settings()
+    if of == "dashboard":
+        return settings.dashboards.max_rows or settings.reports.max_rows
+    return settings.reports.max_rows
 
 
 PREVIEW_ROWS = 20
@@ -41,19 +45,24 @@ def _jsonable(v: Any) -> Any:
 
 
 def _count_semantic(spec: dict, cap: int) -> dict:
-    """A dataset that asks a semantic model (docs/specs/semantic-model-consumers.md, «The designers»): the question is asked, as
-    a dataset reads it, and the rows are counted up to the cap it is read under, which is the least of this one and the model's
-    own (`SEMANTIC__DATASET_MAX_ROWS`). `preview` holds the first rows of the answer, for the dialog that says what the dataset
-    will hold. What the model says of itself in words (a name that is gone, the time it took) is the ReportError."""
+    """A dataset that asks a semantic model (docs/specs/semantic-model-consumers.md, «The designers»): the question is asked and
+    its rows counted up to the cap a dataset reads under, the least of this one and the model's own
+    (`SEMANTIC__DATASET_MAX_ROWS`). `preview` holds the first rows. The count is the engine's (it stops at the cap and sends no
+    row), never a frame of `cap` + 1 rows held to be counted. What the model says of itself in words (a name that is gone, the
+    time it took) is the ReportError; for a reader who does not read every table, in general words."""
+    from app.core.config import get_settings
     from app.reports import data as rdata
+    from app.semantic import service
 
-    got = rdata.read_semantic("dataset", spec["semantic"], cap, bool(spec.get("restricted")), spec.get("model_ref"))
-    frame = got.frame
-    n = min(frame.height, got.cap)
-    head = [{k: _jsonable(v) for k, v in row.items()} for row in frame.head(PREVIEW_ROWS).to_dicts()]
-    out: dict = {"rows": n, "over": got.over, "max_rows": got.cap, "preview": head}
-    if got.notice:
-        out["notice"] = got.notice
+    cap = rdata.semantic_cap(cap)
+    if not isinstance(spec["semantic"], dict):
+        raise ReportError("dataset: the question to the model was not sent")
+    got = rdata.guarded_semantic("dataset", spec["semantic"], bool(spec.get("restricted")), spec.get("model_ref"),
+                                 lambda: service.count_frame(spec["semantic"], cap, get_settings().semantic.dataset_seconds, PREVIEW_ROWS))
+    head = [{k: _jsonable(v) for k, v in row.items()} for row in got.head.head(PREVIEW_ROWS).to_dicts()]
+    out: dict = {"rows": got.rows, "over": got.over, "max_rows": cap, "preview": head}
+    if got.no_rows_visible:
+        out["notice"] = rdata.NO_ROWS_VISIBLE
     return out
 
 

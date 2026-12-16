@@ -5883,7 +5883,14 @@ export default {
       "fieldGone": "The model no longer has «{name}».",
       "fieldsTitle": "Fields of a model",
       "fieldsHelp": "Drag a measure or an attribute onto the canvas to make a tile with its question, or onto a tile to add it there.",
-      "chooseModel": "Choose a model"
+      "chooseModel": "Choose a model",
+      "why_keys": "This tile groups by an expression, which names no attribute of the model: group by the attribute itself to ask the model at its grain.",
+      "why_reads": "This tile also reads {names} (in a filter, a sort, a rule or a label), which would make the dataset finer than what it groups by: take it out, or group by it.",
+      "why_filter": "This tile filters its rows, and the total of {names} would not follow the filter: take the filter off, or put it in the model's own question.",
+      "why_footer": "The footer of a group reads {names}, and the total of the whole would be wrong there: keep the whole total only, or read a measure of the model that adds up.",
+      "why_many": "{names} is added across an attribute of a many-to-many join: keep that attribute in the grouping of this tile, or ask the model without it.",
+      "why_measures": "This tile reads no measure of the model: there is nothing to ask at this grain.",
+      "why_nothing": "There is nothing to change in this tile."
     },
     "pageSize": "Page of the PDF and the image",
     "pageOrientation": "Orientation",

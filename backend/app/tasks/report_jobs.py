@@ -374,7 +374,7 @@ def report_choices_task(
 
 
 @celery_app.task(name="app.tasks.report_jobs.report_count_task")
-def report_count_task(dataset: dict) -> dict:
+def report_count_task(dataset: dict, of: str | None = None) -> dict:
     """How many rows a dataset gives, up to REPORTS__MAX_ROWS (app/reports/count.py): the
     designer's hint next to the dataset. On the preview queue, tagged as preview_task's
     answer; its queries carry the task's id, so that one knocked down is stopped on the
@@ -388,7 +388,7 @@ def report_count_task(dataset: dict) -> dict:
     task_id = getattr(getattr(current_task, "request", None), "id", None)
     try:
         with query_tag(f"tab-prev:{task_id}" if task_id else None):
-            return {"ok": True, "result": count.count(dataset, count.max_rows())}
+            return {"ok": True, "result": count.count(dataset, count.max_rows(of) if of else count.max_rows())}
     except ReportError as e:
         return {"ok": False, "error": e.tag, "detail": e.message}
     except Exception as e:

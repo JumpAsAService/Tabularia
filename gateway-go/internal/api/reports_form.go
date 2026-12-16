@@ -106,6 +106,8 @@ type fieldsOut struct {
 	Preview      []any  `json:"preview,omitempty"`
 	Notice       string `json:"notice,omitempty"`
 	PreviewError string `json:"preview_error,omitempty"`
+	// the engine the model's question is asked on (the model's own, or the installation's default): what the dialog says the cost of
+	Engine string `json:"engine,omitempty"`
 }
 
 type json64 = int64
@@ -218,12 +220,12 @@ func datasetSource(def pyjson.Object, dataset string) pyjson.Object {
 func (h *objectsAPI) modelFieldsOf(w http.ResponseWriter, r *http.Request, c *perm.Checker, rs *reports.Resolver, raw []byte,
 	def, src pyjson.Object, dataset, slot string, count bool) {
 	ctx := r.Context()
-	cols, err := semanticDatasets{h.d}.Describe(ctx, c, src)
+	cols, engineName, err := semanticDatasets{h.d}.DescribeOn(ctx, c, src)
 	if err != nil {
 		h.writeErr(w, r, raw, err)
 		return
 	}
-	out := fieldsOut{Dataset: dataset, Fields: []reports.Field{}}
+	out := fieldsOut{Dataset: dataset, Fields: []reports.Field{}, Engine: engineName}
 	for _, f := range reports.ModelFields(cols) {
 		o, _ := f.(pyjson.Object)
 		name, _ := o.Get("name")
@@ -237,6 +239,8 @@ func (h *objectsAPI) modelFieldsOf(w http.ResponseWriter, r *http.Request, c *pe
 		server.JSON(w, http.StatusOK, out)
 		return
 	}
+	// the count of one dataset, of one dialog or one page: a newer one of the same knocks the older down, never another's
+	slot = slot + ":" + dataset + ":" + askedSlot(raw)
 	toCount, err := rs.ToCount(ctx, def, dataset)
 	if err != nil {
 		if h.inOurWords != nil {
@@ -246,8 +250,11 @@ func (h *objectsAPI) modelFieldsOf(w http.ResponseWriter, r *http.Request, c *pe
 		server.JSON(w, http.StatusOK, out)
 		return
 	}
+	if toCount == nil {
+		out.PreviewError = "The question could not be asked here: a parameter its filters read has no value, or the model cannot be read as it is now. Give the parameter a default."
+	}
 	if toCount != nil {
-		counted, said := rs.CountModel(ctx, toCount, slot+":count")
+		counted, said := rs.CountModel(ctx, toCount, slot+":count", h.kind.Label)
 		out.PreviewError = said
 		if counted != nil {
 			rows, _ := counted.Get("rows")
@@ -274,6 +281,37 @@ func asksNoCount(raw []byte) bool {
 	}
 	return json.Unmarshal(raw, &asked) == nil && asked.Count != nil && !*asked.Count
 }
+
+// askedSlot is the name a request gives its count (`"slot": "dialog"`), letters and digits only, so that two places that ask for the
+// same dataset do not knock each other's down.
+func askedSlot(raw []byte) string {
+	var asked struct {
+		Slot string `json:"slot"`
+	}
+	if json.Unmarshal(raw, &asked) != nil {
+		return ""
+	}
+	out := make([]rune, 0, 16)
+	for _, r := range asked.Slot {
+		if len(out) < 16 && (r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9') {
+			out = append(out, r)
+		}
+	}
+	return string(out)
+}
+
+// fieldsRequest is the body of the fields routes, as the reference says it: what the Python model has, and what only the Go one reads.
+type fieldsRequest struct {
+	Dataset    string `json:"dataset"`
+	Definition any    `json:"definition,omitempty"`
+	// Count false asks for the columns of a dataset from a model and nothing read
+	Count *bool `json:"count,omitempty"`
+	// Slot names who asks (a dialog, a page), so that their counts of one dataset do not stop each other
+	Slot string `json:"slot,omitempty"`
+}
+
+// dashboardFieldsRequest is the same body for the dashboards' route, which the reference names apart.
+type dashboardFieldsRequest fieldsRequest
 
 // previewRefusalText is what a refusal says, in its words; any other error is said in general ones.
 func previewRefusalText(err error) string {

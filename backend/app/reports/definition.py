@@ -720,6 +720,37 @@ def _aggregates(node: ex.Node, mode: str = "here", ref: ex.Call | str | None = N
         yield from _aggregates(node.right, mode, ref)
 
 
+def _bare_fields(node: ex.Node) -> Iterator[ex.Field]:
+    """The columns an expression reads outside any aggregate (and outside PERCENT, RUNNING and LOOKUP, whose arguments are
+    aggregates): where the rows of a group are reduced to one, what a bare column gives is its first row's."""
+    if isinstance(node, ex.Field):
+        yield node
+    elif isinstance(node, ex.Call):
+        if node.name in ex.AGGREGATES or node.name in ("PERCENT", "RUNNING", "LOOKUP"):
+            return
+        for a in node.args:
+            yield from _bare_fields(a)
+    elif isinstance(node, ex.Unary):
+        yield from _bare_fields(node.arg)
+    elif isinstance(node, ex.Binary):
+        yield from _bare_fields(node.left)
+        yield from _bare_fields(node.right)
+
+
+def _lookups(node: ex.Node) -> Iterator[ex.Call]:
+    """The LOOKUPs an expression writes."""
+    if isinstance(node, ex.Call):
+        if node.name == "LOOKUP":
+            yield node
+        for a in node.args:
+            yield from _lookups(a)
+    elif isinstance(node, ex.Unary):
+        yield from _lookups(node.arg)
+    elif isinstance(node, ex.Binary):
+        yield from _lookups(node.left)
+        yield from _lookups(node.right)
+
+
 _TYPE_NAMES = {ex.NUM: "number", ex.TEXT: "text", ex.DATE: "date", ex.DATETIME: "datetime", ex.BOOL: "boolean"}
 _PARAM_TYPES = {"text": ex.TEXT, "number": ex.NUM, "date": ex.DATE, "boolean": ex.BOOL}
 
@@ -764,8 +795,9 @@ class _Checks:
 
     def expr(self, text: str | None, item: str | None, where: str, env: ex.Env, offset: int = 0,
              points: list[list[str]] | None = None, scopes: tuple[tuple[str | None, str], ...] = (),
-             running: list[list[str]] | None = None, up: list[list[str]] | None = None) -> str | None:
-        """Checks an expression. `points`: where its aggregates are worked out, each as the keys (expressions) of the groups
+             running: list[list[str]] | None = None, up: list[list[str]] | None = None, bare: bool = False) -> str | None:
+        """Checks an expression. `bare`: a column read outside an aggregate is read where the rows of a group are reduced to
+        one (a KPI, a chart's series, a total, a group's label), so it is judged as an aggregate over it. `points`: where its aggregates are worked out, each as the keys (expressions) of the groups
         whose rows an aggregate reads there (a table's footer of a level, a chart's categories...); none: the whole dataset,
         an empty list: nowhere (a total that is never shown). `scopes`: the (name, key) of the table's groups, outermost
         first, for an aggregate that names one. `running`: where the rows a RUNNING goes over are, `up`: where a PERCENT's
@@ -779,12 +811,12 @@ class _Checks:
             self.problems.append(Problem(e.message, item, where, e.pos + offset, e.length))
             return None
         if self.model_cols and env.aggregates:
-            self.additive(node, item, where, env.dataset, offset, [[]] if points is None else points, scopes, running, up)
+            self.additive(node, item, where, env.dataset, offset, [[]] if points is None else points, scopes, running, up, bare)
         return t
 
     def additive(self, node: ex.Node, item: str | None, where: str, dataset: str | None, offset: int,
                  points: list[list[Any]], scopes: tuple[tuple[str | None, str], ...],
-                 running: list[list[Any]] | None = None, up: list[list[Any]] | None = None) -> None:
+                 running: list[list[Any]] | None = None, up: list[list[Any]] | None = None, bare: bool = False) -> None:
         """The aggregates of an expression over a column of a model's dataset: one over a measure that does not add up is
         allowed only when every group is one row of the dataset; an attribute beyond a many-to-many join stays in the
         grouping (docs/specs/semantic-model-consumers.md, «Additive measures»)."""
@@ -836,6 +868,42 @@ class _Checks:
                                 f"«{a}» of the dataset «{target}» is beyond a many-to-many join, so its rows overlap and «{name}» "
                                 f"cannot be added across them: keep «{a}» in the grouping of this element, or ask the model "
                                 f"without «{a}»"))
+
+        if bare:
+            for f in _bare_fields(node):
+                self._bare(f, dataset, points, item, where, offset)
+        # what a LOOKUP gives of a key that more than one row has is its first row's
+        for lk in _lookups(node):
+            if len(lk.args) < 3:
+                continue
+            target = dataset
+            if len(lk.args) > 3 and isinstance(lk.args[3], ex.Lit) and isinstance(lk.args[3].value, str):
+                target = lk.args[3].value
+            for f in _bare_fields(lk.args[2]):
+                self._bare(f, target, [[lk.args[1]]], item, where, offset)
+
+    def _bare(self, f: ex.Field, dataset: str | None, points: list[list[Any]], item: str | None, where: str, offset: int) -> None:
+        """A column read where the rows of a group are reduced to one (outside an aggregate): its first row's, so judged as the
+        aggregate it stands for."""
+        cols = self.model_cols.get(dataset or "")
+        if not cols:
+            return
+        attrs = self.model_attrs.get(dataset, [])
+        alias = self.model_alias.get(dataset, {})
+        c = cols.get(f.name)
+        # only a measure that does not add up: a plain read of one that does is the cell's, always allowed
+        if c is None or c.role != "measure" or c.reagg is not None:
+            return
+        for pt in points:
+            keys = set()
+            for k in pt:
+                n = self._parsed(k) if isinstance(k, str) else k
+                if isinstance(n, ex.Field):
+                    keys.add(alias.get(n.name, n.name))
+            if attrs and not set(attrs) <= keys:
+                self._refuse(f, item, where, offset, (
+                    f"«{f.name}» cannot be summed or averaged across rows of the model: add a dataset of the model at the "
+                    "grain of this element"))
 
     @staticmethod
     def _parsed(text: str) -> ex.Node | None:
@@ -903,7 +971,7 @@ class _Checks:
         if it.type == "text":
             text, is_expr = ex.text_value(it.value)
             if is_expr:
-                self.expr(text, it.id, "value", self.env(ds, page=True, **base), offset=1)
+                self.expr(text, it.id, "value", self.env(ds, page=True, **base), offset=1, bare=True)
         elif it.type == "image":
             problem = image_problem(it.asset)
             if problem:
@@ -913,12 +981,12 @@ class _Checks:
         elif it.type == "chart":
             self.chart(it, ds)
         elif it.type == "kpi":
-            self.expr(it.value, it.id, "value", self.env(ds))
-            self.expr(it.compare, it.id, "compare", self.env(ds))
+            self.expr(it.value, it.id, "value", self.env(ds), bare=True)
+            self.expr(it.compare, it.id, "compare", self.env(ds), bare=True)
             self.pattern(it.format, it.id, "format")
             if it.sparkline:
                 self.expr(it.sparkline.category, it.id, "sparkline.category", self.env(ds, aggregates=False))
-                self.expr(it.sparkline.value, it.id, "sparkline.value", self.env(ds), points=[[it.sparkline.category]])
+                self.expr(it.sparkline.value, it.id, "sparkline.value", self.env(ds), points=[[it.sparkline.category]], bare=True)
         elif it.type == "comment":
             self.comment(it)
 
@@ -967,7 +1035,7 @@ class _Checks:
                 self.problems.append(Problem("a column of a table needs a value", it.id, f"columns[{i}].value"))
             self.expr(c.value, it.id, f"columns[{i}].value", self.env(ds, **on_row), points=every, scopes=scopes)
             self.expr(c.total, it.id, f"columns[{i}].total", self.env(ds, **total), points=ends, scopes=scopes,
-                      running=above, up=above)
+                      running=above, up=above, bare=True)
             self.pattern(c.format, it.id, f"columns[{i}].format")
             for j, rule in enumerate(c.rules):
                 self.expr(rule.when, it.id, f"columns[{i}].rules[{j}].when", self.env(ds, want=ex.BOOL, **on_row),
@@ -982,7 +1050,7 @@ class _Checks:
             seen = [[*pt, *it.matrix.levels] for pt in rows] + (rows if it.matrix.total else [])
             self.expr(it.matrix.value, it.id, "matrix.value", self.env(
                 ds, groups=names, reach=levels[0] + 1 if levels else 0, outside=_outside_total(names, levels),
-                no_previous=_NO_PREVIOUS_MATRIX), points=seen, scopes=scopes)
+                no_previous=_NO_PREVIOUS_MATRIX), points=seen, scopes=scopes, bare=True)
             self.pattern(it.matrix.format, it.id, "matrix.format")
         elif not it.columns:
             self.problems.append(Problem("a table needs at least one column", it.id, "columns"))
@@ -1017,7 +1085,7 @@ class _Checks:
         for i, s in enumerate(it.series):
             self.expr(s.value, it.id, f"series[{i}].value",
                       self.env(ds, previous="group" if along else None, no_previous="" if along else reason), points=places,
-                      up=[[]])
+                      up=[[]], bare=it.kind != "xy")  # an xy chart reads x and y on each row: nothing is reduced
         if isinstance(it.options.target, str):
             self.expr(it.options.target, it.id, "options.target", self.env(ds))
         if it.kind == "xy":

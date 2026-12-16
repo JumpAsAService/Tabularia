@@ -116,88 +116,40 @@ test('a dataset is named by its question, as a name may be written, and a questi
   assert.equal(D.ensureDataset(d, source(['Zeta'], ['Ricavi'])), null)
 })
 
-// ── what a tile needs ──
-const byRegionYear = () => dataset('by_ry', ['Regione', 'Data ordine.year'], ['Ricavi', 'Margine %', 'Clienti'], { filters: [{ attribute: 'Regione', op: 'in', value: '{region}' }] })
-
-test('a chart that groups more coarsely than the dataset over a measure that does not add up needs the model at its grain', () => {
-  const chart = { id: 'c1', type: 'chart', kind: 'column', dataset: 'by_ry', category: '[Regione]', series: [{ value: 'SUM([Ricavi])' }, { value: 'AVG([Margine %])' }] }
-  const d = doc([byRegionYear()], [chart])
-  assert.deepEqual(D.tileNeeds(d, chart), { dataset: 'by_ry', grain: ['Margine %'], total: [] })
-  // grouped by every attribute: each group is one row of the model, nothing to say
-  chart.split_by = '[Data ordine.year]'
-  assert.equal(D.tileNeeds(d, chart), null)
-  // a group by an expression has no attribute to name: the grain is the model's to give
-  chart.split_by = 'UPPER([Data ordine.year])'
-  assert.deepEqual(D.tileNeeds(d, chart)?.grain, ['Margine %'])
-  // a tile on a dataset of no attributes, or of another kind, or whose measures all add up, has nothing to say
-  assert.equal(D.tileNeeds(doc([dataset('t', [], ['Margine %'])]), { id: 'x', type: 'chart', dataset: 't', category: '', series: [{ value: 'SUM([Margine %])' }] }), null)
-  assert.equal(D.tileNeeds(doc([{ name: 'p', source: { kind: 'datasource', datasource_id: 1 }, fields: [{ name: 'a', type: 'float' }] }]), { id: 'x', type: 'kpi', dataset: 'p', value: 'SUM([a])' }), null)
-  assert.equal(D.tileNeeds(doc([byRegionYear()]), { id: 'x', type: 'chart', dataset: 'by_ry', category: '[Regione]', series: [{ value: 'SUM([Ricavi])' }] }), null)
-})
-
-test('«Ask the model at this grain» makes the dataset of the tile\'s grouping with the measures it reads, keeps the filters and points the tile at it', () => {
-  const chart = { id: 'c1', type: 'chart', kind: 'column', dataset: 'by_ry', category: '[Regione]', series: [{ value: 'SUM([Ricavi])' }, { value: 'AVG([Margine %])' }] }
-  const d = doc([byRegionYear()], [chart])
-  const got = D.askAtThisGrain(d, chart)
-  assert.deepEqual(got, { dataset: 'Ricavi_Margine_by_Regione', created: true })
-  assert.equal(chart.dataset, 'Ricavi_Margine_by_Regione')
-  const made = d.datasets.find((x) => x.name === got.dataset)
-  assert.deepEqual(made.source, source(['Regione'], ['Ricavi', 'Margine %'], { filters: [{ attribute: 'Regione', op: 'in', value: '{region}' }] }))
-  assert.deepEqual(made.fields.map((f) => f.name), ['Regione', 'Ricavi', 'Margine %']) // what the model said of each stays
-  assert.equal(D.tileNeeds(d, chart), null) // each group is now one row: the engine has nothing to refuse
-  // a second tile asking the same at the same grain shares the dataset
-  const other = { id: 'c2', type: 'chart', kind: 'bar', dataset: 'by_ry', category: '[Regione]', series: [{ value: 'SUM([Ricavi])' }, { value: 'AVG([Margine %])' }] }
-  d.sections.body.items.push(other)
-  assert.deepEqual(D.askAtThisGrain(d, other), { dataset: 'Ricavi_Margine_by_Regione', created: false })
-  assert.equal(d.datasets.length, 2)
-  // the dataset it left is found as one nothing reads when no tile does
-  assert.deepEqual(D.unusedModelDatasets(d), ['by_ry'])
-  // a tile that names a dataset in an aggregate still reads it
-  other.series[0].value = 'SUM([Ricavi], "by_ry")'
+// ── the datasets a tile leaves, and the names ──
+test('a dataset nothing reads any more is found, also when only another dataset\'s calculated field names it', () => {
+  const d = doc([dataset('a', ['Regione'], ['Ricavi']), dataset('b', ['Regione'], ['Ricavi'], { filters: [{ attribute: 'Regione', op: '=', value: 'Nord' }] })],
+    [{ id: 'c1', type: 'chart', kind: 'column', dataset: 'a', category: '[Regione]', series: [{ value: 'SUM([Ricavi])' }] }])
+  assert.deepEqual(D.unusedModelDatasets(d), ['b'])
+  // a tile naming it in an aggregate, a parameter's list, a calculated field's aggregate or LOOKUP
+  d.sections.body.items.push({ id: 'k', type: 'kpi', dataset: 'a', value: 'SUM([Ricavi], "b")' })
   assert.deepEqual(D.unusedModelDatasets(d), [])
+  d.sections.body.items.pop()
+  d.datasets[0].calculated = [{ name: 'Tot', expr: 'SUM([Ricavi], "b")' }]
+  assert.deepEqual(D.unusedModelDatasets(d), [])
+  d.datasets[0].calculated = [{ name: 'Look', expr: 'LOOKUP([Regione], [Regione], [Ricavi], "b")' }]
+  assert.deepEqual(D.unusedModelDatasets(d), [])
+  d.datasets[0].calculated = []
+  assert.equal(D.dropIfUnused(d, 'b'), true)
+  assert.deepEqual(d.datasets.map((x) => x.name), ['a'])
+  assert.equal(D.dropIfUnused(d, 'a'), false)
 })
 
-test('a KPI or a grand total of a measure that does not add up needs the total, which the model gives at no grain', () => {
-  const kpi = { id: 'k1', type: 'kpi', dataset: 'by_ry', value: '[Margine %]' }
-  const table = {
-    id: 't1', type: 'table', dataset: 'by_ry', groups: [{ by: '[Regione]' }, { by: '[Data ordine.year]' }], grand_total: true,
-    columns: [{ value: '[Regione]' }, { value: '[Ricavi]', total: 'SUM([Ricavi])' }, { value: '[Margine %]' }, { value: '[Clienti]', total: 'COUNTDISTINCT([Clienti])' }],
-  }
-  const d = doc([byRegionYear()], [kpi, table])
-  assert.deepEqual(D.tileNeeds(d, kpi), { dataset: 'by_ry', grain: [], total: ['Margine %'] })
-  assert.deepEqual(D.tileNeeds(d, table), { dataset: 'by_ry', grain: [], total: ['Clienti', 'Margine %'] })
-
-  const got = D.addTotals(d, kpi)
-  assert.deepEqual(got, { dataset: 'Margine_total', created: true, changed: 1 })
-  assert.equal(kpi.value, 'MAX([Margine %], "Margine_total")')
-  assert.equal(kpi.dataset, 'by_ry') // the tile keeps its own dataset: the aggregate names the other
-  const totals = d.datasets.find((x) => x.name === 'Margine_total')
-  assert.deepEqual(totals.source.attributes, [])
-  assert.deepEqual(totals.source.measures, ['Margine %'])
-  assert.deepEqual(totals.source.filters, [{ attribute: 'Regione', op: 'in', value: '{region}' }]) // the dashboard's filter holds there too
-  assert.equal(D.tileNeeds(d, kpi), null)
-
-  // the table: the totals that were asked are read from it, and the footer that was left to add up is written
-  const t = D.addTotals(d, table)
-  assert.equal(t.dataset, 'Clienti_Margine_total')
-  assert.equal(table.columns[3].total, 'MAX([Clienti], "Clienti_Margine_total")')
-  assert.equal(table.columns[2].total, 'MAX([Margine %], "Clienti_Margine_total")')
-  assert.equal(table.columns[1].total, 'SUM([Ricavi])') // what adds up stays
-  assert.equal(D.tileNeeds(d, table), null)
-  // nothing needed: nothing made
-  assert.equal(D.addTotals(d, kpi), null)
+test('a name in another script still tells two datasets apart, the same way each time', () => {
+  const a = D.nameOfQuestion(source(['地域'], ['売上']), [])
+  const b = D.nameOfQuestion(source(['国'], ['売上']), [])
+  assert.match(a, /^[A-Za-z_][A-Za-z0-9_]{0,63}$/)
+  assert.notEqual(a, b)
+  assert.equal(a, D.nameOfQuestion(source(['地域'], ['売上']), []))
+  assert.notEqual(D.nameOfQuestion(source(['地域'], ['売上']), []), 'model') // and it is not the name of a dataset with no attributes
+  assert.doesNotMatch(D.nameOfQuestion(source(['地域'], ['売上']), []), /_total$/)
 })
 
-test('what a tile already reads from a dataset it names is not asked again, and an aggregate keeps the text around it', () => {
-  const names = new Set(['Margine %'])
-  assert.equal(D.withTotals('ROUND(SUM([Margine %]), 2) & " %"', names, 'tot'), 'ROUND(MAX([Margine %], "tot"), 2) & " %"')
-  assert.equal(D.withTotals('MAX([Margine %], "tot")', names, 'tot'), 'MAX([Margine %], "tot")')
-  assert.equal(D.withTotals('SUM([Margine %] * 2)', names, 'tot'), 'SUM([Margine %] * 2)') // not only the measure: left to be said
-  assert.deepEqual(D.aggregateCalls('SUM([a]) + MAX([b], "x")').map((c) => [c.fn, c.only, c.scoped]), [['SUM', 'a', false], ['MAX', 'b', true]])
-  assert.deepEqual(D.aggregateCalls('SUM([a'), [])
-  assert.equal(D.plainField(' [A]]B] '), 'A]B')
-  assert.equal(D.plainField('[a] + 1'), null)
-  assert.equal(D.plainField('SUM([a])'), null)
+test('a dataset is found again only when its calculated fields are the same too', () => {
+  const d = doc([])
+  const first = D.ensureDataset(d, source(['Regione'], ['Ricavi']), [], [{ name: 'X', expr: '[Regione]' }])
+  assert.equal(D.ensureDataset(d, source(['Regione'], ['Ricavi']), [], [{ name: 'X', expr: '[Regione]' }]).dataset, first.dataset)
+  assert.notEqual(D.ensureDataset(d, source(['Regione'], ['Ricavi']), [], []).dataset, first.dataset)
 })
 
 test('a field dropped from the model asks the question of its tile with one name more', () => {
@@ -209,7 +161,7 @@ test('a field dropped from the model asks the question of its tile with one name
 })
 
 test('the live check\'s «not additive» comes with its code, to be told from the other problems', () => {
-  const definition = doc([byRegionYear()])
+  const definition = doc([dataset('by_ry', ['Regione'], ['Ricavi'])])
   const got = problemsOf(definition, { problems: [{ item: 'c1', field: 'series[1].value', message: '«Margine %» cannot be summed', code: 'not_additive' }, { item: 'c1', field: 'category', message: 'x' }] })
   assert.deepEqual(got.map((p) => p.code), ['not_additive', undefined])
 })
@@ -279,7 +231,9 @@ test('the dialog has the model kind: the published models, the wells, the cost s
   assert.match(dialog, /published_version != null/)
   assert.match(dialog, /modelApi\.version\(id, listed\.published_version\)/) // the published version, never the draft
   assert.match(dialog, /REMOTE_ENGINES = \['clickhouse', 'bigquery'\]/)
-  assert.match(dialog, /remoteEngine\.value && !costConfirmed\.value\) \{ costAsked\.value = true; return \}/)
+  // the engine is the gateway's to say (a model with none goes to the installation's), asked for the columns only, before the cost is said
+  assert.match(dialog, /probe = await read\(\{ count: false \}\)/)
+  assert.match(dialog, /if \(remoteEngine\.value\) \{ costAsked\.value = true; return \}/)
   assert.match(dialog, /data-model-preview/)
   assert.match(dialog, /sourceOfQuestion\(d\.model_id!/)
   // the fields route answers the preview and the words of what stopped it
@@ -292,8 +246,11 @@ test('the fields list says the role and the roll-up of each column of a model, a
   const side = read('../components/report/designer/RdSidebar.vue')
   assert.match(side, /data-model-rollup/)
   assert.match(side, /reaggOf\(f\)/)
-  const tile = read('../components/dashboard/designer/DdTileFields.vue')
+  const tile = read('../components/report/designer/RdModelNeeds.vue')
+  assert.match(read('../components/dashboard/designer/DdTileFields.vue'), /<RdModelNeeds :item="item" \/>/)
+  assert.match(read('../pages/report-design.vue'), /<template #model="\{ item \}"><RdModelNeeds/)
   assert.match(tile, /data-action="ask-at-grain"/)
+  assert.match(tile, /data-why="grain"/)
   assert.match(tile, /data-action="add-total"/)
   assert.match(tile, /<button type="button" class="mini"/)
   // the model\'s fields are dragged onto the canvas, and by their button or Enter
@@ -303,4 +260,31 @@ test('the fields list says the role and the roll-up of each column of a model, a
   // a measure that does not add up has no sum, nor average, among the totals a column offers
   assert.deepEqual(totalChoices({ value: '[Margine %]' }, FIELDS), ['none', 'custom'])
   assert.ok(totalChoices({ value: '[Ricavi]' }, FIELDS).includes('sum'))
+})
+
+test('a field dropped from the model changes nothing until the model has answered, and then in one step', () => {
+  const page = read('../pages/dashboard-design.vue')
+  const fn = page.slice(page.indexOf('async function fromModel('), page.indexOf('// ── dialogs and the data panel'))
+  const asked = fn.indexOf('await api.fields(')
+  // what the model says of the field is asked on a copy of the definition, before the first change to the real one
+  assert.ok(asked > 0 && fn.indexOf('const probe = JSON.parse(JSON.stringify(store.doc.value))') < asked)
+  assert.ok(asked < fn.indexOf('store.record()'))
+  assert.ok(fn.indexOf('store.record()') < fn.indexOf('ensureDataset(doc, wanted, fields)'))
+  assert.equal(fn.split('store.record()').length - 1, 1) // one step to undo
+  // an error of the model says it and returns: no dataset was made
+  assert.match(fn, /catch \(e\) \{\s+toast\.error\(errMessage\(e\)\)\s+return\s+\}/)
+  // the new tile joins that step: it does not record another
+  assert.match(fn, /newFromField\(got\.dataset, field, at \?\? undefined, false\)/)
+  // dropped on a tile that cannot take it it is said; added with a button while another kind of tile is selected, a tile of its own
+  assert.match(fn, /if \(picked && on && !fits\)/)
+})
+
+test('a dataset from a model is asked for its columns only by the pages, and the dialog says the cost of the engine the gateway names', () => {
+  assert.match(read('../pages/dashboard-design.vue'), /modelOnly \? \{ count: false \} : \{\}/)
+  assert.match(read('../pages/report-design.vue'), /modelOnly \? \{ count: false \} : \{\}/)
+  const dialog = read('../components/report/designer/RdDatasetDialog.vue')
+  // a model that names no engine goes to the installation's: the engine is the gateway's answer, so the warning does not depend on the model's JSON
+  assert.match(dialog, /resolvedEngine\.value = \{ id: draft\.value!\.model_id!, engine: probe\.engine \?\? '' \}/)
+  assert.match(dialog, /read\(isModel \? \{ slot: 'dialog' \} : \{\}\)/)
+  assert.match(read('../composables/useReportDesign.ts'), /engine\?: string/)
 })

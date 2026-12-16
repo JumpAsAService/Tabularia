@@ -5883,7 +5883,14 @@ export default {
       "fieldGone": "El modelo ya no tiene «{name}».",
       "fieldsTitle": "Campos de un modelo",
       "fieldsHelp": "Arrastre una medida o un atributo al lienzo para crear un mosaico con su pregunta, o sobre un mosaico para añadirlo allí.",
-      "chooseModel": "Elegir un modelo"
+      "chooseModel": "Elegir un modelo",
+      "why_keys": "Este mosaico agrupa por una expresión, que no nombra ningún atributo del modelo: agrupe por el atributo mismo para preguntar al modelo en su nivel.",
+      "why_reads": "Este mosaico lee también {names} (en un filtro, un orden, una regla o una etiqueta), lo que haría el conjunto de datos más fino que su agrupación: quítelo, o agrupe por él.",
+      "why_filter": "Este mosaico filtra sus filas, y el total de {names} no seguiría el filtro: quite el filtro, o póngalo en la pregunta del modelo.",
+      "why_footer": "El pie de un grupo lee {names}, y el total del conjunto sería falso ahí: deje solo el total general, o lea una medida del modelo que se suma.",
+      "why_many": "{names} se suma a través de un atributo de una unión de varios a varios: mantenga ese atributo en la agrupación de este mosaico, o pregunte al modelo sin él.",
+      "why_measures": "Este mosaico no lee ninguna medida del modelo: no hay nada que preguntar en este nivel.",
+      "why_nothing": "No hay nada que cambiar en este mosaico."
     },
     "pageSize": "Página del PDF y de la imagen",
     "pageOrientation": "Orientación",

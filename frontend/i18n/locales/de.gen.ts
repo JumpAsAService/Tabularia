@@ -5883,7 +5883,14 @@ export default {
       "fieldGone": "Das Modell hat «{name}» nicht mehr.",
       "fieldsTitle": "Felder eines Modells",
       "fieldsHelp": "Ziehen Sie eine Kennzahl oder ein Attribut auf die Fläche, um eine Kachel mit ihrer Frage anzulegen, oder auf eine Kachel, um es dort hinzuzufügen.",
-      "chooseModel": "Modell wählen"
+      "chooseModel": "Modell wählen",
+      "why_keys": "Diese Kachel gruppiert nach einem Ausdruck, der kein Attribut des Modells nennt: Gruppieren Sie nach dem Attribut selbst, um das Modell auf dieser Ebene zu fragen.",
+      "why_reads": "Diese Kachel liest auch {names} (in einem Filter, einer Sortierung, einer Regel oder einer Beschriftung), was das Dataset feiner machen würde als die Gruppierung: Nehmen Sie es heraus oder gruppieren Sie danach.",
+      "why_filter": "Diese Kachel filtert ihre Zeilen, und die Gesamtsumme von {names} würde dem Filter nicht folgen: Nehmen Sie den Filter heraus oder legen Sie ihn in die Frage des Modells.",
+      "why_footer": "Die Fußzeile einer Gruppe liest {names}, und der Gesamtwert wäre dort falsch: Behalten Sie nur die Gesamtsumme oder lesen Sie eine Kennzahl des Modells, die sich addiert.",
+      "why_many": "{names} wird über ein Attribut einer Viele-zu-viele-Verknüpfung addiert: Behalten Sie dieses Attribut in der Gruppierung der Kachel oder fragen Sie das Modell ohne es.",
+      "why_measures": "Diese Kachel liest keine Kennzahl des Modells: Auf dieser Ebene gibt es nichts zu fragen.",
+      "why_nothing": "In dieser Kachel ist nichts zu ändern."
     },
     "pageSize": "Seite von PDF und Bild",
     "pageOrientation": "Ausrichtung",

@@ -5883,7 +5883,14 @@ export default {
       "fieldGone": "Il modello non ha più «{name}».",
       "fieldsTitle": "Campi di un modello",
       "fieldsHelp": "Trascini una misura o un attributo sulla tela per creare un riquadro con la sua domanda, o su un riquadro per aggiungerlo lì.",
-      "chooseModel": "Scelga un modello"
+      "chooseModel": "Scelga un modello",
+      "why_keys": "Questo riquadro raggruppa per un'espressione, che non nomina alcun attributo del modello: raggruppi per l'attributo stesso per interrogare il modello al suo livello.",
+      "why_reads": "Questo riquadro legge anche {names} (in un filtro, un ordinamento, una regola o un'etichetta), cosa che renderebbe il dataset più fine di ciò per cui raggruppa: lo tolga, o raggruppi per esso.",
+      "why_filter": "Questo riquadro filtra le sue righe, e il totale di {names} non seguirebbe il filtro: tolga il filtro, oppure lo metta nella domanda del modello.",
+      "why_footer": "Il piè di pagina di un gruppo legge {names}, e il totale dell'insieme lì sarebbe sbagliato: tenga solo il totale generale, oppure legga una misura del modello che si somma.",
+      "why_many": "{names} è sommata attraverso un attributo di un join molti-a-molti: tenga quell'attributo nel raggruppamento di questo riquadro, oppure chieda il modello senza di esso.",
+      "why_measures": "Questo riquadro non legge alcuna misura del modello: non c'è nulla da chiedere a questo livello.",
+      "why_nothing": "In questo riquadro non c'è nulla da cambiare."
     },
     "pageSize": "Pagina del PDF e dell'immagine",
     "pageOrientation": "Orientamento",

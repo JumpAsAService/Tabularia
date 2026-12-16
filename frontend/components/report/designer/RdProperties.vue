@@ -203,6 +203,7 @@ const pageLine = computed(() => {
           <p v-if="widthProblem" class="rp-err" role="alert">{{ widthProblem.message }}</p>
         </RdSection>
         </slot>
+        <slot name="model" :item="item" />
 
         <!-- what the item shows -->
         <RdSection v-if="textItem" :title="$t('reportDesigner.props.content')" skey="text-content" :bad="store.problems.value.some((p) => p.item === item!.id && (p.path === 'value' || p.path === 'dataset'))">

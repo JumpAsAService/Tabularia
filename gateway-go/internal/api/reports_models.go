@@ -26,10 +26,16 @@ type semanticDatasets struct{ d *Deps }
 // (the closest name said for one that is gone), then the engine's describe, with the model's own authority and no
 // data read. The model's shape is the gateway's to read; a measure is the engine's: the gateway never parses one.
 func (s semanticDatasets) Describe(ctx context.Context, c *perm.Checker, src pyjson.Object) ([]semanticmodels.Column, error) {
+	cols, _, err := s.DescribeOn(ctx, c, src)
+	return cols, err
+}
+
+// DescribeOn is Describe, and the engine the question would be asked on (the model's own, or the installation's default).
+func (s semanticDatasets) DescribeOn(ctx context.Context, c *perm.Checker, src pyjson.Object) ([]semanticmodels.Column, string, error) {
 	d := s.d
 	m, err := reports.ReadableModel(ctx, d.DB, c, idOf(modelID(src)))
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	question := reports.ModelQuestion(src)
 	env := semanticmodels.Env{Q: d.DB, Reader: c,
@@ -46,24 +52,24 @@ func (s semanticDatasets) Describe(ctx context.Context, c *perm.Checker, src pyj
 			return map[string]any{"login": "", "email": "", "groups": []string{}}, nil
 		}})
 	if err != nil {
-		return nil, semanticDatasetFailure(err)
+		return nil, "", semanticDatasetFailure(err)
 	}
 	if said := prepared.Definition.CheckDataset(question); said != "" {
-		return nil, &reports.Refusal{Status: http.StatusUnprocessableEntity, Detail: fmt.Sprintf("the model «%s»: %s", m.Name, said)}
+		return nil, "", &reports.Refusal{Status: http.StatusUnprocessableEntity, Detail: fmt.Sprintf("the model «%s»: %s", m.Name, said)}
 	}
 	raw, err := d.semanticEngineCall(ctx, "/semantic/describe", prepared.Payload, prepared.Restricted)
 	if err != nil {
-		return nil, semanticDatasetFailure(err)
+		return nil, "", semanticDatasetFailure(err)
 	}
 	described, err := semanticmodels.ParseDescribed(raw)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	want := len(question.Attributes) + len(question.Measures)
 	if len(described.Columns) != want {
-		return nil, fmt.Errorf("the engine described %d columns of a question of %d: %.200s", len(described.Columns), want, raw)
+		return nil, "", fmt.Errorf("the engine described %d columns of a question of %d: %.200s", len(described.Columns), want, raw)
 	}
-	return described.Columns, nil
+	return described.Columns, prepared.Engine, nil
 }
 
 // semanticDatasetFailure says in a definition's words what stopped a model's source from being read: what is wrong with

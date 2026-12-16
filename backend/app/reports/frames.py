@@ -797,7 +797,7 @@ class Family:
             self._aggs[key] = hit
         return hit
 
-    def _additive_net(self, arg: ex.Node | None, members: list[int] | None = None) -> None:
+    def _additive_net(self, arg: ex.Node | None, members: list[int] | None = None, bare: bool = False) -> None:
         """The run's backstop of the additive rules (docs/specs/semantic-model-consumers.md): an aggregate over a measure of a
         model that does not add up reads groups of one row each, and over any measure groups that do not hold two values of
         an attribute beyond a many-to-many join; one that does stops the tile. `members`: these only (none: every one)."""
@@ -811,7 +811,7 @@ class Family:
             raise NotAdditive(f"«{read[0]}» cannot be summed or averaged across rows of the model: a group of this element has "
                               f"more than one row of the dataset «{dataset}». Add a dataset of the model at the grain "
                               "of this element")
-        if many and (read or ex.fields_of(arg) & store.measures.get(dataset, frozenset())):
+        if many and not bare and (read or ex.fields_of(arg) & store.measures.get(dataset, frozenset())):
             for a in sorted(many):
                 if a in self.rel.table.kinds and any(self.size(i) > 1 for i in rng) and self._mixes(a, rng):
                     raise NotAdditive(f"«{a}» of the dataset «{dataset}» is beyond a many-to-many join, so its rows overlap: a "
@@ -831,10 +831,12 @@ class Family:
         """What an expression gives on each member's rows with no current row: for a field or
         an aggregate, the very lists the walk reads."""
         if isinstance(node, ex.Field):
+            self._additive_net(node, bare=True)
             return self.first(node.name)
         if isinstance(node, ex.Call) and node.name in ex.AGGREGATES:
             return self.aggregate(node, ctx)
         if not ex.is_aggregate(node):  # the fields of each member's first row: DuckDB works them all out at once
+            self._additive_net(node, bare=True)
             try:
                 s = self.rel.translate(node, ctx)
                 if s.kind != rsql.LIST:
@@ -982,6 +984,11 @@ class SqlRows:
 
     def first_value(self, name: str) -> Any:
         return self.family.first(name)[self.i]
+
+    def guard_first(self, node: ex.Field) -> None:
+        """A column read outside an aggregate is the first row's: the run's backstop of the additive rules judges it as the
+        aggregate it stands for (a measure that does not add up, in a group of more than one row of its dataset)."""
+        self.family._additive_net(node, [self.i], bare=True)
 
     def running(self, inner: ex.Call, ctx: ex.Context) -> list:
         return self.family.running(inner, ctx, self.i)

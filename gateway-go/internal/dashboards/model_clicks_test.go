@@ -541,3 +541,41 @@ func TestTheDefinitionTheEngineIsGivenIsTheOneItIsTestedWith(t *testing.T) {
 		t.Errorf("the definition changed: run with UPDATE_GOLDEN=1 and read the Python test again\nwant %s\ngot  %s", want, got)
 	}
 }
+
+// a total a tile reads by name from another dataset of the model (`MAX([m], "company")`, what «Add the total» writes) is narrowed by
+// the click as the tile's own dataset is: it does not stay on the whole company while the rest shows the region clicked
+func TestADatasetOfTheModelATileNamesIsFilteredByTheClickToo(t *testing.T) {
+	def := parse(t, strings.Replace(modelDashboard, `"tiles":[`, `"tiles":[
+  {"id":"total","type":"kpi","dataset":"by_region","value":"MAX([Ricavi], \"company\")"},
+  {"id":"far","type":"kpi","dataset":"by_region","value":"MAX([Costi], \"other\")"},
+  {"id":"grand","type":"table","dataset":"by_region","grand_total":true,"columns":[{"value":"[Ricavi]","total":"MAX([Ricavi], 'company')"}]},`, 1))
+	all := []any{click("bars", "Nord")}
+	plan := planModelClicks(def, ModelClicks(def, all), ModelClicks(def, all), resolvedOf("by_region", "company", "other", "plain"), nil, false, all)
+	company := plan.Renames["total"]["company"]
+	if company == "" || company != plan.Renames["grand"]["company"] || company != plan.TileDataset["kpi"] {
+		t.Fatalf("the total is read from %q, the table's from %q, the KPI of the company from %q", company, plan.Renames["grand"]["company"], plan.TileDataset["kpi"])
+	}
+	if plan.Renames["far"] != nil {
+		t.Errorf("a dataset of another model is the click's no more than before: %v", plan.Renames["far"])
+	}
+	for _, v := range plan.Variants {
+		if v.Name == company && (v.Of != "company" || dump(v.Filters) != `[{"attribute":"Regione","op":"in","value":["Nord"]}]`) {
+			t.Errorf("the dataset of the total: %s of %s %s", v.Name, v.Of, dump(v.Filters))
+		}
+	}
+	shaped := plan.Rewrite(AsReport(def))
+	text := dump(shaped)
+	if !strings.Contains(text, `MAX([Ricavi], \"`+company+`\")`) || !strings.Contains(text, `MAX([Ricavi], '`+company+`')`) {
+		t.Errorf("the tiles still read the company by its name: %s", text)
+	}
+	if !strings.Contains(text, `MAX([Costi], \"other\")`) {
+		t.Errorf("a name of another model was rewritten: %s", text)
+	}
+	// a dashboard with no click is not rewritten, and no name is written in a text that is not a dataset's
+	if again := (&ModelPlan{}).Rewrite(AsReport(def)); dump(again) != dump(AsReport(def)) {
+		t.Error("a plan with no variants changes the dashboard")
+	}
+	if renamedIn("a company of 7", map[string]string{"company": "x"}) != "a company of 7" {
+		t.Error("a word that is not a quoted dataset name was rewritten")
+	}
+}
