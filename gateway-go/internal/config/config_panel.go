@@ -72,6 +72,7 @@ var panelEnvSpecs = []panelEnvSpec{
 	{key: "mcp.enabled", kind: "bool", def: true},
 	{key: "mcp.confirm_in_tabularia_only", kind: "bool", def: false},
 	{key: "mcp.metadata_only", kind: "bool", def: false},
+	{key: "semantic.preview_enabled", kind: "bool", def: false},
 	{key: "engine.dbt_export_timeout_seconds", kind: "float", def: int64(100)},
 	{key: "preview.default_sample_rows", kind: "int", def: int64(0)},
 	{key: "upload.max_bytes", kind: "int", def: int64(1 << 30)},

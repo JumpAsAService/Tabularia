@@ -326,8 +326,11 @@ func searchHits(ctx context.Context, d *Deps, p *auth.Principal, term string) ([
 		return nil, err
 	}
 	// semantic models: VIEW on the folder
-	if err := visible("semantic_model", "semantic_models", false); err != nil {
-		return nil, err
+	// (a preview: with it off the models are not found, as nothing else of the page changes)
+	if d.semanticPreviewOn() {
+		if err := visible("semantic_model", "semantic_models", false); err != nil {
+			return nil, err
+		}
 	}
 	// CONNECT is orthogonal to VIEW: another set
 	if len(connectable) > 0 {

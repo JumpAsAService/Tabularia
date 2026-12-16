@@ -394,6 +394,11 @@ func (q *request) checked(def, before *groupDef) (*auth.Refusal, error) {
 			if already[cellKey(c)] {
 				continue
 			}
+			if c.kind == "semantic_model" && !q.d.semanticPreviewOn() {
+				// a new cell of a model, with the preview off (the cells already saved are not judged again)
+				errs = append(errs, fmt.Sprintf("step %d: %s (code semantic_preview_off)", n+1, semanticPreviewOffText))
+				continue
+			}
 			if c.kind == "container" {
 				ce, err := q.containerErrors(c)
 				if err != nil {

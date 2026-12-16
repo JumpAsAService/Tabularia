@@ -3940,6 +3940,10 @@ export default {
         "title": "Agentes por MCP",
         "lead": "Agentes fuera de Tabularia (Claude Desktop, un IDE, otro agente de la empresa) que usan sus herramientas con un token de API."
       },
+      "semantic": {
+        "title": "Modelos semánticos (vista previa)",
+        "lead": "Si la instalación ofrece los modelos semánticos, que todavía son una vista previa."
+      },
       "dbt": {
         "title": "Exportación dbt",
         "lead": "La descarga de un flujo como proyecto dbt."
@@ -4181,6 +4185,10 @@ export default {
       "mcp_enabled": {
         "label": "Servidor MCP",
         "help": "Los agentes fuera de Tabularia pueden conectarse a /mcp con un token de API: los tokens de solo lectura solo leen, los de escritura proponen planes. Apagado: /mcp responde 404 y los tokens siguen valiendo en el resto de la API."
+      },
+      "semantic_preview_enabled": {
+        "label": "Modelos semánticos (vista previa)",
+        "help": "Apagado: los modelos semánticos se ocultan y sus rutas responden 404, y un panel o un informe que lee un modelo se rechaza con un mensaje claro. Los paneles y los informes que no usan modelos no cambian."
       },
       "mcp_metadata_only": {
         "label": "Modo solo metadatos para MCP",
@@ -10075,6 +10083,9 @@ export default {
     "exportVersionTitle": "Exportar la versión {version} como archivo JSON"
   },
   "semanticModels": {
+    "previewUnknown": "No se pudo leer si los modelos semánticos están disponibles: recargue la página.",
+    "previewOff": "Los modelos semánticos son una vista previa, apagada en esta instalación",
+    "previewOffHint": "Un administrador puede encenderlos en Administración → Ajustes.",
     "title": "Modelo semántico",
     "inFolder": "en {path}",
     "state_draft": "Borrador",

@@ -3940,6 +3940,10 @@ export default {
         "title": "Agents via MCP",
         "lead": "Des agents hors de Tabularia (Claude Desktop, un IDE, un autre agent de l'entreprise) qui utilisent ses outils avec un jeton d'API."
       },
+      "semantic": {
+        "title": "Modèles sémantiques (aperçu)",
+        "lead": "Si l'installation propose les modèles sémantiques, qui sont encore un aperçu."
+      },
       "dbt": {
         "title": "Export dbt",
         "lead": "Le téléchargement d'un flux sous forme de projet dbt."
@@ -4181,6 +4185,10 @@ export default {
       "mcp_enabled": {
         "label": "Serveur MCP",
         "help": "Les agents hors de Tabularia peuvent se connecter à /mcp avec un jeton d'API : les jetons en lecture seule lisent seulement, ceux en écriture proposent des plans. Désactivé : /mcp répond 404 et les jetons restent valables sur le reste de l'API."
+      },
+      "semantic_preview_enabled": {
+        "label": "Modèles sémantiques (aperçu)",
+        "help": "Désactivé : les modèles sémantiques sont masqués et leurs routes répondent 404, et un tableau de bord ou un rapport qui lit un modèle est refusé avec un message clair. Les tableaux de bord et les rapports sans modèle ne changent pas."
       },
       "mcp_metadata_only": {
         "label": "Mode métadonnées uniquement pour MCP",
@@ -10075,6 +10083,9 @@ export default {
     "exportVersionTitle": "Exporter la version {version} en fichier JSON"
   },
   "semanticModels": {
+    "previewUnknown": "Impossible de lire si les modèles sémantiques sont disponibles : rechargez la page.",
+    "previewOff": "Les modèles sémantiques sont un aperçu, désactivé sur cette installation",
+    "previewOffHint": "Un administrateur peut les activer dans Administration → Paramètres.",
     "title": "Modèle sémantique",
     "inFolder": "dans {path}",
     "state_draft": "Brouillon",

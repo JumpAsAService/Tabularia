@@ -23,6 +23,7 @@ import { DB_TYPES, useConnections, type ConnectionInfo } from '~/composables/use
 import { useDatasources, type DatasourceInfo } from '~/composables/useDatasources'
 import { useSavedViews, type SavedView } from '~/composables/useSavedViews'
 import { useSemanticModels, type SemanticModel } from '~/composables/useSemanticModels'
+import { useSemanticPreview } from '~/composables/useSemanticPreview'
 import { attributeKind, columnTypeIn, emptyQuestion, placeField, placeHierarchy, type PanelQuestion, type SmModel } from '~/composables/semanticDesign'
 import { isModelSource, questionOfSource, sourceOfQuestion } from '~/composables/semanticDatasets'
 import {
@@ -163,12 +164,15 @@ async function loadLists() {
 
 /** nothing of the catalog to read, for a person nobody gave a folder yet: said, not an empty list */
 const nothingToRead = computed(() => listsRead.value && !catalog.value.length && !datasources.value.length && !connections.value.length)
+// a preview: «Semantic model» is a choice only where the installation has the models on (a dataset that already asks one keeps its kind)
+const semanticPreview = useSemanticPreview()
 const kinds = computed(() => [
   { value: 'sql', label: t('reportDesigner.dataset.kindSql'), icon: FileCode },
   { value: 'datasource', label: t('reportDesigner.dataset.kindDatasource'), icon: Database },
   { value: 'view', label: t('reportDesigner.dataset.kindView'), icon: View },
   { value: 'sql_script', label: t('reportDesigner.dataset.kindScript'), icon: Table2 },
-  { value: 'semantic_model', label: t('reportDesigner.dataset.kindModel'), icon: Boxes },
+  ...(semanticPreview.on.value || draft.value?.kind === 'semantic_model'
+    ? [{ value: 'semantic_model', label: t('reportDesigner.dataset.kindModel'), icon: Boxes }] : []),
 ])
 const dbLabel = (dbType: string) => DB_TYPES.find((d) => d.value === dbType)?.label ?? dbType
 const sourceOptions = computed(() => [

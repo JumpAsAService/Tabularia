@@ -64,6 +64,22 @@ def test_good_values_come_back_as_the_setting_holds_them():
     assert isinstance(good["orchestrator.poll_interval_seconds"], float)
 
 
+def test_the_semantic_preview_is_off_unless_the_environment_or_the_panel_says_so(monkeypatch):
+    settings_from_env.cache_clear()  # read once: the environment of this test is read again
+    try:
+        assert settings_from_env().semantic.preview_enabled is False
+        monkeypatch.setenv("SEMANTIC__PREVIEW_ENABLED", "true")
+        settings_from_env.cache_clear()
+        assert settings_from_env().semantic.preview_enabled is True
+        good, errors = _err({"semantic.preview_enabled": False})
+        assert errors == {} and good == {"semantic.preview_enabled": False}
+        good, errors = _err({"semantic.preview_enabled": "yes"})
+        assert good == {} and errors == {"semantic.preview_enabled": "boolean"}
+    finally:
+        monkeypatch.undo()
+        settings_from_env.cache_clear()
+
+
 def test_not_a_dict_is_refused():
     assert ov.check(["orchestrator.max_concurrent"], settings_from_env()) == ({}, [{"key": "", "code": "unknown"}])
 

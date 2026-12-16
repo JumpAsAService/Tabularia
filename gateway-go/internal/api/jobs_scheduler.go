@@ -176,10 +176,12 @@ func (s *scheduler) tick(ctx context.Context) error {
 		}
 	}
 
-	list, err = dueOf(`SELECT id, next_run_at FROM semantic_models WHERE run_schedule IS NOT NULL AND next_run_at IS NOT NULL
-		AND next_run_at <= $1`)
-	if err != nil {
-		return err
+	list = nil
+	if s.d.semanticPreviewOn() { // a preview: switched off, no model is written on a schedule (it is when it is switched on again)
+		if list, err = dueOf(`SELECT id, next_run_at FROM semantic_models WHERE run_schedule IS NOT NULL AND next_run_at IS NOT NULL
+			AND next_run_at <= $1`); err != nil {
+			return err
+		}
 	}
 	for _, x := range list {
 		if err := s.fireSemanticModel(ctx, x.id, now, x.seen); err != nil {

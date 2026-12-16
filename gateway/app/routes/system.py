@@ -45,6 +45,11 @@ class AppInfoOut(BaseModel):
     # the automatic development sample (rows; 0 = off): the editor shows it on the source
     # node and applies it to the previews, the mirror of the resolver
     preview_default_sample_rows: int = 0
+    # the semantic models are a preview, off unless the installation switches them on.
+    # Deliberately left as it is: this Python route answers from the environment alone
+    # (SEMANTIC__PREVIEW_ENABLED), without the panel's value; the Go gateway, which answers
+    # this route in production, reads both (the panel wins)
+    semantic_preview: bool = False
 
 
 @router.get("/system/info", response_model=AppInfoOut)
@@ -54,6 +59,7 @@ def app_info(user: User = Depends(get_current_user)):
     return AppInfoOut(
         name=s.name, version=s.version, codename=s.codename, timezone=s.timezone,
         preview_default_sample_rows=cfg.preview.default_sample_rows,
+        semantic_preview=cfg.semantic.preview_enabled,
     )
 
 

@@ -108,6 +108,7 @@ var Items = []Item{
 	plain("mcp.enabled", "mcp", "bool"),
 	plain("mcp.confirm_in_tabularia_only", "mcp", "bool"),
 	plain("mcp.metadata_only", "mcp", "bool"),
+	plain("semantic.preview_enabled", "semantic", "bool"),
 	pitem("engine.dbt_export_timeout_seconds", "dbt", "float", "seconds", i(10), i(3600)),
 	pitem("preview.default_sample_rows", "previews", "int", "rows", i(0), i(10_000_000)),
 	pitem("upload.max_bytes", "previews", "int", "bytes", i(1<<20), i(1<<40)),

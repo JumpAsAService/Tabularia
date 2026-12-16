@@ -47,3 +47,31 @@ func TestWithThePanelOffOnlyTheEnvironmentCounts(t *testing.T) {
 		t.Error(p.SessionIdleMinutes())
 	}
 }
+
+func TestTheSemanticPreviewIsOffUnlessTheEnvironmentOrThePanelSaysSo(t *testing.T) {
+	cfg := &config.Config{}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if New(cfg, true, log).SemanticPreview() {
+		t.Error("off by default")
+	}
+	cfg.Admin.SemanticPreview = true
+	p := New(cfg, true, log)
+	if !p.SemanticPreview() {
+		t.Error("the environment switches it on")
+	}
+	p.Apply(map[string]string{"semantic.preview_enabled": "false"})
+	if p.SemanticPreview() {
+		t.Error("the panel's value wins over the environment's")
+	}
+	p.Apply(map[string]string{"semantic.preview_enabled": "\"yes\""}) // not a boolean: dropped, the environment's applies
+	if !p.SemanticPreview() {
+		t.Error("a bad value is dropped")
+	}
+	p.Apply(map[string]string{})
+	if !p.SemanticPreview() {
+		t.Error("removed from the panel: the environment again")
+	}
+	if New(cfg, false, log).SemanticPreview() != true {
+		t.Error("with the panel disabled the environment applies")
+	}
+}

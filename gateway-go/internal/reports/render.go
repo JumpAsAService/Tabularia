@@ -662,7 +662,7 @@ func (rs *Resolver) plan(ctx context.Context, ds pyjson.Object, params map[strin
 		return p, nil
 	case "semantic_model":
 		if rs.Models == nil {
-			return nil, &Refusal{Status: 422, Detail: "This installation cannot read a semantic model here", Model: true}
+			return nil, &Refusal{Status: 422, Detail: "Semantic models are a preview, switched off on this installation", Model: true}
 		}
 		m, err := ReadableModel(ctx, rs.Q, rs.C, asID(get(src, "model_id")))
 		if err != nil {

@@ -912,6 +912,10 @@ func (q *queue) gapsOfGroup(ctx context.Context, user *auth.User, name string, p
 				}
 			case "semantic_model":
 				var m *semanticmodels.Model
+				// a preview: off, the engine is not asked about the model's readers (the cell itself says why it cannot run)
+				if !d.semanticPreviewOn() {
+					break
+				}
 				if m, err = semanticmodels.Get(ctx, d.DB, cell.id); err == nil && m != nil {
 					more, err = d.semanticRunGaps(ctx, user, m)
 				}

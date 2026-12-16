@@ -58,6 +58,8 @@ type recentScope struct {
 	dataAPIsOn bool
 	// bayesOn: the person sees the Bayesian models (the group `bayes` is theirs to use; an administrator always)
 	bayesOn bool
+	// semanticOn: the semantic models are switched on (a preview): off, no model is listed
+	semanticOn bool
 }
 
 type rowsQuerier interface {
@@ -109,6 +111,7 @@ WHERE ($2 OR o.project_id = ANY($3))
 	AND (o.kind NOT IN ('script', 'notebook') OR ($4 AND ($2 OR o.env = ANY($5))))
 	AND (o.kind <> 'dataapi' OR $7)
 	AND (o.kind <> 'bayes' OR $2 OR $8)
+	AND (o.kind <> 'semantic' OR $9)
 ORDER BY l.at DESC NULLS LAST, l.kind, l.id
 LIMIT $6`
 
@@ -121,7 +124,7 @@ func recentObjects(ctx context.Context, q rowsQuerier, userID int64, s recentSco
 	if envs == nil {
 		envs = []int64{}
 	}
-	rows, err := q.Query(ctx, recentSQL, userID, s.admin, readable, s.scriptsOn, envs, limit, s.dataAPIsOn, s.bayesOn)
+	rows, err := q.Query(ctx, recentSQL, userID, s.admin, readable, s.scriptsOn, envs, limit, s.dataAPIsOn, s.bayesOn, s.semanticOn)
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +159,7 @@ func exploreRecent(d *Deps) authedFunc {
 			return
 		}
 		scope := recentScope{admin: admin, scriptsOn: d.Config.ScriptsEnabled && d.Config.ScriptsNamespace != "" && d.Config.ScriptsRegistry != "",
-			dataAPIsOn: dataAPIsOn(d)}
+			dataAPIsOn: dataAPIsOn(d), semanticOn: d.semanticPreviewOn()}
 		scope.bayesOn = admin
 		if !admin {
 			if scope.bayesOn, err = bayesUsable(ctx, d, checker, p); err != nil {

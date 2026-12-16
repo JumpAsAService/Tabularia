@@ -27,6 +27,7 @@ var adminItems = map[string]adminItem{
 	"mcp.enabled":                   {kind: "bool", env: func(c *config.Config) any { return c.Admin.MCPEnabled }},
 	"mcp.confirm_in_tabularia_only": {kind: "bool", env: func(c *config.Config) any { return c.Admin.MCPConfirmInTabulariaOnly }},
 	"mcp.metadata_only":             {kind: "bool", env: func(c *config.Config) any { return c.Admin.MCPMetadataOnly }},
+	"semantic.preview_enabled":      {kind: "bool", env: func(c *config.Config) any { return c.Admin.SemanticPreview }},
 	"ai.metadata_only":              {kind: "bool", env: func(c *config.Config) any { return c.Admin.AIMetadataOnly }},
 	"ai.default_model":              {kind: "str", maxLen: 200, env: func(c *config.Config) any { return c.Admin.AIDefaultModel }},
 	"ai.comment_model":              {kind: "str", maxLen: 200, env: func(c *config.Config) any { return c.Admin.AICommentModel }},
@@ -160,6 +161,10 @@ func (p *Panel) MetadataOnly(origin string) bool {
 	}
 	return p.adminBool("ai.metadata_only")
 }
+
+// SemanticPreview is semantic.preview_enabled: the semantic models are a preview, off unless the
+// installation switches them on (SEMANTIC__PREVIEW_ENABLED, or the panel, which wins).
+func (p *Panel) SemanticPreview() bool { return p.adminBool("semantic.preview_enabled") }
 
 // AIDefaultModel is ai.default_model; AICommentModel is ai.comment_model.
 func (p *Panel) AIDefaultModel() string { return p.adminStr("ai.default_model") }

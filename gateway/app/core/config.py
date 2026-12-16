@@ -524,6 +524,17 @@ class McpSettings(BaseModel):
     metadata_only: bool = False
 
 
+class SemanticSettings(BaseModel):
+    """The semantic models are a preview (docs/specs/semantic-models.md, «Preview switch»).
+
+    env: SEMANTIC__PREVIEW_ENABLED"""
+
+    # off: the models' routes answer 404 (`semantic_preview_off`), the pages say it is a preview
+    # switched off, and a dashboard or report dataset that asks a model is refused. The Go
+    # gateway enforces it; the setting is here for the panel and the environment.
+    preview_enabled: bool = False
+
+
 class WebhookSettings(BaseModel):
     """Calls to external systems at the end of a run (see services/webhooks.py)."""
 
@@ -916,6 +927,7 @@ class Settings(BaseSettings):
     preview: PreviewSettings = Field(default_factory=PreviewSettings)
     ai: AiSettings = Field(default_factory=AiSettings)
     mcp: McpSettings = Field(default_factory=McpSettings)
+    semantic: SemanticSettings = Field(default_factory=SemanticSettings)
     scheduling: SchedulingSettings = Field(default_factory=SchedulingSettings)
     orchestrator: OrchestratorSettings = Field(default_factory=OrchestratorSettings)
     backup: BackupSettings = Field(default_factory=BackupSettings)

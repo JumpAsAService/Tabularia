@@ -249,6 +249,11 @@ func (d *Deps) pushmailDocErrors(ctx context.Context, c *perm.Checker, cfg pyjso
 			errs = append(errs, fmt.Sprintf("pushmail «%s»: the %s «%s»: %s", name, noun, item.Name, words(reports.Text(gerr))))
 			continue
 		}
+		// a preview: off, a document that reads a model is refused at once, without asking the engine anything
+		if !d.semanticPreviewOn() && reports.ReadsAModel(def) {
+			errs = append(errs, fmt.Sprintf("pushmail «%s»: the %s «%s»: %s", name, noun, item.Name, semanticPreviewOffText))
+			continue
+		}
 		problem, err := reports.ReadingProblem(ctx, d.DB, c, d.SQL, def)
 		if err != nil {
 			return nil, err
@@ -378,7 +383,7 @@ func (q *queue) cellDocuments(ctx context.Context, user *auth.User, cfg pyjson.O
 			rs := &reports.Resolver{Q: d.DB, C: c, Engine: d.Engine, Log: d.Log, SQL: d.SQL, Read: read,
 				// the rows are the scheduler's: a model with row rules is read only when every recipient is entitled to them, checked
 				// on the very preparation the read is made with, at every run (a change of version or of permissions holds)
-				Models: semanticDatasets{d}, NoRowRules: d.pushmailGate(user, cfg),
+				Models: d.modelPreparer(), NoRowRules: d.pushmailGate(user, cfg),
 				// and the table of such a model is never sent: its readers are the recipients, who are not asked
 				NoProtectedTables: "its rows depend on who looks, and a send goes to people who are not asked"}
 			values, datasets, err = rs.Prepare(ctx, def, given, &detail)

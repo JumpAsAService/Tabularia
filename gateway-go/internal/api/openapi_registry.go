@@ -47,6 +47,7 @@ func OpenAPIExtra() apidocs.Extra {
 	ops := append([]apidocs.Op(nil), docOps...)
 	for i := range ops {
 		ops[i].ReadOnlyOK = ops[i].Method == "POST" && auth.ReadingPost(ops[i].Path)
+		ops[i].Responses = semanticPreviewDocs(ops[i])
 	}
 	at := func(op apidocs.Op) int {
 		if i, ok := rank[[2]string{op.Method, op.Path}]; ok {

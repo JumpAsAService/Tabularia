@@ -16,6 +16,13 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   `OIDC__EMAIL_FROM_USERNAME=true` (chart `oidc.emailFromUsername`) so that **new** accounts get their address
   from it. See [Single sign-on](docs/sso-keycloak.md#e-mail-of-new-accounts).
 
+- **The semantic models are a preview, switched off by default.** `SEMANTIC__PREVIEW_ENABLED`
+  (Helm `semantic.previewEnabled`) or **Administration → Settings → Semantic models (preview)**,
+  where the panel's value wins. Off, the navigation to the models is hidden, their pages say it is
+  a preview, every `/semantic-models` route answers 404 with the code `semantic_preview_off` (for
+  everyone), no model is run (a flow group's cell included) or read (a Pushmail document too), and a
+  dashboard or report dataset that asks a model is refused with a clear message. Dashboards and
+  reports that use no model do not change.
 - **Semantic models.** A model says once what the data means: which table holds the facts, which
   describe them (customers, products, the calendar), how they join, which measures exist
   («Revenue», «Margin %», «Distinct customers») and how the attributes nest (Year → Quarter →

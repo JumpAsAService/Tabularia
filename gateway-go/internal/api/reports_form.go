@@ -220,6 +220,10 @@ func datasetSource(def pyjson.Object, dataset string) pyjson.Object {
 func (h *objectsAPI) modelFieldsOf(w http.ResponseWriter, r *http.Request, c *perm.Checker, rs *reports.Resolver, raw []byte,
 	def, src pyjson.Object, dataset, slot string, count bool) {
 	ctx := r.Context()
+	if !h.d.semanticPreviewOn() {
+		h.writeErr(w, r, raw, &reports.Refusal{Status: http.StatusUnprocessableEntity, Model: true, Detail: semanticPreviewOffText})
+		return
+	}
 	cols, engineName, err := semanticDatasets{h.d}.DescribeOn(ctx, c, src)
 	if err != nil {
 		h.writeErr(w, r, raw, err)

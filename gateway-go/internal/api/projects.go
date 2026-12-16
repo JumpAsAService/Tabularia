@@ -213,6 +213,10 @@ func removeFolder(ctx context.Context, d *Deps, actor *auth.User, id int64, kept
 	}
 	for _, c := range folderContents {
 		if found, err := exists(`SELECT 1 FROM ` + c.table + ` WHERE project_id = $1`); err != nil || found {
+			if found && c.table == "semantic_models" && !d.semanticPreviewOn() {
+				// a preview: the models cannot be moved or deleted while it is off
+				return conflict(true, "The folder contains semantic models, which can be moved or deleted only with the semantic models' preview switched on: switch it on first"), nil
+			}
 			return conflict(found, c.detail), err
 		}
 	}

@@ -98,6 +98,7 @@ import ConnIcon from '~/components/ui/ConnIcon.vue'
 import ContractDialog from '~/components/ui/ContractDialog.vue'
 import FlowImportDialog from '~/components/FlowImportDialog.vue'
 import SemanticImportDialog from '~/components/semantic/SemanticImportDialog.vue'
+import { useSemanticPreview } from '~/composables/useSemanticPreview'
 import { listState, rowActions, primaryAction, keyCommand, stepRow, dependentsOf, lineageType, DEPENDENT_TYPES, type DependentType, type RowAction, type RowFacts } from '~/composables/exploreList'
 import { EXPLORE_KIND_ORDER, cardOrder, exploreViewLoad, exploreViewSave, gridKey, type CardRow, type ExploreView, type GridDir } from '~/composables/exploreCards'
 import ExploreCards from '~/components/explore/ExploreCards.vue'
@@ -133,6 +134,8 @@ const scriptsApi = useSavedScripts()
 const sqlApi = useSqlScripts()
 const bayesApi = useBayesModels()
 const semanticApi = useSemanticModels()
+// a preview: «New → Semantic model» and the import of a model's file are offered only where the installation has them on
+const semanticPreview = useSemanticPreview()
 const notebooksApi = useNotebooks()
 const dataApisApi = useDataApis()
 const streamsApi = useStreamConsumers()
@@ -2035,13 +2038,13 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
               <button v-if="bayesAvailable" class="menu-item" @click="createBayesModel">
                 <span class="mi-top"><Dices :size="14" /> {{ $t('projectBrowser.newBayesModelButton') }}</span>
               </button>
-              <button class="menu-item" :disabled="creatingSemantic" :aria-busy="creatingSemantic" @click="createSemanticModel">
+              <button v-if="semanticPreview.on.value" class="menu-item" data-new-semantic :disabled="creatingSemantic" :aria-busy="creatingSemantic" @click="createSemanticModel">
                 <span class="mi-top">
                   <LoaderCircle v-if="creatingSemantic" :size="14" class="spin" /><Cuboid v-else :size="14" />
                   {{ $t('projectBrowser.newSemanticModelButton') }}
                 </span>
               </button>
-              <button v-if="currentId !== null && target !== null && !(user?.is_observer && !user?.is_superuser)" class="menu-item" data-import-semantic @click="pickSemanticFile">
+              <button v-if="semanticPreview.on.value && currentId !== null && target !== null && !(user?.is_observer && !user?.is_superuser)" class="menu-item" data-import-semantic @click="pickSemanticFile">
                 <span class="mi-top"><Upload :size="14" /> {{ $t('semanticImport.menuImport') }}</span>
               </button>
               <button v-if="notebooksAvailable" class="menu-item" @click="createNotebook">
@@ -2132,7 +2135,7 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
           <template v-if="currentId !== null && target !== null && !(user?.is_observer && !user?.is_superuser)">
             <button @click="newFlowHere"><Workflow :size="14" /> {{ $t('projectBrowser.newFlowButton') }}</button>
             <button @click="pickFlowFile"><Upload :size="14" /> {{ $t('flowImport.menuImport') }}</button>
-            <button data-import-semantic @click="pickSemanticFile"><Upload :size="14" /> {{ $t('semanticImport.menuImport') }}</button>
+            <button v-if="semanticPreview.on.value" data-import-semantic @click="pickSemanticFile"><Upload :size="14" /> {{ $t('semanticImport.menuImport') }}</button>
             <button @click="openDbDsDialog"><Database :size="14" /> {{ $t('projectBrowser.fromDatabaseButton') }}</button>
             <button @click="createView"><Bookmark :size="14" /> {{ $t('projectBrowser.newViewButton') }}</button>
           </template>

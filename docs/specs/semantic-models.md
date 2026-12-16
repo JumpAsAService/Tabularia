@@ -1299,6 +1299,22 @@ Decided and built 2026-12-15 (none changes an answer; the tests compare each wit
 - **The columns of an aggregate are remembered** for ten minutes per process: a run writes its aggregates under keys
   of their own.
 
+## Preview switch
+
+The semantic models come out as a **preview**, switched off by default on an installation. One switch, read at every request (a change in the panel reaches the other gateway replicas within 10 seconds):
+
+- **Environment:** `SEMANTIC__PREVIEW_ENABLED` (default `false`; Helm `semantic.previewEnabled`).
+- **Panel:** `semantic.preview_enabled` in Administration → Settings (group «Semantic models (preview)»). The panel's value wins over the environment's, as for the other settings; no database change.
+- **The pages learn it** from `GET /system/info` (`semantic_preview`). Off: the navigation to the models is hidden («New → Semantic model», the import of a model's file), the pages of `/semantic-models*` say «Semantic models are a preview, switched off on this installation», and the designers of dashboards and reports do not offer a model as a source.
+- **The gateway refuses.** Every route whose path has the `semantic-models` segment answers `404` with `{"code": "semantic_preview_off", "detail": …}`, for everyone, an administrator included: whoever wants to see the models switches the preview on. Nobody **runs or reads** a model with the preview off; the **metadata** (a model's name and definition) still shows in lineage, in the trash and in the Git export, and a folder that holds models cannot be moved or deleted until the preview is on (the refusal says so).
+- **A dataset that asks a model** (`source.kind = "semantic_model"`) is refused in words: at the save of a changed source (a problem of the dataset), at the dataset's fields, and at the render (the tile's own error, never a 500). A source that did not change keeps its saved fields at a save.
+- **Flow groups.** A cell of a model starts no run, whichever way the group is run (by hand, on its schedule, by a webhook or an API token): the cell fails with the preview's sentence, and the other cells fail or not exactly as they would with any cell refused. A new cell of a model is refused at the save (422); the gaps' check does not ask the engine about it.
+- **Pushmail.** A document that reads a model is refused at once, at the save, in the gaps and at every run, without asking the engine anything.
+- **A run already sent to the engine** before the switch was turned off goes to the end and publishes its table: the switch stops what starts after it.
+- **The pages read the switch once per session** (`/system/info`): after it is changed, the page is reloaded. If `/system/info` cannot be read, the model page says so instead of saying the preview is off.
+- **Elsewhere:** the search, Explore's «Recent» and the home page's next runs do not list models (the other objects are listed as before), and the scheduler writes no model's table on its schedule; the due time is kept, so a model that was due runs when the switch is turned on again.
+- **Unchanged:** a dashboard or report with no model answers the same bytes with the switch on or off. On: everything as before.
+
 ## Not in this spec
 
 - **Consumers** asking a model in its own terms: dashboards and reports picking measures,

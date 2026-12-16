@@ -138,7 +138,7 @@ func CheckModels(ctx context.Context, models ModelReader, c *perm.Checker, def p
 		var cols []semanticmodels.Column
 		var err error
 		if models == nil {
-			err = &Refusal{Status: 422, Detail: "this installation cannot read a semantic model here"}
+			err = &Refusal{Status: 422, Detail: "Semantic models are a preview, switched off on this installation"}
 		} else {
 			cols, err = models.Describe(ctx, c, src)
 		}
@@ -155,6 +155,17 @@ func CheckModels(ctx context.Context, models ModelReader, c *perm.Checker, def p
 		datasets[i] = ds
 	}
 	return nil
+}
+
+// ReadsAModel says whether a dataset of the definition asks a semantic model.
+func ReadsAModel(def pyjson.Object) bool {
+	datasets, _ := get(def, "datasets").([]any)
+	for _, d := range datasets {
+		if get(obj(get(obj(d), "source")), "kind") == "semantic_model" {
+			return true
+		}
+	}
+	return false
 }
 
 func itoa(i int) string { return strconv.Itoa(i) }

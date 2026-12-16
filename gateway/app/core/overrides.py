@@ -127,6 +127,8 @@ ITEMS: tuple[Item, ...] = (
     Item("mcp.enabled", "mcp", "bool"),
     Item("mcp.confirm_in_tabularia_only", "mcp", "bool"),
     Item("mcp.metadata_only", "mcp", "bool"),
+    # ── semantic models, a preview (docs/specs/semantic-models.md, «Preview switch») ──
+    Item("semantic.preview_enabled", "semantic", "bool"),
     # ── dbt export, previews, uploads, backups, monitoring, lineage ──
     Item("engine.dbt_export_timeout_seconds", "dbt", "float", "seconds", 10, 3600),
     Item("preview.default_sample_rows", "previews", "int", "rows", 0, 10_000_000),

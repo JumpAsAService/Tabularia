@@ -24,6 +24,8 @@ type AppInfoOut struct {
 	Codename                 string `json:"codename"`
 	Timezone                 string `json:"timezone"`
 	PreviewDefaultSampleRows int    `json:"preview_default_sample_rows"`
+	// SemanticPreview: the semantic models are switched on (SEMANTIC__PREVIEW_ENABLED or the panel); the pages hide them otherwise
+	SemanticPreview bool `json:"semantic_preview"`
 }
 
 // pyFloat is a float written as Python's json writes it (1.0, not 1).
@@ -46,7 +48,7 @@ func init() {
 			{Method: http.MethodGet, Pattern: "/system/info", Handler: server.Authed(d.Auth, "/system/info", func(w http.ResponseWriter, _ *http.Request, _ *auth.Principal) {
 				c := d.Config
 				server.JSON(w, http.StatusOK, AppInfoOut{Name: c.AppName, Version: c.AppVersion, Codename: c.AppCodename,
-					Timezone: d.Panel.AppTimezone(), PreviewDefaultSampleRows: d.Panel.PreviewSampleRows()})
+					Timezone: d.Panel.AppTimezone(), PreviewDefaultSampleRows: d.Panel.PreviewSampleRows(), SemanticPreview: d.Panel.SemanticPreview()})
 			})},
 			{Method: http.MethodGet, Pattern: "/system/memory", Handler: server.Authed(d.Auth, "/system/memory", systemMemory(d, m))},
 		}

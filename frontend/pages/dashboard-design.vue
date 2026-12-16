@@ -19,6 +19,7 @@ import DdBoardProps from '~/components/dashboard/designer/DdBoardProps.vue'
 import DdCanvas from '~/components/dashboard/designer/DdCanvas.vue'
 import DdTileFields from '~/components/dashboard/designer/DdTileFields.vue'
 import DdModelFields from '~/components/dashboard/designer/DdModelFields.vue'
+import { useSemanticPreview } from '~/composables/useSemanticPreview'
 import ReportParamsBar from '~/components/report/ReportParamsBar.vue'
 import RdDatasetDialog from '~/components/report/designer/RdDatasetDialog.vue'
 import RdParameterDialog from '~/components/report/designer/RdParameterDialog.vue'
@@ -63,6 +64,8 @@ const { ui } = useChartTheme()
 const made = createDesignStore()
 // a copy goes where it fits on the grid, with its own id: the panels call it as the report's
 const store = { ...made, duplicate: duplicate }
+// a preview: the fields of a model are offered only where the installation has the models on
+const semanticPreview = useSemanticPreview()
 provide(DESIGN, store)
 provide(ON_A_BOARD, true)
 const board = () => store.doc.value as DBoard
@@ -742,7 +745,7 @@ useHead(() => ({ title: name.value ? `${name.value} · ${t('dashboardDesigner.ti
         @insert="insert($event as TileKind)"
         @use-field="useField"
       >
-        <template #data-extra><DdModelFields @use="(m, item) => fromModel(m, item, null, null)" /></template>
+        <template v-if="semanticPreview.on.value" #data-extra><DdModelFields @use="(m, item) => fromModel(m, item, null, null)" /></template>
       </RdSidebar>
       <main class="ddz-center">
         <div v-if="wholeProblem" class="ddz-whole" role="alert"><CircleAlert :size="14" aria-hidden="true" /> <span>{{ wholeProblem }}</span></div>

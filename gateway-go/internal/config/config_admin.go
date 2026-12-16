@@ -36,6 +36,9 @@ type AdminConfig struct {
 	// MCP__ENABLED, MCP__CONFIRM_IN_TABULARIA_ONLY, MCP__METADATA_ONLY, AI__METADATA_ONLY:
 	// the starting values; the panel may change them
 	MCPEnabled, MCPConfirmInTabulariaOnly, MCPMetadataOnly, AIMetadataOnly bool
+	// SEMANTIC__PREVIEW_ENABLED: the semantic models are a preview, switched off by default; the
+	// starting value, the panel may change it (semantic.preview_enabled)
+	SemanticPreview bool
 	// AI__DEFAULT_MODEL, AI__COMMENT_MODEL (the panel may change them)
 	AIDefaultModel, AICommentModel string
 	// AI__MAX_RESULT_ROWS: the rows an assistant query returns (the panel may change it)
@@ -69,6 +72,7 @@ func loadAdmin(r *reader) AdminConfig {
 	c.MCPConfirmInTabulariaOnly = r.boolean("MCP__CONFIRM_IN_TABULARIA_ONLY", false)
 	c.MCPMetadataOnly = r.boolean("MCP__METADATA_ONLY", false)
 	c.AIMetadataOnly = r.boolean("AI__METADATA_ONLY", false)
+	c.SemanticPreview = r.boolean("SEMANTIC__PREVIEW_ENABLED", false)
 	c.AIDefaultModel, c.AICommentModel = r.str("AI__DEFAULT_MODEL", ""), r.str("AI__COMMENT_MODEL", "")
 	c.AIMaxResultRows = r.integer("AI__MAX_RESULT_ROWS", 2000, 1, 20_000)
 	c.DbtExportTimeout = r.adminFloat("ENGINE__DBT_EXPORT_TIMEOUT_SECONDS", 100, 0, 3600)

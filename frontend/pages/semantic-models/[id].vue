@@ -25,6 +25,9 @@ import { usePreferredEngine } from '~/composables/useEngine'
 import { useFolderPaths } from '~/composables/useFolderPaths'
 import { useFormat } from '~/composables/useFormat'
 import { useProjects, type Project } from '~/composables/useProjects'
+import { useSemanticPreview } from '~/composables/useSemanticPreview'
+import { semanticPreviewOn } from '~/composables/semanticPreview'
+import SemanticPreviewOff from '~/components/semantic/SemanticPreviewOff.vue'
 import { useTrashDays } from '~/composables/useTrash'
 import { dropDatasource, freeSpot, nodeHeight, positionsFor, widthOf } from '~/composables/semanticCanvas'
 import { datasourceDragOf } from '~/composables/semanticDrag'
@@ -118,6 +121,7 @@ const smDatasource = (x: DatasourceInfo): SmDatasource => ({
 })
 
 // ── loading ──────────────────────────────────────────────────────────────────
+const preview = useSemanticPreview()
 let loadSeq = 0
 /** Reads the model into the page. False when it could not: a page that already shows a model keeps it (and
  * what was typed in it), and the failure is said; with nothing shown yet, the error is the page. */
@@ -851,9 +855,12 @@ onMounted(() => {
   document.addEventListener('keydown', onKey)
   window.addEventListener('beforeunload', onBeforeUnload)
   folderPaths.load()
-  void loadCatalog()
-  void load()
+  void loadIfOn()
 })
+// a preview: nothing of the model is read while the installation has it switched off
+function loadIfOn() {
+  return preview.load().then((i) => { if (semanticPreviewOn(i)) { void loadCatalog(); void load() } })
+}
 onUnmounted(() => {
   pollOn = false
   narrowQuery?.removeEventListener('change', onNarrow)
@@ -871,7 +878,12 @@ const published = computed(() => detail.value?.published_version ?? null)
 
 <template>
   <AppShell fluid>
-    <div class="sm">
+    <div v-if="preview.failed.value" class="loaderr">
+      <p class="err" role="alert" data-semantic-preview-unknown>{{ $t('semanticModels.previewUnknown') }}</p>
+      <button type="button" data-retry-preview @click="loadIfOn"><RotateCcw :size="14" /> {{ $t('semanticDesigner.retry') }}</button>
+    </div>
+    <SemanticPreviewOff v-else-if="preview.settled.value && !preview.on.value" />
+    <div v-else-if="preview.on.value" class="sm">
       <div v-if="loadError" class="loaderr">
         <p class="err" role="alert">{{ loadError }}</p>
         <button type="button" data-retry @click="retry"><RotateCcw :size="14" /> {{ $t('semanticDesigner.retry') }}</button>

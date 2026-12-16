@@ -38,6 +38,7 @@ One expandable box per component. `↻` = family 2, with the components rolled o
 | Webhooks and SIEM | `WEBHOOKS__TIMEOUT_SECONDS` |
 | AI assistant | `AI__METADATA_ONLY`, `AI__DEFAULT_MODEL`, `AI__MAX_RESULT_ROWS`, `AI__MAX_REQUESTS`, `AI__MAX_FLOW_REQUESTS`, `AI__MAX_HISTORY_MESSAGES`, `AI__MAX_COST_PER_TURN_USD`, `AI__MAX_COST_PER_DAY_USD`, `AI__MAX_COST_PER_DAY_TOTAL_USD`, `AI__MAX_INPUT_TOKENS_PER_TURN`, `AI__MAX_CHATS_LISTED`, `AI__COMMENT_MODEL`, `AI__COMMENT_KEEP_SECONDS`, `AI__COMMENT_MIN_SECONDS`, `AI__COMMENT_WAIT_SECONDS`, `AI__DBT_EXPORT_TIMEOUT_SECONDS` |
 | Agents over MCP | `MCP__ENABLED`, `MCP__CONFIRM_IN_TABULARIA_ONLY`, `MCP__METADATA_ONLY` |
+| Semantic models (preview) | `SEMANTIC__PREVIEW_ENABLED` |
 | dbt export | `ENGINE__DBT_EXPORT_TIMEOUT_SECONDS` |
 | Previews and uploads | `PREVIEW__DEFAULT_SAMPLE_ROWS`, `UPLOAD__MAX_BYTES` (gateway and engine) |
 | Database backups | `BACKUP__TIMEOUT_SECONDS` (enabled, schedule and number kept: Administration → Backups) |

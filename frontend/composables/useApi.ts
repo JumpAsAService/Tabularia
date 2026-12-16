@@ -128,6 +128,9 @@ export type AppInfo = {
   // automatic development sample (rows; 0/missing = off): the editor applies it to the
   // source nodes without a chosen sample, as the gateway does
   preview_default_sample_rows?: number
+  // the semantic models are a preview, off unless the installation switches them on
+  // (SEMANTIC__PREVIEW_ENABLED or Administration → Settings): see composables/semanticPreview.ts
+  semantic_preview?: boolean
 }
 
 export type DbtTarget = 'clickhouse' | 'duckdb' | 'native'

@@ -28,7 +28,7 @@ import (
 )
 
 func (h *objectsAPI) resolver(c *perm.Checker) *reports.Resolver {
-	rs := &reports.Resolver{Q: h.d.DB, C: c, Engine: h.d.Engine, Log: h.d.Log, SQL: h.d.SQL, Models: semanticDatasets{h.d}}
+	rs := &reports.Resolver{Q: h.d.DB, C: c, Engine: h.d.Engine, Log: h.d.Log, SQL: h.d.SQL, Models: h.d.modelPreparer()}
 	if h.link {
 		// a share link reads with its creator's rights for someone with no account: a model whose rows depend on who looks
 		// cannot be shown through it

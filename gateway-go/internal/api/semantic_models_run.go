@@ -231,6 +231,10 @@ func (d *Deps) semanticReadersAsk(ctx context.Context, content string, res *sema
 // down (*runlaunch.EngineDown) or a failure.
 func (d *Deps) semanticLaunch(ctx context.Context, user *auth.User, model *semanticmodels.Model, trigger string, parent *int64,
 	withRequest bool) (int64, error) {
+	// a preview: with it off no run starts, whatever the way here (a flow group's cell, its schedule, a webhook, a token)
+	if !d.semanticPreviewOn() {
+		return 0, smRefusal(http.StatusNotFound, "%s", semanticPreviewOffText)
+	}
 	c := perm.For(d.DB, user)
 	m, err := semanticmodels.Get(ctx, d.DB, model.ID)
 	if err != nil {

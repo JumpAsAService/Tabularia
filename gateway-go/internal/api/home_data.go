@@ -69,7 +69,7 @@ func readerScope(ctx context.Context, d *Deps, p *auth.Principal) (recentScope, 
 		return recentScope{}, err
 	}
 	scope := recentScope{admin: admin, scriptsOn: d.Config.ScriptsEnabled && d.Config.ScriptsNamespace != "" && d.Config.ScriptsRegistry != "",
-		dataAPIsOn: dataAPIsOn(d)}
+		dataAPIsOn: dataAPIsOn(d), semanticOn: d.semanticPreviewOn()}
 	if admin {
 		return scope, nil
 	}
@@ -252,14 +252,14 @@ func nextRuns(ctx context.Context, q rowsQuerier, userID int64, s recentScope, h
 		SELECT 'flow' AS kind, id, name, project_id, NULL::integer AS env, next_run_at AS at, run_schedule AS cron, run_scheduled_by AS by, owner_id FROM flows WHERE run_schedule IS NOT NULL
 		UNION ALL SELECT 'group', id, name, project_id, NULL, next_run_at, run_schedule, run_scheduled_by, owner_id FROM flow_groups WHERE run_schedule IS NOT NULL
 		UNION ALL SELECT 'sql', id, name, project_id, NULL, next_run_at, run_schedule, run_scheduled_by, owner_id FROM sql_scripts WHERE run_schedule IS NOT NULL
-		UNION ALL SELECT 'semantic', id, name, project_id, NULL, next_run_at, run_schedule, run_scheduled_by, owner_id FROM semantic_models WHERE run_schedule IS NOT NULL
+		UNION ALL SELECT 'semantic', id, name, project_id, NULL, next_run_at, run_schedule, run_scheduled_by, owner_id FROM semantic_models WHERE run_schedule IS NOT NULL AND $10
 		UNION ALL SELECT 'script', id, name, project_id, environment_id, next_run_at, run_schedule, run_scheduled_by, owner_id FROM saved_scripts WHERE run_schedule IS NOT NULL
 		UNION ALL SELECT 'datasource', id, name, project_id, NULL, next_refresh_at, refresh_schedule, refresh_scheduled_by, owner_id FROM datasources WHERE refresh_schedule IS NOT NULL
 	)
 	SELECT o.kind, o.id, o.name, o.project_id, o.at, o.cron FROM due o
 	WHERE o.at IS NOT NULL AND o.at <= $6 AND `+homeVisible+` AND (NOT $7 OR o.by = $8 OR o.owner_id = $8)
 	ORDER BY o.at, o.kind, o.id LIMIT $9`,
-		append(s.args(), time.Now().UTC().Add(time.Duration(hours)*time.Hour), mine, userID, homeNextRunsMax)...)
+		append(s.args(), time.Now().UTC().Add(time.Duration(hours)*time.Hour), mine, userID, homeNextRunsMax, s.semanticOn)...)
 	if err != nil {
 		return nil, err
 	}

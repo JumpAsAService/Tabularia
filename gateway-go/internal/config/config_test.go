@@ -162,3 +162,22 @@ func TestTheXMLASwitchAndCaps(t *testing.T) {
 		}
 	}
 }
+
+func TestTheSemanticPreviewIsOffByDefaultAndTheEnvironmentSwitchesItOn(t *testing.T) {
+	base := map[string]string{"GATEWAY_GO__UPSTREAM": "http://gateway:8000", "SECURITY__FERNET_KEY": "k"}
+	c, err := Load(env(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Admin.SemanticPreview || c.PanelEnv["semantic.preview_enabled"] != false {
+		t.Errorf("by default: %v %v", c.Admin.SemanticPreview, c.PanelEnv["semantic.preview_enabled"])
+	}
+	base["SEMANTIC__PREVIEW_ENABLED"] = "true"
+	c, err = Load(env(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Admin.SemanticPreview || c.PanelEnv["semantic.preview_enabled"] != true {
+		t.Errorf("switched on: %v %v", c.Admin.SemanticPreview, c.PanelEnv["semantic.preview_enabled"])
+	}
+}

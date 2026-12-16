@@ -65,5 +65,5 @@ func Routes(d *Deps) []server.Route {
 	for _, n := range names {
 		out = append(out, modules[n](d)...)
 	}
-	return out
+	return guardSemanticRoutes(d, out)
 }
