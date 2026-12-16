@@ -80,18 +80,18 @@ export function scopeOf(c: Call, datasets: string[], groups: (string | null)[]):
 
 export interface AggregateRead { call: Call; mode: 'here' | 'running' | 'up' | 'lookup'; ref: Call | string | null }
 /** The aggregates an expression writes, each with where its rows are (the engine's `_aggregates`). */
-export function* aggregatesOf(calls: Call[], mode: AggregateRead['mode'] = 'here', ref: Call | string | null = null): Generator<AggregateRead> {
+export function* aggregateReadsOf(calls: Call[], mode: AggregateRead['mode'] = 'here', ref: Call | string | null = null): Generator<AggregateRead> {
   for (const c of calls) {
     if (AGGREGATES.has(c.name)) yield { call: c, mode, ref }
-    else if (c.name === 'RUNNING') for (const a of c.args) yield* aggregatesOf(a.calls, 'running', null)
+    else if (c.name === 'RUNNING') for (const a of c.args) yield* aggregateReadsOf(a.calls, 'running', null)
     else if (c.name === 'PERCENT') {
       const g = c.args[1] ? words(c.args[1].tokens) : []
       const group = g.length === 1 && g[0].kind === 'str' ? strValue(g[0]) : null
-      if (c.args[0]) { yield* aggregatesOf(c.args[0].calls, mode, ref); yield* aggregatesOf(c.args[0].calls, 'up', group) }
+      if (c.args[0]) { yield* aggregateReadsOf(c.args[0].calls, mode, ref); yield* aggregateReadsOf(c.args[0].calls, 'up', group) }
     } else if (c.name === 'LOOKUP') {
-      if (c.args[0]) yield* aggregatesOf(c.args[0].calls, mode, ref)
-      if (c.args[2]) yield* aggregatesOf(c.args[2].calls, 'lookup', c)
-    } else for (const a of c.args) yield* aggregatesOf(a.calls, mode, ref)
+      if (c.args[0]) yield* aggregateReadsOf(c.args[0].calls, mode, ref)
+      if (c.args[2]) yield* aggregateReadsOf(c.args[2].calls, 'lookup', c)
+    } else for (const a of c.args) yield* aggregateReadsOf(a.calls, mode, ref)
   }
 }
 
@@ -262,7 +262,7 @@ class Judge {
     const calls = callsIn(toks)
     const names = (w.scopes ?? []).map((s) => s.name)
     const datasets = this.doc.datasets.map((d) => d.name)
-    for (const { call, mode, ref } of aggregatesOf(calls)) {
+    for (const { call, mode, ref } of aggregateReadsOf(calls)) {
       let target = this.dataset
       let where = w.points
       if (mode === 'running') where = w.running ?? w.points
@@ -593,7 +593,7 @@ export function totalsInFooters(doc: Pick<DDefinition, 'datasets'>, tile: Tile):
   const datasets = doc.datasets.map((d) => d.name)
   for (const c of tile.columns ?? []) {
     if (typeof c.total !== 'string') continue
-    for (const { call } of aggregatesOf(callsIn(highlightTokens(c.total)))) {
+    for (const { call } of aggregateReadsOf(callsIn(highlightTokens(c.total)))) {
       const scope = scopeOf(call, datasets, [])
       const ds = scope == null ? undefined : doc.datasets.find((d) => d.name === scope)
       if (ds && sourceOf(ds) && !(sourceOf(ds)!.attributes ?? []).length) named.add(ds.name)
