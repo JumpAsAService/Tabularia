@@ -71,6 +71,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import copy
+import json
 import math
 import re
 from datetime import date, datetime, timedelta
@@ -105,6 +106,12 @@ _DROPS_NULL = frozenset({"eq", "ne", "lt", "le", "gt", "ge", "in", "not_in", "be
 # many characters of values the filter is left out of the semi-join, so the text never doubles towards the server's
 # `max_query_size` (256 KiB by default) for a question that fit before.
 SEMI_MAX_VALUES_TEXT = 4000
+# The most bytes of SQL a question may be on ClickHouse and chDB: it is what `max_query_size` is raised to for a question's read
+# (the server's own default is 256 KiB, and the row rules' values, up to 10,000 of them, are written in every branch of the
+# chain). The chain's text (the filters, the rules' values and what is built from them) may take half of it: a question past
+# that is refused here, with its own message, instead of a syntax error from the server.
+MAX_QUERY_SIZE = 8 * 1024 * 1024
+MAX_FILTER_TEXT = MAX_QUERY_SIZE // 2
 
 OPERATORS = {"=": "eq", "!=": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge", "in": "in", "not_in": "not_in",
              "between": "between", "is_null": "is_null", "not_null": "is_not_null"}
@@ -934,6 +941,17 @@ def _setup(model: Model, schemas: dict[str, Schema | None], sources: dict[str, d
     return _Build(model, schemas, sources, check_engine(engine), now or datetime.now(), flat)
 
 
+def _check_text_size(ops: list[dict], engine: str | None) -> None:
+    """A question whose chain is longer than the server reads is refused with a message of its own. Only on the engines
+    that send the chain as one text (ClickHouse and chDB); the chain's JSON is as long as the SQL made from it."""
+    if engine not in SEMI_ENGINES:
+        return
+    size = len(json.dumps(ops, default=str, ensure_ascii=False).encode("utf-8"))
+    if size > MAX_FILTER_TEXT:
+        raise ModelError(f"The question is too long for the engine: its filters and the values of the row rules make {size:,} bytes, "
+                         f"at most {MAX_FILTER_TEXT:,} are allowed. Narrow the filters or the lists of values.")
+
+
 def compile_question(model: Model, schemas: dict[str, Schema | None], sources: dict[str, dict], question: Question, *,
                      engine: str | None = None, now: datetime | None = None, rules: list[RuleValues] | None = None,
                      flat: dict | None = None, agg: "semagg.AggInput | None" = None) -> Plan:
@@ -1138,6 +1156,7 @@ def compile_question(model: Model, schemas: dict[str, Schema | None], sources: d
     if carried:
         ops.append({"type": "select", "params": {"columns": names}})
     ops.append({"type": "limit", "params": {"n": question.limit + 1}})
+    _check_text_size(ops, b.engine)
     return Plan(bucket, key, ops, columns, tables, question.limit, b.warnings, agg.name if agg is not None else None)
 
 

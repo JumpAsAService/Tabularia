@@ -28,6 +28,8 @@ import pyarrow as pa
 from botocore.exceptions import ClientError
 from chdb import session as chdb_session
 
+from app.engine.query_tag import current_query_size
+
 from app.core.panel_settings import value_at_start
 from app.engine import parts, storage_direct
 from app.engine.base import DataSource, Engine, Operation, PreviewResult, RunResult, preview_rows
@@ -239,6 +241,10 @@ class ChdbEngine(DeferredStepCache, Engine):
             # the missing side of an outer join is NULL, as in every engine (a column
             # that is not Nullable, e.g. computed on the right, would otherwise be 0 / '')
             "SET join_use_nulls = 1",
+            # the cross-engine standard is UTC instants: without it chDB reads naive date-times
+            # (and computes toYear/toDate/…) in the time zone of the process, as DuckDB's TimeZone='UTC'
+            "SET session_timezone = 'UTC'",
+            *([f"SET max_query_size = {current_query_size()}"] if current_query_size() > 0 else []),
             f"SET max_bytes_in_join = {_MAX_BYTES_IN_JOIN}",
         ):
             sess.query(stmt)

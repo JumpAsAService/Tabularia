@@ -1128,3 +1128,40 @@ def test_cast_of_an_instant_before_1970_to_date_keeps_the_day(storage, name):
                     "datasets/istanti_corr.parquet")
     res = run(name, storage, src, [{"type": "cast", "params": {"columns": {"istante": "date"}}}])
     assert [_norm(r["istante"]) for r in sorted(_rows(res), key=lambda r: r["id"])] == [_norm(D(1965, 6, 1)), _norm(D(2024, 2, 29))]
+
+
+# ── Consecutive filters: the same rows as nested, written as one WHERE ───────────────────────────
+# ClickHouse writes filters that follow each other as one WHERE (not one SELECT inside another): the rows must be the
+# intersection of what each keeps, whatever NULLs and dates they meet. Each single filter's rows are the oracle above.
+CHAINS = [
+    ("ne_excludes_null", "is_not_null", "date_gt_iso"),
+    ("not_in_excludes_null", "ne_excludes_null", "date_between_iso"),
+    ("date_gt_iso", "datetime_ge_iso_equal_bound", "bool_eq_true"),
+    ("datetime_between_iso", "date_between_iso", "in_ints"),
+    ("is_null", "date_between_iso", "ne_excludes_null"),
+    ("in_strings", "ge_float", "date_between_iso"),
+    ("bool_eq_false", "date_between_iso", "ge_float"),
+]
+
+
+@pytest.mark.parametrize("name", ENGINES)
+def test_consecutive_filters_keep_the_intersection_of_each(storage, orders, name):
+    for chain in CHAINS:
+        want = sorted(set.intersection(*(set(FILTER_CASES[c][1]) for c in chain)))
+        assert want, chain  # a chain that keeps nothing proves nothing: every one leaves a row
+        res = run(name, storage, orders, [FILTER_CASES[c][0] for c in chain])
+        assert ids(res) == want, f"[{name}] {chain}"
+
+
+@pytest.mark.parametrize("name", ENGINES)
+def test_filters_with_a_step_between_them_keep_the_intersection_too(storage, orders, name):
+    """A filter, a rename and a computed column, then more filters on the new names: the steps in between are not folded away."""
+    ops = [FILTER_CASES["ne_excludes_null"][0],
+           {"type": "rename", "params": {"mapping": {"data": "giorno"}}},
+           filt("giorno", "gt", "2024-01-10"),
+           {"type": "compute", "params": {"columns": [{"name": "doppio", "expr": "qta * 2"}]}},
+           filt("doppio", "ge", 4),
+           filt("importo", "is_not_null")]
+    # ne «Rossi» and not NULL: 2,3,4,6,7; after 2024-01-10 (a NULL date never passes): 2,3,4,7; qta*2 >= 4 (NULL never passes): 2,7
+    # (row 3 has qta 3 → 6, kept; row 4 has a NULL qta; row 3 has a NULL importo): 2,7
+    assert ids(run(name, storage, orders, ops)) == [2, 7]

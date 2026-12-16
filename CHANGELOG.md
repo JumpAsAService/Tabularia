@@ -57,13 +57,35 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   turn negative; DuckDB already refused it. Every engine now refuses it in a group or a crosstab
   with the same message, naming the column, so the column can be changed to a decimal number
   first. A sum of a `UInt64` column is now an `Int64` on ClickHouse and chDB too, as on DuckDB.
+- **What changed for flows, reports and dashboards that use no semantic model.** Apart from the
+  points below, what a report or a dashboard over ordinary datasets shows has not changed since
+  1.5.3 (a test compares the tiles, the PDF, the Excel sheets and the Pushmail body with the ones
+  1.5.3 gave). The changes that do reach people who do not use the models are these, all wanted:
+  - A **sum of integers** is made in 128 bits on every engine: the sum of a `UInt64` column comes out as
+    an `Int64`, and a sum that does not fit an `Int64` is an error naming the column, where it used to be
+    a wrong number (see above).
+  - The **CSV export** (of a datasource, of a database's query, and the email destination when it sends
+    CSV) writes an apostrophe before a text cell that begins with `=`, `+`, `-`, `@`, a tab or a carriage
+    return, so Excel does not read it as a formula. Numbers are untouched, and so are texts made only of
+    digits and separators (`-5`, `+39 02 1234`, `(1,5)`); so is every other format (Excel, Parquet, JSON).
+  - On ClickHouse, `s3()` is given the **structure** of the file (its columns, all `Nullable`) when it is
+    known, instead of reading the file's footer at every statement.
+  - A report that uses `TOTAL`, `UNFILTERED`, `PREVIOUSYEAR` or `YTD` now says «TOTAL is only available
+    in a semantic model» (they are functions of a model's measures), where it said «unknown function».
+  - On an external ClickHouse server (23.6 or later) the queries run with `session_timezone = 'UTC'`, as
+    DuckDB runs in UTC, and chDB's session is in UTC whatever the zone of the process. On a server started
+    in another zone this changes, to what the other engines give: `toYear`, `toMonth` and `toDate` of a
+    date-time; a date-time filter written as a text; the cast of a text to a date-time; `today()` and
+    `now()` in hand-written SQL and in calculated columns (around midnight, one or two hours in Italy);
+    `toString` of a date-time and the distinct values of one.
 - **A bug hunt on the engines, the data APIs, the Bayesian models, statistics, models and the dbt
   export.**
   - Engines: a `foreach` can no longer make a source out of its driver's values (a struct cell,
     dict keys, a value split in two placeholders): the sources a body reads are the ones written
-    in it. A `sql` node's intermediate result has a row ceiling in a preview; `SETTINGS` and
-    `FORMAT` clauses are refused on ClickHouse and chDB (date-format functions are not); a CSV
-    export neutralises cells that Excel would read as formulas (numbers untouched); the internal
+    in it. A `sql` node's intermediate result has a row ceiling in a preview; a `FORMAT`
+    clause is refused on ClickHouse and chDB with a message of its own (date-format functions are
+    not); a `SETTINGS` clause is allowed, as in 1.5.3 (`… LEFT JOIN … SETTINGS join_use_nulls = 1`);
+    a CSV export neutralises cells that Excel would read as formulas (see above); the internal
     copy and delete refuse keys that climb out of their folder; the worker no longer logs the
     operations' values.
   - Data APIs: an error of the pod no longer carries the storage's signed link; XMLA shows only the

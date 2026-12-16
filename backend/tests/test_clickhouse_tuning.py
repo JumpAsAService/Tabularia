@@ -3,6 +3,10 @@
 The when (which queries) and the how much (how many threads) are two pure functions,
 tested here without a server. The real gain was measured end to end on Scaleway.
 """
+import os
+
+import pytest
+
 from app.engine.base import Operation
 from app.engine.clickhouse_engine import _effective_scan_threads, _needs_scan_tuning
 
@@ -340,3 +344,81 @@ def test_a_step_copy_through_the_worker_still_counts_before_it_downloads(monkeyp
     eng._materialize(ctx, DataSource(bucket="b", key="k"), _ops("group_by"))
     assert eng.counted_first == ["SELECT * FROM chain"] and eng.written == ["SELECT * FROM chain"]
     assert len(eng.cache.marked) == 1
+
+
+# ── the cross-engine standard is UTC instants: the session is in UTC where the server can be told so ─────
+class _Known(dict):
+    pass
+
+
+class _Setting:
+    def __init__(self, readonly=0):
+        self.readonly = readonly
+
+
+class _Client:
+    def __init__(self, names, readonly=()):
+        self.server_settings = _Known({n: _Setting(1 if n in readonly else 0) for n in names})
+
+
+def test_a_server_that_knows_session_timezone_is_asked_in_utc():
+    from app.core.config import ClickHouseExternalSettings
+    from app.engine.clickhouse_engine import ClickHouseContext
+
+    cfg = ClickHouseExternalSettings(host="clickhouse.example")
+    ctx = ClickHouseContext(client=_Client(["session_timezone"]), storage=None, cfg=cfg, tmp=[])
+    assert ctx.settings["session_timezone"] == "UTC"
+    assert ctx.settings["join_use_nulls"] == 1  # what was there stays
+    assert ctx._sent()["session_timezone"] == "UTC"
+
+
+def test_an_old_server_or_a_read_only_one_is_not_asked_for_it():
+    from app.core.config import ClickHouseExternalSettings
+    from app.engine.clickhouse_engine import ClickHouseContext
+
+    cfg = ClickHouseExternalSettings(host="clickhouse.example")
+    for client in (_Client(["max_threads"]), _Client(["session_timezone"], readonly=["session_timezone"]), None, object()):
+        ctx = ClickHouseContext(client=client, storage=None, cfg=cfg, tmp=[])
+        assert "session_timezone" not in ctx.settings
+
+
+def test_a_chdb_session_computes_in_utc_whatever_the_zone_of_the_process():
+    """In a process of its own with TZ=Europe/Rome: chDB reads the zone once, at its start, so it cannot be changed here."""
+    pytest.importorskip("chdb")
+    import subprocess
+    import sys
+    import textwrap
+
+    code = textwrap.dedent("""
+        import chdb, shutil
+        from app.engine.chdb_engine import ChdbEngine
+        q = "SELECT timezone(), toYear(toDateTime64('2024-12-31 23:30:00', 3)), toUnixTimestamp(toDateTime64('2024-01-01 00:30:00', 3))"
+        print("process:", str(chdb.query(q, "CSV")).strip())
+        sess, state = ChdbEngine._new_session(ChdbEngine.__new__(ChdbEngine))
+        print("session:", str(sess.query(q, "CSV")).strip())
+        shutil.rmtree(state, ignore_errors=True)
+    """)
+    out = subprocess.run([sys.executable, "-c", code], env={**os.environ, "TZ": "Europe/Rome"}, capture_output=True, text=True, check=True).stdout
+    # the control: without the setting the process is in Rome, and the same wall-clock text is another instant (an hour earlier)
+    assert 'process: "Europe/Rome",2024,1704065400' in out and 'session: "UTC",2024,1704069000' in out, out
+
+
+@pytest.mark.skipif(not os.getenv("CLICKHOUSE_TEST_HOST"), reason="serve un ClickHouse (CLICKHOUSE_TEST_HOST)")
+def test_live_the_session_is_in_utc_on_a_server_that_is_not():
+    """Where the server runs in another zone (start it with TZ=Europe/Rome) toYear/toDate of an instant at the turn of the year
+    would follow that zone: the context's settings pin the session to UTC. It proves something only against a server in another
+    zone: on a UTC server it passes whatever the setting."""
+    import clickhouse_connect
+
+    from app.core.config import ClickHouseExternalSettings
+    from app.engine.clickhouse_engine import ClickHouseContext
+
+    cli = clickhouse_connect.get_client(host=os.environ["CLICKHOUSE_TEST_HOST"], port=int(os.getenv("CLICKHOUSE_TEST_PORT", "8123")),
+                                        username=os.getenv("CLICKHOUSE_TEST_USER", "default"),
+                                        password=os.getenv("CLICKHOUSE_TEST_PASSWORD", ""))
+    ctx = ClickHouseContext(client=cli, storage=None, cfg=ClickHouseExternalSettings(host="h"), tmp=[])
+    if "session_timezone" not in cli.server_settings:
+        pytest.skip("the server is older than 23.6: it keeps its own zone")
+    tz, year, ts = ctx.rows("SELECT timezone(), toYear(toDateTime64('2024-12-31 23:30:00', 3)), "
+                            "toUnixTimestamp(toDateTime64('2024-12-31 23:30:00', 3))")[0]
+    assert (tz, year, ts) == ("UTC", 2024, 1735687800)

@@ -302,13 +302,14 @@ def _wide_hints(payload: dict, plan: dict) -> dict:
 
 def _ask(engine_impl: Any, plan: dict, **args: Any) -> Any:
     """The read of a question's own chain: as a preview, and with the server's query cache on for a few seconds when
-    the engine has one (ClickHouse, `CLICKHOUSE_EXTERNAL__QUERY_CACHE_SECONDS`). Only this read: the permissions' and
+    the engine has one (ClickHouse, `CLICKHOUSE_EXTERNAL__QUERY_CACHE_SECONDS`) and the server's `max_query_size` raised (ClickHouse and chDB: the
+    row rules' values make a long text). Only this read: the permissions' and
     the schemas' are never kept, a changed permission is seen at once. The key of that cache is the text of the
     query, which holds the values the row rules gave the asker: another person's values are another text."""
     from app.core.config import get_settings
-    from app.engine.query_tag import query_cache
+    from app.engine.query_tag import query_cache, query_size
 
-    with query_cache(get_settings().clickhouse_external.query_cache_seconds):
+    with query_cache(get_settings().clickhouse_external.query_cache_seconds), query_size(semcompile.MAX_QUERY_SIZE):
         return engine_impl.preview(DataSource(bucket=plan["bucket"], key=plan["input_key"]), plan["operations"], **args)
 
 

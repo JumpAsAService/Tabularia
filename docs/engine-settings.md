@@ -370,6 +370,10 @@ and **Back to the environment** returns to them.
   encrypted in the gateway's database and in Valkey; only the engine's processes decrypt
   it, when they apply it. The panel shows only whether one is set, the audit only that
   it changed. An empty field keeps the current password.
+- **Limits and hand-written SQL.** The time and spill limits Tabularia sends with its queries
+  can be overridden by a `SETTINGS` clause in hand-written SQL (a dataset or a SQL node; the
+  settings that name a file of the server are refused). The only barrier that holds is a set of
+  `<max>` constraints in the profile of the ClickHouse user Tabularia connects with.
 - **Applies after a restart** of the engine API, the workers, the preview workers and the
   scheduler: a process keeps its connection for its life. After **Save**, the restart
   banner offers the rollout (see [Restarts](#restarts)).

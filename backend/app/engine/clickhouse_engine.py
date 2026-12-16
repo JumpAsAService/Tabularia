@@ -53,7 +53,7 @@ from app.engine.exceptions import EngineError, OperationError, SourceNotFoundErr
 from app.engine.polars_engine import _coerce_ops, _columns_of
 from app.engine.stats.catalog import is_stat_operation
 from app.engine.temporal import naive_utc, rewrite_parquet_naive_utc
-from app.engine.query_tag import current_query_cache, current_query_tag, is_safe_tag, was_interrupted
+from app.engine.query_tag import current_query_cache, current_query_size, current_query_tag, is_safe_tag, was_interrupted
 from app.engine.stepcache_defer import max_step_rows
 from app.observability import preview_stats
 
@@ -235,6 +235,19 @@ _MAX_STRUCTURE_TEXT = 8000  # characters of an explicit s3() structure, past whi
 
 _QUERY_CACHE_SETTINGS = ("use_query_cache", "query_cache_ttl", "query_cache_nondeterministic_function_handling",
                          "query_cache_system_table_handling")
+
+
+_DEFAULT_QUERY_SIZE = 256 * 1024  # ClickHouse's own max_query_size
+
+
+def _server_has_setting(client, name: str) -> bool:
+    """Whether the server knows the setting `name` (read from `server_settings`, as the driver does to refuse an
+    unknown one) and lets this user change it: unknown or unreadable = no, so an old server is never asked for it."""
+    try:
+        known = client.server_settings
+        return name in known and not getattr(known[name], "readonly", 0)
+    except Exception:  # noqa: BLE001 - a double, or a client that did not read the server's settings
+        return False
 
 
 def _server_has_query_cache(client) -> bool:
@@ -422,6 +435,14 @@ class ClickHouseContext:
         # the server's query cache, when a question of a model asked for it (query_tag.query_cache): the
         # server must know all its settings (24.4 on) and let them be changed, and a text with `now()` is not kept
         _cache = current_query_cache()
+        # the cross-engine standard is UTC instants (DuckDB fixes TimeZone='UTC'): the naive DateTime64 the
+        # staging and the parquet reads give are instants in UTC, and toYear/toMonth/toDate of them must not follow
+        # the server's own zone. `session_timezone` came with 23.6: an older server keeps its zone, as before
+        if _server_has_setting(client, "session_timezone"):
+            self.settings["session_timezone"] = "UTC"
+        # a model's question may be a long text (row rules of thousands of values): a statement past the server's 256 KiB
+        # raises that limit (`_sent`), where the server knows the setting and lets this user change it
+        self.query_size = current_query_size() if _server_has_setting(client, "max_query_size") else 0
         if _cache > 0 and _server_has_query_cache(client):
             self.settings.update({"use_query_cache": 1, "query_cache_ttl": _cache,
                                   "query_cache_nondeterministic_function_handling": "ignore",
@@ -440,16 +461,17 @@ class ClickHouseContext:
         return path
 
     # ── service queries ────────────────────────────────────────────────────
-    def _sent(self, extra: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _sent(self, extra: dict[str, Any] | None = None, sql: str = "") -> dict[str, Any]:
         """The settings of the statement about to be sent, under an id of its own: with it the
         engine can stop this statement on the server (ClickHouseEngine.stop_statement) whatever
         the grants of its user."""
         self.statement_id = (f"{self.tag}." if self.tag else "") + uuid.uuid4().hex
-        return {**self.settings, **(extra or {}), "query_id": self.statement_id}
+        raised = {"max_query_size": self.query_size} if self.query_size > _DEFAULT_QUERY_SIZE and len(sql.encode("utf-8")) > _DEFAULT_QUERY_SIZE else {}
+        return {**self.settings, **raised, **(extra or {}), "query_id": self.statement_id}
 
     def _rows(self, sql: str) -> list[list]:
         try:
-            return [list(r) for r in self.client.query(sql, settings=self._sent()).result_rows]
+            return [list(r) for r in self.client.query(sql, settings=self._sent(sql=sql)).result_rows]
         except EngineError:
             raise
         except Exception as e:
@@ -461,7 +483,7 @@ class ClickHouseContext:
 
     def command(self, sql: str, settings: dict[str, Any] | None = None) -> None:
         try:
-            self.client.command(sql, settings=self._sent(settings))
+            self.client.command(sql, settings=self._sent(settings, sql))
         except Exception as e:
             raise EngineError(_clean_error(e)) from e
 
@@ -475,7 +497,7 @@ class ClickHouseContext:
         such as previews)."""
         try:
             safe = self.parquet_safe(sql)  # asks the columns first: the id is of the statement that follows
-            return self.client.raw_query(safe, fmt="Parquet", settings=self._sent(_PARQUET_OUT))
+            return self.client.raw_query(safe, fmt="Parquet", settings=self._sent(_PARQUET_OUT, safe))
         except Exception as e:
             raise EngineError(_clean_error(e)) from e
 
@@ -483,7 +505,7 @@ class ClickHouseContext:
         """Runs `sql` and writes the parquet to a file, STREAMING (HTTP chunked)."""
         try:
             safe = self.parquet_safe(sql)
-            with self.client.raw_stream(safe, fmt="Parquet", settings=self._sent(_PARQUET_OUT)) as stream, \
+            with self.client.raw_stream(safe, fmt="Parquet", settings=self._sent(_PARQUET_OUT, safe)) as stream, \
                     open(path, "wb") as fh:
                 for chunk in stream:
                     fh.write(chunk)
@@ -791,7 +813,7 @@ class ClickHouseContext:
             picked = ", ".join(_qi(c) for c in columns)
             sql = (f"SELECT {', '.join(f'uniqCombined({_qi(c)})' for c in columns)} "
                    f"FROM (SELECT {picked} FROM {s3} LIMIT {_DISTINCT_SAMPLE_ROWS})")
-            row = self.client.query(sql, settings=self._sent({"max_execution_time": _DISTINCT_MAX_SECONDS})).result_rows[0]
+            row = self.client.query(sql, settings=self._sent({"max_execution_time": _DISTINCT_MAX_SECONDS}, sql)).result_rows[0]
             return {c: int(n) for c, n in zip(columns, row)}
         except Exception as e:  # noqa: BLE001 - only a choice between two kinds of index
             logger.warning("materialization: the distinct values could not be counted (%s), using bloom filters", e)

@@ -165,13 +165,25 @@ def ensure_reads_only_input(query: str, dialect: str, tables: frozenset[str] | s
         if name.startswith(_FORBIDDEN_SCALARS):
             raise EngineError(_REFUSAL.format(what=f"The function `{name}`"))
 
-    # 6) ClickHouse's per-query clauses: SETTINGS (it lifts the memory and time limits the
-    #    node runs under) and FORMAT; the parse tree sees them wherever they stand
-    #    (only on query nodes: `format` is also the argument of strftime, FORMAT_DATE…)
+    # 6) ClickHouse's FORMAT clause. SETTINGS is allowed again (release 1.5.3 allowed it and
+    #    `... LEFT JOIN ... SETTINGS join_use_nulls = 1` is hand-written SQL people have). FORMAT
+    #    never worked: the query is nested in the engine's own SELECT, where ClickHouse answers
+    #    with a bare syntax error; it is refused here with a clear message instead. The parse
+    #    tree sees it wherever it stands (only on query nodes: `format` is also the argument of
+    #    strftime, FORMAT_DATE…)
     for node in tree.walk():
-        if type(node).__name__ == "Settings" or (
-                isinstance(node, exp.Query) and (node.args.get("settings") or node.args.get("format"))):
-            raise EngineError(_REFUSAL.format(what="A `SETTINGS` or `FORMAT` clause"))
+        if isinstance(node, exp.Query) and node.args.get("format"):
+            raise EngineError(_REFUSAL.format(what="A `FORMAT` clause"))
+        # the settings that name a file of the server, or open its introspection, stay refused wherever the clause stands
+        for setting in (node.args.get("settings") or []) if isinstance(node, exp.Query) else []:
+            name = setting.this.name.lower() if isinstance(setting, exp.EQ) else ""
+            if name in _FORBIDDEN_SETTINGS:
+                raise EngineError(_REFUSAL.format(what=f"The setting `{name}`"))
+
+
+# SETTINGS are allowed in hand-written SQL on ClickHouse (join_use_nulls and the like); these read a path of the server or
+# turn on functions that look inside it
+_FORBIDDEN_SETTINGS = frozenset({"format_schema", "format_template_resultset", "format_template_row", "allow_introspection_functions"})
 
 
 def _check_source(node: exp.Expression | None, cte_names: set[str], allowed: frozenset[str] = INPUT_NAMES) -> None:

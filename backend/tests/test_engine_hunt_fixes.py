@@ -154,14 +154,12 @@ def test_a_sql_result_under_the_ceiling_is_unchanged(storage, sales_src, monkeyp
     assert [r["w"] for r in _duck(storage).preview(sales_src, ops, limit=10).rows] == [20, 40, 60]
 
 
-# ── 3) ClickHouse: SETTINGS / FORMAT / INTO OUTFILE ───────────────────────────
+# ── 3) ClickHouse: FORMAT / INTO OUTFILE are refused; SETTINGS is allowed again (as in 1.5.3) ──
 @pytest.mark.parametrize("query", [
-    "SELECT a FROM self SETTINGS max_memory_usage=0, max_execution_time=0",
     "SELECT a FROM self FORMAT CSV",
-    "SELECT * FROM (SELECT a FROM self SETTINGS max_execution_time=0) AS q",
     "SELECT a FROM self INTO OUTFILE '/tmp/x'",
 ])
-def test_settings_and_format_are_refused_by_the_clickhouse_sql_node(query):
+def test_format_and_outfile_are_refused_by_the_clickhouse_sql_node(query):
     from app.engine import chdb_ops
 
     class Ctx:
@@ -189,9 +187,47 @@ def test_a_date_format_argument_is_not_a_format_clause(query, dialect):
 def test_a_format_clause_is_refused():
     from app.engine.sql_guard import ensure_reads_only_input
 
-    for q in ("SELECT a FROM self FORMAT JSON", "SELECT a FROM self SETTINGS max_memory_usage=0"):
-        with pytest.raises(EngineError):
-            ensure_reads_only_input(q, "clickhouse")
+    with pytest.raises(EngineError, match="FORMAT"):
+        ensure_reads_only_input("SELECT a FROM self FORMAT JSON", "clickhouse")
+
+
+@pytest.mark.parametrize("query", [
+    "SELECT a FROM self SETTINGS max_memory_usage=0, max_execution_time=0",
+    "SELECT * FROM (SELECT a FROM self SETTINGS max_execution_time=0) AS q",
+    "SELECT l.a FROM self AS l LEFT JOIN self AS r ON l.a = r.a SETTINGS join_use_nulls = 1",
+])
+def test_a_settings_clause_passes_the_guard_as_in_1_5_3(query):
+    from app.engine.sql_guard import ensure_reads_only_input
+
+    ensure_reads_only_input(query, "clickhouse")
+
+
+@pytest.mark.parametrize("name", ["format_schema", "FORMAT_TEMPLATE_ROW", "format_template_resultset", "allow_introspection_functions"])
+@pytest.mark.parametrize("shape", ["SELECT a FROM self SETTINGS join_use_nulls = 1, {n} = '/etc/passwd'",
+                                   "SELECT * FROM (SELECT a FROM self SETTINGS {n} = 1) AS q",
+                                   "SELECT a FROM self UNION ALL SELECT a FROM self SETTINGS {n} = 1"])
+def test_the_settings_that_name_a_file_of_the_server_stay_refused(name, shape):
+    from app.engine.sql_guard import ensure_reads_only_input
+
+    with pytest.raises(EngineError, match=f"`{name.lower()}`"):
+        ensure_reads_only_input(shape.format(n=name), "clickhouse")
+
+
+def test_a_hand_written_dataset_sql_with_settings_runs_on_chdb():
+    """A dataset SQL `... LEFT JOIN ... SETTINGS join_use_nulls = 1` worked in 1.5.3: the
+    sql node (the path chDB and external ClickHouse share) builds it and chDB runs it."""
+    import chdb
+    from app.engine import chdb_ops
+
+    class Ctx:
+        def build_right(self, ref):  # pragma: no cover
+            raise AssertionError
+
+    q = "SELECT l.a AS a, r.b AS b FROM self AS l LEFT JOIN (SELECT 2 AS a, 5 AS b) AS r ON l.a = r.a SETTINGS join_use_nulls = 1"
+    sql = chdb_ops.op_sql("SELECT 1 AS a UNION ALL SELECT 2 AS a", {"query": q}, Ctx())
+    out = chdb.query(f"SELECT a, b FROM ({sql}) ORDER BY a", "JSONCompact")
+    import json
+    assert json.loads(str(out))["data"] == [[1, None], [2, 5]]
 
 
 def test_a_column_named_format_or_settings_still_passes():

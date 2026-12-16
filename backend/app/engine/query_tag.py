@@ -58,6 +58,24 @@ def query_cache(seconds: int):
         _CACHE_SECONDS.reset(token)
 
 
+# The most bytes of SQL the server reads for a query (`max_query_size`; ClickHouse's default is 256 KiB). A model's question
+# raises it for its own read: the row rules of a person may hold thousands of values, and they are written in every branch.
+_QUERY_SIZE: ContextVar[int] = ContextVar("tabularia_query_size", default=0)
+
+
+def current_query_size() -> int:
+    return _QUERY_SIZE.get()
+
+
+@contextmanager
+def query_size(nbytes: int):
+    token = _QUERY_SIZE.set(max(0, int(nbytes or 0)))
+    try:
+        yield
+    finally:
+        _QUERY_SIZE.reset(token)
+
+
 def was_interrupted(exc: BaseException | None) -> bool:
     """True when the chain of causes holds the task's interruption (the preview was
     superseded: the worker gets SIGUSR1 → SoftTimeLimitExceeded). By NAME and not by
