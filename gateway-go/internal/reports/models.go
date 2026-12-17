@@ -141,7 +141,7 @@ func CheckModels(ctx context.Context, models ModelReader, c *perm.Checker, def p
 		var cols []semanticmodels.Column
 		var err error
 		if models == nil {
-			err = &Refusal{Status: 422, Detail: "Semantic models are a preview, switched off on this installation"}
+			err = &Refusal{Status: 422, Detail: "Semantic models are a work in progress, switched off on this installation"}
 		} else {
 			cols, err = models.Describe(ctx, c, src)
 		}

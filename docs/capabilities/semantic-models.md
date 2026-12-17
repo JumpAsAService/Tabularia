@@ -8,8 +8,9 @@ measure by an attribute, without writing a join or a `GROUP BY`, and gets the sa
 everybody else.
 
 > [!IMPORTANT]
-> **The semantic models are a preview, switched off by default.** An administrator switches them
-> on in **Administration → Settings → Semantic models (preview)**, or with
+> **The semantic models are a work in progress, switched off by default:** they may still change
+> in ways that are not compatible, so build no production work on them yet. An administrator
+> switches them on in **Administration → Settings → Semantic models (work in progress)**, or with
 > `SEMANTIC__PREVIEW_ENABLED` (Helm `semantic.previewEnabled`); the panel's value wins, and the
 > pages read it once per session, so reload after changing it. Off, **New → Semantic model** is
 > not offered, every route under `/semantic-models` answers `404` with the code
@@ -672,7 +673,7 @@ designer makes for you. See [Dashboards](dashboards.md) and [Reports](reports.md
   `SEMANTIC__DATASET_SECONDS` (120) to answer; past the rows the tile says so, and never shows a cut
   total. A model that a dashboard or a report reads cannot be deleted or moved.
 - **Formats.** A dataset's fields carry the model's format when a report can write it.
-- With the preview off, a dataset that asks a model is refused with a sentence.
+- With the models switched off, a dataset that asks a model is refused with a sentence.
 
 ## Example: the sample company
 

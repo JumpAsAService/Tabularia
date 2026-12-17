@@ -1234,8 +1234,8 @@ asked in its own words by people who need not read its tables. This step builds 
 sample data of step 13, asks it, writes it as a table, and keeps a second person to the rows
 their row rule allows. It needs only the browser, and a second account.
 
-**Switch the preview on.** The semantic models are a preview, off by default. In **Administration →
-Settings**, group «Semantic models (preview)», switch it on and save, then reload the page: «New →
+**Switch the semantic models on.** They are a work in progress, off by default. In **Administration →
+Settings**, group «Semantic models (work in progress)», switch it on and save, then reload the page: «New →
 Semantic model» appears. (Or install with `--set semantic.previewEnabled=true`.)
 
 **A folder for the model.** In Explore, open `Sample` and make a folder `Models` in it

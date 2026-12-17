@@ -3941,8 +3941,8 @@ export default {
         "lead": "Agenten außerhalb von Tabularia (Claude Desktop, eine IDE, ein anderer Unternehmensagent), die seine Werkzeuge mit einem API-Token nutzen."
       },
       "semantic": {
-        "title": "Semantische Modelle (Vorschau)",
-        "lead": "Ob die Installation die semantischen Modelle anbietet, die noch eine Vorschau sind."
+        "title": "Semantische Modelle (in Arbeit)",
+        "lead": "Ob die Installation die semantischen Modelle anbietet, die noch in Arbeit sind: Sie können sich inkompatibel ändern."
       },
       "dbt": {
         "title": "dbt-Export",
@@ -4187,7 +4187,7 @@ export default {
         "help": "Agenten außerhalb von Tabularia können sich mit einem API-Token unter /mcp verbinden: Nur-Lese-Token lesen nur, Schreib-Token schlagen Pläne vor. Aus: /mcp antwortet 404, und die Token funktionieren im Rest der API weiter."
       },
       "semantic_preview_enabled": {
-        "label": "Semantische Modelle (Vorschau)",
+        "label": "Semantische Modelle (in Arbeit)",
         "help": "Aus: Die semantischen Modelle sind ausgeblendet und ihre Routen antworten 404, und ein Dashboard oder Bericht, der ein Modell liest, wird mit einer klaren Meldung abgelehnt. Dashboards und Berichte ohne Modell sind nicht betroffen."
       },
       "mcp_metadata_only": {
@@ -10084,7 +10084,7 @@ export default {
   },
   "semanticModels": {
     "previewUnknown": "Ob die semantischen Modelle verfügbar sind, konnte nicht gelesen werden: Laden Sie die Seite neu.",
-    "previewOff": "Semantische Modelle sind eine Vorschau und auf dieser Installation ausgeschaltet",
+    "previewOff": "Semantische Modelle sind noch in Arbeit und auf dieser Installation ausgeschaltet",
     "previewOffHint": "Ein Administrator kann sie unter Administration → Einstellungen einschalten.",
     "title": "Semantisches Modell",
     "inFolder": "in {path}",

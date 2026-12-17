@@ -8,6 +8,12 @@ exposes at `/system/info` and in the app's settings menu.
 Development on `main` for the next release. 1.5 is the current line; the long-term support
 line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 
+- **The semantic models are called a work in progress**, no longer a preview: still switched off
+  by default, they may change in ways that are not compatible, so build no production work on them
+  yet. Only the words change (Administration → Settings, the page of a model switched off, the
+  refusals, the guides); the switch, `SEMANTIC__PREVIEW_ENABLED`, `semantic.previewEnabled` and the
+  code `semantic_preview_off` stay as they are.
+
 ## 1.5.4 «Augustus» — 2026-12-17
 
 Flows with a draft and a published version, tests before publishing, and Git; the semantic models

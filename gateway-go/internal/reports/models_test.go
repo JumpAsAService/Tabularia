@@ -210,7 +210,7 @@ func TestADefinitionWithNoModelDatasetNeverAsksTheModels(t *testing.T) {
 	}
 	// and a definition with one, where no reader of models is given, is a refusal said in words
 	err := CheckModels(context.Background(), nil, nil, defOf(t, modelDef), nil)
-	if msg, _ := problemText(t, err); !strings.Contains(msg, "semantic models are a preview, switched off") {
+	if msg, _ := problemText(t, err); !strings.Contains(msg, "semantic models are a work in progress, switched off") {
 		t.Errorf("%v", err)
 	}
 }

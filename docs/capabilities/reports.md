@@ -133,7 +133,7 @@ In **Data**, **+ Dataset**:
 | **Datasource** | a datasource as it is, with optional **filters** (a column, `=` `<>` `<` `<=` `>` `>=` `in` `contains`, a value or a parameter) applied before the rows are read |
 | **Saved view** | a [saved view](preview-and-analysis.md#saved-views) with its filters, computed fields and pivot, plus filters of its own |
 | **SQL script** | a saved [SQL script](../sql-scripts.md), its current version, on its catalog or connection: whoever changes the script changes the report. Its parameters are the report's |
-| **Semantic model** | a [semantic model](semantic-models.md#in-dashboards-and-reports) you may view, its published version: measures by attributes, asked as the person who looks. A preview, switched off by default; the report itself refuses `TOTAL`, `UNFILTERED`, `PREVIOUSYEAR` and `YTD`, which are functions of a model's measures |
+| **Semantic model** | a [semantic model](semantic-models.md#in-dashboards-and-reports) you may view, its published version: measures by attributes, asked as the person who looks. A work in progress, switched off by default; the report itself refuses `TOTAL`, `UNFILTERED`, `PREVIOUSYEAR` and `YTD`, which are functions of a model's measures |
 
 A parameter goes in the SQL as `{name}`, **without quotes**: Tabularia writes its value
 as a literal of the dialect, never as text pasted into the query. A text is quoted and

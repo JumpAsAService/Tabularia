@@ -16,7 +16,7 @@ import (
 )
 
 // semanticPreviewOffText is what a person is told when the preview is off.
-const semanticPreviewOffText = "Semantic models are a preview, switched off on this installation"
+const semanticPreviewOffText = "Semantic models are a work in progress, switched off on this installation"
 
 // semanticPreviewOn is the switch: the panel's value, else the environment's.
 func (d *Deps) semanticPreviewOn() bool { return d.Panel != nil && d.Panel.SemanticPreview() }
@@ -49,7 +49,7 @@ func semanticPreviewDocs(op apidocs.Op) []apidocs.Resp {
 	if !isSemanticRoute(server.Route{Pattern: op.Path}) {
 		return op.Responses
 	}
-	const off = " The preview is switched off on this installation: the same 404, with the `code` «semantic_preview_off»."
+	const off = " The semantic models are switched off on this installation: the same 404, with the `code` «semantic_preview_off»."
 	out := make([]apidocs.Resp, 0, len(op.Responses)+1)
 	seen := false
 	for _, r := range op.Responses {
@@ -60,7 +60,7 @@ func semanticPreviewDocs(op apidocs.Op) []apidocs.Resp {
 		out = append(out, r)
 	}
 	if !seen {
-		out = append(out, apidocs.Resp{Code: http.StatusNotFound, Description: "The preview is switched off on this installation (`code` «semantic_preview_off»)", Body: dataAPICodedRefusal{}})
+		out = append(out, apidocs.Resp{Code: http.StatusNotFound, Description: "The semantic models are switched off on this installation (`code` «semantic_preview_off»)", Body: dataAPICodedRefusal{}})
 	}
 	return out
 }

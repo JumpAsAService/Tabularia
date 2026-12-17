@@ -363,16 +363,17 @@ repository of its own keeps it small. The webhook a followed branch may call is
 | `git.writerId` | How the installation names itself in the folder it writes (empty: a print of its key; set it on a copy of the database run with the same key) |
 | `git.committerName`, `git.committerEmail` | Who commits, for a server whose push rules accept only known committers (empty: Tabularia) |
 
-## Semantic models (preview)
+## Semantic models (work in progress)
 
-The [semantic models](../../../docs/capabilities/semantic-models.md) are a preview, **off by default**.
+The [semantic models](../../../docs/capabilities/semantic-models.md) are a work in progress, **off by
+default**: they may still change in ways that are not compatible, so build no production work on them.
 Off, their pages and navigation are hidden, every route under `/semantic-models` answers 404 with the
 code `semantic_preview_off`, and no model is run or read. Dashboards, reports and Pushmail that use no
 model do not change. These values:
 
 | Value | What |
 |---|---|
-| `semantic.previewEnabled` | `false`. Switches the preview on; Administration → Settings does the same and its value wins |
+| `semantic.previewEnabled` | `false`. Switches the semantic models on; Administration → Settings does the same and its value wins |
 | `semantic.datasetMaxRows`, `semantic.datasetSeconds` | The most rows (1,000,000) and the seconds (120) a dashboard's or a report's dataset that asks a model may take |
 | `externalServices.clickhouse.materializeModelMinRows` | `200000`: on an external ClickHouse, the wide table of a materialized model is copied into a MergeTree table from this many rows. It needs `CREATE` on the database, and is best effort: a refusal leaves the questions reading the parquet. `0` = off |
 | `externalServices.clickhouse.queryCacheSeconds` | `30`: how long ClickHouse's query cache may serve a model's answer again (servers 24.4 and newer). `0` = off |

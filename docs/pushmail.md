@@ -218,7 +218,7 @@ addresses.
 
 ## Reports and dashboards on a model with row rules
 
-A dataset can ask a [semantic model](capabilities/semantic-models.md#in-dashboards-and-reports) (New dataset → Semantic model, a published model you may view), a preview switched off by default: with the preview off, a document that reads a model is refused at the save and at every run.
+A dataset can ask a [semantic model](capabilities/semantic-models.md#in-dashboards-and-reports) (New dataset → Semantic model, a published model you may view), a work in progress switched off by default: with the models off, a document that reads a model is refused at the save and at every run.
 
 A report or a dashboard that reads a semantic model with row rules is sent with **the rows of whoever scheduled it**.
 So it is sent only if every recipient (`To` and `Cc`) is a user of this installation (by e-mail, without case) who is entitled to every value

@@ -179,13 +179,13 @@ Optional: Keycloak, Microsoft Entra ID, Auth0, Okta… Off while `OIDC__ISSUER` 
 | `OIDC__VERIFY_TLS` | boolean | `true` | `oidc.verifyTls` | Whether the identity provider's certificate is checked. `false` accepts it even when no trusted authority signed it (a company Keycloak whose authority you cannot give in `OIDC__CA_FILE`): whoever can stand between the gateway and the provider can then sign in as anyone, administrators included. The gateway logs a warning at every start. See [Single sign-on with Keycloak](sso-keycloak.md#a-certificate-the-gateway-does-not-trust). |
 | `OIDC__LOGIN_TX_TTL_SECONDS` | integer | `600` | `extraEnv` | How long a sign-in may stay on the identity provider's page (the state, nonce and PKCE cookie). Also adjustable in Administration → Settings. |
 
-### Semantic models (preview)
+### Semantic models (work in progress)
 
-The semantic models are a preview, off until an administrator switches them on. What a dataset of a dashboard or a report may ask of a model is under [Semantic models in dashboards and reports](#semantic-models-in-dashboards-and-reports).
+The semantic models are a work in progress, off until an administrator switches them on: they may still change in ways that are not compatible, so build no production work on them. What a dataset of a dashboard or a report may ask of a model is under [Semantic models in dashboards and reports](#semantic-models-in-dashboards-and-reports).
 
 | Variable | Type | Default | Helm value | Description |
 |---|---|---|---|---|
-| `SEMANTIC__PREVIEW_ENABLED` | boolean | `false` | `semantic.previewEnabled` | Switches the semantic models' preview on. Off (the default): their pages and navigation are hidden, every route under `/semantic-models` answers 404 with the code `semantic_preview_off` (for everyone, administrators included), no model is run or read, and a dashboard, report or Pushmail dataset that asks a model is refused with a sentence; dashboards and reports that use no model do not change. Administration → Settings («Semantic models (preview)») changes it and its value wins over this one, without a restart. The pages read it once per session: reload after changing it. Also adjustable in Administration → Settings. |
+| `SEMANTIC__PREVIEW_ENABLED` | boolean | `false` | `semantic.previewEnabled` | Switches the semantic models (a work in progress) on. Off (the default): their pages and navigation are hidden, every route under `/semantic-models` answers 404 with the code `semantic_preview_off` (for everyone, administrators included), no model is run or read, and a dashboard, report or Pushmail dataset that asks a model is refused with a sentence; dashboards and reports that use no model do not change. Administration → Settings («Semantic models (preview)») changes it and its value wins over this one, without a restart. The pages read it once per session: reload after changing it. Also adjustable in Administration → Settings. |
 
 ### Link to the engine
 

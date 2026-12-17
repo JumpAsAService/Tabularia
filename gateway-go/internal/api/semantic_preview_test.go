@@ -36,7 +36,7 @@ func (w *semanticWorld) refusedAsOff(what string, status int, body string) {
 	w.t.Helper()
 	var out struct{ Code, Detail string }
 	if err := json.Unmarshal([]byte(body), &out); err != nil || status != http.StatusNotFound || out.Code != "semantic_preview_off" ||
-		!strings.Contains(out.Detail, "preview, switched off on this installation") {
+		!strings.Contains(out.Detail, "work in progress, switched off on this installation") {
 		w.t.Errorf("%s: %d %s", what, status, body)
 	}
 }
@@ -135,7 +135,7 @@ func TestADatasetThatAsksAModelIsRefusedInWordsWithThePreviewOff(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Errorf("render with the preview off: %d %s", rec.Code, rec.Body)
 	}
-	if _, refused := w.tilesAsked(); !strings.Contains(fmt.Sprint(refused["d"]), "Semantic models are a preview, switched off on this installation") ||
+	if _, refused := w.tilesAsked(); !strings.Contains(fmt.Sprint(refused["d"]), "Semantic models are a work in progress, switched off on this installation") ||
 		!strings.Contains(fmt.Sprint(refused["d"]), "model") {
 		t.Errorf("the dataset is refused in words, said as a model's: %v", refused["d"])
 	}
@@ -143,7 +143,7 @@ func TestADatasetThatAsksAModelIsRefusedInWordsWithThePreviewOff(t *testing.T) {
 	content, version = w.current(w.editor, "dashboards", id)
 	rec = w.save(w.editor, "dashboards", id, content, version, []any{modelDataset("d", m.ID, map[string]any{"measures": []any{"Ricavi"}, "attributes": []any{}})})
 	// (a problem of a dataset is told after its name, in lower case)
-	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "semantic models are a preview, switched off on this installation") {
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "semantic models are a work in progress, switched off on this installation") {
 		t.Errorf("save with the preview off: %d %s", rec.Code, rec.Body)
 	}
 }

@@ -408,7 +408,8 @@ dashboards:
 # dataset that asks a model may have. The cap is the least of this and of dashboards.maxRows /
 # reports.maxRows; past the seconds the query is stopped on the engine's server.
 semantic:
-  # The semantic models are a preview, switched off by default (SEMANTIC__PREVIEW_ENABLED). Off, the
+  # The semantic models are a work in progress, switched off by default (SEMANTIC__PREVIEW_ENABLED):
+  # they may still change in ways that are not compatible. Off, the
   # pages and the navigation of the models are hidden, their routes answer 404 (`semantic_preview_off`)
   # and a dashboard or a report dataset that asks a model is refused; the dashboards and reports that
   # use none do not change. An administrator may also switch it in Administration → Settings, which

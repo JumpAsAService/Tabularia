@@ -247,7 +247,7 @@ runs the deploy; the product changes are in `CHANGELOG.md`.
      nobody published included.
    - **0053 `flow_tests`, 0054 `flow_git`, 0055 `flow_git_follow`, 0056 `stream_events` and 0057
      `semantic_models`** only add tables and columns. Git stays off until an administrator
-     configures it in **Administration → Git**; the semantic models are a preview, off.
+     configures it in **Administration → Git**; the semantic models are a work in progress, off.
    - **0058 stops the upgrade, listing them, when two accounts have the same e-mail but for upper case
      or blanks.** It merges nothing and changes nothing. Look for them before upgrading, in the
      metadata database:
