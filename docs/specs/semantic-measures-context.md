@@ -234,8 +234,8 @@ way, so a question filtered on 2026 compares with 2025. Filters on other attribu
 stay as they are.
 
 An attribute of the grain **calculated from the date's column** (an expression over the date's one column and nothing else: a weekday, a
-label such as «2026-3»), or a column of a calendar that joins by that single column (one row for each date), has another value for the same
-day a year before. Next to the day (or the date itself) it is no key of the year before: the branch is grouped and joined without it, and
+label such as «2026-3»), or a column of a calendar that joins by that single column (one row for each date: the date on the calendar, or
+the facts' date that joins it), has another value for the same day a year before. Next to the day (or the date itself) it is no key of the year before: the branch is grouped and joined without it, and
 every cell gets the value of its own day. With any other level (year, quarter, month, week) it stays a key, and the answer may then be empty
 where the attribute changes between the years: one warning, `previous_year_period_is_the_attribute`, says so (a month's name does not change,
 and the warning is then only prudent). An attribute that is only of the date's own table (a channel next to the order's date), a calendar
@@ -410,14 +410,18 @@ its number.
   its own period a year before), so with such an attribute in the rows and no month, day or date level of the date, the period is the date's
   finest level in the rows (a quarter) and a month's name only orders the rows inside it: the answer then carries the warning
   `ytd_period_is_the_level`, which says so and advises adding `<date>.month` to the rows. «Made from the date» is an expression over the
-  date's columns, or any other column of the date's table when that is a dimension (a calendar). The one exception is an expression that
-  also reads a column the date does not decide (one of another table, unless that table is joined to the date's by the date's single column, not many: a calendar for the facts' date; nor the column of the facts that joins, alone and not many, the calendar whose day is the date, which equals the date on every row; or, when the date is a column of the facts, another column of the
+  date's columns, or any other column of the date's table when that is a dimension (a calendar), or a column of a calendar joined from
+  the date's table by the date's single column, not many (the facts' order date joins the calendar's day: its weekday or month name). The
+  one exception is an expression that also reads a column the date does not decide (one of another table, unless that table is joined to the date's by the date's single column, not many: a calendar for the facts' date; nor the column of the facts that joins, alone and not many, the calendar whose day is the date, which equals the date on every row; or, when the date is a column of the facts, another column of the
   facts: the days of a delivery, an `IF` between the date and a region): it is a partition of the year to date and a key of the year before.
   **Limit.** From the schema alone a calendar cannot be told from a header table that carries the date and a channel (a calendar joined by a
   surrogate key, or a header joined by its order number): the column of such a table is treated as part of the date's period, so a channel
   of the order's header accumulates across its values, and a weekday column of a calendar next to the month is accumulated in the order of
   its values. With no day in the rows and a column of the date's table that is not joined by the date's single column, the answer carries the
   warning `ytd_attribute_taken_for_calendar`; a false warning on a calendar joined by a surrogate key is accepted.
+  **Limit (1.5.4).** An attribute made from the date in a pivot's **columns** (a weekday across, the month in the rows) is accumulated
+  like one in the rows: in the order of its values within the rows' period, not per column; the year before of the year to date gives
+  each column the whole period. Partitioning such a column per column is to be decided.
 - **`sort` of the question** by that attribute uses the key. **Columns:** a pivot's columns keep the order
   of their values (the pivot's own standard), `sort_by` is not applied to them in this spec.
 - **Aggregates and the wide table.** A question over an aggregate needs the key in the grain too (it is an

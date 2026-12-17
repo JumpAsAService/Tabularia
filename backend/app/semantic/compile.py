@@ -1677,7 +1677,14 @@ def _made_from(b: "_Build", name: str, date_attr: str) -> bool:
     lives in): no level of it, and no key of its own in a year to date. An expression that reads a column the date does not decide
     (`_mixed`) is not."""
     a, date = b.model.attribute(name), b.model.attribute(date_attr)
-    return a is not None and date is not None and a.name != date.name and _derived_from(b.model, a, date) and not _mixed(b, a, date)
+    return (a is not None and date is not None and a.name != date.name
+            and (_derived_from(b.model, a, date) or _of_the_dates_calendar(b, a, date)) and not _mixed(b, a, date))
+
+
+def _of_the_dates_calendar(b: "_Build", a, date) -> bool:
+    """Whether an attribute is a column of a calendar joined from the date's table by the date's single column, not many (the facts'
+    order date joins the calendar's day): one row for each date, so its weekday, month name or fiscal period is the date's own."""
+    return not a.expression and a.table != date.table and _joined_by_date(b, a.table, date)
 
 
 def _follows_date(b: "_Build", name: str, date_attr: str) -> bool:
@@ -1692,6 +1699,8 @@ def _follows_date(b: "_Build", name: str, date_attr: str) -> bool:
     if a.expression:
         read = _fields_of(date)
         return len(read) == 1 and _fields_of(a) == read
+    if _of_the_dates_calendar(b, a, date):
+        return True  # the date on the facts, the calendar joined from them by it
     t = b.model.table(a.table)
     return bool(a.table == date.table and date.column and t is not None and t.join is not None and not t.join.many
                 and len(t.join.on) == 1 and t.join.on[0][1] == date.column)
@@ -1773,7 +1782,8 @@ def _warn_unmoved(b: "_Build", question: Question, date_attr: str, code: str, te
     for f in question.filters:
         name = f.get("attribute") if isinstance(f, dict) else None
         found = b.model.attribute(name) if isinstance(name, str) else None
-        if found is None or date is None or found.name == date.name or not _derived_from(b.model, found, date):
+        if found is None or date is None or found.name == date.name or not (_derived_from(b.model, found, date)
+                                                                            or _of_the_dates_calendar(b, found, date)):
             continue
         text = text_of(found, date)
         if not any(w.get("code") == code and w["message"] == text for w in b.warnings):

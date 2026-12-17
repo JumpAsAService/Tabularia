@@ -898,3 +898,15 @@ def test_a_calendar_that_is_a_bridge_is_no_calendar_of_the_day(storage, engine):
     w = F.World(storage, engine=engine, model_json=m, sales=WEEKDAYS, cal=cal)
     rows = rows_of(w, [DAY, "Etichetta"], ["Ricavi", "Prima"], filters=[Y26])
     assert {r[DAY]: r["Prima"] for r in rows} == {D(2026, 3, 2): None, D(2026, 3, 3): None}  # the label of 2025 is not the label of 2026
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_column_of_the_calendar_the_facts_date_joins_follows_the_day(storage, engine):
+    """The date is the facts' own and a calendar is joined from them by it (one row for each date): its weekday column is the date's, so next
+    to the day each cell has the revenue of its own day a year before, whatever the weekday says (2026-03-02 is a Monday, 2025-03-02 a Sunday)."""
+    cal = pl.DataFrame({"d": [D(2025, 1, 10), D(2025, 3, 2), D(2026, 3, 2), D(2026, 3, 3)], "wd": ["Fri", "Sun", "Mon", "Tue"]})
+    m = model(tables=[{"alias": "cal", "datasource_id": 2, "join": {"from": "sales", "on": [["date", "d"]]}}],
+              attributes=[*model()["attributes"], {"name": "Giorno cal", "table": "cal", "column": "wd"}])
+    w = F.World(storage, engine=engine, model_json=m, sales=WEEKDAYS, cal=cal)
+    rows = rows_of(w, [DAY, "Giorno cal"], ["Ricavi", "Prima"], filters=[Y26])
+    assert {r[DAY]: (r["Ricavi"], r["Prima"]) for r in rows} == {D(2026, 3, 2): (1.0, 100.0), D(2026, 3, 3): (2.0, None)}

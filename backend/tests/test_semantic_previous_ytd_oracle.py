@@ -703,3 +703,21 @@ def test_the_facts_column_that_joins_the_calendar_of_the_date_is_made_from_the_d
     rows = rows_of(w, [Y, M, "Mese cal"], ["Da inizio anno", PY], filters=[Y26])
     check(rows, [Y, M, "Mese cal"], "Da inizio anno", {(2026, 1, "m12026"): 120.0, (2026, 2, "m22026"): 260.0, (2026, 3, "m32026"): 360.0})
     check(rows, [Y, M, "Mese cal"], PY, {(2026, 1, "m12026"): 140.0, (2026, 2, "m22026"): 190.0, (2026, 3, "m32026"): 190.0})
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_column_of_the_calendar_the_facts_date_joins_is_made_from_the_date(storage, engine):
+    """The date is the facts' own and a calendar is joined from them by it: its month name column is the date's own, no partition of the year
+    to date (which would accumulate each name apart), and next to the day the year to date runs across the weekdays."""
+    days = sorted({d for d in SALES["date"].to_list() if d is not None})
+    cal = pl.DataFrame({"d": days, "mname": [f"m{d.month}" for d in days], "wd": [d.strftime("%a") for d in days]})
+    m = model(tables=[{"alias": "cal", "datasource_id": 2, "join": {"from": "sales", "on": [["date", "d"]]}}],
+              attributes=[*model()["attributes"], {"name": "Nome mese", "table": "cal", "column": "mname"},
+                          {"name": "Giorno sett", "table": "cal", "column": "wd"}])
+    w = F.World(storage, engine=engine, model_json=m, sales=SALES, cal=cal)
+    rows = rows_of(w, [Y, M, "Nome mese"], ["Da inizio anno", PY], filters=[Y26])
+    check(rows, [Y, M, "Nome mese"], "Da inizio anno", {(2026, 1, "m1"): 120.0, (2026, 2, "m2"): 260.0, (2026, 3, "m3"): 360.0})
+    check(rows, [Y, M, "Nome mese"], PY, {(2026, 1, "m1"): 140.0, (2026, 2, "m2"): 190.0, (2026, 3, "m3"): 190.0})
+    by_day = rows_of(w, [Y, "Data.day"], ["Da inizio anno"], filters=[Y26])
+    with_weekday = rows_of(w, [Y, "Data.day", "Giorno sett"], ["Da inizio anno"], filters=[Y26])
+    assert {r["Data.day"]: r["Da inizio anno"] for r in with_weekday} == {r["Data.day"]: r["Da inizio anno"] for r in by_day}
