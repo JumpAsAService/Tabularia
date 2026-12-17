@@ -66,8 +66,10 @@ case "$SUITE" in
       -e REDIS__HOST="$ID-valkey" -e VALKEY_TEST_URL="redis://$ID-valkey:6379/0"
     )
     SRC=$ROOT/backend
-    # what the CI cannot have: live BigQuery, Oracle, SQL Server (and its driver)
-    ALLOWED=("BIGQUERY_LIVE" "ORACLE_TEST_HOST" "SQLSERVER_TEST_HOST" "mssql_python")
+    # what the CI cannot have: live BigQuery, Oracle, SQL Server (and its driver), a ClickHouse that
+    # reads the storage with s3() (CLICKHOUSE_TEST_S3_ENDPOINT) and helm; these run on kind
+    ALLOWED=("BIGQUERY_LIVE" "ORACLE_TEST_HOST" "SQLSERVER_TEST_HOST" "mssql_python" "CLICKHOUSE_TEST_S3_ENDPOINT"
+             "helm is not installed")
     ;;
   gateway)
     ENV=(-e DB__HOST="$ID-postgres" -e DB__PORT=5432 -e DB__USER=tab -e DB__PASSWORD="$PW" -e DB__NAME=tab)

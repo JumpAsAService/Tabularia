@@ -1,6 +1,7 @@
 """ClickHouse's query cache for the questions of a semantic model, and the tag that is in the query id, against a real server.
 
-Turned on by CLICKHOUSE_TEST_HOST (as test_clickhouse_engine.py).
+Turned on by CLICKHOUSE_TEST_HOST and CLICKHOUSE_TEST_S3_ENDPOINT (the storage as THE SERVER sees it), as
+test_semantic_wide_copy_live.py: the questions read the storage with s3().
 """
 from __future__ import annotations
 
@@ -15,7 +16,9 @@ from app.engine import clickhouse_engine as ce
 from app.engine.query_tag import query_tag
 from tests.test_semantic_context_oracle import ask, ruled
 
-pytestmark = pytest.mark.skipif(not os.getenv("CLICKHOUSE_TEST_HOST"), reason="serve un ClickHouse (CLICKHOUSE_TEST_HOST)")
+pytestmark = pytest.mark.skipif(
+    not (os.getenv("CLICKHOUSE_TEST_HOST") and os.getenv("CLICKHOUSE_TEST_S3_ENDPOINT")),
+    reason="serve un ClickHouse con lo storage (CLICKHOUSE_TEST_HOST, CLICKHOUSE_TEST_S3_ENDPOINT)")
 
 
 def _cfg() -> ClickHouseExternalSettings:
