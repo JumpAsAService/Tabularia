@@ -709,6 +709,10 @@ Then **Publish**: a colleague with VIEW on the folder asks the same model withou
   [the folder rule](#the-folder-of-a-table-with-row-rules).
 - Dates are held between 1900 and 2299 on every engine; outside that range a constant date is
   empty.
+- An attribute made from the date in a pivot's **columns** (a weekday across, the month in the
+  rows) does not split `YTD` column by column: the running total goes through the columns in the
+  order of their values within the rows' period, and `PREVIOUSYEAR(YTD(…))` gives each column the
+  whole period.
 
 ## Export, import and Git
 

@@ -228,9 +228,11 @@ docker build --build-arg WITH_DEV=true --build-arg WITH_CHDB=true -t tabularia-b
 .github/scripts/ci_tests.sh engine tabularia-backend:ci
 ```
 
-The script fails for any skipped test whose reason is not one of the four it allows
-(`BIGQUERY_LIVE`, `ORACLE_TEST_HOST`, `SQLSERVER_TEST_HOST`, `mssql_python`): a test of
-yours that skips because a server is missing breaks the run (`.github/scripts/ci_skips.py`).
+The script fails for any skipped test whose reason is not one of the six it allows
+(`BIGQUERY_LIVE`, `ORACLE_TEST_HOST`, `SQLSERVER_TEST_HOST`, `mssql_python`,
+`CLICKHOUSE_TEST_S3_ENDPOINT` for a ClickHouse that reads the object storage, and
+`helm is not installed`): a test of yours that skips because a server is missing breaks the
+run (`.github/scripts/ci_skips.py`).
 
 The script always runs the whole suite. To iterate on one file, run the same image
 without the servers (the tests that need them skip, which is fine locally; this is not a

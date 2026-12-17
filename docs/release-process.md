@@ -68,7 +68,8 @@ release calls it on the tagged commit:
 - **interface**: `npm ci` and the type check (`vue-tsc`, pinned).
 
 A test that skips because its server is missing would pass unseen, so any skip fails the
-run except those the CI cannot avoid (live BigQuery, Oracle, SQL Server):
+run except those the CI cannot avoid (live BigQuery, Oracle, SQL Server, a ClickHouse that
+reads the object storage, helm):
 `.github/scripts/ci_skips.py`. The same script runs the suites on a laptop, with the
 commands at the top of `.github/scripts/ci_tests.sh`. The end-to-end oracles of `e2e/`
 need a whole stack and stay a step of the release (`e2e/dbt_export/run_all.py all`).
