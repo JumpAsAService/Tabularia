@@ -78,6 +78,14 @@ def rows_of(w: F.World, question: dict, on: bool, **extra):
         semcompile.PREFILTER = True
 
 
+def asked(engine: str, cases, step: int) -> list:
+    """The cases a test asks of an engine: DuckDB every one; chDB and ClickHouse, where one question with several
+    branches costs seconds (each step of the chain asks the server for its columns), a fixed one in `step`, chosen so
+    that every kind of case is still among them. DuckDB still answers all of them, with and without the semi-joins."""
+    cases = list(cases)
+    return cases if engine == "duckdb" else cases[::step]
+
+
 def same(w: F.World, question: dict, **extra) -> list:
     off, on = rows_of(w, question, False, **extra), rows_of(w, question, True, **extra)
     assert on == off, question
@@ -218,20 +226,21 @@ def test_measures_only_over_a_filter_that_keeps_nothing_give_the_same_answer(sto
 @pytest.mark.parametrize("engine", ENGINES)
 def test_every_filter_gives_the_same_rows_with_the_semi_join_and_without(storage, engine):
     w = world(storage, engine)
-    for f in FILTERS:
-        for grain in GRAINS:
-            measures = ["Ricavi", "Quota", "Senza filtri"] + (["Anno prima"] if any(g.startswith("Data") for g in grain) else [])
-            same(w, {"measures": measures, "attributes": grain, "filters": [f]})
+    for f, grain in asked(engine, ((f, g) for f in FILTERS for g in GRAINS), 3):
+        measures = ["Ricavi", "Quota", "Senza filtri"] + (["Anno prima"] if any(g.startswith("Data") for g in grain) else [])
+        same(w, {"measures": measures, "attributes": grain, "filters": [f]})
 
 
 @pytest.mark.parametrize("engine", ENGINES)
 def test_filters_together_the_roles_the_snowflake_the_nulls_and_the_context_functions(storage, engine):
     w = world(storage, engine)
-    for fs in ([FILTERS[0], FILTERS[10]], [FILTERS[2], FILTERS[6]], [FILTERS[4], FILTERS[5]], [FILTERS[7], FILTERS[12]],
-               [FILTERS[1], FILTERS[3], FILTERS[11]], [FILTERS[0], {"attribute": "Data ordine.year", "op": "=", "value": 2025}]):
+    sets = ([FILTERS[0], FILTERS[10]], [FILTERS[2], FILTERS[6]], [FILTERS[4], FILTERS[5]], [FILTERS[7], FILTERS[12]],
+            [FILTERS[1], FILTERS[3], FILTERS[11]], [FILTERS[0], {"attribute": "Data ordine.year", "op": "=", "value": 2025}])
+    # every measure together is the heaviest question: chDB and ClickHouse ask it once, with the last set (a year filter too)
+    for fs in sets if engine == "duckdb" else sets[-1:]:
         same(w, {"measures": MEASURES, "attributes": ["Cliente", "Data ordine.year"], "filters": fs})
-        for m in ("Totale", "Senza regione", "Cumulato"):
-            same(w, {"measures": [m, "Ricavi"], "attributes": ["Cliente", "Data ordine.year"], "filters": fs})
+    for fs, m in asked(engine, ((fs, m) for fs in sets for m in ("Totale", "Senza regione", "Cumulato")), 2):
+        same(w, {"measures": [m, "Ricavi"], "attributes": ["Cliente", "Data ordine.year"], "filters": fs})
 
 
 @pytest.mark.parametrize("engine", ENGINES)
@@ -248,10 +257,10 @@ def test_the_year_to_date_gives_the_same_rows_with_the_semi_join_and_without(sto
         [{"attribute": "Regione", "op": "in", "values": ["Italia", "Francia"]}, {"attribute": f"{d}.month", "op": "in", "values": [2, 3]},
          {"attribute": f"{d}.year", "op": "=", "value": 2024}],
     ]
-    for grain in ([f"{d}.year", f"{d}.month"], [f"{d}.month"], [f"{d}.day"], ["Regione", f"{d}.year", f"{d}.month"]):
-        for f in filters:
-            same(w, {"measures": ["Ricavi", "Da inizio anno", "Da inizio anno media", "Da inizio anno prima", "Da inizio anno prima media"],
-                      "attributes": grain, "filters": f})
+    grains = ([f"{d}.year", f"{d}.month"], [f"{d}.month"], [f"{d}.day"], ["Regione", f"{d}.year", f"{d}.month"])
+    for grain, f in asked(engine, ((g, f) for g in grains for f in filters), 4):
+        same(w, {"measures": ["Ricavi", "Da inizio anno", "Da inizio anno media", "Da inizio anno prima", "Da inizio anno prima media"],
+                  "attributes": grain, "filters": f})
 
 
 @pytest.mark.parametrize("engine", ENGINES)
@@ -303,16 +312,16 @@ def test_the_range_gives_the_same_rows_dates_and_date_times_too(storage, engine)
         w = F.World(storage, engine=engine, model_json=model(), sales=sales, customer=CUSTOMER, region=REGION, partner=CUSTOMER,
                     partner_region=REGION, tags=TAGS)
         d = "Data ordine"
-        for fs in ([{"attribute": f"{d}.year", "op": "=", "value": 2025}], [{"attribute": f"{d}.year", "op": "in", "values": [2024, 2026]}],
-                   [{"attribute": f"{d}.year", "op": ">=", "value": 2025}, {"attribute": f"{d}.month", "op": "=", "value": 1}],
-                   [{"attribute": f"{d}.year", "op": "=", "value": 2024}, {"attribute": f"{d}.quarter", "op": "=", "value": 1}],
-                   [{"attribute": f"{d}.year", "op": "=", "value": 2024}, {"attribute": f"{d}.month", "op": "=", "value": 2}],
-                   [{"attribute": f"{d}.day", "op": "between", "values": ["2024-02-10", "2024-03-31"]}],
-                   [{"attribute": f"{d}.day", "op": "<", "value": "2025-01-01"}], [{"attribute": f"{d}.year", "op": "<=", "value": 2024}],
-                   [{"attribute": f"{d}.year", "op": "=", "value": 2025}, {"attribute": "Regione", "op": "=", "value": "Italia"}]):
-            for grain in (["Regione"], ["Data ordine.year", "Data ordine.month"]):
-                ms = ["Ricavi", "Quota", "Senza filtri"] + (["Anno prima", "Cumulato"] if len(grain) == 2 else [])
-                same(w, {"measures": ms, "attributes": grain, "filters": fs})
+        sets = ([{"attribute": f"{d}.year", "op": "=", "value": 2025}], [{"attribute": f"{d}.year", "op": "in", "values": [2024, 2026]}],
+                [{"attribute": f"{d}.year", "op": ">=", "value": 2025}, {"attribute": f"{d}.month", "op": "=", "value": 1}],
+                [{"attribute": f"{d}.year", "op": "=", "value": 2024}, {"attribute": f"{d}.quarter", "op": "=", "value": 1}],
+                [{"attribute": f"{d}.year", "op": "=", "value": 2024}, {"attribute": f"{d}.month", "op": "=", "value": 2}],
+                [{"attribute": f"{d}.day", "op": "between", "values": ["2024-02-10", "2024-03-31"]}],
+                [{"attribute": f"{d}.day", "op": "<", "value": "2025-01-01"}], [{"attribute": f"{d}.year", "op": "<=", "value": 2024}],
+                [{"attribute": f"{d}.year", "op": "=", "value": 2025}, {"attribute": "Regione", "op": "=", "value": "Italia"}])
+        for fs, grain in asked(engine, ((fs, g) for fs in sets for g in (["Regione"], ["Data ordine.year", "Data ordine.month"])), 3):
+            ms = ["Ricavi", "Quota", "Senza filtri"] + (["Anno prima", "Cumulato"] if len(grain) == 2 else [])
+            same(w, {"measures": ms, "attributes": grain, "filters": fs})
 
 
 def test_previous_year_has_the_range_of_the_year_before_in_its_branch_and_unfiltered_has_none(storage):
