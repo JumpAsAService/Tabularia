@@ -8,7 +8,8 @@ import { LoaderCircle, RotateCcw, Trash2 } from 'lucide-vue-next'
 import { errMessage } from '~/composables/useApi'
 import { useFormat } from '~/composables/useFormat'
 import { useFolderPaths } from '~/composables/useFolderPaths'
-import { daysLeft, keptSize, namedIn, restoreProblem, trashOrder, useTrash, type TrashItem, type TrashRestored } from '~/composables/useTrash'
+import { useSemanticPreview } from '~/composables/useSemanticPreview'
+import { daysLeft, keptSize, namedIn, restoreProblem, trashOrder, trashShown, useTrash, type TrashItem, type TrashRestored } from '~/composables/useTrash'
 import { TRASH_ICON } from '~/components/trash/kindIcon'
 
 const props = withDefaults(defineProps<{
@@ -32,7 +33,10 @@ const api = useTrash()
 const whole = computed(() => props.folder === undefined)
 const paths = useFolderPaths()
 
-const items = ref<TrashItem[]>([])
+const preview = useSemanticPreview()
+const all = ref<TrashItem[]>([])
+// the semantic models are not offered, deleted or not, where their preview is off
+const items = computed(() => trashShown(all.value, preview.on.value))
 const days = ref(0)
 const loaded = ref(false)
 const busy = ref<number | null>(null)
@@ -43,21 +47,20 @@ async function load() {
   try {
     const got = await api.list(props.folder)
     if (mine !== asked) return // a folder opened since
-    items.value = trashOrder(got.items)
+    all.value = trashOrder(got.items)
     days.value = got.days
     loaded.value = true
-    emit('count', got.items.length)
     emit('days', got.days)
   } catch (e) {
     if (mine !== asked) return
     // under Explore's list the trash is an addition: a failure to read it says nothing there
-    items.value = []
+    all.value = []
     loaded.value = true
-    emit('count', 0)
     if (whole.value) toast.error(errMessage(e))
   }
 }
 onMounted(load)
+watch(() => [loaded.value, items.value.length], () => { if (loaded.value) emit('count', items.value.length) }, { immediate: true })
 watch(() => [props.folder, props.version], load)
 
 function problemText(e: any): string {

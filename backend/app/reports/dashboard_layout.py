@@ -26,7 +26,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Callable
 
@@ -346,8 +346,23 @@ def _noted(answer: dict, x: float, y: float, w: float, h: float, lang: str) -> d
     return _text(x, y, w, h, parts, size=7.5, color=rmodel.PALETTE["muted"], fill=rmodel.PALETTE["head"], pad=2.0, valign="horizon", align="center")
 
 
-def _click_values(b: _Printed, values: list) -> str:
-    said = [" · ".join(b.name(v) for v in value) if isinstance(value, list) else b.name(value) for value in values[:10]]
+_ISO_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?$")
+
+
+def _dated(v: Any) -> Any:
+    """A click's value as the answer holds it is a date written in ISO; the screen says it the locale's way. Only for a click on
+    a dataset of a semantic model (the others print what they always have)."""
+    if isinstance(v, str) and _ISO_DAY.match(v):
+        try:
+            return datetime.fromisoformat(v) if len(v) > 10 else date.fromisoformat(v)
+        except ValueError:
+            return v
+    return v
+
+
+def _click_values(b: _Printed, values: list, model: bool = False) -> str:
+    one = (lambda v: b.name(_dated(v))) if model else b.name
+    said = [" · ".join(one(v) for v in value) if isinstance(value, list) else one(value) for value in values[:10]]
     return ", ".join(said) + (f" … +{len(values) - 10}" if len(values) > 10 else "")
 
 
@@ -360,7 +375,7 @@ def _heading(r: rtiles.Reading, b: _Printed, title: str, names: dict[str, str], 
     for c in r.usable:
         attempted, failure = rtiles.attempt(c.tile, lambda c=c: b.chosen(c.tile).get(c.on))
         if failure is None and attempted:
-            clicked.append(f"{names.get(c.tile) or c.tile}: {_click_values(b, attempted)}")
+            clicked.append(f"{names.get(c.tile) or c.tile}: {_click_values(b, attempted, c.model)}")
     read = [d.read_at or r.moment for d in r.data.values()]
     moment = min(read, default=r.moment).astimezone(ph.zone(r.report.timezone))
     items = [_text(0, 0, sheet.width * 0.7, 7, [title], size=14, weight=700, color=r.report.theme.color),

@@ -245,6 +245,7 @@ const fieldTitle = computed(() => {
                 <button
                   type="button"
                   class="rds-field"
+                  :class="{ model: !!f.model }"
                   draggable="true"
                   :data-field="f.name"
                   :title="`${f.name} · ${f.type}${modelBadges(f) ? ` · ${modelBadges(f)!.role}${modelBadges(f)!.roll ? ` · ${modelBadges(f)!.rollTip}` : ''}` : ''}\n${fieldTitle}`"
@@ -252,8 +253,7 @@ const fieldTitle = computed(() => {
                   @dragend="end"
                   @click="useField(ds, f)"
                 >
-                  <RdFieldIcon :type="f.type" />
-                  <span class="rds-fname">{{ f.name }}</span>
+                  <span class="rds-fhead"><RdFieldIcon :type="f.type" /><span class="rds-fname">{{ f.name }}</span></span>
                   <template v-if="modelBadges(f)">
                     <span class="rds-mbadge" :data-model-role="f.model!.role">{{ modelBadges(f)!.role }}</span>
                     <span v-if="modelBadges(f)!.roll" class="rds-mbadge" :class="{ bad: modelBadges(f)!.bad }" data-model-rollup :title="modelBadges(f)!.rollTip">{{ modelBadges(f)!.roll }}</span>
@@ -360,6 +360,11 @@ const fieldTitle = computed(() => {
   width: 100%; justify-content: flex-start; gap: 6px; padding: 3px 6px; border: 0; background: transparent;
   font-size: 12px; cursor: grab; box-shadow: none; border-radius: var(--radius-small);
 }
+/* the badges of a model's column go under a name that does not leave them the room (the name stays whole, cut only if it is longer
+   than the panel); the other columns are as they were */
+.rds-field.model { flex-wrap: wrap; row-gap: 2px; }
+.rds-fhead { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.rds-field.model .rds-fhead { max-width: 100%; }
 .rds-field:hover { background: var(--panel-2); box-shadow: none; }
 .rds-field:active { transform: none; }
 .rds-field :deep(svg) { color: var(--accent-hi); flex: none; }
@@ -371,7 +376,7 @@ const fieldTitle = computed(() => {
 .rds-pname { flex: 1; min-width: 0; border: 0; background: transparent; padding: 2px 4px; display: flex; flex-direction: column; align-items: flex-start; box-shadow: none; }
 .rds-pname:hover { box-shadow: none; }
 .rds-pname:hover .rds-mono { color: var(--accent); }
-.rds-fname + .rds-mbadge { margin-left: auto; }
+.rds-fhead + .rds-mbadge { margin-left: auto; }
 .rds-mbadge { font-size: 10px; letter-spacing: 0.03em; padding: 0 5px; border-radius: var(--radius-control); background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); white-space: nowrap; flex: none; }
 .rds-mbadge.bad { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 50%, var(--border)); }
 </style>

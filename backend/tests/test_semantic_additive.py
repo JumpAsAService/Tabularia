@@ -234,12 +234,12 @@ def describe(world, question, model_json=None, tables=None, **extra):
 def test_describe_says_the_columns_the_role_and_how_each_measure_rolls_up_and_reads_no_data(worker):
     out = describe(worker, {"attributes": ["Regione", "Data ordine.year"], "measures": ["Ricavi", "Margine %", "Clienti", "Righe"]})
     assert out["columns"] == [
-        {"name": "Regione", "kind": "text", "format": "", "role": "attribute", "reagg": None, "many": False},
-        {"name": "Data ordine.year", "kind": "int", "format": "", "role": "attribute", "reagg": None, "many": False},
-        {"name": "Ricavi", "kind": "float", "format": "#,##0.00", "role": "measure", "reagg": "sum", "many": False},
-        {"name": "Margine %", "kind": "float", "format": "", "role": "measure", "reagg": None, "many": False},
-        {"name": "Clienti", "kind": "int", "format": "", "role": "measure", "reagg": None, "many": False},
-        {"name": "Righe", "kind": "int", "format": "", "role": "measure", "reagg": "sum", "many": False},
+        {"name": "Regione", "kind": "text", "format": "", "report_format": None, "role": "attribute", "reagg": None, "many": False},
+        {"name": "Data ordine.year", "kind": "int", "format": "", "report_format": None, "role": "attribute", "reagg": None, "many": False},
+        {"name": "Ricavi", "kind": "float", "format": "#,##0.00", "report_format": "#,##0.00", "role": "measure", "reagg": "sum", "many": False},
+        {"name": "Margine %", "kind": "float", "format": "", "report_format": None, "role": "measure", "reagg": None, "many": False},
+        {"name": "Clienti", "kind": "int", "format": "", "report_format": None, "role": "measure", "reagg": None, "many": False},
+        {"name": "Righe", "kind": "int", "format": "", "report_format": None, "role": "measure", "reagg": "sum", "many": False},
     ]
     assert out["warnings"] == []
     assert worker.sent["engines"] == ["duckdb"]  # the engine was asked for, and NoData would have raised on a read

@@ -288,3 +288,82 @@ test('a dataset from a model is asked for its columns only by the pages, and the
   assert.match(dialog, /read\(isModel \? \{ slot: 'dialog' \} : \{\}\)/)
   assert.match(read('../composables/useReportDesign.ts'), /engine\?: string/)
 })
+
+// ── the format the model declares for a measure, in what a new tile or column writes ──
+const formatted = (name, format, reagg = 'sum', type = 'float') => ({ name, type, model: { role: 'measure', reagg, format } })
+test('a tile that adds up a measure of a model takes the format the model declares for it, and no other dataset gets one', () => {
+  const fields = [attr('Regione'), formatted('Ricavi', '#,##0.00 €')]
+  const d = doc([{ name: 'm', source: source(['Regione'], ['Ricavi']), calculated: [], fields }])
+  assert.equal(newTile(d, 'kpi', { x: 0, y: 0 }).format, '#,##0.00 €')
+  assert.equal(newTile(d, 'chart', { x: 0, y: 0 }).series[0].format, '#,##0.00 €')
+  assert.equal(newTile(d, 'matrix', { x: 0, y: 0 }).matrix.format, '#,##0.00 €')
+  const kpi = { id: 'k1', type: 'kpi', dataset: 'm', grid: { x: 0, y: 0, w: 3, h: 3 } }
+  assert.equal(fieldOnTile(kpi, 'm', fields[1]), true)
+  assert.equal(kpi.format, '#,##0.00 €')
+  const own = { id: 'k2', type: 'kpi', dataset: 'm', format: '0.0', grid: { x: 0, y: 0, w: 3, h: 3 } }
+  fieldOnTile(own, 'm', fields[1])
+  assert.equal(own.format, '0.0') // what its author wrote stays
+  // a measure that declares no format, and a dataset that is no model's, add nothing
+  const plain = doc([{ name: 'p', source: source(['Regione'], ['Ricavi']), calculated: [], fields: [attr('Regione'), measure('Ricavi', 'sum')] }])
+  assert.equal('format' in newTile(plain, 'kpi', { x: 0, y: 0 }), false)
+  const sql = doc([{ name: 's', source: { kind: 'sql', sql: 'select 1', connection_id: null, engine: null }, fields: [{ name: 'a', type: 'string' }, { name: 'n', type: 'float' }] }])
+  assert.equal('format' in newTile(sql, 'kpi', { x: 0, y: 0 }), false)
+})
+
+test('a table column of a model takes the model\'s format, and the others keep the amount default', async () => {
+  const { columnFor } = await import('../composables/reportDesignModel.ts')
+  assert.equal(columnFor(formatted('Ricavi', '0.0"%"')).format, '0.0"%"')
+  assert.equal(columnFor(formatted('Ricavi', '#,##0')).format, '#,##0')
+  assert.equal(columnFor(measure('Ricavi', 'sum')).format, '#,##0.00')
+  assert.equal(columnFor({ name: 'n', type: 'float' }).format, '#,##0.00')
+  assert.equal('format' in columnFor({ name: 'n', type: 'int' }), false)
+})
+
+test('the designers name a dataset of a model as one, and the help of the output folder says what a protected table is', () => {
+  for (const page of ['../pages/dashboard-design.vue', '../pages/report-design.vue']) {
+    const src = readFileSync(new URL(page, import.meta.url), 'utf8')
+    assert.match(src, /s\.kind === 'semantic_model'\) return t\('reportDesigner\.dataset\.kindModel'\)/, page)
+  }
+  const model = readFileSync(new URL('../pages/semantic-models/[id].vue', import.meta.url), 'utf8')
+  assert.match(model, /model\.row_rules\?\.length \? 'semanticDesigner\.outHelpRules' : 'semanticDesigner\.outHelp'/)
+  for (const l of ['en', 'it', 'de', 'fr', 'es']) {
+    const src = readFileSync(new URL(`../i18n/locales/${l}.gen.ts`, import.meta.url), 'utf8')
+    assert.match(src, /"outHelpRules": ".*[«»] ?\* ?[«»]/, l)
+  }
+})
+
+test('a format the model gave goes when the tile shows another measure, and the author\'s own stays', () => {
+  const euro = formatted('Ricavi', '#,##0.00 €')
+  const orders = formatted('Ordini', '#,##0', 'sum', 'int')
+  const plain = measure('Pezzi', 'sum')
+  const was = [euro, orders, plain]
+  // a KPI: Ricavi in euro, then Ordini, then a measure that declares none
+  const kpi = { id: 'k', type: 'kpi', dataset: 'm', value: 'SUM([Ricavi])', format: '#,##0.00 €', grid: { x: 0, y: 0, w: 3, h: 3 } }
+  fieldOnTile(kpi, 'm', orders, was)
+  assert.equal(kpi.format, '#,##0')
+  assert.equal(kpi.value, 'SUM([Ordini])')
+  fieldOnTile(kpi, 'm', plain, was)
+  assert.equal('format' in kpi, false)
+  // the author's format stays whichever measure comes
+  const own = { id: 'k2', type: 'kpi', dataset: 'm', value: 'SUM([Ricavi])', format: '0.0', grid: { x: 0, y: 0, w: 3, h: 3 } }
+  fieldOnTile(own, 'm', orders, was)
+  assert.equal(own.format, '0.0')
+  // a matrix
+  const mx = { id: 'x', type: 'table', dataset: 'm', matrix: { columns_by: '[A]', value: 'SUM([Ricavi])', format: '#,##0.00 €' }, groups: [], columns: [], grid: { x: 0, y: 0, w: 6, h: 6 } }
+  fieldOnTile(mx, 'm', orders, was)
+  assert.equal(mx.matrix.format, '#,##0')
+  fieldOnTile(mx, 'm', plain, was)
+  assert.equal('format' in mx.matrix, false)
+  // a series that has none yet takes the field's; one with its own value is not replaced (the field is a new series)
+  const ch = { id: 'c', type: 'chart', dataset: 'm', category: '[A]', series: [{ value: '' }], grid: { x: 0, y: 0, w: 6, h: 6 } }
+  fieldOnTile(ch, 'm', euro, was)
+  assert.equal(ch.series[0].format, '#,##0.00 €')
+  fieldOnTile(ch, 'm', orders, was)
+  assert.deepEqual(ch.series.map((s) => s.format), ['#,##0.00 €', '#,##0'])
+})
+
+test('without the fields it read before, a tile keeps whatever format it has', () => {
+  const kpi = { id: 'k', type: 'kpi', dataset: 'm', value: 'SUM([Ricavi])', format: '#,##0.00 €', grid: { x: 0, y: 0, w: 3, h: 3 } }
+  fieldOnTile(kpi, 'm', formatted('Ordini', '#,##0', 'sum', 'int'))
+  assert.equal(kpi.format, '#,##0.00 €')
+})

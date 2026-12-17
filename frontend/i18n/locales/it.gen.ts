@@ -10342,6 +10342,7 @@ export default {
     "outNamePlaceholder": "Nome della tabella da scrivere",
     "outFolder": "Cartella di uscita",
     "outHelp": "La tabella unita verrà scritta come datasource in questa cartella, leggibile direttamente da chiunque legga la cartella. Pubblica, poi scrivila con «Aggiorna ora» o con una pianificazione.",
+    "outHelpRules": "La tabella unita verrà scritta come datasource in questa cartella. Il modello ha regole per riga, quindi la tabella è protetta: la legge direttamente solo chi ha «*» su ogni regola; gli altri la leggono attraverso il modello, dove si applicano le regole. Pubblica, poi scrivila con «Aggiorna ora» o con una pianificazione.",
     "verify": "Verifica",
     "unsaved": "Non salvato",
     "modifiedSince": "Bozza modificata dopo la v{version}",

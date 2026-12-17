@@ -87,3 +87,20 @@ func TestTheEnginesDescribeIsReadAndItsKindsAreTheReportsTypes(t *testing.T) {
 		}
 	}
 }
+
+func TestTheEnginesReportFormatIsKeptApartFromTheModelsOwn(t *testing.T) {
+	d, err := ParseDescribed([]byte(`{"columns":[
+		{"name":"A","kind":"float","format":"#,##0.00 €","report_format":"#,##0.00 €","role":"measure","reagg":"sum"},
+		{"name":"B","kind":"float","format":"abc","report_format":null,"role":"measure","reagg":"sum"},
+		{"name":"C","kind":"float","format":"0","role":"measure","reagg":"sum"}],"warnings":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []string{d.Columns[0].ReportFormat, d.Columns[1].ReportFormat, d.Columns[2].ReportFormat, d.Columns[1].Format}
+	want := []string{"#,##0.00 €", "", "", "abc"}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("column %d: %q, want %q", i, got[i], want[i])
+		}
+	}
+}

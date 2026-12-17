@@ -77,6 +77,32 @@ func TestTheFieldsOfAModelDatasetAreWrittenFromWhatTheModelSaysAndNotFromTheClie
 	}
 }
 
+func TestTheFormatTheModelDeclaresIsWrittenInTheFieldsAndOnlyWhenItDeclaresOne(t *testing.T) {
+	f := &fakeModels{cols: []semanticmodels.Column{
+		{Name: "Regione", Kind: "text", Role: "attribute"},
+		{Name: "Ricavi", Kind: "float", Role: "measure", Reagg: "sum", Format: "#,##0.00 €", ReportFormat: "#,##0.00 €"},
+		{Name: "Lungo", Kind: "float", Role: "measure", Reagg: "sum", Format: strings.Repeat("0", 70)},
+		{Name: "Strano", Kind: "float", Role: "measure", Reagg: "sum", Format: "abc"},
+		{Name: "Ordini", Kind: "int", Role: "measure", Reagg: "sum"},
+	}}
+	def := defOf(t, modelDef)
+	if err := CheckModels(context.Background(), f, nil, def, nil); err != nil {
+		t.Fatal(err)
+	}
+	want := `{"fields":[` +
+		`{"name":"Regione","type":"string","model":{"role":"attribute"}},` +
+		`{"name":"Ricavi","type":"float","model":{"role":"measure","reagg":"sum","format":"#,##0.00 €"}},` +
+		`{"name":"Lungo","type":"float","model":{"role":"measure","reagg":"sum"}},` +
+		`{"name":"Strano","type":"float","model":{"role":"measure","reagg":"sum"}},` +
+		`{"name":"Ordini","type":"integer","model":{"role":"measure","reagg":"sum"}}]}`
+	if got := fieldsJSON(t, def, 0); got != want {
+		t.Fatalf("fields\n%s\nwant\n%s", got, want)
+	}
+	if _, err := reportdef.Dataset(list(get(def, "datasets"))[0], 0, map[string]bool{}, nil); err != nil {
+		t.Fatalf("the dataset written is refused: %v", err)
+	}
+}
+
 func TestAFilterWithNoValueIsDroppedAtTheSave(t *testing.T) {
 	f := &fakeModels{cols: modelCols}
 	def := defOf(t, modelDef)

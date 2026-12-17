@@ -57,3 +57,9 @@ test('the refusals a person meets are told in their language, with the name they
     assert.equal(T.namedIn(detail), name, detail)
   }
 })
+
+test('with the semantic models\' preview off, a deleted model is not offered either', () => {
+  const list = [item({ id: 1, kind: 'flow' }), item({ id: 2, kind: 'semantic_model', name: 'm' }), item({ id: 3, kind: 'folder' })]
+  assert.deepEqual(T.trashShown(list, false).map((i) => i.id), [1, 3])
+  assert.deepEqual(T.trashShown(list, true).map((i) => i.id), [1, 2, 3])
+})

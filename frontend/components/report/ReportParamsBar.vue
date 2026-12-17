@@ -161,6 +161,8 @@ const anyRequired = (ps: ReportParameter[]) => ps.some((p) => p.required)
 /* the button sits on the fields' line, right after them: the label's height above it */
 .pact { display: flex; flex-direction: column; gap: 4px; padding-top: 20px; }
 .pact button { white-space: nowrap; flex-shrink: 0; }
-/* a long reason (the server's) in two lines; all of it in the tooltip */
-.clamp { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* a long reason (the server's) in four lines (a switched-off preview's sentence fits); all of it in the tooltip */
+.pmsg.warn { align-items: flex-start; }
+.pmsg.warn svg { margin-top: 2px; }
+.clamp { display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 </style>

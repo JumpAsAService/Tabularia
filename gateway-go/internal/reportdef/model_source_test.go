@@ -94,10 +94,12 @@ func TestTheFieldsOfAModelDatasetSayWhatEachColumnIs(t *testing.T) {
 			{"name": "Margine %", "type": "float", "model": {"role": "measure", "reagg": null}}`, ""},
 		{"a field with no model", `{"name": "Ricavi", "type": "float"}`, ""},
 		{"a role that is not one", `{"name": "Ricavi", "model": {"role": "kpi"}}`, "role is one of"},
+		{"a format", `{"name": "Ricavi", "type": "float", "model": {"role": "measure", "reagg": "sum", "format": "#,##0.00 €"}}`, ""},
+		{"a format that is no text", `{"name": "Ricavi", "model": {"role": "measure", "format": 3}}`, "format is a text"},
 		{"no role", `{"name": "Ricavi", "model": {"reagg": "sum"}}`, "«role» is missing"},
 		{"a roll-up of an average", `{"name": "Ricavi", "model": {"role": "measure", "reagg": "avg"}}`, "roll-up is one of"},
 		{"many that is no bool", `{"name": "R", "model": {"role": "attribute", "many": "yes"}}`, "«many» is true or false"},
-		{"another key", `{"name": "R", "model": {"role": "attribute", "format": "x"}}`, "unknown key «format»"},
+		{"another key", `{"name": "R", "model": {"role": "attribute", "colour": "x"}}`, "unknown key «colour»"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			err := modelDataset(t, head+c.fields+`]}`)

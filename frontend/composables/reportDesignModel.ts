@@ -147,8 +147,9 @@ export interface DComment extends DBase {
 export type DItem = DText | DImage | DLine | DRect | DTable | DChart | DKpi | DComment
 
 /** What a dataset from a model says of a column (docs/specs/semantic-model-consumers.md, «The dataset from a model»): its
- *  role, how a measure may be rolled up (`reagg`: null is never), and an attribute beyond a many-to-many join. */
-export interface DModelField { role: 'attribute' | 'measure'; reagg?: 'sum' | 'min' | 'max' | null; many?: boolean }
+ *  role, how a measure may be rolled up (`reagg`: null is never), an attribute beyond a many-to-many join, and the format the
+ *  model declares for it (`format`: what a new tile or column writes it in). */
+export interface DModelField { role: 'attribute' | 'measure'; reagg?: 'sum' | 'min' | 'max' | null; many?: boolean; format?: string }
 export interface DField { name: string; type: string; model?: DModelField }
 export interface DCalculated { name: string; expr: string }
 export interface DFilter { column: string; op: string; value?: unknown }
@@ -726,7 +727,8 @@ export function columnFor(field: DField): DColumn {
     header: field.name,
     value: fieldRef(field.name),
     ...(kind === 'number' ? { align: 'right' as Align } : {}),
-    ...(amount ? { format: '#,##0.00' } : {}),
+    // a column of a model is written as the model says (its measure's format); any other as above
+    ...(field.model?.format ? { format: field.model.format } : amount ? { format: '#,##0.00' } : {}),
   }
 }
 

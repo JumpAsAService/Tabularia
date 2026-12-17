@@ -363,6 +363,7 @@ function sourceLabel(d: DDataset): string {
   if (s.kind === 'sql') return s.connection_id == null ? t('reportDesigner.data.srcCatalog') : t('reportDesigner.data.srcConnection')
   if (s.kind === 'datasource') return t('reportDesigner.data.srcDatasource')
   if (s.kind === 'view') return t('reportDesigner.data.srcView')
+  if (s.kind === 'semantic_model') return t('reportDesigner.dataset.kindModel')
   return t('reportDesigner.data.srcScript')
 }
 

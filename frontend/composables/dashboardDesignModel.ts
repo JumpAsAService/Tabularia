@@ -95,6 +95,8 @@ const measureOf = (fields: DField[]) => [...fields].reverse().find(isNumber) ?? 
 /** What adds it up: `SUM`, or for a measure of a model the roll-up of its class (`MIN`, `MAX`), and for one that does not add up
  *  its plain reference, the tile then offering to ask the model at its grain (semanticDatasets.ts). */
 const summed = (f: DField | null) => (f ? (f.model ? rolledUp(f) : `SUM(${fieldRef(f.name)})`) : 'COUNT()')
+/** The format a model declares for a column, as the new tile that shows it takes it (none for any other dataset). */
+const formatOf = (f: DField | null) => (f?.model?.format ? { format: f.model.format } : {})
 const fieldsOfDataset = (doc: DDefinition, name: string) => doc.datasets.find((d) => d.name === name)?.fields ?? []
 
 /** A new tile, on the first dataset, with data on it from the start: what is added up and along what
@@ -107,11 +109,11 @@ export function newTile(doc: DDefinition, kind: TileKind, at: { x: number; y: nu
   const base = { id: freeTileId(doc, kind), grid: { ...at, ...NEW_SIZE[kind] } }
   switch (kind) {
     case 'kpi':
-      return { ...base, type: 'kpi', dataset: ds, label: measure?.name ?? '', value: fields.length ? summed(measure) : '' }
+      return { ...base, type: 'kpi', dataset: ds, label: measure?.name ?? '', value: fields.length ? summed(measure) : '', ...formatOf(measure) }
     case 'chart':
       return {
         ...base, type: 'chart', kind: 'column', dataset: ds, category: words[0] ? fieldRef(words[0].name) : '',
-        series: [fields.length ? { value: summed(measure), name: measure?.name ?? '' } : { value: '' }], options: {},
+        series: [fields.length ? { value: summed(measure), name: measure?.name ?? '', ...formatOf(measure) } : { value: '' }], options: {},
       }
     case 'table':
       return { ...base, type: 'table', dataset: ds, columns: fields.slice(0, 6).map(columnFor), groups: [], detail: true, zebra: false, grand_total: false }
@@ -119,7 +121,7 @@ export function newTile(doc: DDefinition, kind: TileKind, at: { x: number; y: nu
       return {
         ...base, type: 'table', dataset: ds, columns: [{ header: words[0]?.name ?? '', value: '' }],
         groups: [{ by: words[0] ? fieldRef(words[0].name) : '', header: false, footer: false }], detail: false,
-        matrix: { columns_by: words[1] ? fieldRef(words[1].name) : '', value: fields.length ? summed(measure) : '', total: false },
+        matrix: { columns_by: words[1] ? fieldRef(words[1].name) : '', value: fields.length ? summed(measure) : '', total: false, ...formatOf(measure) },
       }
     case 'text':
       return { ...base, type: 'text', value: '' }
@@ -138,15 +140,27 @@ export function duplicateTile(doc: DDefinition, tile: DTile): DTile {
   return copy
 }
 
-/** A field clicked or dropped on a tile joins it as what it can be there; false when it cannot. */
-export function fieldOnTile(tile: Record<string, any>, dataset: string, field: DField): boolean {
+/** What a number says it is written in, when a measure comes where another was: the format the model declared for the one it
+ *  showed (`was`: the fields of the dataset it read) goes with it, and the new one's takes its place; the author's own stays. */
+function reformat(target: Record<string, any>, shownBy: unknown, was: DField[], field: DField) {
+  const old = target.format
+  const text = typeof shownBy === 'string' ? shownBy : ''
+  const theirs = old && was.some((f) => f.model?.format === old && text.includes(fieldRef(f.name)))
+  if (old && !theirs) return
+  delete target.format
+  Object.assign(target, formatOf(field))
+}
+
+/** A field clicked or dropped on a tile joins it as what it can be there; false when it cannot. `was`: the fields of the dataset
+ *  the tile read until now (the format a model gave its measure is replaced with the new one's, not kept on the wrong figure). */
+export function fieldOnTile(tile: Record<string, any>, dataset: string, field: DField, was: DField[] = []): boolean {
   if (tile.dataset && tile.dataset !== dataset) return false
   const ref = fieldRef(field.name)
   const number = isNumber(field)
   if (tile.type === 'table') {
     tile.dataset = dataset
     if (tile.matrix) {
-      if (number) tile.matrix.value = summed(field)
+      if (number) { reformat(tile.matrix, tile.matrix.value, was, field); tile.matrix.value = summed(field) }
       else if (!tile.groups?.[0]?.by) tile.groups = [{ by: ref, header: false, footer: false }]
       else tile.matrix.columns_by = ref
     } else {
@@ -158,12 +172,13 @@ export function fieldOnTile(tile: Record<string, any>, dataset: string, field: D
     tile.dataset = dataset
     if (!number) { tile.category = ref; return true }
     const free = tile.series?.find((s: any) => !s.value?.trim())
-    if (free) Object.assign(free, { value: summed(field), name: field.name })
-    else (tile.series ??= []).push({ value: summed(field), name: field.name })
+    if (free) { reformat(free, free.value, was, field); Object.assign(free, { value: summed(field), name: field.name }) }
+    else (tile.series ??= []).push({ value: summed(field), name: field.name, ...formatOf(field) })
     return true
   }
   if (tile.type === 'kpi' && number) {
     tile.dataset = dataset
+    reformat(tile, tile.value, was, field)
     tile.value = summed(field)
     if (!tile.label) tile.label = field.name
     return true

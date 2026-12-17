@@ -941,7 +941,7 @@ const published = computed(() => detail.value?.published_version ?? null)
             <Select :model-value="model.materialized?.project_id ?? null" :options="folderOptions" searchable :disabled="!editable" :aria-label="$t('semanticDesigner.outFolder')"
                     @update:model-value="(v: number) => (model = setMaterialized(model, { project_id: v }))" />
           </label>
-          <p class="muted small">{{ $t('semanticDesigner.outHelp') }}</p>
+          <p class="muted small">{{ $t(model.row_rules?.length ? 'semanticDesigner.outHelpRules' : 'semanticDesigner.outHelp') }}</p>
         </div>
 
         <div v-if="stale" class="banner warn" role="alert">

@@ -10342,6 +10342,7 @@ export default {
     "outNamePlaceholder": "Nombre de la tabla que se escribe",
     "outFolder": "Carpeta de salida",
     "outHelp": "La tabla unida se escribirá como datasource en esta carpeta, legible directamente por quien lea la carpeta. Publica y luego escríbela con «Actualizar ahora» o con una programación.",
+    "outHelpRules": "La tabla unida se escribirá como datasource en esta carpeta. El modelo tiene reglas por fila, así que la tabla está protegida: solo quien tenga «*» en cada regla puede leerla directamente; los demás la leen a través del modelo, donde se aplican las reglas. Publica y luego escríbela con «Actualizar ahora» o con una programación.",
     "verify": "Verificar",
     "unsaved": "Sin guardar",
     "modifiedSince": "Borrador modificado después de la v{version}",

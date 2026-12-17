@@ -138,7 +138,10 @@ type Column struct {
 	Name   string
 	Kind   string // the compile's type: text, int, float, bool, date, datetime
 	Format string
-	Role   string // attribute or measure
+	// ReportFormat is the Format when a report may write it (at most 64 characters, a pattern the reports read), else "": the
+	// engine says it, the one that reads patterns. It is what a dataset's fields carry.
+	ReportFormat string
+	Role         string // attribute or measure
 	// Reagg is how a measure may be rolled up by a consumer (sum, min, max); "" is never re-aggregated.
 	Reagg string
 	// Many: an attribute beyond a many-to-many join.
@@ -155,12 +158,13 @@ type Described struct {
 func ParseDescribed(raw []byte) (*Described, error) {
 	var in struct {
 		Columns []struct {
-			Name   string  `json:"name"`
-			Kind   string  `json:"kind"`
-			Format *string `json:"format"`
-			Role   string  `json:"role"`
-			Reagg  *string `json:"reagg"`
-			Many   bool    `json:"many"`
+			Name         string  `json:"name"`
+			Kind         string  `json:"kind"`
+			Format       *string `json:"format"`
+			ReportFormat *string `json:"report_format"`
+			Role         string  `json:"role"`
+			Reagg        *string `json:"reagg"`
+			Many         bool    `json:"many"`
 		} `json:"columns"`
 		Warnings []json.RawMessage `json:"warnings"`
 	}
@@ -172,6 +176,9 @@ func ParseDescribed(raw []byte) (*Described, error) {
 		col := Column{Name: c.Name, Kind: c.Kind, Role: c.Role, Many: c.Many}
 		if c.Format != nil {
 			col.Format = *c.Format
+		}
+		if c.ReportFormat != nil {
+			col.ReportFormat = *c.ReportFormat
 		}
 		if c.Reagg != nil {
 			col.Reagg = *c.Reagg

@@ -31,7 +31,7 @@ type ModelReader interface {
 }
 
 // ModelFields are the `fields` of a dataset from a model: its columns in the answer's order, with the report's types and
-// what the model says of each (its role, how a measure may be rolled up, an attribute beyond a many-to-many join).
+// what the model says of each (its role, how a measure may be rolled up, an attribute beyond a many-to-many join, the format the model declares).
 func ModelFields(cols []semanticmodels.Column) []any {
 	out := make([]any, 0, len(cols))
 	for _, c := range cols {
@@ -44,6 +44,9 @@ func ModelFields(cols []semanticmodels.Column) []any {
 			model = append(model, pyjson.KV{Key: "reagg", Value: reagg})
 		} else if c.Many {
 			model = append(model, pyjson.KV{Key: "many", Value: true})
+		}
+		if c.ReportFormat != "" { // what the model declares for the column, when a report can write it: what a new tile or column is written in
+			model = append(model, pyjson.KV{Key: "format", Value: c.ReportFormat})
 		}
 		out = append(out, pyjson.Object{{Key: "name", Value: c.Name}, {Key: "type", Value: semanticmodels.FieldType(c.Kind)},
 			{Key: "model", Value: model}})

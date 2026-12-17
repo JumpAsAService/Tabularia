@@ -10342,6 +10342,7 @@ export default {
     "outNamePlaceholder": "Name of the table to write",
     "outFolder": "Output folder",
     "outHelp": "The joined table will be written as a datasource in this folder, readable directly by everyone who reads the folder. Publish, then write it with «Refresh now» or on a schedule.",
+    "outHelpRules": "The joined table will be written as a datasource in this folder. The model has row rules, so the table is protected: only whoever has «*» on every rule can read it directly; everyone else reads it through the model, where the rules apply. Publish, then write it with «Refresh now» or on a schedule.",
     "verify": "Verify",
     "unsaved": "Not saved",
     "modifiedSince": "Draft changed after v{version}",

@@ -404,11 +404,12 @@ function duplicate(id: string) {
   }
   addTile(duplicateTile(store.doc.value, hit))
 }
+const fieldsOf = (dataset: string | undefined): DField[] => store.doc.value.datasets.find((d) => d.name === dataset)?.fields ?? []
 /** A field clicked: it joins the tile selected, as what it can be there; otherwise a new tile: a number
  *  a KPI that adds it up, anything else a chart along it. */
 function useField(dataset: string, field: DField) {
   const sel = store.selected.value?.item as unknown as DTile | undefined
-  if (sel && fieldOnTile(sel, dataset, field)) return
+  if (sel && fieldOnTile(sel, dataset, field, fieldsOf(dataset))) return
   newFromField(dataset, field)
 }
 function newFromField(dataset: string, field: DField, at?: { x: number; y: number }, record = true) {
@@ -417,14 +418,14 @@ function newFromField(dataset: string, field: DField, at?: { x: number; y: numbe
   const kind: TileKind = number ? 'kpi' : 'chart'
   const size = sizeOfNew(kind)
   const tile = newTile(store.doc.value, kind, at ?? freeSpot(tiles.value, size.w, size.h), dataset)
-  fieldOnTile(tile, dataset, field)
+  fieldOnTile(tile, dataset, field, fieldsOf(dataset))
   if (number) tile.label = field.name
   addTile(tile, at, record)
 }
 function dropField(dataset: string, field: DField, at: { x: number; y: number }, on: string | null) {
   const tile = on ? tiles.value.find((x) => x.id === on) : null
   if (tile) {
-    if (fieldOnTile(tile, dataset, field)) store.select(tile.id)
+    if (fieldOnTile(tile, dataset, field, fieldsOf(dataset))) store.select(tile.id)
     return
   }
   newFromField(dataset, field, at)
@@ -475,7 +476,7 @@ async function fromModel(from: { id: number; model: SmModel }, item: ModelItem, 
   if (tile) {
     const before = tile.dataset
     tile.dataset = got.dataset
-    if (!fieldOnTile(tile, got.dataset, field)) { tile.dataset = before; toast.error(t('dashboardDesigner.model.notThisTile')) }
+    if (!fieldOnTile(tile, got.dataset, field, fieldsOf(before))) { tile.dataset = before; toast.error(t('dashboardDesigner.model.notThisTile')) }
     // the dataset the tile left, when nothing else reads it, goes with it (and the one made for nothing)
     for (const gone of [before, got.dataset]) dropIfUnused(store.doc.value, gone)
     store.select(tile.id)
@@ -556,6 +557,7 @@ function sourceLabel(d: DDataset): string {
   if (s.kind === 'sql') return s.connection_id == null ? t('reportDesigner.data.srcCatalog') : t('reportDesigner.data.srcConnection')
   if (s.kind === 'datasource') return t('reportDesigner.data.srcDatasource')
   if (s.kind === 'view') return t('reportDesigner.data.srcView')
+  if (s.kind === 'semantic_model') return t('reportDesigner.dataset.kindModel')
   return t('reportDesigner.data.srcScript')
 }
 // what the editor did on its own is said once

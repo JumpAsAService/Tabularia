@@ -1726,7 +1726,7 @@ func fieldModel(value any, where, what string) error {
 	if value == nil {
 		return nil
 	}
-	m, err := keys(value, where, []string{"role", "reagg", "many"}, []string{"role"}, what+"'s model", nil)
+	m, err := keys(value, where, []string{"role", "reagg", "many", "format"}, []string{"role"}, what+"'s model", nil)
 	if err != nil {
 		return err
 	}
@@ -1739,6 +1739,11 @@ func fieldModel(value any, where, what string) error {
 	if v := get(m, "many"); v != nil {
 		if _, ok := v.(bool); !ok {
 			return problem(what+"'s «many» is true or false", where+".many", nil)
+		}
+	}
+	if v := get(m, "format"); v != nil {
+		if _, ok := v.(string); !ok {
+			return problem(what+"'s format is a text", where+".format", nil)
 		}
 	}
 	return nil

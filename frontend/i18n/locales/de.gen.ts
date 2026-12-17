@@ -10342,6 +10342,7 @@ export default {
     "outNamePlaceholder": "Name der zu schreibenden Tabelle",
     "outFolder": "Ausgabeordner",
     "outHelp": "Die verknüpfte Tabelle wird als Datasource in diesen Ordner geschrieben und ist für alle, die den Ordner lesen, direkt lesbar. Veröffentlichen Sie, dann schreiben Sie sie mit «Jetzt aktualisieren» oder nach Zeitplan.",
+    "outHelpRules": "Die verknüpfte Tabelle wird als Datasource in diesen Ordner geschrieben. Das Modell hat Zeilenregeln, daher ist die Tabelle geschützt: Direkt lesen kann sie nur, wer bei jeder Regel «*» hat; alle anderen lesen sie über das Modell, wo die Regeln gelten. Veröffentlichen Sie, dann schreiben Sie sie mit «Jetzt aktualisieren» oder nach Zeitplan.",
     "verify": "Prüfen",
     "unsaved": "Nicht gespeichert",
     "modifiedSince": "Entwurf nach v{version} geändert",

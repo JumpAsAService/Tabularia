@@ -104,6 +104,12 @@ export function trashOrder(items: TrashItem[]): TrashItem[] {
   })
 }
 
+/** What the list shows: with the semantic models' preview switched off they are not offered, deleted or not (Explore hides the
+ *  live ones), so a deleted one is not either. */
+export function trashShown(items: TrashItem[], previewOn: boolean): TrashItem[] {
+  return previewOn ? items : items.filter((i) => i.kind !== 'semantic_model')
+}
+
 /** The sentence key of a refusal the gateway words in English, for the ones a person meets often. */
 export function restoreProblem(detail: string): 'nameTaken' | 'folderInTrash' | 'needsInTrash' | 'folderGone' | 'expired' | null {
   if (/is there now: restore this one under another name/.test(detail)) return 'nameTaken'

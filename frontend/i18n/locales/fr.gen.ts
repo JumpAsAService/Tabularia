@@ -10342,6 +10342,7 @@ export default {
     "outNamePlaceholder": "Nom de la table à écrire",
     "outFolder": "Dossier de sortie",
     "outHelp": "La table jointe sera écrite comme datasource dans ce dossier, lisible directement par toute personne qui lit le dossier. Publiez, puis écrivez-la avec « Actualiser maintenant » ou selon une planification.",
+    "outHelpRules": "La table jointe sera écrite comme datasource dans ce dossier. Le modèle a des règles par ligne, donc la table est protégée : seules les personnes qui ont « * » sur chaque règle peuvent la lire directement ; les autres la lisent à travers le modèle, où les règles s'appliquent. Publiez, puis écrivez-la avec « Actualiser maintenant » ou selon une planification.",
     "verify": "Vérifier",
     "unsaved": "Non enregistré",
     "modifiedSince": "Brouillon modifié après la v{version}",

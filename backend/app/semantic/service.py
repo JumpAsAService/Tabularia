@@ -16,6 +16,7 @@ from typing import Any, Callable
 
 from app.engine.base import DataSource
 from app.engine.operations import MAX_PIVOT_COLUMNS, PIVOT_LABEL_SEP, pivot_label
+from app.reports import formats as report_formats
 from app.semantic import additive as semadd
 from app.semantic import aggregates as semagg
 from app.semantic import check as semcheck
@@ -248,6 +249,21 @@ def compile_payload(payload: dict, engines: Engines = default_engines, question:
     return {"empty": False, "plan": plan.to_json()}
 
 
+MAX_REPORT_FORMAT = 64  # a report's format (app/reports/definition.py): the model's own may be longer
+
+
+def report_format(pattern: str | None) -> str | None:
+    """The model's format for a column as a report may write it (at most 64 characters and a pattern the reports read), else
+    None: a dataset's fields carry it only then, so that a tile made from it is never refused nor fails at the render."""
+    if not pattern or len(pattern) > MAX_REPORT_FORMAT:
+        return None
+    try:
+        report_formats.check_pattern(pattern)
+    except report_formats.FormatError:
+        return None
+    return pattern
+
+
 def describe_payload(payload: dict, engines: Engines = default_engines) -> dict:
     """POST /semantic/describe: the columns a question would answer, WITHOUT reading any data: for each one
     {name, kind, format, role: "attribute" | "measure", reagg: "sum" | "min" | "max" | null, many}, in the order
@@ -270,11 +286,11 @@ def describe_payload(payload: dict, engines: Engines = default_engines) -> dict:
     columns = []
     for name in question.attributes:
         c = kinds[name]
-        columns.append({"name": name, "kind": c.kind, "format": c.format, "role": "attribute", "reagg": None,
+        columns.append({"name": name, "kind": c.kind, "format": c.format, "report_format": report_format(c.format), "role": "attribute", "reagg": None,
                         "many": semadd.crosses_many(model, name)})
     for name in question.measures:
         c = kinds[name]
-        columns.append({"name": name, "kind": c.kind, "format": c.format, "role": "measure", "reagg": semadd.classify(model, name),
+        columns.append({"name": name, "kind": c.kind, "format": c.format, "report_format": report_format(c.format), "role": "measure", "reagg": semadd.classify(model, name),
                         "many": False})
     return {"columns": columns, "warnings": plan.warnings}
 

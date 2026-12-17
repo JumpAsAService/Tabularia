@@ -24,7 +24,9 @@ import AiPromptsSection from '~/components/admin/AiPromptsSection.vue'
 import AiProvidersSection from '~/components/admin/AiProvidersSection.vue'
 import ShareLinksSection from '~/components/admin/ShareLinksSection.vue'
 import TrashSection from '~/components/admin/TrashSection.vue'
-import { useTrash } from '~/composables/useTrash'
+import { trashShown, useTrash } from '~/composables/useTrash'
+import { useAppInfo } from '~/composables/useAppInfo'
+import { semanticPreviewOn } from '~/composables/semanticPreview'
 import DataApisSection from '~/components/admin/DataApisSection.vue'
 import ModelsSection from '~/components/admin/ModelsSection.vue'
 import GitSection from '~/components/admin/GitSection.vue'
@@ -117,6 +119,7 @@ const nService = ref(0)
 const nWebhook = ref(0)
 const nShare = ref(0)
 const nTrash = ref(0)
+const appInfo = useAppInfo()
 // the data APIs active now; greyed out without Kubernetes, as the scripting
 const nDataApis = ref(0)
 const dataApisOff = ref(false)
@@ -230,7 +233,8 @@ async function loadAll() {
       registriesOff.value = rg.disabled_reason === 'kubernetes'
     }),
     useModelsAdmin().get().then((m) => { nModelGroups.value = m.groups.filter((g) => g.enabled).length }),
-    useTrash().list().then((tr) => { nTrash.value = tr.items.length }),
+    // what the trash page lists: a deleted semantic model counts only where their preview is on
+    Promise.all([useTrash().list(), appInfo.load()]).then(([tr, info]) => { nTrash.value = trashShown(tr.items, semanticPreviewOn(info)).length }),
     useDataApis().adminList().then((da) => {
       nDataApis.value = da.apis.filter((a) => a.state === 'active').length
       dataApisOff.value = da.reason === 'kubernetes' && !da.apis.length

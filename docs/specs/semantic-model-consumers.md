@@ -102,7 +102,11 @@ cache and render. A model is **one more kind of dataset**, whose rows are the an
 - **`fields`** are the answer's columns in the order attributes, measures, with the report's field types (the model's kinds mapped:
   text → `string`, whole → `int`, decimal → `float`, date, date-time, condition → `bool`). `model` says what the column is and, for a
   measure, **how it may be re-aggregated** (`reagg`: `"sum"`, `"min"`, `"max"` or `null`, see «Additive measures»), and for an
-  attribute beyond a many-to-many join `"many": true`. The gateway **writes these from the published version at every save**
+  attribute beyond a many-to-many join `"many": true`. A column also carries `"format"` when its model declares one (a measure's `format`):
+  only if it is at most 64 characters and a pattern the reports read (the engine's `describe` says it as `report_format`; the model's
+  own check is unchanged, so a longer or unreadable format is simply not copied). So `model` is `{role, reagg, many, format}`. A new tile or
+  column made from the field takes that format; those already made keep theirs, and a change of the model's format is **not propagated** to
+  them. A tile that changes measure drops the format it took from the model's field it showed (the author's own stays). The gateway **writes these from the published version at every save**
   (the client's copy is never trusted); «Refresh fields» rewrites them. They exist so that the check of an expression needs no
   model, as a datasource's `fields` do.
 - **`calculated`** are the report's: expressions per row of the answer. A calculated field over a model dataset is `reagg: "sum"`
