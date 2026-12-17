@@ -8,6 +8,15 @@ exposes at `/system/info` and in the app's settings menu.
 Development on `main` for the next release. 1.5 is the current line; the long-term support
 line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 
+## 1.5.4 «Augustus» — 2026-12-17
+
+Flows with a draft and a published version, tests before publishing, and Git; the semantic models
+as a preview, switched off by default; consumers of a stream with their page. Seven migrations
+(0052 to 0058); the chart is 2.11.0. Revision 0058 stops the upgrade when two accounts have the
+same e-mail but for case: look for them first ([release checklist](docs/deploy/release-checklist.md)).
+From now on saving a flow no longer changes what runs: publish it. The consumers' image of a
+stream is still not published.
+
 - **Upgrade note, single sign-on and e-mails.** E-mails are now stored in lower case and are unique without
   regard to case (database revision 0058: the upgrade **stops, listing them**, when two accounts differ only by
   case; rename or delete one, then upgrade again). A new account is created from the `email` claim only when the
