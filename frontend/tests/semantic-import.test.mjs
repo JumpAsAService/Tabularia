@@ -25,22 +25,22 @@ const plan = (over = {}) => ({
 const words = { found: (n) => `found: ${n}`, choose: 'Choose…', leaveLive: 'Leave live' }
 
 test('each reference starts from what the plan found, and none where it found nothing', () => {
-  assert.deepEqual(I.initialChoice(plan()), { 'datasource:1': 11, 'datasource:2': I.NONE, 'folder:3': 31 })
+  assert.deepEqual(I.initialChoice(plan()), { 'datasource:1': 11, 'datasource:2': I.IMPORT_NONE, 'folder:3': 31 })
 })
 
 test('the picker offers what was found first, the other candidates, and the way out of its kind', () => {
   const p = plan()
-  const sales = I.optionsOf(p.references[0], words)
+  const sales = I.importOptionsOf(p.references[0], words)
   assert.deepEqual(sales.map((o) => o.label), ['found: sales (Sample)', 'orders'])
   assert.equal(sales[0].value, 11)
   // a datasource not found: «choose…», and never a way to leave it out
-  assert.deepEqual(I.optionsOf(p.references[1], words).map((o) => o.value), [21, I.NONE])
-  assert.equal(I.optionsOf(p.references[1], words).at(-1).label, 'Choose…')
+  assert.deepEqual(I.importOptionsOf(p.references[1], words).map((o) => o.value), [21, I.IMPORT_NONE])
+  assert.equal(I.importOptionsOf(p.references[1], words).at(-1).label, 'Choose…')
   // the materialized folder may be left live
-  const folder = I.optionsOf(p.references[2], words)
-  assert.deepEqual(folder.map((o) => o.value), [31, 32, I.NONE])
+  const folder = I.importOptionsOf(p.references[2], words)
+  assert.deepEqual(folder.map((o) => o.value), [31, 32, I.IMPORT_NONE])
   assert.equal(folder.at(-1).label, 'Leave live')
-  assert.ok(!sales.some((o) => o.value === I.NONE))
+  assert.ok(!sales.some((o) => o.value === I.IMPORT_NONE))
 })
 
 test('a datasource must be chosen, the materialized folder need not', () => {
@@ -52,11 +52,11 @@ test('a datasource must be chosen, the materialized folder need not', () => {
   assert.equal(I.canImport(p, c, 'new'), true)
   // leaving the folder is allowed, and says the draft will be live
   assert.equal(I.leftLive(p, c), false)
-  c['folder:3'] = I.NONE
+  c['folder:3'] = I.IMPORT_NONE
   assert.equal(I.canImport(p, c, 'new'), true)
   assert.equal(I.leftLive(p, c), true)
   // a facts datasource left out is not
-  c['datasource:1'] = I.NONE
+  c['datasource:1'] = I.IMPORT_NONE
   assert.equal(I.canImport(p, c, 'new'), false)
 })
 
@@ -64,12 +64,12 @@ test('a row rule\'s permissions are marked, and have no way out', () => {
   const p = plan()
   assert.equal(I.isPermissions(p.references[1]), true)
   assert.equal(I.isPermissions(p.references[0]), false)
-  assert.ok(!I.optionsOf(p.references[1], words).some((o) => o.label === 'Leave live'))
+  assert.ok(!I.importOptionsOf(p.references[1], words).some((o) => o.label === 'Leave live'))
 })
 
 test('the matches sent are the chosen ids, null for none', () => {
   const p = plan()
-  const c = { ...I.initialChoice(p), 'datasource:2': 21, 'folder:3': I.NONE }
+  const c = { ...I.initialChoice(p), 'datasource:2': 21, 'folder:3': I.IMPORT_NONE }
   assert.deepEqual(I.matchesOf(p, c), { 'datasource:1': 11, 'datasource:2': 21, 'folder:3': null })
 })
 
@@ -97,7 +97,7 @@ test('the columns a matched datasource lacks are warned per datasource, and foll
   const c = I.initialChoice(p)
   assert.deepEqual(I.withMissingColumns(p, c).map((r) => r.ref), ['datasource:1'])
   // a datasource not chosen has nothing to be missing, and one whose columns are unknown is not guessed
-  c['datasource:1'] = I.NONE
+  c['datasource:1'] = I.IMPORT_NONE
   assert.deepEqual(I.withMissingColumns(p, c), [])
   const again = plan()
   again.references[0].columns_known = true
@@ -111,7 +111,7 @@ test('a table another model writes starts the folder as «leave it live», and i
   const clash = { name: 'Vendite table', reason: 'datasource', model: 'Writer' }
   const p = plan({ materialized_clash: clash })
   const c = I.initialChoice(p)
-  assert.equal(c['folder:3'], I.NONE) // found, and still proposed live
+  assert.equal(c['folder:3'], I.IMPORT_NONE) // found, and still proposed live
   assert.equal(c['datasource:1'], 11) // the others are as found
   assert.equal(I.clashOf(p, c), null)
   c['folder:3'] = 31

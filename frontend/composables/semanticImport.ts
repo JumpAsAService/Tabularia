@@ -5,9 +5,9 @@
 import type { SemanticImportBody, SemanticImportCandidate, SemanticImportPlan, SemanticImportReference } from './useSemanticModels'
 
 /** The choice «none»: only the materialized folder may keep it; for a datasource it is «not chosen yet». */
-export const NONE = 'none'
+export const IMPORT_NONE = 'none'
 
-export type Choice = Record<string, number | typeof NONE>
+export type Choice = Record<string, number | typeof IMPORT_NONE>
 
 /** What each reference starts from: the object the plan found, else none. The materialized folder starts as «leave it
  *  live» when its table is one another model writes: a run of the copy would write over it (the person may choose the
@@ -15,7 +15,7 @@ export type Choice = Record<string, number | typeof NONE>
 export function initialChoice(plan: SemanticImportPlan): Choice {
   const out: Choice = {}
   for (const r of plan.references) {
-    out[r.ref] = r.match && !(r.role === 'materialized' && plan.materialized_clash) ? r.match.id : NONE
+    out[r.ref] = r.match && !(r.role === 'materialized' && plan.materialized_clash) ? r.match.id : IMPORT_NONE
   }
   return out
 }
@@ -27,12 +27,12 @@ export function clashOf(plan: SemanticImportPlan, choice: Choice): SemanticImpor
 }
 
 /** The folder's path as a line. */
-export const pathOf = (folder?: string[]): string => (folder ?? []).join(' › ')
+export const importPathOf = (folder?: string[]): string => (folder ?? []).join(' › ')
 
 /** An object as the picker says it: its name, and where it is when it is anywhere. */
-export const where = (c: { name: string, folder?: string[] }): string => (c.folder?.length ? `${c.name} (${pathOf(c.folder)})` : c.name)
+export const importWhere = (c: { name: string, folder?: string[] }): string => (c.folder?.length ? `${c.name} (${importPathOf(c.folder)})` : c.name)
 
-export interface Option { value: number | typeof NONE, label: string, hint?: string }
+export interface ImportOption { value: number | typeof IMPORT_NONE, label: string, hint?: string }
 
 export interface Words {
   /** «found: orders (Sample › Tables)» */
@@ -45,15 +45,15 @@ export interface Words {
 
 /** The options of one reference's picker: what was found first, then the other candidates the person may use, and
  *  last the way out: «leave it live» for the materialized folder, «choose…» for what is not chosen yet. */
-export function optionsOf(r: SemanticImportReference, w: Words): Option[] {
-  const out: Option[] = []
-  if (r.match) out.push({ value: r.match.id, label: r.how === 'chosen' ? where(r.match) : w.found(where(r.match)) })
+export function importOptionsOf(r: SemanticImportReference, w: Words): ImportOption[] {
+  const out: ImportOption[] = []
+  if (r.match) out.push({ value: r.match.id, label: r.how === 'chosen' ? importWhere(r.match) : w.found(importWhere(r.match)) })
   for (const c of r.candidates as SemanticImportCandidate[]) {
     if (r.match && c.id === r.match.id) continue
-    out.push({ value: c.id, label: c.name, hint: pathOf(c.folder) || undefined })
+    out.push({ value: c.id, label: c.name, hint: importPathOf(c.folder) || undefined })
   }
-  if (r.role === 'materialized') out.push({ value: NONE, label: w.leaveLive })
-  else if (!r.match) out.push({ value: NONE, label: w.choose })
+  if (r.role === 'materialized') out.push({ value: IMPORT_NONE, label: w.leaveLive })
+  else if (!r.match) out.push({ value: IMPORT_NONE, label: w.choose })
   return out
 }
 
@@ -66,12 +66,12 @@ export function matchesOf(plan: SemanticImportPlan, choice: Choice): Record<stri
 
 /** The references that still need a choice: every datasource (never the materialized folder, which may be left). */
 export function unmatched(plan: SemanticImportPlan, choice: Choice): SemanticImportReference[] {
-  return plan.references.filter((r) => r.role !== 'materialized' && choice[r.ref] === NONE)
+  return plan.references.filter((r) => r.role !== 'materialized' && choice[r.ref] === IMPORT_NONE)
 }
 
 /** The materialized folder was left out: the draft will be live, and the window says so. */
 export function leftLive(plan: SemanticImportPlan, choice: Choice): boolean {
-  return plan.references.some((r) => r.role === 'materialized' && choice[r.ref] === NONE)
+  return plan.references.some((r) => r.role === 'materialized' && choice[r.ref] === IMPORT_NONE)
 }
 
 /** A row rule's permissions: the picker for it says that it decides who sees which rows. */
@@ -88,7 +88,7 @@ export function engineWarning(plan: SemanticImportPlan): { name: string, usable:
   return e && !e.available ? { name: e.name, usable: e.usable } : null
 }
 
-export type Mode = 'new' | 'replace_draft'
+export type ImportMode = 'new' | 'replace_draft'
 
 /** What replacing the draft of the model of that name would lose: its draft has no history, only its
  *  published versions do. `same`: the draft is what is published, so nothing is lost that a version cannot bring back. */
@@ -100,13 +100,13 @@ export function replaceLoss(plan: SemanticImportPlan): 'never' | 'changes' | 'sa
 }
 
 /** Whether «Import» may be pressed. */
-export function canImport(plan: SemanticImportPlan, choice: Choice, mode: Mode): boolean {
+export function canImport(plan: SemanticImportPlan, choice: Choice, mode: ImportMode): boolean {
   if (unmatched(plan, choice).length > 0) return false
   return mode === 'new' || plan.existing != null
 }
 
 /** The body of the import. */
-export function importBody(plan: SemanticImportPlan, choice: Choice, mode: Mode, file: unknown, fileName: string): SemanticImportBody {
+export function importBody(plan: SemanticImportPlan, choice: Choice, mode: ImportMode, file: unknown, fileName: string): SemanticImportBody {
   const base: SemanticImportBody = { file, file_name: fileName, mode: mode === 'replace_draft' && plan.existing ? 'replace_draft' : 'new', matches: matchesOf(plan, choice) }
   if (base.mode === 'replace_draft' && plan.existing) {
     base.model_id = plan.existing.id

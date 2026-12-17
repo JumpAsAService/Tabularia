@@ -11,8 +11,8 @@ import Modal from '~/components/ui/Modal.vue'
 import Select from '~/components/ui/Select.vue'
 import { errMessage } from '~/composables/useApi'
 import {
-  canImport, clashOf, engineWarning, importBody, initialChoice, isPermissions, leftLive, matchesOf, NONE, optionsOf, pathOf, replaceLoss,
-  unmatched, withColumnsOf, withMissingColumns, type Choice, type Mode,
+  canImport, clashOf, engineWarning, importBody, initialChoice, isPermissions, leftLive, matchesOf, IMPORT_NONE, importOptionsOf, importPathOf, replaceLoss,
+  unmatched, withColumnsOf, withMissingColumns, type Choice, type ImportMode,
 } from '~/composables/semanticImport'
 import { useSemanticModels, type SemanticImportPlan } from '~/composables/useSemanticModels'
 
@@ -25,21 +25,21 @@ const toast = useToast()
 // the plan is asked again after each choice, so that the columns a datasource lacks follow the datasource chosen
 const plan = ref<SemanticImportPlan>(props.plan)
 const choice = reactive<Choice>(initialChoice(props.plan))
-const mode = ref<Mode>('new')
+const mode = ref<ImportMode>('new')
 
 const words = computed(() => ({
   found: (name: string) => t('semanticImport.found', { name }),
   choose: t('semanticImport.choose'),
   leaveLive: t('semanticImport.leaveLive'),
 }))
-const optionsFor = (r: SemanticImportPlan['references'][number]) => optionsOf(r, words.value)
+const optionsFor = (r: SemanticImportPlan['references'][number]) => importOptionsOf(r, words.value)
 const KIND_ICON = { datasource: Database, folder: Folder } as const
 
 // the draft being replaced is the one model that may keep its table
 const replacing = () => (mode.value === 'replace_draft' ? plan.value.existing?.id : undefined)
 let asking = 0
 async function chosen(ref: string, v: unknown) {
-  choice[ref] = typeof v === 'number' ? v : NONE
+  choice[ref] = typeof v === 'number' ? v : IMPORT_NONE
   const mine = ++asking
   try {
     const again = await api.planImport(props.projectId, props.file, matchesOf(plan.value, choice), replacing())
@@ -117,21 +117,21 @@ async function doImport() {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="r in plan.references" :key="r.ref" :class="{ missing: r.role !== 'materialized' && choice[r.ref] === NONE }" :data-ref="r.ref">
+            <tr v-for="r in plan.references" :key="r.ref" :class="{ missing: r.role !== 'materialized' && choice[r.ref] === IMPORT_NONE }" :data-ref="r.ref">
               <td class="si-kind"><component :is="KIND_ICON[r.kind] ?? Folder" :size="14" /> {{ $t(`semanticImport.kind_${r.kind}`) }}</td>
               <td class="si-file">
                 <strong>{{ r.name ?? r.ref }}</strong>
-                <small v-if="pathOf(r.folder)" class="muted">{{ pathOf(r.folder) }}</small>
+                <small v-if="importPathOf(r.folder)" class="muted">{{ importPathOf(r.folder) }}</small>
                 <small v-if="r.where.length" class="muted">{{ $t('semanticImport.usedIn', { where: r.where.join(', ') }) }}</small>
                 <small v-if="isPermissions(r)" class="si-perm" data-permissions><ShieldAlert :size="11" /> {{ $t('semanticImport.permissionsNote') }}</small>
               </td>
               <td class="si-pick">
                 <Select :model-value="choice[r.ref]" :options="optionsFor(r)" :disabled="busy" :aria-label="$t('semanticImport.pickFor', { name: r.name ?? r.ref })"
                         @update:model-value="(v: unknown) => chosen(r.ref, v)" />
-                <small v-if="r.role !== 'materialized' && choice[r.ref] === NONE" class="si-warn">
+                <small v-if="r.role !== 'materialized' && choice[r.ref] === IMPORT_NONE" class="si-warn">
                   <AlertTriangle :size="11" /> {{ isPermissions(r) ? $t('semanticImport.mustChoosePermissions') : $t('semanticImport.mustChoose') }}
                 </small>
-                <small v-else-if="r.role === 'materialized' && choice[r.ref] === NONE" class="si-warn" data-live>
+                <small v-else-if="r.role === 'materialized' && choice[r.ref] === IMPORT_NONE" class="si-warn" data-live>
                   <AlertTriangle :size="11" /> {{ $t('semanticImport.willBeLive') }}
                 </small>
                 <small v-else-if="r.kind === 'datasource' && typeof choice[r.ref] === 'number' && r.columns_known && r.missing.length" class="si-warn" data-missing>
