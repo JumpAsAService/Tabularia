@@ -58,11 +58,11 @@ SFTP, S3, APIs, SharePoint) belong to each connection, encrypted with
 | Read by | Variables |
 |---|---|
 | [Shared by the gateway and the engine](#shared-by-the-gateway-and-the-engine) | 7 |
-| [Gateway](#gateway) | 178 |
+| [Gateway](#gateway) | 179 |
 | [Engine and workers](#engine-and-workers) | 114 |
 | [Frontend](#frontend) | 7 |
 | [Compose and Helm only](#compose-and-helm-only) | 64 |
-| **Total** | **370** |
+| **Total** | **371** |
 
 ## Before production
 
@@ -178,6 +178,14 @@ Optional: Keycloak, Microsoft Entra ID, Auth0, Okta… Off while `OIDC__ISSUER` 
 | `OIDC__CA_FILE` | string | empty | oidc.caCert / oidc.caConfigMap | A PEM file of the certificate authorities to trust for the identity provider, besides the public ones: a company Keycloak whose certificate the company's own authority signed (without it every sign-in fails with `idp_untrusted`). The chart mounts it from `oidc.caCert` or `oidc.caConfigMap`. The gateway refuses to start when the file is not one. |
 | `OIDC__VERIFY_TLS` | boolean | `true` | `oidc.verifyTls` | Whether the identity provider's certificate is checked. `false` accepts it even when no trusted authority signed it (a company Keycloak whose authority you cannot give in `OIDC__CA_FILE`): whoever can stand between the gateway and the provider can then sign in as anyone, administrators included. The gateway logs a warning at every start. See [Single sign-on with Keycloak](sso-keycloak.md#a-certificate-the-gateway-does-not-trust). |
 | `OIDC__LOGIN_TX_TTL_SECONDS` | integer | `600` | `extraEnv` | How long a sign-in may stay on the identity provider's page (the state, nonce and PKCE cookie). Also adjustable in Administration → Settings. |
+
+### Semantic models (preview)
+
+The semantic models are a preview, off until an administrator switches them on. What a dataset of a dashboard or a report may ask of a model is under [Semantic models in dashboards and reports](#semantic-models-in-dashboards-and-reports).
+
+| Variable | Type | Default | Helm value | Description |
+|---|---|---|---|---|
+| `SEMANTIC__PREVIEW_ENABLED` | boolean | `false` | `semantic.previewEnabled` | Switches the semantic models' preview on. Off (the default): their pages and navigation are hidden, every route under `/semantic-models` answers 404 with the code `semantic_preview_off` (for everyone, administrators included), no model is run or read, and a dashboard, report or Pushmail dataset that asks a model is refused with a sentence; dashboards and reports that use no model do not change. Administration → Settings («Semantic models (preview)») changes it and its value wins over this one, without a restart. The pages read it once per session: reload after changing it. Also adjustable in Administration → Settings. |
 
 ### Link to the engine
 
@@ -756,8 +764,7 @@ containers.
 | `DATA_API__XMLA_MAX_MEMBERS` | `5000` | Helm chart | The most members in one answer to an XMLA `Discover`, 1 to 10,000,000; a level with more is paged, not sent whole. |
 | `DATA_API__XMLA_KEEP_REFUSED` | `false` | Helm chart | Keeps, for a day, the MDX of a statement the pod refused, for whoever manages the data API to read and send. Off by default: an MDX statement carries member names, which are values of the data. |
 | `DATA_API__XMLA_INSECURE_BASIC` | `false` | Helm chart | A development switch: the pods accept the key sent as HTTP Basic (the password of the spreadsheet's connection) over plain HTTP too, where they would answer `403` (`https_required`). **Only for trials on a trusted network, because the key travels in clear text** and anyone who can read the traffic can copy it. Off by default, and to be left off in production. It travels to the pods in their manifest, and each pod writes one warning in its log when it starts with it on. `GET /data-apis/limits` and Administration → Data APIs show it when it is on. |
-| `SEMANTIC__PREVIEW_ENABLED` | `false` | Helm chart (`semantic.previewEnabled`) | The semantic models are a preview, switched off by default. Off: their pages and navigation are hidden, every route under `/semantic-models` answers 404 with the code `semantic_preview_off` (for everyone), and a dashboard or report dataset that asks a model is refused with a clear message; dashboards and reports that use no model do not change. Also adjustable in Administration → Settings, where the panel's value wins over the environment's. The pages read it once per session: reload the page after changing it. A change in the panel reaches the other gateway replicas within 10 seconds. |
-| `GIT__ALLOW_HTTP` | empty | Helm chart | Allow an `http://` repository, for a Git server inside the cluster during a trial. Never for one reached over a network you do not trust. |
+| `GIT__ALLOW_HTTP` | `false` | Helm chart | Allow an `http://` repository, for a Git server inside the cluster during a trial. Never for one reached over a network you do not trust. |
 | `GIT__WRITER_ID` | empty | Helm chart | How this installation names itself in the folder it writes (`<folder>/.tabularia-writer`). Empty = a print of its encryption key (a rotated key keeps its folder). Set another value on a copy of the database run with the same key, or the exact content of that file when a folder is taken over. |
 | `GIT__COMMITTER_NAME` | `Tabularia` | Helm chart | The name of the committer (the author is the person who published), for a server whose push rules accept only known committers. |
 | `GIT__COMMITTER_EMAIL` | `tabularia@localhost` | Helm chart | The email of that committer. |

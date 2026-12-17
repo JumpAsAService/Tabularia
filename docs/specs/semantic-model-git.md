@@ -1,6 +1,6 @@
 # Spec: semantic models in Git (`semantic-model-git`)
 
-Status: **proposed on 2026-12-15, to be approved before any code.** It applies to semantic
+Status: **approved by the owner; steps 1 and 2 implemented in 1.5.4 as a preview, step 3 not yet.** Proposed on 2026-12-15. It applies to semantic
 models what [flow-export-import.md](flow-export-import.md), [flow-git.md](flow-git.md) and
 [flow-git-follow.md](flow-git-follow.md) decided for flows, with the owner's decisions of the flows
 kept as they are. Steps 1 and 2 need **no migration**; step 3 needs one small additive one (see
@@ -371,7 +371,7 @@ carries a free text `note` that can hold the `from_git:<commit>` code, and the m
 `published_by`, so what flows keep in `git_path`, `git_managed` and `flow_versions.git_commit`
 is replaced by the old path computed at the change, by the note, and by a derived state.
 
-**Step 3: one migration (0058), to be approved** — one column:
+**Step 3: one migration (the next free revision, 0059 at the time of writing), to be approved** — one column:
 
 | Table | Column | Type | What it is |
 |---|---|---|---|
@@ -406,7 +406,7 @@ clear. One indexed lookup per route that changes a model.
 
 - Always: no secret and no data in a file; **a row rule is never dropped or guessed**; the checks of a
   save and of a publication unchanged (the file goes through them); tests with each step; Chrome and Firefox.
-- Ask first: the migration 0058 (step 3), CI changes, the push.
+- Ask first: the migration of step 3 (the next free revision, 0059 at the time of writing), CI changes, the push.
 - Never: a model published by an import; a reference matched by id in the following installation;
   a model from Git published without its rules; a run started by the application of a file.
 

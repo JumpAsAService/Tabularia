@@ -25,7 +25,7 @@ included, and the sample data comes with [two of them](#the-sample-reports) to o
 | | |
 |---|---|
 | Where | Explore → **New** → **Report**, in a folder; it opens in the designer. Readers open it in the viewer from Explore or from **Analysis → Reports**, the most read first |
-| What it reads | up to 20 **datasets**: SQL on the catalog or on a database connection, a datasource, a saved view, a saved SQL script |
+| What it reads | up to 20 **datasets**: SQL on the catalog or on a database connection, a datasource, a saved view, a saved SQL script, or a [semantic model](semantic-models.md#in-dashboards-and-reports) (a preview, off by default) |
 | What it shows | texts and expressions, images, lines, rectangles, tables and matrices with groups and totals, 14 kinds of chart, KPI cards, and an [AI comment](#ai-comments) on the numbers |
 | Parameters | text, number, date or yes/no, one value or several, fixed choices or choices from a dataset; in the SQL as `{name}` |
 | Formats | **PDF** (the page as designed), **Excel** (the tables with their groups and subtotals), the **summary in an email** |
@@ -133,6 +133,7 @@ In **Data**, **+ Dataset**:
 | **Datasource** | a datasource as it is, with optional **filters** (a column, `=` `<>` `<` `<=` `>` `>=` `in` `contains`, a value or a parameter) applied before the rows are read |
 | **Saved view** | a [saved view](preview-and-analysis.md#saved-views) with its filters, computed fields and pivot, plus filters of its own |
 | **SQL script** | a saved [SQL script](../sql-scripts.md), its current version, on its catalog or connection: whoever changes the script changes the report. Its parameters are the report's |
+| **Semantic model** | a [semantic model](semantic-models.md#in-dashboards-and-reports) you may view, its published version: measures by attributes, asked as the person who looks. A preview, switched off by default; the report itself refuses `TOTAL`, `UNFILTERED`, `PREVIOUSYEAR` and `YTD`, which are functions of a model's measures |
 
 A parameter goes in the SQL as `{name}`, **without quotes**: Tabularia writes its value
 as a literal of the dialect, never as text pasted into the query. A text is quoted and

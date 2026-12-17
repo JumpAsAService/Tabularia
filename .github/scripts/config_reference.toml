@@ -150,6 +150,13 @@ prefixes = ["OIDC"]
 intro = "Optional: Keycloak, Microsoft Entra ID, Auth0, Okta… Off while `OIDC__ISSUER` is empty; when it is set, the gateway configures itself from the issuer's discovery document and refuses to start if the client secret, redirect URI or post-login URL is missing. Runnable example: [`docs/examples/keycloak/`](examples/keycloak/); how groups are mapped: [SSO group mapping](design/sso-group-mapping.md)."
 
 [[section]]
+id = "gateway-semantic"
+component = "gateway"
+title = "Semantic models (preview)"
+prefixes = ["SEMANTIC"]
+intro = "The semantic models are a preview, off until an administrator switches them on. What a dataset of a dashboard or a report may ask of a model is under [Semantic models in dashboards and reports](#semantic-models-in-dashboards-and-reports)."
+
+[[section]]
 id = "gateway-engine"
 component = "gateway"
 title = "Link to the engine"
@@ -702,6 +709,7 @@ helm = "`git.caCert` (the chart mounts it and sets the path)"
 
 [var.GIT__ALLOW_HTTP]
 text = "Allow an `http://` repository, for a Git server inside the cluster during a trial. Never for one reached over a network you do not trust."
+default = "`false`"
 helm = "`git.allowHttp`"
 
 [var.GIT__WRITER_ID]
@@ -1458,6 +1466,11 @@ text = "How long the model may take to answer one dataset of a dashboard or a re
 default = "`120`"
 type = "integer, 1–3,600"
 helm = "`semantic.datasetSeconds`"
+
+[var.SEMANTIC__PREVIEW_ENABLED]
+text = "Switches the semantic models' preview on. Off (the default): their pages and navigation are hidden, every route under `/semantic-models` answers 404 with the code `semantic_preview_off` (for everyone, administrators included), no model is run or read, and a dashboard, report or Pushmail dataset that asks a model is refused with a sentence; dashboards and reports that use no model do not change. Administration → Settings («Semantic models (preview)») changes it and its value wins over this one, without a restart. The pages read it once per session: reload after changing it."
+default = "`false`"
+helm = "`semantic.previewEnabled`"
 
 [var.SMTP__VERIFY_TLS]
 text = "Verify the SMTP server's certificate and name, with STARTTLS and with implicit TLS (465). `false` is the explicit opt-out for a relay with a self-signed certificate: the connection is still encrypted, but to a server nobody vouched for, and it receives the SMTP password."

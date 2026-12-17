@@ -7,11 +7,20 @@ nest (Year → Quarter → Month). Whoever has the right to ask it then asks in 
 measure by an attribute, without writing a join or a `GROUP BY`, and gets the same answer as
 everybody else.
 
+> [!IMPORTANT]
+> **The semantic models are a preview, switched off by default.** An administrator switches them
+> on in **Administration → Settings → Semantic models (preview)**, or with
+> `SEMANTIC__PREVIEW_ENABLED` (Helm `semantic.previewEnabled`); the panel's value wins, and the
+> pages read it once per session, so reload after changing it. Off, **New → Semantic model** is
+> not offered, every route under `/semantic-models` answers `404` with the code
+> `semantic_preview_off`, and no model is run or read.
+
 A model is an object of a folder, like a flow or a SQL script: it has its versions, it is found
 in Explore and in the search, and it is shared through the folder's permissions. It is built on
 a canvas, by dragging tables and drawing the joins, and it is asked in the designer, from the API,
 or, once it is [materialized](#live-or-materialized), as a table that everything else in
-Tabularia reads like any datasource.
+Tabularia reads like any datasource (a model with row rules makes it a
+[protected](#the-folder-of-a-table-with-row-rules) one).
 
 ## At a glance
 
@@ -237,6 +246,13 @@ COUNTDISTINCT([orders.cliente_id])
   answer warns you and names the level to filter on; showing such an attribute next to the months does not. With more than one date in the
   question, name it: `YTD([Revenue], "Order date")`. It is right for sums, counts,
   averages, minima, maxima and ratios of them, models only (a report refuses it), and counts as one of the six views.
+- **The day in the rows.** When the question shows the day, an attribute that is the day of the date in another form (a weekday, the
+  label of a period, a column of a calendar joined by the date's single column, also when the date is on the facts and the
+  calendar is joined through them) is not a key of the year before and does not split the running total: each day finds its own
+  day a year before. An expression that reads columns the date does not decide (the days of a delivery, an `IF` between the date
+  and a region) does split it, and is a key. Two warnings, which change no result, say where the answer may mislead:
+  `previous_year_period_is_the_attribute` (an attribute calculated from the date stays a key because no day is in the rows) and
+  `ytd_attribute_taken_for_calendar` (a column of the date's own table, not joined by the date, is taken for part of the calendar).
 - **The year so far, a year ago**: `PREVIOUSYEAR(YTD([Revenue]))` is what the year had reached at the same point of the year before:
   in «Year, Month» filtered on 2026, March shows the year up to the end of March 2025, which is February's total when March 2025 has no sales.
   Everything said of `YTD` and of `PREVIOUSYEAR` holds (the year in the rows or fixed by a filter, no week, no distinct counts or stocks,
@@ -380,10 +396,13 @@ a row rule**, then the attribute it filters, the datasource, and the two columns
   a **warning when someone can write the permissions but cannot edit the model**. The names are
   told only to whoever manages the datasource's folder; anyone else gets the warning without them.
 - On a [materialized](#live-or-materialized) model the rules are never written into the table: a
-  change to the permissions holds at the next question, with no new run. Read directly (a flow, a
-  report, a notebook), the table has no rules, which is why a model with row rules can write it
-  only [where every reader sees every row](#the-folder-of-a-table-with-row-rules).
-- An answer is never kept for another person: nothing is cached across askers.
+  change to the permissions holds at the next question, with no new run. Read directly, the table
+  carries no rules: so it is [protected](#the-folder-of-a-table-with-row-rules) (only holders of `*`
+  on every rule read it, on every road), and a model with row rules writes it only
+  [where every reader sees every row](#the-folder-of-a-table-with-row-rules).
+- An answer is shared only between people whose row rules give the same values: the key of the
+  dashboards' cache and of ClickHouse's query cache is the compiled question, which carries those
+  values. It is never shared between people who see different rows.
 
 ### Trying the rules: ask as
 
@@ -413,7 +432,8 @@ table's folder reads a hidden attribute as any other column), the levels of the 
 columns the measures use. It holds no measure values: measures are aggregates, computed when the
 table is asked. The datasource shows in Explore, in the [lineage](lineage.md) as the model's
 output, and anything reads it as it reads any other: flows, reports, dashboards, data APIs, the
-assistant.
+assistant. A model with row rules is the exception: its table is
+[protected](#the-folder-of-a-table-with-row-rules).
 
 To use it: switch the mode in the model, choose the output's name and folder, **Publish**, then
 write the table.
@@ -453,6 +473,13 @@ question does not wait for it. The copy of the previous run is dropped some time
 for in a week, or any copy once the administrator switches the copies off, is let go as the others are.
 
 ### The folder of a table with row rules
+
+The table of a model with row rules is **protected**. Read directly (Explore, a flow, a SQL
+script, a notebook, a report's or a dashboard's dataset, a copy of it, a data contract, the dbt
+export), it is read only by whoever has `*` on every rule, administrators included. The data APIs,
+share links, notebook apps, Pushmail and the AI services never read it. The tables written by
+earlier runs, and those of a model in the trash, stay protected. For an administrator this is a
+barrier against accidents, not a security boundary: they can change the model or its permissions.
 
 A model with row rules writes its table **only into a folder whose readers all have `*` on every
 rule**. The readers are every active person with VIEW on that folder, administrators included. If
@@ -622,6 +649,31 @@ curl -s -X POST "https://tabularia.example.com/api/semantic-models/12/query" \
 may ask a model; it may not check it. Nothing is cached: the answer says `Cache-Control: private,
 no-store`.
 
+## In dashboards and reports
+
+A dashboard or a report can ask a model: **New dataset → Semantic model**, a model that is
+published and that you may view. The dataset is a question (measures, attributes and filters), and
+each tile reads it at its own grain: a tile at another grain uses another dataset, which the
+designer makes for you. See [Dashboards](dashboards.md) and [Reports](reports.md).
+
+- **The published version, as the person who looks.** The model's draft is never read. Whoever looks
+  needs VIEW on the model, and the question leaves with their identity: the [row rules](#row-rules)
+  give each person their own rows, and every read is audited.
+- **What does not add up is never added up again.** A ratio, a distinct count or a stock is never
+  summed from rows of another grain. A report refuses an aggregate that would; the designer offers
+  **Ask the model at this grain** and **Add the total**, and Excel keeps `SUBTOTAL` only for what
+  adds up.
+- **A click or a parameter is a filter of the model's question**, applied to every tile that reads
+  the same model, whatever the grain of its dataset. A tile whose rules hide every row says so.
+- **Scheduled sends.** A report or dashboard that reads a model with row rules, sent by a flow group's
+  Pushmail cell, is read with the rows of whoever scheduled it, and goes only to recipients entitled to
+  at least those rows: checked at the save and at every run. A share link is refused for such a document.
+- **Limits.** A dataset has at most `SEMANTIC__DATASET_MAX_ROWS` rows (1,000,000) and the model has
+  `SEMANTIC__DATASET_SECONDS` (120) to answer; past the rows the tile says so, and never shows a cut
+  total. A model that a dashboard or a report reads cannot be deleted or moved.
+- **Formats.** A dataset's fields carry the model's format when a report can write it.
+- With the preview off, a dataset that asks a model is refused with a sentence.
+
 ## Example: the sample company
 
 On the sample data of the [Docker Compose stack](../getting-started-docker-compose.md) (or the
@@ -714,9 +766,8 @@ that does not answer never makes a publication fail. The file is the export of t
 - **Time intelligence**: the other periods (month to date, a moving window, the last 12 months), a fiscal year and calculation groups.
 - **Aggregates for a live model** (they are written with the materialized table), and grains
   suggested from the questions people ask most.
-- **Consumers that ask a model in its own terms**: dashboards and reports picking measures, the
-  XMLA endpoint, data APIs and the assistant. For now they read its materialized table, a
-  datasource, and the API above asks it directly.
+- **Consumers that ask a model in its own terms**: XMLA, the data APIs and the assistant.
+  Dashboards, reports and Pushmail do: see [In dashboards and reports](#in-dashboards-and-reports).
 - Row-level security on datasources themselves (a table read by a flow or a notebook): it holds
   only through the model.
 - **Production following a branch with models**: the models' files are written to Git, but an

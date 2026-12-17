@@ -354,7 +354,7 @@ Git** ([Flows in Git](../../../docs/integrations/git.md)): nothing to install, t
 the image. The gateway and the orchestrator reach the Git server over HTTPS (no NetworkPolicy of
 this chart stands in the way); the orchestrator clones the branch's tip into `/tmp`, so a
 repository of its own keeps it small. The webhook a followed branch may call is
-`<apiPrefix>/git/webhook` on the Ingress. Three values:
+`<apiPrefix>/git/webhook` on the Ingress. These values:
 
 | Value | What |
 |---|---|
@@ -362,6 +362,21 @@ repository of its own keeps it small. The webhook a followed branch may call is
 | `git.allowHttp` | Allow an `http://` repository: a trial server inside the cluster only |
 | `git.writerId` | How the installation names itself in the folder it writes (empty: a print of its key; set it on a copy of the database run with the same key) |
 | `git.committerName`, `git.committerEmail` | Who commits, for a server whose push rules accept only known committers (empty: Tabularia) |
+
+## Semantic models (preview)
+
+The [semantic models](../../../docs/capabilities/semantic-models.md) are a preview, **off by default**.
+Off, their pages and navigation are hidden, every route under `/semantic-models` answers 404 with the
+code `semantic_preview_off`, and no model is run or read. Dashboards, reports and Pushmail that use no
+model do not change. These values:
+
+| Value | What |
+|---|---|
+| `semantic.previewEnabled` | `false`. Switches the preview on; Administration → Settings does the same and its value wins |
+| `semantic.datasetMaxRows`, `semantic.datasetSeconds` | The most rows (1,000,000) and the seconds (120) a dashboard's or a report's dataset that asks a model may take |
+| `externalServices.clickhouse.materializeModelMinRows` | `200000`: on an external ClickHouse, the wide table of a materialized model is copied into a MergeTree table from this many rows. It needs `CREATE` on the database, and is best effort: a refusal leaves the questions reading the parquet. `0` = off |
+| `externalServices.clickhouse.queryCacheSeconds` | `30`: how long ClickHouse's query cache may serve a model's answer again (servers 24.4 and newer). `0` = off |
+| `previewWorker.parquetCache.maxBytes` | `0` (off): a cap in bytes, never `4Gi`, for the parquet files the previews and the models' questions keep on the pod's disk; the chart mounts an `emptyDir` of the cap plus 1 GiB |
 
 ## Storage and `/tmp`
 
@@ -595,7 +610,11 @@ limits, and they are documented in [`docs/audit`](../../../docs/audit).
   once and only when the provider asserts the email as verified — but admission
   is open by default. If your issuer is the whole company directory, set
   `oidc.allowedEmailDomains` or `oidc.requireAllowlistedGroup`, or restrict
-  assignment on the provider side.
+  assignment on the provider side. A new account is made from the `email` claim
+  only when the provider declares it verified (`email_verified`). With Microsoft
+  Entra ID, whose tokens carry `preferred_username` or `upn` and no `email`, set
+  `oidc.emailFromUsername: true` so that new accounts take their address from it:
+  only where the user name is a real address the directory vouches for.
 - **Outbound connections are not filtered.** A user who can create database
   connections can make the engine connect to anything the cluster reaches,
   including cloud metadata endpoints. Enable `networkPolicy` with an explicit

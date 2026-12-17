@@ -1,6 +1,6 @@
 # Spec: semantic models in Explore, reports and dashboards
 
-Status: proposed, to be approved before any code. Written 2026-12-15 on the model of `docs/specs/semantic-models.md` (read first:
+Status: approved by the owner; implemented in 1.5.4 as a preview, switched off by default. Done: 1–10, 11 (gateway). Pending: 11 (interface), 12, 13. Written 2026-12-15 on the model of `docs/specs/semantic-models.md` (read first:
 «Row rules», «Asking a question», «Asking (piece 4a)», «Materializing», «Aggregates», «Roles and many-to-many»),
 `docs/specs/semantic-measures-context.md`, `docs/specs/reports.md` and `docs/specs/dashboards.md`. It is the «consumers» spec those
 documents announce. The five decisions of the owner below are binding; everything else is a recommendation to approve.

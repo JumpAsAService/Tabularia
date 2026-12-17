@@ -1,6 +1,6 @@
 # Spec: semantic models
 
-Status: proposed, to be approved before any code. Decided with the owner on 2026-12-12:
+Status: approved by the owner; implemented in 1.5.4 as a preview, switched off by default. Decided with the owner on 2026-12-12:
 our own format (no external standard), live or materialized, a key that is not unique
 warns and does not block, measures are aggregates only, the materialized table is a
 datasource in Explore, it is refreshed by a flow group cell, its own schedule and a button.
@@ -1314,7 +1314,7 @@ The semantic models come out as a **preview**, switched off by default on an ins
 - **Environment:** `SEMANTIC__PREVIEW_ENABLED` (default `false`; Helm `semantic.previewEnabled`).
 - **Panel:** `semantic.preview_enabled` in Administration → Settings (group «Semantic models (preview)»). The panel's value wins over the environment's, as for the other settings; no database change.
 - **The pages learn it** from `GET /system/info` (`semantic_preview`). Off: the navigation to the models is hidden («New → Semantic model», the import of a model's file), the pages of `/semantic-models*` say «Semantic models are a preview, switched off on this installation», and the designers of dashboards and reports do not offer a model as a source.
-- **The gateway refuses.** Every route whose path has the `semantic-models` segment answers `404` with `{"code": "semantic_preview_off", "detail": …}`, for everyone, an administrator included: whoever wants to see the models switches the preview on. Nobody **runs or reads** a model with the preview off; the **metadata** (a model's name and definition) still shows in lineage, in the trash and in the Git export, and a folder that holds models cannot be moved or deleted until the preview is on (the refusal says so).
+- **The gateway refuses.** Every route whose path has the `semantic-models` segment answers `404` with `{"code": "semantic_preview_off", "detail": …}`, for everyone, an administrator included: whoever wants to see the models switches the preview on. Nobody **runs or reads** a model with the preview off; the **metadata** (a model's name and definition) still shows in lineage and in the Git export, while the trash leaves models out, and a folder that holds models cannot be moved or deleted until the preview is on (the refusal says so).
 - **A dataset that asks a model** (`source.kind = "semantic_model"`) is refused in words: at the save of a changed source (a problem of the dataset), at the dataset's fields, and at the render (the tile's own error, never a 500). A source that did not change keeps its saved fields at a save.
 - **Flow groups.** A cell of a model starts no run, whichever way the group is run (by hand, on its schedule, by a webhook or an API token): the cell fails with the preview's sentence, and the other cells fail or not exactly as they would with any cell refused. A new cell of a model is refused at the save (422); the gaps' check does not ask the engine about it.
 - **Pushmail.** A document that reads a model is refused at once, at the save, in the gaps and at every run, without asking the engine anything.
@@ -1325,10 +1325,10 @@ The semantic models come out as a **preview**, switched off by default on an ins
 
 ## Not in this spec
 
-- **Consumers** asking a model in its own terms: dashboards and reports picking measures,
-  the XMLA endpoint serving a model as a cube, data APIs, the assistant. Each later, on
-  the `query` route. The materialized table is usable by all of them already, as a
-  datasource.
+- **Consumers** asking a model in its own terms: the XMLA endpoint serving a model as a cube,
+  data APIs, the assistant. Each later, on the `query` route; the materialized table is usable by
+  all of them already, as a datasource. Dashboards, reports and Pushmail do ask a model since 1.5.4:
+  see [semantic-model-consumers.md](semantic-model-consumers.md).
 - **Aggregates of a live model**, and grains suggested from the audit log: later; see «Aggregates» above.
 - **Time intelligence beyond `PREVIOUSYEAR`, `YTD` and `PREVIOUSYEAR(YTD(…))`**: other periods (month to date, quarter to date, a
   moving window, the last 12 months), a fiscal year (the year is the calendar year), and calculation groups (a variant such as «year

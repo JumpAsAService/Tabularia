@@ -23,7 +23,7 @@ Compose included.
 | | |
 |---|---|
 | Where | Explore → **New** → **Dashboard**, in a folder, or **New dashboard** in **Analysis → Dashboards**, which lists the dashboards you may open, the most read first |
-| What it reads | up to 10 **datasets**, as a report's: SQL on the catalog or on a database connection, a datasource, a saved view, a saved SQL script |
+| What it reads | up to 10 **datasets**, as a report's: SQL on the catalog or on a database connection, a datasource, a saved view, a saved SQL script, or a [semantic model](semantic-models.md#in-dashboards-and-reports) (a preview, off by default) |
 | What it shows | up to 40 **tiles** on a grid of 12 columns: KPI, 14 kinds of chart, table, matrix, text, image, [AI comment](#ai-comments) |
 | Parameters | up to 20, as a report's: text, number, date or yes/no, one value or several, fixed choices or choices from a dataset |
 | A click | on a bar, a slice or a group filters the other tiles on the same dataset |

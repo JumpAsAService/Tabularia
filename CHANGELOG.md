@@ -10,8 +10,10 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 
 - **Upgrade note, single sign-on and e-mails.** E-mails are now stored in lower case and are unique without
   regard to case (database revision 0058: the upgrade **stops, listing them**, when two accounts differ only by
-  case; rename or delete one, then upgrade again). An account is created from the `email` claim only when the
-  identity provider declares it verified (`email_verified`); people already signed in through SSO keep entering.
+  case; rename or delete one, then upgrade again). A new account is created from the `email` claim only when the
+  identity provider declares it verified (`email_verified`), and an existing account is linked by its e-mail only
+  then; a provider that sends no `email_verified` creates no new account (Keycloak: tick «Email verified» on the
+  user, or verify the address). People already signed in through SSO keep entering.
   **Microsoft Entra ID** (tokens with `preferred_username`/`upn` and no `email`): set
   `OIDC__EMAIL_FROM_USERNAME=true` (chart `oidc.emailFromUsername`) so that **new** accounts get their address
   from it. See [Single sign-on](docs/sso-keycloak.md#e-mail-of-new-accounts).
@@ -22,7 +24,9 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   a preview, every `/semantic-models` route answers 404 with the code `semantic_preview_off` (for
   everyone), no model is run (a flow group's cell included) or read (a Pushmail document too), and a
   dashboard or report dataset that asks a model is refused with a clear message. Dashboards and
-  reports that use no model do not change.
+  reports that use no model do not change. Off, the search, Explore's «Recent», the home page and the
+  trash do not list models, the scheduler leaves them (a model that is due runs when the switch is on
+  again), and a folder that holds models cannot be moved or deleted until the preview is switched on.
 - **Semantic models.** A model says once what the data means: which table holds the facts, which
   describe them (customers, products, the calendar), how they join, which measures exist
   («Revenue», «Margin %», «Distinct customers») and how the attributes nest (Year → Quarter →
@@ -52,8 +56,12 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
     the author's choice.
   - **The lineage draws a model** between the tables it reads and the table it writes, and the
     group that refreshes it; it asks the same permissions as every other object. A run of a model
-    is reported to OpenLineage as a SQL script's is. Not yet: time intelligence, many-to-many
-    joins, dashboards, XMLA and data APIs asking a model in its own terms.
+    is reported to OpenLineage as a SQL script's is. Not yet: other periods (month to date, a
+    moving window, the last 12 months) and a fiscal year; XMLA, the data APIs and the assistant
+    asking a model in its own terms; an installation that follows a branch applying the models'
+    files; and, in the interface, the «Used by» list, the counts in the lists and the «Use in a
+    dashboard» and «Use in a report» shortcuts (the routes `GET /semantic-models/{id}/used-by` and
+    `GET /semantic-models/{id}/publish-impact` exist already).
   - **A model as a JSON file, and in Git.** **Export as JSON** (the designer, a version, Explore's
     row menu) writes the model with a label for each datasource and folder it names, and **New →
     Import a semantic model…** matches them here in a window before anything is written, as a draft,
@@ -61,6 +69,52 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
     With Git on in **Administration → Git**, every publication of a model is a commit of its file in
     the same repository as the flows (`….tabularia-semantic-model.json`). No database change.
     Guide: [Semantic models](docs/capabilities/semantic-models.md#export-import-and-git).
+  - **Measures that look outside their cell** (models only; a report refuses them with a sentence):
+    `TOTAL`, `PERCENT`, `UNFILTERED`, `RUNNING`, `PREVIOUS`, `PREVIOUSYEAR`, `YTD` and
+    `PREVIOUSYEAR(YTD(…))`. They are right for every measure (the total of a distinct count is the
+    distinct count of all the rows), never show a row the asker's rules hide, and a question can ask
+    for up to six different views. [Measures](docs/capabilities/semantic-models.md#measures);
+    [in a report](docs/capabilities/report-functions.md#reports-and-models).
+  - **Time functions and the day in the rows.** With the day in the rows, an attribute that is the
+    day of the date in another form (a weekday, the label of a period, a column of a calendar joined
+    by the date's single column, also when the date is on the facts and the calendar is joined
+    through them) is no key of the year before and no partition of the running total; an
+    expression that reads columns the date does not decide (the days of a delivery, an `IF` between
+    the date and a region) is a partition of the year to date and a key of the year before. Two
+    warnings, `ytd_attribute_taken_for_calendar` and `previous_year_period_is_the_attribute`, say
+    where the answer may mislead; they change no result.
+  - **Attributes and joins.** Hierarchies to drill down (a date gets its own), **Sort by** an
+    attribute, the columns of a pivot, one table in several roles, many-to-many through a bridge
+    table (up to 4 in a model), joins drawn only by drag, and `COUNT` among a column's quick aggregates.
+  - **Aggregates.** A materialized model writes its joined table summed at the grains the author
+    chooses (up to 20), and a question reads the smallest that answers it, with the same answer.
+  - **A model chooses its engine** (ClickHouse, chDB, BigQuery, DuckDB, or the installation's default),
+    and **Stop** halts a long question on the engine's server too, not only on the page.
+  - **The table of a model with row rules is protected.** Read directly (Explore, a flow, a SQL
+    script, a notebook, the dataset of a report or a dashboard, a copy, a contract, the dbt export),
+    it is read only by whoever has `*` on every rule, administrators included. Data APIs, share links,
+    notebook apps, Pushmail and the AI services never read it. The tables of earlier runs and of a
+    model in the trash stay protected.
+  - **Dashboards, reports and Pushmail read a model.** A fifth kind of dataset asks a published
+    model as the person who looks (the row rules, audited). A measure that does not add up is never
+    added up again («Ask the model at this grain», «Add the total»); a click or a parameter is a
+    filter of the model's question, across every tile of the same model; a tile whose rules hide
+    every row says so; Excel keeps `SUBTOTAL` only for what adds up. A scheduled send of a model
+    with row rules goes only to recipients entitled to at least the scheduler's rows, checked at the
+    save and at every run, and a share link of a document that reads a model with row rules is refused.
+    `SEMANTIC__DATASET_MAX_ROWS` (1,000,000) and
+    `SEMANTIC__DATASET_SECONDS` (120) bound a dataset (chart `semantic.datasetMaxRows`,
+    `semantic.datasetSeconds`). A model a dashboard or a report reads cannot be deleted or moved; a
+    dataset's fields carry the model's format when a report can write it.
+    [Semantic models in dashboards and reports](docs/capabilities/semantic-models.md#in-dashboards-and-reports).
+  - **Faster.** A materialized model's wide table is written sorted by the rules' attributes and the
+    main date. On an external ClickHouse a MergeTree copy with skipping indexes is made from 200,000
+    rows (`CLICKHOUSE_EXTERNAL__MATERIALIZE_MODEL_MIN_ROWS`; it needs `CREATE`, and is best effort),
+    and the server's query cache serves an answer again for 30 seconds
+    (`CLICKHOUSE_EXTERNAL__QUERY_CACHE_SECONDS`, servers 24.4 and newer). DuckDB reads the footer of a
+    parquet file once and can keep files on the pod's disk (`previewWorker.parquetCache.maxBytes`, off).
+  - The kind guide has an optional step 16: a semantic model on the sample data, asked, written as a table
+    and kept to a second person's rows.
 
 - **Explore shows a folder as cards.** A switch beside the filter turns the list into cards: the
   subfolders in a row on top, then the objects grouped by kind, each with its icon, name and state.
@@ -76,15 +130,21 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   points below, what a report or a dashboard over ordinary datasets shows has not changed since
   1.5.3 (a test compares the tiles, the PDF, the Excel sheets and the Pushmail body with the ones
   1.5.3 gave). The changes that do reach people who do not use the models are these, all wanted:
-  - A **sum of integers** is made in 128 bits on every engine: the sum of a `UInt64` column comes out as
-    an `Int64`, and a sum that does not fit an `Int64` is an error naming the column, where it used to be
-    a wrong number (see above).
+  - A **sum of integers** is made in 128 bits on every engine (see above).
   - The **CSV export** (of a datasource, of a database's query, and the email destination when it sends
     CSV) writes an apostrophe before a text cell that begins with `=`, `+`, `-`, `@`, a tab or a carriage
     return, so Excel does not read it as a formula. Numbers are untouched, and so are texts made only of
     digits and separators (`-5`, `+39 02 1234`, `(1,5)`); so is every other format (Excel, Parquet, JSON).
   - On ClickHouse, `s3()` is given the **structure** of the file (its columns, all `Nullable`) when it is
-    known, instead of reading the file's footer at every statement.
+    known, instead of reading the file's footer at every statement, and consecutive filters are one
+    `WHERE`. A preview's label travels in the **query id** (`tab-prev:…`) instead of `log_comment`, so that
+    ClickHouse's query cache is not defeated by it.
+  - **DuckDB writes its outputs and the step cache in ZSTD**, with row groups of up to 1,000,000 rows
+    (`ENGINE__OUTPUT_ROW_GROUP_ROWS`; a wide table's groups are cut to about 10 million cells). Files
+    written before stay as they are and are replaced by the next run. The writer holds a row group in
+    memory outside DuckDB's own limit, about 20 bytes a cell, so at most some 200 MB.
+  - The new ClickHouse defaults for the questions of **semantic models** (a copy of a model's wide table,
+    the server's query cache) touch nothing else: a flow, a dataset or a dashboard of another kind reads as before.
   - A report that uses `TOTAL`, `UNFILTERED`, `PREVIOUSYEAR` or `YTD` now says «TOTAL is only available
     in a semantic model» (they are functions of a model's measures), where it said «unknown function».
   - On an external ClickHouse server (23.6 or later) the queries run with `session_timezone = 'UTC'`, as
@@ -99,8 +159,10 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
     dict keys, a value split in two placeholders): the sources a body reads are the ones written
     in it. A `sql` node's intermediate result has a row ceiling in a preview; a `FORMAT`
     clause is refused on ClickHouse and chDB with a message of its own (date-format functions are
-    not); a `SETTINGS` clause is allowed, as in 1.5.3 (`… LEFT JOIN … SETTINGS join_use_nulls = 1`);
-    a CSV export neutralises cells that Excel would read as formulas (see above); the internal
+    not); a `SETTINGS` clause is allowed, as in 1.5.3 (`… LEFT JOIN … SETTINGS join_use_nulls = 1`), except
+    `format_schema`, `format_template_resultset`, `format_template_row` and `allow_introspection_functions`,
+    which name a file of the server or open its introspection;
+    the internal
     copy and delete refuse keys that climb out of their folder; the worker no longer logs the
     operations' values.
   - Data APIs: an error of the pod no longer carries the storage's signed link; XMLA shows only the
@@ -145,9 +207,11 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
     its form; batches never wait for it but for the swap of the list. At the ceiling all the same
     the consumer waits for a merge instead of stopping (`409 full`). The engine's `append-part`
     answers the ceiling with 409, no longer 422 ([spec](docs/specs/stream-compaction.md)).
+  - The consumers' image, `tabularia-stream`, is **not published** on Docker Hub yet: build it from
+    `gateway-go/stream/Dockerfile` and set it in the chart (`image.stream`, with `streams.enabled: true`).
 
 - **The API reference covers every route.** `/api/docs` and `/openapi.json` now describe the
-  125 operations the Go gateway serves on its own (publication, flow tests, a flow's JSON file,
+  152 operations the Go gateway serves on its own (publication, flow tests, a flow's JSON file,
   Git, sharing, data APIs, streams, the trash, models), and the routes whose behaviour changed
   (Run now runs the published version, `draft=1`). Their schemas are drawn from the code; tests
   check every recorded answer against the reference, every route's authentication, and that the
@@ -173,8 +237,7 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   - Renaming or moving a published flow, or a folder holding published flows, queues the move of
     the file at once.
   - The folder's marker holds the installation's id (`git.writerId`, else a print of the first
-    encryption key; with a rotated key any configured key's print is accepted). A copy of the
-    database started with the same key is not told apart: switch Git off on it first.
+    encryption key; with a rotated key any configured key's print is accepted).
   - The exported file carries `exported_from.installation`. An import matches by id only a file
     from the same installation; following, a file's identity is (installation, flow id), so a
     rebuilt development keeps the flows' schedules and history.

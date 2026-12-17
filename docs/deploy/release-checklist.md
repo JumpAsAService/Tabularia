@@ -235,6 +235,49 @@ runs the deploy; the product changes are in `CHANGELOG.md`.
    (append and delete and insert into a datasource, delete and insert into a table): while a
    gateway, an engine or a worker of 1.5.2 still runs, such a run is refused or fails with a
    sentence and changes nothing.
+   **New in 1.5.4:** revisions 0052 to 0058 (chart 2.11.0). Take the backup of step 2: revision 0058
+   can stop the upgrade and rewrites the e-mails in lower case, which no rollback gives back.
+   - **0052 (`flow_publish`)** gives every flow a published version equal to its current
+     definition, so nothing changes in what runs. From then on **saving a flow no longer changes
+     what runs**: the schedule, the flow groups, «Run now» and the API (`POST /flows/{id}/run-now`)
+     run the published version. A script or a CI job that saves a flow through the API and then
+     runs it must publish it first (`POST /flows/{id}/publish`), or the run is the old version (a
+     flow never published answers 409). A rollback to 1.5.3 runs the drafts again, the changes
+     nobody published included.
+   - **0053 `flow_tests`, 0054 `flow_git`, 0055 `flow_git_follow`, 0056 `stream_events` and 0057
+     `semantic_models`** only add tables and columns. Git stays off until an administrator
+     configures it in **Administration → Git**; the semantic models are a preview, off.
+   - **0058 stops the upgrade, listing them, when two accounts have the same e-mail but for upper case
+     or blanks.** It merges nothing and changes nothing. Look for them before upgrading, in the
+     metadata database:
+     `SELECT lower(trim(email)), array_agg(id ORDER BY id), array_agg(email ORDER BY id) FROM users
+     GROUP BY 1 HAVING count(*) > 1;`
+     For each pair, delete the account that should not stay (**Administration → Users**) or change
+     its address in SQL. With Helm, if it stops, the new pods stay in `Init:Error` (then
+     `Init:CrashLoopBackOff`) while the old ones keep serving: correct the accounts and the pods try
+     again. With Compose the `ai` service, which migrates the schema at its start, does not become
+     healthy and the gateway waits for it: read `docker compose logs ai`.
+   - **Single sign-on.** A new account is made from the `email` claim only when the identity
+     provider declares it verified (`email_verified`), and an existing account is linked by its
+     e-mail only then; a provider that sends no `email_verified` creates no account. Keycloak: tick
+     **Email verified** on the users. Microsoft Entra ID, whose tokens have no `email`: set
+     `OIDC__EMAIL_FROM_USERNAME=true` (`oidc.emailFromUsername`).
+   - **New variables, all optional:** `SEMANTIC__PREVIEW_ENABLED` (`false`),
+     `SEMANTIC__DATASET_MAX_ROWS` (1,000,000), `SEMANTIC__DATASET_SECONDS` (120);
+     `OIDC__EMAIL_FROM_USERNAME` (`false`); `GIT__CA_FILE` (`git.caCert`), `GIT__ALLOW_HTTP` (`false`),
+     `GIT__WRITER_ID`, `GIT__COMMITTER_NAME`, `GIT__COMMITTER_EMAIL`;
+     `ENGINE__OUTPUT_ROW_GROUP_ROWS` (1,000,000), `ENGINE__PARQUET_CACHE_DIR` and
+     `ENGINE__PARQUET_CACHE_MAX_BYTES` (`previewWorker.parquetCache.maxBytes`, 0 = off, in bytes). On
+     an external ClickHouse two are **on** by default and touch only the semantic models:
+     `CLICKHOUSE_EXTERNAL__MATERIALIZE_MODEL_MIN_ROWS` (200,000; it needs `CREATE`, and a refusal is
+     skipped without an error) and `CLICKHOUSE_EXTERNAL__QUERY_CACHE_SECONDS` (30; servers 24.4 and newer).
+   - **Behaviour for every installation.** On an external ClickHouse (23.6 or later) and on chDB, the
+     queries run in UTC: `toDate`, `toYear` of a date-time, `today()` and `now()` in hand-written SQL
+     move to UTC. A preview's label travels in the query id (`tab-prev:…`), no longer in
+     `log_comment`. DuckDB writes its outputs in ZSTD with row groups of up to 1,000,000 rows: the
+     writer holds a row group in memory outside DuckDB's limit, some 20 bytes a cell, so up to about
+     200 MB.
+   - **Images:** the usual five change; `tabularia-stream` is still not published.
 4. **SQL Server.** The published backend images no longer contain the SQL Server
    driver (since 1.1.1): it is Microsoft's, under Microsoft's licence, and an AGPL
    image cannot carry it. If you have SQL Server connections, build or extend the
@@ -244,6 +287,11 @@ runs the deploy; the product changes are in `CHANGELOG.md`.
    not installed», and nothing else is affected.
 
 ## Rollout order
+
+**From 1.5.3 to 1.5.4:** the backup and the check of the e-mails above, then the migration step and
+the rest together. A new gateway calls new endpoints of the engine (flow tests, semantic models):
+until the engine and the workers have rolled, creating a test or asking a model may fail. With the
+Compose stack of `infrastructure/`: `git pull`, then `docker compose up -d --build`.
 
 **From 1.4.2, 1.4.3 or 1.4.4 to a later 1.4.x:** replace the images; nothing depends on the order.
 
@@ -333,6 +381,9 @@ below, gateway first, is for an upgrade from 1.0.x.
    with the Compose stack, `docker compose ps` shows `gateway` and `ai` `(healthy)`.
    Ask the assistant a question where an AI model is enabled: the answer comes through
    the AI service. From 1.4.2 with scripting on, two `egress-proxy` pods run too.
+8. **From 1.5.4.** The settings menu says 1.5.4. Open a flow: the editor says «Published».
+   **Administration → Git** opens, off. **New** offers no «Semantic model» while the preview is off;
+   switched on in **Administration → Settings** and the page reloaded, it does.
 
 ## Known limits to tell users
 
