@@ -7,8 +7,9 @@ runs the deploy; the product changes are in `CHANGELOG.md`.
 
 1. **Schema.** Database migrations are a step of their own, run before the new
    gateways start: `python -m app.db.migra` from the new gateway image (the Helm
-   chart runs it as an init container; in a compose deployment it is a one-shot
-   service the gateways wait for). It applies the Alembic revisions in one
+   chart runs it as an init container; with the repository's compose file the AI
+   service applies it at its start and the Go gateway waits for that service to be
+   healthy). It applies the Alembic revisions in one
    transaction under a Postgres advisory lock, then checks the database against
    the models and rolls everything back on any difference. A gateway refuses to
    start on a database behind its code. Revisions go forward only and are written
