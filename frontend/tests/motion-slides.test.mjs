@@ -1,0 +1,91 @@
+// The three slides that show where something went: the mark of a chosen tab
+// (composables/slideMark.ts, plugins/roving.ts), the Home's widgets (composables/boardSlide.ts),
+// and the mark an Output node wears when its run has gone well.
+// Run: npm test
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { register } from 'node:module'
+import { readFileSync } from 'node:fs'
+
+register('./alias-hooks.mjs', import.meta.url)
+const M = await import('../composables/slideMark.ts')
+const B = await import('../composables/boardSlide.ts')
+const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
+
+test('the copy starts exactly over the old item', () => {
+  assert.equal(M.slideFrom({ left: 10, top: 5, width: 50, height: 20 }, { left: 110, top: 5, width: 100, height: 20 }), 'translate(-100px, 0px) scale(0.5, 1)')
+})
+
+test('only a press of the pointer slides: not the keyboard, a change made by the page, or reduced motion', () => {
+  assert.equal(M.slides(M.pressed(1, 1000), 1010, false), true)
+  assert.equal(M.slides(M.pressed(0, 1000), 1010, false), false) // Enter, Space, .click()
+  assert.equal(M.slides(-Infinity, 1010, false), false) // nobody pressed
+  assert.equal(M.slides(M.pressed(1, 1000), 5000, false), false) // an old press
+  assert.equal(M.slides(M.pressed(1, 1000), 1010, true), false)
+})
+
+test('a colour that would hide the words is told from a tint, as each browser writes it', () => {
+  for (const c of ['transparent', 'rgba(0, 0, 0, 0)', 'rgba(79, 140, 255, 0.1)', 'color(srgb 0.1 0.2 0.3 / 0.12)']) assert.equal(M.seeThrough(c), true, c)
+  for (const c of ['rgb(20, 25, 38)', 'rgba(20, 25, 38, 1)', 'color(srgb 0.1 0.2 0.3)']) assert.equal(M.seeThrough(c), false, c)
+})
+
+test('the top bar: the mark waits for the page the press leads to, and for no other', () => {
+  globalThis.window = { matchMedia: () => ({ matches: false }) }
+  const link = { pathname: '/runs' }
+  const on = { getBoundingClientRect: () => ({ left: 1, top: 2, width: 3, height: 4 }) }
+  const press = (more = {}) => ({ button: 0, target: { closest: () => link }, currentTarget: { querySelector: () => on }, ...more })
+  let asked = 0
+  const bar = { querySelector: () => { asked++; return null } }
+  const slid = (e, path, byPointer = true) => { asked = 0; if (byPointer) M.pointBar(); M.leaveBar(e); M.arriveBar(bar, path); return asked > 0 }
+  assert.equal(slid(press(), '/runs'), true)
+  M.arriveBar(bar, '/runs'); assert.equal(asked, 2) // once: the next bar has nothing to take over
+  assert.equal(slid(press(), '/flows'), false) // the page changed its mind (a redirect)
+  assert.equal(slid(press({ detail: 1 }), '/runs', false), false) // Enter on the link: Firefox counts it as one click
+  for (const k of ['ctrlKey', 'metaKey', 'shiftKey', 'altKey']) assert.equal(slid(press({ [k]: true }), '/runs'), false, k) // a new tab
+  assert.equal(slid(press({ currentTarget: { querySelector: () => null } }), '/runs'), false) // from the Home: no link is on
+  assert.equal(slid(press({ target: { closest: () => null } }), '/runs'), false) // a menu's button
+  delete globalThis.window
+})
+
+test('the board: who moved slides from where it was, not who stands still, has just come, or is under the hand', () => {
+  const before = new Map([['a', { left: 0, top: 0 }], ['b', { left: 100, top: 0 }], ['c', { left: 0, top: 50 }], ['gone', { left: 9, top: 9 }]])
+  const after = new Map([['a', { left: 0, top: 80 }], ['b', { left: 100, top: 0.4 }], ['c', { left: 200, top: 50 }], ['new', { left: 5, top: 5 }]])
+  assert.deepEqual([...B.shifts(before, after)], [['a', { x: 0, y: -80 }], ['c', { x: -200, y: 0 }]])
+  assert.deepEqual([...B.shifts(before, after, 'c').keys()], ['a'])
+})
+
+test('the Home slides only while it is being arranged, by the pointer, and with motion allowed', () => {
+  const home = read('pages/index.vue')
+  assert.match(home, /@keydown\.capture="lastInput\(true\)" @pointerdown\.capture="lastInput\(false\)"/)
+  assert.match(home, /if \(!el \|\| !editing\.value \|\| byKeyboard \|\| window\.matchMedia\('\(prefers-reduced-motion: reduce\)'\)\.matches\) return/)
+})
+
+test('the durations are the tokens the comments name', () => {
+  const css = read('assets/main.css')
+  assert.equal(M.SLIDE_MS, Number(css.match(/--dur-2: ([\d.]+)s/)[1]) * 1000)
+  assert.ok(B.BOARD_MS <= 220)
+  const ease = css.match(/--ease-out: (cubic-bezier\([^)]*\))/)[1]
+  for (const f of ['slideMark', 'boardSlide']) assert.ok(read(`composables/${f}.ts`).includes(`'${ease}'`), f)
+})
+
+test('an Output node is marked when its own run succeeds, and an e-mail that may fail in silence is not', () => {
+  const editor = read('components/FlowEditor.vue')
+  const poll = editor.slice(editor.indexOf('async function pollRun('))
+  assert.match(poll.slice(poll.indexOf("'SUCCESS'"), poll.indexOf("'FAILURE'")), /if \(nodeId\) tick\(\[nodeId\]\)/)
+  assert.match(editor, /pollRun\(launched\.id, label, node\.id\)/)
+  assert.match(editor, /pollRun\(launched\.id, t\('flowEditor\.emailTestLabel'\)\)/) // a trial writes nothing
+  assert.match(editor, /tick\(outputNodes\(\)\.filter\(\(n\) => n\.data\?\.stopOnFailure !== false\)/)
+  // the wave and the drawing are motion; the mark itself is there without them
+  const css = read('assets/main.css')
+  const still = css.slice(css.indexOf('.node-tick {'), css.indexOf('@media', css.indexOf('.node-tick {')))
+  assert.doesNotMatch(still, /animation/)
+})
+
+test('a step is ticked when a preview has just put it in the cache, not for how a flow is found', () => {
+  const editor = read('components/FlowEditor.vue')
+  assert.match(editor, /if \(afterPreview && \(cacheKnown \|\| flowId\.value === null\)\) tick\(res\.cached\.filter\(\(id\) => cachedAs\.get\(id\) !== chainOf\.get\(id\)\)\)/)
+  const after = editor.slice(editor.indexOf('function cacheCheckAfterPreview'), editor.indexOf('function cacheCheckAfterPreview') + 300)
+  assert.match(after, /scheduleCacheStatus\(1500, true, true\)/)
+  assert.match(after, /refreshCacheStatus\(true, true\)/)
+  assert.match(editor, /watch\(\[currentSnap, flowEngine\], \(\) => scheduleCacheStatus\(\)\)/)
+})

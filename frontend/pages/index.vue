@@ -32,6 +32,7 @@ import HomeRunsByDay from '~/components/home/HomeRunsByDay.vue'
 import HomeSessions from '~/components/home/HomeSessions.vue'
 import HomeShortcuts from '~/components/home/HomeShortcuts.vue'
 import { GRID_GAP_PX, GRID_ROW_PX, MEDIUM_FROM_PX, WIDE_FROM_PX, cellsOf, columnsOf, gridWidth, placeTiles, type GridBox, type GridWidth } from '~/composables/dashboardGrid'
+import { slideBoard, spotsOf } from '~/composables/boardSlide'
 import {
   HOME_TYPES, added, bodyOf, greetingKey, homeHistory, knownWidgets, moved, removed, resized, tilesOf, withOptions,
   type HomeAnswer, type HomeWidget,
@@ -308,6 +309,18 @@ function onUp() {
   change(next, now ? where(now) : '', was.base)
 }
 
+// ── what a change moves slides to its new place (composables/boardSlide.ts) ──
+// Not from the keyboard (arrows, Ctrl+Z), where it is there at once, nor under reduced motion.
+let byKeyboard = false
+const lastInput = (keyboard: boolean) => { byKeyboard = keyboard }
+watch(widgets, async () => {
+  const el = board.value
+  if (!el || !editing.value || byKeyboard || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  const before = spotsOf(el) // the page still shows the layout of before
+  await nextTick()
+  if (board.value === el) slideBoard(el, before, dragging.value)
+})
+
 onMounted(() => {
   queries = [WIDE_FROM_PX, MEDIUM_FROM_PX].map((px) => window.matchMedia(`(min-width: ${px}px)`))
   queries.forEach((q) => q.addEventListener('change', measure))
@@ -327,7 +340,7 @@ onBeforeUnmount(() => {
 <template>
   <AppShell>
     <BannerBar />
-    <div class="home" data-tour="home-widgets" @keydown="onPageKey">
+    <div class="home" data-tour="home-widgets" @keydown.capture="lastInput(true)" @pointerdown.capture="lastInput(false)" @keydown="onPageKey">
       <header class="home-head">
         <div class="hello">
           <h1>{{ greeting }}</h1>

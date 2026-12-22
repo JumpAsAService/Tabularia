@@ -230,7 +230,7 @@ const dailyTotal = computed(() =>
           <span class="day-title">{{ selectedDay ? fmtDayIT(selectedDay) : '' }}</span>
         </template>
       </div>
-      <div v-if="view === 'calendar'" v-roving class="segmented" role="radiogroup" :aria-label="$t('appKeys.period')">
+      <div v-if="view === 'calendar'" v-roving.slide class="segmented" role="radiogroup" :aria-label="$t('appKeys.period')">
         <button
           v-for="r in RANGES"
           :key="r.days"

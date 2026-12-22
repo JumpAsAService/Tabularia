@@ -157,7 +157,7 @@ async function act(a: DataApiAdminRow, what: 'pause' | 'delete') {
         <div class="list-head">
           <h3>{{ $t('dataApiAdmin.count', { n: rows.length }, rows.length) }}</h3>
           <div class="tools">
-            <div v-roving class="seg" role="radiogroup" :aria-label="$t('dataApiAdmin.filter')">
+            <div v-roving.slide class="seg" role="radiogroup" :aria-label="$t('dataApiAdmin.filter')">
               <button type="button" class="mini" role="radio" :class="{ on: filter === 'all' }" :aria-checked="filter === 'all'" @click="filter = 'all'">{{ $t('dataApiAdmin.all') }}</button>
               <button type="button" class="mini" role="radio" :class="{ on: filter === 'active' }" :aria-checked="filter === 'active'" @click="filter = 'active'">{{ $t('dataApiAdmin.activeOnly') }}</button>
             </div>

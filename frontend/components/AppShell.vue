@@ -10,6 +10,7 @@ import { useScriptingEditor } from '~/composables/useScripting'
 import { useRegistriesEditor } from '~/composables/useRegistries'
 import { useModelGroups } from '~/composables/useModelGroups'
 import { useTour } from '~/composables/useTour'
+import { arriveBar, leaveBar, pointBar } from '~/composables/slideMark'
 // The app's shell: navbar with brand, sections and user. The pages use it as a wrapper
 // (<AppShell>…content…</AppShell>); the editor stays full screen.
 import { computed, onMounted, ref, nextTick, type Component } from 'vue'
@@ -114,6 +115,9 @@ const scriptingEditor = useScriptingEditor()
 const registriesEditor = useRegistriesEditor()
 const modelGroups = useModelGroups()
 onMounted(() => { scriptingEditor.load(); registriesEditor.load(); modelGroups.load() })
+// the current page's mark slides over from the link of the page before
+const bar = ref<HTMLElement | null>(null)
+onMounted(() => { if (bar.value) arriveBar(bar.value, route.path) })
 
 // The list of keys (the keyboard button beside the gear, and «?»): the keys of everywhere
 // and whatever the page on screen declared. This bar's button is where the list opens.
@@ -235,7 +239,7 @@ onMounted(async () => {
         <BrandMark :size="28" /> <span class="brand-name">Tabularia</span>
       </NuxtLink>
 
-      <nav class="mainnav" @wheel="navWheel">
+      <nav ref="bar" class="mainnav" @wheel="navWheel" @pointerdown.capture="pointBar" @click.capture="leaveBar">
         <template v-for="i in items" :key="isMenu(i) ? i.menu : i.to">
           <div v-if="isMenu(i)" class="menuwrap">
             <button
@@ -470,6 +474,9 @@ onMounted(async () => {
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
   scrollbar-gutter: auto;
+  /* the mark on its way lies under the words (composables/slideMark.ts) */
+  position: relative;
+  isolation: isolate;
 }
 .mainnav::-webkit-scrollbar { height: 6px; }
 .mainnav::-webkit-scrollbar-track { background: transparent; }

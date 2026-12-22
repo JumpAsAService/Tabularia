@@ -332,6 +332,20 @@ provide('nodeStats', nodeStats)
 // copy can give way to previews, expire after a day, or come from another user.
 const cachedNodes = reactive(new Set<string>())
 provide('nodeCached', cachedNodes)
+
+// ── A tick on the node, for as long as the bar says an outcome that went well: an Output whose
+// run has succeeded, a step whose copy a preview has just put in the cache ──
+const tickedNodes = reactive(new Set<string>())
+provide('nodeTicked', tickedNodes)
+const tickTimers = new Map<string, ReturnType<typeof setTimeout>>()
+function tick(ids: string[]) {
+  for (const id of ids) {
+    clearTimeout(tickTimers.get(id))
+    tickedNodes.add(id)
+    tickTimers.set(id, setTimeout(() => { tickedNodes.delete(id); tickTimers.delete(id) }, STATUS_OK_MS))
+  }
+}
+onUnmounted(() => tickTimers.forEach((timer) => clearTimeout(timer)))
 let cacheAsked = ''
 let cacheTimer: number | undefined
 let cacheLateTimer: number | undefined
@@ -366,18 +380,27 @@ function syncCachedEdges() {
 // same ids and no class, and nothing else would say they are to be marked again.
 watch(() => edgeCacheKey(getEdges.value, cachedNodes), syncCachedEdges)
 
-async function refreshCacheStatus(force = false) {
+// The first answer about a flow says how things stand, not what has just happened; and only the
+// check after a preview may tick: an undo that brings back a step cached before has copied nothing.
+let cacheKnown = false
+let cachedAs = new Map<string, string>() // each cached node → the chain its copy is of: a step changed and computed again has a new one
+async function refreshCacheStatus(force = false, afterPreview = false) {
   const chains = cacheChains()
   const asked = JSON.stringify([flowEngine.value, chains])
   if (!force && asked === cacheAsked) return
   cacheAsked = asked
   if (!chains.length) {
     cachedNodes.clear()
+    cachedAs.clear()
     return
   }
   try {
     const res = await api.cacheStatus({ engine: flowEngine.value, chains })
     if (asked !== cacheAsked) return // the flow changed meanwhile: a newer answer is coming
+    const chainOf = new Map(chains.map((c) => [c.node_id, JSON.stringify(c)]))
+    if (afterPreview && (cacheKnown || flowId.value === null)) tick(res.cached.filter((id) => cachedAs.get(id) !== chainOf.get(id)))
+    cachedAs = new Map(res.cached.map((id) => [id, chainOf.get(id) ?? '']))
+    cacheKnown = true
     cachedNodes.clear()
     for (const id of res.cached) cachedNodes.add(id)
     syncCachedEdges()
@@ -386,17 +409,17 @@ async function refreshCacheStatus(force = false) {
   }
 }
 
-function scheduleCacheStatus(delay = 600, force = false) {
+function scheduleCacheStatus(delay = 600, force = false, afterPreview = false) {
   window.clearTimeout(cacheTimer)
-  cacheTimer = window.setTimeout(() => refreshCacheStatus(force), delay)
+  cacheTimer = window.setTimeout(() => refreshCacheStatus(force, afterPreview), delay)
 }
 
 // a preview's copy runs after its answer, at the lowest priority: ask again a little
 // later, and once more after a while for a busy worker
 function cacheCheckAfterPreview() {
-  scheduleCacheStatus(1500, true)
+  scheduleCacheStatus(1500, true, true)
   window.clearTimeout(cacheLateTimer)
-  cacheLateTimer = window.setTimeout(() => refreshCacheStatus(true), 8000)
+  cacheLateTimer = window.setTimeout(() => refreshCacheStatus(true, true), 8000)
 }
 onUnmounted(() => {
   window.clearTimeout(cacheTimer)
@@ -3598,6 +3621,8 @@ async function pollOrchestration(runId: number) {
     if (token !== pollToken) return
     if (run.status === 'SUCCESS') {
       setStatus(t('flowEditor.orchestrationCompleted'), 'ok')
+      // an e-mail that may fail without stopping the flow says nothing of itself here
+      tick(outputNodes().filter((n) => n.data?.stopOnFailure !== false).map((n) => n.id))
       refreshDatasources()
       return
     }
@@ -3746,7 +3771,7 @@ async function executeOutputRuns() {
           mirror,
         })
         setStatus(`${label}: ${t('flowEditor.outputRunStarted', { id: launched.id })}`, 'busy')
-        void following(() => pollRun(launched.id, label))
+        void following(() => pollRun(launched.id, label, node.id))
       } catch (e) {
         // 409 duplicate name / 403 permissions: the dialog stays open on the error
         runDialogError.value = `${label}: ${errMessage(e)}`
@@ -3767,7 +3792,7 @@ onUnmounted(() => {
   pollToken++
 })
 
-async function pollRun(runId: number, label = '') {
+async function pollRun(runId: number, label = '', nodeId = '') {
   const token = pollToken // captures the current cycle (bumped by executeRun*)
   const prefix = label ? `${label}: ` : ''
   // ~1.5s * 2400 ≈ 1h, aligned with the engine's task_time_limit
@@ -3794,6 +3819,7 @@ async function pollRun(runId: number, label = '') {
         } catch { /* unreadable summary: the base message stays */ }
       }
       setStatus(`${prefix}${t('flowEditor.completedRows', { rows: run.rows_written })}${target}`, 'ok')
+      if (nodeId) tick([nodeId])
       if (run.datasource_id) refreshDatasources() // usable in the picker at once
       return
     }
@@ -4001,7 +4027,7 @@ async function pollTask(id: string) {
         @mousedown="startPanelResize"
         @keydown="panelKeys"
       />
-      <div v-if="aiReady" v-roving data-fin="tabs" class="panel-tabs" role="tablist" :aria-label="$t('flowAssistant.panelTabs')">
+      <div v-if="aiReady" v-roving.slide data-fin="tabs" class="panel-tabs" role="tablist" :aria-label="$t('flowAssistant.panelTabs')">
         <button
           type="button"
           role="tab"
@@ -4093,7 +4119,7 @@ async function pollTask(id: string) {
         @keydown="viewKeys"
       />
       <div class="viewhead">
-      <div v-roving.main data-fin="tabs" class="viewtabs" role="tablist" :aria-label="$t('appKeys.viewTabs')">
+      <div v-roving.main.slide data-fin="tabs" class="viewtabs" role="tablist" :aria-label="$t('appKeys.viewTabs')">
         <button
           role="tab"
           :class="{ active: viewTab === 'table' }"

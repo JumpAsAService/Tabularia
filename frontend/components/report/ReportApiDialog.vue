@@ -122,7 +122,7 @@ watch(() => props.copied, (c) => { if (c && props.open) shownCopied() })
     <div class="api">
       <p class="lead muted">{{ $t('report.apiLead') }}</p>
 
-      <div v-roving class="fmt" role="radiogroup" :aria-label="$t('report.apiFormat')">
+      <div v-roving.slide class="fmt" role="radiogroup" :aria-label="$t('report.apiFormat')">
         <span class="lbl">{{ $t('report.apiFormat') }}</span>
         <button
           v-for="f in FORMATS"
@@ -149,7 +149,7 @@ watch(() => props.copied, (c) => { if (c && props.open) shownCopied() })
 
       <div class="block">
         <span class="head">
-          <span v-roving class="fmt" role="radiogroup" :aria-label="$t('report.apiExample')">
+          <span v-roving.slide class="fmt" role="radiogroup" :aria-label="$t('report.apiExample')">
             <button
               v-for="l in LANGS"
               :key="l.id"

@@ -174,7 +174,7 @@ async function runFromPanel() {
       @change="emit('update', { label: ($event.target as HTMLInputElement).value.trim() || t('scripting.node.title') })"
     />
 
-    <div v-roving class="mode" role="radiogroup" :aria-label="$t('scripting.node.source')">
+    <div v-roving.slide.under class="mode" role="radiogroup" :aria-label="$t('scripting.node.source')">
       <button type="button" role="radio" :aria-checked="!byRef" :class="{ on: !byRef }" :disabled="readOnly" @click="setMode('inline')">
         {{ $t('scripting.node.sourceInline') }}
       </button>
@@ -314,7 +314,7 @@ label { font-size: 12px; color: var(--muted); }
 .error { overflow-wrap: anywhere; }
 details summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .log { margin: 6px 0 0; max-height: 220px; overflow: auto; font-size: 11px; padding: 6px; border-radius: var(--radius-small); background: var(--bg-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
-.mode { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--border); border-radius: var(--radius-control); overflow: hidden; }
+.mode { position: relative; isolation: isolate; display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--border); border-radius: var(--radius-control); overflow: hidden; }
 .mode button { border: 0; border-radius: 0; background: transparent; padding: 5px 8px; font-size: 12px; color: var(--muted); }
 .mode button.on { background: var(--panel-2); color: var(--text); font-weight: 600; }
 .saved-inputs { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }

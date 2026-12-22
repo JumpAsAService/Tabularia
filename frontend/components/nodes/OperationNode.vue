@@ -6,6 +6,7 @@ import { useI18n } from 'vue-i18n'
 import { opMeta } from '~/composables/useOpIcons'
 import { opSummary } from '~/composables/opSummary'
 import { useNodeStats } from '~/composables/useNodeStats'
+import NodeTick from '~/components/nodes/NodeTick.vue'
 
 const props = defineProps<{ id: string; data: any }>()
 const { t } = useI18n()
@@ -13,6 +14,9 @@ const stats = useNodeStats(() => props.id, inject, t)
 // the result of this node is in the step cache: the nodes after it start from here
 const cachedNodes = inject<Set<string>>('nodeCached', new Set())
 const cached = computed(() => cachedNodes.has(props.id))
+
+// its result has just been copied there, after a preview
+const ticked = inject<Set<string>>('nodeTicked', new Set())
 
 const isJoin = computed(() => props.data?.opType === 'join')
 const isUnion = computed(() => props.data?.opType === 'union')
@@ -29,7 +33,7 @@ const summary = computed(() => opSummary(props.data?.opType ?? '', props.data?.p
 <template>
   <div
     class="node node-op"
-    :class="{ 'node-join': needsRight, 'node-cached': cached }"
+    :class="{ 'node-join': needsRight, 'node-cached': cached, ticked: ticked.has(id) }"
     :style="{ '--node-accent': meta.color }"
     data-tour="node-op"
   >
@@ -68,6 +72,8 @@ const summary = computed(() => opSummary(props.data?.opType ?? '', props.data?.p
     <!-- the step before is over the cache cap: this one is computed again at every preview.
          A quiet mark on the border; the preview's summary and the panel say it in words -->
     <span v-if="stats?.noCache" class="node-mark-nocache" :title="stats.noCache" role="img" :aria-label="stats.noCache"><RefreshCw :size="9" /></span>
+
+    <NodeTick :on="ticked.has(id)" />
 
     <Handle id="out" type="source" :position="Position.Right" />
   </div>

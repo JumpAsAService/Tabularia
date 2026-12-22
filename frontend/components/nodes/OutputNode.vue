@@ -6,11 +6,15 @@ import { useI18n } from 'vue-i18n'
 import { Handle, Position } from '@vue-flow/core'
 import { useNodeStats } from '~/composables/useNodeStats'
 import { Database, HardDriveDownload, CloudUpload, Mail, RefreshCw, Server } from 'lucide-vue-next'
+import NodeTick from '~/components/nodes/NodeTick.vue'
 import ImportMissing from '~/components/nodes/ImportMissing.vue'
 
 const props = defineProps<{ id: string; data: any }>()
 const { t } = useI18n()
 const stats = useNodeStats(() => props.id, inject, t)
+
+// its run has just gone well
+const ticked = inject<Set<string>>('nodeTicked', new Set())
 
 const destType = computed(() => props.data?.destType ?? 'datasource')
 const icon = computed(() =>
@@ -73,7 +77,7 @@ const summary = computed(() => {
 </script>
 
 <template>
-  <div class="node node-output" data-tour="node-output">
+  <div class="node node-output" :class="{ ticked: ticked.has(id) }" data-tour="node-output">
     <!-- DATA input: the transformation chain (on the left, at the top) -->
     <Handle id="left" type="target" :position="Position.Left" class="h-left-top" />
     <!-- SEQUENCE input: orchestration order (on the left, below) -->
@@ -90,6 +94,7 @@ const summary = computed(() => {
       <span>{{ stats.cols }}</span>
     </div>
     <span v-if="stats?.noCache" class="node-mark-nocache" :title="stats.noCache" role="img" :aria-label="stats.noCache"><RefreshCw :size="9" /></span>
+    <NodeTick :on="ticked.has(id)" />
     <!-- SEQUENCE output towards the next control/output node -->
     <Handle id="seq-out" type="source" :position="Position.Right" class="handle-seq" />
   </div>

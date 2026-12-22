@@ -5,9 +5,12 @@
 // of tabs it moves the focus and Enter or Space chooses, so that walking past a tab never
 // loads what it shows. `.vertical`: ↑ ↓ too (a column of tabs). `.main`: the page's main
 // row, the one «,» and «.» walk from anywhere (components/ui/AppKeys.vue).
-// The look does not change: only roles, tabindex and keys.
+// `.slide`: pressed with the pointer, the chosen item's mark slides over from the old one
+// (composables/slideMark.ts); with `.under` too, under the words. Else the look does not change:
+// only roles, tabindex and keys.
 import type { Directive } from 'vue'
 import { rovingKey } from '~/composables/appKeys'
+import { pressed, slideMark, slides } from '~/composables/slideMark'
 
 const ITEM = '[role="tab"], [role="radio"]'
 const items = (el: HTMLElement) =>
@@ -42,16 +45,47 @@ function onFocusOut(e: FocusEvent) {
   if (!el.contains(e.relatedTarget as Node | null)) queueMicrotask(() => sync(el))
 }
 
+// ── the mark that slides (`.slide`) ──
+interface Mark { under: boolean; item: HTMLElement | undefined; pressedAt: number; going: ReturnType<typeof slideMark> }
+const marks = new WeakMap<HTMLElement, Mark>()
+function onPress(e: MouseEvent) {
+  const mark = marks.get(e.currentTarget as HTMLElement)
+  if (mark) mark.pressedAt = pressed(e.detail, performance.now())
+}
+function moveMark(el: HTMLElement) {
+  const mark = marks.get(el)
+  if (!mark) return
+  const item = items(el).find(chosen)
+  const old = mark.item
+  if (item === old) return
+  mark.item = item
+  // a slide still going hands over from where it is
+  const from = (mark.going?.copy.isConnected ? mark.going.copy : old)?.getBoundingClientRect()
+  mark.going?.stop()
+  mark.going = null
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  if (item && old?.isConnected && from && slides(mark.pressedAt, performance.now(), reduced)) {
+    mark.going = slideMark(el, old, item, from, mark.under)
+  }
+  mark.pressedAt = -Infinity
+}
+
 const roving: Directive<HTMLElement> = {
   mounted(el, binding) {
     if (binding.modifiers.vertical) el.dataset.rovingVertical = '1'
     if (binding.modifiers.main) el.dataset.keytabs = 'main'
     el.addEventListener('keydown', onKey)
     el.addEventListener('focusout', onFocusOut)
+    if (binding.modifiers.slide) {
+      marks.set(el, { under: !!binding.modifiers.under, item: items(el).find(chosen), pressedAt: -Infinity, going: null })
+      el.addEventListener('click', onPress, true)
+    }
     sync(el)
   },
-  updated(el) { sync(el) },
+  updated(el) { sync(el); moveMark(el) },
   unmounted(el) {
+    marks.get(el)?.going?.stop()
+    el.removeEventListener('click', onPress, true)
     el.removeEventListener('keydown', onKey)
     el.removeEventListener('focusout', onFocusOut)
   },

@@ -770,7 +770,7 @@ const option = computed(() => {
   <div class="chartpanel">
     <!-- controls in one row above the chart -->
     <div class="controls">
-      <div v-roving class="typebtns" role="radiogroup" :aria-label="$t('chartPanel.chartType')">
+      <div v-roving.slide class="typebtns" role="radiogroup" :aria-label="$t('chartPanel.chartType')">
         <template v-for="(group, gi) in CHART_GROUPS" :key="gi">
           <span v-if="gi" class="typesep" aria-hidden="true" />
           <button

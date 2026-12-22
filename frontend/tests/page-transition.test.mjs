@@ -35,14 +35,16 @@ test('a page can opt out, on arrival or on leaving', () => {
   assert.equal(shouldAnimate(route('/editor', '/editor', { pageEnter: false }), route('/explore'), false), false)
 })
 
-test('the fade starts from a visible opacity, is short, moves nothing, and is off with reduced motion', () => {
+test('the entrance starts from a visible opacity, settles from above, is short, and is off with reduced motion', () => {
   const css = read('assets/main.css')
   const block = css.slice(css.indexOf('PAGE ENTRANCE'))
   const keyframes = block.match(/@keyframes page-enter \{[^\n]*\}/)[0]
   const from = Number(keyframes.match(/opacity: ([0-9.]+)/)[1])
   assert.ok(from >= 0.5 && from < 1, `starts at ${from}`)
-  assert.doesNotMatch(keyframes, /transform|translate|filter|width|height/)
-  assert.match(block, /@media \(prefers-reduced-motion: no-preference\) \{\s*html\[data-page-enter\] \.app-shell > \.content \{ animation: page-enter var\(--dur-1\) var\(--ease-out\)/)
+  // from above: from below it would lengthen the page and flash its scrollbar
+  assert.match(keyframes, /transform: translateY\(-[1-8]px\)/)
+  assert.doesNotMatch(keyframes, /filter|width|height/)
+  assert.match(block, /@media \(prefers-reduced-motion: no-preference\) \{\s*html\[data-page-enter\] \.app-shell > \.content \{ animation: page-enter var\(--dur-arrive\) var\(--ease-out\)/)
   assert.doesNotMatch(css, /view-transition/)
 })
 

@@ -159,7 +159,7 @@ const fieldTitle = computed(() => {
 
 <template>
   <aside class="rds" :aria-label="$t('reportDesigner.sidebar')">
-    <div v-roving data-fin="tabs" class="rds-tabs" role="tablist" :aria-label="$t('reportDesigner.sidebar')">
+    <div v-roving.slide data-fin="tabs" class="rds-tabs" role="tablist" :aria-label="$t('reportDesigner.sidebar')">
       <button type="button" role="tab" :aria-selected="tab === 'insert'" :class="{ on: tab === 'insert' }" @click="tab = 'insert'">
         <Plus :size="13" /> {{ $t('reportDesigner.insert.tab') }}
       </button>

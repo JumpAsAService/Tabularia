@@ -1057,6 +1057,35 @@ optgroup { font-style: normal; color: var(--muted); }
   .vue-flow__node.node-new .node { animation: node-in var(--dur-2) var(--ease-out) backwards; }
 }
 @keyframes node-in { from { opacity: 0; transform: scale(0.96); } }
+/* something of the node's own has just gone well (FlowEditor, `tick`): an Output's run, in the
+   green of what succeeds, or a step's copy in the cache, in the colour of its halo. A tick on the
+   top border for a few seconds, drawn once while one wave leaves the node's border. */
+.node-output { --tick: var(--accent-2); }
+.node-op { --tick: var(--cache-ring); }
+.node-tick {
+  position: absolute; top: -9px; right: 12px;
+  display: grid; place-items: center; width: 18px; height: 18px;
+  border-radius: 999px; background: var(--panel); color: var(--tick);
+  border: 1px solid var(--tick);
+  pointer-events: none;
+}
+.node-tick path { stroke-dasharray: 1; }
+.node.ticked .node-mark-nocache { right: 36px; } /* they share the corner */
+.tick-leave-active { transition: opacity var(--dur-1) ease-out; }
+.tick-leave-to { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .node-tick path { animation: tick-draw var(--dur-3) var(--ease-out) 60ms backwards; }
+  .node.ticked::after {
+    content: ""; position: absolute; inset: -1px; pointer-events: none;
+    border: 2px solid var(--tick); border-radius: var(--radius); opacity: 0;
+    animation: tick-wave 0.3s var(--ease-out);
+  }
+}
+@keyframes tick-draw { from { stroke-dashoffset: 1; } }
+@keyframes tick-wave { from { opacity: 0.9; } to { opacity: 0; transform: scale(1.08, 1.16); } }
+
+/* the mark of a row's chosen item on its way to the new one (composables/slideMark.ts) */
+.slide-mark { position: fixed; box-sizing: border-box; pointer-events: none; transform-origin: 0 0; }
 /* nodes the flow assistant just added or changed glow for a moment */
 .vue-flow__node.ai-touched { animation: ai-touched 2.4s ease-out; border-radius: var(--radius); }
 @keyframes ai-touched {
@@ -1294,12 +1323,13 @@ table.data td.null { font-style: normal; } /* the ∅ in muted: upright, an ital
 
 /* ══ PAGE ENTRANCE ══════════════════════════════════════════════════════════════════
    When the page changes (not a filter or a folder: plugins/page-enter.client.ts decides), the
-   new page's content comes in with one short fade that starts from a visible opacity, never from
-   nothing: there is no empty frame, so nothing flashes. The old page leaves as it always did, the
-   top bar is not part of it, and no page is ever held back or mounted twice. */
-@keyframes page-enter { from { opacity: 0.6; } }
+   new page's content settles into place from 6px above while it fades in from a visible opacity,
+   never from nothing: there is no empty frame, so nothing flashes. From above, not from below,
+   which would lengthen the page for a moment and flash its scrollbar. The old page leaves as it
+   always did, the top bar is not part of it, and no page is ever held back or mounted twice. */
+@keyframes page-enter { from { opacity: 0.6; transform: translateY(-6px); } }
 @media (prefers-reduced-motion: no-preference) {
-  html[data-page-enter] .app-shell > .content { animation: page-enter var(--dur-1) var(--ease-out); }
+  html[data-page-enter] .app-shell > .content { animation: page-enter var(--dur-arrive) var(--ease-out); }
 }
 /* ══ end PAGE ENTRANCE ═══ */
 

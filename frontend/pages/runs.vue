@@ -107,7 +107,7 @@ const STATUSES = computed<{ value: 'FAILURE' | 'SUCCESS' | ''; label: string }[]
     <div class="page-head">
       <h1><History :size="18" /> {{ $t('runs.title') }} <span class="muted count">{{ view === 'runs' ? total : streamTotal }}</span></h1>
       <div class="head-actions">
-        <div v-roving.main class="segmented" role="radiogroup" :aria-label="$t('runs.viewLabel')" data-view>
+        <div v-roving.main.slide class="segmented" role="radiogroup" :aria-label="$t('runs.viewLabel')" data-view>
           <button
             v-for="v in VIEWS"
             :key="v.value"
@@ -117,7 +117,7 @@ const STATUSES = computed<{ value: 'FAILURE' | 'SUCCESS' | ''; label: string }[]
             @click="setView(v.value)"
           >{{ v.label }}</button>
         </div>
-        <div v-if="view === 'runs'" v-roving.main class="segmented" role="radiogroup" :aria-label="$t('appKeys.statusFilter')">
+        <div v-if="view === 'runs'" v-roving.main.slide class="segmented" role="radiogroup" :aria-label="$t('appKeys.statusFilter')">
           <button
             v-for="s in STATUSES"
             :key="s.value || 'all'"

@@ -2108,7 +2108,7 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
          own whatever the page behind it is -->
     <section class="sheet" data-tour="explore-sheet" :aria-label="current?.name ?? $t('projectBrowser.rootCrumb')">
       <!-- kind filter: the numbers say what is inside, before looking. The sheet's heading -->
-      <div v-if="state !== 'loading' && segments.length > 1" v-roving.main class="segs" data-tour="explore-filter" data-fin="head" role="radiogroup" :aria-label="$t('exploreKeys.kindFilter')">
+      <div v-if="state !== 'loading' && segments.length > 1" v-roving.main.slide class="segs" data-tour="explore-filter" data-fin="head" role="radiogroup" :aria-label="$t('exploreKeys.kindFilter')">
         <button class="seg" role="radio" :aria-checked="kindFilter === null" :class="{ on: kindFilter === null }" @click="kindFilter = null">
           {{ $t('projectBrowser.allSegment') }} <span class="n">{{ matching.length }}</span>
         </button>

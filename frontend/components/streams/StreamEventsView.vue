@@ -28,7 +28,7 @@ watch(total, (n) => emit('total', n), { immediate: true })
 <template>
   <div class="sev" data-tour="stream-events">
     <div class="bar">
-      <div v-roving.main class="segmented" role="radiogroup" :aria-label="$t('streamConsumer.eventsKind')">
+      <div v-roving.main.slide class="segmented" role="radiogroup" :aria-label="$t('streamConsumer.eventsKind')">
         <button v-for="k in STREAM_EVENT_KINDS" :key="k" type="button" role="radio" :class="{ on: kind === k }" :aria-checked="kind === k" @click="kind = k">
           {{ $t(`streamConsumer.eventPlural_${k}`) }}
         </button>
