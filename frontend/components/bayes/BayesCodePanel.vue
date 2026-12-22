@@ -11,7 +11,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type * as Monaco from 'monaco-editor'
-import { CircleAlert, Copy, Check, LoaderCircle, TriangleAlert } from 'lucide-vue-next'
+import { CircleAlert, LoaderCircle, TriangleAlert } from 'lucide-vue-next'
+import CopyMark from '~/components/ui/CopyMark.vue'
 import { loadMonaco, type MonacoApi } from '~/composables/useMonaco'
 import { useTheme } from '~/composables/useTheme'
 import { useBayesWords } from '~/composables/useBayesWords'
@@ -309,11 +310,11 @@ onBeforeUnmount(() => {
         <span class="k">{{ t('bayes.editor.stan.sha') }}</span>
         <code class="hash" :title="program.sha256">{{ shortSha }}…</code>
         <button type="button" class="mini cp" :aria-label="t('bayes.editor.stan.copySha')" @click="copy('sha')">
-          <Check v-if="copied === 'sha'" :size="12" aria-hidden="true" /><Copy v-else :size="12" aria-hidden="true" />
+          <CopyMark :done="copied === 'sha'" :size="12" />
           {{ copied === 'sha' ? t('bayes.editor.stan.copied') : t('bayes.editor.stan.copyShaShort') }}
         </button>
         <button type="button" class="mini cp" :aria-label="t('bayes.editor.stan.copyCode')" @click="copy('code')">
-          <Check v-if="copied === 'code'" :size="12" aria-hidden="true" /><Copy v-else :size="12" aria-hidden="true" />
+          <CopyMark :done="copied === 'code'" :size="12" />
           {{ copied === 'code' ? t('bayes.editor.stan.copied') : t('bayes.editor.stan.copyCodeShort') }}
         </button>
       </div>

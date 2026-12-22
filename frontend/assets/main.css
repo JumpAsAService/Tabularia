@@ -1057,9 +1057,9 @@ optgroup { font-style: normal; color: var(--muted); }
   .vue-flow__node.node-new .node { animation: node-in var(--dur-2) var(--ease-out) backwards; }
 }
 @keyframes node-in { from { opacity: 0; transform: scale(0.96); } }
-/* something of the node's own has just gone well (FlowEditor, `tick`): an Output's run, in the
-   green of what succeeds, or a step's copy in the cache, in the colour of its halo. A tick on the
-   top border for a few seconds, drawn once while one wave leaves the node's border. */
+/* something of the node's own has just gone well (composables/useTicks.ts): an Output's run or a
+   step of a flow group, in the green of what succeeds, or a step's copy in the cache, in the colour
+   of its halo. A tick on the top border for a few seconds, drawn once while one wave leaves the node's border. */
 .node-output { --tick: var(--accent-2); }
 .node-op { --tick: var(--cache-ring); }
 .node-tick {
@@ -1069,13 +1069,14 @@ optgroup { font-style: normal; color: var(--muted); }
   border: 1px solid var(--tick);
   pointer-events: none;
 }
-.node-tick path { stroke-dasharray: 1; }
+.node-tick path, .copy-tick path { stroke-dasharray: 1; }
 .node.ticked .node-mark-nocache { right: 36px; } /* they share the corner */
 .tick-leave-active { transition: opacity var(--dur-1) ease-out; }
 .tick-leave-to { opacity: 0; }
 @media (prefers-reduced-motion: no-preference) {
   .node-tick path { animation: tick-draw var(--dur-3) var(--ease-out) 60ms backwards; }
-  .node.ticked::after {
+  .copy-tick path { animation: tick-draw var(--dur-2) var(--ease-out); } /* components/ui/CopyMark.vue */
+  .ticked::after {
     content: ""; position: absolute; inset: -1px; pointer-events: none;
     border: 2px solid var(--tick); border-radius: var(--radius); opacity: 0;
     animation: tick-wave 0.3s var(--ease-out);

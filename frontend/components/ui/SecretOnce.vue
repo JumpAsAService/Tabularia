@@ -3,7 +3,8 @@
 // it and the warning that it will not be seen again. Whoever uses it removes it with the
 // `done` event when the person has finished.
 import { ref } from 'vue'
-import { Check, Copy, KeyRound } from 'lucide-vue-next'
+import { KeyRound } from 'lucide-vue-next'
+import CopyMark from '~/components/ui/CopyMark.vue'
 
 const props = defineProps<{ value: string; label: string }>()
 const emit = defineEmits<{ (e: 'done'): void }>()
@@ -26,7 +27,7 @@ async function copy() {
     <div class="secret-row">
       <code class="secret-value">{{ value }}</code>
       <button type="button" class="mini" :aria-label="$t('integrations.copy')" @click="copy">
-        <Check v-if="copied" :size="13" /><Copy v-else :size="13" />
+        <CopyMark :done="copied" :size="13" />
         {{ copied ? $t('integrations.copied') : $t('integrations.copy') }}
       </button>
     </div>

@@ -80,6 +80,7 @@ function openApp() {
 
 // ── Save version (with an optional note) ──────────────────────────────────────
 const saveOpen = ref(false)
+const saveByKey = ref(false) // opened from the keyboard: there at once
 const savePop = ref<HTMLElement | null>(null)
 usePopover(saveOpen, savePop, () => { saveOpen.value = false })
 const note = ref('')
@@ -152,13 +153,14 @@ watch(notebookId, open)
             :aria-expanded="saveOpen"
             :disabled="saving"
             :title="t('notebook.session.saveTitle')"
-            @click="saveOpen = !saveOpen"
+            @click="saveByKey = $event.detail === 0; saveOpen = !saveOpen"
           >
             <LoaderCircle v-if="saving" :size="14" class="spin" aria-hidden="true" />
             <Save v-else :size="14" aria-hidden="true" />
             <span class="lbl">{{ t('notebook.session.save') }}</span>
           </button>
           <div v-if="saveOpen" class="backdrop" aria-hidden="true" @click="saveOpen = false" />
+          <Transition name="pop" :css="!saveByKey">
           <div
             v-if="saveOpen"
             ref="savePop"
@@ -182,6 +184,7 @@ watch(notebookId, open)
               {{ t('notebook.session.saveConfirm') }}
             </button>
           </div>
+          </Transition>
         </div>
         <button v-if="ready" type="button" :title="t('notebook.session.reloadTitle')" :aria-label="t('notebook.session.reload')"
                 @click="notebookId != null && edit.start(notebookId)">

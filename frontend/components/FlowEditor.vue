@@ -14,6 +14,7 @@ import { importMissingResolved, runsDraft } from '~/composables/flowEditorRules'
 import { publishRefusal, rowsAsArrays, ruleSummary, swapSources, MAX_TEST_ROWS } from '~/composables/flowTests'
 import { useAi, type AiStatus } from '~/composables/useAi'
 import { useApi, errMessage } from '~/composables/useApi'
+import { useTicks } from '~/composables/useTicks'
 import { removedByDeleteKey, focusNodeOf, focusOnCanvas } from '~/composables/nodeKeys'
 import { FIRST_PAUSE_MS, nextPause } from '~/composables/waits'
 import { knownError } from '~/composables/knownErrors'
@@ -106,6 +107,7 @@ const {
   removeSelectedNodes,
   screenToFlowCoordinate,
   fitView,
+  fitBounds,
   setCenter,
   setViewport,
   getViewport,
@@ -335,17 +337,8 @@ provide('nodeCached', cachedNodes)
 
 // ── A tick on the node, for as long as the bar says an outcome that went well: an Output whose
 // run has succeeded, a step whose copy a preview has just put in the cache ──
-const tickedNodes = reactive(new Set<string>())
+const { ticked: tickedNodes, tick } = useTicks(STATUS_OK_MS)
 provide('nodeTicked', tickedNodes)
-const tickTimers = new Map<string, ReturnType<typeof setTimeout>>()
-function tick(ids: string[]) {
-  for (const id of ids) {
-    clearTimeout(tickTimers.get(id))
-    tickedNodes.add(id)
-    tickTimers.set(id, setTimeout(() => { tickedNodes.delete(id); tickTimers.delete(id) }, STATUS_OK_MS))
-  }
-}
-onUnmounted(() => tickTimers.forEach((timer) => clearTimeout(timer)))
 let cacheAsked = ''
 let cacheTimer: number | undefined
 let cacheLateTimer: number | undefined
@@ -625,7 +618,7 @@ const apiTransform = (body: Parameters<typeof api.transform>[0]) =>
   dataApi.transform({ ...body, engine: flowEngine.value })
 const projectsList = ref<{ id: number; name: string }[]>([])
 
-// ── Nodes that make room (a step inserted in a chain) ─────────────────────
+// ── Nodes that make room (a step inserted in a chain), or are put in order (autoLayout) ──
 // What follows an inserted step moves one step on, over SLIDE_MS with --ease-out. The
 // position IS the transform of Vue Flow's wrapper: a CSS transition there would make every
 // drag rubbery and leave the edges, drawn from the positions, a step ahead of their nodes.
@@ -1962,15 +1955,19 @@ function autoLayout() {
     const n = findNode(id)
     if (n) n.style = { ...(n.style as object), width: `${size.width}px`, height: `${size.height}px` }
   }
-  for (const [id, pos] of positions) {
-    const n = findNode(id)
-    if (n) n.position = pos
-  }
-  for (const [id, pos] of childPositions) {
-    const n = findNode(id)
-    if (n) n.position = pos
-  }
-  nextTick(() => fitView({ padding: 0.15, duration: reducedMotion() ? 0 : 300 }))
+  slideNodes([...positions, ...childPositions].map(([id, { x, y }]) => ({ id, x, y })))
+  // the view goes where the nodes are going: `fitView` would frame the places they are leaving
+  const boxes = getNodes.value.filter((n) => !n.parentNode && !n.hidden && n.dimensions?.width).map((n) => ({
+    ...settledPosition(n),
+    width: containerSizes.get(n.id)?.width ?? n.dimensions.width,
+    height: containerSizes.get(n.id)?.height ?? n.dimensions.height,
+  }))
+  if (!boxes.length) return
+  const x = Math.min(...boxes.map((b) => b.x))
+  const y = Math.min(...boxes.map((b) => b.y))
+  const width = Math.max(...boxes.map((b) => b.x + b.width)) - x
+  const height = Math.max(...boxes.map((b) => b.y + b.height)) - y
+  nextTick(() => fitBounds({ x, y, width, height }, { padding: 0.15, duration: reducedMotion() ? 0 : 300 }))
 }
 
 // ── Drag & drop from the components' sidebar ─────────────────────────────
@@ -3179,6 +3176,7 @@ const previewChanges = computed(() => {
 // «N columns removed» opens the list of the columns removed, under its own button; the
 // cache's mark opens what it means
 const removedOpen = ref(false)
+const popByKey = ref(false) // opened from the keyboard: these panels are there at once
 const removedPop = ref<HTMLElement | null>(null)
 const cacheOpen = ref(false)
 const cachePop = ref<HTMLElement | null>(null)
@@ -3197,11 +3195,13 @@ function anchorTo(e: MouseEvent, width = 260) {
 }
 function toggleRemoved(e: MouseEvent) {
   anchorTo(e)
+  popByKey.value = e.detail === 0
   cacheOpen.value = false
   removedOpen.value = !removedOpen.value
 }
 function toggleCache(e: MouseEvent) {
   anchorTo(e, 320)
+  popByKey.value = e.detail === 0
   removedOpen.value = false
   cacheOpen.value = !cacheOpen.value
 }
@@ -4209,6 +4209,7 @@ async function pollTask(id: string) {
             </template>
             <span v-if="shownSample && (computingNodeId || preview)" class="pv-part pv-sample"><FlaskConical :size="11" aria-hidden="true" /> {{ shownSample }}</span>
           </p>
+          <Transition name="pop" :css="!popByKey">
           <div
             v-if="removedOpen && previewChanges?.removed.length"
             id="pv-removed-list"
@@ -4224,6 +4225,8 @@ async function pollTask(id: string) {
               <li v-for="c in previewChanges.removed" :key="c">{{ c }}</li>
             </ul>
           </div>
+          </Transition>
+          <Transition name="pop" :css="!popByKey">
           <div
             v-if="cacheOpen && shownCacheSkipped"
             id="pv-cache-why"
@@ -4236,6 +4239,7 @@ async function pollTask(id: string) {
           >
             <p>{{ $t('nodePanel.cacheSkipped', { n: shownCacheSkipped }) }}</p>
           </div>
+          </Transition>
           <span class="sr-only" role="status" aria-live="polite">{{ liveText }}</span>
           <GridKeys v-if="viewTab === 'table' && (preview || computingNodeId)" profile />
           <button
@@ -4256,13 +4260,15 @@ async function pollTask(id: string) {
               :aria-expanded="moreOpen"
               :aria-label="$t('dataGrid.moreActions')"
               :title="$t('dataGrid.moreActions')"
-              @click="moreOpen = !moreOpen"
+              @click="popByKey = $event.detail === 0; moreOpen = !moreOpen"
             ><MoreHorizontal :size="14" aria-hidden="true" /></button>
+            <Transition name="pop" :css="!popByKey">
             <div v-if="moreOpen" ref="morePop" class="pv-pop pv-more-pop" role="menu">
               <button type="button" role="menuitem" class="pv-more-item" :title="$t('dataGrid.useSampleTitle')" @click="sampleFromMenu">
                 <FlaskConical :size="12" aria-hidden="true" /> {{ $t('dataGrid.useSample') }}
               </button>
             </div>
+            </Transition>
           </span>
           <button v-if="slowCompute" type="button" class="pv-action" @click="cancelPreview">
             <X :size="12" aria-hidden="true" /> {{ $t('dataGrid.cancel') }}
@@ -4488,6 +4494,7 @@ async function pollTask(id: string) {
   padding: 8px 10px; background: var(--panel); border: 1px solid var(--border);
   border-radius: var(--radius); box-shadow: var(--shadow-2); font-size: 12px;
 }
+.pv-pop:not(.pv-more-pop) { transform-origin: top left; } /* they hang from their button's left */
 .pv-pop:focus { outline: none; }
 .pv-pop-text { max-width: min(320px, 100%); }
 .pv-pop-text p { margin: 0; line-height: 1.45; color: var(--text); }

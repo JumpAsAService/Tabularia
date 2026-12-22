@@ -89,3 +89,44 @@ test('a step is ticked when a preview has just put it in the cache, not for how 
   assert.match(after, /refreshCacheStatus\(true, true\)/)
   assert.match(editor, /watch\(\[currentSnap, flowEngine\], \(\) => scheduleCacheStatus\(\)\)/)
 })
+
+test('«Tidy the flow»: the nodes slide to their places, and the view goes where they are going', () => {
+  const editor = read('components/FlowEditor.vue')
+  const tidy = editor.slice(editor.indexOf('function autoLayout()'), editor.indexOf('// ── Drag & drop from the components'))
+  assert.match(tidy, /slideNodes\(\[\.\.\.positions, \.\.\.childPositions\]/)
+  assert.match(tidy, /\.\.\.settledPosition\(n\)/)
+  assert.match(tidy, /fitBounds\(\{ x, y, width, height \}/)
+  assert.doesNotMatch(tidy, /fitView\(/) // it would frame the places they are leaving
+})
+
+test('a flow group: a step wears the tick when it succeeds under the eyes, not for a run already over', () => {
+  const page = read('pages/flow-group.vue')
+  assert.match(page, /const before = shownRun\.value\s+runs\.value = answer\s+tickSucceeded\(before\)/)
+  const fn = page.slice(page.indexOf('function tickSucceeded'), page.indexOf('async function loadRuns'))
+  assert.match(fn, /if \(!before \|\| shownRun\.value\?\.id !== before\.id\) return/)
+  assert.match(fn, /stateOf\(r, c\)\?\.state === 'succeeded' && before\.cells\?\.\[r\]\?\.\[c\]\?\.state !== 'succeeded'/)
+})
+
+test('every panel that hangs from a button opens with `pop`, and at once from the keyboard', () => {
+  const pops = (path, cls) => {
+    const src = read(path)
+    for (const m of src.matchAll(new RegExp(`class="${cls}[" ]`, 'g'))) {
+      const from = src.lastIndexOf('<Transition', m.index)
+      assert.match(src.slice(from, m.index), /^<Transition name="pop" :css="!\w+ByKey">\s*<div[^<]*$/, `${path} .${cls}`)
+    }
+  }
+  pops('components/FlowEditor.vue', 'pv-pop')
+  pops('pages/viewer.vue', 'fld-menu')
+  pops('pages/viewer.vue', 'savepop')
+  pops('pages/notebook-edit.vue', 'savepop')
+})
+
+test('every «Copy» button that says it is done draws its tick (CopyMark)', () => {
+  for (const f of ['ui/SecretOnce', 'ui/DataGrid', 'report/ReportApiDialog', 'bayes/BayesCodePanel', 'share/ShareDialog', 'dataapi/DataApiDocs']) {
+    const src = read(`components/${f}.vue`)
+    assert.match(src, /<CopyMark :done="/, f)
+    assert.doesNotMatch(src, /<Copy\b(?!Mark)/, f)
+  }
+  const css = read('assets/main.css')
+  assert.match(css.slice(css.indexOf('no-preference', css.indexOf('.node-tick {'))), /^[^@]*\.copy-tick path \{ animation: tick-draw/)
+})

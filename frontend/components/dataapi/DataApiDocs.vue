@@ -7,7 +7,8 @@
 // and no pod are needed, a draft is documented too.
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BookOpen, Check, Copy, Download, KeyRound, LoaderCircle, Table2 } from 'lucide-vue-next'
+import { BookOpen, Download, KeyRound, LoaderCircle, Table2 } from 'lucide-vue-next'
+import CopyMark from '~/components/ui/CopyMark.vue'
 import { errMessage } from '~/composables/useApi'
 import {
   curlLine, dataApiOrigin, filterParam, groupMeasures, openapiForDownload, sampleValue, useDataApis,
@@ -151,7 +152,7 @@ function download() {
             <pre data-test="doc-quick">{{ quick }}</pre>
             <button type="button" class="mini copy" :aria-label="$t('dataApi.docCopy')" :title="$t('dataApi.docCopy')"
                     @click="copy('quick', quick, $event)">
-              <Check v-if="copied === 'quick'" :size="13" /><Copy v-else :size="13" />
+              <CopyMark :done="copied === 'quick'" :size="13" />
             </button>
           </div>
         </template>
@@ -174,7 +175,7 @@ function download() {
             <pre data-test="doc-xmla-address">{{ xmlaAddress }}</pre>
             <button type="button" class="mini copy" :aria-label="$t('dataApi.xmlaCopyAddress')" :title="$t('dataApi.xmlaCopyAddress')"
                     @click="copy('xmla-address', xmlaAddress, $event)">
-              <Check v-if="copied === 'xmla-address'" :size="13" /><Copy v-else :size="13" />
+              <CopyMark :done="copied === 'xmla-address'" :size="13" />
             </button>
           </div>
         </div>
@@ -184,7 +185,7 @@ function download() {
             <pre data-test="doc-xmla-catalog">{{ doc.xmla.catalog }}</pre>
             <button type="button" class="mini copy" :aria-label="$t('dataApi.xmlaCopyCatalog')" :title="$t('dataApi.xmlaCopyCatalog')"
                     @click="copy('xmla-catalog', doc.xmla.catalog, $event)">
-              <Check v-if="copied === 'xmla-catalog'" :size="13" /><Copy v-else :size="13" />
+              <CopyMark :done="copied === 'xmla-catalog'" :size="13" />
             </button>
           </div>
         </div>
@@ -253,7 +254,7 @@ function download() {
             <pre :data-test="`doc-curl-${r.name}-${i}`">{{ ex.line }}</pre>
             <button type="button" class="mini copy" :aria-label="$t('dataApi.docCopy')" :title="$t('dataApi.docCopy')"
                     @click="copy(`${r.name}-${i}`, ex.line, $event)">
-              <Check v-if="copied === `${r.name}-${i}`" :size="13" /><Copy v-else :size="13" />
+              <CopyMark :done="copied === `${r.name}-${i}`" :size="13" />
             </button>
           </div>
         </div>

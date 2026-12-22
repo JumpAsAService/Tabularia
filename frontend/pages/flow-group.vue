@@ -21,6 +21,8 @@ import {
   Container as ContainerIcon, Settings2, Mail, DatabaseSearch, Combine, RefreshCcwDot, Cuboid,
 } from 'lucide-vue-next'
 import { errMessage } from '~/composables/useApi'
+import { useTicks } from '~/composables/useTicks'
+import NodeTick from '~/components/nodes/NodeTick.vue'
 import { knownError } from '~/composables/knownErrors'
 import { useFormat } from '~/composables/useFormat'
 import { useFolderPaths } from '~/composables/useFolderPaths'
@@ -534,6 +536,15 @@ const short = (text: string) => (text.length > 160 ? text.slice(0, 159) + '…' 
 const isLive = (run: FlowGroupRun) => run.status === 'PENDING' || run.status === 'STARTED'
 const shownRun = computed(() => runs.value.find((r) => r.id === shownRunId.value) ?? runs.value[0] ?? null)
 
+// a step of the run on screen that succeeded since the last look wears a tick, as a node of the editor does
+const { ticked, tick } = useTicks()
+function tickSucceeded(before: FlowGroupRun | null) {
+  if (!before || shownRun.value?.id !== before.id) return
+  tick(grid.value.flatMap((row, r) => row.map((_, c) => [r, c]))
+    .filter(([r, c]) => stateOf(r, c)?.state === 'succeeded' && before.cells?.[r]?.[c]?.state !== 'succeeded')
+    .map(([r, c]) => `${r}-${c}`))
+}
+
 async function loadRuns() {
   const id = groupId.value
   if (id == null || !mounted) return
@@ -543,7 +554,9 @@ async function loadRuns() {
     const answer = await groupsApi.runs(id)
     // the page left, or shows another group, while the answer travelled: drop it
     if (!mounted || id !== groupId.value) return
+    const before = shownRun.value
     runs.value = answer
+    tickSucceeded(before)
   } catch {
     if (!mounted || id !== groupId.value) return
     /* transient: the next load tries again */
@@ -775,6 +788,7 @@ async function saveSchedule(cron: string) {
                   <template v-if="row[c - 1]">
                     <div
                       class="card"
+                      :class="{ ticked: ticked.has(`${r}-${c - 1}`) }"
                       :draggable="canEdit"
                       @dragstart="startDrag($event, { ...row[c - 1]!, from: [r, c - 1] }, labelFor(row[c - 1]!).name ?? '')"
                       @dragend="endDrag"
@@ -815,6 +829,7 @@ async function saveSchedule(cron: string) {
                       <div v-if="stateOf(r, c - 1)?.error" class="cerr" :title="stateOf(r, c - 1)!.error ?? ''">
                         {{ stateOf(r, c - 1)!.error }}
                       </div>
+                      <NodeTick :on="ticked.has(`${r}-${c - 1}`)" />
                     </div>
                   </template>
                   <Select
@@ -981,7 +996,7 @@ async function saveSchedule(cron: string) {
 
 /* ── the grid ────────────────────────────────────────────────────────────── */
 /* room for the halo of the cells at the edges: the scrolling box would cut it */
-.gridwrap { overflow-x: auto; padding: 6px 18px 8px 4px; }
+.gridwrap { overflow-x: auto; padding: 10px 18px 8px 4px; } /* on top, room for a first step's tick */
 .steps { display: grid; gap: 8px; align-items: stretch; min-width: min-content; }
 .corner { min-height: 0; }
 .colhead, .stephead {
@@ -1005,7 +1020,8 @@ button.mini { padding: 2px 8px; min-height: 24px; }
 .cell :deep(.cellpick) { flex: 1; align-self: center; margin: 0 10px; border-style: dashed; background: transparent; font-size: 12.5px; }
 
 .card {
-  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px;
+  --tick: var(--accent-2);
+  position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px;
   padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel);
 }
 .card[draggable='true'] { cursor: grab; }

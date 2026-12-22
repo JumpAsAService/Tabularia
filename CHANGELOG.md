@@ -18,8 +18,9 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   plain. The reflections' slider and their drift stay.
 - **The interface shows where things go.** A new page's content settles into place; the mark of a chosen tab
   slides to it (the top bar, the editor, Runs, Administration and the other rows of tabs); the Home's widgets
-  slide aside while they are arranged; a node is ticked when its work has gone well (an Output's run, a step
-  a preview has just put in the cache). Not from the keyboard, and not under reduced motion.
+  slide aside while they are arranged; «Tidy the flow» slides the nodes to their places; a node is ticked when
+  its work has gone well (an Output's run, a step of a flow group, a step a preview has just put in the cache),
+  and so is a «Copy» button; the last menus that popped open grow from their button. Not from the keyboard, and not under reduced motion.
 - The time limit of a model's read stops the query on an external ClickHouse and on chDB too, where it
   used to run on to its own end.
 - The choices of a parameter that read a semantic model no longer hold up the other requests of the API;

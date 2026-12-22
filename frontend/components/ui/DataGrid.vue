@@ -13,7 +13,8 @@
 // Ctrl+C copies its exact value; the headers are its first row.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft, ArrowRight, Ban, Check, CircleAlert, Copy, Filter, MousePointerClick, PaintBucket, X } from 'lucide-vue-next'
+import { ArrowLeft, ArrowRight, Ban, Check, CircleAlert, Filter, MousePointerClick, PaintBucket, X } from 'lucide-vue-next'
+import CopyMark from '~/components/ui/CopyMark.vue'
 import type { ColumnStats, HistogramResult, PreviewResult, ProfileResult, TopValuesResult } from '~/composables/useApi'
 import { readableNumber } from '~/composables/readableNumber'
 import { usePopover } from '~/composables/usePopover'
@@ -1206,7 +1207,7 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
             <span class="dg-pop-gap" />
           </template>
           <button type="button" class="mini" @click="copyName(popColumn.name)">
-            <component :is="copied === popColumn.name ? Check : Copy" :size="12" aria-hidden="true" />
+            <CopyMark :done="copied === popColumn.name" :size="12" />
             {{ copied === popColumn.name ? $t('dataGrid.copiedName') : $t('dataGrid.copyName') }}
           </button>
         </div>

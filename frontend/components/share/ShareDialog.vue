@@ -5,7 +5,8 @@
 // keeps only its hash); below, the links of this object, with a new temporary password and Revoke.
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Check, Copy, KeyRound, Link2, LoaderCircle, Plus, RefreshCw, ShieldAlert, Trash2, Wand2 } from 'lucide-vue-next'
+import { KeyRound, Link2, LoaderCircle, Plus, RefreshCw, ShieldAlert, Trash2, Wand2 } from 'lucide-vue-next'
+import CopyMark from '~/components/ui/CopyMark.vue'
 import Modal from '~/components/ui/Modal.vue'
 import { errMessage } from '~/composables/useApi'
 import { useFormat } from '~/composables/useFormat'
@@ -138,7 +139,7 @@ const downloadLabel = (f: string) => ({ pdf: 'PDF', xlsx: 'Excel', png: t('share
         <div class="row">
           <input class="mono" type="text" readonly :value="created.url" :aria-label="$t('share.link')" @focus="($event.target as HTMLInputElement).select()" />
           <button type="button" class="copy" @click="copy('url', created.url)">
-            <Check v-if="copied === 'url'" :size="14" /><Copy v-else :size="14" /> {{ copied === 'url' ? $t('share.copied') : $t('share.copy') }}
+            <CopyMark :done="copied === 'url'" :size="14" /> {{ copied === 'url' ? $t('share.copied') : $t('share.copy') }}
           </button>
         </div>
         <template v-if="created.embed">
@@ -146,7 +147,7 @@ const downloadLabel = (f: string) => ({ pdf: 'PDF', xlsx: 'Excel', png: t('share
           <div class="row">
             <textarea class="mono" readonly rows="3" :value="snippet" :aria-label="$t('share.snippet')" />
             <button type="button" class="copy" @click="copy('snippet', snippet)">
-              <Check v-if="copied === 'snippet'" :size="14" /><Copy v-else :size="14" /> {{ copied === 'snippet' ? $t('share.copied') : $t('share.copy') }}
+              <CopyMark :done="copied === 'snippet'" :size="14" /> {{ copied === 'snippet' ? $t('share.copied') : $t('share.copy') }}
             </button>
           </div>
         </template>
@@ -155,7 +156,7 @@ const downloadLabel = (f: string) => ({ pdf: 'PDF', xlsx: 'Excel', png: t('share
           <div class="row">
             <input class="mono" type="text" readonly :value="created.password" :aria-label="$t('share.temporaryPassword')" />
             <button type="button" class="copy" @click="copy('pw', created.password)">
-              <Check v-if="copied === 'pw'" :size="14" /><Copy v-else :size="14" /> {{ copied === 'pw' ? $t('share.copied') : $t('share.copy') }}
+              <CopyMark :done="copied === 'pw'" :size="14" /> {{ copied === 'pw' ? $t('share.copied') : $t('share.copy') }}
             </button>
           </div>
           <p class="hint">{{ $t('share.sendApart') }}</p>
@@ -253,7 +254,7 @@ const downloadLabel = (f: string) => ({ pdf: 'PDF', xlsx: 'Excel', png: t('share
             <div v-if="l.state !== 'revoked' && l.state !== 'expired'" class="link-actions">
               <template v-if="resetting === l.id">
                 <input v-model="newPw" class="mono" type="text" autocomplete="off" :aria-label="$t('share.temporaryPassword')" />
-                <button type="button" class="mini" @click="copy(`r${l.id}`, newPw)"><Copy :size="12" /> {{ copied === `r${l.id}` ? $t('share.copied') : $t('share.copy') }}</button>
+                <button type="button" class="mini" @click="copy(`r${l.id}`, newPw)"><CopyMark :done="copied === `r${l.id}`" :size="12" /> {{ copied === `r${l.id}` ? $t('share.copied') : $t('share.copy') }}</button>
                 <button type="button" class="mini primary" :disabled="!!passwordProblem(newPw)" @click="reset(l)">{{ $t('share.setPassword') }}</button>
                 <button type="button" class="mini" @click="resetting = null">{{ $t('share.cancel') }}</button>
               </template>

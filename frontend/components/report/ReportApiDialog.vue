@@ -5,7 +5,8 @@
 // the dialog leads to where tokens are made.
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Check, Copy, KeyRound } from 'lucide-vue-next'
+import { KeyRound } from 'lucide-vue-next'
+import CopyMark from '~/components/ui/CopyMark.vue'
 import Modal from '~/components/ui/Modal.vue'
 import { useReports, type ReportParams } from '~/composables/useReports'
 
@@ -141,7 +142,7 @@ watch(() => props.copied, (c) => { if (c && props.open) shownCopied() })
         <span class="row">
           <input ref="linkEl" class="mono" type="text" readonly :value="link" @focus="($event.target as HTMLInputElement).select()" />
           <button type="button" class="copy" :class="{ ok: done === 'link' }" @click="copy('link')">
-            <Check v-if="done === 'link'" :size="14" /><Copy v-else :size="14" />
+            <CopyMark :done="done === 'link'" :size="14" />
             {{ done === 'link' ? $t('report.apiCopied') : $t('report.apiCopy') }}
           </button>
         </span>
@@ -162,7 +163,7 @@ watch(() => props.copied, (c) => { if (c && props.open) shownCopied() })
             >{{ $t(l.key) }}</button>
           </span>
           <button type="button" class="mini copy" :class="{ ok: done === 'example' }" @click="copy('example')">
-            <Check v-if="done === 'example'" :size="12" /><Copy v-else :size="12" />
+            <CopyMark :done="done === 'example'" :size="12" />
             {{ done === 'example' ? $t('report.apiCopied') : $t('report.apiCopyExample') }}
           </button>
         </span>

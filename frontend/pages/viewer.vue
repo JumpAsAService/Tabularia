@@ -713,6 +713,7 @@ const colChips = computed(() => colFields.value.map(chipOf))
 const measureChips = computed<ShelfChip[]>(() => measures.value.map((m, i) => ({ ...chipOf(m.column), func: m.func, unused: mode.value === 'cross' && i > 0 })))
 // a field's other ways (a touch, a pointer that does not drag): a small menu on its row
 const fieldMenu = ref('')
+const menuByKey = ref(false) // opened from the keyboard: there at once
 const fieldMenuEl = ref<HTMLElement | null>(null)
 const fieldMenuOpen = computed(() => !!fieldMenu.value)
 usePopover(fieldMenuOpen, fieldMenuEl, () => { fieldMenu.value = '' })
@@ -1165,8 +1166,9 @@ onMounted(async () => {
               :title="$t('viewer.fieldMore', { name: f.name })"
               aria-haspopup="menu"
               :aria-expanded="fieldMenu === f.name"
-              @click="fieldMenu = fieldMenu === f.name ? '' : f.name"
+              @click="menuByKey = $event.detail === 0; fieldMenu = fieldMenu === f.name ? '' : f.name"
             ><Ellipsis :size="14" aria-hidden="true" /></button>
+            <Transition name="pop" :css="!menuByKey">
             <div v-if="fieldMenu === f.name" ref="fieldMenuEl" class="fld-menu" role="menu" :aria-label="f.name">
               <button type="button" role="menuitem" @click="fromMenu(() => putField('rows', f.name))"><Rows3 :size="13" aria-hidden="true" /> {{ $t('viewer.areaRows') }}</button>
               <button type="button" role="menuitem" @click="fromMenu(() => putField('cols', f.name))"><Columns3 :size="13" aria-hidden="true" /> {{ $t('viewer.areaCols') }}</button>
@@ -1175,6 +1177,7 @@ onMounted(async () => {
               <button type="button" role="menuitem" @click="fromMenu(() => chartField(f.name))"><ChartColumn :size="13" aria-hidden="true" /> {{ $t('viewer.chartTab') }}</button>
               <button v-if="inTable(f.name)" type="button" role="menuitem" @click="fromMenu(() => takeOff(f.name))"><X :size="13" aria-hidden="true" /> {{ $t('viewer.fieldRemove', { name: f.name }) }}</button>
             </div>
+            </Transition>
           </li>
         </ul>
         <span id="vw-fld-keys" class="sr-only">{{ $t('viewer.fieldKeysHint') }}</span>
