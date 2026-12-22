@@ -13,6 +13,15 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   yet. Only the words change (Administration → Settings, the page of a model switched off, the
   refusals, the guides); the switch, `SEMANTIC__PREVIEW_ENABLED`, `semantic.previewEnabled` and the
   code `semantic_preview_off` stay as they are.
+- **The finishes are three: plain (the default), glass and honeycomb.** Carbon, titanium, marble, slate,
+  aurora, edge light, grain, neo-brutal and retro-future are gone; whoever had chosen one is back on
+  plain. The reflections' slider and their drift stay.
+- The time limit of a model's read stops the query on an external ClickHouse and on chDB too, where it
+  used to run on to its own end.
+- The choices of a parameter that read a semantic model no longer hold up the other requests of the API;
+  on chDB the answers of a model asked by several people together are kept, as on the other engines.
+- A scheduled send of a semantic model whose rules give someone thousands of long values is no longer
+  refused on ClickHouse and chDB («Max query size exceeded»).
 
 ## 1.5.4 «Augustus» — 2026-12-17
 

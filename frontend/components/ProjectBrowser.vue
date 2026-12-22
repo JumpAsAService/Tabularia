@@ -2106,7 +2106,7 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
 
     <!-- the folder's content: one sheet, rounded as the list tables of the other pages, with a ground of its
          own whatever the page behind it is -->
-    <section class="sheet" data-tour="explore-sheet" data-fin="box" :aria-label="current?.name ?? $t('projectBrowser.rootCrumb')">
+    <section class="sheet" data-tour="explore-sheet" :aria-label="current?.name ?? $t('projectBrowser.rootCrumb')">
       <!-- kind filter: the numbers say what is inside, before looking. The sheet's heading -->
       <div v-if="state !== 'loading' && segments.length > 1" v-roving.main class="segs" data-tour="explore-filter" data-fin="head" role="radiogroup" :aria-label="$t('exploreKeys.kindFilter')">
         <button class="seg" role="radio" :aria-checked="kindFilter === null" :class="{ on: kindFilter === null }" @click="kindFilter = null">
@@ -2670,7 +2670,7 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
 table.rows { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
 table.rows td { padding: 7px 8px; transition: background 0.12s; }
 table.rows tr:hover td { background: var(--row-hover); }
-/* never rounder than the sheet they are in (a finish may square it) */
+/* never rounder than the sheet they are in */
 table.rows tr > td:first-child { border-radius: min(8px, var(--radius)) 0 0 min(8px, var(--radius)); }
 table.rows tr > td:last-child { border-radius: 0 min(8px, var(--radius)) min(8px, var(--radius)) 0; }
 /* the row that opens something: taken whole, it answers the click and the focus */

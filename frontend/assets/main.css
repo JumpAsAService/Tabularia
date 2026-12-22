@@ -39,7 +39,7 @@
   --warning: #f5b53d;
   --on-warning: #1a1205; /* text on the --warning fill */
   /* the scale of corners (DESIGN.md, Shapes): containers, controls, small things inside them. Tokens and not
-     literals, so a finish that changes shape (assets/finishes.css) reaches every one of them */
+     literals, so the scale changes in one place */
   --radius: 10px;
   --radius-control: 8px;
   --radius-small: 6px;
