@@ -528,10 +528,6 @@ class ClickHouseContext(DescribedChain):
         rows = self._rows(sql)
         return int(rows[0][0]) if rows and rows[0] else 0
 
-    def distinct_values(self, base_sql: str, col: str) -> list:
-        rows = self._rows(f"SELECT DISTINCT {_qi(col)} FROM {base_sql} ORDER BY {_qi(col)}")
-        return [r[0] for r in rows]
-
     def distinct_rows(self, base_sql: str, cols: list[str]) -> list[list]:
         sel = ", ".join(_qi(c) for c in cols)
         return self._rows(f"SELECT DISTINCT {sel} FROM {base_sql} ORDER BY {sel}")

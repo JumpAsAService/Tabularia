@@ -31,6 +31,7 @@ from app.engine.context import MAX_CROSS_JOIN_ROWS
 from app.engine.expressions import forbidden_expression
 from app.engine.exceptions import EngineError
 from app.engine.operations import (
+    as_list as _as_list, require_filled as _require,
     ARG_FUNCS, arg_by,
     MAX_PIVOT_COLUMNS, PIVOT_LABEL_SEP, PIVOT_VALUES_COLUMN, SAMPLE_BUCKETS, check_filter_value, check_pivot_labels,
     pivot_measure_label, pivot_params, check_strict_union, non_iso_values, pivot_label, sample_threshold, sort_keys,
@@ -82,16 +83,6 @@ def _lit(v: Any) -> str:
         return repr(v)
     # a quoted string of GoogleSQL holds no line break: written as the escapes it reads back
     return "'" + str(v).replace("\\", "\\\\").replace("'", "\\'").replace("\n", "\\n").replace("\r", "\\r") + "'"
-
-
-def _require(params: dict, key: str) -> Any:
-    if key not in params or params[key] in (None, "", []):
-        raise EngineError(f"required parameter missing: '{key}'")
-    return params[key]
-
-
-def _as_list(v) -> list:
-    return v if isinstance(v, list) else [v]
 
 
 def _sub(sql: str) -> str:

@@ -23,7 +23,7 @@ from app.semantic import check as semcheck
 from app.semantic import compile as semcompile
 from app.semantic import model as semmodel
 from app.semantic import sqltext
-from app.semantic.compile import Plan, RuleValues
+from app.semantic.compile import RuleValues
 from app.semantic.layout import layout as wide_layout
 from app.semantic.model import Model, ModelError, NoRowsVisible, Schema
 

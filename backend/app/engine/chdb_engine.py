@@ -130,12 +130,6 @@ class ChdbContext(DescribedChain):
         rows = self._rows_json(sql)
         return int(rows[0][0]) if rows and rows[0] else 0
 
-    def distinct_values(self, base_sql: str, col: str) -> list:
-        from app.engine.chdb_ops import _qi
-
-        rows = self._rows_json(f"SELECT DISTINCT {_qi(col)} FROM {base_sql} ORDER BY {_qi(col)}")
-        return [r[0] for r in rows]
-
     def distinct_rows(self, base_sql: str, cols: list[str]) -> list[list]:
         """Distinct combinations of several columns (for the multi-column pivot)."""
         from app.engine.chdb_ops import _qi

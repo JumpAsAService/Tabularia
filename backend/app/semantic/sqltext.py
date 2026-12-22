@@ -50,7 +50,7 @@ from typing import Any
 from app.reports import expressions as ex
 from app.reports import formats
 from app.reports import sql as rsql
-from app.reports.sql import BOOL, DATE, DATETIME, FLOAT, INT, NULL, NUMBERS, TEXT, Sql, Untranslatable, lit
+from app.reports.sql import BOOL, DATE, DATETIME, FLOAT, INT, NULL, TEXT, Sql, Untranslatable, lit
 
 # the closed list of functions of a model's formulas (docs/specs/semantic-models.md, «Compiling»),
 # the aggregates apart (they are compiled by the model, not written as SQL of a row)

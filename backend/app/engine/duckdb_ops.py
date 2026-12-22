@@ -30,6 +30,7 @@ from app.engine.context import MAX_CROSS_JOIN_ROWS
 from app.engine.expressions import forbidden_expression
 from app.engine.exceptions import EngineError
 from app.engine.operations import (
+    as_list as _as_list, require_filled as _require,
     INT64_MAX,
     INT64_MIN,
     sum_overflow_message,
@@ -97,16 +98,6 @@ def _lit(v: Any) -> str:
     if isinstance(v, (int, float)):
         return repr(v)
     return "'" + str(v).replace("'", "''") + "'"
-
-
-def _require(params: dict, key: str) -> Any:
-    if key not in params or params[key] in (None, "", []):
-        raise EngineError(f"required parameter missing: '{key}'")
-    return params[key]
-
-
-def _as_list(v) -> list:
-    return v if isinstance(v, list) else [v]
 
 
 _DUCK_DTYPES = {

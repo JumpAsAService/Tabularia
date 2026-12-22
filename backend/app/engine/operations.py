@@ -58,6 +58,17 @@ def _require(params: dict[str, Any], key: str) -> Any:
     return params[key]
 
 
+def require_filled(params: dict[str, Any], key: str) -> Any:
+    """`_require` of the engines that write SQL: an empty value is a missing one."""
+    if key not in params or params[key] in (None, "", []):
+        raise EngineError(f"required parameter missing: '{key}'")
+    return params[key]
+
+
+def as_list(v: Any) -> list:
+    return v if isinstance(v, list) else [v]
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Selecting / dropping / renaming columns
 # ─────────────────────────────────────────────────────────────────────────────

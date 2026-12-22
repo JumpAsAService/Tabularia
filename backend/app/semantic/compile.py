@@ -906,6 +906,14 @@ def _year_part(year: Any, level: str | None, p: dict) -> tuple[date, date] | Non
     return date(y, first, 1), (date(y, last, 1) if last <= 12 else date(y + 1, 1, 1))
 
 
+def _column_of(model: Model, field: str, who: str) -> tuple[str, str]:
+    """(table, column) of a field written `table.column` in the formula of `who`."""
+    parts = semcheck.split_field(field)
+    if parts is None or model.table(parts[0]) is None:
+        raise ModelError(f"{who}: [{field}] is no column of any table of the model")
+    return parts
+
+
 def _expanded(model: Model, name: str) -> ex.Node:
     m = model.measure(name)
     if m is None:
@@ -1021,9 +1029,7 @@ def compile_question(model: Model, schemas: dict[str, Schema | None], sources: d
         tree = _expanded(model, name)
         _refuse_beyond_many(model, name, tree)
         for f in formulas.aggregate_fields(tree):
-            parts = semcheck.split_field(f)
-            if parts is None or model.table(parts[0]) is None:
-                raise ModelError(f"measure «{name}»: [{f}] is no column of any table of the model")
+            _column_of(model, f, f"measure «{name}»")
         first = len(calls)
         try:
             cut.append((name, formulas.cut_context(tree, calls, seen)))
@@ -1444,6 +1450,17 @@ def _branch(b: "_Build", ci: int, ctx: "semcontext.Context", calls: list[formula
         helpers.append({"name": f"{pre}j", "expr": sqltext.for_engine("1", b.engine)})
         left_on.append(NJ)
         right_on.append(f"{pre}j")
+    values = _branch_values(b, group_cols, outers, ctx_kinds)
+    ops = grouped.ops
+    ops.append({"type": "compute", "params": {"columns": [*helpers, *values]}})
+    ops.append({"type": "select", "params": {"columns": [h["name"] for h in helpers] + [v["name"] for v in values]}})
+    return {"type": "join", "params": {"how": "left", "left_on": left_on, "right_on": right_on,
+                                       "right": {"source": {"bucket": grouped.bucket, "key": grouped.key}, "operations": ops}}}
+
+
+def _branch_values(b: "_Build", group_cols: dict[str, rsql.Col], outers: list[tuple[str, ex.Node]],
+                   ctx_kinds: dict[str, str]) -> list[dict]:
+    """The columns a branch gives the cells: the arithmetic of each measure over its aggregated parts. Their kinds go in `ctx_kinds`."""
     values = []
     for column, outer in outers:
         try:
@@ -1455,11 +1472,7 @@ def _branch(b: "_Build", ci: int, ctx: "semcontext.Context", calls: list[formula
             raise ModelError("a function that looks outside the cell gives no value (its measure is always empty)")
         ctx_kinds[column] = kind
         values.append({"name": column, "expr": sqltext.for_engine(s.text, b.engine)})
-    ops = grouped.ops
-    ops.append({"type": "compute", "params": {"columns": [*helpers, *values]}})
-    ops.append({"type": "select", "params": {"columns": [h["name"] for h in helpers] + [v["name"] for v in values]}})
-    return {"type": "join", "params": {"how": "left", "left_on": left_on, "right_on": right_on,
-                                       "right": {"source": {"bucket": grouped.bucket, "key": grouped.key}, "operations": ops}}}
+    return values
 
 
 def _branch_ytd_before(b: "_Build", pre: str, ctx: "semcontext.Context", held: list[tuple[dict, str | None]],
@@ -1534,17 +1547,7 @@ def _branch_ytd_before(b: "_Build", pre: str, ctx: "semcontext.Context", held: l
                                      kinds, [f"{pre}f{j}" for j in core], ctx.ytd)  # type: ignore[arg-type]
     windows.append(n_windows)
     ops.append({"type": "filter", "params": {"column": flag, "operator": "is_not_null"}})
-    values = []
-    for column, outer in outers:
-        try:
-            s = sqltext.translator(group_cols, b.now)(outer)
-        except sqltext.Untranslatable as e:
-            raise ModelError(f"a measure cannot be written for {b.engine}: {e}") from None
-        kind = rsql.FLOAT if s.kind == rsql.NUM else s.kind
-        if kind not in _KIND_NAME:
-            raise ModelError("a function that looks outside the cell gives no value (its measure is always empty)")
-        ctx_kinds[column] = kind
-        values.append({"name": column, "expr": sqltext.for_engine(s.text, b.engine)})
+    values = _branch_values(b, group_cols, outers, ctx_kinds)
     ops.append({"type": "compute", "params": {"columns": values}})
     ops.append({"type": "select", "params": {"columns": [h["name"] for h in own] + [v["name"] for v in values]}})
     return {"type": "join", "params": {"how": "left", "left_on": [c for j in core for c in (f"{NF}{j}", f"{NV}{j}")],
@@ -2000,21 +2003,16 @@ def compile_flatten(model: Model, schemas: dict[str, Schema | None], sources: di
     a question over the written table must answer as the live one does. Which tables: those that
     give a column (a table that gives none is not joined)."""
     b = _setup(model, schemas, sources, engine, now, None)
-    wanted = {a.name for a in model.attributes}
     columns: list[Column] = []
     names: list[str] = []
     for a in model.attributes:
-        if a.name not in wanted:
-            continue
         if model.crosses_many(a.table):
             continue  # across a bridge a fact row has several values: a question that uses it reads the tables (see `bridge_join`)
         if a.name in b.volatile:
             # TODAY() is the day of the QUESTION, not of the run: the table holds the columns the attribute reads and every question works it out
             node = formulas.parse(a.expression)
             for f in sorted(ex.fields_of(node)):
-                parts = semcheck.split_field(f)
-                if parts is None or model.table(parts[0]) is None:
-                    raise ModelError(f"attribute «{a.name}»: [{f}] is no column of any table of the model")
+                parts = _column_of(model, f, f"attribute «{a.name}»")
                 col = b.use(*parts)
                 if col not in names:
                     names.append(col)
@@ -2032,9 +2030,7 @@ def compile_flatten(model: Model, schemas: dict[str, Schema | None], sources: di
         tree = _expanded(model, m.name)
         _refuse_beyond_many(model, m.name, tree)
         for f in sorted(formulas.aggregate_fields(tree)):
-            parts = semcheck.split_field(f)
-            if parts is None or model.table(parts[0]) is None:
-                raise ModelError(f"measure «{m.name}»: [{f}] is no column of any table of the model")
+            parts = _column_of(model, f, f"measure «{m.name}»")
             col = b.use(*parts)
             if col not in names:
                 names.append(col)
