@@ -35,6 +35,7 @@ from app.core.panel_settings import value_at_start
 from app.engine import parts, storage_direct
 from app.engine.base import DataSource, Engine, Operation, PreviewResult, RunResult, preview_rows
 from app.engine.cache import StepCache, plan_hashes, source_fingerprint
+from app.engine.ch_schema import DescribedChain
 from app.engine.chdb_ops import get_chdb_operation, temporal_safe_sql
 from app.engine.exceptions import EngineError, OperationError, SourceNotFoundError
 from app.engine.polars_engine import _coerce_ops, _columns_of
@@ -64,7 +65,7 @@ _MAX_BYTES_IN_JOIN = int(value_at_start("CHDB_MAX_BYTES_IN_JOIN"))
 _WHOLE_SCAN = frozenset({"group_by", "pivot", "unpivot", "sort", "join", "union", "unique", "sql"})
 
 
-class ChdbContext:
+class ChdbContext(DescribedChain):
     """The state of a running chDB chain: session, storage, temporary files and a
     generator of unique names. The chain is a SQL string (nested SELECTs); the
     multi-input operations (join/union) use `build_right` for the right side, and the
@@ -122,12 +123,7 @@ class ChdbContext:
             df = df.to_frame()
         return [list(r) for r in naive_utc(df).rows()]
 
-    def columns_of(self, sql: str) -> list[str]:
-        """The column names of the SQL fragment (through DESCRIBE)."""
-        return [row[0] for row in self._rows_json(f"DESCRIBE ({sql})")]
-
-    def schema_of(self, sql: str) -> list[tuple[str, str]]:
-        """(name, ClickHouse type) of the SQL fragment's columns."""
+    def _describe(self, sql: str) -> list[tuple[str, str]]:
         return [(row[0], row[1]) for row in self._rows_json(f"DESCRIBE ({sql})")]
 
     def scalar(self, sql: str) -> int:

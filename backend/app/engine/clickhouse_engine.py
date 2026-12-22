@@ -46,6 +46,7 @@ from app.core.config import ClickHouseExternalSettings, get_settings
 from app.engine import parts, storage_direct
 from app.engine.base import DataSource, Engine, Operation, PreviewResult, RunResult, preview_rows
 from app.engine.cache import StepCache, plan_hashes, source_fingerprint
+from app.engine.ch_schema import DescribedChain
 from app.engine.matview import MatViewStore, clean_indexes, clean_keys
 from app.engine.chdb_ops import _lit, _qi, get_chdb_operation, temporal_safe_sql
 from app.engine.principal import AI, current_principal
@@ -374,7 +375,7 @@ def _is_text_type(typ: str) -> bool:
     return t.startswith(("String", "FixedString"))
 
 
-class ClickHouseContext:
+class ClickHouseContext(DescribedChain):
     """The state of a chain running on the server: client, storage, transport, staging
     tables and temporary files to clean up. It has the same interface as `ChdbContext`
     (columns_of/scalar/distinct_*/build_right), so `chdb_ops` works unchanged."""
@@ -520,22 +521,8 @@ class ClickHouseContext:
         except Exception as e:
             raise EngineError(_clean_error(e)) from e
 
-    def _described(self, sql: str) -> list[tuple[str, str]]:
-        """DESCRIBE of a query, asked once for the life of this context (one question, one chain of
-        operations): the operations ask for the same columns again and again, 32 DESCRIBEs for 25
-        different texts in a question of a model. The memory dies with the context, so a schema
-        is never served to another request, and the table a chain makes by itself has a new name."""
-        memo = self.__dict__.setdefault("_describe_memo", {})
-        got = memo.get(sql)
-        if got is None:
-            got = memo[sql] = [(row[0], row[1]) for row in self._rows(f"DESCRIBE ({sql})")]
-        return got
-
-    def columns_of(self, sql: str) -> list[str]:
-        return [name for name, _ in self._described(sql)]
-
-    def schema_of(self, sql: str) -> list[tuple[str, str]]:
-        return list(self._described(sql))
+    def _describe(self, sql: str) -> list[tuple[str, str]]:
+        return [(row[0], row[1]) for row in self._rows(f"DESCRIBE ({sql})")]
 
     def scalar(self, sql: str) -> int:
         rows = self._rows(sql)
