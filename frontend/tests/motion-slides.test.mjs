@@ -71,10 +71,10 @@ test('the durations are the tokens the comments name', () => {
 test('an Output node is marked when its own run succeeds, and an e-mail that may fail in silence is not', () => {
   const editor = read('components/FlowEditor.vue')
   const poll = editor.slice(editor.indexOf('async function pollRun('))
-  assert.match(poll.slice(poll.indexOf("'SUCCESS'"), poll.indexOf("'FAILURE'")), /if \(nodeId\) tick\(\[nodeId\]\)/)
+  assert.match(poll.slice(poll.indexOf("'SUCCESS'"), poll.indexOf("'FAILURE'")), /if \(nodeId\) succeed\(\[nodeId\]\)/)
   assert.match(editor, /pollRun\(launched\.id, label, node\.id\)/)
   assert.match(editor, /pollRun\(launched\.id, t\('flowEditor\.emailTestLabel'\)\)/) // a trial writes nothing
-  assert.match(editor, /tick\(outputNodes\(\)\.filter\(\(n\) => n\.data\?\.stopOnFailure !== false\)/)
+  assert.match(editor, /succeed\(outputNodes\(\)\.filter\(\(n\) => n\.data\?\.stopOnFailure !== false\)/)
   // the wave and the drawing are motion; the mark itself is there without them
   const css = read('assets/main.css')
   const still = css.slice(css.indexOf('.node-tick {'), css.indexOf('@media', css.indexOf('.node-tick {')))

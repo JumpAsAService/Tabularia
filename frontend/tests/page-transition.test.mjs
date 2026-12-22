@@ -45,7 +45,8 @@ test('the entrance starts from a visible opacity, settles from above, is short, 
   assert.match(keyframes, /transform: translateY\(-[1-8]px\)/)
   assert.doesNotMatch(keyframes, /filter|width|height/)
   assert.match(block, /@media \(prefers-reduced-motion: no-preference\) \{\s*html\[data-page-enter\] \.app-shell > \.content \{ animation: page-enter var\(--dur-arrive\) var\(--ease-out\)/)
-  assert.doesNotMatch(css, /view-transition/)
+  // the browser's own transitions are the theme's alone (composables/useTheme.ts), never a page's
+  for (const [rule] of css.matchAll(/^.*::view-transition.*$/gm)) assert.match(rule, /^\[data-theme-wipe\]::view-transition/)
 })
 
 test('the plugin looks at the end of a navigation that succeeded, and holds nothing back', () => {

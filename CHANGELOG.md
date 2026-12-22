@@ -20,7 +20,11 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   slides to it (the top bar, the editor, Runs, Administration and the other rows of tabs); the Home's widgets
   slide aside while they are arranged; «Tidy the flow» slides the nodes to their places; a node is ticked when
   its work has gone well (an Output's run, a step of a flow group, a step a preview has just put in the cache),
-  and so is a «Copy» button; the last menus that popped open grow from their button. Not from the keyboard, and not under reduced motion.
+  and so is a «Copy» button; the last menus that popped open grow from their button. A run that has gone well sends a
+  wave from the sources to the Output; the flow the assistant writes is built in front of you, step by step; an
+  element chosen in the Lineage lights the path it comes from and leads to, while the rest steps back (its edges no
+  longer move all the time); a new theme opens in a circle from where you chose it. Not from the keyboard, and not
+  under reduced motion.
 - The time limit of a model's read stops the query on an external ClickHouse and on chDB too, where it
   used to run on to its own end.
 - The choices of a parameter that read a semantic model no longer hold up the other requests of the API;

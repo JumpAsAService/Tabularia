@@ -20,11 +20,12 @@ import { useSearch, type SearchHit } from '~/composables/useSearch'
 import { useFolderPaths } from '~/composables/useFolderPaths'
 import { useI18n } from 'vue-i18n'
 import { useFormat } from '~/composables/useFormat'
+import { playWave, spreadFrom } from '~/composables/flowWave'
 
 const api = useApi()
 const searchApi = useSearch()
 const folderPaths = useFolderPaths()
-const { fitView } = useVueFlow()
+const { fitView, findNode, findEdge } = useVueFlow()
 const { t } = useI18n()
 const fmtx = useFormat()
 
@@ -232,7 +233,6 @@ const rfEdges = computed<Edge[]>(() =>
       source: e.source,
       target: e.target,
       label: m?.label ?? e.kind,
-      animated: e.kind === 'read' || e.kind === 'publish',
       style: { stroke: m?.color ?? '#8b93a7', strokeWidth: 1.8, strokeDasharray: m?.dashed ? '5 5' : undefined },
       // the label is TEXT: the edge's colour mixed with the theme's text as much as AA needs
       labelStyle: { fill: `color-mix(in srgb, ${m?.color ?? '#8b93a7'} var(--enc-text-mix), var(--text))`, fontSize: 10, fontWeight: 600 },
@@ -288,6 +288,26 @@ function onNodeClick(ev: any) {
   const n: LineageNode | undefined = ev?.node?.data?.node
   if (n) selected.value = n
 }
+
+// The chosen node's path: what it comes from and what follows from it stay as they are, the rest
+// steps back. The path is lit outwards from the node, one step at a time, once (composables/flowWave.ts).
+// Written on what Vue Flow holds, not in `rfNodes`: made again, they would lose where a node was dragged.
+const canvas = ref<HTMLElement | null>(null)
+let wave: ReturnType<typeof playWave> | undefined
+watch([selected, rfNodes, rfEdges], async ([n], [before]) => {
+  wave?.stop()
+  await nextTick() // Vue Flow has the graph as it is now
+  const edges = rfEdges.value.map(({ id, source, target }) => ({ id, source, target }))
+  const path = n && shownNodes.value.some((x) => x.id === n.id) ? spreadFrom(edges, n.id) : null
+  const mark = (el: { class?: unknown } | undefined, off: boolean) => {
+    if (el) el.class = `${String(el.class ?? '').replace(' ln-off', '')}${off ? ' ln-off' : ''}`
+  }
+  for (const { id } of rfNodes.value) mark(findNode(id), !!path && !path.nodes.has(id))
+  for (const { id } of edges) mark(findEdge(id), !!path && !path.edges.has(id))
+  if (path && n !== before && canvas.value && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    wave = playWave(canvas.value, path, 'var(--accent)')
+  }
+}, { flush: 'post' })
 
 // the panel's actions: recentre on the node, or open it in its tool
 function recenterOn(n: LineageNode) {
@@ -476,7 +496,7 @@ function nodeIcon(t: string) {
         </aside>
 
         <!-- canvas -->
-        <div class="ln-canvas">
+        <div ref="canvas" class="ln-canvas">
           <div v-if="error" class="ln-msg err">{{ error }}</div>
           <div v-else-if="loading" class="ln-msg muted">{{ $t('lineage.computingGraph') }}</div>
           <div v-else-if="!centerNodeId && !showingAll" class="ln-msg muted">{{ $t('lineage.pickHint') }}</div>
@@ -491,6 +511,8 @@ function nodeIcon(t: string) {
               fit-view-on-init
               :min-zoom="0.2"
               @node-click="onNodeClick"
+              @node-drag-start="wave?.stop()"
+              @pane-click="selected = null"
             >
               <template #node-default="{ data }">
                 <Handle type="target" :position="Position.Left" />
@@ -778,6 +800,10 @@ function nodeIcon(t: string) {
 }
 :deep(.ln-node.ln-center) { box-shadow: 0 0 0 2px var(--accent), var(--shadow-2); }
 :deep(.ln-node.ln-restricted) { border-style: dashed; opacity: 0.65; }
+/* not on the chosen node's path: it steps back, and comes forward again under the pointer */
+:deep(.ln-node), :deep(.vue-flow__edge) { transition: opacity var(--dur-3) ease-out; }
+:deep(.ln-node.ln-off:not(:hover)) { opacity: 0.35; }
+:deep(.vue-flow__edge.ln-off) { opacity: 0.18; }
 :deep(.ln-flow) { border-left-color: #4f8cff; }
 :deep(.ln-datasource) { border-left-color: #6ee7b7; }
 :deep(.ln-connection) { border-left-color: #a78bfa; }

@@ -1085,6 +1085,13 @@ optgroup { font-style: normal; color: var(--muted); }
 @keyframes tick-draw { from { stroke-dashoffset: 1; } }
 @keyframes tick-wave { from { opacity: 0.9; } to { opacity: 0; transform: scale(1.08, 1.16); } }
 
+/* what goes along an edge, over it (composables/flowWave.ts) */
+.wave-path { fill: none; stroke-width: 3; stroke-linecap: round; pointer-events: none; }
+
+/* the new theme opens in a circle from where it was chosen (composables/useTheme.ts) */
+[data-theme-wipe]::view-transition-old(root),
+[data-theme-wipe]::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+
 /* the mark of a row's chosen item on its way to the new one (composables/slideMark.ts) */
 .slide-mark { position: fixed; box-sizing: border-box; pointer-events: none; transform-origin: 0 0; }
 /* nodes the flow assistant just added or changed glow for a moment */

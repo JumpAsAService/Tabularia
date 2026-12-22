@@ -53,6 +53,7 @@ import { profileOpen, profileStart } from '~/composables/profileAsk'
 import { usePopover } from '~/composables/usePopover'
 import { computeAutoLayout } from '~/composables/useFlowLayout'
 import { edgeCacheClass, edgeCacheKey, withEdgeCacheClass } from '~/composables/edgeCache'
+import { buildFlow, playWave, runWave } from '~/composables/flowWave'
 import { planStep, chainNeighbour, upstreamEdgeIds, flowEndIds, openingViewport, easeOutExpo, FLOW_STEP_X, type ChainNode, type ChainEdge, type StepOptions, type Walk } from '~/composables/flowChain'
 import { createFlowHistory } from '~/composables/useFlowHistory'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
@@ -1158,20 +1159,27 @@ function applyAssistant(change: { definition: string; touched: string[] }) {
   }
   history.flush() // what the user was doing stays a step of its own
   const existing = new Set(getNodes.value.map((n) => n.id))
+  const linked = new Set(getEdges.value.map((e) => e.id))
   applyDefinition(def, true)
   invalidateColumns()
   invalidateStats()
   const touched = change.touched.filter((id) => findNode(id))
-  for (const id of touched) {
-    const n = findNode(id)
-    if (n) n.class = 'ai-touched'
+  const added = touched.filter((id) => !existing.has(id))
+  // what is new is built in front of the person, from its first step to its last; then all that
+  // was touched glows
+  let built = 0
+  if (added.length && canvasEl.value && !reducedMotion()) {
+    const fresh = getEdges.value.filter((e) => !linked.has(e.id))
+    built = buildFlow(canvasEl.value, runWave(fresh), { nodes: added, edges: fresh.map((e) => e.id) })
   }
-  setTimeout(() => {
+  const glow = (on: boolean) => {
     for (const id of touched) {
       const n = findNode(id)
-      if (n && n.class === 'ai-touched') n.class = undefined
+      if (n && (on || n.class === 'ai-touched')) n.class = on ? 'ai-touched' : undefined
     }
-  }, 2600)
+  }
+  setTimeout(() => glow(true), built)
+  setTimeout(() => glow(false), built + 2600)
   const last = touched[touched.length - 1]
   if (last) {
     // as a click on it would: its settings in the panel, its rows in the grid
@@ -1180,7 +1188,6 @@ function applyAssistant(change: { definition: string; touched: string[] }) {
   }
   // new nodes are placed beside the ones they read, possibly out of view: show the flow
   // whole once they are measured (fitView leaves out a node it cannot measure yet)
-  const added = touched.filter((id) => !existing.has(id))
   if (added.length) fitWhenMeasured(added)
 }
 
@@ -3489,6 +3496,18 @@ watch(workingEdges, (now) => {
     if (!!e.animated !== on) e.animated = on
   }
 })
+/** These Outputs have been written: a wave goes along what led to them, and each is ticked as it gets there. */
+let wave: ReturnType<typeof playWave> | undefined
+function succeed(ids: string[]) {
+  const nodes = getNodes.value.map((n) => ({ id: n.id, position: n.position, parentNode: n.parentNode }))
+  const along = new Set(ids.flatMap((id) => [...upstreamEdgeIds(nodes, chainEdges(), id)]))
+  if (!along.size || !canvasEl.value || document.hidden || reducedMotion()) return tick(ids)
+  const way = runWave(getEdges.value.filter((e) => along.has(e.id)))
+  wave?.stop()
+  const { step } = (wave = playWave(canvasEl.value, way, 'var(--accent-2)', new Set(ids)))
+  for (const id of ids) setTimeout(() => tick([id]), (way.nodes.get(id) ?? 0) * step)
+}
+onNodeDragStart(() => wave?.stop())
 /** Follows a run to its end: the edges move meanwhile. */
 async function following<T>(poll: () => Promise<T>): Promise<T> {
   followedRuns.value++
@@ -3622,7 +3641,7 @@ async function pollOrchestration(runId: number) {
     if (run.status === 'SUCCESS') {
       setStatus(t('flowEditor.orchestrationCompleted'), 'ok')
       // an e-mail that may fail without stopping the flow says nothing of itself here
-      tick(outputNodes().filter((n) => n.data?.stopOnFailure !== false).map((n) => n.id))
+      succeed(outputNodes().filter((n) => n.data?.stopOnFailure !== false).map((n) => n.id))
       refreshDatasources()
       return
     }
@@ -3819,7 +3838,7 @@ async function pollRun(runId: number, label = '', nodeId = '') {
         } catch { /* unreadable summary: the base message stays */ }
       }
       setStatus(`${prefix}${t('flowEditor.completedRows', { rows: run.rows_written })}${target}`, 'ok')
-      if (nodeId) tick([nodeId])
+      if (nodeId) succeed([nodeId])
       if (run.datasource_id) refreshDatasources() // usable in the picker at once
       return
     }
