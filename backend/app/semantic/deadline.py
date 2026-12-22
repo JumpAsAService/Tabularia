@@ -5,6 +5,10 @@ is interrupted from outside, by raising `KeyboardInterrupt` in the thread that r
 superseded preview gets (`SoftTimeLimitExceeded`, recognised by name in app/engine/query_tag.py). The engines
 already clean up after it, which is the point: DuckDB interrupts its query, ClickHouse and BigQuery stop it
 **on the server** (`KILL QUERY` by the label of the work, see `query_tag`), and the connection is forgotten.
+
+The interruption reaches a thread only when it runs Python again: one that waits for a server's answer, or for a native
+call, gets it when that returns. So the time left is declared too (`query_time`), and the engines that wait like that
+(ClickHouse, chDB) give it to the query as a limit of its own.
 """
 from __future__ import annotations
 
@@ -13,7 +17,7 @@ import ctypes
 import threading
 from collections.abc import Iterator
 
-from app.engine.query_tag import was_interrupted
+from app.engine.query_tag import query_time, was_interrupted
 
 
 class Overrun(Exception):
@@ -28,6 +32,13 @@ def _raise_in(thread_id: int, exc: type[BaseException] | None) -> None:
 def deadline(seconds: float) -> Iterator[None]:
     """Runs the block with at most `seconds`: past them it is interrupted and `Overrun` is raised. A block that
     ends first is left alone, and a timer that fired just after it ended leaves nothing pending."""
+    # `query_time` is the outer one: it is undone when no interruption can arrive any more, so a worker never keeps it
+    with query_time(seconds), _interrupted_after(seconds):
+        yield
+
+
+@contextlib.contextmanager
+def _interrupted_after(seconds: float) -> Iterator[None]:
     thread = threading.get_ident()
     lock = threading.Lock()
     state = {"over": False, "fired": False}

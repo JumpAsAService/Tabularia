@@ -53,7 +53,7 @@ from app.engine.exceptions import EngineError, OperationError, SourceNotFoundErr
 from app.engine.polars_engine import _coerce_ops, _columns_of
 from app.engine.stats.catalog import is_stat_operation
 from app.engine.temporal import naive_utc, rewrite_parquet_naive_utc
-from app.engine.query_tag import current_query_cache, current_query_size, current_query_tag, is_safe_tag, was_interrupted
+from app.engine.query_tag import current_query_cache, current_query_size, current_query_tag, current_query_time, is_safe_tag, was_interrupted
 from app.engine.stepcache_defer import max_step_rows
 from app.observability import preview_stats
 
@@ -442,6 +442,7 @@ class ClickHouseContext:
             self.settings["session_timezone"] = "UTC"
         # a model's question may be a long text (row rules of thousands of values): a statement past the server's 256 KiB
         # raises that limit (`_sent`), where the server knows the setting and lets this user change it
+        self._can_time = _server_has_setting(client, "max_execution_time")
         self.query_size = current_query_size() if _server_has_setting(client, "max_query_size") else 0
         if _cache > 0 and _server_has_query_cache(client):
             self.settings.update({"use_query_cache": 1, "query_cache_ttl": _cache,
@@ -467,7 +468,14 @@ class ClickHouseContext:
         the grants of its user."""
         self.statement_id = (f"{self.tag}." if self.tag else "") + uuid.uuid4().hex
         raised = {"max_query_size": self.query_size} if self.query_size > _DEFAULT_QUERY_SIZE and len(sql.encode("utf-8")) > _DEFAULT_QUERY_SIZE else {}
-        return {**self.settings, **raised, **(extra or {}), "query_id": self.statement_id}
+        sent = {**self.settings, **raised, **(extra or {}), "query_id": self.statement_id}
+        # work with a deadline (query_tag.query_time): this thread waits for the server's answer and cannot be interrupted
+        # before it, so the server stops the query itself. The settings are part of the query cache's key: with the cache
+        # on, the limit is one that does not change from a request to the next
+        leash = current_query_time(whole=bool(sent.get("use_query_cache"))) if self._can_time else None
+        if leash and not 0 < sent.get("max_execution_time", 0) <= leash:
+            sent["max_execution_time"] = leash
+        return sent
 
     def _rows(self, sql: str) -> list[list]:
         try:

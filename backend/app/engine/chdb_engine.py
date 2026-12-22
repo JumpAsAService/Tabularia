@@ -21,6 +21,7 @@ import logging
 import os
 import shutil
 import tempfile
+import threading
 from typing import Any
 
 import polars as pl
@@ -28,7 +29,7 @@ import pyarrow as pa
 from botocore.exceptions import ClientError
 from chdb import session as chdb_session
 
-from app.engine.query_tag import current_query_size
+from app.engine.query_tag import current_query_size, current_query_time
 
 from app.core.panel_settings import value_at_start
 from app.engine import parts, storage_direct
@@ -211,6 +212,26 @@ from contextlib import contextmanager
 
 from app.engine.stepcache_defer import DeferredStepCache
 
+# chDB is one server per process, on one directory: a second session on another directory, opened while the first is,
+# is refused («EmbeddedServer already initialized»). A worker runs one job at a time; the API's threads do not.
+_ONE_SESSION = threading.RLock()
+
+
+@contextmanager
+def _alone():
+    """Waits for this process's other chDB session to end. In short waits: a thread whose time is over (semantic/deadline.py)
+    is interrupted between one and the next. Whoever is interrupted as the wait ends still gives the turn back."""
+    if _ONE_SESSION._is_owned():  # a session inside a session: chDB's own answer, not a wait for oneself
+        yield
+        return
+    try:
+        while not _ONE_SESSION.acquire(timeout=0.1):
+            pass
+        yield
+    finally:
+        if _ONE_SESSION._is_owned():
+            _ONE_SESSION.release()
+
 
 class ChdbEngine(DeferredStepCache, Engine):
     # the tag that namespaces the step cache: different engines do not share the blobs
@@ -233,6 +254,7 @@ class ChdbEngine(DeferredStepCache, Engine):
         Returns (session, state_dir) — the directory is removed after use."""
         state_dir = tempfile.mkdtemp(prefix="chdb_state_")
         sess = chdb_session.Session(state_dir)
+        left = current_query_time()
         for stmt in (
             f"SET max_memory_usage = {_MAX_MEMORY}",
             f"SET max_bytes_before_external_group_by = {_EXT_GROUP_BY}",
@@ -245,10 +267,24 @@ class ChdbEngine(DeferredStepCache, Engine):
             # (and computes toYear/toDate/…) in the time zone of the process, as DuckDB's TimeZone='UTC'
             "SET session_timezone = 'UTC'",
             *([f"SET max_query_size = {current_query_size()}"] if current_query_size() > 0 else []),
+            # a thread inside chDB is interrupted only when the query returns: the query has the time left as its own limit
+            *([f"SET max_execution_time = {left}"] if left else []),
             f"SET max_bytes_in_join = {_MAX_BYTES_IN_JOIN}",
         ):
             sess.query(stmt)
         return sess, state_dir
+
+    @contextmanager
+    def _session(self):
+        """A session for one job and the temporary files it makes: closed and removed at the end. One at a time in this process."""
+        with _alone():
+            sess, state_dir = self._new_session()
+            tmp: list[str] = []
+            try:
+                yield sess, tmp
+            finally:
+                sess.close()
+                self._cleanup(tmp, state_dir)
 
     def _source_id(self, source: DataSource) -> str:
         return source_fingerprint(self.engine_name, source.bucket, source.key)
@@ -285,13 +321,8 @@ class ChdbEngine(DeferredStepCache, Engine):
 
     @contextmanager
     def _materialize_session(self, source: DataSource):
-        sess, state_dir = self._new_session()
-        tmp: list[str] = []
-        try:
+        with self._session() as (sess, tmp):
             yield ChdbContext(sess, self.storage, tmp, direct=self.direct)
-        finally:
-            sess.close()
-            self._cleanup(tmp, state_dir)
 
     def _bounded_rows(self, ctx, sql: str, n: int) -> int:
         return ctx.scalar(f"SELECT count() FROM (SELECT 1 FROM ({sql}) LIMIT {n + 1})")
@@ -335,9 +366,7 @@ class ChdbEngine(DeferredStepCache, Engine):
         indexes: dict[str, list[str]] | None = None,
     ) -> PreviewResult:
         ops = _coerce_ops(operations)
-        sess, state_dir = self._new_session()
-        tmp: list[str] = []
-        try:
+        with self._session() as (sess, tmp):
             ctx = ChdbContext(sess, self.storage, tmp, preview_limit=limit + 1, direct=self.direct)
             # the first rows of a datasource in parts are the first part's: only where the first
             # rows are what is asked, never for a scan of everything, which wants its threads
@@ -369,9 +398,6 @@ class ChdbEngine(DeferredStepCache, Engine):
                 truncated=truncated,
                 cache_state=cstate, cache_cap_rows=ccap,
             )
-        finally:
-            sess.close()
-            self._cleanup(tmp, state_dir)
 
     # ── Run (materializza l'output in streaming su disco) ─────────────────
     @parts.said_when_a_part_is_gone
@@ -383,9 +409,7 @@ class ChdbEngine(DeferredStepCache, Engine):
         use_cache: bool = True,
     ) -> RunResult:
         ops = _coerce_ops(operations)
-        sess, state_dir = self._new_session()
-        tmp: list[str] = []
-        try:
+        with self._session() as (sess, tmp):
             ctx = ChdbContext(sess, self.storage, tmp, direct=self.direct)
             hashes = plan_hashes(self._source_id(source), [op.model_dump() for op in ops])
             sql = self._sql_from_cache(ctx, source, ops, hashes, record=True, use_cache=use_cache)
@@ -402,6 +426,3 @@ class ChdbEngine(DeferredStepCache, Engine):
                 rows_written=int(rows_written),
                 columns=_columns_of(written.collect_schema()),
             )
-        finally:
-            sess.close()
-            self._cleanup(tmp, state_dir)

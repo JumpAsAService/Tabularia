@@ -12,7 +12,9 @@ and the others would have no use for it.
 """
 from contextlib import contextmanager
 from contextvars import ContextVar
+import math
 import re
+import time
 
 _TAG: ContextVar[str | None] = ContextVar("tabularia_query_tag", default=None)
 _SAFE = re.compile(r"^[A-Za-z0-9:_-]{1,96}$")
@@ -74,6 +76,35 @@ def query_size(nbytes: int):
         yield
     finally:
         _QUERY_SIZE.reset(token)
+
+
+# The time of the work in hand: the seconds it was given and when they are over (`time.monotonic()`); None = no limit.
+# `semantic/deadline.py` interrupts the thread then, but a thread waiting for a server's answer, or inside a native call, is
+# interrupted only once that returns: the engines that run their queries so also tell the query itself when to stop
+# (`max_execution_time`).
+_TIME: ContextVar[tuple[float, float] | None] = ContextVar("tabularia_query_time", default=None)
+
+
+def current_query_time(whole: bool = False) -> int | None:
+    """Whole seconds a query may still run, never less than 1; None = no limit. A second more than what is left, so
+    that the interruption comes first and the error is the work's («too long»), not the engine's. `whole`: of all the
+    seconds given instead, the same number at every request, for a query whose settings are part of a cache's key."""
+    held = _TIME.get()
+    if held is None:
+        return None
+    seconds, ends = held
+    return max(1, math.ceil(seconds if whole else ends - time.monotonic()) + 1)
+
+
+@contextmanager
+def query_time(seconds: float):
+    """The queries of the block have `seconds` in all, or what an outer block leaves them if that is less."""
+    mine, outer = (seconds, time.monotonic() + seconds), _TIME.get()
+    token = _TIME.set(mine if outer is None or mine[1] < outer[1] else outer)
+    try:
+        yield
+    finally:
+        _TIME.reset(token)
 
 
 def was_interrupted(exc: BaseException | None) -> bool:

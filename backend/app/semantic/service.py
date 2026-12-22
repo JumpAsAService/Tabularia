@@ -670,6 +670,8 @@ def _permission_aggregate(engine_impl: Any, engine: str, rule: semmodel.RowRule,
     """One small read of a rule's permissions, aggregated in the engine: the rows of `names` (lower case, trimmed), those whose
     value is one of `values` (exactly), or whose trimmed value is `*` (`star`), then `tail`. Nothing is loaded that is
     not asked for, and nothing of it leaves the engine but the aggregate."""
+    from app.engine.query_tag import query_size
+
     if rule.who == rule.value:
         raise ModelError("The permissions' «who» and «value» are one column")
     ops: list[dict] = [
@@ -688,7 +690,8 @@ def _permission_aggregate(engine_impl: Any, engine: str, rule: semmodel.RowRule,
         ops.append({"type": "filter", "params": {"column": "__tab_val", "operator": "in", "value": values}})
     ops += tail
     ops.append({"type": "limit", "params": {"n": limit + 1}})
-    result = engine_impl.preview(DataSource(**source), ops, limit=limit, use_cache=False)
+    with query_size(semcompile.MAX_QUERY_SIZE):  # `values` may be the thousands a rule allows: as long a text as the question's own
+        result = engine_impl.preview(DataSource(**source), ops, limit=limit, use_cache=False)
     if result.truncated:
         raise ModelError(TOO_MANY_VALUES.format(n=MAX_PERMISSION_VALUES))
     return result.rows
@@ -901,6 +904,8 @@ def chain_key(payload: dict, cap: int, engines: Engines | None = None) -> str:
         # failure, not a request knocked down (the tiles that read no model must not be told «superseded»)
         if not isinstance(e, Overrun) and was_interrupted(e):
             raise
+        if not isinstance(e, ModelError):  # a question the model refuses is told to who asks; this one nobody would see
+            logger.warning("no key for a model's question, its answer is not kept: %s: %.300s", type(e).__name__, e)
         # unique to this request: the key holds nothing of the asker, so the rows a read under it gets (the read that
         # follows may succeed where the compile failed, e.g. a moment's timeout of the permissions table) must never
         # be served to anyone else

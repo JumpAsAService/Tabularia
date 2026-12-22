@@ -697,7 +697,7 @@ async def choices(request: dict, cache: dict, run: Callable[[dict, float], dict]
     seconds = lifetime(cache.get("refresh_seconds"))
     definition, name = request["definition"], request["dataset"]
     spec = (request.get("datasets") or {}).get(name)
-    root = rows_hash(spec, rtiles.max_rows())
+    root = await run_in_threadpool(rows_hash, spec, rtiles.max_rows())  # a model's key reads its permissions and schemas from the engine
     ident = identity_of(spec)
     made = await run_in_threadpool(_generations, [root, *([ident] if ident else [])], cache.get("fresh"))  # Valkey: may wait for its timeout
     described = next(({k: v for k, v in d.items() if k != "source"} for d in definition.get("datasets") or []
