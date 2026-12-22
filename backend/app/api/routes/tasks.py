@@ -14,7 +14,7 @@ from app.api import exports, preview_slots
 from app.core import export_slots
 from app.api.preview_slots import CANCELLED as SLOT_CANCELLED
 from app.api.models import (
-    TransformOperation, TaskResponse, TransformDataRequest, TaskStatusResponse,
+    TaskResponse, TransformDataRequest, TaskStatusResponse,
     PreviewRequest, ExportRequest, ExportStart, CacheStatusRequest, CountRequest, CancelSlotRequest,
     ProfileRequest,
 )

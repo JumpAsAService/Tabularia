@@ -25,7 +25,7 @@ from app.semantic import check as semcheck
 from app.semantic import model as semmodel
 from app.semantic.model import ModelError
 from tests import semantic_fixtures as F
-from tests.test_semantic_context_oracle import (ENGINES, NULLS, SALES, SCHEMA, Y, M, N, cells, check, close, joins, ruled, ask,
+from tests.test_semantic_context_oracle import (ENGINES, NULLS, SALES, SCHEMA, Y, M, N, check, close, joins, ruled, ask,
                                                  model as base_model)
 
 MEASURES = {

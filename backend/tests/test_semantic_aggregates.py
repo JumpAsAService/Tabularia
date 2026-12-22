@@ -14,9 +14,9 @@ import pytest
 from app.engine.base import DataSource
 from app.semantic import check as semcheck
 from app.semantic import model as semmodel
-from app.semantic.model import ModelError, Schema
+from app.semantic.model import ModelError
 from tests import semantic_fixtures as F
-from tests.test_semantic_compile import ask, ruled
+from tests.test_semantic_compile import ruled
 from tests.test_semantic_semi_additive import STOCK, stock_model
 
 ENGINES = ["duckdb", pytest.param("chdb", marks=pytest.mark.skipif(importlib.util.find_spec("chdb") is None, reason="chdb assente"))]

@@ -272,7 +272,7 @@ def merge_tail(request: MergeTailRequest):
     """The newest small parts of a datasource merged into one file at `part_key`, the datasource
     left as it is (docs/specs/stream-compaction.md): `replace-parts` then puts the file in their
     place. Synchronous. INTERNAL, for the gateway, only in the engine's bucket."""
-    from app.engine import parts, parts_write
+    from app.engine import parts_write
     from app.engine.exceptions import EngineError, SourceNotFoundError
     from app.utils import get_storage_service
 

@@ -37,7 +37,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Literal
 
-import polars as pl
 from pydantic import Field
 
 from app.core.config import get_settings

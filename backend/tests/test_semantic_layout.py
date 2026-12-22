@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import polars as pl
 
-from app.engine.base import DataSource
 from app.semantic import layout as semlayout
 from app.semantic import model as semmodel
 from tests import semantic_fixtures as F
