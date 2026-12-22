@@ -32,6 +32,20 @@ def test_a_snowflake_gives_the_measures_by_a_region_two_joins_away(world):
     assert set(rows) == {"Italia", "Francia", None}
 
 
+@pytest.mark.parametrize("engine", F.ENGINES)
+def test_a_table_sent_without_its_columns_is_read_for_them(storage, engine):
+    # the catalog has no columns for an old datasource: the answer is the one given with them
+    w = F.World(storage, engine)
+    question = {"measures": ["Ricavi", "Righe"], "attributes": ["Regione"]}
+    assert all("columns" in t for t in w.payload(question)["tables"].values())
+    sent = w.query(question)
+    w.sends_columns = False
+    assert not any("columns" in t for t in w.payload(question)["tables"].values())
+    read = w.query(question)
+    assert read["columns"] == sent["columns"] and len(sent["rows"]) == 3
+    assert sorted(read["rows"], key=repr) == sorted(sent["rows"], key=repr)
+
+
 def test_a_key_that_finds_nothing_keeps_its_measures(world):
     """c9 is in no customer and one sale has no customer at all: LEFT JOIN, the measures stay with empty attributes."""
     rows = by(world.rows({"measures": ["Ricavi", "Righe"], "attributes": ["Regione"]}), "Regione")

@@ -120,9 +120,31 @@ class World:
         self.frames = {**defaults, **frames}
         self.sources = upload_all(storage, **self.frames)
         self.tables = tables_payload(self.sources)
+        self.sends_columns = True
+        self._columns: dict[tuple[str, str], list[dict]] = {}
+
+    def tables_sent(self) -> dict:
+        """The tables with their columns, as the gateway sends them: without, the engine reads the schema of every
+        table again for every question (`sends_columns = False` asks it to). A table that cannot be read is sent as it is."""
+        return {alias: self._with_columns(t) for alias, t in self.tables.items()} if self.sends_columns else self.tables
+
+    def _with_columns(self, table: dict) -> dict:
+        from app.semantic import service
+
+        source = table.get("source") if isinstance(table, dict) else None
+        if not source or "columns" in table:
+            return table
+        key = (source.get("bucket"), source.get("key"))
+        if key not in self._columns:
+            try:
+                schema = service.read_schema(self.engine, source)
+            except Exception:  # noqa: BLE001 — the question itself says what is wrong with it
+                return table
+            self._columns[key] = [{"name": n, "dtype": d} for n, d in schema.columns.items()]
+        return {**table, "columns": self._columns[key]}
 
     def payload(self, question=None, **extra) -> dict:
-        out = {"model": self.model, "tables": self.tables, "engine": self.engine_name}
+        out = {"model": self.model, "tables": self.tables_sent(), "engine": self.engine_name}
         if question is not None:
             out["question"] = question
         out.update(extra)
