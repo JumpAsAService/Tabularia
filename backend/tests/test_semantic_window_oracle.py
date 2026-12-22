@@ -25,8 +25,9 @@ from app.semantic import check as semcheck
 from app.semantic import model as semmodel
 from app.semantic.model import ModelError
 from tests import semantic_fixtures as F
-from tests.test_semantic_context_oracle import (ENGINES, NULLS, SALES, SCHEMA, Y, M, N, check, close, joins, ruled, ask,
-                                                 model as base_model)
+from tests.semantic_fixtures import both, STOCK, stock_model, written
+from tests.semantic_oracle import (ask, check, close, ENGINES, joins, M, message, modelled_aggregates, N, NULLS,
+                                   Oracle, ruled, SALES, SCHEMA, Y, YM)
 
 MEASURES = {
     "Ricavi": "SUM([sales.amount])", "Clienti": "COUNTDISTINCT([sales.customer])", "Media": "AVG([sales.amount])",
@@ -42,17 +43,10 @@ MEASURES = {
     "Cumulato su anno": 'RUNNING([Ricavi]) / TOTAL([Ricavi], "Data.year")', "Cumulato su totale": "RUNNING([Ricavi]) / TOTAL([Ricavi])",
     "Cumulato e quota": "RUNNING([Ricavi]) + PERCENT([Ricavi])",
 }
+ORACLE = Oracle(MEASURES)
+model, world = ORACLE.model, ORACLE.world
 BOTH_YEARS = [{"attribute": Y, "op": "in", "values": [2025, 2026]}]
-YM = [Y, M]
 CELLS = [(2025, 1), (2025, 2), (2026, 1), (2026, 2), (2026, 3)]
-
-
-def model(**changes) -> dict:
-    return base_model(**{"measures": [{"name": k, "expression": v} for k, v in MEASURES.items()], **changes})
-
-
-def world(storage, engine="duckdb", sales=SALES, **changes) -> F.World:
-    return F.World(storage, engine=engine, model_json=model(**changes), sales=sales)
 
 
 def by_month(w: F.World, *measures: str, **q) -> list[dict]:
@@ -238,8 +232,6 @@ def test_a_running_value_only_runs_over_the_rows_the_asker_may_see(storage, engi
 # ── a semi-additive measure and a plain one with the same text ──────────────
 @pytest.mark.parametrize("engine", ENGINES)
 def test_the_row_above_of_a_semi_additive_measure_and_of_a_plain_one_with_the_same_text_are_two_columns(storage, engine):
-    from tests.test_semantic_semi_additive import STOCK, stock_model
-
     m = stock_model({"name": "PG", "expression": "PREVIOUS([Giacenza])"}, {"name": "PM", "expression": "PREVIOUS([Movimenti])"},
                     {"name": "RM", "expression": "RUNNING([Movimenti])"}, {"name": "RG", "expression": "RUNNING([Giacenza])"})
     m["attributes"] = [a for a in m["attributes"] if a["name"] != "Scenario"]
@@ -276,9 +268,6 @@ def test_a_running_value_over_a_bridges_groups_adds_the_groups_cells(storage, en
 # ── aggregates and the wide table ────────────────────────────────────────────
 @pytest.mark.parametrize("engine", ["duckdb", pytest.param("chdb", marks=pytest.mark.skipif(importlib.util.find_spec("chdb") is None, reason="chdb"))])
 def test_an_aggregate_answers_a_window_with_the_parts_it_holds(storage, engine):
-    from tests.test_semantic_aggregates import both, written
-    from tests.test_semantic_context_oracle import modelled_aggregates
-
     w = F.World(storage, engine=engine, model_json={**modelled_aggregates(["Regione", Y, M, "Cliente"]), "measures": model()["measures"]}, sales=SALES)
     offered = written(w)
     q = {"measures": ["Ricavi", "Cumulato", "Cumulato media", "Cumulato per riga", "Cumulato minimo", "Cumulato grandi", "Precedente", "Precedente media",
@@ -294,8 +283,6 @@ def test_an_aggregate_answers_a_window_with_the_parts_it_holds(storage, engine):
 
 @pytest.mark.parametrize("engine", ["duckdb"])
 def test_the_wide_table_gives_the_same_cells(storage, engine):
-    from tests.test_semantic_aggregates import written
-
     w = F.World(storage, engine=engine, model_json=model(), sales=SALES)
     written(w)
     q = {"measures": ["Ricavi", "Cumulato", "Cumulato media", "Precedente", "Cumulato su anno"], "attributes": YM, "filters": BOTH_YEARS}
@@ -381,8 +368,6 @@ def test_a_window_is_for_a_measure_not_for_an_attribute():
 
 
 def test_a_window_inside_another_function_that_looks_outside_is_refused():
-    from tests.test_semantic_context_oracle import message
-
     assert "inside RUNNING" in message("RUNNING(PERCENT([Ricavi]))")
     assert "inside TOTAL" in message("TOTAL(PREVIOUS([Ricavi]))")
     assert "inside SUM" in message("SUM(RUNNING([Ricavi]))")

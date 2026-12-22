@@ -19,10 +19,7 @@ Years: 2024 Nord 30; 2025 Nord 150 Sud 40 (190); 2026 Nord 200 Sud 160 (360).
 """
 from __future__ import annotations
 
-import datetime as dt
 import importlib.util
-import math
-import os
 
 import polars as pl
 import pytest
@@ -33,62 +30,9 @@ from app.semantic import check as semcheck
 from app.semantic import model as semmodel
 from app.semantic.model import ModelError, Schema
 from tests import semantic_fixtures as F
-
-ENGINES = [
-    "duckdb",
-    pytest.param("chdb", marks=pytest.mark.skipif(importlib.util.find_spec("chdb") is None, reason="chdb assente")),
-    pytest.param("clickhouse", marks=pytest.mark.skipif(not os.getenv("CLICKHOUSE_TEST_HOST"), reason="serve CLICKHOUSE_TEST_HOST")),
-]
-N = None
-D = dt.date
-SALES = pl.DataFrame({
-    "id": [1, 2, 3, 4, 5, 6, 7, 8],
-    "date": [D(2024, 2, 29), D(2025, 1, 10), D(2025, 2, 15), D(2025, 1, 5), D(2026, 1, 20), D(2026, 2, 10), D(2026, 2, 25), D(2026, 3, 2)],
-    "region": ["Nord", "Nord", "Nord", "Sud", "Nord", "Nord", "Sud", "Sud"],
-    "customer": ["c1", "c1", "c2", "c4", "c1", "c3", "c4", "c1"],
-    "amount": [30.0, 100.0, 50.0, 40.0, 120.0, 80.0, 60.0, 100.0],
-})
-Y, M = "Data.year", "Data.month"
-MEASURES = {
-    "Ricavi": "SUM([sales.amount])", "Clienti": "COUNTDISTINCT([sales.customer])",
-    "Totale": "TOTAL([Ricavi])", "Totale clienti": "TOTAL([Clienti])",
-    "Quota": "PERCENT([Ricavi])", "Quota clienti": "PERCENT([Clienti])", "Quota storia": 'PERCENT([Ricavi], "Regione")',
-    "Totale anno": 'TOTAL([Ricavi], "Data.year")', "Totale regione": 'TOTAL([Ricavi], "Regione")',
-    "Senza filtri": "UNFILTERED([Ricavi])", "Senza filtri regione": 'UNFILTERED([Ricavi], "Regione")',
-    "Senza filtro anno": 'UNFILTERED([Ricavi], "Data.year")', "Senza filtro data": 'UNFILTERED([Ricavi], "Data")',
-    "Media": "AVG([sales.amount])", "Totale media": "TOTAL([Media])", "Minimo": "MIN([sales.amount])", "Totale minimo": "TOTAL([Minimo])",
-    "Importi grandi": "SUMIF([sales.amount] > 50, [sales.amount])", "Totale grandi": "TOTAL([Importi grandi])",
-    "Righe": "COUNT()", "Totale righe": "TOTAL([Righe])",
-    "Per cliente": "[Ricavi] / [Clienti]", "Totale per cliente": "TOTAL([Per cliente])",
-    "Peso": "[Ricavi] / TOTAL([Ricavi])",  # a measure that mixes the cell's value and a total
-}
-
-
-def model(**changes) -> dict:
-    base = {"tables": [], "hierarchies": [], "measures": [{"name": k, "expression": v} for k, v in MEASURES.items()], "attributes": [
-        {"name": "Regione", "table": "sales", "column": "region"}, {"name": "Cliente", "table": "sales", "column": "customer"},
-        {"name": "Data", "table": "sales", "column": "date", "dates": True}]}
-    return F.model(**{**base, **changes})
-
-
-def world(storage, engine="duckdb", sales=SALES, **changes) -> F.World:
-    return F.World(storage, engine=engine, model_json=model(**changes), sales=sales)
-
-
-def close(a, b) -> bool:
-    if a is None or b is None:
-        return a is None and b is None
-    return math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-9)
-
-
-def cells(rows: list[dict], keys: list[str], measure: str) -> dict:
-    return {tuple(r[k] for k in keys): r[measure] for r in rows}
-
-
-def check(rows: list[dict], keys: list[str], measure: str, want: dict) -> None:
-    got = cells(rows, keys, measure)
-    assert got.keys() == want.keys(), (measure, got)
-    assert all(close(got[k], want[k]) for k in want), (measure, got, want)
+from tests.semantic_fixtures import both, STOCK, stock_model, written
+from tests.semantic_oracle import (ask, cells, check, close, D, ENGINES, joins, message, model, modelled_aggregates,
+                                   N, NULLS, problems, ruled, SALES, SCHEMA, world, Y)
 
 
 # ── the oracle ───────────────────────────────────────────────────────────────
@@ -166,12 +110,6 @@ def test_a_context_equal_to_the_cells_is_no_branch_and_gives_the_cells_value(sto
 
 
 # ── NULL keys, zero and empty denominators ──────────────────────────────────
-NULLS = pl.DataFrame({
-    "id": [1, 2, 3, 4, 5], "date": [D(2025, 1, 1), D(2025, 2, 1), N, D(2025, 3, 1), N],
-    "region": ["Nord", N, "Nord", N, "Sud"], "customer": ["c1", "c2", "c3", "c4", "c5"], "amount": [10.0, 20.0, 40.0, -20.0, 0.0],
-})
-
-
 @pytest.mark.parametrize("engine", ENGINES)
 def test_a_null_group_gets_its_own_total(storage, engine):
     """A SQL join never matches NULLs; the keys have a flag and a constant, so the NULL region finds the NULL region's own total."""
@@ -255,21 +193,6 @@ def test_in_a_pivot_with_two_row_attributes_the_parent_keeps_the_columns(storage
 
 
 # ── row rules: in every branch, always ───────────────────────────────────────
-PERMISSIONS = pl.DataFrame({"utente": ["nordista", "boss"], "regione": ["Nord", "*"]})
-
-
-def ruled(storage, engine="duckdb") -> F.World:
-    m = model()
-    m["row_rules"] = [{"attribute": "Regione", "permissions": {"datasource_id": 90, "who": "utente", "value": "regione"}}]
-    w = F.World(storage, engine=engine, model_json=m, sales=SALES)
-    w.permissions = [{"source": {"bucket": s.bucket, "key": s.key}} for s in F.upload_all(storage, perm0=PERMISSIONS).values()]
-    return w
-
-
-def ask(w: F.World, who: str, measures: list[str], attributes: list[str], **q) -> list[dict]:
-    return w.query({"measures": measures, "attributes": attributes, **q}, asker={"login": who}, permissions=w.permissions)["rows"]
-
-
 @pytest.mark.parametrize("engine", ENGINES)
 def test_an_asker_who_sees_nord_gets_nords_total_never_the_whole(storage, engine):
     w = ruled(storage, engine)
@@ -290,10 +213,6 @@ def test_unfiltered_never_takes_a_row_rule_off_even_when_it_is_named(storage, en
 
 
 # ── branches are shared and capped ───────────────────────────────────────────
-def joins(plan: dict) -> list[dict]:
-    return [o for o in plan["operations"] if o["type"] == "join"]
-
-
 def test_two_measures_with_the_same_context_share_one_branch(storage):
     w = world(storage)
     plan = w.compile({"measures": ["Totale", "Quota", "Totale clienti", "Totale media", "Totale minimo"], "attributes": ["Regione"]})["plan"]
@@ -342,14 +261,8 @@ def test_the_argument_columns_of_two_branches_never_collide(storage):
 
 
 # ── an aggregate table and the wide table ────────────────────────────────────
-def modelled_aggregates(*grains: list[str]) -> dict:
-    return model(aggregates=[{"name": f"g{i}", "grain": g} for i, g in enumerate(grains)])
-
-
 @pytest.mark.parametrize("engine", ["duckdb", pytest.param("chdb", marks=pytest.mark.skipif(importlib.util.find_spec("chdb") is None, reason="chdb"))])
 def test_an_aggregate_answers_a_share_when_it_covers_the_main_and_the_branch(storage, engine):
-    from tests.test_semantic_aggregates import both, written
-
     w = F.World(storage, engine=engine, model_json=modelled_aggregates(["Regione", Y, "Cliente"]), sales=SALES)
     offered = written(w)
     q = {"measures": ["Ricavi", "Totale", "Quota", "Totale anno", "Peso", "Totale media", "Totale grandi", "Senza filtri"], "attributes": [Y, "Regione"]}
@@ -361,8 +274,6 @@ def test_an_aggregate_answers_a_share_when_it_covers_the_main_and_the_branch(sto
 
 @pytest.mark.parametrize("engine", ["duckdb"])
 def test_a_distinct_count_total_is_read_from_the_tables_not_from_an_aggregate(storage, engine):
-    from tests.test_semantic_aggregates import both, written
-
     w = F.World(storage, engine=engine, model_json=modelled_aggregates(["Regione", Y, "Cliente"]), sales=SALES)
     offered = written(w)
     # Clienti by region is the aggregate's own grain? No: the grain has the year and the customer too, so the distinct count
@@ -375,8 +286,6 @@ def test_a_distinct_count_total_is_read_from_the_tables_not_from_an_aggregate(st
 
 @pytest.mark.parametrize("engine", ["duckdb"])
 def test_the_wide_table_gives_the_same_cells(storage, engine):
-    from tests.test_semantic_aggregates import written
-
     w = F.World(storage, engine=engine, model_json=model(), sales=SALES)
     written(w)
     q = {"measures": ["Ricavi", "Totale", "Quota", "Quota storia", "Senza filtri", "Totale clienti", "Peso"], "attributes": [Y, "Regione"],
@@ -421,22 +330,6 @@ def test_a_context_function_in_a_measure_beyond_a_bridge_follows_the_existing_ru
 
 
 # ── the refusals, with their sentences ───────────────────────────────────────
-SCHEMA = {"sales": Schema({"id": "Int64", "date": "Date", "region": "String", "customer": "String", "amount": "Float64"})}
-
-
-def problems(expression: str, **extra) -> list[semcheck.Problem]:
-    m = model()
-    m["measures"] = [*m["measures"], {"name": "X", "expression": expression}]
-    m.update(extra)
-    return [p for p in semcheck.check_model(semmodel.parse(m), SCHEMA) if p.path == f"measures[{len(m['measures']) - 1}].expression"]
-
-
-def message(expression: str) -> str:
-    found = problems(expression)
-    assert len(found) == 1, [p.to_json() for p in found]
-    return found[0].message
-
-
 def test_the_model_of_the_oracle_has_no_problem():
     assert semcheck.check_model(semmodel.parse(model()), SCHEMA) == []
 
@@ -538,8 +431,6 @@ def test_the_bigquery_chain_compiles_and_its_texts_parse(storage):
 # ── a semi-additive measure ──────────────────────────────────────────────────
 @pytest.mark.parametrize("engine", ENGINES)
 def test_the_total_of_a_stock_is_the_stock_of_the_last_day_not_the_sum_of_the_cells(storage, engine):
-    from tests.test_semantic_semi_additive import STOCK, stock_model
-
     m = stock_model({"name": "Totale giacenza", "expression": "TOTAL([Giacenza])"},
                     {"name": "Per magazzino", "expression": 'TOTAL([Giacenza], "Magazzino")'})
     m["attributes"] = [a for a in m["attributes"] if a["name"] != "Scenario"]
@@ -557,8 +448,6 @@ SEMI_ASKS = [["TG"], ["TM"], ["TG", "TM"], ["TM", "TG"], ["PG", "PM"], ["PM", "P
 
 @pytest.mark.parametrize("engine", ENGINES)
 def test_a_semi_additive_measure_and_a_plain_one_with_the_same_text_never_share_a_column(storage, engine):
-    from tests.test_semantic_semi_additive import STOCK, stock_model
-
     m = stock_model({"name": "TG", "expression": "TOTAL([Giacenza])"}, {"name": "TM", "expression": "TOTAL([Movimenti])"},
                     {"name": "PG", "expression": "PERCENT([Giacenza])"}, {"name": "PM", "expression": "PERCENT([Movimenti])"},
                     {"name": "Diff", "expression": "TOTAL([Movimenti]) - TOTAL([Giacenza])"})

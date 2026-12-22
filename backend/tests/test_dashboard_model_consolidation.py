@@ -14,9 +14,8 @@ from app.reports import model as rmodel
 from app.reports import tile_cache, tiles
 from app.semantic import service
 from tests import semantic_fixtures as F
-from tests.test_dashboard_model_clicks import MEASURES, asked_as, bars, click, kpi, report, spec
-from tests.test_dashboard_model_clicks import dataset as _dataset
-from tests.test_semantic_compile import ruled
+from tests.dashboard_model_fixtures import asked_as, bars, click, dataset as _dataset, kpi, MEASURES, report, spec
+from tests.semantic_fixtures import ruled, settings
 
 
 @pytest.fixture
@@ -385,7 +384,6 @@ def test_a_slow_compile_of_a_key_is_the_models_own_failure_and_the_other_tiles_c
 
     w = F.World(storage)
     monkeypatch.setattr(service, "default_engines", w.engines)
-    from tests.test_semantic_dataset import settings
 
     settings(monkeypatch, dataset_seconds=0.3)
     real = service.compile_payload

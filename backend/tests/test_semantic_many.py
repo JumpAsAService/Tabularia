@@ -9,8 +9,6 @@ each case runs on DuckDB and chDB, and on the ClickHouse server when CLICKHOUSE_
 from __future__ import annotations
 
 import datetime as dt
-import importlib.util
-import os
 
 import polars as pl
 import pytest
@@ -19,32 +17,12 @@ from app.semantic import check as semcheck
 from app.semantic import model as semmodel
 from app.semantic.model import ModelError, Schema
 from tests import semantic_fixtures as F
+from tests.semantic_fixtures import many_model
+from tests.semantic_oracle import ENGINES
 
-ENGINES = [
-    "duckdb",
-    pytest.param("chdb", marks=pytest.mark.skipif(importlib.util.find_spec("chdb") is None, reason="chdb assente")),
-    pytest.param("clickhouse", marks=pytest.mark.skipif(not os.getenv("CLICKHOUSE_TEST_HOST"), reason="serve CLICKHOUSE_TEST_HOST")),
-]
 BRIDGE = pl.DataFrame({"sale_id": [1, 1, 2, 3, 4, 4, 4], "promo_id": ["A", "B", "A", "B", "A", "B", "C"], "weight": [1.0] * 7})
 PROMO = pl.DataFrame({"id": ["A", "B", "C"], "name": ["Spring", "Loyalty", "Clearance"], "kind": ["seasonal", "member", "seasonal"]})
 D = dt.date
-
-
-def many_model(**changes) -> dict:
-    m = F.model()
-    m["tables"] = [*m["tables"],
-                   {"alias": "sale_promo", "datasource_id": 4, "join": {"from": "sales", "on": [["id", "sale_id"]], "many": True}},
-                   {"alias": "promo", "datasource_id": 5, "join": {"from": "sale_promo", "on": [["promo_id", "id"]]}}]
-    m["attributes"] = [*m["attributes"],
-                       {"name": "Promozione", "table": "promo", "column": "name"},
-                       {"name": "Tipo promo", "table": "promo", "column": "kind"}]
-    m["measures"] = [*m["measures"],
-                     {"name": "Con piu pezzi", "expression": "SUMIF([sales.qty] > 1, [sales.amount])"},
-                     {"name": "Righe con piu pezzi", "expression": "COUNTIF([sales.qty] > 1)"},
-                     {"name": "Importo medio per giorno", "expression": "SUM([sales.amount])",
-                      "semi_additive": [{"attribute": "Data ordine", "take": "avg"}]}]
-    m.update(changes)
-    return m
 
 
 def world(storage, engine="duckdb", model_json=None, **frames) -> F.World:

@@ -11,8 +11,8 @@ import pytest
 from app.reports import render, tile_cache, tiles
 from app.semantic import service
 from tests import semantic_fixtures as F
-
-MEASURES = ["Ricavi", "Righe"]
+from tests.dashboard_model_fixtures import asked_as, bars, click, dataset, kpi, MEASURES, report, spec
+from tests.semantic_fixtures import ruled
 
 
 @pytest.fixture
@@ -24,35 +24,7 @@ def world(storage, monkeypatch):
     return w
 
 
-def dataset(name: str, attributes: list[str], measures: list[str], model_id: int = 1) -> dict:
-    fields = [{"name": a, "type": "string", "model": {"role": "attribute"}} for a in attributes]
-    fields += [{"name": m, "type": "float", "model": {"role": "measure", "reagg": None}} for m in measures]
-    return {"name": name, "source": {"kind": "semantic_model", "model_id": model_id, "attributes": attributes, "measures": measures},
-            "fields": fields, "calculated": []}
-
-
-def spec(w, attributes: list[str], measures: list[str], filters=()) -> dict:
-    return {"semantic": w.payload({"measures": measures, "attributes": attributes, "filters": list(filters),
-                                   "sort": [{"by": a, "direction": "asc"} for a in attributes]})}
-
-
-def kpi(id_: str, value: str, ds: str) -> dict:
-    return {"id": id_, "type": "kpi", "dataset": ds, "value": value}
-
-
-def bars(id_: str, ds: str, category: str = "[Regione]", value: str = "SUM([Ricavi])") -> dict:
-    return {"id": id_, "type": "chart", "dataset": ds, "kind": "bar", "category": category, "series": [{"value": value}]}
-
-
-def report(datasets: list[dict], items: list[dict]) -> dict:
-    return {"v": 1, "datasets": datasets, "sections": {"body": {"items": items}}}
-
-
 NORD = {"attribute": "Regione", "op": "in", "value": ["Italia"]}
-
-
-def click(tile: str, *values, base: str | None = None) -> dict:
-    return {"tile": tile, "values": list(values), **({"base": base} if base else {})}
 
 
 def test_a_click_on_a_bar_filters_a_kpi_of_another_grain_exactly_as_the_model_asked_with_the_filter(world):
@@ -226,13 +198,7 @@ def test_total_and_unfiltered_follow_the_click_as_the_model_asked_with_the_filte
 
 
 # ── the rows of whoever looks ────────────────────────────────────────────────
-def asked_as(w, login: str, question: dict) -> dict:
-    return {"semantic": w.payload(question, asker={"login": login, "email": login, "groups": []}, permissions=w.permissions)}
-
-
 def test_the_list_of_a_parameter_is_the_values_the_reader_may_see(storage, monkeypatch):
-    from tests.test_semantic_compile import ruled
-
     w = ruled(storage, "Regione")
     monkeypatch.setattr(service, "default_engines", w.engines)
     defn = report([dataset("regions", ["Regione"], MEASURES)], [])
@@ -249,8 +215,6 @@ def test_the_list_of_a_parameter_is_the_values_the_reader_may_see(storage, monke
 
 
 def test_two_readers_with_other_rules_who_make_the_same_click_read_their_own_rows_and_share_nothing(storage, monkeypatch):
-    from tests.test_semantic_compile import ruled
-
     w = ruled(storage, "Regione")
     monkeypatch.setattr(service, "default_engines", w.engines)
     italy = [{"attribute": "Regione", "op": "in", "value": ["Italia"]}]

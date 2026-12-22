@@ -18,7 +18,7 @@ from app.reports import formats, tile_cache, tiles
 from app.reports.errors import ModelUnavailable, OverCap, ReportError
 from app.semantic import service
 from tests import semantic_fixtures as F
-from tests.test_semantic_compile import ruled
+from tests.semantic_fixtures import ruled, settings
 
 UTC = ZoneInfo("UTC")
 QUESTION = {"measures": ["Ricavi", "Righe"], "attributes": ["Cliente"], "sort": [{"by": "Cliente", "direction": "asc"}]}
@@ -29,15 +29,6 @@ def world(storage, monkeypatch):
     w = F.World(storage)
     monkeypatch.setattr(service, "default_engines", w.engines)
     return w
-
-
-def settings(monkeypatch, **semantic):
-    from app.core import config
-
-    s = config.get_settings().model_copy(deep=True)
-    for k, v in semantic.items():
-        setattr(s.semantic, k, v)
-    monkeypatch.setattr(config, "get_settings", lambda: s)
 
 
 def as_dataset(w, question=None, cap=1000, **extra):

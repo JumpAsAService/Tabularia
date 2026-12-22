@@ -6,22 +6,16 @@ to, and a filter keeps it when at least one row of the bridge (with its beyond) 
 seeds are fixed, so the tests are the same at every run; DuckDB, chDB and, with CLICKHOUSE_TEST_HOST, the server."""
 from __future__ import annotations
 
-import importlib.util
 import itertools
 import math
-import os
 import random
 
 import polars as pl
 import pytest
 
 from tests import semantic_fixtures as F
+from tests.semantic_oracle import ENGINES
 
-ENGINES = [
-    "duckdb",
-    pytest.param("chdb", marks=pytest.mark.skipif(importlib.util.find_spec("chdb") is None, reason="chdb assente")),
-    pytest.param("clickhouse", marks=pytest.mark.skipif(not os.getenv("CLICKHOUSE_TEST_HOST"), reason="serve CLICKHOUSE_TEST_HOST")),
-]
 SEEDS = [1, 2, 3, 4, 5, 6]
 QUESTIONS = 6
 
@@ -128,8 +122,6 @@ def oracle(sales, bridge, promo, tags, attrs, filters, measures):
         res["R"] = (s / len(rows)) if s is not None else None
         out[g] = {m: res[m] for m in measures}
     return out
-
-
 
 
 def same(a, b):

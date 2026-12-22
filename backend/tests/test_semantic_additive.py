@@ -15,7 +15,7 @@ from app.semantic import additive
 from app.semantic import model as semmodel
 from app.tasks import semantic_jobs
 from tests import semantic_fixtures as F
-from tests.test_semantic_many import many_model
+from tests.semantic_fixtures import many_model
 
 Q = "SUM([sales.amount])"
 SEMI = [{"attribute": "Data ordine", "take": "last"}]

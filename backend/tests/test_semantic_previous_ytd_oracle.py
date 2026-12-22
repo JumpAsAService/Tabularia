@@ -14,13 +14,11 @@ import polars as pl
 import pytest
 import sqlglot
 
-from app.semantic import check as semcheck
-from app.semantic import model as semmodel
 from app.semantic.model import ModelError
 from tests import semantic_fixtures as F
-from tests.test_semantic_context_oracle import ENGINES, SALES, SCHEMA, Y, M, N, ask, check, close, joins, ruled
-from tests.test_semantic_context_oracle import model as base_model
-from tests.test_semantic_ytd_oracle import DAY, QUARTER, WEEK, YM, Y26, on_date, year_is
+from tests.semantic_fixtures import both, written
+from tests.semantic_oracle import (ask, cells, check, close, DAY, ENGINES, joins, M, modelled_aggregates, N, on_date,
+                                   Oracle, QUARTER, rows_of, ruled, SALES, WEEK, Y, Y26, year_is, YM)
 
 D = dt.date
 PY = "Da inizio anno prima"
@@ -36,18 +34,8 @@ MEASURES = {
     "Crescita": "[Da inizio anno] / PREVIOUSYEAR(YTD([Ricavi])) - 1", "PY clienti": "PREVIOUSYEAR(YTD([Clienti]))",
     "Prima": "PREVIOUSYEAR([Ricavi])", "Totale": "TOTAL([Ricavi])", "Cumulato": "RUNNING([Ricavi])",
 }
-
-
-def model(**changes) -> dict:
-    return base_model(**{"measures": [{"name": k, "expression": v} for k, v in MEASURES.items()], **changes})
-
-
-def world(storage, engine="duckdb", sales=SALES, **changes) -> F.World:
-    return F.World(storage, engine=engine, model_json=model(**changes), sales=sales)
-
-
-def rows_of(w: F.World, keys: list[str], measures: list[str], **q) -> list[dict]:
-    return w.rows({"measures": measures, "attributes": keys, **q})
+ORACLE = Oracle(MEASURES)
+model, world, problems, message = ORACLE.model, ORACLE.world, ORACLE.problems, ORACLE.message
 
 
 # ── the oracle ───────────────────────────────────────────────────────────────
@@ -124,10 +112,6 @@ def test_the_year_is_pinned_by_a_filter_and_the_months_of_other_years_are_not_ad
         assert {k: v for k, v in cells(rows, [M], PY).items() if k in ((2,), (3,))} == {(2,): 190.0, (3,): 190.0}
     rows = rows_of(w, [M, "Regione"], [PY], filters=[Y26])
     check(rows, [M, "Regione"], PY, {(1, "Nord"): 100.0, (2, "Nord"): 150.0, (2, "Sud"): 40.0, (3, "Sud"): 40.0})
-
-
-def cells(rows, keys, measure):
-    return {tuple(r[k] for k in keys): r[measure] for r in rows}
 
 
 QUARTERS = pl.DataFrame({"id": [1, 2, 3, 4], "date": [D(2025, 1, 15), D(2025, 4, 15), D(2025, 8, 1), D(2026, 4, 20)], "region": ["Nord"] * 4,
@@ -216,9 +200,6 @@ def test_rows_with_no_date_are_out_and_a_null_region_has_its_own_accumulation(st
 # ── aggregates, the wide table, the prefilters ───────────────────────────────
 @pytest.mark.parametrize("engine", ["duckdb", "chdb"])
 def test_an_aggregate_answers_it_when_it_has_the_year_and_gives_the_tables_cells(storage, engine):
-    from tests.test_semantic_aggregates import both, written
-    from tests.test_semantic_context_oracle import modelled_aggregates
-
     w = F.World(storage, engine=engine, model_json={**modelled_aggregates(["Regione", Y, M, "Cliente"]), "measures": model()["measures"]}, sales=SALES)
     offered = written(w)
     q = {"measures": ["Ricavi", PY, "PY media", "PY per riga", "PY minimo", "PY grandi", "Crescita"], "attributes": YM}
@@ -232,16 +213,11 @@ def test_an_aggregate_answers_it_when_it_has_the_year_and_gives_the_tables_cells
 
 
 def test_an_aggregate_without_the_year_leaves_it_to_the_tables(storage):
-    from tests.test_semantic_aggregates import both, written
-    from tests.test_semantic_context_oracle import modelled_aggregates
-
     w = F.World(storage, model_json={**modelled_aggregates(["Regione", DAY, M]), "measures": model()["measures"]}, sales=SALES)
     both(w, written(w), {"measures": [PY], "attributes": [M], "filters": [on_date("between", "2026-02-01", "2026-03-31", attribute=DAY)]}, None)
 
 
 def test_the_wide_table_gives_the_same_cells(storage):
-    from tests.test_semantic_aggregates import written
-
     w = F.World(storage, model_json=model(), sales=SALES)
     written(w)
     for q in ({"measures": ["Ricavi", PY, "PY media", "Crescita"], "attributes": [Y, M, "Regione"]},
@@ -513,8 +489,6 @@ def test_an_attribute_beyond_a_bridge_in_the_grid_counts_each_fact_row_once_in_e
 
 @pytest.mark.parametrize("engine", ["duckdb", "chdb"])
 def test_an_aggregate_with_row_rules_and_ask_as(storage, engine):
-    from tests.test_semantic_aggregates import both, written
-
     w = ruled(storage, engine)
     w.model["measures"] = model()["measures"]
     w.model["aggregates"] = [{"name": "a", "grain": ["Regione", Y, M]}]
@@ -570,19 +544,6 @@ def test_two_dates_must_be_told_apart_and_the_two_calls_must_name_the_same(stora
     w = world(storage, attributes=attrs, measures=ms)
     rows = w.rows({"measures": ["Enviado"], "attributes": ["Spedizione.year", "Spedizione.month"], "filters": [{"attribute": "Spedizione.year", "op": "=", "value": 2026}]})
     check(rows, ["Spedizione.year", "Spedizione.month"], "Enviado", {(2026, 1): 140.0, (2026, 2): 190.0, (2026, 3): 190.0})
-
-
-def problems(expression: str, **extra) -> list[semcheck.Problem]:
-    m = model()
-    m["measures"] = [*m["measures"], {"name": "X", "expression": expression}]
-    m.update(extra)
-    return [p for p in semcheck.check_model(semmodel.parse(m), SCHEMA) if p.path == f"measures[{len(m['measures']) - 1}].expression"]
-
-
-def message(expression: str) -> str:
-    found = problems(expression)
-    assert len(found) == 1, [p.to_json() for p in found]
-    return found[0].message
 
 
 def test_the_check_takes_the_one_nesting_and_refuses_every_other():

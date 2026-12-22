@@ -7,8 +7,7 @@ import polars as pl
 from app.semantic import layout as semlayout
 from app.semantic import model as semmodel
 from tests import semantic_fixtures as F
-from tests.test_semantic_aggregates import agg, modelled, written
-from tests.test_semantic_compile import ruled
+from tests.semantic_fixtures import _Writer, agg, modelled, ruled, written
 
 
 def cols(**kinds: str) -> list[dict]:
@@ -171,7 +170,6 @@ COPY = {"order_by": ["Data ordine"], "minmax": ["Data ordine.year"], "bloom": ["
 
 def test_the_task_asks_the_engine_to_pin_the_copy_and_survives_its_failure(storage, monkeypatch):
     import app.tasks.jobs as jobs
-    from tests.test_semantic_aggregates import _Writer
 
     class Pinning(_Writer):
         def __init__(self, storage, fail=False):
@@ -259,7 +257,6 @@ def test_a_question_uses_the_layout_the_run_recorded_as_it_is(storage):
 def test_a_contract_that_refuses_the_output_keeps_the_task_from_pinning_the_copy(storage, monkeypatch):
     import app.tasks.jobs as jobs
     import app.contracts.service as contracts
-    from tests.test_semantic_aggregates import _Writer
 
     class Pinning(_Writer):
         pinned = 0

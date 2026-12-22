@@ -23,6 +23,7 @@ import sqlglot
 
 from app.semantic import sqltext
 from tests import semantic_fixtures as F
+from tests.semantic_fixtures import STOCK, stock_model
 
 HOST = bool(os.getenv("CLICKHOUSE_TEST_HOST"))
 REFERENCE = "clickhouse"
@@ -41,6 +42,8 @@ def test_a_run_that_requires_the_clickhouse_server_has_it():
     required = {s.strip() for s in os.getenv("TABULARIA_TEST_REQUIRE", "").split(",")}
     if "clickhouse" in required and not HOST:
         pytest.fail("CLICKHOUSE_TEST_HOST is not set, and this run requires clickhouse (TABULARIA_TEST_REQUIRE)")
+
+
 NOW = dt.datetime(2024, 6, 15, 12, 0)
 
 # The rows of the function cases: a NULL row, negatives, halves, the end of a leap February, text with accents.
@@ -238,7 +241,6 @@ SEMI_QUESTIONS = [
 def test_a_semi_additive_measure_gives_the_same_answer_on_every_engine(storage, engine, q):
     """The «value at the largest/smallest of» aggregate (arg_max/arg_min, argMax/argMin) in the two-step chain, the
     ClickHouse server the reference."""
-    from tests.test_semantic_semi_additive import STOCK, stock_model
 
     extra = [{"name": n, "expression": "SUM([stock.qty])", "semi_additive": [{"attribute": "Data", "take": t}]}
              for n, t in (("Inizio", "first"), ("Picco", "max"), ("Media", "avg"), ("Bassa", "min"))]

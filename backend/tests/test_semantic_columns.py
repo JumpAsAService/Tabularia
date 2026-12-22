@@ -8,8 +8,6 @@ what a cell holds: every test that can compares the cells with the plain questio
 """
 from __future__ import annotations
 
-import importlib.util
-
 import polars as pl
 import pytest
 
@@ -17,10 +15,8 @@ from app.engine.operations import pivot_label
 from app.semantic import service
 from app.semantic.model import ModelError
 from tests import semantic_fixtures as F
-from tests.test_semantic_compile import ask, ruled
-from tests.test_semantic_semi_additive import STOCK, world as stock_world
+from tests.semantic_fixtures import ask, ENGINES, ruled, STOCK, stock_world
 
-ENGINES = ["duckdb", pytest.param("chdb", marks=pytest.mark.skipif(importlib.util.find_spec("chdb") is None, reason="chdb assente"))]
 Y = "Data ordine.year"
 
 
@@ -170,7 +166,6 @@ def test_the_columns_follow_their_values_not_their_labels(w):
     import datetime as dt
     assert sorted([(dt.date(2025, 10, 1),), (dt.date(2025, 2, 1),)], key=service._values_order)[0] == (dt.date(2025, 2, 1),)
     assert sorted([(None,), (10,), (2,)], key=service._values_order) == [(2,), (10,), (None,)]
-
 
 
 def test_the_sort_of_the_rows_is_kept_and_a_sort_on_anything_else_is_refused(w):

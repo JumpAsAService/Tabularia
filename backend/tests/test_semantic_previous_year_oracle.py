@@ -28,11 +28,11 @@ from app.semantic import check as semcheck
 from app.semantic import model as semmodel
 from app.semantic.model import ModelError
 from tests import semantic_fixtures as F
-from tests.test_semantic_context_oracle import (ENGINES, SALES, SCHEMA, Y, M, N, ask, cells, check, close, joins, ruled)
-from tests.test_semantic_context_oracle import model as base_model
+from tests.semantic_fixtures import both, stock_world, written
+from tests.semantic_oracle import (ask, cells, check, close, D, DAY, QUARTER, WEEK, ENGINES, joins, M,
+                                   model as base_model, modelled_aggregates, N, Oracle, rows_of, ruled, SALES, SCHEMA,
+                                   Y, Y26, year_is)
 
-D = dt.date
-DAY, QUARTER, WEEK = "Data.day", "Data.quarter", "Data.week"
 MEASURES = {
     "Ricavi": "SUM([sales.amount])", "Clienti": "COUNTDISTINCT([sales.customer])", "Media": "AVG([sales.amount])",
     "Righe": "COUNT()", "Minimo": "MIN([sales.amount])", "Massimo": "MAX([sales.amount])",
@@ -47,23 +47,9 @@ MEASURES = {
     "Prima e cumulato": "PREVIOUSYEAR([Ricavi]) - RUNNING([Ricavi])",
     "Quota della variazione": "PERCENT([Variazione])", "Prima della quota": "PREVIOUSYEAR([Quota])",
 }
+ORACLE = Oracle(MEASURES)
+model, world, problems, message = ORACLE.model, ORACLE.world, ORACLE.problems, ORACLE.message
 LIVE = [k for k in MEASURES if k not in ("Quota della variazione", "Prima della quota")]
-
-
-def model(**changes) -> dict:
-    return base_model(**{"measures": [{"name": k, "expression": v} for k, v in MEASURES.items()], **changes})
-
-
-def world(storage, engine="duckdb", sales=SALES, **changes) -> F.World:
-    return F.World(storage, engine=engine, model_json=model(**changes), sales=sales)
-
-
-def rows_of(w: F.World, keys: list[str], measures: list[str], **q) -> list[dict]:
-    return w.rows({"measures": measures, "attributes": keys, **q})
-
-
-def year_is(*values, op="in") -> dict:
-    return {"attribute": Y, "op": op, "values": list(values)}
 
 
 # ── the oracle: the years ────────────────────────────────────────────────────
@@ -343,8 +329,6 @@ STOCK2 = pl.DataFrame({
 
 @pytest.mark.parametrize("engine", ENGINES)
 def test_the_year_before_of_a_stock_is_the_stock_of_that_years_last_day_not_the_sum_of_its_days(storage, engine):
-    from tests.test_semantic_semi_additive import world as stock_world
-
     w = stock_world(storage, STOCK2, {"name": "Giacenza prima", "expression": "PREVIOUSYEAR([Giacenza])"},
                     {"name": "Movimenti prima", "expression": "PREVIOUSYEAR([Movimenti])"}, engine=engine)
     rows = w.rows({"measures": ["Giacenza", "Giacenza prima", "Movimenti prima"], "attributes": ["Data.year"]})
@@ -359,9 +343,6 @@ def test_the_year_before_of_a_stock_is_the_stock_of_that_years_last_day_not_the_
 # ── aggregates and the wide table ────────────────────────────────────────────
 @pytest.mark.parametrize("engine", ["duckdb", pytest.param("chdb", marks=pytest.mark.skipif(importlib.util.find_spec("chdb") is None, reason="chdb"))])
 def test_an_aggregate_answers_the_year_before_when_it_covers_the_main_and_the_moved_branch(storage, engine):
-    from tests.test_semantic_aggregates import both, written
-    from tests.test_semantic_context_oracle import modelled_aggregates
-
     w = F.World(storage, engine=engine, model_json={**modelled_aggregates(["Regione", Y, M, "Cliente"]), "measures": model()["measures"]}, sales=SALES)
     offered = written(w)
     q = {"measures": ["Ricavi", "Prima", "Prima media", "Prima per riga", "Prima minimo", "Variazione", "Crescita", "Prima grandi"], "attributes": [Y, M]}
@@ -378,9 +359,6 @@ def test_an_aggregate_answers_the_year_before_when_it_covers_the_main_and_the_mo
 
 @pytest.mark.parametrize("engine", ["duckdb"])
 def test_an_aggregate_with_the_date_itself_answers_every_level_of_the_year_before(storage, engine):
-    from tests.test_semantic_aggregates import both, written
-    from tests.test_semantic_context_oracle import modelled_aggregates
-
     w = F.World(storage, engine=engine, model_json={**modelled_aggregates(["Regione", "Data"]), "measures": model()["measures"]}, sales=SALES)
     offered = written(w)
     for keys in ([Y], [Y, M], [DAY], [WEEK], [Y, QUARTER], ["Data"]):
@@ -390,8 +368,6 @@ def test_an_aggregate_with_the_date_itself_answers_every_level_of_the_year_befor
 
 @pytest.mark.parametrize("engine", ["duckdb"])
 def test_the_wide_table_gives_the_same_cells(storage, engine):
-    from tests.test_semantic_aggregates import written
-
     w = F.World(storage, engine=engine, model_json=model(), sales=SALES)
     written(w)
     for q in ({"measures": ["Ricavi", "Prima", "Variazione", "Prima clienti"], "attributes": [Y, "Regione"]},
@@ -512,19 +488,6 @@ def test_the_year_before_of_a_date_time_filter_moves_the_year_back(storage):
     rows = w.rows({"measures": ["Ricavi", "Prima"], "attributes": ["Quando.year"], "filters": [{"attribute": "Quando", "op": "<=", "value": "2026-01-31T00:00:00"}]})
     check(rows, ["Quando.year"], "Ricavi", {(2024,): 30.0, (2025,): 190.0, (2026,): 120.0})
     check(rows, ["Quando.year"], "Prima", {(2024,): N, (2025,): 30.0, (2026,): 140.0})  # <= 2025-01-31: 100 + 40
-
-
-def problems(expression: str, **extra) -> list[semcheck.Problem]:
-    m = model()
-    m["measures"] = [*m["measures"], {"name": "X", "expression": expression}]
-    m.update(extra)
-    return [p for p in semcheck.check_model(semmodel.parse(m), SCHEMA) if p.path == f"measures[{len(m['measures']) - 1}].expression"]
-
-
-def message(expression: str, **extra) -> str:
-    found = problems(expression, **extra)
-    assert len(found) == 1, [p.to_json() for p in found]
-    return found[0].message
 
 
 def test_the_check_of_the_measure():
@@ -774,7 +737,6 @@ WEEKDAYS = pl.DataFrame({"id": [1, 2, 3, 4], "date": [D(2025, 1, 10), D(2025, 3,
                          "customer": ["c"] * 4, "amount": [5.0, 100.0, 1.0, 2.0]})
 WEEKDAY = {"name": "Giorno sett", "table": "sales", "expression": "WEEKDAY([sales.date])"}
 PERIOD = {"name": "Periodo", "table": "sales", "expression": 'TEXT(YEAR([sales.date])) & "-" & TEXT(MONTH([sales.date]))'}
-Y26 = {"attribute": Y, "op": "=", "value": 2026}
 
 
 @pytest.mark.parametrize("engine", ENGINES)

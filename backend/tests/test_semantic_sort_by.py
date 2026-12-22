@@ -28,8 +28,8 @@ import polars as pl
 
 from app.semantic.model import Schema
 from tests import semantic_fixtures as F
-from tests.test_semantic_aggregates import both, written
-from tests.test_semantic_context_oracle import ENGINES, SALES, SCHEMA, Y, M
+from tests.semantic_fixtures import both, written
+from tests.semantic_oracle import ENGINES, M, SALES, SCHEMA, Y
 
 Q = "Data.quarter"
 Y26 = [{"attribute": Y, "op": "=", "value": 2026}]

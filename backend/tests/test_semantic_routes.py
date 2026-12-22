@@ -11,6 +11,7 @@ from app.api.routes import semantic as route
 from app.api.routes import tasks as tasks_route
 from app.tasks import semantic_jobs
 from tests import semantic_fixtures as F
+from tests.semantic_fixtures import ruled
 
 
 @pytest.fixture
@@ -103,8 +104,6 @@ def test_the_errors_of_the_engine_keep_their_tags(exc, tag):
 
 
 def test_row_rules_through_the_route(storage, monkeypatch):
-    from tests.test_semantic_compile import ruled
-
     w = ruled(storage, "Regione")
     monkeypatch.setattr(tasks_route, "on_preview_worker",
                         lambda t, kw, slot, *a, **k: semantic_jobs.run(kw["action"], kw["payload"], w.engines))
@@ -155,8 +154,6 @@ def test_the_chain_is_answered_only_when_it_is_asked_for(worker):
 
 def test_the_row_rules_hold_in_every_form_that_can_be_asked_with_an_asker(storage):
     """The question (live, and over the materialized table) has the rules; the wide table refuses an asker."""
-    from tests.test_semantic_compile import ruled
-
     w = ruled(storage, "Regione")
     q = {"measures": ["Righe"], "attributes": ["Regione"]}
     live = w.query(q, asker={"login": "carol"}, permissions=w.permissions)
@@ -175,8 +172,6 @@ def test_the_row_rules_hold_in_every_form_that_can_be_asked_with_an_asker(storag
 
 # ── who would see every row of the written table ─────────────────────────────
 def test_readers_who_lack_the_star_on_a_rule_are_named(storage, monkeypatch):
-    from tests.test_semantic_compile import ruled
-
     w = ruled(storage, "Regione", "Fascia")  # `*`: boss on both, bob@x.com on Regione only
     monkeypatch.setattr(tasks_route, "on_preview_worker",
                         lambda t, kw, slot, *a, **k: semantic_jobs.run(kw["action"], kw["payload"], w.engines))
@@ -198,8 +193,6 @@ def test_readers_of_a_model_without_rules_lack_nothing(worker):
 
 
 def test_readers_asks_for_a_list_and_the_permissions_of_each_rule(storage):
-    from tests.test_semantic_compile import ruled
-
     w = ruled(storage, "Regione")
     from app.semantic import service
     from app.semantic.model import ModelError
@@ -215,7 +208,6 @@ def test_readers_is_mounted_behind_the_gateway_guard():
 
 
 def test_the_lacking_list_is_cut_but_counted(storage):
-    from tests.test_semantic_compile import ruled
     from app.semantic import service
 
     w = ruled(storage, "Regione")
@@ -234,8 +226,6 @@ def _covers(w, owner, recipients):
 
 
 def test_covers_follows_the_rules_of_the_spec_and_never_says_a_value(storage):
-    from tests.test_semantic_compile import ruled
-
     w = ruled(storage, "Regione")  # alice: Italia+Francia, carol: Italia, boss: *, eu: Francia+Germania, nobody: nothing
     r = _covers(w, {"login": "alice", "email": "alice"}, [
         {"login": "carol", "email": "carol"},  # narrower
@@ -252,8 +242,6 @@ def test_covers_follows_the_rules_of_the_spec_and_never_says_a_value(storage):
 
 
 def test_covers_with_a_star_scheduler_and_with_a_scheduler_who_sees_nothing(storage):
-    from tests.test_semantic_compile import ruled
-
     w = ruled(storage, "Regione")
     r = _covers(w, {"login": "boss"}, [{"login": "alice"}, {"login": "bob@x.com", "email": "bob@x.com"}])
     assert r["alice"] == {"recipient": "alice", "covers": False, "rule": "Regione", "missing": None}
@@ -263,8 +251,6 @@ def test_covers_with_a_star_scheduler_and_with_a_scheduler_who_sees_nothing(stor
 
 
 def test_covers_is_ands_the_rules_and_names_the_one_that_fails(storage):
-    from tests.test_semantic_compile import ruled
-
     w = ruled(storage, "Regione", "Fascia")  # Fascia: carol Giovani, dan Adulti, boss *
     r = _covers(w, {"login": "carol"}, [{"login": "dan"}, {"login": "boss"}, {"login": "carol"}])
     assert r["dan"]["covers"] is False and r["dan"]["rule"] == "Fascia"  # dan covers Regione (Italia), not Fascia
@@ -280,7 +266,6 @@ def test_covers_of_a_model_without_rules_covers_everyone(worker):
 
 
 def test_covers_asks_for_an_owner_a_list_and_at_most_200(storage):
-    from tests.test_semantic_compile import ruled
     from app.semantic import service
     from app.semantic.model import ModelError
 
@@ -295,8 +280,6 @@ def test_covers_asks_for_an_owner_a_list_and_at_most_200(storage):
 
 
 def test_covers_is_mounted_and_runs_through_the_route(storage, monkeypatch):
-    from tests.test_semantic_compile import ruled
-
     w = ruled(storage, "Regione")
     monkeypatch.setattr(tasks_route, "on_preview_worker",
                         lambda t, kw, slot, *a, **k: semantic_jobs.run(kw["action"], kw["payload"], w.engines))
@@ -308,7 +291,6 @@ def test_covers_is_mounted_and_runs_through_the_route(storage, monkeypatch):
 
 def test_covers_is_by_values_exactly_and_a_strict_superset_covers(storage):
     import polars as pl
-    from tests.test_semantic_compile import ruled
 
     w = ruled(storage, "Regione")
     frame = pl.DataFrame({"utente": ["own"] * 3 + ["big"] * 4 + ["same"] * 3 + ["low"] * 3 + ["pad"] * 3 + ["part"] * 2,
@@ -324,7 +306,6 @@ def test_covers_is_by_values_exactly_and_a_strict_superset_covers(storage):
 
 def test_covers_names_of_one_person_are_a_union(storage):
     import polars as pl
-    from tests.test_semantic_compile import ruled
 
     w = ruled(storage, "Regione")
     frame = pl.DataFrame({"utente": ["own", "own", "ann", "team"], "regione": ["Nord", "Sud", "Nord", "Sud"]})
@@ -335,7 +316,6 @@ def test_covers_names_of_one_person_are_a_union(storage):
 
 
 def test_covers_a_name_with_too_many_values_is_a_mistake_said_without_a_column(storage, monkeypatch):
-    from tests.test_semantic_compile import ruled
     from app.semantic import service
     from app.semantic.model import ModelError
 

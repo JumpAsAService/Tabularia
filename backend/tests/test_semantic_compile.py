@@ -11,6 +11,7 @@ import pytest
 
 from app.semantic.model import ModelError
 from tests import semantic_fixtures as F
+from tests.semantic_fixtures import ask, ruled
 
 
 @pytest.fixture
@@ -446,24 +447,6 @@ def test_the_materialized_table_answers_what_the_live_model_does(storage):
 
 
 # ── row rules ────────────────────────────────────────────────────────────────
-def ruled(storage, *attributes: str, mode_extra=None) -> F.World:
-    """The model with a rule on each named attribute, and the permissions of the fixtures as their datasources."""
-    m = F.model()
-    m["attributes"].append({"name": "Eta", "table": "customer", "column": "age"})
-    columns = {"Regione": ("utente", "regione"), "Fascia": ("utente", "fascia"), "Eta": ("utente", "regione")}
-    frames = {"Regione": F.PERMISSIONS, "Fascia": F.PERMISSIONS_FASCIA, "Eta": F.PERMISSIONS}
-    m["row_rules"] = [{"attribute": a, "permissions": {"datasource_id": 90 + i, "who": columns[a][0], "value": columns[a][1]}}
-                      for i, a in enumerate(attributes)]
-    w = F.World(storage, model_json=m)
-    w.permissions = [{"source": {"bucket": s.bucket, "key": s.key}} for s in
-                     F.upload_all(storage, **{f"perm{i}": frames[a] for i, a in enumerate(attributes)}).values()]
-    return w
-
-
-def ask(w: F.World, who, question=None, **extra) -> dict:
-    return w.query(question or {"measures": ["Righe"], "attributes": ["Regione"]}, asker=who, permissions=w.permissions, **extra)
-
-
 def seen(answer: dict, key="Regione") -> set:
     return {r[key] for r in answer["rows"]}
 

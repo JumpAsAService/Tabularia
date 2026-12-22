@@ -16,7 +16,6 @@ DuckDB, chDB and, with CLICKHOUSE_TEST_HOST, an external ClickHouse server; BigQ
 """
 from __future__ import annotations
 
-import datetime as dt
 import importlib.util
 
 import polars as pl
@@ -28,11 +27,11 @@ from app.semantic import check as semcheck
 from app.semantic import model as semmodel
 from app.semantic.model import ModelError
 from tests import semantic_fixtures as F
-from tests.test_semantic_context_oracle import (ENGINES, SALES, SCHEMA, Y, M, N, ask, cells, check, close, joins, ruled)
-from tests.test_semantic_context_oracle import model as base_model
+from tests.semantic_fixtures import both, stock_world, written
+from tests.semantic_oracle import (ask, cells, check, close, D, DAY, QUARTER, WEEK, ENGINES, joins, M,
+                                   model as base_model, modelled_aggregates, N, on_date, Oracle, rows_of, ruled,
+                                   SALES, SCHEMA, Y, Y26, year_is, YM)
 
-D = dt.date
-DAY, QUARTER, WEEK = "Data.day", "Data.quarter", "Data.week"
 MEASURES = {
     "Ricavi": "SUM([sales.amount])", "Clienti": "COUNTDISTINCT([sales.customer])", "Media": "AVG([sales.amount])",
     "Righe": "COUNT()", "Minimo": "MIN([sales.amount])", "Massimo": "MAX([sales.amount])",
@@ -46,31 +45,12 @@ MEASURES = {
     "Da inizio anno e prima": "YTD([Ricavi]) - PREVIOUSYEAR([Ricavi])",
     "Quota dell'accumulo": "PERCENT([Da inizio anno quota])", "Prima dell'accumulo": "PREVIOUSYEAR([Da inizio anno])",
 }
+ORACLE = Oracle(MEASURES)
+model, world, problems, message = ORACLE.model, ORACLE.world, ORACLE.problems, ORACLE.message
 LIVE = [k for k in MEASURES if k not in ("Quota dell'accumulo", "Prima dell'accumulo")]
 YTD_NAMES = [k for k in MEASURES if k.startswith("Da inizio anno") and k not in ("Da inizio anno quota",)]
 
 
-def model(**changes) -> dict:
-    return base_model(**{"measures": [{"name": k, "expression": v} for k, v in MEASURES.items()], **changes})
-
-
-def world(storage, engine="duckdb", sales=SALES, **changes) -> F.World:
-    return F.World(storage, engine=engine, model_json=model(**changes), sales=sales)
-
-
-def rows_of(w: F.World, keys: list[str], measures: list[str], **q) -> list[dict]:
-    return w.rows({"measures": measures, "attributes": keys, **q})
-
-
-def year_is(*values, op="in") -> dict:
-    return {"attribute": Y, "op": op, "values": list(values)}
-
-
-def on_date(op, *v, attribute="Data") -> dict:
-    return {"attribute": attribute, "op": op, **({"values": list(v)} if op in ("in", "between") else {"value": v[0]})}
-
-
-YM = [Y, M]
 YTD = "Da inizio anno"
 
 
@@ -340,8 +320,6 @@ def test_a_year_to_date_over_a_bridge_counts_each_fact_row_once_in_each_group(st
 
 # ── semi-additive ────────────────────────────────────────────────────────────
 def test_a_stock_and_a_distinct_count_cannot_be_accumulated(storage):
-    from tests.test_semantic_semi_additive import world as stock_world
-
     w = stock_world(storage, pl.DataFrame({"warehouse": ["A"], "day": [D(2024, 6, 30)], "qty": [12]}), {"name": "Giacenza da inizio anno", "expression": "YTD([Giacenza])"},
                     {"name": "Movimenti da inizio anno", "expression": "YTD([Movimenti])"})
     with pytest.raises(ModelError) as e:
@@ -358,9 +336,6 @@ def test_a_stock_and_a_distinct_count_cannot_be_accumulated(storage):
 # ── aggregates and the wide table ────────────────────────────────────────────
 @pytest.mark.parametrize("engine", ["duckdb", pytest.param("chdb", marks=pytest.mark.skipif(importlib.util.find_spec("chdb") is None, reason="chdb"))])
 def test_an_aggregate_answers_the_year_to_date_when_it_has_the_year_and_gives_the_tables_cells(storage, engine):
-    from tests.test_semantic_aggregates import both, written
-    from tests.test_semantic_context_oracle import modelled_aggregates
-
     w = F.World(storage, engine=engine, model_json={**modelled_aggregates(["Regione", Y, M, "Cliente"]), "measures": model()["measures"]}, sales=SALES)
     offered = written(w)
     q = {"measures": ["Ricavi", YTD, "Da inizio anno media", "Da inizio anno per riga", "Da inizio anno minimo", "Da inizio anno grandi", "Da inizio anno quota"],
@@ -377,9 +352,6 @@ def test_an_aggregate_answers_the_year_to_date_when_it_has_the_year_and_gives_th
 
 @pytest.mark.parametrize("engine", ["duckdb"])
 def test_an_aggregate_with_the_date_itself_answers_every_level_of_the_year_to_date(storage, engine):
-    from tests.test_semantic_aggregates import both, written
-    from tests.test_semantic_context_oracle import modelled_aggregates
-
     w = F.World(storage, engine=engine, model_json={**modelled_aggregates(["Regione", "Data"]), "measures": model()["measures"]}, sales=SALES)
     offered = written(w)
     for keys in ([Y, M], [DAY], [Y, QUARTER], ["Data"], [Y, DAY]):
@@ -391,9 +363,6 @@ def test_an_aggregate_with_the_date_itself_answers_every_level_of_the_year_to_da
 @pytest.mark.parametrize("engine", ["duckdb"])
 def test_an_aggregate_without_the_year_leaves_the_year_to_date_to_the_tables(storage, engine):
     """The widened filter is on the year level: an aggregate at the day level (not the date) has no year to filter by."""
-    from tests.test_semantic_aggregates import both, written
-    from tests.test_semantic_context_oracle import modelled_aggregates
-
     w = F.World(storage, engine=engine, model_json={**modelled_aggregates(["Regione", DAY, M]), "measures": model()["measures"]}, sales=SALES)
     offered = written(w)
     both(w, offered, {"measures": [YTD], "attributes": [M], "filters": [on_date("between", "2026-02-01", "2026-03-31", attribute=DAY)]}, None)
@@ -401,8 +370,6 @@ def test_an_aggregate_without_the_year_leaves_the_year_to_date_to_the_tables(sto
 
 @pytest.mark.parametrize("engine", ["duckdb"])
 def test_the_wide_table_gives_the_same_cells(storage, engine):
-    from tests.test_semantic_aggregates import written
-
     w = F.World(storage, engine=engine, model_json=model(), sales=SALES)
     written(w)
     for q in ({"measures": ["Ricavi", YTD, "Da inizio anno media", "Da inizio anno per riga"], "attributes": [Y, M, "Regione"]},
@@ -540,19 +507,6 @@ def test_a_date_time_is_accumulated_by_its_year(storage):
     assert [r["Da inizio anno"] for r in sorted(rows, key=lambda r: r["Quando"])] == [120.0, 200.0, 260.0, 360.0]
 
 
-def problems(expression: str, **extra) -> list[semcheck.Problem]:
-    m = model()
-    m["measures"] = [*m["measures"], {"name": "X", "expression": expression}]
-    m.update(extra)
-    return [p for p in semcheck.check_model(semmodel.parse(m), SCHEMA) if p.path == f"measures[{len(m['measures']) - 1}].expression"]
-
-
-def message(expression: str, **extra) -> str:
-    found = problems(expression, **extra)
-    assert len(found) == 1, [p.to_json() for p in found]
-    return found[0].message
-
-
 def test_the_check_of_the_measure():
     assert problems("YTD([Ricavi])") == [] and problems('YTD([Ricavi], "Data")') == []
     assert problems("[Ricavi] / YTD([Ricavi])") == [] and problems("YTD([Media])") == [] and problems("YTD([Per riga])") == []
@@ -663,7 +617,6 @@ def test_a_float_key_is_partitioned_as_it_is_off_bigquery(storage, engine):
 CAL_SALES = pl.DataFrame({"id": [1, 2, 3, 4, 5], "dk": [D(2025, 12, 5), D(2026, 1, 20), D(2026, 2, 10), D(2026, 3, 2), D(2026, 3, 20)],
                           "amount": [7.0, 120.0, 140.0, 60.0, 40.0]})
 CAL = pl.DataFrame({"d": [D(2025, 12, 5), D(2026, 1, 20), D(2026, 2, 10), D(2026, 3, 2), D(2026, 3, 20)], "mname": ["Dic", "Gen", "Feb", "Mar", "Mar"]})
-Y26 = {"attribute": Y, "op": "=", "value": 2026}
 
 
 def calendar_world(storage, engine) -> F.World:

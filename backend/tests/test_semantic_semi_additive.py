@@ -9,7 +9,6 @@ expected number is worked out by hand from them.
 from __future__ import annotations
 
 import datetime as dt
-import importlib.util
 import math
 
 import polars as pl
@@ -19,41 +18,9 @@ from app.semantic import check as semcheck
 from app.semantic import model as semmodel
 from app.semantic.model import ModelError, Schema
 from tests import semantic_fixtures as F
+from tests.semantic_fixtures import ENGINES, STOCK, stock_model, stock_world as world
 
 D = dt.date
-STOCK = pl.DataFrame({
-    "warehouse": ["A", "A", "A", "A", "B", "B", "B", "B"],
-    "day": [D(2024, 1, 30), D(2024, 1, 31), D(2024, 2, 10), D(2024, 2, 20), D(2024, 1, 31), D(2024, 2, 15), D(2024, 2, 28), D(2024, 2, 28)],
-    "qty": [10, 12, 20, 25, 5, 8, 4, 3],
-})
-ENGINES = ["duckdb", pytest.param("chdb", marks=pytest.mark.skipif(importlib.util.find_spec("chdb") is None, reason="chdb assente"))]
-
-
-def stock_model(*measures: dict, **changes) -> dict:
-    m = {
-        "format": 1, "facts": {"alias": "stock", "datasource_id": 1}, "tables": [],
-        "attributes": [{"name": "Magazzino", "table": "stock", "column": "warehouse"},
-                       {"name": "Data", "table": "stock", "column": "day", "dates": True},
-                       {"name": "Scenario", "table": "stock", "column": "scenario"}],
-        "measures": [
-            {"name": "Giacenza", "expression": "SUM([stock.qty])", "semi_additive": [{"attribute": "Data", "take": "last"}]},
-            {"name": "Movimenti", "expression": "SUM([stock.qty])"},
-            {"name": "Righe", "expression": "COUNT()"},
-            *measures,
-        ],
-        "mode": "live",
-    }
-    m.update(changes)
-    return m
-
-
-def world(storage, frame=STOCK, *measures, engine="duckdb", model_json=None, **changes) -> F.World:
-    if "scenario" not in frame.columns:
-        m = model_json or stock_model(*measures, **changes)
-        m["attributes"] = [a for a in m["attributes"] if a["name"] != "Scenario"]
-    else:
-        m = model_json or stock_model(*measures, **changes)
-    return F.World(storage, engine=engine, model_json=m, stock=frame)
 
 
 def semi(*items) -> list[dict]:

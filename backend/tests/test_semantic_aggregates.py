@@ -5,76 +5,17 @@ every engine of the tests; the rest says when an aggregate cannot answer and the
 """
 from __future__ import annotations
 
-import importlib.util
-import math
-
 import polars as pl
 import pytest
 
-from app.engine.base import DataSource
 from app.semantic import check as semcheck
 from app.semantic import model as semmodel
 from app.semantic.model import ModelError
 from tests import semantic_fixtures as F
-from tests.test_semantic_compile import ruled
-from tests.test_semantic_semi_additive import STOCK, stock_model
+from tests.semantic_fixtures import _Writer, agg, both, ENGINES, modelled, ruled, STOCK, stock_model, written
 
-ENGINES = ["duckdb", pytest.param("chdb", marks=pytest.mark.skipif(importlib.util.find_spec("chdb") is None, reason="chdb assente"))]
 Y = "Data ordine.year"
-MEDIO = {"name": "Medio", "expression": "AVG([sales.amount])"}
-CARO = {"name": "Importo massimo", "expression": "MAX([sales.amount])"}
-PRIMO = {"name": "Prima data", "expression": "MIN([sales.order_date])"}
-SE = {"name": "Ricavi se", "expression": "SUMIF([sales.qty] > 1, [sales.amount])"}
 MEASURES = ["Ricavi", "Costi", "Margine %", "Righe", "Clienti", "Medio", "Importo massimo", "Prima data", "Ricavi se"]
-
-
-def modelled(*aggregates: dict, **changes) -> dict:
-    m = F.model(aggregates=list(aggregates), **changes)
-    m["measures"] = [*m["measures"], MEDIO, CARO, PRIMO, SE]
-    return m
-
-
-def agg(name: str, *grain: str) -> dict:
-    return {"name": name, "grain": list(grain)}
-
-
-def written(w: F.World, **extra) -> list[dict]:
-    """Write the model as a run does: the wide table first (the engine's chain of `form: flatten`, kept as `w.flat`, what a
-    question over a materialized model reads), then every aggregate of the model WORKED OUT FROM THAT TABLE."""
-    plan = w.compile(form="flatten", **extra)["plan"]
-    wide = "semantic/wide.parquet"
-    done = w.engine.run(source=DataSource(bucket=plan["bucket"], key=plan["input_key"]), operations=plan["operations"],
-                        destination=DataSource(bucket=plan["bucket"], key=wide))
-    w.flat = {"bucket": plan["bucket"], "key": wide, "columns": [{"name": c.name, "dtype": c.dtype} for c in done.columns]}
-    out = []
-    for a in w.model.get("aggregates", []):
-        plan = w.compile(form="aggregate", aggregate=a["name"], wide={"bucket": plan["bucket"], "key": wide}, **extra)["plan"]
-        assert plan["input_key"] == wide, "an aggregate is read from the wide table, not from the facts"
-        key = f"semantic/aggregates/{a['name']}.parquet"
-        done = w.engine.run(source=DataSource(bucket=plan["bucket"], key=plan["input_key"]), operations=plan["operations"],
-                            destination=DataSource(bucket=plan["bucket"], key=key))
-        out.append({"name": a["name"], "bucket": plan["bucket"], "key": key, "rows": done.rows_written, "parts": plan["parts"]})
-    return out
-
-
-def same(a, b) -> bool:
-    if isinstance(a, float) or isinstance(b, float):
-        return a is not None and b is not None and math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-9)
-    return a == b
-
-
-def both(w: F.World, offered: list[dict], question: dict, used: str | None, **extra) -> dict:
-    """The answer from the aggregates and from the wide table (what a materialized model answers without them): the same,
-    and read from `used` (None: the table)."""
-    from_agg = w.query(question, aggregates=offered, flat=w.flat, **extra)
-    from_tables = w.query(question, flat=w.flat, **extra)
-    assert from_agg.get("aggregate") == used, from_agg.get("aggregate")
-    assert "aggregate" not in from_tables
-    assert [(c["name"], c["kind"], c["format"]) for c in from_agg["columns"]] == [(c["name"], c["kind"], c["format"]) for c in from_tables["columns"]]
-    assert len(from_agg["rows"]) == len(from_tables["rows"]) and from_agg["truncated"] == from_tables["truncated"]
-    for x, y in zip(from_agg["rows"], from_tables["rows"]):
-        assert x.keys() == y.keys() and all(same(x[k], y[k]) for k in x), (x, y)
-    return from_agg
 
 
 # ── the answer is the same ───────────────────────────────────────────────────
@@ -279,22 +220,6 @@ def test_explain_tells_the_aggregate_and_a_question_over_the_wide_table_can_use_
 
 
 # ── the task that writes them ────────────────────────────────────────────────
-class _Writer:
-    """An engine that writes a file for each chain it is given, and fails on the one named."""
-
-    def __init__(self, storage, fail_on: str = ""):
-        self.storage, self.fail_on, self.done = storage, fail_on, []
-
-    def run(self, source, operations, destination):
-        from app.engine.base import RunResult
-
-        if destination.key == self.fail_on:
-            raise RuntimeError("the engine failed")
-        self.storage.blobs[(destination.bucket, destination.key)] = b"x"
-        self.done.append(destination.key)
-        return RunResult(destination=destination, rows_written=3, columns=[])
-
-
 SIDE = [{"name": "a", "input_key": "in", "output_key": "semantic/a.parquet", "operations": []},
         {"name": "b", "input_key": "in", "output_key": "semantic/b.parquet", "operations": []}]
 

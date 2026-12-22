@@ -14,7 +14,7 @@ import pytest
 from app.core.config import ClickHouseExternalSettings, get_settings
 from app.engine import clickhouse_engine as ce
 from app.engine.query_tag import query_tag
-from tests.test_semantic_context_oracle import ask, ruled
+from tests.semantic_oracle import ask, ruled
 
 pytestmark = pytest.mark.skipif(
     not (os.getenv("CLICKHOUSE_TEST_HOST") and os.getenv("CLICKHOUSE_TEST_S3_ENDPOINT")),
