@@ -426,6 +426,7 @@ def op_compute(sql, params, ctx):
     if not isinstance(columns, list):
         raise EngineError("compute: define at least one calculated column")
     existing = set(ctx.columns_of(sql))
+    together: list[tuple[str, str]] = []  # new columns that can be computed in one SELECT (see _apart)
     for c in columns:
         name = str(c.get("name") or "").strip()
         expr = str(c.get("expr") or "").strip()
@@ -440,11 +441,50 @@ def op_compute(sql, params, ctx):
         expr = _utf8_functions(expr)
         if name in existing:
             # an existing column: overwritten IN ITS PLACE (as Polars/DuckDB)
-            sql = f"SELECT * REPLACE (({expr}) AS {_qi(name)}) FROM {_sub(sql)}"
+            sql = f"SELECT * REPLACE (({expr}) AS {_qi(name)}) FROM {_sub(_with_columns(sql, together))}"
+            together = []
         else:
-            sql = f"SELECT *, ({expr}) AS {_qi(name)} FROM {_sub(sql)}"
+            if not _apart(name, expr, together):
+                sql, together = _with_columns(sql, together), []
+            together.append((name, expr))
         existing.add(name)
-    return sql
+    return _with_columns(sql, together)
+
+
+def _with_columns(sql: str, new: list[tuple[str, str]]) -> str:
+    """`sql` with the columns `new` [(name, expression)] after its own."""
+    if not new:
+        return sql
+    return f"SELECT *, {', '.join(f'({expr}) AS {_qi(name)}' for name, expr in new)} FROM {_sub(sql)}"
+
+
+# what an expression may call, or put before a parenthesis, to share a SELECT with others: functions of the row's values
+# (or a window's) alone. Not `rand()` or `arrayJoin()`, which twice in one SELECT are one, nor whatever is not known here
+_PLAIN_CALLS = frozenset("""
+    abs and as between by case cast ceil coalesce concat count date date_add date_diff dateadd datediff day dayofweek decimal else exp
+    first_value floor from greatest if ifnull in interval isnotnull isnull last_value least left length lengthutf8 like ln log
+    lower lowerutf8 max min mod month not nullable nullif on or over partition power quarter replace right round
+    sign sqrt substring substringutf8 sum then todate todate32 todatetime64 tofloat64 toint64 tostring trim
+    upper upperutf8 when year
+""".split())
+_CALL_RE = re.compile(r"([\w.]+)[`\"]?\s*\(")
+
+
+def _apart(name: str, expr: str, others: list[tuple[str, str]]) -> bool:
+    """Whether the column `name` can be computed in the same SELECT as `others`, with the result it has in a SELECT
+    of its own around theirs. The levels are what the server's analysis costs: it grows far more than in proportion to
+    how deep a chain is (a question of a model computes tens of columns, and most of its time went there).
+
+    In one SELECT a name is also the alias of its expression for all the others, so none may be mentioned
+    in any of them, wherever and however: found by the text alone, a doubt is a level of its own as before."""
+    if any(ch in name for ch in "\\`\"'"):
+        return False
+    for other, text in [*others, (name, expr)]:
+        if name in text or other in expr or "\\" in text:
+            return False
+        if any(call.lower() not in _PLAIN_CALLS for call in _CALL_RE.findall(text)):
+            return False
+    return True
 
 
 # In ClickHouse upper/lower/length/substring/reverse work on BYTES: "Città" →
