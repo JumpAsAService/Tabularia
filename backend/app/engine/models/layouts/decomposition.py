@@ -69,32 +69,16 @@ def about(params: dict[str, Any], locale: str) -> str:
     return said if frequency else said.rsplit(",", 1)[0]
 
 
-def _numbers(sentence: str, lang: str, **values: float) -> str:
-    """A static sentence with the node's numbers in it, each in the language's decimals («α = 0,05»)."""
-    from app.reports import formats
-
-    loc = formats.locale(lang)
-    for k, v in values.items():
-        sentence = sentence.replace("{" + k + "}", formats.format_number(float(v), "0.####", loc))
-    return sentence
-
-
 def periods_of(checked: dict[str, Any]) -> list[str]:
     """The seasonal periods the runner names its rows by («7», «365»), as the output's columns are named."""
     return catalog._seasonal_labels(checked)
 
 
 # ── time along x: dates or steps ────────────────────────────────────────────
-def _integer_time(w: dict) -> str:
-    """True when the runner says the time is an integer (its word in the page's language: `with_labels` says a setting's
-    value in it)."""
-    return f'COUNTIF([key] = "model|||time_kind" AND [text] = {c.q(w["values"]["time_kind"]["integer"])}) > 0'
-
-
 def _twice(p: stats.Page, item: dict, w: dict) -> None:
     """A chart along time, as dates and as integers, in the same place: one is visible."""
     shown = (item.get("visible") or c.exists("TRUE")).lstrip("=")
-    integer = _integer_time(w)
+    integer = c.integer_time(w)
     for as_date in (True, False):
         p.add({**item, "id": item["id"] + ("" if as_date else "_steps"), "options": {**item["options"], "x_time": as_date},
                "visible": f"={shown} AND " + (f"NOT ({integer})" if as_date else integer)})
@@ -111,13 +95,6 @@ def _panel(p: stats.Page, w: dict, id_: str, title: str, filter_: str, series: l
         item["collapse_hidden"] = True
     _twice(p, item, w)
     p.y += tall + 1.5
-
-
-def _line(level_2: str, name_: str, colour: str | None = None, as_: str = "line") -> dict:
-    s: dict[str, Any] = {"value": f'IF([level_2] = "{level_2}", [value], NULL)', "as": as_, "name": name_}
-    if colour:
-        s["color"] = colour
-    return s
 
 
 # ── the positions in words ──────────────────────────────────────────────────
@@ -153,22 +130,11 @@ def _card(p: stats.Page, id_: str, x: float, label: str, value: str, unders: lis
         p.items[-1].update({"y": p.y + 14.6, "dataset": c.DATASET})
 
 
-def _span(lang: str, as_dates: bool) -> str:
-    """The first and the last instant: «1 Jul 2023 – 15 Jul 2026», or «1 – 64» for a time counted in steps."""
-    from app.reports import formats
-
-    first, last = c.model_number("first"), c.model_number("last")
-    if as_dates:
-        day = lambda x: f'FORMAT(DATEADD("d", {x}, DATE(1970, 1, 1)), {c.q(formats.locale(lang).date)})'  # noqa: E731
-        return f'{day(first)} & " – " & {day(last)}'
-    return f'{c.shown(first, "#,##0")} & " – " & {c.shown(last, "#,##0")}'
-
-
 def _cards(p: stats.Page, w: dict, lang: str, checked: dict[str, Any], periods: list[str]) -> None:
     k, method = w["kpi"], str(checked.get("method"))
-    integer = _integer_time(w)
+    integer = c.integer_time(w)
     _card(p, "k_n", 0, k["n"], c.model_number("n"),
-          [(_span(lang, True), f"=NOT ({integer})"), (_span(lang, False), "=" + integer)], "#,##0")
+          [(c.time_span(lang, True), f"=NOT ({integer})"), (c.time_span(lang, False), "=" + integer)], "#,##0")
     under = [k["periods" if len(periods) > 1 else "period"].replace("{p}", ", ".join(periods))] if periods else []
     if checked.get("robust") and method in ("stl", "mstl"):
         under.append(k["robust"])
@@ -218,7 +184,7 @@ def _formula_line(w: dict, params: dict[str, Any], checked: dict[str, Any], peri
         how += ", " + f["robust"]
     if method == "classical":
         how += ", " + w["values"]["type"].get(str(checked.get("type")), "")
-    return " · ".join((equation, how, _numbers(f["alpha"], lang, alpha=float(checked.get("alpha", 0.05)))))
+    return " · ".join((equation, how, c.with_numbers(f["alpha"], lang, alpha=float(checked.get("alpha", 0.05)))))
 
 
 def _own_verdicts(item: dict, w: dict, verdict: str = "[text]") -> None:
@@ -259,7 +225,7 @@ def _summary(p: stats.Page, w: dict, lang: str, params: dict[str, Any], checked:
     p.text("formula", stats.static(_formula_line(w, params, checked, periods, lang)), h=6.5, size=9.5, weight="semibold",
            background=c.PANEL, padding=1.5, can_grow=True)
     p.y += 1.0
-    alpha_line = _numbers(w["alpha_line"], lang, alpha=float(checked.get("alpha", 0.05)))
+    alpha_line = c.with_numbers(w["alpha_line"], lang, alpha=float(checked.get("alpha", 0.05)))
     c._assumptions(p, w, lang, alpha_line, True)
     _p_column(next(it for it in p.items if it["id"] == "assumptions"), w)
     _own_verdicts(next(it for it in p.items if it["id"] == "assumptions"), w)
@@ -278,15 +244,15 @@ def _components(p: stats.Page, w: dict, checked: dict[str, Any], periods: list[s
     p.heading("s_components", w["sections"]["components"])
     one = '[section] = "curve" AND [level] = "components"'
     _panel(p, w, "components", ch["observed_trend"], f'{one} AND ([level_2] = "observed" OR [level_2] = "trend")',
-           [_line("observed", s["observed"], c.MUTED), _line("trend", s["trend"], c.ACCENT)], COMPONENTS_TALL, {"legend": True})
+           [c.level_line("observed", s["observed"], c.MUTED), c.level_line("trend", s["trend"], c.ACCENT)], COMPONENTS_TALL, {"legend": True})
     p.keep()  # the heading with the first panel
     for period in periods:
         _panel(p, w, f"seasonal_{period}", ch["seasonal"].replace("{p}", period), f'{one} AND [level_2] = "seasonal_{period}"',
-               [_line(f"seasonal_{period}", s["seasonal"], c.ACCENT)], PANEL_TALL, {"target": centre})
+               [c.level_line(f"seasonal_{period}", s["seasonal"], c.ACCENT)], PANEL_TALL, {"target": centre})
     points = '[section] = "point" AND [level] = "remainder"'
     _panel(p, w, "remainder", ch["remainder"], points, [c.mark("y", "point", s["remainder"])], PANEL_TALL, {"target": centre})
     adjusted = '[section] = "curve" AND [level] = "adjusted"'
-    _panel(p, w, "adjusted", ch["adjusted"], adjusted, [_line("deseasonalized", s["adjusted"], c.ACCENT)], COMPONENTS_TALL)
+    _panel(p, w, "adjusted", ch["adjusted"], adjusted, [c.level_line("deseasonalized", s["adjusted"], c.ACCENT)], COMPONENTS_TALL)
 
 
 # ── page 3: the seasonal patterns ───────────────────────────────────────────
@@ -390,13 +356,13 @@ def _oscillations(p: stats.Page, w: dict, checked: dict[str, Any]) -> None:
     t, ch, s = w["tables"], w["charts"], w["series"]
     p.heading("s_oscillations", w["sections"]["oscillations"])
     one = '[section] = "curve" AND [level] = "imfs"'
-    _panel(p, w, "imf_observed", ch["observed"], f'{one} AND [level_2] = "observed"', [_line("observed", s["observed"], c.MUTED)],
+    _panel(p, w, "imf_observed", ch["observed"], f'{one} AND [level_2] = "observed"', [c.level_line("observed", s["observed"], c.MUTED)],
            IMF_TALL)
     p.keep()
     for k in catalog._imf_labels(checked):
         _panel(p, w, f"imf_{k}", ch["imf"].replace("{k}", k), f'{one} AND [level_2] = "imf_{k}"',
-               [_line(f"imf_{k}", s["imf"], c.ACCENT)], IMF_TALL, {"target": 0}, collapse=True)
-    _panel(p, w, "residue", ch["residue"], f'{one} AND [level_2] = "residue"', [_line("residue", s["residue"], c.ACCENT)], IMF_TALL)
+               [c.level_line(f"imf_{k}", s["imf"], c.ACCENT)], IMF_TALL, {"target": 0}, collapse=True)
+    _panel(p, w, "residue", ch["residue"], f'{one} AND [level_2] = "residue"', [c.level_line("residue", s["residue"], c.ACCENT)], IMF_TALL)
     rows = '[section] = "imf" AND [stat] = "variance_share"'
     mode = f'IF([level] = "residue", {c.q(w["modes"]["residue"])}, {c.join(w["modes"]["imf"], k="MID([level], 5, 3)")})'
 

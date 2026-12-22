@@ -918,6 +918,48 @@ def heading(p: stats.Page, id_: str, title: str) -> None:
     p.heading(id_, title)
 
 
+def kept_heading(p: stats.Page, id_: str, title: str) -> None:
+    """A heading and its rule that go to the next page with what follows them: never alone at the foot of a page."""
+    p.heading(id_, title)
+    for item in p.items[-2:]:
+        item["keep_with_next"] = True
+
+
+def with_numbers(sentence: str, lang: str, **values: float) -> str:
+    """A static sentence with the node's numbers in it, each in the language's decimals («α = 0,05»)."""
+    from app.reports import formats
+
+    loc = formats.locale(lang)
+    for k, v in values.items():
+        sentence = sentence.replace("{" + k + "}", formats.format_number(float(v), "0.####", loc))
+    return sentence
+
+
+def integer_time(w: dict) -> str:
+    """True when the runner says the time is an integer (its word in the page's language: `with_labels` says a setting's
+    value in it)."""
+    return f'COUNTIF([key] = "model|||time_kind" AND [text] = {q(w["values"]["time_kind"]["integer"])}) > 0'
+
+
+def time_span(lang: str, as_dates: bool) -> str:
+    """The first and the last instant: «1 Jul 2023 – 15 Jul 2026», or «1 – 64» for a time counted in steps."""
+    from app.reports import formats
+
+    first, last = model_number("first"), model_number("last")
+    if as_dates:
+        day = lambda x: f'FORMAT(DATEADD("d", {x}, DATE(1970, 1, 1)), {q(formats.locale(lang).date)})'  # noqa: E731
+        return f'{day(first)} & " – " & {day(last)}'
+    return f'{shown(first, "#,##0")} & " – " & {shown(last, "#,##0")}'
+
+
+def level_line(level_2: str, name_: str, colour: str | None = None, as_: str = "line") -> dict:
+    """A chart's series of the rows whose level_2 is `level_2`."""
+    s: dict[str, Any] = {"value": f'IF([level_2] = "{level_2}", [value], NULL)', "as": as_, "name": name_}
+    if colour:
+        s["color"] = colour
+    return s
+
+
 def accent() -> str:
     return ACCENT
 

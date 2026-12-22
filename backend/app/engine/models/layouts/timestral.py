@@ -77,16 +77,6 @@ def about(params: dict[str, Any], locale: str) -> str:
     return said.replace("{frequency}", frequency) if frequency else said.rsplit(",", 1)[0]
 
 
-def _numbers(sentence: str, lang: str, **values: float) -> str:
-    """A static sentence with the node's numbers in it, each in the language's decimals («α = 0,05»)."""
-    from app.reports import formats
-
-    loc = formats.locale(lang)
-    for k, v in values.items():
-        sentence = sentence.replace("{" + k + "}", formats.format_number(float(v), "0.####", loc))
-    return sentence
-
-
 def _unit(w: dict, checked: dict[str, Any]) -> str:
     return w["units"].get(str(checked.get("frequency")), w["units"]["index"])
 
@@ -111,31 +101,18 @@ def _of(k: int, lines: tuple[str, ...]) -> str:
     return f'{CURVE} AND [level] = [drawn_{k}] AND (' + " OR ".join(f'[level_2] = "{x}"' for x in lines) + ")"
 
 
-def _line(level_2: str, name_: str, colour: str | None = None, as_: str = "line") -> dict:
-    s: dict[str, Any] = {"value": f'IF([level_2] = "{level_2}", [value], NULL)', "as": as_, "name": name_}
-    if colour:
-        s["color"] = colour
-    return s
-
-
 def _bands(w: dict, prefix: str = "") -> list[dict]:
     """The 90 % band, then the 80 % band over it (a band is two series: its low edge, then its high edge)."""
     s = w["series"]
-    return [_line(prefix + "q0.05", s["band90"], BAND, "band_low"), _line(prefix + "q0.95", "", BAND, "band_high"),
-            _line(prefix + "q0.1", s["band80"], BAND, "band_low"), _line(prefix + "q0.9", "", BAND, "band_high")]
-
-
-def _integer_time(w: dict) -> str:
-    """True when the runner says the time is an integer (its word in the page's language: `with_labels` says a setting's
-    value in it)."""
-    return f'COUNTIF([key] = "model|||time_kind" AND [text] = {c.q(w["values"]["time_kind"]["integer"])}) > 0'
+    return [c.level_line(prefix + "q0.05", s["band90"], BAND, "band_low"), c.level_line(prefix + "q0.95", "", BAND, "band_high"),
+            c.level_line(prefix + "q0.1", s["band80"], BAND, "band_low"), c.level_line(prefix + "q0.9", "", BAND, "band_high")]
 
 
 def _twice(p: stats.Page, item: dict, w: dict) -> None:
     """A chart along time, as dates and as integers, in the same place: one is visible; neither takes room without its
     series."""
     shown = item["visible"].lstrip("=")
-    integer = _integer_time(w)
+    integer = c.integer_time(w)
     for as_date in (True, False):
         p.add({**item, "id": item["id"] + ("" if as_date else "_steps"), "options": {**item["options"], "x_time": as_date},
                "visible": f"={shown} AND " + (f"NOT ({integer})" if as_date else integer), "collapse_hidden": True})
@@ -248,7 +225,7 @@ def _summary(p: stats.Page, w: dict, lang: str, params: dict[str, Any], checked:
     line = w["licence_line"].replace("{neutral}", w["licence_neutral"]).replace("{clause}", clause(w["licence_text"]))
     p.text("licence_line", stats.static(line.replace("{model}", _size(checked))), h=5, size=8, color=c.MUTED, can_grow=True)
     c.reading_under(p, w, "summary")
-    c._assumptions(p, w, lang, _numbers(w["alpha_line"], lang, alpha=float(checked.get("alpha", 0.05))), True)
+    c._assumptions(p, w, lang, c.with_numbers(w["alpha_line"], lang, alpha=float(checked.get("alpha", 0.05))), True)
     # the test compares series, one difference each: «many rows» says nothing about it
     p.items[:] = [it for it in p.items if it["id"] != "many_rows"]
     _verdict_words(next(it for it in p.items if it["id"] == "assumptions"), w)
@@ -270,8 +247,8 @@ def _forecasts(p: stats.Page, w: dict) -> None:
         top = p.y + 1.5
         p.y = top
         _name(p, w, f"forecast_name_{k}", k, 0, c.WIDTH)
-        series = [*_bands(w), _line("observed", s["observed"], c.MUTED), _line("baseline", s["baseline"], NAIVE),
-                  _line("median", s["median"], c.ACCENT)]
+        series = [*_bands(w), c.level_line("observed", s["observed"], c.MUTED), c.level_line("baseline", s["baseline"], NAIVE),
+                  c.level_line("median", s["median"], c.ACCENT)]
         _twice(p, {"id": f"forecast_{k}", "type": "chart", "dataset": c.DATASET, "kind": "xy", "x": 0, "y": top + NAME_TALL,
                    "w": c.WIDTH, "h": FORECAST_TALL, "title": stats.fit(w["charts"]["forecast"], 7.5, c.WIDTH - 4, 700),
                    "filter": _of(k, FORECAST_LINES), "category": "[x0]", "series": series,
@@ -306,8 +283,8 @@ def _holdout(p: stats.Page, w: dict) -> None:
                 p.y = top
                 _name(p, w, f"holdout_name_{k}{tail}", k, x, width)
                 p.items[-1]["visible"] = shown
-                series = [*_bands(w, "holdout_"), _line("observed", s["observed"], c.MUTED),
-                          _line("holdout_baseline", s["baseline"], NAIVE), _line("holdout_median", s["median"], c.ACCENT)]
+                series = [*_bands(w, "holdout_"), c.level_line("observed", s["observed"], c.MUTED),
+                          c.level_line("holdout_baseline", s["baseline"], NAIVE), c.level_line("holdout_median", s["median"], c.ACCENT)]
                 _twice(p, {"id": f"holdout_{k}{tail}", "type": "chart", "dataset": c.DATASET, "kind": "xy", "x": x,
                            "y": top + NAME_TALL, "w": width, "h": HOLDOUT_TALL,
                            "title": stats.fit(w["charts"]["holdout"], 7.5, width - 4, 700),
@@ -356,16 +333,9 @@ def _holdout(p: stats.Page, w: dict) -> None:
 
 
 # ── page 4: the limits ──────────────────────────────────────────────────────
-def _heading(p: stats.Page, id_: str, title: str) -> None:
-    """A heading and its rule that go to the next page with what follows them: never alone at the foot of a page."""
-    p.heading(id_, title)
-    for item in p.items[-2:]:
-        item["keep_with_next"] = True
-
-
 def _limits(p: stats.Page, w: dict, checked: dict[str, Any]) -> None:
     v = w["covariates"]
-    _heading(p, "s_limits", w["sections"]["limits"])
+    c.kept_heading(p, "s_limits", w["sections"]["limits"])
     c.reading_under(p, w, "limits")
     known, past = list(checked.get("known_covariates") or []), list(checked.get("past_covariates") or [])
     lines = [v["title"] + ":"]
@@ -381,7 +351,7 @@ def _limits(p: stats.Page, w: dict, checked: dict[str, Any]) -> None:
 # ── page 6: the licence, last ───────────────────────────────────────────────
 def _licence(p: stats.Page, w: dict) -> None:
     lw = w["licence"]
-    _heading(p, "s_licence", w["sections"]["licence"])
+    c.kept_heading(p, "s_licence", w["sections"]["licence"])
     c.reading_under(p, w, "licence")
     weights = '[section] = "model" AND (' + " OR ".join(f'[stat] = "{s}"' for s in WEIGHTS) + ")"
     p.add(stats.table("weights", lw["weights_title"], weights, [

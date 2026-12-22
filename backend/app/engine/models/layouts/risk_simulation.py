@@ -89,7 +89,7 @@ def unit_of(w: dict, checked: dict[str, Any]) -> str:
 
 
 def level_said(x: float, lang: str) -> str:
-    return g.numbers("{x}", lang, x=x * 100)
+    return c.with_numbers("{x}", lang, x=x * 100)
 
 
 # ── page 1 ──────────────────────────────────────────────────────────────────
@@ -162,7 +162,7 @@ def _summary(p: stats.Page, w: dict, lang: str, params: dict[str, Any], checked:
     c.reading_under(p, w, "summary")
     _measures(p, w, checked)
     c.reading_under(p, w, "var", "es")
-    c._assumptions(p, w, lang, g.numbers(w["alpha_line"], lang, alpha=float(checked.get("alpha") or 0.05)), True)
+    c._assumptions(p, w, lang, c.with_numbers(w["alpha_line"], lang, alpha=float(checked.get("alpha") or 0.05)), True)
     g.first_level_only(p)
     if (checked.get("holdout") or 0) > 0:
         g.backtest_table(p, w, lang, checked)
@@ -181,14 +181,15 @@ def bands(checked: dict[str, Any]) -> tuple[list[tuple[str, str, float]], str | 
 
 def _fan(p: stats.Page, w: dict, lang: str, checked: dict[str, Any]) -> None:
     s = w["series"]
-    g.heading(p, "s_fan", w["sections"]["fan"])
+    c.kept_heading(p, "s_fan", w["sections"]["fan"])
     pairs, median = bands(checked)
     series: list[dict] = []
     for lo, hi, share in pairs:
-        series += [g.line(lo, s["band"].replace("{share}", level_said(share, lang)), "band_low", BAND), g.line(hi, "", "band_high", BAND)]
+        series += [c.level_line(lo, s["band"].replace("{share}", level_said(share, lang)), BAND, "band_low"),
+                   c.level_line(hi, "", BAND, "band_high")]
     if median:
-        series.append(g.line(median, s["median"], colour=c.ACCENT))
-    series.append(g.line("history", s["history"], colour=HISTORY))
+        series.append(c.level_line(median, s["median"], colour=c.ACCENT))
+    series.append(c.level_line("history", s["history"], colour=HISTORY))
     series.append({"value": 'IF(STARTSWITH([level_2], "path_"), [value], NULL)', "as": "line", "name": s["path"], "color": PATH})
     last = 'MAX(IF([section] = "curve" AND [level] = "fan" AND [level_2] = "history", [x0], NULL))'
     item = g.chart("fan", w["charts"]["fan"], FAN, series, p.y, 110,
@@ -210,7 +211,7 @@ def histogram(id_: str, title: str, level: str, name_: str, targets: list[str], 
 
 def _outcome(p: stats.Page, w: dict, checked: dict[str, Any]) -> None:
     ch, s = w["charts"], w["series"]
-    g.heading(p, "s_outcome", w["sections"]["outcome"])
+    c.kept_heading(p, "s_outcome", w["sections"]["outcome"])
     targets = [c.num("risk|var||value"), c.num("risk|es||value")]
     # the threshold is on the histogram's scale when the risk variable is what the fan shows (a GARCH's cumulative return of
     # returns given as returns, an ARIMA's value or running total)
@@ -230,24 +231,24 @@ def _outcome(p: stats.Page, w: dict, checked: dict[str, Any]) -> None:
 # ── page 4: through the horizon ─────────────────────────────────────────────
 def _term(p: stats.Page, w: dict) -> None:
     ch, s = w["charts"], w["series"]
-    g.heading(p, "s_term", w["sections"]["term"])
+    c.kept_heading(p, "s_term", w["sections"]["term"])
     f = '[section] = "curve" AND [level] = "term" AND ([level_2] = "var" OR [level_2] = "es" OR [level_2] = "var_low" OR ' \
         '[level_2] = "var_high" OR [level_2] = "es_low" OR [level_2] = "es_high")'
     g.twice(p, g.chart("term", ch["term"], f, [
-        g.line("var_low", s["var_band"], "band_low", c.ACCENT), g.line("var_high", "", "band_high", c.ACCENT),
-        g.line("es_low", s["es_band"], "band_low", c.MID), g.line("es_high", "", "band_high", c.MID),
-        g.line("var", s["var"], colour=c.ACCENT), g.line("es", s["es"], colour=c.MID)], p.y, 60), w)
+        c.level_line("var_low", s["var_band"], c.ACCENT, "band_low"), c.level_line("var_high", "", c.ACCENT, "band_high"),
+        c.level_line("es_low", s["es_band"], c.MID, "band_low"), c.level_line("es_high", "", c.MID, "band_high"),
+        c.level_line("var", s["var"], colour=c.ACCENT), c.level_line("es", s["es"], colour=c.MID)], p.y, 60), w)
     p.y += 61.5
     probabilities = '[section] = "curve" AND [level] = "term" AND ([level_2] = "prob_crossed" OR [level_2] = "prob_beyond")'
     g.twice(p, g.chart("probabilities", ch["probabilities"], probabilities, [
-        g.line("prob_crossed", s["prob_crossed"], colour=c.ACCENT), g.line("prob_beyond", s["prob_beyond"], colour=c.MID)],
+        c.level_line("prob_crossed", s["prob_crossed"], colour=c.ACCENT), c.level_line("prob_beyond", s["prob_beyond"], colour=c.MID)],
         p.y, 50, {"format": "0.###"}), w)
     p.y += 51.5
 
 
 # ── page 6: the model ───────────────────────────────────────────────────────
 def _model(p: stats.Page, w: dict, lang: str, checked: dict[str, Any]) -> None:
-    level = g.numbers("{x}", lang, x=(1 - float(checked.get("alpha") or 0.05)) * 100)
+    level = c.with_numbers("{x}", lang, x=(1 - float(checked.get("alpha") or 0.05)) * 100)
     tables = (c.CoefTable("coef", w["coef_title"], ("estimate", "std_error", "statistic", "p_value")),
               c.CoefTable("coef_ci", w["coef_intervals"].replace("{level}", level), ("ci_low", "ci_high"), width=34))
     c._coefficients(p, {**w, "sections": {**w["sections"], "coefficients": w["sections"]["model"]}}, lang, tables, None)

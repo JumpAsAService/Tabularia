@@ -41,17 +41,10 @@ def about(params: dict[str, Any], locale: str) -> str:
     return said + (" + " + ", ".join(str(e) for e in exog) if exog else "")
 
 
-def _integer_time(w: dict) -> str:
-    """True when the runner says the time is an integer (its word in the page's language:
-    `with_labels` says a setting's value in it)."""
-    word = w["values"]["time_kind"]["integer"]
-    return f'COUNTIF([key] = "model|||time_kind" AND [text] = {c.q(word)}) > 0'
-
-
 def _twice(p: stats.Page, item: dict, w: dict) -> None:
     """A chart along time, as dates and as integers, in the same place: one is visible."""
     shown = (item.get("visible") or c.exists("TRUE")).lstrip("=")
-    integer = _integer_time(w)
+    integer = c.integer_time(w)
     for as_date in (True, False):
         twin = {**item, "id": item["id"] + ("" if as_date else "_steps"),
                 "options": {**item["options"], "x_time": as_date},

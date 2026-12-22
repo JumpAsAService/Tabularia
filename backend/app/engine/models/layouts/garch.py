@@ -77,36 +77,13 @@ def about(params: dict[str, Any], locale: str) -> str:
     return w["series_of"].replace("{value}", str(value)).replace("{time}", str(time)).replace("{kind}", kind)
 
 
-def numbers(sentence: str, lang: str, **values: float) -> str:
-    """A static sentence with the node's numbers in it, each in the language's decimals («α = 0,05»)."""
-    from app.reports import formats
-
-    loc = formats.locale(lang)
-    for k, v in values.items():
-        sentence = sentence.replace("{" + k + "}", formats.format_number(float(v), "0.####", loc))
-    return sentence
-
-
-def integer_time(w: dict) -> str:
-    """True when the runner says the time is an integer (its word in the page's language: `with_labels` says a setting's
-    value in it)."""
-    return f'COUNTIF([key] = "model|||time_kind" AND [text] = {c.q(w["values"]["time_kind"]["integer"])}) > 0'
-
-
 def twice(p: stats.Page, item: dict, w: dict) -> None:
     """A chart along time, as dates and as integers, in the same place: one is visible; neither takes room without its rows."""
     shown = item["visible"].lstrip("=")
-    integer = integer_time(w)
+    integer = c.integer_time(w)
     for as_date in (True, False):
         p.add({**item, "id": item["id"] + ("" if as_date else "_steps"), "options": {**item["options"], "x_time": as_date},
                "visible": f"={shown} AND " + (f"NOT ({integer})" if as_date else integer), "collapse_hidden": True})
-
-
-def line(level_2: str, name_: str, as_: str = "line", colour: str | None = None) -> dict:
-    s: dict[str, Any] = {"value": f'IF([level_2] = "{level_2}", [value], NULL)', "as": as_, "name": name_}
-    if colour:
-        s["color"] = colour
-    return s
 
 
 def chart(id_: str, title: str, filter_: str, series: list[dict], y: float, tall: float, options: dict | None = None,
@@ -114,13 +91,6 @@ def chart(id_: str, title: str, filter_: str, series: list[dict], y: float, tall
     return {"id": id_, "type": "chart", "dataset": c.DATASET, "kind": "xy", "x": x, "y": y, "w": width, "h": tall,
             "title": stats.fit(title, 7.5, width - 4, 700), "filter": filter_, "category": category, "series": series,
             "options": {"format": "0.####", "legend": True, **(options or {})}, "visible": c.exists(filter_)}
-
-
-def heading(p: stats.Page, id_: str, title: str) -> None:
-    """A heading and its rule that go to the next page with what follows them: never alone at the foot of a page."""
-    p.heading(id_, title)
-    for item in p.items[-2:]:
-        item["keep_with_next"] = True
 
 
 def caption(p: stats.Page, id_: str, text: str, visible: str | None = None) -> None:
@@ -195,21 +165,10 @@ def card(p: stats.Page, id_: str, x: float, label: str, value: str, unders: list
         p.items[-1].update({"y": p.y + 14.6, "dataset": c.DATASET})
 
 
-def span(lang: str, as_dates: bool) -> str:
-    """The first and the last instant: «3 Jul 2023 – 15 Jul 2026», or «1 – 764» for a time counted in steps."""
-    from app.reports import formats
-
-    first, last = c.model_number("first"), c.model_number("last")
-    if as_dates:
-        day = lambda x: f'FORMAT(DATEADD("d", {x}, DATE(1970, 1, 1)), {c.q(formats.locale(lang).date)})'  # noqa: E731
-        return f'{day(first)} & " – " & {day(last)}'
-    return f'{c.shown(first, "#,##0")} & " – " & {c.shown(last, "#,##0")}'
-
-
 def _cards(p: stats.Page, w: dict, lang: str, params: dict[str, Any], checked: dict[str, Any]) -> None:
     k = w["kpi"]
-    integer = integer_time(w)
-    card(p, "k_n", 0, k["n"], c.model_number("n"), [(span(lang, True), f"=NOT ({integer})"), (span(lang, False), "=" + integer)],
+    integer = c.integer_time(w)
+    card(p, "k_n", 0, k["n"], c.model_number("n"), [(c.time_span(lang, True), f"=NOT ({integer})"), (c.time_span(lang, False), "=" + integer)],
          "#,##0")
     # the law alone under the model: the holdout is the summary's reading's («the last 250 were kept out»)
     model = core(params)
@@ -248,7 +207,7 @@ def backtest_table(p: stats.Page, w: dict, lang: str, checked: dict[str, Any]) -
     h0 = "IFS(" + ", ".join(f'[level] = "{t}", {c.q(b["h0"][t].replace("{rate}", rate))}' for t in BACKTESTS) + ', TRUE, "")'
     said = "IFS(" + ", ".join(f'[text] = "{v}", {c.q(w["verdicts"][v])}' for v in catalog.VERDICTS) + ', TRUE, "")'
     df = c.of_row("backtest", "df")
-    p.add(stats.table("backtest_tests", numbers(b["title"], lang, alpha=float(checked.get("alpha") or 0.05)), one, [
+    p.add(stats.table("backtest_tests", c.with_numbers(b["title"], lang, alpha=float(checked.get("alpha") or 0.05)), one, [
         {"header": b["test"], "value": named, "width": 40},
         {"header": a["h0"], "value": h0, "style": {"size": 7}},
         {"header": a["statistic"], "value": c.number_of_row("backtest", "statistic"), "width": 17, "align": "right", "format": "0.####"},
@@ -317,7 +276,7 @@ def _summary(p: stats.Page, w: dict, lang: str, params: dict[str, Any], checked:
     p.text("formula", stats.static(formula(w, checked)), h=6.5, size=9.5, weight="semibold", background=c.PANEL, padding=1.5,
            can_grow=True)
     c.reading_under(p, w, "summary")
-    c._assumptions(p, w, lang, numbers(w["alpha_line"], lang, alpha=float(checked.get("alpha") or 0.05)), True)
+    c._assumptions(p, w, lang, c.with_numbers(w["alpha_line"], lang, alpha=float(checked.get("alpha") or 0.05)), True)
     first_level_only(p)
     if (checked.get("holdout") or 0) > 0:
         backtest_table(p, w, lang, checked)
@@ -333,15 +292,16 @@ def holdout_start() -> str:
 
 def _volatility(p: stats.Page, w: dict, checked: dict[str, Any]) -> None:
     s, ch = w["series"], w["charts"]
-    heading(p, "s_volatility", w["sections"]["volatility"])
-    level = numbers("{x}", "en", x=(1 - float(checked.get("alpha") or 0.05)) * 100)
+    c.kept_heading(p, "s_volatility", w["sections"]["volatility"])
+    level = c.with_numbers("{x}", "en", x=(1 - float(checked.get("alpha") or 0.05)) * 100)
     returns = '[section] = "curve" AND [level] = "returns"'
     twice(p, chart("returns", ch["returns"], returns, [
-        line("return", s["return"], "point", c.MUTED), line("band_low", s["band"].replace("{level}", level), "band_low", BAND),
-        line("band_high", "", "band_high", BAND)], p.y, 70, {"target_x": holdout_start()}), w)
+        c.level_line("return", s["return"], c.MUTED, "point"), c.level_line("band_low", s["band"].replace("{level}", level), BAND, "band_low"),
+        c.level_line("band_high", "", BAND, "band_high")], p.y, 70, {"target_x": holdout_start()}), w)
     p.y += 71.5
     sigma = '[section] = "curve" AND [level] = "sigma" AND ([level_2] = "sigma" OR [level_2] = "forecast")'
-    twice(p, chart("sigma", ch["sigma"], sigma, [line("sigma", s["sigma"], colour=c.ACCENT), line("forecast", s["forecast"], colour=c.MID)],
+    twice(p, chart("sigma", ch["sigma"], sigma, [c.level_line("sigma", s["sigma"], colour=c.ACCENT),
+                                                 c.level_line("forecast", s["forecast"], colour=c.MID)],
                    p.y, 60, {"target": c.model_number("uncond_sigma"), "target_x": holdout_start()}), w)
     p.y += 61.5
     z = '[section] = "point" AND [level] = "std_residual"'
@@ -357,7 +317,7 @@ def coefficients(p: stats.Page, w: dict, lang: str, checked: dict[str, Any], tit
     note says whether the standard errors are robust or classical."""
     co = w["coef"]
     se = co["classical"] if checked.get("se_type") == "classical" else co["robust"]
-    level = numbers("{x}", lang, x=(1 - float(checked.get("alpha") or 0.05)) * 100)
+    level = c.with_numbers("{x}", lang, x=(1 - float(checked.get("alpha") or 0.05)) * 100)
     tables = (c.CoefTable("coef", title, ("estimate", "std_error", "statistic", "p_value")),
               c.CoefTable("coef_ci", w["coef"]["intervals"].replace("{level}", level), ("ci_low", "ci_high"), width=34))
     c._coefficients(p, w, lang, tables, se)
@@ -369,7 +329,7 @@ def coefficients(p: stats.Page, w: dict, lang: str, checked: dict[str, Any], tit
 def _news(p: stats.Page, w: dict) -> None:
     f = '[section] = "curve" AND [level] = "news_impact"'
     p.y += 1.5
-    p.add(chart("news_impact", w["charts"]["news_impact"], f, [line("sigma2", w["series"]["news"], colour=c.ACCENT)], p.y, 60,
+    p.add(chart("news_impact", w["charts"]["news_impact"], f, [c.level_line("sigma2", w["series"]["news"], colour=c.ACCENT)], p.y, 60,
                 {"legend": False, "format": "0.######"}))
     p.y += 61.5
     caption(p, "news_how", w["captions"]["news"], visible=c.exists(f))
@@ -428,7 +388,7 @@ def backtest_page(p: stats.Page, w: dict, observed: str, tall: float = 90.0) -> 
     """The held-out observations, their 1-step VaR and the breaks; the counts; the reading. `observed`: the name of the
     observations' series (a return, or an ARIMA's value); `tall`: the chart's height (the risk report's is lower)."""
     s = w["series"]
-    heading(p, "s_backtest", w["sections"]["backtest"])
+    c.kept_heading(p, "s_backtest", w["sections"]["backtest"])
     f = '([section] = "curve" AND [level] = "backtest") OR ([section] = "point" AND [level] = "violation")'
     # the breaks: the GARCH node flags each held-out day (`point|violation`, 1 on a break, its index the return's), the risk
     # node writes the observation of each break (`curve|backtest|violation`)
@@ -436,7 +396,7 @@ def backtest_page(p: stats.Page, w: dict, observed: str, tall: float = 90.0) -> 
     breaks = {"value": f'IF([section] = "point", IF([value] = 1, {flagged}, NULL), IF([level_2] = "violation", [value], NULL))',
               "as": "point", "name": s["violation"], "color": BAD}
     twice(p, chart("backtest", w["charts"]["backtest"], f, [
-        line("return", observed, "point", c.MUTED), line("var", s["var"], colour=c.ACCENT), breaks], p.y, tall), w)
+        c.level_line("return", observed, c.MUTED, "point"), c.level_line("var", s["var"], colour=c.ACCENT), breaks], p.y, tall), w)
     p.y += tall + 1.5
     caption(p, "backtest_how", w["captions"]["backtest"], visible=c.exists(f))
     counts_table(p, w)

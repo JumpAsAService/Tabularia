@@ -61,16 +61,6 @@ def about(params: dict[str, Any], locale: str) -> str:
     return e.one_line(said)
 
 
-def _numbers(sentence: str, lang: str, **values: float) -> str:
-    """A static sentence with the node's numbers in it, each in the language's decimals («α = 0,05»)."""
-    from app.reports import formats
-
-    loc = formats.locale(lang)
-    for k, v in values.items():
-        sentence = sentence.replace("{" + k + "}", formats.format_number(float(v), "0.####", loc))
-    return sentence
-
-
 # ── page 1: the decision ────────────────────────────────────────────────────
 def _srm_band(p: stats.Page, w: dict) -> None:
     """A mismatch of the split is a fact to show, not to hide: a band of its own, first."""
@@ -161,8 +151,8 @@ def _formula_line(w: dict, params: dict[str, Any], kind: str, checked: dict[str,
     if params.get("covariate"):
         parts.append(f["cuped"].replace("{covariate}", str(params["covariate"])))
     if params.get("cap_percentile"):
-        parts.append(_numbers(f["cap"], lang, percentile=float(params["cap_percentile"]) * 100))
-    parts.append(_numbers(f["alpha"], lang, alpha=checked.get("alpha", 0.05)))
+        parts.append(c.with_numbers(f["cap"], lang, percentile=float(params["cap_percentile"]) * 100))
+    parts.append(c.with_numbers(f["alpha"], lang, alpha=checked.get("alpha", 0.05)))
     return " · ".join(parts)
 
 
@@ -210,13 +200,13 @@ def _lifts(p: stats.Page, w: dict, lang: str, checked: dict[str, Any]) -> None:
             "series": [{"value": f'SUMIF([stat] = "{s}", [value])', "name": n}
                        for s, n in (("lift", w["series"]["lift"]), ("lift_ci_low", w["series"]["low"]), ("lift_ci_high", w["series"]["high"]))],
             "visible": c.exists(COMPARISON)}
-    caption = _numbers(ch["lift_caption"], lang, min_lift=float(checked.get("min_lift", 0.02)) * 100)
+    caption = c.with_numbers(ch["lift_caption"], lang, min_lift=float(checked.get("min_lift", 0.02)) * 100)
     c.grid(p, w, (c.Chart("lift_interval", "interval", ch["lift_interval"], more, wide=True, caption=caption),), None, tall=52.0)
 
 
 def _intervals_note(w: dict, checked: dict[str, Any], lang: str) -> str:
     said = w["intervals_note"].get(str(checked.get("correction")), "")
-    return _numbers(said, lang, conf=(1 - float(checked.get("alpha", 0.05))) * 100)
+    return c.with_numbers(said, lang, conf=(1 - float(checked.get("alpha", 0.05))) * 100)
 
 
 def _measures(p: stats.Page, w: dict, checked: dict[str, Any]) -> None:
@@ -256,7 +246,7 @@ def _decision(p: stats.Page, w: dict, lang: str, params: dict[str, Any], checked
     if checked.get("secondary_metrics"):
         _secondary_worse(p, w)
     _lifts(p, w, lang, checked)
-    alpha_line = _numbers(w["alpha_line"], lang, alpha=checked.get("alpha", 0.05), srm_alpha=checked.get("srm_alpha", 0.001))
+    alpha_line = c.with_numbers(w["alpha_line"], lang, alpha=checked.get("alpha", 0.05), srm_alpha=checked.get("srm_alpha", 0.001))
     c._assumptions(p, w, lang, alpha_line, True, df_width=18, df_whole=True)  # Welch's F on many units: «1; 1999998» on one line
     _measures(p, w, checked)
     c.reading_under(p, w, "decision")
@@ -384,7 +374,7 @@ def _comparisons(p: stats.Page, w: dict, kind: str, checked: dict[str, Any], lan
     power_chart = c.xy("power", ch["power"], '[section] = "curve" AND [level] = "power"', [c.mark("y", "line")],
                        {"legend": True, "format": "0.##", "x_format": "0.#%", "min": 0, "max": 1, "target": float(checked.get("power", 0.8)),
                         "target_x": float(checked.get("min_lift", 0.02))}, split_by="[level_2]", wide=True)
-    c.grid(p, w, (power_chart._replace(caption=_numbers(ch["power_caption"], lang, power=float(checked.get("power", 0.8)) * 100,
+    c.grid(p, w, (power_chart._replace(caption=c.with_numbers(ch["power_caption"], lang, power=float(checked.get("power", 0.8)) * 100,
                                                         min_lift=float(checked.get("min_lift", 0.02)) * 100)),), None, tall=56.0)
     c.reading_under(p, w, "power")
 
@@ -393,7 +383,7 @@ def _comparisons(p: stats.Page, w: dict, kind: str, checked: dict[str, Any], lan
 def _bayes(p: stats.Page, w: dict, kind: str, checked: dict[str, Any], lang: str) -> None:
     t, b = w["tables"], w["bayes"]
     p.heading("s_bayes", w["sections"]["bayes"])
-    prior = (_numbers(b["prior_binary"], lang, a=checked.get("prior_alpha", 1.0), b=checked.get("prior_beta", 1.0))
+    prior = (c.with_numbers(b["prior_binary"], lang, a=checked.get("prior_alpha", 1.0), b=checked.get("prior_beta", 1.0))
              if kind == "binary" else b["prior_normal"])
     p.text("bayes_lead", prior + " " + b["not_a_test"], h=5, size=8.5, color=c.MUTED, can_grow=True)
     p.keep()
@@ -415,7 +405,7 @@ def _bayes(p: stats.Page, w: dict, kind: str, checked: dict[str, Any], lang: str
             {"header": w["measures_table"]["threshold"], "value": e.said_by(w["loss_position"], e.of_level("bayes", "loss_position", "text")),
              "style": {"size": 7}}]
     p.add(stats.table("bayes", t["bayes"], one, cols, p.y, visible=c.exists(one)), 10)
-    p.text("bayes_threshold", _numbers(b["threshold"], lang, threshold=float(checked.get("loss_threshold", 0.001)) * 100),
+    p.text("bayes_threshold", c.with_numbers(b["threshold"], lang, threshold=float(checked.get("loss_threshold", 0.001)) * 100),
            h=4.5, size=7, color=c.MUTED, can_grow=True)
     c.reading_table(p, w, "bayes", "reading_bayes", w["reading"]["bayes"])
 
