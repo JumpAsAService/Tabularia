@@ -29,6 +29,7 @@ from app.reports import definition as rd
 from app.reports import charts, formats, glyphs, pdf, render
 from app.tasks import jobs, report_jobs
 from tests.fakes import FakeRedis
+from tests.report_matrix import laid_out, skip_typst
 from tests.test_export_route import Result, Storage, _play
 from tests.test_reports_render import chart_service  # noqa: F401 — the fake chart service
 
@@ -46,6 +47,10 @@ EXPERIMENTS = {m for m, spec in catalog.MODELS.items() if spec.get("family") == 
 # method in the report»; for the others, the readings their layout chooses: docs/specs/report-explanations.md): a page
 # or two more, and no «= <» in a sentence. The pre-trained forecast's runner writes its own, as the decomposition's
 EXPLAINED = EXPERIMENTS | {"decomposition", "timestral"} | set(common.READINGS)
+
+
+# the language whose words are the longest: every report is laid out in it
+LONGEST = "de"
 
 
 def fixture(case: str) -> tuple[str, dict, list[dict]]:
@@ -241,11 +246,17 @@ def test_a_parametric_survival_with_delayed_entry_names_its_start_and_says_so_in
 @pytest.mark.parametrize("case", CASES)
 @pytest.mark.parametrize("locale", LOCALES)
 def test_every_report_renders_in_the_five_languages(tmp_path, chart_service, monkeypatch, case, locale):  # noqa: F811
+    """No warning in any language and the page's words; Typst lays out, and counts the pages of,
+    the cells tests/report_matrix.py picks."""
+    typeset = laid_out(CASES, case, locale, LONGEST)
+    if not typeset:
+        skip_typst(monkeypatch)
     out, page = draw(tmp_path, chart_service, monkeypatch, case, locale=locale, sample=[{"first": 500}], step="Prices compared")
     model = case.split("-")[0]
     # (the Bayesian model's report is one page until its diagnostics and charts, lots Q2 to Q4 of docs/specs/bayes-report.md)
-    assert out.path.read_bytes().startswith(b"%PDF-") and (1 if model == "bayes_model" else 2) <= out.pages <= (12 if model in EXPLAINED else 8) \
-        and out.warnings == []
+    assert out.warnings == []
+    if typeset:
+        assert out.path.read_bytes().startswith(b"%PDF-") and (1 if model == "bayes_model" else 2) <= out.pages <= (12 if model in EXPLAINED else 8)
     said = set(strings(json.loads(page)))
     w = common.words(*case.split("-"), locale)
     assert any(s.startswith(w["footer"] + " · ") for s in said)
@@ -707,6 +718,7 @@ def test_an_estimate_at_an_edge_is_a_measure_with_the_sentence_of_its_reading_an
     """«boundary» is no verdict (no fixed threshold decides one): the table of measures says, in the page's language, what such
     an edge means for the model, by the reading the runner wrote (`advice_id`), and writes the value by its exponent; the
     convergence check says when the flat likelihood left no standard errors."""
+    skip_typst(monkeypatch)  # only the page's texts are read
     model, params, rows = fixture("clv-value")
     assert not [r for r in rows if r["level"] == "boundary"]  # a clean fit writes no row for it
     rows = [*rows, *_boundary("b", 20000.0, "boundary_no_dropout"), *_boundary("r", 3e5, "boundary_homogeneous"),
@@ -793,6 +805,7 @@ def test_bg_bb_s_formula_is_an_id_the_page_words_with_its_unit(monkeypatch):
 @pytest.mark.parametrize("locale", LOCALES)
 def test_the_parametric_survival_measures_are_the_declared_ones_and_kaplan_meier_s_gap_is_read_in_survival(
         tmp_path, chart_service, monkeypatch, locale):  # noqa: F811
+    skip_typst(monkeypatch)  # only the page's texts are read
     model, params, rows = fixture("parametric_survival-ph_aft")
     assert any(r["section"] == "assumption" and r["level"] == "vif" for r in rows)  # the runner writes VIF among its checks too
     _, page = draw(tmp_path, chart_service, monkeypatch, "parametric_survival-ph_aft", fmt="svg", locale=locale)
@@ -821,6 +834,7 @@ def test_the_customer_lifetime_measures_are_still_all_shown(tmp_path, chart_serv
 @pytest.mark.parametrize("locale", LOCALES)
 def test_the_candidates_say_a_tiny_akaike_weight_as_below_a_thousandth_and_every_status_in_words(
         tmp_path, chart_service, monkeypatch, locale):  # noqa: F811
+    skip_typst(monkeypatch)  # only the page's texts are read
     model, params, rows = fixture("parametric_survival-auto")
     tiny = [r["value"] for r in rows if r["section"] == "candidate" and r["stat"] == "akaike_weight" and 0 < r["value"] < 0.001]
     assert tiny  # the runner's output: the far candidates have weights of 1e-7 and less
@@ -947,6 +961,7 @@ def test_a_customer_lifetime_formula_and_its_units_are_the_page_s_words(locale):
 
 
 def test_a_customer_lifetime_page_says_one_period_in_the_singular(tmp_path, chart_service, monkeypatch):  # noqa: F811
+    skip_typst(monkeypatch)  # only the page's texts are read
     model, params, rows = fixture("bg_bb-value")
     rows = [{**r, "value": 1.0} if r["key"] in ("model|||horizon", "model|||holdout_length") else r for r in rows]
     for locale, one, many in (("en", "over 1 year", "1 years"), ("it", "in 1 anno", "1 anni"), ("de", "von 1 Jahr", "1 Jahre")):
@@ -989,6 +1004,7 @@ def test_a_parametric_survival_without_predictors_has_no_ratio_charts_and_no_inf
 @pytest.mark.parametrize("locale", LOCALES)
 def test_auto_counts_the_candidates_that_converged_and_a_median_never_reached_has_no_bare_interval(
         tmp_path, chart_service, monkeypatch, locale):  # noqa: F811
+    skip_typst(monkeypatch)  # only the page's texts are read
     model, params, rows = fixture("parametric_survival-auto")
     # a candidate that did not converge, as the runner writes it: `converged` 0 and its status
     rows = [{**r, "value": 0.0} if r["key"] == "candidate|gengamma||converged" else r for r in rows]
@@ -1031,6 +1047,7 @@ def test_a_note_s_names_stay_as_they_are_and_its_numbers_take_the_language_s_dec
 def test_a_parametric_survival_candidate_auto_did_not_check_says_so(tmp_path, chart_service, monkeypatch, locale):  # noqa: F811
     """`auto` checks the convergence of the candidates its choice reaches: one fitted that it never reached has no row
     `converged`, and the table says «fitted, not checked» with a line under it saying why; it still counts as fitted."""
+    skip_typst(monkeypatch)  # only the page's texts are read
     model, params, rows = fixture("parametric_survival-auto")
     chosen = {r["level"] for r in rows if r["section"] == "candidate" and r["stat"] == "chosen" and r["value"] == 1}
     gone = {r["level"] for r in rows if r["section"] == "candidate" and r["stat"] == "converged" and r["level"] not in chosen}
@@ -1052,6 +1069,7 @@ def test_a_parametric_survival_candidate_auto_did_not_check_says_so(tmp_path, ch
 def test_a_clv_candidate_auto_did_not_check_says_so(tmp_path, chart_service, monkeypatch, locale):  # noqa: F811
     """`auto` stops at the first candidate, by log-likelihood, whose convergence check passes: the others have no row
     `converged`, and the table says «not checked» with a line under it saying why."""
+    skip_typst(monkeypatch)  # only the page's texts are read
     model, params, rows = fixture("clv-value")
     converged = [r for r in rows if r["section"] == "candidate" and r["stat"] == "converged"]
     assert len(converged) == 3

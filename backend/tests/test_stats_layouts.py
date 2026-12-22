@@ -6,6 +6,7 @@ chain, and the rows they remember. The chart service is the fake of test_reports
 (the real one is Node): what it is asked is checked here, what it draws was looked at."""
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import math
@@ -28,15 +29,21 @@ from app.engine.stats.output import OUTPUT_NAMES
 from app.engine.stats.polars_source import PolarsStatSource
 from app.reports import definition as rd
 from app.reports import glyphs, pdf, render
+from app.reports import model as rmodel
 from app.tasks import jobs, report_jobs
 from tests.conftest import BUCKET, upload_df
 from tests.fakes import FakeRedis
+from tests.report_matrix import laid_out, skip_typst
 from tests.test_data_correctness import _engine
 from tests.test_export_route import Result, Storage, _play
 from tests.reports_both_ways import both_ways  # noqa: F401 — every report, both ways
 from tests.test_reports_render import chart_service  # noqa: F401 — the fake chart service
 
 NOW = datetime(2026, 11, 19, 15, 30, tzinfo=timezone.utc)
+# the render and the model's build as they are, before tests/reports_both_ways.py doubles them
+RENDER_ONCE, BUILD_ONCE = render.render, rmodel.build
+# the language whose words are the longest: every report is laid out in it
+LONGEST = "fr"
 # The reference test's report (Welch, two-sided, English), byte for byte. It changes with the
 # layout, its words, the template, the fonts or Typst's version: look at the new PDF with the
 # real chart service, then update the hash.
@@ -172,9 +179,15 @@ def frame_of(test: str) -> pl.DataFrame:
     return abc()
 
 
+@functools.cache
+def _computed(test: str, params: str) -> tuple:
+    """The test's rows on its reference data, computed once a session for each set of parameters."""
+    out = run_hypothesis_test(PolarsStatSource(frame_of(test).lazy()), test, {**json.loads(params), "detail": "report"}, "polars")
+    return tuple(tuple(r) for r in out)
+
+
 def rows_of(test: str = "t_two_sample", **params) -> list[dict]:
-    out = run_hypothesis_test(PolarsStatSource(frame_of(test).lazy()), test, {**REFERENCE[test], **params, "detail": "report"}, "polars")
-    return [dict(zip(OUTPUT_NAMES, r)) for r in out]
+    return [dict(zip(OUTPUT_NAMES, r)) for r in _computed(test, json.dumps({**REFERENCE[test], **params}))]
 
 
 def strings(node) -> list[str]:
@@ -516,8 +529,9 @@ def test_the_report_renders_in_the_five_languages(tmp_path, chart_service, monke
         assert layouts.test_name("t_two_sample", params, locale) in said
         assert {words["sections"][s] for s in words["sections"] if s not in ("comparisons", "comparisons_cells", "table", "strata")} <= said  # (no post-hoc, no table of counts)
         assert words["stats"]["test"]["df"] in said and words["tests"]["t_two_sample"]["stats"]["test"]["estimate"] in said
-    svg = draw(tmp_path / "svg", chart_service, monkeypatch, fmt="svg", locale=locale)[0]
-    assert len(json.loads(svg.path.read_text())["pages"]) == 2
+    if locale == LONGEST:  # the screen's format: the same pages
+        svg = draw(tmp_path / "svg", chart_service, monkeypatch, fmt="svg", locale=locale)[0]
+        assert len(json.loads(svg.path.read_text())["pages"]) == 2
 
 
 def test_the_reference_report_matches_its_golden_pdf(tmp_path, chart_service, monkeypatch):  # noqa: F811
@@ -729,7 +743,12 @@ def test_every_statistics_operation_has_its_report_route():
 @pytest.mark.parametrize("locale", layouts.LOCALES)
 def test_every_report_renders_in_the_five_languages(tmp_path, chart_service, monkeypatch, test, locale):  # noqa: F811
     """Every variant of every test, in each language: no character the font lacks, no value
-    wider than its place (the render would warn), the test's name in the header."""
+    wider than its place (the render would warn), the test's name in the header. Typst lays
+    out the cells tests/report_matrix.py picks, built both ways; the others stop at the model."""
+    if not laid_out(list(TESTS), test, locale, LONGEST):
+        monkeypatch.setattr(render, "render", RENDER_ONCE)
+        monkeypatch.setattr(rmodel, "build", BUILD_ONCE)
+        skip_typst(monkeypatch)
     for i, params in enumerate(VARIANTS[test]):
         out, page = draw(tmp_path / str(i), chart_service, monkeypatch, locale=locale, test=test, sample=[{"first": 500}], **params)
         assert out.warnings == [], (params, out.warnings)

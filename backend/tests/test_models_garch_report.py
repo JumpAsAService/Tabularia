@@ -23,7 +23,8 @@ from app.engine.models.layouts import risk_simulation as risk_layout
 from app.engine.stats.layouts import LOCALES
 from app.reports import definition as rd
 from app.reports import formats
-from tests.test_models_layouts import draw, fixture, strings
+from tests.report_matrix import laid_out, skip_typst
+from tests.test_models_layouts import LONGEST, draw, fixture, strings
 from tests.test_reports_render import chart_service  # noqa: F401 — the fake chart service
 
 GARCH, RISK, RISK_ARIMA = "garch-default", "risk_simulation-garch", "risk_simulation-arima"
@@ -394,8 +395,13 @@ def test_the_report_with_every_reading_renders_in_twelve_pages_at_most(tmp_path,
     model, params, rows = fixture(case)
     no_readings(monkeypatch, model)
     _with(monkeypatch, model, params, full_rows(model, rows))
+    typeset = laid_out([GARCH, RISK, RISK_ARIMA], case, locale, LONGEST)
+    if not typeset:
+        skip_typst(monkeypatch)
     out, page = draw(tmp_path, chart_service, monkeypatch, case, locale=locale)
-    assert out.path.read_bytes().startswith(b"%PDF-") and 4 <= out.pages <= 12 and out.warnings == [], (out.pages, out.warnings)
+    assert out.warnings == []
+    if typeset:
+        assert out.path.read_bytes().startswith(b"%PDF-") and 4 <= out.pages <= 12, out.pages
     said = set(strings(json.loads(page)))
     assert not [s for s in said if re.search(r"=\s*[<>]", s)]
     w = _words(model, locale, case)

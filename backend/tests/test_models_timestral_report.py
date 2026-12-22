@@ -21,7 +21,8 @@ from app.engine.models.layouts import timestral as layout
 from app.engine.stats.layouts import LOCALES
 from app.reports import definition as rd
 from app.reports import formats, glyphs
-from tests.test_models_layouts import draw, fixture, strings
+from tests.report_matrix import laid_out, skip_typst
+from tests.test_models_layouts import LONGEST, draw, fixture, strings
 from tests.test_reports_render import chart_service  # noqa: F401 — the fake chart service
 
 CASE = "timestral-default"
@@ -193,8 +194,13 @@ def test_the_report_with_every_reading_renders_and_the_engine_accepts_it(tmp_pat
                                                                                  "horizon": None}):
         assert [str(x) for x in rd.check(layouts.definition(model, {k: v for k, v in p.items() if v is not None}, locale), columns)] == []
     _with(monkeypatch, params, full_rows(rows))
+    typeset = laid_out([CASE], CASE, locale, LONGEST)
+    if not typeset:
+        skip_typst(monkeypatch)
     out, page = draw(tmp_path, chart_service, monkeypatch, CASE, locale=locale)
-    assert out.path.read_bytes().startswith(b"%PDF-") and 5 <= out.pages <= 12 and out.warnings == [], (out.pages, out.warnings)
+    assert out.warnings == []
+    if typeset:
+        assert out.path.read_bytes().startswith(b"%PDF-") and 5 <= out.pages <= 12, out.pages
     said = set(strings(json.loads(page)))
     assert not [s for s in said if re.search(r"=\s*[<>]", s)]
 
@@ -277,6 +283,7 @@ def test_the_comparison_says_its_verdict_in_its_own_words(tmp_path, chart_servic
     """Not rejecting H0 is «not supported», in the muted colour (never a broken assumption's red); a rejection names the
     forecast ahead by the side of the test, the sign of the rank-biserial correlation the runner writes since lot F9 (26
     differences of +0.01 and 24 near −1: the median above 0, the ranks on Timestral's side), else of the median."""
+    skip_typst(monkeypatch)  # only the page's texts are read
     model, params, rows = fixture(CASE)
     rows = [{**r, "text": verdict} if r["key"] == "assumption|baseline_comparison||verdict" else
             {**r, "value": median} if r["key"] == "assumption|baseline_comparison||value" else r for r in rows]
@@ -316,6 +323,7 @@ def test_the_licence_is_the_vendored_file_byte_for_byte_and_never_translated():
 
 @pytest.mark.parametrize("locale", LOCALES)
 def test_the_last_page_holds_the_licence_verbatim_with_the_weights(tmp_path, chart_service, monkeypatch, locale):  # noqa: F811
+    skip_typst(monkeypatch)  # only the page's texts are read
     text = common._file("timestral")["en"]["licence_text"]
     body = layouts.definition("timestral", fixture(CASE)[1], locale)["sections"]["body"]["items"]
     [cell] = body[-1]["columns"]
@@ -504,6 +512,7 @@ def test_wql_is_twice_the_pinball_and_what_the_means_leave_out_is_said(tmp_path,
     """Lot F9 (the owner's choice): WQL as usually defined, 2 Σ pinball / Σ|y|, in the formula box and the words; the steps
     sMAPE leaves out (the value and the forecast both 0) and the series the geometric mean of the relative MASE leaves out
     are counted by the runner and said under the mean errors, each with what it is, only when there is one."""
+    skip_typst(monkeypatch)  # only the page's texts are read
     w = _words(locale)
     assert "WQL = 2 · " in w["formula_texts"]["formula_pinball"]
     assert "2" in w["across_texts"]["wql"] or re.search(r"(?i)twice|doppio|doppelte|doble|double", w["across_texts"]["wql"])

@@ -15,6 +15,7 @@ import tests.test_models_layouts as me
 from app.engine.models import catalog, layouts
 from app.engine.models.layouts import common
 from app.engine.stats.layouts import LOCALES
+from tests.report_matrix import skip_typst
 from tests.test_models_layouts import draw, fixture, strings
 from tests.test_reports_render import chart_service  # noqa: F401 — the fake chart service
 
@@ -86,6 +87,7 @@ def test_the_prior_predictive_has_three_cards_the_priors_summary_and_no_sampler_
 def test_no_word_of_judgement_in_any_language_and_the_words_are_the_pages(tmp_path, chart_service, monkeypatch, case, locale):  # noqa: F811
     """A diagnostic is a measure or a fact: no verdict word in what the layout writes (the common list, and the Bayesian model's own
     words of the spec: «converged», «reliable», «acceptable»…, in the five languages by lot Q4)."""
+    skip_typst(monkeypatch)  # only the page's texts are read
     texts = said(tmp_path, chart_service, monkeypatch, case, locale)
     w = common.words("bayes_model", case.split("-")[1], locale)
     # the spec's own list of verdict words (docs/specs/bayes-report.md, «The words») is in the model's `verdict_words`, over the common list
