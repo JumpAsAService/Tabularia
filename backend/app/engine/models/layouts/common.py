@@ -918,11 +918,6 @@ def heading(p: stats.Page, id_: str, title: str) -> None:
     p.heading(id_, title)
 
 
-def text_rows(p: stats.Page, id_: str, title: str, filter_: str, header: str) -> None:
-    """A table of the texts of the rows `filter_` keeps (the sentences of a choice)."""
-    p.add(stats.table(id_, title, filter_, [{"header": header, "value": "[text]"}], p.y, visible=exists(filter_)), 10)
-
-
 def accent() -> str:
     return ACCENT
 

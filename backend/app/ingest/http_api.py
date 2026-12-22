@@ -520,14 +520,6 @@ class ApiClient:
             return {"Authorization": f"Bearer {self._token()}"}
         return {}
 
-    def masked_auth_headers(self) -> dict[str, str]:
-        a = self.conn.auth
-        if a == "api_key" and self.conn.key_in == "header":
-            return {self.conn.key_name.strip(): "***"}
-        if a in ("bearer", "basic", "oauth2"):
-            return {"Authorization": "***"}
-        return {}
-
     def key_param(self) -> tuple[str, str] | None:
         if self.conn.auth == "api_key" and self.conn.key_in == "query":
             return self.conn.key_name.strip(), self._secret

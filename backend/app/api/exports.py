@@ -62,11 +62,6 @@ def start(task_id: str, owner: str, wait: float = 0) -> None:
     remember_owner(task_id, owner)
 
 
-def owner_of(task_id: str) -> str | None:
-    """Who an export was started for (None once its file has been taken)."""
-    return _r().get(_PREFIX + task_id)
-
-
 def remember_if_killed(task_id: str, message: str) -> None:
     """What to say of this export when its worker process is killed (errors.worker_killed): the
     worker cannot say it, and the dataset's name is known only here, when it starts."""

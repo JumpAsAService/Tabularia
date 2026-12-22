@@ -99,10 +99,6 @@ def _money(w: dict, x: str) -> str:
             f'{c.shown(x, "#,##0")})')
 
 
-def _verdict_key(check: str) -> str:
-    return f"assumption|{check}||verdict"
-
-
 # ── the model: parameters, comparison of the purchase models ────────────────
 def _parameters(variant_has_spend: bool):
     def block(p: stats.Page, w: dict) -> None:
