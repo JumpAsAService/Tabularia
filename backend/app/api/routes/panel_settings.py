@@ -7,8 +7,10 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from app.core import panel_settings
+from app.core import clickhouse_servers, panel_settings
 from app.core.config import settings_from_env
+from app.core.redaction import redact_secrets
+from app.engine.matview import SERVER_TABLE_PREFIX
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
@@ -60,6 +62,7 @@ def _catalog(max_task_time_limit: Optional[int] = None) -> dict:
                                             ("embedded", _chdb()),) if not active],
         "refresh_seconds": panel_settings.REREAD_EVERY,
         "discarded": discarded,
+        "clickhouse_servers": clickhouse_servers.described(),
     }
 
 
@@ -72,6 +75,8 @@ class Check(BaseModel):
     # the connection's items as the panel holds them (a password as its encrypted token);
     # the missing ones are the ones in force: the saved password stays when none is typed
     values: dict[str, Any] = {}
+    # or an additional server, whole: nothing under it comes from the values in force
+    server: Optional[dict[str, Any]] = None
 
 
 @router.post("/clickhouse-check")
@@ -80,6 +85,11 @@ def clickhouse_check(body: Check):
     (engine/clickhouse_check.py). Nothing is saved; 422 when a value is malformed."""
     from app.engine.clickhouse_check import check
 
+    if body.server is not None:
+        wrong = clickhouse_servers.problems(clickhouse_servers.PREFIX + "check", body.server)
+        if wrong:
+            return JSONResponse(status_code=422, content={"detail": {"errors": wrong}})
+        return check(clickhouse_servers.settings_of(body.server))
     asked = body.values
     errors = [{"key": k, "code": "unknown"} for k in asked
               if k not in panel_settings.CONNECTION_KEYS and k != "clickhouse_external.connect_timeout"]
@@ -105,3 +115,25 @@ def write(body: Write):
         return JSONResponse(status_code=422, content={"detail": {"errors": errors}})
     panel_settings.write(good)
     return _catalog(body.max_task_time_limit)
+
+
+@router.post("/clickhouse-servers/{name}/drop-copies")
+def drop_copies(name: str):
+    """The copies kept on an additional server, before it is removed: {"dropped": n}, or {"error"} when it does not
+    answer, with where the tables are left. Of the server as this process knows it, which is where the copies are;
+    of one it has not seen yet, as the panel holds it."""
+    from app.engine.clickhouse_engine import ClickHouseEngine
+
+    cfg = clickhouse_servers.config(name)
+    if cfg is None:
+        row = panel_settings.live_value(clickhouse_servers.PREFIX + name)
+        if row is None:
+            return {"dropped": 0}
+        cfg = clickhouse_servers.settings_of(row)
+    left = {"prefix": f"{SERVER_TABLE_PREFIX}{name}_", "database": cfg.matview_database}
+    if not cfg.matview_sweep_enabled:  # with the push transport there are no copies
+        return {"dropped": 0}
+    try:
+        return {"dropped": ClickHouseEngine(server=name, cfg=cfg).drop_copies()}
+    except Exception as e:  # noqa: BLE001 — a server that is off can be removed all the same
+        return {"error": (redact_secrets(str(e)) or "")[:400], **left}

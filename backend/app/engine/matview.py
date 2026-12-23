@@ -31,6 +31,7 @@ import hmac
 import json
 import logging
 import time
+from dataclasses import dataclass
 
 import redis
 
@@ -41,6 +42,8 @@ logger = logging.getLogger(__name__)
 
 # the table name's prefix: recognizable by the sweep of the orphans
 TABLE_PREFIX = "_mv_"
+# an additional server's: `_mvs_<name>_`, which does not start with the one above
+SERVER_TABLE_PREFIX = "_mvs_"
 INDEX_SET = "dataprep:matview"  # SET Valkey: source id materializzati
 ATIME_ZSET = "dataprep:matview:atime"  # ZSET: source id -> last access (unix ts)
 # ZSET: source id below the threshold -> when it was counted (negative cache). A
@@ -85,6 +88,24 @@ def is_model_copy(indexes) -> bool:
     return isinstance(indexes, dict)
 
 
+@dataclass(frozen=True)
+class RegistryKeys:
+    """The keys on Valkey of one server's registry: the ones above for the default server, with its name after
+    them for an additional one."""
+
+    index_set: str
+    atime_zset: str
+    small_zset: str
+    small_set: str
+    pinned_hash: str
+    failed_zset: str
+
+    @classmethod
+    def of(cls, server: str | None) -> "RegistryKeys":
+        end = f"@{server}" if server else ""
+        return cls(*(key + end for key in (INDEX_SET, ATIME_ZSET, SMALL_ZSET, SMALL_SET, PINNED_HASH, FAILED_ZSET)))
+
+
 class MatViewStore:
     """The registry of the materializations on Valkey + the decision whether and when.
 
@@ -97,15 +118,24 @@ class MatViewStore:
                   FAILED_ZSET: a source counted again after that costs one count.
     """
 
-    def __init__(self, redis_client, cfg):
+    server: str | None = None  # an additional server's name; None = the default one
+
+    def __init__(self, redis_client, cfg, server: str | None = None):
         self.redis = redis_client
+        self.server = server
+        self.keys = RegistryKeys.of(server)
+        # apart from the default server's, and from every other's: two servers may be one address and one
+        # database (two users of it), and each sweep drops the copies with its prefix that it does not know
+        self.prefix = f"{SERVER_TABLE_PREFIX}{server}_" if server else TABLE_PREFIX
         self.cfg = cfg
 
     # the copies' threshold and lifetime are set from the panel (core/panel_settings.py)
     @property
     def cfg(self):
-        from app.core import panel_settings
+        from app.core import clickhouse_servers, panel_settings
 
+        if self.server:
+            return clickhouse_servers.config(self.server) or self._cfg
         return panel_settings.overlapping(self._cfg, "clickhouse_external")
 
     @cfg.setter
@@ -134,7 +164,7 @@ class MatViewStore:
 
     def table_name(self, sid: str) -> str:
         digest = hmac.new(self._secret(), sid.encode(), hashlib.sha256).hexdigest()
-        return f"{TABLE_PREFIX}{digest[:32]}"
+        return f"{self.prefix}{digest[:32]}"
 
     def _qualified(self, table: str) -> str:
         return f"{_qi(self.cfg.matview_database)}.{_qi(table)}"
@@ -173,7 +203,7 @@ class MatViewStore:
                 return None
             # cap on the live copies: beyond it, s3() stays (no error)
             try:
-                live = len(ctx.matview_list(db, TABLE_PREFIX))
+                live = len(ctx.matview_list(db, self.prefix))
             except Exception:
                 live = 0
             if live >= MAX_TABLES:
@@ -228,7 +258,7 @@ class MatViewStore:
                     self._unpin(group)  # this run has no copy: the last one is of data that is gone
                     return
                 try:
-                    live = len(ctx.matview_list(db, TABLE_PREFIX))
+                    live = len(ctx.matview_list(db, self.prefix))
                 except Exception:
                     live = 0
                 if live >= MAX_TABLES:
@@ -247,6 +277,21 @@ class MatViewStore:
             self._mark_failed(sid)
             self._unpin(group)
             logger.warning("pinning the copy of %s failed: %s", sid, e)
+
+    def drop_all(self, ctx) -> int:
+        """Every copy of an additional server that is being removed, and its registry. It raises when the server does
+        not answer: the administrator is told what is left there."""
+        if not self.server:
+            raise ValueError("the default server's copies are dropped by its sweep only")
+        db = self.cfg.matview_database
+        tables = [name for name, _ in ctx.matview_list(db, self.prefix)]
+        for name in tables:
+            ctx.matview_drop(db, name)
+        try:
+            self.redis.delete(*vars(self.keys).values())
+        except redis.RedisError:
+            pass  # a copy that is not there is forgotten when it is looked for (see resolve)
+        return len(tables)
 
     # ── periodic drop (called by the beat task) ───────────────────────────────
     def evict(self, ctx, ttl_seconds: int) -> int:
@@ -292,7 +337,7 @@ class MatViewStore:
             return removed
         known = {self.table_name(s) for s in known_raw}
         try:
-            server = ctx.matview_list(db, TABLE_PREFIX)
+            server = ctx.matview_list(db, self.prefix)
         except Exception:
             server = []
         for name, mtime in server:
@@ -315,7 +360,7 @@ class MatViewStore:
     def _known(self, sid: str) -> bool | None:
         """Whether the copy is registered; None when Valkey does not answer."""
         try:
-            return bool(self.redis.sismember(INDEX_SET, sid))
+            return bool(self.redis.sismember(self.keys.index_set, sid))
         except redis.RedisError:
             return None
 
@@ -323,7 +368,7 @@ class MatViewStore:
         """The registered ids. `strict=True` returns None when Valkey does not answer, to tell
         «no entries» from «I don't know» (see evict)."""
         try:
-            return set(self.redis.smembers(INDEX_SET))
+            return set(self.redis.smembers(self.keys.index_set))
         except redis.RedisError:
             return None if strict else set()
 
@@ -332,27 +377,27 @@ class MatViewStore:
         administrator turned them off: they expire as any copy does), and those not read for PINNED_MAX_IDLE_SECONDS."""
         try:
             if not self.cfg.materialize_models_enabled:
-                self.redis.delete(PINNED_HASH)
+                self.redis.delete(self.keys.pinned_hash)
                 return
             cutoff = time.time() - PINNED_MAX_IDLE_SECONDS
-            for group, sid in self.redis.hgetall(PINNED_HASH).items():
-                atime = self.redis.zscore(ATIME_ZSET, sid)
+            for group, sid in self.redis.hgetall(self.keys.pinned_hash).items():
+                atime = self.redis.zscore(self.keys.atime_zset, sid)
                 if atime is None or atime < cutoff:
-                    self.redis.hdel(PINNED_HASH, group)
+                    self.redis.hdel(self.keys.pinned_hash, group)
         except redis.RedisError:
             pass
 
     def _pinned(self, strict: bool = False) -> set | None:
         """The source ids pinned. `strict=True` returns None when Valkey does not answer (see evict)."""
         try:
-            return set(self.redis.hvals(PINNED_HASH))
+            return set(self.redis.hvals(self.keys.pinned_hash))
         except redis.RedisError:
             return None if strict else set()
 
     def _pin(self, group: str, sid: str) -> None:
         try:
-            before = self.redis.hget(PINNED_HASH, group)
-            self.redis.hset(PINNED_HASH, group, sid)
+            before = self.redis.hget(self.keys.pinned_hash, group)
+            self.redis.hset(self.keys.pinned_hash, group, sid)
             if before is not None and before != sid:
                 self._release(before)
         except redis.RedisError:
@@ -360,9 +405,9 @@ class MatViewStore:
 
     def _unpin(self, group: str) -> None:
         try:
-            before = self.redis.hget(PINNED_HASH, group)
+            before = self.redis.hget(self.keys.pinned_hash, group)
             if before is not None:
-                self.redis.hdel(PINNED_HASH, group)
+                self.redis.hdel(self.keys.pinned_hash, group)
                 self._release(before)
         except redis.RedisError:
             pass
@@ -375,23 +420,23 @@ class MatViewStore:
 
     def _mark(self, sid: str) -> None:
         try:
-            self.redis.sadd(INDEX_SET, sid)
-            self.redis.zadd(ATIME_ZSET, {sid: time.time()})
-            self.redis.zrem(SMALL_ZSET, sid)
-            self.redis.zrem(FAILED_ZSET, sid)
+            self.redis.sadd(self.keys.index_set, sid)
+            self.redis.zadd(self.keys.atime_zset, {sid: time.time()})
+            self.redis.zrem(self.keys.small_zset, sid)
+            self.redis.zrem(self.keys.failed_zset, sid)
         except redis.RedisError:
             pass
 
     def _touch(self, sid: str) -> None:
         try:
-            self.redis.zadd(ATIME_ZSET, {sid: time.time()})
+            self.redis.zadd(self.keys.atime_zset, {sid: time.time()})
         except redis.RedisError:
             pass
 
     def _forget(self, sid: str) -> None:
         try:
-            self.redis.srem(INDEX_SET, sid)
-            self.redis.zrem(ATIME_ZSET, sid)
+            self.redis.srem(self.keys.index_set, sid)
+            self.redis.zrem(self.keys.atime_zset, sid)
         except redis.RedisError:
             pass
 
@@ -401,31 +446,31 @@ class MatViewStore:
         INVISIBLE to the TTL and at the same time protected from the sweep of the
         orphans: a copy of several GB would stay on the server for ever."""
         try:
-            in_set = set(self.redis.smembers(INDEX_SET))
-            in_zset = set(self.redis.zrange(ATIME_ZSET, 0, -1))
+            in_set = set(self.redis.smembers(self.keys.index_set))
+            in_zset = set(self.redis.zrange(self.keys.atime_zset, 0, -1))
             now = time.time()
             for sid in in_set - in_zset:
-                self.redis.zadd(ATIME_ZSET, {sid: now})  # adopted into the TTL cycle
+                self.redis.zadd(self.keys.atime_zset, {sid: now})  # adopted into the TTL cycle
             for sid in in_zset - in_set:
-                self.redis.zrem(ATIME_ZSET, sid)
+                self.redis.zrem(self.keys.atime_zset, sid)
             # a pin of a copy that is not in the registry any more (dropped, or forgotten after a failure)
-            for group, sid in self.redis.hgetall(PINNED_HASH).items():
+            for group, sid in self.redis.hgetall(self.keys.pinned_hash).items():
                 # read again: a pin written since the snapshot is another one, and stays
-                if sid not in in_set and self.redis.hget(PINNED_HASH, group) == sid:
-                    self.redis.hdel(PINNED_HASH, group)
+                if sid not in in_set and self.redis.hget(self.keys.pinned_hash, group) == sid:
+                    self.redis.hdel(self.keys.pinned_hash, group)
         except redis.RedisError:
             pass
 
     def _failed_recently(self, sid: str) -> bool:
         try:
-            failed_at = self.redis.zscore(FAILED_ZSET, sid)
+            failed_at = self.redis.zscore(self.keys.failed_zset, sid)
         except redis.RedisError:
             return False
         return failed_at is not None and failed_at >= time.time() - FAILURE_BACKOFF_SECONDS
 
     def _accessed_since(self, sid: str, cutoff: float) -> bool:
         try:
-            atime = self.redis.zscore(ATIME_ZSET, sid)
+            atime = self.redis.zscore(self.keys.atime_zset, sid)
         except redis.RedisError:
             return True  # unknown: keep the table, the next sweep decides
         return atime is not None and atime > cutoff
@@ -435,32 +480,32 @@ class MatViewStore:
         back-off decide nothing any more, and "below the threshold" is counted again
         after the TTL."""
         try:
-            self.redis.zremrangebyscore(FAILED_ZSET, "-inf", time.time() - FAILURE_BACKOFF_SECONDS)
-            self.redis.zremrangebyscore(SMALL_ZSET, "-inf", cutoff)
-            self.redis.delete(SMALL_SET)
+            self.redis.zremrangebyscore(self.keys.failed_zset, "-inf", time.time() - FAILURE_BACKOFF_SECONDS)
+            self.redis.zremrangebyscore(self.keys.small_zset, "-inf", cutoff)
+            self.redis.delete(self.keys.small_set)
         except redis.RedisError:
             pass
 
     def _mark_failed(self, sid: str) -> None:
         try:
-            self.redis.zadd(FAILED_ZSET, {sid: time.time()})
+            self.redis.zadd(self.keys.failed_zset, {sid: time.time()})
         except redis.RedisError:
             pass
 
     def _is_small(self, sid: str) -> bool:
         try:
-            return self.redis.zscore(SMALL_ZSET, sid) is not None
+            return self.redis.zscore(self.keys.small_zset, sid) is not None
         except redis.RedisError:
             return False
 
     def _mark_small(self, sid: str) -> None:
         try:
-            self.redis.zadd(SMALL_ZSET, {sid: time.time()})
+            self.redis.zadd(self.keys.small_zset, {sid: time.time()})
         except redis.RedisError:
             pass
 
     def _expired(self, cutoff: float) -> list:
         try:
-            return list(self.redis.zrangebyscore(ATIME_ZSET, "-inf", cutoff))
+            return list(self.redis.zrangebyscore(self.keys.atime_zset, "-inf", cutoff))
         except redis.RedisError:
             return []

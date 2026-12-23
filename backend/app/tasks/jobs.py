@@ -1030,9 +1030,9 @@ def evict_cache_task() -> dict:
 
     removed += tile_cache.sweep()  # the dashboards' rows: on the same prefix, each with its own end
     # what a loop on the external ClickHouse left behind when its worker died half way
-    from app.engine import _CLICKHOUSE_AVAILABLE
+    from app.engine import clickhouse_engine_ids
 
-    if _CLICKHOUSE_AVAILABLE:
+    if clickhouse_engine_ids():
         try:
             from app.engine.clickhouse_engine import sweep_loop_parts
 
@@ -1049,13 +1049,32 @@ def evict_matview_task() -> dict:
     the engine is missing or ClickHouse is not configured — NOT when the materialization
     is off: what is left from when it was on (or from a build killed half way) must be
     removed anyway."""
-    from app.engine import _CLICKHOUSE_AVAILABLE
+    from app.engine import clickhouse_engine_ids
 
     settings = get_settings()
-    if not _CLICKHOUSE_AVAILABLE or not settings.clickhouse_external.matview_sweep_enabled:
-        return {"removed": 0, "skipped": True}
-    removed = get_engine("clickhouse").evict_matviews()
-    return {"removed": removed, "ttl_seconds": settings.clickhouse_external.materialize_ttl_seconds}
+    result: dict = {"removed": 0, "skipped": True}
+    default_failure: Exception | None = None
+    servers: dict[str, dict] = {}
+    for engine_id in clickhouse_engine_ids():
+        default = engine_id == "clickhouse"
+        try:
+            engine = get_engine(engine_id)
+            if not engine.cfg.matview_sweep_enabled:
+                continue
+            swept = {"removed": engine.evict_matviews(), "ttl_seconds": engine.cfg.materialize_ttl_seconds}
+        except Exception as e:  # noqa: BLE001 — a server that is off must not leave the others' copies there
+            logger.warning("sweep of the copies on %s failed: %s", engine_id, e)
+            if default:
+                default_failure = e
+            servers[engine_id] = {"error": str(e)[:200]}
+            continue
+        if default:
+            result = swept
+        else:
+            servers[engine_id] = swept
+    if default_failure is not None:
+        raise default_failure  # the task fails as it always did, after the others' turn
+    return {**result, "servers": servers} if servers else result
 
 # Where a worker leaves an export file until the API sends it (and deletes it).
 EXPORT_PREFIX = "exports/"

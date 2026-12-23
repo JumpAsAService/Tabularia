@@ -102,9 +102,9 @@ app.include_router(semantic_router)
 @app.get("/engines")
 def list_engines():
     """The engines' catalog for the frontend's picker (id, label, availability)."""
-    from app.engine import ENGINE_CATALOG
+    from app.engine import engine_catalog
 
-    return ENGINE_CATALOG
+    return engine_catalog()
 
 
 @app.get("/")

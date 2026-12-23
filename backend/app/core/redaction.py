@@ -47,6 +47,11 @@ def _secrets() -> list[str]:
     if ch is not None:
         add(getattr(ch, "password", None))
         add(getattr(ch, "ai_password", None))
+    from app.core import clickhouse_servers
+
+    for server in clickhouse_servers.configs().values():
+        add(server.password)
+        add(server.ai_password)
     bq = getattr(cfg, "bigquery", None)
     if bq is not None:
         add(getattr(bq, "credentials_b64", None))

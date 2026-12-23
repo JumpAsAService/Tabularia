@@ -2,7 +2,6 @@
 ClickHouse for the dialect and for what it can do, and itself for the cache. The gateway's cases:
 gateway-go/internal/enginepolicy/family_test.go."""
 import json
-import re
 
 import pytest
 
@@ -68,5 +67,5 @@ def test_a_long_question_is_refused_on_an_additional_server_too():
 
 
 def test_a_server_nobody_defined_is_not_an_engine():
-    with pytest.raises(EngineError, match=re.escape("clickhouse:nightly")):
+    with pytest.raises(EngineError, match="nightly"):
         get_engine("clickhouse:nightly")

@@ -7,7 +7,6 @@ import logging
 
 from fastapi import APIRouter, Query
 
-from app.core.config import get_settings
 from app.observability import preview_stats
 from app.core.redaction import redact_secrets, redact_storage_args
 
@@ -40,17 +39,19 @@ def previews(limit: int = Query(25, ge=1, le=50)):
 
 
 @router.get("/warehouse")
-def warehouse(minutes: int = Query(60, ge=5, le=1440), limit: int = Query(20, ge=1, le=50)):
+def warehouse(minutes: int = Query(60, ge=5, le=1440), limit: int = Query(20, ge=1, le=50),
+              engine: str = Query("clickhouse", max_length=40)):
     """The heaviest queries on the external ClickHouse in the last window. It keeps them
     already: we just ask. The previews' queries carry the task's label (`tab-prev:…`), so
-    they can be told from the runs'."""
-    cfg = get_settings().clickhouse_external
-    if not cfg.enabled:
+    they can be told from the runs'. `engine`: which server, the default one or «clickhouse:<name>»."""
+    from app.engine import clickhouse_engine_ids
+
+    if engine not in clickhouse_engine_ids():
         return {"enabled": False, "queries": []}
     try:
         from app.engine import get_engine
 
-        client = get_engine("clickhouse")._client()
+        client = get_engine(engine)._client()
         rows = client.query(
             "SELECT query_start_time, query_kind, type, exception_code, query_duration_ms, read_rows, read_bytes, "
             "memory_usage, query_id, substring(replaceRegexpAll(query, '\\\\s+', ' '), 1, 4000) "

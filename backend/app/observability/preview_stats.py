@@ -21,7 +21,9 @@ import time
 
 import redis
 
+from app.core import clickhouse_servers
 from app.core.config import get_settings
+from app.core.engine_names import server_name
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +80,10 @@ def _engine_label(engine: str | None) -> str:
     """Known names only: the engine comes from the user's request, and a free name would
     make keys (and Prometheus series) without limit."""
     e = (engine or "polars").strip().lower()
-    return e if e in KNOWN_ENGINES else "unknown"
+    if e in KNOWN_ENGINES:
+        return e
+    # an additional ClickHouse server, when it is one of the defined ones (at most seven)
+    return e if (name := server_name(e)) and clickhouse_servers.config(name) is not None else "unknown"
 
 
 def record(*, engine: str, outcome: str, total_ms: float, phases: dict[str, float] | None = None,

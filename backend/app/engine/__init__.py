@@ -94,9 +94,11 @@ if _CHDB_AVAILABLE:
 # (CLICKHOUSE_EXTERNAL__HOST). clickhouse-connect is pure HTTP → fork-safe, but the
 # import stays lazy so as not to pay for it where the engine is not used.
 from app.core.config import get_settings as _get_settings
+from app.core.engine_names import engine_family
 
 _CLICKHOUSE_CFG = _get_settings().clickhouse_external
-_CLICKHOUSE_AVAILABLE = _CLICKHOUSE_CFG.enabled and importlib.util.find_spec("clickhouse_connect") is not None
+_CLICKHOUSE_DRIVER = importlib.util.find_spec("clickhouse_connect") is not None
+_CLICKHOUSE_AVAILABLE = _CLICKHOUSE_CFG.enabled and _CLICKHOUSE_DRIVER
 
 
 def _make_clickhouse_engine() -> Engine:
@@ -184,6 +186,51 @@ ENGINE_CATALOG = [
 ]
 
 
+def _server_factory(engine_id: str) -> Callable[[], Engine] | None:
+    """An additional ClickHouse server's, made when it is asked for: the panel defines them, and this process knows
+    the ones it started with (core/clickhouse_servers.py)."""
+    from app.core import clickhouse_servers
+    from app.core.engine_names import server_name
+
+    name = server_name(engine_id)
+    if name is None or not _CLICKHOUSE_DRIVER or clickhouse_servers.config(name) is None:
+        return None
+
+    def make() -> Engine:
+        from app.engine.clickhouse_engine import ClickHouseEngine
+
+        return ClickHouseEngine(server=name)
+
+    return make
+
+
+def clickhouse_engine_ids() -> list[str]:
+    """Every external ClickHouse of this process: the default server, when it is configured, and the additional ones."""
+    from app.core import clickhouse_servers
+
+    return (["clickhouse"] if _CLICKHOUSE_AVAILABLE else []) + (
+        [clickhouse_servers.engine_id(n) for n in clickhouse_servers.configs()] if _CLICKHOUSE_DRIVER else [])
+
+
+def engine_catalog() -> list[dict]:
+    """The catalog the picker reads, with the additional ClickHouse servers after the default one."""
+    from app.core import clickhouse_servers
+
+    if not _CLICKHOUSE_DRIVER:
+        return ENGINE_CATALOG
+    servers = [{
+        "id": clickhouse_servers.engine_id(name),
+        "label": clickhouse_servers.label(name),
+        "available": True,
+        "optional": True,
+        "address": f"{cfg.host}:{cfg.port}",
+        "description": f"External ClickHouse server ({cfg.host}:{cfg.port}, transport {cfg.transport}): "
+        "transforms run on the server, not in the worker.",
+    } for name, cfg in clickhouse_servers.configs().items()]
+    at = next(i for i, e in enumerate(ENGINE_CATALOG) if e["id"] == "clickhouse") + 1
+    return ENGINE_CATALOG[:at] + servers + ENGINE_CATALOG[at:]
+
+
 @lru_cache
 def get_engine(name: str | None = None) -> Engine:
     """Returns the chosen engine's instance (cached by name). `None` = the default.
@@ -191,7 +238,7 @@ def get_engine(name: str | None = None) -> Engine:
     The calls without an argument (the cache eviction) use the default and stay valid;
     preview/run pass the name from the flow."""
     key = (name or DEFAULT_ENGINE).lower()
-    factory = _ENGINES.get(key)
+    factory = _ENGINES.get(key) or _server_factory(key)
     if factory is None:
         # an engine KNOWN but missing in this deployment (chDB left out of the light
         # image, the external ClickHouse not configured): a message for the user, in
@@ -201,6 +248,11 @@ def get_engine(name: str | None = None) -> Engine:
             raise EngineError(
                 f"The {known['label']} engine is not available in this deployment. "
                 "Choose another engine for this flow, or ask the administrator to enable it."
+            )
+        if engine_family(key) == "clickhouse":
+            raise EngineError(
+                f"The ClickHouse server «{key.split(':', 1)[1]}» is not one this installation has, or the process that was "
+                "asked has not restarted since it was added. Choose another engine for this flow, or ask the administrator."
             )
         raise EngineError(
             f"unknown engine: '{name}'. Available: {', '.join(sorted(_ENGINES))}."

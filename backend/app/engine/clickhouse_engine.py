@@ -41,7 +41,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from botocore.exceptions import ClientError
 
-from app.core import panel_settings
+from app.core import clickhouse_servers, panel_settings
 from app.core.config import ClickHouseExternalSettings, get_settings
 from app.engine import parts, storage_direct
 from app.engine.base import DataSource, Engine, Operation, PreviewResult, RunResult, preview_rows
@@ -850,21 +850,29 @@ from app.engine.stepcache_defer import DeferredStepCache
 
 
 class ClickHouseEngine(DeferredStepCache, Engine):
-    engine_name = "clickhouse"
+    engine_name = "clickhouse"  # an additional server's is «clickhouse:<name>», see __init__
+    server: str | None = None  # an additional server's name
 
-    def __init__(self, storage=None, cache=None, cfg: ClickHouseExternalSettings | None = None):
+    def __init__(self, storage=None, cache=None, cfg: ClickHouseExternalSettings | None = None,
+                 server: str | None = None):
+        """`server`: the name of an additional server (core/clickhouse_servers.py); None = the default one."""
         if storage is None:
             from app.utils import get_storage_service
 
             storage = get_storage_service()
         self.storage = storage
         self.cache = cache or StepCache(storage)
-        self.cfg = cfg or get_settings().clickhouse_external
+        self.server = server
+        if server:
+            self.engine_name = clickhouse_servers.engine_id(server)
+        self.cfg = cfg or (clickhouse_servers.config(server) if server else get_settings().clickhouse_external)
+        if self._cfg is None:
+            raise EngineError(f"the ClickHouse server «{server}» is not one this process knows.")
         if not self.cfg.enabled:
             raise EngineError(
                 "external ClickHouse engine not configured: set CLICKHOUSE_EXTERNAL__HOST (and the credentials)."
             )
-        self.matviews = MatViewStore(self.cache.redis, self._cfg)
+        self.matviews = MatViewStore(self.cache.redis, self._cfg, server)
         self._server_threads: int | None = None  # the server's cores (read once)
 
     # the engine lives as long as the process: its section of the settings is read at
@@ -872,6 +880,8 @@ class ClickHouseEngine(DeferredStepCache, Engine):
     # materialization), which so apply without making it again
     @property
     def cfg(self) -> ClickHouseExternalSettings:
+        if self.server:
+            return clickhouse_servers.config(self.server) or self._cfg
         return panel_settings.overlapping(self._cfg, "clickhouse_external")
 
     @cfg.setter
@@ -917,7 +927,8 @@ class ClickHouseEngine(DeferredStepCache, Engine):
         user, password = self._credentials()
         # the connect timeout too: it changes from the panel, and a client keeps the one it
         # was made with
-        key = (self.cfg.host, self.cfg.port, self.cfg.database or "default",
+        # and the server: two of them may be one address and one user, with two passwords, one of them wrong
+        key = (self.server, self.cfg.host, self.cfg.port, self.cfg.database or "default",
                   user, bool(self.cfg.secure), self.cfg.connect_timeout)
         cache = getattr(_CLIENTS_PER_THREAD, "by_key", None)
         if cache is None:
@@ -1165,7 +1176,7 @@ class ClickHouseEngine(DeferredStepCache, Engine):
         POST /tasks/count before any worker is asked): exact, so it answers whatever cap is asked."""
         from app.engine import rowcount
 
-        key = rowcount.count_key(ClickHouseContext.engine_name, source.bucket, source.key, [op.model_dump() for op in ops])
+        key = rowcount.count_key(self.engine_name, source.bucket, source.key, [op.model_dump() for op in ops])
         rowcount.remember(key, total, False, total)
 
     def preview(
@@ -1394,3 +1405,11 @@ class ClickHouseEngine(DeferredStepCache, Engine):
             return self.matviews.evict(ctx, self.cfg.materialize_ttl_seconds)
         finally:
             ctx.cleanup()  # the client stays with the thread (see _client)
+
+    def drop_copies(self) -> int:
+        """Every copy on an additional server, before it is removed (MatViewStore.drop_all)."""
+        ctx = ClickHouseContext(self._client(), self.storage, self.cfg, [], cache=self._step_cache())
+        try:
+            return self.matviews.drop_all(ctx)
+        finally:
+            ctx.cleanup()

@@ -207,6 +207,8 @@ ITEMS: tuple[Item, ...] = (
     Item("workers.preview_concurrency", "workers", "processes", 1, 32),
 )
 BY_KEY = {v.key: v for v in ITEMS}
+# the additional ClickHouse servers, one entry each: core/clickhouse_servers.py
+SERVER_PREFIX = "clickhouse_server."
 
 # constraints between two items: (lower, higher) — the first must stay BELOW the second
 #  - the soft limit lets a task close in order BEFORE its process is killed;
@@ -276,8 +278,51 @@ def _text_problem(item: Item, v: Any) -> str:
     return "" if FORMATS[item.format].fullmatch(s) else f"format_{item.format}"
 
 
+def problem(item: Item, v: Any, maximum: Optional[float] = None) -> Optional[dict]:
+    """Why a value is not acceptable for an item, as a code (and its limit), or None."""
+    maximum = item.maximum if maximum is None else maximum
+    if item.kind == "bool":
+        return None if isinstance(v, bool) else {"code": "boolean"}
+    if item.kind in ("str", "choice", "secret"):
+        code = _text_problem(item, v)
+        return {"code": code} if code else None
+    if item.kind == "float":
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            return {"code": "number"}
+        try:
+            v = float(v)
+        except OverflowError:  # an integer beyond any decimal (10**400)
+            return {"code": "max", "limit": item.maximum}
+        if not math.isfinite(v):
+            return {"code": "number"}
+    elif isinstance(v, bool) or not isinstance(v, int):
+        return {"code": "integer"}
+    if v < item.minimum:
+        return {"code": "min", "limit": item.minimum}
+    if v > maximum:
+        return {"code": "max", "limit": maximum}
+    return None
+
+
+def _drop_the_servers_past_the_cap(good: dict[str, Any]) -> list[dict]:
+    from app.core.clickhouse_servers import MAX_SERVERS
+
+    extra = sorted(k for k in good if k.startswith(SERVER_PREFIX))[MAX_SERVERS:]
+    for key in extra:
+        good.pop(key)
+    return [{"key": key, "code": "too_many", "limit": MAX_SERVERS} for key in extra]
+
+
+def _has_rollout(key: str) -> bool:
+    return key.startswith(SERVER_PREFIX) or bool(BY_KEY[key].rollout)
+
+
 def shown(key: str, v: Any) -> Any:
     """A value as it may be shown or written in a log: a secret is only «set» or not."""
+    if key.startswith(SERVER_PREFIX):
+        from app.core import clickhouse_servers
+
+        return clickhouse_servers.shown(v)
     item = BY_KEY.get(key)
     if item is not None and item.kind == "secret":
         if hasattr(v, "get_secret_value"):
@@ -306,47 +351,27 @@ def validate(values: Any, base: Any, hard_limit_max: Optional[int] = None,
     if not isinstance(values, dict):  # valid JSON that is not an object (a list, a number)
         return {}, [{"key": "", "code": "unknown"}]
     for key, v in values.items():
+        if key.startswith(SERVER_PREFIX):
+            from app.core import clickhouse_servers
+
+            wrong_fields = clickhouse_servers.problems(key, v)
+            errors.extend(wrong_fields)
+            if not wrong_fields:
+                good[key] = v
+            continue
         item = BY_KEY.get(key)
         if item is None:
             errors.append({"key": key, "code": "unknown"})
             continue
-        if item.kind == "bool":
-            if isinstance(v, bool):
-                good[key] = v
-            else:
-                errors.append({"key": key, "code": "boolean"})
-            continue
-        if item.kind in ("str", "choice", "secret"):
-            code = _text_problem(item, v)
-            if code:
-                errors.append({"key": key, "code": code})
-            else:
-                good[key] = v.strip() if item.kind == "str" else v
-            continue
-        if item.kind == "float":
-            if isinstance(v, bool) or not isinstance(v, (int, float)):
-                errors.append({"key": key, "code": "number"})
-                continue
-            try:
-                v = float(v)
-            except OverflowError:  # an integer beyond any decimal (10**400)
-                errors.append({"key": key, "code": "max", "limit": item.maximum})
-                continue
-            if not math.isfinite(v):
-                errors.append({"key": key, "code": "number"})
-                continue
-        elif isinstance(v, bool) or not isinstance(v, int):
-            errors.append({"key": key, "code": "integer"})
-            continue
         maximum = item.maximum
         if key == "celery.task_time_limit" and hard_limit_max is not None:
             maximum = min(maximum, hard_limit_max)
-        if v < item.minimum:
-            errors.append({"key": key, "code": "min", "limit": item.minimum})
-        elif v > maximum:
-            errors.append({"key": key, "code": "max", "limit": maximum})
+        wrong = problem(item, v, maximum)
+        if wrong:
+            errors.append({"key": key, **wrong})
         else:
-            good[key] = v
+            good[key] = float(v) if item.kind == "float" else v.strip() if item.kind == "str" else v
+    errors.extend(_drop_the_servers_past_the_cap(good))
     changed = changed or set()
     # the hard limit taken back to the environment's: that value too must stay under the
     # gateway's lost-run threshold (else a run still alive would be closed as failed)
@@ -379,19 +404,23 @@ def validate(values: Any, base: Any, hard_limit_max: Optional[int] = None,
     return good, errors
 
 
-def _typed(key: str, v: Any) -> Any:
+def typed(item: Item, v: Any) -> Any:
     """A value as the settings hold it: a secret's token opened into a SecretStr."""
-    if BY_KEY[key].kind == "secret":
+    if item.kind == "secret":
         from pydantic import SecretStr
 
         return SecretStr(reveal(v))
     return v
 
 
+def _typed(key: str, v: Any) -> Any:
+    return typed(BY_KEY[key], v)
+
+
 def apply_values(base: Any, good: dict[str, Any]) -> Any:
     """`base` with the values on top, section by section (the others stay the same objects).
     The variables read at import are not settings: their modules ask `value_at_start`."""
-    good = {k: v for k, v in good.items() if not BY_KEY[k].env_name}
+    good = {k: v for k, v in good.items() if not k.startswith(SERVER_PREFIX) and not BY_KEY[k].env_name}
     if not good:
         return base
     by_section: dict[str, dict[str, Any]] = {}
@@ -441,7 +470,7 @@ def read_raw() -> dict:
 def _pin_start(values: dict[str, Any]) -> None:
     global _start
     if _start is None:
-        _start = {k: v for k, v in values.items() if BY_KEY[k].rollout}
+        _start = {k: v for k, v in values.items() if _has_rollout(k)}
         if _start:
             logger.info("panel settings read when this process starts: %s", _loggable(_start))
 
@@ -485,7 +514,7 @@ def _current() -> dict[str, Any]:
 def _in_force() -> dict[str, Any]:
     """The live ones as they are now, the rollout ones as this process started with."""
     current = _current()
-    return {**{k: v for k, v in current.items() if not BY_KEY[k].rollout}, **(_start or {})}
+    return {**{k: v for k, v in current.items() if not _has_rollout(k)}, **(_start or {})}
 
 
 WAIT_AT_START = 45.0  # seconds: the gateway sends its values at least every minute
@@ -533,6 +562,11 @@ def start_values() -> dict[str, Any]:
     """The rollout ones this process started with (the panel's; the others: the environment's)."""
     _current()
     return dict(_start or {})
+
+
+def live_value(key: str) -> Any:
+    """An entry as the panel holds it now, whatever this process started with; None when it is not there."""
+    return _current().get(key)
 
 
 def applied(base: Any) -> Any:

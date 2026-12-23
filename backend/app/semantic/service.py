@@ -326,7 +326,9 @@ def _ask(engine_impl: Any, plan: dict, **args: Any) -> Any:
     from app.core.config import get_settings
     from app.engine.query_tag import query_cache, query_size
 
-    with query_cache(get_settings().clickhouse_external.query_cache_seconds), query_size(semcompile.MAX_QUERY_SIZE):
+    # the server the question goes to decides (an additional one has a value of its own)
+    cfg = engine_impl.cfg if getattr(engine_impl, "server", None) else get_settings().clickhouse_external
+    with query_cache(cfg.query_cache_seconds), query_size(semcompile.MAX_QUERY_SIZE):
         return engine_impl.preview(DataSource(bucket=plan["bucket"], key=plan["input_key"]), plan["operations"], **args)
 
 
