@@ -10,12 +10,14 @@ import { useI18n } from 'vue-i18n'
 import { useFormat } from '~/composables/useFormat'
 import { Gauge, RefreshCw, CircleAlert, Workflow, Database } from 'lucide-vue-next'
 import { useApiClient } from '~/composables/useApiClient'
-import { errMessage } from '~/composables/useApi'
+import { errMessage, useApi } from '~/composables/useApi'
+import { engineFamily } from '~/composables/useClickhouseServers'
 import Select from '~/components/ui/Select.vue'
 
 const { user } = useAuth()
 const router = useRouter()
 const { apiFetch } = useApiClient()
+const api = useApi()
 const { t } = useI18n()
 const fmtx = useFormat()
 // UX guard: the gateway enforces the real RBAC (require_superuser)
@@ -35,6 +37,9 @@ interface WarehousePerf { enabled: boolean; queries: WhQuery[]; error?: string }
 
 const days = ref(7)
 const minutes = ref(60)
+// the ClickHouse server whose queries are shown: the default one, or one added in the settings
+const server = ref('clickhouse')
+const servers = ref<{ value: string, label: string }[]>([])
 const runs = ref<RunsPerf | null>(null)
 const previews = ref<PreviewsPerf | null>(null)
 const warehouse = ref<WarehousePerf | null>(null)
@@ -50,7 +55,7 @@ async function load() {
   const [r, p, w] = await Promise.allSettled([
     apiFetch<RunsPerf>(`/admin/performance/runs?days=${days.value}`),
     apiFetch<PreviewsPerf>('/admin/performance/previews?limit=15'),
-    apiFetch<WarehousePerf>(`/admin/performance/warehouse?minutes=${minutes.value}&limit=15`),
+    apiFetch<WarehousePerf>(`/admin/performance/warehouse?minutes=${minutes.value}&limit=15&engine=${encodeURIComponent(server.value)}`),
   ])
   if (seq !== loadSeq) return
   if (r.status === 'fulfilled') runs.value = r.value; else error.value = errMessage(r.reason)
@@ -59,7 +64,14 @@ async function load() {
   loading.value = false
 }
 onMounted(load)
-watch([days, minutes], load)
+watch([days, minutes, server], load)
+// one that does not answer says so in its place: the choice stays, to go and read another
+onMounted(async () => {
+  try {
+    servers.value = (await api.engines()).filter((e) => engineFamily(e.id) === 'clickhouse' && (e.available || e.disabled_by_admin))
+      .map((e) => ({ value: e.id, label: e.label }))
+  } catch { /* the default server's queries are shown all the same */ }
+})
 
 const nf = { format: (n: number) => fmtx.count(n) } // in the interface's language
 const secs = (s: number | null | undefined) => {
@@ -169,7 +181,10 @@ const minuteOptions = computed(() => [15, 60, 360, 1440].map((m) => ({ value: m,
       <!-- ── Warehouse ───────────────────────────────────────────────────── -->
       <div class="sec-head">
         <h2>{{ $t('performance.warehouseTitle') }}</h2>
-        <Select v-if="warehouse?.enabled" v-model="minutes" :options="minuteOptions" class="win" :aria-label="$t('performance.window')" />
+        <div class="head-actions">
+          <Select v-if="servers.length > 1" v-model="server" :options="servers" class="win" :aria-label="$t('performance.server')" />
+          <Select v-if="warehouse?.enabled" v-model="minutes" :options="minuteOptions" class="win" :aria-label="$t('performance.window')" />
+        </div>
       </div>
       <p v-if="warehouse && !warehouse.enabled" class="muted">{{ $t('performance.warehouseOff') }}</p>
       <p v-else-if="warehouse?.error" class="err"><CircleAlert :size="14" /> {{ warehouse.error }}</p>

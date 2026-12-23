@@ -13,20 +13,25 @@ import { onBeforeRouteLeave } from 'vue-router'
 import {
   Activity, ArrowDownToLine, Bot, Boxes, Braces, ChevronRight, Cloud, Container, Cpu, Database, DatabaseBackup,
   FileCode, FileOutput, FolderInput, GitBranch, Globe, Hammer, HardDrive, History, KeyRound, Layers,
-  CircleCheck, CircleX, LoaderCircle, NotebookPen, Package, Plug, RefreshCw, RotateCcw, Search, Server, ShieldCheck,
+  LoaderCircle, NotebookPen, Package, Plug, RefreshCw, RotateCcw, Search, Server, ShieldCheck,
   SlidersHorizontal, Sparkles, Timer, Upload, Webhook, Workflow, X,
 } from 'lucide-vue-next'
 import { errMessage } from '~/composables/useApi'
 import { useFormat } from '~/composables/useFormat'
-import { GIB, TEXT_FORMATS, settingI18nKey } from '~/composables/useEngineSettings'
+import { settingI18nKey } from '~/composables/useEngineSettings'
+import { useSettingField } from '~/composables/useSettingField'
 import {
   GROUPS, fromEngine, fromGateway, sectionOf, usePanelSettings,
-  type ClickhouseCheck, type PanelSetting, type RolloutComponent, type RolloutState, type SettingError, type SettingSection,
+  type PanelSetting, type RolloutComponent, type RolloutState, type SettingError, type SettingSection,
 } from '~/composables/usePanelSettings'
+import ClickHouseCheck from '~/components/admin/ClickHouseCheck.vue'
+import ClickHouseServers from '~/components/admin/ClickHouseServers.vue'
+import SettingInput from '~/components/admin/SettingInput.vue'
 
 const emit = defineEmits<{ (e: 'count', n: number): void; (e: 'dirty', d: boolean): void }>()
 
-const { t, te, locale } = useI18n()
+const { t, te } = useI18n()
+const { name, help, show, formatted, parsed, messageOf: refusal, localProblem: wrongAsTyped } = useSettingField()
 const { confirmAction } = useConfirm()
 const fmt = useFormat()
 const api = usePanelSettings()
@@ -64,10 +69,6 @@ const ICONS: Record<string, any> = {
 const SECTIONS: SettingSection[] = ['gateway', 'kubernetes', 'engine']
 
 const key = (v: PanelSetting) => `${v.source}:${v.key}`
-const i18nBase = (v: PanelSetting) =>
-  v.source === 'engine' ? `engineSettings.items.${settingI18nKey(v.key)}` : `panelSettings.items.${settingI18nKey(v.key)}`
-const name = (v: PanelSetting) => t(`${i18nBase(v)}.label`)
-const help = (v: PanelSetting) => t(`${i18nBase(v)}.help`)
 const fieldId = (v: PanelSetting) => `setting-field-${v.source}-${settingI18nKey(v.key)}`
 const groupTitle = (s: SettingSection, g: string) =>
   s === 'engine' ? t(`engineSettings.categories.${g}.title`) : t(`panelSettings.groups.${g}.title`)
@@ -134,74 +135,10 @@ const inGroupToSave = (list: PanelSetting[]) => list.filter((v) => toSave(v)).le
 const inGroupRollout = (list: PanelSetting[]) => list.some((v) => v.rollout.length)
 const inGroupErrors = (list: PanelSetting[]) => list.some((v) => !!problem(v))
 
-// ── units and formats ───────────────────────────────────────────────────────
-
-const MIB = 1024 ** 2
-// the unit a number is typed in: bytes in GiB or MiB after their range, kilobytes in GiB
-function inputScale(v: PanelSetting): { factor: number, unit: string } {
-  if (v.unit === 'bytes') return (v.max ?? 0) >= 8 * GIB ? { factor: GIB, unit: 'gib' } : { factor: MIB, unit: 'mib' }
-  if (v.unit === 'kilobytes') return { factor: MIB, unit: 'gib' }
-  return { factor: 1, unit: v.unit }
-}
-const unit = (v: PanelSetting) => {
-  const u = inputScale(v).unit
-  return u && te(`panelSettings.units.${u}`) ? t(`panelSettings.units.${u}`) : ''
-}
-const numeric = (v: PanelSetting) => v.kind === 'int' || v.kind === 'float'
-
-function duration(seconds: number): string {
-  const parts: [number, Intl.NumberFormatOptions['unit']][] = []
-  let rest = Math.round(seconds)
-  for (const [s, u] of [[86400, 'day'], [3600, 'hour'], [60, 'minute'], [1, 'second']] as const) {
-    const n = Math.floor(rest / s)
-    if (n) parts.push([n, u])
-    rest -= n * s
-  }
-  return parts
-    .slice(0, 2)
-    .map(([n, u]) => new Intl.NumberFormat(locale.value, { style: 'unit', unit: u, unitDisplay: 'short' }).format(n))
-    .join(' ')
-}
-
-const localNumber = (x: number, digits = 3) => new Intl.NumberFormat(locale.value, { maximumFractionDigits: digits }).format(x)
-
-function show(v: PanelSetting, x: unknown): string {
-  if (v.kind === 'secret') return x ? t('panelSettings.secretSet') : t('panelSettings.secretNotSet')
-  if (x === null || x === undefined) return t('panelSettings.automatic')
-  if (v.kind === 'bool') return x ? t('panelSettings.on') : t('panelSettings.off')
-  if (typeof x === 'string') return x === '' ? t('panelSettings.empty') : x
-  // a port is a code, not a quantity: no thousands separator
-  if (typeof x !== 'number' || v.unit === 'port') return String(x)
-  const { factor } = inputScale(v)
-  const u = unit(v)
-  const n = `${localNumber(x / factor, factor === 1 ? 3 : 4)}${u ? ` ${u}` : ''}`
-  if (v.unit === 'seconds' && x >= 60) return `${n} (${duration(x)})`
-  if (v.unit === 'minutes' && x >= 60) return `${n} (${duration(x * 60)})`
-  return n
-}
-
 // ── the fields ──────────────────────────────────────────────────────────────
 
 const savedValue = (v: PanelSetting) => (v.value !== null ? v.value : v.envValue)
 const shownOne = (v: PanelSetting) => (toReset.value.has(key(v)) ? v.envValue : savedValue(v))
-
-function separators() {
-  const parts = new Intl.NumberFormat(locale.value).formatToParts(12345.6)
-  return {
-    group: parts.find((x) => x.type === 'group')?.value ?? ',',
-    decimal: parts.find((x) => x.type === 'decimal')?.value ?? '.',
-  }
-}
-
-// a value as its field shows it (four decimals in GiB or MiB: 4096 bytes is not «0»)
-function formatted(v: PanelSetting, x: unknown): string {
-  if (x === null || x === undefined) return ''
-  if (typeof x === 'number' && v.unit !== 'port') {
-    const { factor } = inputScale(v)
-    return new Intl.NumberFormat(locale.value, { maximumFractionDigits: factor === 1 ? 3 : 4 }).format(x / factor)
-  }
-  return String(x)
-}
 
 function field(v: PanelSetting): string {
   const k = key(v)
@@ -209,9 +146,13 @@ function field(v: PanelSetting): string {
   // a password is never shown: the field holds only a new one being typed
   return v.kind === 'secret' ? '' : formatted(v, shownOne(v))
 }
-// a password field: what is there now, said where the typing goes
-const secretPlaceholder = (v: PanelSetting) =>
-  shownOne(v) ? t('panelSettings.secretKeep') : t('panelSettings.secretNotSet')
+// what an empty field means: a password as it is now, an example, the automatic value
+function placeholder(v: PanelSetting): string {
+  if (v.kind === 'secret') return shownOne(v) ? t('panelSettings.secretKeep') : t('panelSettings.secretNotSet')
+  if (v.kind === 'cpu') return '2, 500m'
+  if (v.kind === 'memory') return '4Gi, 512Mi'
+  return shownOne(v) === null ? t('panelSettings.automatic') : ''
+}
 const isOn = (v: PanelSetting) => {
   const k = key(v)
   return k in text.value ? text.value[k] === 'true' : !!shownOne(v)
@@ -235,74 +176,12 @@ function reset(v: PanelSetting) {
   nextTick(() => document.getElementById(fieldId(v))?.focus())
 }
 
-// the value typed, in the setting's unit, or undefined if it is not one: who types
-// «250.000» in Italian means two hundred and fifty thousand, not 250
-function value(v: PanelSetting): unknown {
-  const s0 = text.value[key(v)] ?? ''
-  if (v.kind === 'bool') return s0 === 'true'
-  // a password as typed (spaces too); an empty field is no new password
-  if (v.kind === 'secret') return s0 === '' ? undefined : s0
-  if (!numeric(v)) return s0.trim()
-  const { group, decimal } = separators()
-  let s = s0.trim().replace(/[\s  ']/g, '')
-  if (!s) return undefined
-  // the thousands separators a reader may type: the language's, and the dot where the
-  // decimal mark is a comma (French groups with a narrow space, but «10.000» is ten
-  // thousand there too, never ten). Only in groups of three digits
-  const e = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  for (const g of new Set([group, decimal === ',' ? '.' : ','])) {
-    if (!g.trim() || g === decimal || !s.includes(g)) continue
-    if (!new RegExp(`^-?\\d{1,3}(${e(g)}\\d{3})+(${e(decimal)}\\d+)?$`).test(s)) return undefined
-    s = s.split(g).join('')
-  }
-  s = s.replace(decimal, '.')
-  if (!/^-?\d+(\.\d+)?$/.test(s)) return undefined
-  const x = Number(s)
-  if (!Number.isFinite(x)) return undefined
-  const { factor } = inputScale(v)
-  // a whole number typed in a larger unit (1,5 GiB): to the nearest byte
-  return v.kind === 'int' && factor !== 1 ? Math.round(x * factor) : x * factor
-}
-
-function messageOf(v: PanelSetting, e: SettingError): string {
-  const otherOne = items.value.find((x) => x.key === e.other)
-  const k = `panelSettings.errors.${e.code}`
-  // the pool's limit is connections, whichever setting is blamed
-  const limit = e.limit === undefined ? '' : e.code === 'concurrent_pool' ? localNumber(e.limit) : show(otherOne ?? v, e.limit)
-  if (!te(k)) return e.message || t('panelSettings.errors.invalid', { limit })
-  const sentence = t(k, { limit, other: otherOne ? name(otherOne) : (e.other ?? ''), max: v.maxLength ?? '' })
-  // the setting's own validator says why (a Kubernetes quantity, a time zone): in English, but precise
-  return (e.code === 'invalid' || e.code === 'too_small') && e.message ? `${sentence}: ${e.message}` : sentence
-}
+const value = (v: PanelSetting) => parsed(v, text.value[key(v)] ?? '')
+const messageOf = (v: PanelSetting, e: SettingError) => refusal(v, e, items.value.find((x) => x.key === e.other))
 
 // what the page itself can tell is wrong (it blocks «Save»); the server's refusals are
 // shown too but do not block a new try (an engine that was not answering may now)
-function localProblem(v: PanelSetting): string {
-  const k = key(v)
-  if (k in text.value) {
-    const x = value(v)
-    if (numeric(v)) {
-      if (x === undefined) return messageOf(v, { key: v.key, code: v.kind === 'int' ? 'integer' : 'number' })
-      if (v.kind === 'int' && !Number.isInteger(x)) return messageOf(v, { key: v.key, code: 'integer' })
-      if (v.min !== null && (x as number) < v.min) return messageOf(v, { key: v.key, code: 'min', limit: v.min })
-      if (v.max !== null && (x as number) > v.max) return messageOf(v, { key: v.key, code: 'max', limit: v.max })
-    } else if (v.kind === 'secret') {
-      if (x !== undefined && v.maxLength !== null && (x as string).length > v.maxLength) {
-        return messageOf(v, { key: v.key, code: 'too_long' })
-      }
-    } else if (v.kind !== 'bool') {
-      const s = x as string
-      if (v.maxLength !== null && s.length > v.maxLength) return messageOf(v, { key: v.key, code: 'too_long' })
-      // the gateway's texts may be empty; the engine's say whether they may
-      if (!s && (v.kind !== 'str' || (v.source === 'engine' && !v.optional))) {
-        return messageOf(v, { key: v.key, code: v.kind === 'str' ? 'required' : 'invalid' })
-      }
-      const shape = TEXT_FORMATS[v.format]
-      if (s && shape && !shape.test(s)) return messageOf(v, { key: v.key, code: `format_${v.format}` })
-    }
-  }
-  return ''
-}
+const localProblem = (v: PanelSetting) => (key(v) in text.value ? wrongAsTyped(v, text.value[key(v)]) : '')
 
 function problem(v: PanelSetting): string {
   const r = refusals.value[key(v)]
@@ -406,13 +285,10 @@ async function save() {
 // ── «Test connection» of the external ClickHouse ────────────────────────────
 
 const CONNECTION = 'clickhouse_connection'
-const checking = ref(false)
-const checked = ref<ClickhouseCheck | null>(null)
-const checkError = ref('')
 const connectionItems = computed(() => items.value.filter((v) => v.source === 'engine' && v.group === CONNECTION))
 // the connection as the fields hold it: what is typed, the installation's value for one
 // going back to it; the rest the engine takes as it is in force (the saved password too)
-function connectionNow(): Record<string, unknown> {
+const connection = computed(() => {
   const out: Record<string, unknown> = {}
   for (const v of connectionItems.value) {
     const k = key(v)
@@ -424,23 +300,17 @@ function connectionNow(): Record<string, unknown> {
     }
   }
   return out
+})
+// the default server's values in force: a new server's form starts from them
+const defaultServer = computed(() => Object.fromEntries(items.value
+  .filter((v) => v.source === 'engine' && v.key.startsWith('clickhouse_external.') && v.kind !== 'secret')
+  .map((v) => [v.key.slice('clickhouse_external.'.length), savedValue(v)])))
+async function serversChanged() {
+  try {
+    rollout.value = await api.rollout()
+  } catch { /* the banner catches up at its next round */ }
 }
 const cannotCheck = computed(() => connectionItems.value.some((v) => key(v) in text.value && !!localProblem(v)))
-async function checkConnection() {
-  checking.value = true
-  checked.value = null
-  checkError.value = ''
-  try {
-    checked.value = await api.checkClickhouse(connectionNow())
-  } catch (e) {
-    checkError.value = errMessage(e)
-  } finally {
-    checking.value = false
-  }
-}
-// a result is of the values it was made with: one field changed, it no longer says anything
-watch(() => JSON.stringify(connectionNow()), () => { checked.value = null; checkError.value = '' })
-const stepName = (step: string) => te(`engineSettings.check.steps.${step}`) ? t(`engineSettings.check.steps.${step}`) : step
 
 // ── the rollout ─────────────────────────────────────────────────────────────
 
@@ -603,9 +473,8 @@ const zones = computed(() => {
       <p class="hint muted small">{{ $t(`panelSettings.sections.${s.section}.lead`) }}</p>
       <p v-if="s.section === 'engine' && engineError" class="card page-error" role="alert">{{ $t('panelSettings.engineDown', { error: engineError }) }}</p>
 
+      <template v-for="g in s.groups" :key="g.id">
       <details
-        v-for="g in s.groups"
-        :key="g.id"
         class="box"
         :class="{ 'is-off': g.items.every((v) => v.off) }"
         :open="isOpen(g.id) || inGroupErrors(g.items)"
@@ -651,60 +520,18 @@ const zones = computed(() => {
           </div>
 
           <div class="value">
-            <label v-if="v.kind === 'bool'" class="onoff" :class="{ changed: toSave(v) }">
-              <input
-                :id="fieldId(v)"
-                type="checkbox"
-                role="switch"
-                :checked="isOn(v)"
-                :disabled="!canEdit(v) || saving"
-                @change="write(v, String(($event.target as HTMLInputElement).checked))"
-              />
-              <span>{{ isOn(v) ? $t('panelSettings.on') : $t('panelSettings.off') }}</span>
-            </label>
-            <div v-else-if="v.kind === 'choice'" class="field text" :class="{ changed: toSave(v), wrong: !!problem(v) }">
-              <select
-                :id="fieldId(v)"
-                :value="field(v)"
-                :disabled="!canEdit(v) || saving"
-                @change="write(v, ($event.target as HTMLSelectElement).value)"
-              >
-                <option v-for="c in v.choices" :key="c" :value="c">{{ te(`${i18nBase(v)}.choices.${c}`) ? t(`${i18nBase(v)}.choices.${c}`) : c }}</option>
-              </select>
-            </div>
-            <div v-else-if="v.kind === 'secret'" class="field text" :class="{ changed: toSave(v), wrong: !!problem(v) }">
-              <input
-                :id="fieldId(v)"
-                type="password"
-                autocomplete="new-password"
-                :spellcheck="false"
-                :placeholder="secretPlaceholder(v)"
-                :value="field(v)"
-                :disabled="!canEdit(v) || saving"
-                :aria-invalid="!!problem(v)"
-                @input="write(v, ($event.target as HTMLInputElement).value)"
-              />
-            </div>
-            <div v-else class="field" :class="{ changed: toSave(v), wrong: !!problem(v), text: !numeric(v) }">
-              <input
-                :id="fieldId(v)"
-                type="text"
-                :inputmode="numeric(v) ? 'decimal' : 'text'"
-                autocomplete="off"
-                :spellcheck="false"
-                :list="v.kind === 'timezone' && zones.length ? 'time-zones' : undefined"
-                :placeholder="v.kind === 'cpu' ? '2, 500m' : v.kind === 'memory' ? '4Gi, 512Mi' : shownOne(v) === null ? $t('panelSettings.automatic') : ''"
-                :value="field(v)"
-                :disabled="!canEdit(v) || saving"
-                :aria-invalid="!!problem(v)"
-                :aria-describedby="numeric(v) ? `${fieldId(v)}-intervallo` : undefined"
-                @input="write(v, ($event.target as HTMLInputElement).value)"
-              />
-              <span v-if="unit(v)" class="unit">{{ unit(v) }}</span>
-            </div>
-            <p v-if="numeric(v) && v.min !== null && v.max !== null" :id="`${fieldId(v)}-intervallo`" class="range">
-              {{ $t('engineSettings.range', { min: show(v, v.min), max: show(v, v.max) }) }}
-            </p>
+            <SettingInput
+              :id="fieldId(v)"
+              :setting="v"
+              :model-value="field(v)"
+              :on="isOn(v)"
+              :disabled="!canEdit(v) || saving"
+              :changed="toSave(v)"
+              :wrong="!!problem(v)"
+              :placeholder="placeholder(v)"
+              :list="v.kind === 'timezone' && zones.length ? 'time-zones' : undefined"
+              @update:model-value="write(v, $event)"
+            />
             <p v-if="problem(v)" class="error" role="alert">{{ problem(v) }}</p>
             <div class="state">
               <span v-if="toSave(v)" class="chip to-save">{{ $t('engineSettings.unsaved') }}</span>
@@ -730,27 +557,10 @@ const zones = computed(() => {
           </div>
         </div>
 
-        <div v-if="g.group === CONNECTION" class="check" role="group" :aria-label="$t('engineSettings.check.region')">
-          <p class="hint muted small">{{ $t('engineSettings.check.lead') }}</p>
-          <div class="actions">
-            <button type="button" :disabled="!editable || checking || cannotCheck" @click="checkConnection">
-              <LoaderCircle v-if="checking" :size="13" class="spin" /><Plug v-else :size="13" />
-              {{ checking ? $t('engineSettings.check.running') : $t('engineSettings.check.button') }}
-            </button>
-            <span v-if="checked" class="small" :class="checked.ok ? 'ok' : 'ko'" role="status">
-              {{ checked.ok ? $t('engineSettings.check.ok') : $t('engineSettings.check.failed') }}
-            </span>
-          </div>
-          <p v-if="checkError" class="error" role="alert">{{ checkError }}</p>
-          <ul v-if="checked" class="steps">
-            <li v-for="st in checked.steps" :key="st.step" :class="st.ok ? 'ok' : 'ko'">
-              <CircleCheck v-if="st.ok" :size="13" /><CircleX v-else :size="13" />
-              <strong>{{ stepName(st.step) }}</strong>
-              <span v-if="st.detail" class="detail">{{ st.detail }}</span>
-            </li>
-          </ul>
-        </div>
+        <ClickHouseCheck v-if="g.group === CONNECTION" :values="connection" :run="api.checkClickhouse" :disabled="!editable || cannotCheck" />
       </details>
+      <ClickHouseServers v-if="g.id === 'engine:clickhouse' && !search.trim()" :defaults="defaultServer" @changed="serversChanged" />
+      </template>
     </section>
 
     <datalist v-if="zones.length" id="time-zones">
@@ -829,34 +639,6 @@ const zones = computed(() => {
 .meta code { font-size: 11px; padding: 1px 5px; border-radius: 5px; background: var(--bg-soft); border: 1px solid var(--border-soft); }
 
 .value { display: flex; flex-direction: column; gap: 4px; }
-.field {
-  display: flex; align-items: stretch; border: 1px solid var(--control-border); border-radius: var(--radius-control);
-  background: var(--bg-soft); overflow: hidden;
-}
-.field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
-.field.changed { border-color: color-mix(in srgb, var(--accent) 60%, var(--control-border)); }
-.field.wrong { border-color: var(--danger); }
-.field input {
-  flex: 1; min-width: 0; border: 0; background: transparent; box-shadow: none; padding: 7px 9px;
-  font-variant-numeric: tabular-nums; text-align: right;
-}
-.field.text input { text-align: left; }
-.field input:focus { outline: none; box-shadow: none; }
-.unit { display: inline-flex; align-items: center; padding: 0 10px; font-size: 12px; color: var(--muted); border-left: 1px solid var(--border-soft); white-space: nowrap; }
-.onoff { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; min-height: 34px; cursor: pointer; }
-.onoff.changed span { color: var(--accent-hi); }
-.range { margin: 0; font-size: 11.5px; color: var(--muted); }
-.field select { flex: 1; min-width: 0; border: 0; background: transparent; box-shadow: none; padding: 7px 9px; color: var(--text); }
-.field select:focus { outline: none; box-shadow: none; }
-
-.check { display: flex; flex-direction: column; gap: 8px; padding: 14px 0; border-top: 1px solid var(--border-soft); }
-.check .ok { color: var(--accent-2); }
-.check .ko { color: var(--danger); }
-.steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
-.steps li { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
-.steps li svg { flex: none; align-self: center; }
-.steps strong { color: var(--text); font-weight: 600; }
-.steps .detail { color: var(--muted); overflow-wrap: anywhere; min-width: 0; flex: 1 1 240px; }
 .error { margin: 0; font-size: 12px; color: var(--danger); }
 .state { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 22px; }
 .chip { font-size: 10.5px; letter-spacing: 0.02em; border-radius: 999px; padding: 1px 8px; border: 1px solid var(--border); background: var(--panel-2); color: var(--muted); white-space: nowrap; }

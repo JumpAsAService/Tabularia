@@ -116,6 +116,11 @@ export default {
     "noTestRows": "The test has no rows for «{name}»",
     "resultTooBig": "The result has more than {n} rows: use a narrower node or fewer rows"
   },
+  "engineReplaced": {
+    "development": "The flow asks for the engine {asked}, which is not here: it runs on {used}.",
+    "production": "In production the flow asks for the engine {asked}, which is not here: it runs on {used}.",
+    "productionNone": "In production the flow asks for the engine {asked}, which is not here: it runs on its own engine."
+  },
   "flowImport": {
     "versionFromGit": "It comes from Git: it takes no new version from a file.",
     "title": "Import a flow",
@@ -1510,6 +1515,7 @@ export default {
     "enginesHint": "Which engines flows may be built on. Turning one off does not stop the flows already using it: they keep running, and stay listed here until someone moves them.",
     "colEngine": "Engine",
     "colFlowsUsing": "Flows still using it",
+    "colOthersUsing": "Other objects using it",
     "notAllowedTag": "not allowed",
     "allowEngineTitle": "Allow this engine again",
     "disallowEngineTitle": "Stop new flows from choosing it",
@@ -3825,6 +3831,7 @@ export default {
     "notebookRights": "Its app will read data with your rights, as the author of the version it runs."
   },
   "panelSettings": {
+    "checkWrongFields": "A field is not valid: check the ones above",
     "title": "Settings",
     "lead": "What an administrator may change without touching the deployment, in a box per component. Most apply within {seconds} seconds on every process. The starting value stays the installation's (the environment, the Helm values) and one click goes back to it. Addresses, credentials and the switches tied to the cluster are not here: they belong to the installation.",
     "rolloutLegend": "Read only when a process starts: saved at once, applied when its components restart.",
@@ -3902,6 +3909,8 @@ export default {
     "secretNotSet": "not set",
     "secretKeep": "set · type to replace it",
     "errors": {
+      "too_many": "At most {limit} servers besides the default one",
+      "other_servers": "The other ClickHouse servers need the default one: remove them first",
       "required": "A value is needed",
       "format_host": "The server's address only, without http://, path or port",
       "format_name": "Letters, digits, _ and - only",
@@ -4433,6 +4442,45 @@ export default {
       "mlflow": "Use the tracking server's address, with its path if it has one (https://host/mlflow). With MLflow's basic authentication choose «User and password»; behind a reverse proxy or an identity provider, «Bearer token». Test says what the server can do: log runs, register models, receive files.",
       "kafka": "Write the bootstrap servers as host:port, separated by commas (broker-1:9092,broker-2:9092). Choose how they are reached as the cluster's administrators set it up; with SASL, the mechanism, the user and the password. Test says how many brokers and topics answer."
     }
+  },
+  "clickhouseServers": {
+    "title": "Other ClickHouse servers",
+    "lead": "Each is an engine of its own in the menus: heavy night loads on one, what people look at on another.",
+    "when": "A new server is offered once the engine's processes have restarted. Nothing moves to another server by itself: whoever makes a flow or a model chooses it.",
+    "none": "No other server: everything that runs on ClickHouse uses the connection above.",
+    "add": "Add a server",
+    "defaultFirst": "Set the ClickHouse connection above first: it is the default server.",
+    "edit": "Change {label}",
+    "remove": "Remove {label}",
+    "notReady": "Waiting for the restart",
+    "notReadyHint": "It is offered in the menus once the engine's processes have restarted.",
+    "usedBy": "used by nothing | used by {n} object | used by {n} objects",
+    "newTitle": "New ClickHouse server",
+    "editTitle": "ClickHouse server «{label}»",
+    "label": "Label",
+    "labelHelp": "What people read in the menus. It can be changed at any time.",
+    "name": "Name",
+    "nameHelp": "Chosen once. Installations that pass flows to each other should use the same names.",
+    "startsFrom": "The fields start from the default server's values, passwords excluded. From then on the two are separate: a change to one does not touch the other.",
+    "moved": "The tables Tabularia keeps on the server stay where they are: on the new address it makes them again when they are needed.",
+    "saved": "«{label}» saved",
+    "added": "«{label}» added: restart the components listed above to offer it",
+    "removed": "«{label}» removed",
+    "confirmRemove": "Remove the server «{label}»? The copies Tabularia keeps there are dropped; the data in the storage is not touched.",
+    "confirmLeave": "«{label}» did not let its copies be dropped: {error}\n\nRemove it all the same? The tables starting with {prefix} stay in the database {database}, to be dropped by hand.",
+    "inUseTitle": "«{label}» is in use",
+    "inUseLead": "Move these to another engine first, then remove the server.",
+    "groups": {
+      "connection": "Connection",
+      "limits": "Limits and copies",
+    },
+    "help": {
+      "host": "The server's address, without http:// or port. The engine's pods and every worker must reach it: if the installation limits where they connect (networkPolicy.egressCIDRs or egressNamespaces), add it there.",
+    },
+    "errors": {
+      "name": "2 to 24 characters: lowercase letters, digits and hyphens, starting with a letter",
+      "taken": "There is a server with this name already",
+    },
   },
   "engineSettings": {
     "navTitle": "Settings",

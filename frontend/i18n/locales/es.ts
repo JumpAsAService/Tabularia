@@ -242,6 +242,7 @@ export default {
     colDataset: "Conjunto de datos",
     colOps: "Pasos",
     warehouseTitle: "Consultas más pesadas en el almacén",
+    server: "Servidor ClickHouse",
     warehouseOff: "El ClickHouse externo no está configurado.",
     colOrigin: "Origen",
     colRowsRead: "Filas leídas",

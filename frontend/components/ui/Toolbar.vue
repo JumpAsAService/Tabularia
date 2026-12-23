@@ -63,10 +63,15 @@ const saveTitle = computed(() => `${t('toolbar.saveFlowTitle')} (${keys.chord(ke
 const publishWhy = computed(() => (!props.canPublish ? t('flowPublish.saveFirst') : props.nothingToPublish ? t('flowPublish.nothingToPublish') : null))
 
 const ENGINE_LABELS: Record<string, string> = { polars: 'Polars', duckdb: 'DuckDB', chdb: 'chDB', clickhouse: 'ClickHouse' }
-const labelOf = (id?: string | null) => (id ? ENGINE_LABELS[id] ?? id : 'Polars')
+const { engineCatalog } = usePreferredEngine()
+// an additional ClickHouse server has the label its administrator gave it
+const labelOf = (id?: string | null) => (id ? ENGINE_LABELS[id] ?? engineCatalog.value.find((e) => e.id === id)?.label ?? id : 'Polars')
 // readable label of the current engine
 const engineLabel = computed(() => labelOf(props.engine))
-const badgeClass = computed(() => (props.engine && props.engine in ENGINE_LABELS ? props.engine : 'polars'))
+const badgeClass = computed(() => {
+  const family = engineFamily(props.engine ?? '')
+  return family in ENGINE_LABELS ? family : 'polars'
+})
 const hasProdDiff = computed(() => !!props.productionEngine && props.productionEngine !== (props.engine || 'polars'))
 const engineTitle = computed(() =>
   hasProdDiff.value

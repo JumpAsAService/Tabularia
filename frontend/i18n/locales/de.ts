@@ -242,6 +242,7 @@ export default {
     colDataset: "Datensatz",
     colOps: "Schritte",
     warehouseTitle: "Schwerste Abfragen im Warehouse",
+    server: "ClickHouse-Server",
     warehouseOff: "Das externe ClickHouse ist nicht konfiguriert.",
     colOrigin: "Von",
     colRowsRead: "Gelesene Zeilen",

@@ -7,6 +7,7 @@ import { useI18n } from 'vue-i18n'
 import { AlertTriangle, Database, Workflow, Plug, Folder, Terminal, Container, FileCode2, Sigma, Upload, LoaderCircle } from 'lucide-vue-next'
 import Modal from '~/components/ui/Modal.vue'
 import Select from '~/components/ui/Select.vue'
+import EngineReplacedNote from '~/components/EngineReplacedNote.vue'
 import { errMessage } from '~/composables/useApi'
 import { useFlows, type FlowImportCandidate, type FlowImportPlan, type FlowRefKind } from '~/composables/useFlows'
 
@@ -88,6 +89,8 @@ async function doImport() {
         </label>
         <small v-if="plan.existing_flow_git_managed" id="fi-git-why" class="muted" data-testid="fi-git-why">{{ $t('flowImport.versionFromGit') }}</small>
       </fieldset>
+      <!-- a new version keeps the engines of the flow that is here -->
+      <EngineReplacedNote v-if="mode === 'new'" :engines="plan.engines" />
 
       <section v-if="plan.references.length">
         <h3 class="fi-h">{{ $t('flowImport.referencesTitle') }}</h3>

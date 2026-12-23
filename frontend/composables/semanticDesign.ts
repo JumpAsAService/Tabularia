@@ -3,6 +3,7 @@
 // the gateway lists by element and the way each failure of a route is told apart. Every edit
 // returns a new model and leaves the old one alone, so the page can hold an undo and compare a
 // draft with what was saved.
+import { engineFamily } from '~/composables/useClickhouseServers'
 import { fieldKind } from '~/composables/reportDesignModel'
 import { highlightTokens, ORDER_CALLS } from '~/composables/reportExpressions'
 import type {
@@ -770,7 +771,7 @@ export function setEngine(m: SmModel, engine: string | null): SmModel {
  * names one that is no longer allowed, that one too, said so (it is what the model is asked on until changed). */
 export function engineChoices(catalog: { id: string, label: string, available: boolean, disabled_by_admin?: boolean }[],
   current: string | null | undefined, words: { byDefault: string, unavailable: (label: string) => string }): { value: string | null, label: string }[] {
-  const usable = catalog.filter((e) => MODEL_ENGINES.includes(e.id) && e.available && !e.disabled_by_admin)
+  const usable = catalog.filter((e) => MODEL_ENGINES.includes(engineFamily(e.id)) && e.available && !e.disabled_by_admin)
   const out: { value: string | null, label: string }[] = [{ value: null, label: words.byDefault }]
   out.push(...usable.map((e) => ({ value: e.id as string | null, label: e.label })))
   if (current && !usable.some((e) => e.id === current)) {

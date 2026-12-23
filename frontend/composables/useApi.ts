@@ -2,6 +2,7 @@
 // to the engine). Every call travels with the session's cookie (HttpOnly) through
 // useApiClient().
 
+import type { EngineOpt } from '~/composables/useEngine'
 import { clientTranslate } from '~/plugins/i18n'
 
 export interface ColumnInfo {
@@ -295,7 +296,7 @@ export function useApi() {
     },
 
     // catalog of the available engines (for the picker at flow creation)
-    async engines(): Promise<{ id: string; label: string; available: boolean; description: string; optional?: boolean }[]> {
+    async engines(): Promise<EngineOpt[]> {
       return await apiFetch('/engines')
     },
 

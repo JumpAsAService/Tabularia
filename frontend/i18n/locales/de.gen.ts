@@ -116,6 +116,11 @@ export default {
     "noTestRows": "Der Test hat keine Zeilen für «{name}»",
     "resultTooBig": "Das Ergebnis hat mehr als {n} Zeilen: Nimm einen engeren Knoten oder weniger Zeilen"
   },
+  "engineReplaced": {
+    "development": "Der Flow verlangt die Engine {asked}, die es hier nicht gibt: Er läuft auf {used}.",
+    "production": "In der Produktion verlangt der Flow die Engine {asked}, die es hier nicht gibt: Er läuft auf {used}.",
+    "productionNone": "In der Produktion verlangt der Flow die Engine {asked}, die es hier nicht gibt: Er läuft auf seiner eigenen Engine."
+  },
   "flowImport": {
     "versionFromGit": "Er kommt aus Git: Aus einer Datei bekommt er keine neue Version.",
     "title": "Flow importieren",
@@ -1552,6 +1557,7 @@ export default {
     "enginesHint": "Auf welchen Engines Flows gebaut werden dürfen. Eine abzuschalten stoppt die Flows nicht, die sie schon nutzen: Sie laufen weiter und bleiben hier aufgeführt, bis jemand sie umstellt.",
     "colEngine": "Engine",
     "colFlowsUsing": "Flows, die sie noch nutzen",
+    "colOthersUsing": "Andere Objekte, die sie nutzen",
     "notAllowedTag": "nicht erlaubt",
     "allowEngineTitle": "Diese Engine wieder erlauben",
     "disallowEngineTitle": "Für neue Flows nicht mehr wählbar machen",
@@ -3796,6 +3802,7 @@ export default {
     "notebookRights": "Seine App liest die Daten mit deinen Rechten, als Autor der Version, die sie ausführt."
   },
   "panelSettings": {
+    "checkWrongFields": "Ein Feld ist ungültig: Prüfen Sie die Felder oben",
     "title": "Einstellungen",
     "lead": "Was ein Administrator ändern darf, ohne das Deployment anzufassen, in einem Kasten pro Komponente. Die meisten gelten innerhalb von {seconds} Sekunden für alle Prozesse. Der Ausgangswert bleibt der der Installation (die Umgebung, die Helm-Values), und ein Klick führt zu ihm zurück. Adressen, Zugangsdaten und die an den Cluster gebundenen Schalter stehen nicht hier: Sie gehören zur Installation.",
     "rolloutLegend": "Nur beim Start eines Prozesses gelesen: sofort gespeichert, angewendet, wenn seine Komponenten neu starten.",
@@ -3873,6 +3880,8 @@ export default {
     "secretNotSet": "nicht gesetzt",
     "secretKeep": "gesetzt · tippen, um es zu ersetzen",
     "errors": {
+      "too_many": "Höchstens {limit} Server neben dem Standardserver",
+      "other_servers": "Die weiteren ClickHouse-Server brauchen den Standardserver: Entfernen Sie zuerst diese",
       "required": "Ein Wert ist nötig",
       "format_host": "Nur die Adresse des Servers, ohne http://, Pfad oder Port",
       "format_name": "Nur Buchstaben, Ziffern, _ und -",
@@ -4404,6 +4413,45 @@ export default {
       "mlflow": "Verwenden Sie die Adresse des Tracking-Servers, mit Pfad, falls er einen hat (https://host/mlflow). Bei der Basic-Authentifizierung von MLflow wählen Sie «Benutzer und Passwort»; hinter einem Reverse-Proxy oder Identity-Provider «Bearer-Token». Der Test zeigt, was der Server kann: Läufe protokollieren, Modelle registrieren, Dateien empfangen.",
       "kafka": "Die Bootstrap-Server als Host:Port eingeben, durch Kommas getrennt (broker-1:9092,broker-2:9092). Wählen, wie sie erreicht werden, so wie die Administratoren des Clusters es eingerichtet haben; mit SASL den Mechanismus, den Benutzer und das Passwort. Testen zeigt, wie viele Broker und Topics antworten."
     }
+  },
+  "clickhouseServers": {
+    "title": "Weitere ClickHouse-Server",
+    "lead": "Jeder ist in den Menüs eine eigene Engine: schwere nächtliche Läufe auf dem einen, was die Leute ansehen auf dem anderen.",
+    "when": "Ein neuer Server wird angeboten, sobald die Prozesse der Engine neu gestartet sind. Nichts wechselt von selbst den Server: Wer einen Flow oder ein Modell erstellt, wählt ihn.",
+    "none": "Kein weiterer Server: Alles, was auf ClickHouse läuft, nutzt die Verbindung oben.",
+    "add": "Server hinzufügen",
+    "defaultFirst": "Richten Sie zuerst die ClickHouse-Verbindung oben ein: Sie ist der Standardserver.",
+    "edit": "{label} ändern",
+    "remove": "{label} entfernen",
+    "notReady": "Wartet auf den Neustart",
+    "notReadyHint": "Er erscheint in den Menüs, sobald die Prozesse der Engine neu gestartet sind.",
+    "usedBy": "von nichts genutzt | von {n} Objekt genutzt | von {n} Objekten genutzt",
+    "newTitle": "Neuer ClickHouse-Server",
+    "editTitle": "ClickHouse-Server „{label}“",
+    "label": "Bezeichnung",
+    "labelHelp": "Was die Leute in den Menüs lesen. Sie lässt sich jederzeit ändern.",
+    "name": "Name",
+    "nameHelp": "Wird einmal gewählt. Installationen, die Flows untereinander weitergeben, sollten dieselben Namen verwenden.",
+    "startsFrom": "Die Felder beginnen mit den Werten des Standardservers, ohne Passwörter. Danach sind beide getrennt: Eine Änderung am einen berührt den anderen nicht.",
+    "moved": "Die Tabellen, die Tabularia auf dem Server hält, bleiben, wo sie sind: An der neuen Adresse werden sie bei Bedarf neu angelegt.",
+    "saved": "„{label}“ gespeichert",
+    "added": "„{label}“ hinzugefügt: Starten Sie die oben genannten Komponenten neu, um ihn anzubieten",
+    "removed": "„{label}“ entfernt",
+    "confirmRemove": "Den Server „{label}“ entfernen? Die Kopien, die Tabularia dort hält, werden gelöscht; die Daten im Speicher bleiben unberührt.",
+    "confirmLeave": "„{label}“ ließ seine Kopien nicht löschen: {error}\n\nTrotzdem entfernen? Die Tabellen, die mit {prefix} beginnen, bleiben in der Datenbank {database} und sind von Hand zu löschen.",
+    "inUseTitle": "„{label}“ wird genutzt",
+    "inUseLead": "Stellen Sie diese Objekte zuerst auf eine andere Engine um und entfernen Sie dann den Server.",
+    "groups": {
+      "connection": "Verbindung",
+      "limits": "Grenzen und Kopien",
+    },
+    "help": {
+      "host": "Die Adresse des Servers, ohne http:// und ohne Port. Die Pods der Engine und jeder Worker müssen ihn erreichen: Wenn die Installation begrenzt, wohin sie sich verbinden (networkPolicy.egressCIDRs oder egressNamespaces), tragen Sie ihn dort ein.",
+    },
+    "errors": {
+      "name": "2 bis 24 Zeichen: Kleinbuchstaben, Ziffern und Bindestriche, am Anfang ein Buchstabe",
+      "taken": "Es gibt schon einen Server mit diesem Namen",
+    },
   },
   "engineSettings": {
     "navTitle": "Einstellungen",

@@ -787,6 +787,7 @@ async function toggleEngine(m: EnginePolicy) {
                   <tr>
                     <th>{{ $t('adminPanel.colEngine') }}</th>
                     <th>{{ $t('adminPanel.colFlowsUsing') }}</th>
+                    <th>{{ $t('adminPanel.colOthersUsing') }}</th>
                     <th />
                   </tr>
                 </thead>
@@ -799,6 +800,7 @@ async function toggleEngine(m: EnginePolicy) {
                     <!-- highlighted only when the engine is NOT allowed: there the number is work to do,
                          elsewhere it is only a fact -->
                     <td class="small" :class="!m.allowed && m.flows_using ? 'warn' : 'muted'">{{ m.flows_using }}</td>
+                    <td class="small" :class="!m.allowed && m.others_using ? 'warn' : 'muted'">{{ m.others_using }}</td>
                     <td class="right">
                       <button
                         class="mini"

@@ -146,7 +146,11 @@ export interface FlowImportPlan {
   existing_flow_git_managed?: boolean
   references: FlowImportReference[]
   uploads: string[] // the uploaded files the flow will ask for again
+  engines: EngineReplaced[] // a new flow's engines that are not offered here
 }
+
+/** An engine a flow's file names that is not offered here, and the one used in its place («» = the production runs on the development engine). */
+export interface EngineReplaced { asked: string; used: string; production: boolean }
 
 export interface FlowImportBody {
   file: unknown

@@ -243,6 +243,7 @@ export default {
     colDataset: "Dataset",
     colOps: "Steps",
     warehouseTitle: "Heaviest queries on the warehouse",
+    server: "ClickHouse server",
     warehouseOff: "The external ClickHouse is not configured.",
     colOrigin: "From",
     colRowsRead: "Rows read",

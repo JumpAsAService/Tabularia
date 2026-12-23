@@ -116,6 +116,11 @@ export default {
     "noTestRows": "La prueba no tiene filas para «{name}»",
     "resultTooBig": "El resultado tiene más de {n} filas: usa un nodo más estrecho o menos filas"
   },
+  "engineReplaced": {
+    "development": "El flujo pide el motor {asked}, que aquí no está: usa {used}.",
+    "production": "En producción, el flujo pide el motor {asked}, que aquí no está: usa {used}.",
+    "productionNone": "En producción, el flujo pide el motor {asked}, que aquí no está: usa su propio motor."
+  },
   "flowImport": {
     "versionFromGit": "Viene de Git: no recibe versiones nuevas desde un archivo.",
     "title": "Importar un flujo",
@@ -1552,6 +1557,7 @@ export default {
     "enginesHint": "En qué motores se pueden construir los flujos. Desactivar uno no detiene los flujos que ya lo usan: siguen ejecutándose, y quedan listados aquí hasta que alguien los mueva.",
     "colEngine": "Motor",
     "colFlowsUsing": "Flujos que aún lo usan",
+    "colOthersUsing": "Otros objetos que lo usan",
     "notAllowedTag": "no permitido",
     "allowEngineTitle": "Volver a permitir este motor",
     "disallowEngineTitle": "Impedir que los nuevos flujos lo elijan",
@@ -3796,6 +3802,7 @@ export default {
     "notebookRights": "Su app leerá los datos con tus permisos, como autor de la versión que ejecuta."
   },
   "panelSettings": {
+    "checkWrongFields": "Un campo no es válido: revisa los de arriba",
     "title": "Ajustes",
     "lead": "Lo que un administrador puede cambiar sin tocar el despliegue, en un recuadro por componente. La mayoría se aplica en {seconds} segundos en todos los procesos. El valor de partida sigue siendo el de la instalación (el entorno, los valores de Helm) y un clic basta para volver a él. Direcciones, credenciales e interruptores ligados al clúster no están aquí: pertenecen a la instalación.",
     "rolloutLegend": "Se lee solo al arrancar un proceso: se guarda enseguida y se aplica cuando se reinician sus componentes.",
@@ -3873,6 +3880,8 @@ export default {
     "secretNotSet": "no definida",
     "secretKeep": "definida · escribe para sustituirla",
     "errors": {
+      "too_many": "Como máximo {limit} servidores además del predeterminado",
+      "other_servers": "Los otros servidores ClickHouse necesitan el predeterminado: quítalos antes",
       "required": "Hace falta un valor",
       "format_host": "Solo la dirección del servidor, sin http://, ruta ni puerto",
       "format_name": "Solo letras, cifras, _ y -",
@@ -4404,6 +4413,45 @@ export default {
       "mlflow": "Use la dirección del servidor de seguimiento, con su ruta si la tiene (https://host/mlflow). Con la autenticación basic de MLflow elija «Usuario y contraseña»; detrás de un proxy inverso o un proveedor de identidad, «Token bearer». La prueba dice qué sabe hacer el servidor: registrar ejecuciones, registrar modelos, recibir archivos.",
       "kafka": "Escribe los servidores de arranque como host:puerto, separados por comas (broker-1:9092,broker-2:9092). Elige cómo se llega a ellos según lo configuraron los administradores del clúster; con SASL, el mecanismo, el usuario y la contraseña. Probar indica cuántos brokers y topics responden."
     }
+  },
+  "clickhouseServers": {
+    "title": "Otros servidores ClickHouse",
+    "lead": "Cada uno es un motor aparte en los menús: las cargas pesadas de la noche en uno, lo que la gente consulta en otro.",
+    "when": "Un servidor nuevo se ofrece cuando los procesos del motor se han reiniciado. Nada pasa solo a otro servidor: lo elige quien hace el flujo o el modelo.",
+    "none": "Ningún otro servidor: todo lo que se ejecuta en ClickHouse usa la conexión de arriba.",
+    "add": "Añadir un servidor",
+    "defaultFirst": "Configura antes la conexión ClickHouse de arriba: es el servidor predeterminado.",
+    "edit": "Cambiar {label}",
+    "remove": "Quitar {label}",
+    "notReady": "A la espera del reinicio",
+    "notReadyHint": "Aparece en los menús cuando los procesos del motor se han reiniciado.",
+    "usedBy": "no lo usa nada | lo usa {n} objeto | lo usan {n} objetos",
+    "newTitle": "Nuevo servidor ClickHouse",
+    "editTitle": "Servidor ClickHouse «{label}»",
+    "label": "Etiqueta",
+    "labelHelp": "Lo que la gente lee en los menús. Se puede cambiar en cualquier momento.",
+    "name": "Nombre",
+    "nameHelp": "Se elige una sola vez. Las instalaciones que se pasan flujos deberían usar los mismos nombres.",
+    "startsFrom": "Los campos parten de los valores del servidor predeterminado, contraseñas excluidas. Después los dos van por separado: cambiar uno no toca el otro.",
+    "moved": "Las tablas que Tabularia guarda en el servidor se quedan donde están: en la nueva dirección las vuelve a crear cuando hacen falta.",
+    "saved": "«{label}» guardado",
+    "added": "«{label}» añadido: reinicia los componentes indicados arriba para ofrecerlo",
+    "removed": "«{label}» quitado",
+    "confirmRemove": "¿Quitar el servidor «{label}»? Las copias que Tabularia guarda allí se eliminan; los datos del almacenamiento no se tocan.",
+    "confirmLeave": "«{label}» no dejó eliminar sus copias: {error}\n\n¿Quitarlo de todos modos? Las tablas que empiezan por {prefix} se quedan en la base de datos {database}, para eliminarlas a mano.",
+    "inUseTitle": "«{label}» está en uso",
+    "inUseLead": "Pasa antes estos objetos a otro motor y después quita el servidor.",
+    "groups": {
+      "connection": "Conexión",
+      "limits": "Límites y copias",
+    },
+    "help": {
+      "host": "La dirección del servidor, sin http:// ni puerto. Deben alcanzarlo los pods del motor y todos los workers: si la instalación limita a dónde se conectan (networkPolicy.egressCIDRs o egressNamespaces), añádelo allí.",
+    },
+    "errors": {
+      "name": "De 2 a 24 caracteres: minúsculas, cifras y guiones, empezando por una letra",
+      "taken": "Ya hay un servidor con este nombre",
+    },
   },
   "engineSettings": {
     "navTitle": "Ajustes",

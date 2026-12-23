@@ -216,6 +216,7 @@ export interface AdminGitFile {
   error: string | null
   applied_at: string | null
   updated_at: string | null
+  engines: { asked: string; used: string; production: boolean }[] // not here when it was applied, and what was used
 }
 
 export interface AdminGitCandidate { id: number; name: string; folder: string[] }

@@ -242,6 +242,7 @@ export default {
     colDataset: "Jeu de données",
     colOps: "Étapes",
     warehouseTitle: "Requêtes les plus lourdes sur l'entrepôt",
+    server: "Serveur ClickHouse",
     warehouseOff: "Le ClickHouse externe n'est pas configuré.",
     colOrigin: "Origine",
     colRowsRead: "Lignes lues",

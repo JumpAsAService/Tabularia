@@ -253,7 +253,7 @@ const REMOTE_ENGINES = ['clickhouse', 'bigquery']
 // the engine the question goes to: the one the gateway says (the model's own, or the installation's default when the model names none)
 const resolvedEngine = ref<{ id: number; engine: string } | null>(null)
 const engineName = computed(() => (resolvedEngine.value && resolvedEngine.value.id === draft.value?.model_id ? resolvedEngine.value.engine : modelLoaded.value?.engine ?? ''))
-const remoteEngine = computed(() => REMOTE_ENGINES.includes(engineName.value))
+const remoteEngine = computed(() => REMOTE_ENGINES.includes(engineFamily(engineName.value)))
 const costAsked = ref(false)
 const costConfirmed = ref(false)
 const preview = ref<{ rows: Record<string, unknown>[]; notice: string } | null>(null)

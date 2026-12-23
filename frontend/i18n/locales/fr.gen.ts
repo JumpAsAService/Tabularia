@@ -116,6 +116,11 @@ export default {
     "noTestRows": "Le test n'a pas de lignes pour « {name} »",
     "resultTooBig": "Le résultat a plus de {n} lignes : prenez un nœud plus étroit ou moins de lignes"
   },
+  "engineReplaced": {
+    "development": "Le flux demande le moteur {asked}, absent ici : il utilise {used}.",
+    "production": "En production, le flux demande le moteur {asked}, absent ici : il utilise {used}.",
+    "productionNone": "En production, le flux demande le moteur {asked}, absent ici : il utilise son propre moteur."
+  },
   "flowImport": {
     "versionFromGit": "Il vient de Git : il ne reçoit pas de nouvelle version depuis un fichier.",
     "title": "Importer un flux",
@@ -1552,6 +1557,7 @@ export default {
     "enginesHint": "Sur quels moteurs les flux peuvent être construits. En désactiver un n'arrête pas les flux qui l'utilisent déjà : ils continuent de tourner, et restent listés ici jusqu'à ce que quelqu'un les déplace.",
     "colEngine": "Moteur",
     "colFlowsUsing": "Flux qui l'utilisent encore",
+    "colOthersUsing": "Autres objets qui l'utilisent",
     "notAllowedTag": "non autorisé",
     "allowEngineTitle": "Autoriser de nouveau ce moteur",
     "disallowEngineTitle": "Empêcher les nouveaux flux de le choisir",
@@ -3796,6 +3802,7 @@ export default {
     "notebookRights": "Son app lira les données avec vos droits, en tant qu'auteur de la version qu'elle exécute."
   },
   "panelSettings": {
+    "checkWrongFields": "Un champ n'est pas valide : vérifiez ceux ci-dessus",
     "title": "Réglages",
     "lead": "Ce qu'un administrateur peut modifier sans toucher au déploiement, rangé par composant. La plupart s'appliquent en {seconds} secondes sur tous les processus. La valeur de départ reste celle de l'installation (l'environnement, les values Helm), et un clic suffit pour y revenir. Les adresses, les identifiants et les options liées au cluster n'y figurent pas : ils relèvent de l'installation.",
     "rolloutLegend": "Lu seulement au démarrage d'un processus : enregistré tout de suite, appliqué quand ses composants redémarrent.",
@@ -3873,6 +3880,8 @@ export default {
     "secretNotSet": "non défini",
     "secretKeep": "défini · tapez pour le remplacer",
     "errors": {
+      "too_many": "Au plus {limit} serveurs en plus de celui par défaut",
+      "other_servers": "Les autres serveurs ClickHouse ont besoin de celui par défaut : retirez-les d'abord",
       "required": "Une valeur est nécessaire",
       "format_host": "L'adresse du serveur seulement, sans http://, chemin ni port",
       "format_name": "Lettres, chiffres, _ et - seulement",
@@ -4404,6 +4413,45 @@ export default {
       "mlflow": "Utilisez l'adresse du serveur de suivi, avec son chemin s'il en a un (https://host/mlflow). Avec l'authentification basic de MLflow choisissez « Utilisateur et mot de passe » ; derrière un reverse proxy ou un fournisseur d'identité, « Jeton bearer ». Le test dit ce que le serveur sait faire : enregistrer des exécutions, des modèles, recevoir des fichiers.",
       "kafka": "Écrivez les serveurs d'amorçage en hôte:port, séparés par des virgules (broker-1:9092,broker-2:9092). Choisissez comment les joindre selon la configuration des administrateurs du cluster ; avec SASL, le mécanisme, l'utilisateur et le mot de passe. Tester indique combien de brokers et de topics répondent."
     }
+  },
+  "clickhouseServers": {
+    "title": "Autres serveurs ClickHouse",
+    "lead": "Chacun est un moteur à part dans les menus : les lourds chargements de nuit sur l'un, ce que les gens consultent sur l'autre.",
+    "when": "Un nouveau serveur est proposé une fois les processus du moteur redémarrés. Rien ne passe de lui-même à un autre serveur : c'est la personne qui crée le flux ou le modèle qui le choisit.",
+    "none": "Aucun autre serveur : tout ce qui tourne sur ClickHouse utilise la connexion ci-dessus.",
+    "add": "Ajouter un serveur",
+    "defaultFirst": "Définissez d'abord la connexion ClickHouse ci-dessus : c'est le serveur par défaut.",
+    "edit": "Modifier {label}",
+    "remove": "Retirer {label}",
+    "notReady": "En attente du redémarrage",
+    "notReadyHint": "Il apparaît dans les menus une fois les processus du moteur redémarrés.",
+    "usedBy": "utilisé par rien | utilisé par {n} objet | utilisé par {n} objets",
+    "newTitle": "Nouveau serveur ClickHouse",
+    "editTitle": "Serveur ClickHouse « {label} »",
+    "label": "Libellé",
+    "labelHelp": "Ce que les gens lisent dans les menus. Il peut être modifié à tout moment.",
+    "name": "Nom",
+    "nameHelp": "Choisi une seule fois. Les installations qui se transmettent des flux devraient utiliser les mêmes noms.",
+    "startsFrom": "Les champs partent des valeurs du serveur par défaut, mots de passe exclus. Ensuite les deux sont séparés : modifier l'un ne touche pas l'autre.",
+    "moved": "Les tables que Tabularia garde sur le serveur restent où elles sont : à la nouvelle adresse, elles sont refaites quand il le faut.",
+    "saved": "« {label} » enregistré",
+    "added": "« {label} » ajouté : redémarrez les composants indiqués en haut pour le proposer",
+    "removed": "« {label} » retiré",
+    "confirmRemove": "Retirer le serveur « {label} » ? Les copies que Tabularia y garde sont supprimées ; les données du stockage ne sont pas touchées.",
+    "confirmLeave": "« {label} » n'a pas laissé supprimer ses copies : {error}\n\nLe retirer quand même ? Les tables commençant par {prefix} restent dans la base {database}, à supprimer à la main.",
+    "inUseTitle": "« {label} » est utilisé",
+    "inUseLead": "Passez d'abord ces objets sur un autre moteur, puis retirez le serveur.",
+    "groups": {
+      "connection": "Connexion",
+      "limits": "Limites et copies",
+    },
+    "help": {
+      "host": "L'adresse du serveur, sans http:// ni port. Les pods du moteur et chaque worker doivent l'atteindre : si l'installation limite leurs connexions (networkPolicy.egressCIDRs ou egressNamespaces), ajoutez-la à cet endroit.",
+    },
+    "errors": {
+      "name": "De 2 à 24 caractères : minuscules, chiffres et tirets, en commençant par une lettre",
+      "taken": "Un serveur porte déjà ce nom",
+    },
   },
   "engineSettings": {
     "navTitle": "Réglages",

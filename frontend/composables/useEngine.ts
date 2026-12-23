@@ -4,6 +4,7 @@
 // the dedicated menu.
 import { ref } from 'vue'
 import { useApi } from '~/composables/useApi'
+import { engineFamily } from '~/composables/useClickhouseServers'
 
 // `optional`: an engine that exists only when configured on the server (not available = not configured, not "coming")
 // `disabled_by_admin`: available on the server but FORBIDDEN in this installation (Admin
@@ -17,6 +18,7 @@ export interface EngineOpt {
   description: string
   optional?: boolean
   disabled_by_admin?: boolean
+  address?: string | null // an additional ClickHouse server's, for the administrators alone
 }
 
 const STORAGE_KEY = 'tabularia-engine'
@@ -26,14 +28,16 @@ const STORAGE_KEY = 'tabularia-engine'
 // text (English) is the fallback for an engine the interface does not know.
 // `t`/`te` are the template's `$t`/`$te`: called from templates only.
 export function engineDescription(
-  e: Pick<EngineOpt, 'id' | 'description' | 'available'>,
+  e: Pick<EngineOpt, 'id' | 'description' | 'available' | 'address'>,
   t: (key: string) => string,
   te: (key: string) => boolean,
 ): string {
   const off = `engineDesc.${e.id}Off`
   if (!e.available && te(off)) return t(off)
-  const on = `engineDesc.${e.id}`
-  return te(on) ? t(on) : e.description
+  // an additional ClickHouse server is described as the default one, with where it is
+  const on = `engineDesc.${engineFamily(e.id)}`
+  const text = te(on) ? t(on) : e.description
+  return e.address ? `${text} (${e.address})` : text
 }
 
 // the engine of a new flow when the person chose no favourite: DuckDB, which spills to disk where

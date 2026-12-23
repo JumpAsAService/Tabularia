@@ -5,6 +5,7 @@
 // state; in «Follow» also the webhook, the files, the references to match and the map; below
 // the repository. The token is written and not read back. The observer sees and touches nothing.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import EngineReplacedNote from '~/components/EngineReplacedNote.vue'
 import { useI18n } from 'vue-i18n'
 import { CheckCircle2, Clock, Copy, GitBranch, KeyRound, LoaderCircle, RefreshCw, RotateCcw, Send, TriangleAlert, Upload, XCircle } from 'lucide-vue-next'
 import { errMessage } from '~/composables/useApi'
@@ -462,6 +463,7 @@ const tone = computed<'off' | 'ok' | 'error' | 'waiting'>(() => {
                     {{ $t(`adminGit.file.${adminGitFileTone(f.state).key}`) }}
                   </span>
                   <small v-if="f.error" class="ferr">{{ f.error }}</small>
+                  <EngineReplacedNote :engines="f.engines" />
                 </td>
               </tr>
             </tbody>

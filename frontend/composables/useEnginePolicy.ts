@@ -11,6 +11,7 @@ export interface EnginePolicy {
   engine_id: string
   allowed: boolean
   flows_using: number
+  others_using: number // models, reports, dashboards, data APIs, scripts and views that name it
 }
 
 export function useEnginePolicy() {
