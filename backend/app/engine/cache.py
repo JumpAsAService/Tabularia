@@ -43,6 +43,7 @@ import redis
 
 from app.core import release
 from app.core.config import get_settings
+from app.core.engine_names import engine_family
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +72,9 @@ def source_fingerprint(engine: str, bucket: str, key: str) -> str:
     """Where the fingerprints of an engine's chain on an object start from: the engine, the
     release that computes and the object. Every engine's `_source_id`, and what the counts,
     the column profiles and the editor's haloes are remembered under."""
-    return f"{_FINGERPRINT_NAME.get(engine, engine)}@{release.current()}:{bucket}/{key}"
+    family = engine_family(engine)
+    name = _FINGERPRINT_NAME.get(family, family) + engine[len(family):]  # clickhouse:nightly → clickhouse.2:nightly
+    return f"{name}@{release.current()}:{bucket}/{key}"
 
 
 def plan_hashes(source_id: str, operations: list[dict]) -> list[str]:

@@ -29,9 +29,6 @@ const (
 var Queryable = map[string]bool{"postgresql": true, "mysql": true, "mariadb": true, "clickhouse": true,
 	"trino": true, "oracle": true, "sqlserver": true}
 
-// KnownEngines is engine_policy.KNOWN_ENGINES.
-var KnownEngines = map[string]bool{"polars": true, "duckdb": true, "chdb": true, "clickhouse": true, "bigquery": true}
-
 // Querier is a pool, a connection or a transaction.
 type Querier = perm.Querier
 

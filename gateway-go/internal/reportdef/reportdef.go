@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/enginepolicy"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pystr"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/reportparams"
@@ -45,9 +46,6 @@ const (
 var pageSizeNames = []string{"A4", "A3", "A5", "Letter", "Legal"}
 var pageSizes = map[string][2]float64{"A4": {210, 297}, "A3": {297, 420}, "A5": {148, 210}, "Letter": {215.9, 279.4},
 	"Legal": {215.9, 355.6}}
-
-// KnownEngines are engine_policy.KNOWN_ENGINES.
-var KnownEngines = []any{"polars", "duckdb", "chdb", "clickhouse", "bigquery"}
 
 var (
 	locales        = []any{"en", "it", "de", "es", "fr"}
@@ -736,7 +734,7 @@ func Dataset(value any, i int, names map[string]bool, parameters map[string]pyjs
 		if get(src, "connection_id") != nil && !ident(src, "connection_id") {
 			return nil, problem(what+"'s connection is a number", at+".connection_id", nil)
 		}
-		if e := get(src, "engine"); e != nil && !pystr.In(e, KnownEngines...) {
+		if e := get(src, "engine"); e != nil && !knownEngine(e) {
 			return nil, problem(fmt.Sprintf("%s: unknown engine %s", what, pystr.Cut(pystr.Str(e), 40)), at+".engine", nil)
 		}
 		if get(src, "connection_id") != nil && get(src, "engine") != nil {
@@ -1747,4 +1745,10 @@ func fieldModel(value any, where, what string) error {
 		}
 	}
 	return nil
+}
+
+// knownEngine says whether a dataset's engine is one of the installation's.
+func knownEngine(v any) bool {
+	s, isText := v.(string)
+	return isText && enginepolicy.IsKnown(s)
 }

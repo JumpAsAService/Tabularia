@@ -78,6 +78,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+from app.core.engine_names import engine_family
 from app.reports import expressions as ex
 from app.reports import sql as rsql
 from app.semantic import aggregates as semagg
@@ -125,7 +126,7 @@ def check_engine(engine: str | None) -> str:
     name = (engine or "duckdb").lower()
     if name == "polars":
         raise ModelError("A semantic model needs another engine than Polars: choose DuckDB, ClickHouse (chDB or a server) or BigQuery")
-    if name not in ENGINES:
+    if engine_family(name) not in ENGINES:
         raise ModelError(f"A semantic model cannot run on «{name}»: choose DuckDB, ClickHouse (chDB or a server) or BigQuery")
     return name
 
@@ -965,13 +966,14 @@ def _setup(model: Model, schemas: dict[str, Schema | None], sources: dict[str, d
            now: datetime | None, flat: dict | None) -> _Build:
     if model.facts is None:
         raise ModelError("The model has no facts: nothing can be asked of it")
-    return _Build(model, schemas, sources, check_engine(engine), now or datetime.now(), flat)
+    # the compiler writes for a dialect: which server runs the plan is the caller's business
+    return _Build(model, schemas, sources, engine_family(check_engine(engine)), now or datetime.now(), flat)
 
 
 def _check_text_size(ops: list[dict], engine: str | None) -> None:
     """A question whose chain is longer than the server reads is refused with a message of its own. Only on the engines
     that send the chain as one text (ClickHouse and chDB); the chain's JSON is as long as the SQL made from it."""
-    if engine not in SEMI_ENGINES:
+    if engine is None or engine_family(engine) not in SEMI_ENGINES:
         return
     size = len(json.dumps(ops, default=str, ensure_ascii=False).encode("utf-8"))
     if size > MAX_FILTER_TEXT:

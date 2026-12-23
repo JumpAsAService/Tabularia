@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/auth"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/enginepolicy"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/flowgroups"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
@@ -43,7 +44,7 @@ func CheckContent(content any) (pyjson.Object, *auth.Refusal) {
 	}
 	if engine != nil {
 		e, isText := engine.(string)
-		if !isText || !KnownEngines[e] {
+		if !isText || !enginepolicy.IsKnown(e) {
 			return nil, unprocessable("Unknown engine: " + pyjson.Str(engine))
 		}
 	}

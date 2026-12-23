@@ -45,7 +45,7 @@ func DialectOf(key string) Dialect {
 	if key == "" {
 		key = enginepolicy.DefaultEngine
 	}
-	if d, ok := Dialects[key]; ok {
+	if d, ok := Dialects[enginepolicy.Family(key)]; ok {
 		return d
 	}
 	return Dialects["polars"]

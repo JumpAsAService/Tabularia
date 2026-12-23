@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/text/unicode/norm"
 
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/enginepolicy"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/flowresolver"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/protected"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
@@ -1008,7 +1009,7 @@ func (p *Project) context(f *Flow) *flowContext {
 	if f.ProductionEngine != nil && *f.ProductionEngine != "" {
 		eng = *f.ProductionEngine
 	}
-	if d, ok := dialects[eng]; ok {
+	if d, ok := dialects[enginepolicy.Family(eng)]; ok {
 		c.dialect = d
 	}
 	p.contexts[f.ID] = c

@@ -47,6 +47,7 @@ from datetime import date, datetime
 from functools import lru_cache
 from typing import Any
 
+from app.core.engine_names import engine_family
 from app.reports import expressions as ex
 from app.reports import formats
 from app.reports import sql as rsql
@@ -341,7 +342,7 @@ def for_engine(text: str, engine: str) -> str:
     """DuckDB's text for the engine that runs it: ClickHouse (and chDB) read it through
     sqlglot, with the wide date types; DuckDB and BigQuery take it as it is (BigQuery's engine
     transports it itself)."""
-    if engine in ("clickhouse", "chdb"):
+    if engine_family(engine) in ("clickhouse", "chdb"):
         import sqlglot
 
         tree = _wide_dates(sqlglot.parse_one(f"SELECT {text}", read="duckdb"))

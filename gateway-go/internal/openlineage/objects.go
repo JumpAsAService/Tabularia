@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/enginepolicy"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/flowaccess"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/flowgroups"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyd"
@@ -284,7 +285,7 @@ func (b *Builder) SQLScriptLineage(ctx context.Context, o *Object, r *Run) ([]Da
 			engine = "polars"
 		}
 		dialect = "postgres"
-		if d, ok := sqlscripts.Dialects[engine]; ok {
+		if d, ok := sqlscripts.Dialects[enginepolicy.Family(engine)]; ok {
 			dialect = d
 		}
 	}
@@ -374,7 +375,7 @@ func (b *Builder) namedDatasources(ctx context.Context, sqlText, engine string) 
 		engine = "polars"
 	}
 	dialect := "postgres"
-	if d, ok := sqlscripts.Dialects[engine]; ok {
+	if d, ok := sqlscripts.Dialects[enginepolicy.Family(engine)]; ok {
 		dialect = d
 	}
 	parsed, err := b.SQL.Tables(ctx, sql, dialect)

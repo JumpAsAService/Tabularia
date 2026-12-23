@@ -345,7 +345,9 @@ class _EngineRefusal(Exception):
 
 
 def dialect_of(engine: Optional[str]) -> tuple[str, str]:
-    return _DIALECTS.get((engine or DEFAULT_ENGINE).lower(), _DIALECTS["polars"])
+    # an additional ClickHouse server, «clickhouse:<name>», is a ClickHouse (backend/app/core/engine_names.py)
+    family = (engine or DEFAULT_ENGINE).lower().split(":", 1)[0]
+    return _DIALECTS.get(family, _DIALECTS["polars"])
 
 
 # what the model is told in metadata-only mode, after the administrators' text: the barrier

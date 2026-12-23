@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/aisvc"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/enginepolicy"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pystr"
@@ -23,7 +24,7 @@ func DialectOf(engine string) string {
 	if engine == "" {
 		engine = "polars"
 	}
-	if d, ok := Dialects[engine]; ok {
+	if d, ok := Dialects[enginepolicy.Family(engine)]; ok {
 		return d
 	}
 	return "postgres"

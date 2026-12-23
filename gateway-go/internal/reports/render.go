@@ -329,9 +329,6 @@ func converted(params []pyjson.Object, all [][]any, resolved map[string][2]any, 
 
 // ── the engines ──────────────────────────────────────────────────────────────
 
-// KnownEngines are engine_policy.KNOWN_ENGINES.
-var KnownEngines = []string{"polars", "duckdb", "chdb", "clickhouse", "bigquery"}
-
 // Engines is _Engines: the engine of each dataset, asked once per resolution.
 type Engines struct {
 	rs     *Resolver
@@ -362,7 +359,7 @@ func (rs *Resolver) pickEngine(ctx context.Context, requested any) (string, erro
 	}
 	rows.Close()
 	allowed := map[string]bool{}
-	for _, e := range KnownEngines {
+	for _, e := range enginepolicy.Known {
 		if !disabled[e] {
 			allowed[e] = true
 		}

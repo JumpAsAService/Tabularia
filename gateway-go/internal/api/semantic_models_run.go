@@ -22,6 +22,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/audit"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/auth"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/engine"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/enginepolicy"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/jobs"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
@@ -375,7 +376,7 @@ func (d *Deps) semanticLaunch(ctx context.Context, user *auth.User, model *seman
 	// The copy the engine keeps of the wide table on its server, sorted and indexed as the layout says: only a ClickHouse
 	// run, the only engine with copies (the others get no new argument, so a worker not yet upgraded does not refuse their
 	// runs). The group is the model's: its next run replaces this copy.
-	if obj, isObject := layout.(pyjson.Object); isObject && engineName == "clickhouse" {
+	if obj, isObject := layout.(pyjson.Object); isObject && enginepolicy.Family(engineName) == "clickhouse" {
 		copied := append(pyjson.Object{}, obj...)
 		body = append(body, pyjson.KV{Key: "copy", Value: append(copied, pyjson.KV{Key: "group", Value: fmt.Sprintf("semantic-model:%d", m.ID)})})
 	}

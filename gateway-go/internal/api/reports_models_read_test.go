@@ -12,6 +12,7 @@ import (
 
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/auth"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/dashboards"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/enginepolicy"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/reports"
@@ -456,7 +457,7 @@ func TestAnEngineTurnedOffOrAbsentIsTheModelsErrorAndNotAnotherStatus(t *testing
 			t.Errorf("%s: a render stops with %v, want a model refusal of %d", what, err, wantStatus)
 		}
 	}
-	for _, e := range reports.KnownEngines {
+	for _, e := range enginepolicy.Known {
 		if _, err := w.db.Exec(w.ctx, `INSERT INTO disabled_engines (engine_id, disabled_at) VALUES ($1, now())`, e); err != nil {
 			t.Fatal(err)
 		}
