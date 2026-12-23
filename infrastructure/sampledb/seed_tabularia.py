@@ -151,6 +151,9 @@ gw = Gateway()
 def prepare_databases() -> None:
     import psycopg2
 
+    os.environ["SAMPLES_SCALE"] = SCALE  # as resolved: the generator reads it when imported
+    import generate  # noqa: WPS433 — same container, same code
+
     pg = psycopg2.connect(**PG)
     with pg.cursor() as cur:
         cur.execute("SELECT to_regclass('vendite.ordini')")
@@ -159,17 +162,15 @@ def prepare_databases() -> None:
         if exists:
             cur.execute("SELECT count(*) FROM vendite.ordini")
             rows = cur.fetchone()[0]
+        if rows and generate.left_half_way(cur):
+            log("the databases were left half way: filling them from the start")
+            rows = 0
     if rows == 0:
         log(f"empty databases: generating the data at scale «{SCALE}» (small takes seconds, robust minutes, massive about an hour)")
         pg.close()
-        os.environ["SAMPLES_SCALE"] = SCALE
-        import generate  # noqa: WPS433 — same container, same code
-
         generate.main()
         return
     log(f"databases already filled ({rows:,} orders): nothing to generate")
-    import generate
-
     if generate.ensure_ref(pg):
         log("added the missing public tables (calendar, regions)")
     if generate.ensure_quotazioni(pg):
@@ -868,20 +869,22 @@ def create_flows(project: int, engine: str, ds: dict[str, dict], outputs_in: int
     existing = {f["name"]: f for f in gw.must("GET", "/flows") if f["project_id"] == project}
     created = []
     for spec in flows(ds, outputs_in, groups):
-        if spec["name"] in existing:
-            created.append({**spec, "id": existing[spec["name"]]["id"]})
-            continue
-        r = gw.must("POST", f"/projects/{project}/flows", {
-            "name": spec["name"], "description": spec["description"],
-            "definition": spec["c"].definition(), "engine": engine})
-        log(f"flow created: {spec['name']}")
-        if spec["cron"]:
-            s, err = gw.call("PUT", f"/flows/{r['id']}/schedule", {"cron": spec["cron"], "production_engine": engine})
-            if s >= 400:
-                log(f"  schedule not set ({s}): {err}")
-            else:
-                log(f"  scheduled: {spec['cron']}")
-        created.append({**spec, "id": r["id"]})
+        flow = existing.get(spec["name"])
+        if flow is None:
+            flow = gw.must("POST", f"/projects/{project}/flows", {
+                "name": spec["name"], "description": spec["description"],
+                "definition": spec["c"].definition(), "engine": engine})
+            log(f"flow created: {spec['name']}")
+        # what runs is the published version: one already published is left as it is, schedule included
+        if flow.get("published_version") is None:
+            gw.must("POST", f"/flows/{flow['id']}/publish", {"message": "Sample data"})
+            if spec["cron"]:
+                s, err = gw.call("PUT", f"/flows/{flow['id']}/schedule", {"cron": spec["cron"], "production_engine": engine})
+                if s >= 400:
+                    log(f"  schedule not set ({s}): {err}")
+                else:
+                    log(f"  scheduled: {spec['cron']}")
+        created.append({**spec, "id": flow["id"]})
     return created
 
 

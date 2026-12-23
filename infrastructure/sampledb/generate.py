@@ -1229,6 +1229,18 @@ def ensure_quotazioni(pg) -> bool:
     return True
 
 
+# the note on the schema `vendite` while the databases are being filled: the orders are
+# committed long before the CRM's rows, so finding orders does not mean finding everything
+FILLING = "being filled"
+
+
+def left_half_way(cur) -> bool:
+    """True when a fill was interrupted: its note is still there. Databases filled before the
+    note existed have none, and count as whole."""
+    cur.execute("SELECT obj_description(to_regnamespace('vendite'), 'pg_namespace')")
+    return cur.fetchone()[0] == FILLING
+
+
 # ── main ─────────────────────────────────────────────────────────────────────
 def main() -> None:
     t0 = time.time()
@@ -1245,6 +1257,7 @@ def main() -> None:
     with pg.cursor() as cur:
         run_sql_file(cur, os.path.join(HERE, "schema_postgres.sql"))
         run_sql_file(cur, os.path.join(HERE, "schema_ref.sql"))
+        cur.execute(f"COMMENT ON SCHEMA vendite IS '{FILLING}'")
     pg.commit()
     log("Creating the ClickHouse schema…")
     for stmt in open(os.path.join(HERE, "schema_clickhouse.sql"), encoding="utf-8").read().split(";"):
@@ -1304,6 +1317,9 @@ def main() -> None:
     log("Generating the web shop's experiments (ClickHouse)…")
     gen_experiments(ch)
 
+    with pg.cursor() as cur:
+        cur.execute("COMMENT ON SCHEMA vendite IS NULL")
+    pg.commit()
     pg.close()
     log(f"Done in {int(time.time() - t0)}s. Scale «{SCALE}».")
     log("Tabularia connections → Postgres sampledb-postgres:5432 / ClickHouse sampledb-clickhouse:8123")

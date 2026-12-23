@@ -175,7 +175,8 @@ the object storage); the seed waits up to eight hours for the imports and three 
 flow's first run. `robusta`, the earlier name of `robust`, is still accepted.
 
 The data stays in the volumes `sampledb_pg` and `sampledb_ch`: at the next start the
-container finds them filled and does not generate them again. To change the scale,
+container finds them filled and does not generate them again (a fill that was interrupted
+is begun again: a note on the schema `vendite` marks it until its end). To change the scale,
 remove the volumes (`docker volume rm`) and start again. The generator alone, without
 the Sample folder, is `python generate.py` with the same variables.
 

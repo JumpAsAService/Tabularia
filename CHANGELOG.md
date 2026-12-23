@@ -83,6 +83,12 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   on chDB the answers of a model asked by several people together are kept, as on the other engines.
 - A scheduled send of a semantic model whose rules give someone thousands of long values is no longer
   refused on ClickHouse and chDB («Max query size exceeded»).
+- The sample data starts again from the beginning when it had been interrupted while the databases were
+  filling: it used to find the orders, take the databases for whole and leave the CRM empty. Its image no
+  longer runs as root.
+- The flows of the sample data run again: since 1.5.4 only a published flow runs, and the sample ones
+  were left as drafts, so on a new installation their views, dashboard and reports were missing. Filling
+  the samples again repairs an installation of 1.5.4.
 
 ## 1.5.4 «Augustus» — 2026-12-17
 
