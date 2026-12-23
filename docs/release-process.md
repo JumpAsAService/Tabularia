@@ -55,6 +55,12 @@ The tag starts [`.github/workflows/release-images.yml`](../.github/workflows/rel
 **Dry run:** Actions → *Release images* → *Run workflow*, give an existing tag and
 leave *publish* off: everything runs except the pushes.
 
+**The sample data** has a workflow of its own, on the same tag:
+[`sample-image.yml`](../.github/workflows/sample-image.yml) publishes
+`jumpasaservice/tabularia-sampledb:1.2.0` for amd64 and arm64, after the image's own tests, the
+licence check and the two scans for secrets. By hand (Actions → *Sample data image* → *Run
+workflow*) it builds the chosen branch, and stops before the push unless *publish* is on.
+
 ## The tests (CI)
 
 `.github/workflows/ci.yml` runs on every push, to any branch, and every pull request, and the
