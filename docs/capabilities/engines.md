@@ -11,8 +11,8 @@ administrator decides which engines may be chosen.
 
 | Engine | id | Where the compute runs | What it needs | Choose it when |
 |---|---|---|---|---|
-| **Polars** *(default)* | `polars` | In the worker process, streaming | Nothing | Day-to-day work, anything that fits the worker's memory |
-| **DuckDB** | `duckdb` | In the worker process, spilling to disk | Nothing | Very large joins and aggregations on one machine |
+| **DuckDB** *(default)* | `duckdb` | In the worker process, spilling to disk | Nothing | Day-to-day work, very large joins and aggregations on one machine |
+| **Polars** | `polars` | In the worker process, streaming, spilling to disk | Nothing | Day-to-day work, with Polars' own SQL in the calculated columns |
 | **chDB** | `chdb` | In the worker process (embedded ClickHouse) | An image built with chDB | Trying the ClickHouse dialect without a server |
 | **ClickHouse (external)** | `clickhouse` | On a managed or self-hosted ClickHouse server | `CLICKHOUSE_EXTERNAL__HOST` and a server the workers can reach | Big tables, a ClickHouse you already run |
 | **BigQuery** | `bigquery` | On Google BigQuery, serverless | `BIGQUERY__PROJECT`, a service account, and Google Cloud Storage as the object storage | Data already on Google Cloud, no servers to run |
@@ -187,8 +187,9 @@ From the measurements published with the project:
   **Performance** page talk to one replica. With several servers the page asks which one.
 - Two ClickHouse servers share no step cache, since their versions may differ: a flow run on the
   second computes its steps again.
-- DuckDB spills to the worker's temporary disk; on Kubernetes it uses at most half of
-  `TMP_SIZE_LIMIT`. chDB has its own memory and spill limits (`CHDB_MAX_*`).
+- DuckDB and Polars spill to the worker's temporary disk when a sort, a join or an
+  aggregation does not fit their process's share of the memory; on Kubernetes they use at
+  most half of `TMP_SIZE_LIMIT`, and a query that needs more fails saying so. chDB has its own memory and spill limits (`CHDB_MAX_*`).
 - Engine limits that can change while everything runs are in **Administration →
   Settings** ([Settings from the panel](../engine-settings.md)).
 

@@ -50,6 +50,9 @@ async def lifespan(app: FastAPI):
     from app.core import tempdirs
 
     tempdirs.use_process_dir()  # dbt seeds, uploads: a killed API process leaves nothing for good
+    from app.engine import polars_budget
+
+    polars_budget.apply()
     yield
 
 

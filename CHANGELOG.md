@@ -48,6 +48,16 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   cannot be removed while something uses it. Nothing moves to another server by itself, and with one server nothing
   changes. One small migration, 0059: the assistant's drafts take a server's name
   ([guide](docs/engine-settings.md#other-clickhouse-servers)).
+- **Polars 2.2: a sort, a join or an aggregation larger than the memory spills to disk** instead of having the
+  worker killed. Each process keeps to its share of the memory and of the temporary disk, as DuckDB does, and a
+  query that needs more disk says so. DuckDB stays the default engine. Flows on Polars give the same results, with
+  these differences: `%` and `//` on negative numbers truncate, as on the other engines (`-5 % 3` is -2, it was 1);
+  a decimal divided or multiplied in a calculated column keeps more digits, and `round()` of one rounds a half away
+  from zero; a running total has its value on a row
+  whose number is empty too; a signed and an unsigned 64-bit integer together are an exact decimal, no longer a
+  rounded double; a text with a day alone becomes a datetime at midnight; the random
+  sample picks other rows, still the same at every run
+  ([engine differences](docs/engines/engine-differences.md)).
 - **Importing a flow, or following it from Git, says when its engine is not here** and which one is used instead;
   it used to replace it in silence. A ClickHouse server that is missing gives way to the default ClickHouse.
 - The editor's bar stays on one line: «Data ready: select a step to see its rows» is gone, a long message is cut

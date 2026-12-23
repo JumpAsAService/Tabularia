@@ -17,8 +17,10 @@ from typing import Any, Callable
 
 import polars as pl
 
+from app.engine import polars_sql
 from app.engine.base import DataSource
 from app.engine.context import OperationContext
+from app.engine.dtypes import is_datetime, text_to_temporal
 from app.engine.dtypes import resolve_dtype as _dtype
 from app.engine.exceptions import EngineError, UnknownOperationError
 from app.engine.sql_guard import table_names
@@ -116,9 +118,9 @@ def op_cast(lf: pl.LazyFrame, params: dict[str, Any], ctx: OperationContext) -> 
             e = e.str.strip_chars()
             if target.is_integer():
                 e = pl.when(e.str.contains(r"^[+-]?\d+$")).then(e).otherwise(None)
-            elif isinstance(target, pl.Datetime) or target == pl.Datetime:
-                # "2024-01-05 10:30:00" (a space) is as good as "2024-01-05T10:30:00"
-                e = e.str.replace(r"^(\d{4}-\d{2}-\d{2})\s+", "${1}T")
+            elif target == pl.Date or is_datetime(target):
+                exprs.append(text_to_temporal(e, target).alias(c))
+                continue
             if target == pl.Boolean:
                 # Polars does not cast text to bool: the words DuckDB takes, else NULL
                 exprs.append(e.str.to_lowercase().replace_strict(TEXT_TRUE + TEXT_FALSE,
@@ -163,6 +165,28 @@ def _coerce_value(value: Any, dtype: pl.DataType | None) -> Any:
     except ValueError:
         raise temporal_value_error(value)
     return value
+
+
+def _members(values: list[Any], dtype: pl.DataType | None) -> list[Any]:
+    """The values of an `in`, as numbers of the column's kind: Polars 2 refuses a list of
+    another one (1 in a column of doubles, 2.5 in one of integers or of decimals) where every
+    engine compares them as numbers. A number that an integer column cannot hold is in none
+    of its rows: it is left out."""
+    from decimal import Decimal
+
+    out = []
+    for v in (_coerce_value(v, dtype) for v in values):
+        if dtype is not None and dtype.is_numeric() and isinstance(v, (int, float)) and not isinstance(v, bool):
+            if dtype.is_float():
+                v = float(v)
+            elif dtype.is_decimal():
+                v = Decimal(repr(v))
+            elif isinstance(v, float):
+                if not v.is_integer():  # inf and NaN too
+                    continue
+                v = int(v)
+        out.append(v)
+    return out
 
 
 def temporal_value_error(value: Any) -> EngineError:
@@ -215,9 +239,9 @@ def _predicate(column: str, operator: str, value: Any, dtype: pl.DataType | None
         case "le" | "<=":
             return col <= _coerce_value(value, dtype)
         case "in":
-            return col.is_in([_coerce_value(v, dtype) for v in value])
+            return col.is_in(_members(value, dtype))
         case "not_in":
-            return ~col.is_in([_coerce_value(v, dtype) for v in value])
+            return ~col.is_in(_members(value, dtype))
         case "between":
             # explicit pl.lit: is_between reads bare strings as column NAMES, not
             # as values
@@ -781,12 +805,14 @@ def op_compute(lf: pl.LazyFrame, params: dict[str, Any], ctx: OperationContext) 
         if not expr_s:
             raise EngineError(f"compute: the expression of '{name}' is empty")
         try:
-            expr = pl.sql_expr(expr_s)
+            lf, expr, added = polars_sql.expression(lf, expr_s)
         except Exception as e:
             raise EngineError(
                 f"compute: the expression of '{name}' is not valid: {e}"
             ) from e
         lf = lf.with_columns(expr.alias(name))
+        if added:
+            lf = lf.drop(added)
     return lf
 
 
@@ -825,7 +851,7 @@ def op_sql(lf: pl.LazyFrame, params: dict[str, Any], ctx: OperationContext) -> p
     try:
         frames = {"self": lf, "input": lf}
         frames.update({name: _build_right(ref, ctx) for name, ref in table_names(params).items()})
-        result = pl.SQLContext(frames=frames).execute(query)
+        result = pl.SQLContext(frames=frames).execute(polars_sql.floating_literals(query))
         result.collect_schema()  # validates syntax and columns AT ONCE (metadata, no data)
         return result
     except EngineError:

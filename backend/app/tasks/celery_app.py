@@ -226,6 +226,9 @@ def _own_temporary_directory(**_):
         tempdirs.use_process_dir()
     except Exception:
         logger.warning("temporary files: no per-process directory, using the system one", exc_info=True)
+    from app.engine import polars_budget
+
+    polars_budget.apply()  # and what Polars writes to disk goes there: conversions too, outside any engine
 
 
 @worker_ready.connect

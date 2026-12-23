@@ -255,6 +255,8 @@ def _from_statistics(meta, column: str, kind: _Kind):
     is NULL, `_UNSAID` when a row group does not say it (then it is asked with a query)."""
     if kind.name == "text":
         return _UNSAID  # a writer may cut a long text short in the statistics
+    if kind.whole:
+        return _UNSAID  # a footer leaves the NaN values out, and a column that holds one is no cursor
     index = next((i for i in range(meta.num_columns) if meta.schema.column(i).path == column), None)
     if index is None:
         return _UNSAID
@@ -271,7 +273,7 @@ def _from_statistics(meta, column: str, kind: _Kind):
         # a date and a timestamp as the file stores them (days, or the unit's count since
         # 1970): no value passes through a type that would round it
         value = stats.max if kind.name in ("integer", "decimal") else stats.max_raw
-        wanted = Decimal if kind.name == "decimal" else float if kind.whole else int
+        wanted = Decimal if kind.name == "decimal" else int
         if not isinstance(value, wanted) or isinstance(value, bool):
             return _UNSAID
         best = value if best is None or value > best else best
@@ -324,7 +326,8 @@ def _highest_of_file(path: str, column: str) -> dict[str, Any] | None:
     kind = _kind(column, meta.schema.to_arrow_schema())
     value = _from_statistics(meta, column, kind)
     if value is _UNSAID:
-        result = pl.scan_parquet(path).select(pl.col(column).max()).collect(engine="streaming").to_arrow()
+        greatest = pl.col(column).nan_max() if kind.whole else pl.col(column).max()  # NaN the greatest, as DuckDB
+        result = pl.scan_parquet(path).select(greatest).collect(engine="streaming").to_arrow()
         scalar = result.column(0)[0]
         if not scalar.is_valid:
             return None

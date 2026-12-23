@@ -534,7 +534,7 @@ The engines that run inside the worker process. See [engine differences](engines
 
 | Variable | Type | Default | Helm value | Description |
 |---|---|---|---|---|
-| `TMP_SIZE_LIMIT` | string | empty | `engineApi.tmpSizeLimit` | Set by the Helm chart on the workers and the engine: the `sizeLimit` of their `/tmp` (an emptyDir), a Kubernetes quantity (`50Gi`). Past it the kubelet evicts the pod at once, so DuckDB spills at most half of it, shared by the worker's processes, and a query that needs more fails saying so. Unset (Compose): DuckDB's own cap, most of the free disk. |
+| `TMP_SIZE_LIMIT` | string | empty | `engineApi.tmpSizeLimit` | Set by the Helm chart on the workers and the engine: the `sizeLimit` of their `/tmp` (an emptyDir), a Kubernetes quantity (`50Gi`). Past it the kubelet evicts the pod at once, so DuckDB and Polars spill at most half of it, shared by the worker's processes, and a query that needs more fails saying so. Unset (Compose): most of the free disk. |
 | `ENGINE_MAX_CROSS_JOIN_ROWS` | integer | `50000000` | `extraEnv` | Rows a cross join may produce in a run before it is refused with a clear error instead of exhausting memory. 0 = no cap. Also adjustable in Administration → Settings, applied after a restart of the workers. |
 | `CHDB_MAX_MEMORY_USAGE` | integer | `1500000000` | `extraEnv` | Memory budget of the embedded chDB engine, in bytes; keep it under the worker's per-process cap. Also adjustable in Administration → Settings, applied after a restart of the workers. |
 | `CHDB_MAX_BYTES_BEFORE_EXTERNAL_GROUP_BY` | integer | `536870912` (512 MiB) | `extraEnv` | Past this, a chDB GROUP BY spills to disk. Also adjustable in Administration → Settings, applied after a restart of the workers. |
@@ -730,7 +730,7 @@ containers.
 | `GRAFANA_ADMIN_USER` | `admin` | Compose (`infrastructure/.env`) | Grafana administrator of the development stack. |
 | `GRAFANA_ADMIN_PASSWORD` | development value (hidden) | Compose (`infrastructure/.env`) | **Production:** change it wherever Grafana is reachable by others. Its password. |
 | `SAMPLES_SCALE` | `small` | Compose (`infrastructure/.env`) | Size of the sample data: `small` (seconds, fits a laptop), `medium`, `robust` (42M order lines, minutes and a few GB), `massive` (a billion CRM activities in ClickHouse, a couple of hours and about 50 GB free). Generated once; `robusta`, `robust`'s earlier name, is still accepted. |
-| `SAMPLES_ENGINE` | empty | Compose (`infrastructure/.env`) | Engine of the sample flows. Empty = the first one the policy allows, DuckDB first (it spills to disk where Polars holds a group in memory), then Polars. |
+| `SAMPLES_ENGINE` | empty | Compose (`infrastructure/.env`) | Engine of the sample flows. Empty = the first one the policy allows, DuckDB first then Polars. |
 | `SAMPLES_RUN_FLOWS` | `true` | Compose (`infrastructure/.env`) | Run the sample flows once at initialisation, so their outputs and views exist. |
 | `MALLOC_ARENA_MAX` | `2` | Compose and Helm (set on the engine containers) | glibc's variable, set to 2 on the engine containers: one memory arena per thread inflates the resident memory of Polars and Arrow thread pools. |
 | `KUBERNETES__MAINTENANCE_WORKER_DEPLOYMENT` | empty | Helm chart | Deployment of the maintenance worker, shown in the panel; its one pod is not adjustable. |

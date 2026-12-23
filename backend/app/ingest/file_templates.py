@@ -34,6 +34,7 @@ from pydantic import BaseModel, Field
 from app.core import placeholders as ph
 from app.core.config import get_settings
 from app.core.placeholders import Variable
+from app.engine.dtypes import without_128_bits
 from app.ingest.converters import IngestError
 
 PARAM_PREFIX = "_param_"
@@ -219,7 +220,7 @@ def stack_files(files: list[F], *, fetch: Callable[[F, str], None], read: Callab
     if not frames:
         raise error("All the matching files are empty (header only)")
     try:
-        table = pl.concat(frames, how="diagonal_relaxed")
+        table = without_128_bits(pl.concat(frames, how="diagonal_relaxed"))
     except Exception as e:
         raise error(f"The files have columns with the same name but incompatible types: {e}") from e
     table = provenance_last(table, [file_column, modified_column])
@@ -271,7 +272,7 @@ def append_by_key(prev: pl.DataFrame | None, new: pl.DataFrame, keys: list[str],
         raise error(f"the previous snapshot has no column '{missing[0]}': fix the keys, or refresh once in "
                     "snapshot mode")
     try:
-        both = pl.concat([prev, new], how="diagonal_relaxed")
+        both = without_128_bits(pl.concat([prev, new], how="diagonal_relaxed"))
     except Exception as e:  # noqa: BLE001
         raise error(f"the new rows do not fit the previous snapshot's types: {e}") from e
     prev_a, new_a = both.head(prev.height), both.tail(new.height)

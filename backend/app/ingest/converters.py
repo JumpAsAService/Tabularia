@@ -11,7 +11,8 @@ import logging
 
 import polars as pl
 
-from app.engine.dtypes import resolve_dtype
+from app.engine.dtypes import is_datetime, resolve_dtype, text_to_temporal_or_error
+from app.engine.polars_budget import refuse_full_disk
 from app.ingest.formats import FileFormat
 from app.ingest.models import IngestOptions
 
@@ -31,7 +32,10 @@ def _overrides(options: IngestOptions) -> dict[str, object] | None:
 def _cast(lf: pl.LazyFrame, overrides: dict[str, object] | None) -> pl.LazyFrame:
     if not overrides:
         return lf
-    return lf.with_columns([pl.col(c).cast(t) for c, t in overrides.items()])
+    schema = lf.collect_schema()
+    return lf.with_columns([
+        text_to_temporal_or_error(pl.col(c), t, c).alias(c) if schema.get(c) == pl.String and (t == pl.Date or is_datetime(t)) else pl.col(c).cast(t)
+        for c, t in overrides.items()])
 
 
 def _sink(lf: pl.LazyFrame, dst: str) -> None:
@@ -39,6 +43,7 @@ def _sink(lf: pl.LazyFrame, dst: str) -> None:
     try:
         lf.sink_parquet(dst)
     except Exception as e:  # noqa: BLE001
+        refuse_full_disk(e)
         logger.warning("sink_parquet streaming failed (%s), in-memory fallback", e)
         lf.collect(engine='streaming').write_parquet(dst)
 

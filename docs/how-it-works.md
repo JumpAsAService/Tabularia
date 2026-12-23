@@ -59,7 +59,7 @@ Each engine is a registry of implementations, one per operation:
 | Engine | id | Notes |
 |---|---|---|
 | **DuckDB** | `duckdb` | In the worker, spilling to disk. The default for new flows since 1.4.0. Full coverage. |
-| **Polars** | `polars` | In the worker, lazy and streaming. Full coverage. |
+| **Polars** | `polars` | In the worker, lazy and streaming, spilling to disk. Full coverage. |
 | **chDB** | `chdb` | Embedded ClickHouse, in the worker, in the image built with `WITH_CHDB=true`. Everything but `foreach`. |
 | **ClickHouse (external)** | `clickhouse` | Optional: the same dialect as chDB, on a remote server, enabled by `CLICKHOUSE_EXTERNAL__HOST`. Transport `s3` (the server reads and writes the parquet on the object storage) or `push` (a staging table and a streamed result). |
 | **BigQuery** | `bigquery` | Optional: GoogleSQL over temporary external tables on GCS, results through the Storage Read API, enabled by `BIGQUERY__PROJECT` and a service-account key. Everything but `foreach` and `median` inside `pivot`. |

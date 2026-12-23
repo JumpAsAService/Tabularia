@@ -395,8 +395,8 @@ def test_the_highest_value_is_the_same_from_the_footer_from_a_query_and_from_the
     seen = watched(storage, monkeypatch)
     from_footer = parts_write.highest(storage, BUCKET, CUR, column)
     assert from_footer == WANTED[column]
-    # a text's value is never taken from a footer, which may hold it cut short
-    assert seen["downloaded"] == ([CUR] if column == "name" else [])
+    # never from the footer: a text may be cut short there, and a NaN of a floating-point column is not said
+    assert seen["downloaded"] == ([CUR] if column in ("name", "ratio") else [])
 
     plain = CUR.replace("0000000a", "0000000b")
     without_statistics(storage, CURSORS, plain, tmp_path)

@@ -26,6 +26,8 @@ from typing import Any, Callable
 
 import polars as pl
 
+from app.engine import polars_sql
+
 SEVERITIES = ("warning", "error")
 MAX_SAMPLES = 5          # sample values per violated rule
 MAX_SAMPLE_CHARS = 80    # each cut here
@@ -90,6 +92,7 @@ class Ctx:
     schema: dict[str, pl.DataType]
     now: datetime
     snapshot_at: datetime | None
+    lf: pl.LazyFrame  # the data; an expression may add to it a column it computes on
 
     def col(self, r: dict, key: str = "column") -> str:
         name = r.get(key)
@@ -255,7 +258,7 @@ def _expression(r: dict, ctx: Ctx) -> Check:
     if not sql or not isinstance(sql, str):
         raise RuleError("the expression is empty")
     try:
-        expr = pl.sql_expr(sql)  # expressions only: no statements, no tables
+        ctx.lf, expr, _ = polars_sql.expression(ctx.lf, sql)  # expressions only: no statements, no tables
     except Exception as e:
         raise RuleError(f"invalid expression: {e}") from e
     # an «I don't know» outcome (null) is not a yes: the row violates
@@ -295,7 +298,7 @@ def evaluate(
     `snapshot_at`: when the data was produced (for the snapshot's freshness); absent =
     now, data just written."""
     ctx = Ctx(schema=dict(lf.collect_schema()), now=_naive_utc(now) or datetime.now(timezone.utc).replace(tzinfo=None),
-              snapshot_at=_naive_utc(snapshot_at))
+              snapshot_at=_naive_utc(snapshot_at), lf=lf)
     rules = [r for r in (document.get("rules") or []) if isinstance(r, dict)]
     results: dict[int, dict] = {}
     checks: dict[int, Check] = {}
@@ -314,7 +317,7 @@ def evaluate(
             # the check on the schema: no data read, but types and names are
             exprs = [e for e in (check.violations, check.observe) if e is not None]
             if exprs:
-                lf.select(exprs).collect_schema()
+                ctx.lf.select(exprs).collect_schema()
         except RuleError as e:
             results[i] = {**base, "passed": False, "error": str(e)}
             continue
@@ -327,6 +330,7 @@ def evaluate(
             checks[i] = check
             results[i] = base
 
+    lf = ctx.lf
     # ONE pass for all the counts
     rows = None
     aggregates = [pl.len().alias("__rows")]

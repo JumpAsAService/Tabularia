@@ -35,6 +35,7 @@ from pydantic import BaseModel, Field
 
 from app.core.config import get_settings
 from app.core.crypto import decrypt_secret
+from app.engine.dtypes import without_128_bits
 from app.ingest import file_templates as ft
 from app.ingest.converters import IngestError
 from app.ingest.models import CsvOptions
@@ -442,7 +443,7 @@ def ingest_sharepoint_to_parquet(
         if not frames:
             raise SharePointError("All the matching files are empty (header only)")
         try:
-            table = pl.concat(frames, how="diagonal_relaxed")
+            table = without_128_bits(pl.concat(frames, how="diagonal_relaxed"))
         except Exception as e:
             raise SharePointError(f"The files have columns with the same name but incompatible types: {e}") from e
         # the provenance goes LAST: with a union by name, a column that appears only in

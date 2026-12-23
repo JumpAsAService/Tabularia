@@ -279,6 +279,16 @@ runs the deploy; the product changes are in `CHANGELOG.md`.
      writer holds a row group in memory outside DuckDB's limit, some 20 bytes a cell, so up to about
      200 MB.
    - **Images:** the usual five change; `tabularia-stream` is still not published.
+   **New in the next release:** revision 0059, which only widens a column of the assistant's drafts.
+   - **The workers' queue becomes three:** read «From 1.5.x to the next release» below before
+     upgrading with a compose file or manifests of your own.
+   - **Polars 2.2** (from 1.41), for the installations that allow the engine; DuckDB stays the default.
+     No new variable: a sort, a join or an aggregation larger than the memory now spills in the
+     worker's `/tmp`, within the same `TMP_SIZE_LIMIT` as DuckDB. A few results change, all listed in
+     the changelog: look at the flows on Polars that use `%` or `//` on negative numbers, `round()` on
+     a decimal, or a random sample.
+   - **Several external ClickHouse servers:** optional, added in **Administration → Settings**. With one
+     server nothing changes.
 4. **SQL Server.** The published backend images no longer contain the SQL Server
    driver (since 1.1.1): it is Microsoft's, under Microsoft's licence, and an AGPL
    image cannot carry it. If you have SQL Server connections, build or extend the

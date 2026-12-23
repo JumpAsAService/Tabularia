@@ -37,8 +37,9 @@ from app.engine.base import (
     preview_rows,
 )
 from app.engine.cache import StepCache, plan_hashes, source_fingerprint
-from app.engine import parts
+from app.engine import parts, polars_budget
 from app.engine.context import OperationContext
+from app.engine.dtypes import without_128_bits
 from app.engine.exceptions import EngineError, OperationError
 from app.engine.operations import get_operation
 
@@ -110,6 +111,7 @@ class PolarsEngine(DeferredStepCache, Engine):
     def _session(self, direct: bool = False) -> Iterator[OperationContext]:
         """`direct`: the sources read in place on the object storage (what is read while
         someone waits: a preview, a count, a profile), when this engine can."""
+        polars_budget.apply()
         ctx = OperationContext(self.storage, direct=direct and self.direct)
         try:
             yield ctx
@@ -133,6 +135,7 @@ class PolarsEngine(DeferredStepCache, Engine):
 
             if was_interrupted(e):  # a superseded preview: do NOT redo it all in memory
                 raise
+            polars_budget.refuse_full_disk(e)
             logger.warning("sink_parquet streaming failed (%s), in-memory fallback", e)
             lf.collect(engine="streaming").write_parquet(path)
 
@@ -173,8 +176,12 @@ class PolarsEngine(DeferredStepCache, Engine):
             except EngineError:
                 raise
             except _POLARS_ERRORS as e:  # a Polars error on this operation
+                polars_budget.refuse_full_disk(e)
                 raise OperationError(op.type, i, str(e)) from e
-        return lf
+        try:
+            return without_128_bits(lf)
+        except _POLARS_ERRORS:  # a plan that does not hold: said by whoever runs it, as ever
+            return lf
 
     def _materialize(
         self,
@@ -203,6 +210,7 @@ class PolarsEngine(DeferredStepCache, Engine):
         except EngineError:
             raise
         except _POLARS_ERRORS as e:
+            polars_budget.refuse_full_disk(e)
             raise EngineError(f"Error while running the flow: {e}") from e
 
         self.storage.upload_file(path, self.cache.bucket, self.cache.object_key(final))
@@ -246,6 +254,7 @@ class PolarsEngine(DeferredStepCache, Engine):
             except EngineError:
                 raise
             except _POLARS_ERRORS as e:  # Polars errors at run time (lazy)
+                polars_budget.refuse_full_disk(e)
                 raise EngineError(f"Error while running the flow: {e}") from e
 
             truncated = df.height > limit
@@ -273,6 +282,7 @@ class PolarsEngine(DeferredStepCache, Engine):
             except EngineError:
                 raise
             except _POLARS_ERRORS as e:
+                polars_budget.refuse_full_disk(e)
                 raise EngineError(f"Error while running the flow: {e}") from e
 
     @staticmethod
@@ -337,6 +347,7 @@ class PolarsEngine(DeferredStepCache, Engine):
             try:
                 return int(lf.select(pl.len()).collect(engine="streaming").item())
             except _POLARS_ERRORS as e:
+                polars_budget.refuse_full_disk(e)
                 raise EngineError(f"Error while reading the data: {e}") from e
 
     @parts.said_when_a_part_is_gone
@@ -380,6 +391,7 @@ class PolarsEngine(DeferredStepCache, Engine):
                     except EngineError:
                         raise
                     except _POLARS_ERRORS as e:  # a node streaming does not support
+                        polars_budget.refuse_full_disk(e)
                         logger.warning("sink_csv streaming failed (%s), in-memory fallback", e)
                         lf_csv.collect(engine="streaming").write_csv(out_path)
                     if cap and os.path.getsize(out_path) > 0:
@@ -405,6 +417,7 @@ class PolarsEngine(DeferredStepCache, Engine):
             except EngineError:
                 raise
             except _POLARS_ERRORS as e:  # Polars errors at run time (lazy)
+                polars_budget.refuse_full_disk(e)
                 raise EngineError(f"Error while running the flow: {e}") from e
 
     # ── Run (materializes the whole output) ──────────────────────────────
@@ -427,6 +440,7 @@ class PolarsEngine(DeferredStepCache, Engine):
             except EngineError:
                 raise
             except _POLARS_ERRORS as e:  # Polars errors at run time (lazy)
+                polars_budget.refuse_full_disk(e)
                 raise EngineError(f"Error while running the flow: {e}") from e
 
             self.storage.upload_file(out_path, destination.bucket, destination.key)
