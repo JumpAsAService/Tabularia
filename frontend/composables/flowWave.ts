@@ -100,7 +100,7 @@ const pathOf = (root: Element, id: string) =>
   root.querySelector<SVGPathElement>(`.vue-flow__edge[data-id="${CSS.escape(id)}"] .vue-flow__edge-path`)
 
 /** Lights the edges and the nodes in their order, in `color`. `stop` takes it all away at once (a drag starts). */
-export function playWave(root: Element, wave: Wave, color: string, quiet: ReadonlySet<string> = new Set()): { step: number; stop: () => void } {
+export function playWave(root: Element, wave: Wave, color: string, quiet: ReadonlySet<string> = new Set(), times = 1): { step: number; stop: () => void } {
   const step = stepMs(wave.last)
   const going: { animation: Animation; copy?: Element }[] = []
   for (const [id, { at, back }] of wave.edges) {
@@ -124,7 +124,7 @@ export function playWave(root: Element, wave: Wave, color: string, quiet: Readon
     if (quiet.has(id)) continue
     const lit = `0 0 0 3px color-mix(in srgb, ${color} 60%, transparent), 0 0 20px color-mix(in srgb, ${color} 35%, transparent)`
     const node = nodeOf(root, id)
-    const animation = (cardOf(node) ?? node)?.animate([{ offset: 0.25, boxShadow: lit }], { duration: 480, delay: at * step, easing: 'ease-out' })
+    const animation = (cardOf(node) ?? node)?.animate([{ offset: 0.25, boxShadow: lit }], { duration: 480, delay: at * step, easing: 'ease-out', iterations: times })
     if (animation) going.push({ animation })
   }
   return { step, stop: () => { for (const { animation, copy } of going) { animation.cancel(); copy?.remove() } } }

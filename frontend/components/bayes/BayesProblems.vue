@@ -4,9 +4,10 @@
 // is in, its message in the person's language, and «Show in the graph», which selects that node on
 // the canvas and brings it into sight. Errors are what keeps a model from being saved; warnings
 // block nothing.
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { CircleAlert, CircleCheck, Crosshair, TriangleAlert } from 'lucide-vue-next'
+import CopyMark from '~/components/ui/CopyMark.vue'
 import { bayesNodeSlots, type BayesDoc } from '~/composables/bayesGraphEdits'
 import { bayesProblems } from '~/composables/bayesInspector'
 import { useBayesWords } from '~/composables/useBayesWords'
@@ -21,7 +22,19 @@ const emit = defineEmits<{ (e: 'show', id: string): void }>()
 const { t } = useI18n()
 const { labelOf, say, slotWords } = useBayesWords(() => props.doc)
 
-const list = computed(() => bayesProblems(props.findings, props.doc))
+const list = computed(() => {
+  // a finding has no id: what it says, and of what, tells it from the others while the list changes
+  const seen = new Map<string, number>()
+  return bayesProblems(props.findings, props.doc).map((p) => {
+    const what = `${p.finding.severity} ${p.finding.node} ${p.finding.slot ?? ''} ${p.finding.code}`
+    const n = (seen.get(what) ?? 0) + 1
+    seen.set(what, n)
+    return { ...p, key: `${what} ${n}` }
+  })
+})
+// the last problem gone while the list was on screen: the tick is drawn; a model that had none is only said to have none
+const solved = ref(false)
+watch(() => list.value.length, (n, was) => { solved.value = n === 0 && was > 0 })
 const errors = computed(() => list.value.filter(p => p.finding.severity === 'error').length)
 const warnings = computed(() => list.value.length - errors.value)
 
@@ -56,12 +69,12 @@ const exists = (id: string): boolean => props.doc.nodes.some(n => n.id === id) |
     </header>
 
     <div v-if="!list.length" class="none">
-      <CircleCheck :size="16" class="ic" aria-hidden="true" />
+      <CopyMark v-if="solved" done :size="16" class="ic" /><CircleCheck v-else :size="16" class="ic" aria-hidden="true" />
       <p>{{ t('bayes.editor.problems.none') }}</p>
     </div>
 
-    <ol v-else class="list">
-      <li v-for="(p, i) in list" :key="i" class="item" :class="[p.finding.severity === 'error' ? 'e' : 'w', { sel: !!p.owner && p.owner === selected }]">
+    <ol v-else v-rows class="list">
+      <li v-for="p in list" :key="p.key" class="item" :class="[p.finding.severity === 'error' ? 'e' : 'w', { sel: !!p.owner && p.owner === selected }]">
         <component :is="p.finding.severity === 'error' ? CircleAlert : TriangleAlert" :size="14" class="ic" aria-hidden="true" />
         <div class="body">
           <div class="where">

@@ -8,12 +8,13 @@
 //
 // Drawn as an SVG of a few rectangles and lines in the theme's tokens (the approved mockup's
 // drawing): it follows the five themes with no colour read at runtime.
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BarChart3, Dices, Pencil } from 'lucide-vue-next'
 import { useBayesPriorPreview } from '~/composables/bayesPriorPreview'
 import type { BayesPriorAnswer } from '~/composables/bayesPriorCore'
 import type { BayesPriorPlan } from '~/composables/bayesGraph'
+import { axisX, binBar, createPriorMorph, curvePaths, priorForm, type PriorAxes } from '~/composables/priorMorph'
 
 const props = defineProps<{
   plan: BayesPriorPlan | null
@@ -36,6 +37,7 @@ const props = defineProps<{
 const { t, locale } = useI18n()
 const preview = useBayesPriorPreview()
 const seed = ref(1)
+const clip = useId()
 
 const planKey = computed(() => (props.plan ? JSON.stringify(props.plan) : ''))
 watch([planKey, () => props.target, seed], () => {
@@ -80,35 +82,26 @@ const geometry = computed(() => {
   const y = a.y
   const x0 = x[0]!
   const x1 = x[x.length - 1]!
-  const span = x1 - x0 || 1
-  const sx = (v: number): number => ((v - x0) / span) * W
-  const plotH = H.value - TOP - BOTTOM
+  const ax: PriorAxes = { x0, x1, width: W, top: TOP, floor: H.value - BOTTOM }
+  const sx = (v: number): number => axisX(v, ax)
   let max = 0
   for (const v of y) if (Number.isFinite(v) && v > max) max = v
-  const sy = (v: number): number => TOP + plotH - (max > 0 ? Math.min(v / max, 1) : 0) * plotH
-  const floor = TOP + plotH
+  const share = Array.from(y, v => (max > 0 ? v / max : Number.isFinite(v) ? 0 : v))
   if (a.kind === 'histogram') {
-    const bars = []
-    for (let i = 0; i < y.length; i++) {
-      const left = sx(x[i]!)
-      const right = sx(x[i + 1]!)
-      const top = sy(y[i]!)
-      if (floor - top < 0.5) continue
-      bars.push({ x: left + 0.4, w: Math.max(right - left - 0.8, 0.6), y: top, h: floor - top })
-    }
-    return { kind: 'histogram' as const, bars, sx, floor, x0, x1 }
+    const bars = share.map((_, i) => ({ i, ...binBar(x, share, i, ax) })).filter(b => b.h >= 0.5)
+    return { kind: 'histogram' as const, bars, sx, floor: ax.floor, x0, x1, ax }
   }
-  let d = ''
-  let open = false
-  for (let i = 0; i < x.length; i++) {
-    const v = y[i]!
-    if (!Number.isFinite(v)) { open = false; continue }
-    d += `${open ? 'L' : 'M'}${sx(x[i]!).toFixed(2)} ${sy(v).toFixed(2)} `
-    open = true
-  }
-  const area = d ? `${d}L${W} ${floor} L0 ${floor} Z` : ''
-  return { kind: 'curve' as const, d, area, sx, floor, x0, x1 }
+  return { kind: 'curve' as const, ...curvePaths(x, share, ax), sx, floor: ax.floor, x0, x1, ax }
 })
+
+// the form before turns into the new one, on the new axes (composables/priorMorph.ts)
+const svg = ref<SVGSVGElement | null>(null)
+const morph = createPriorMorph()
+watch(() => props.target, () => morph.forget())
+watch(shown, (a) => {
+  if (!a) morph.forget()
+  else if (geometry.value) morph.to(svg.value, priorForm(a), geometry.value.ax)
+}, { flush: 'post', immediate: true })
 
 const marks = computed(() => {
   const a = shown.value
@@ -185,14 +178,18 @@ const headSub = computed(() => {
     </h4>
     <template v-if="shown && geometry">
       <div class="plotwrap">
-        <svg class="plot" :viewBox="`0 0 ${W} ${H}`" role="img" :aria-label="`${name}: ${quantileWords}`" preserveAspectRatio="none">
+        <svg ref="svg" class="plot" :viewBox="`0 0 ${W} ${H}`" role="img" :aria-label="`${name}: ${quantileWords}`" preserveAspectRatio="none">
+          <!-- a form on its way from wider axes stays inside the drawing -->
+          <defs><clipPath :id="clip"><rect x="-1" y="0" :width="W + 2" :height="H" /></clipPath></defs>
+          <g :clip-path="`url(#${clip})`">
           <template v-if="geometry.kind === 'histogram'">
-            <rect v-for="(b, i) in geometry.bars" :key="i" class="bar" :x="b.x" :y="b.y" :width="b.w" :height="b.h" />
+            <rect v-for="b in geometry.bars" :key="b.i" :data-bin="b.i" class="bar" :x="b.x" :y="b.y" :width="b.w" :height="b.h" />
           </template>
           <template v-else>
             <path class="area" :d="geometry.area" />
             <path class="curve" :d="geometry.d" vector-effect="non-scaling-stroke" />
           </template>
+          </g>
           <line class="floor" x1="0" :x2="W" :y1="geometry.floor" :y2="geometry.floor" vector-effect="non-scaling-stroke" />
           <line v-if="cuts.below" class="cut" x1="0.5" x2="0.5" :y1="TOP" :y2="geometry.floor" vector-effect="non-scaling-stroke" />
           <line v-if="cuts.above" class="cut" :x1="W - 0.5" :x2="W - 0.5" :y1="TOP" :y2="geometry.floor" vector-effect="non-scaling-stroke" />

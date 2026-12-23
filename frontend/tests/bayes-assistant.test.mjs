@@ -348,7 +348,9 @@ test('the page offers the tab only where the assistant is configured and the per
   const page = read('pages/bayes-model.vue')
   assert.match(page, /aiStatus\.value\?\.enabled && !!aiStatus\.value\.models\.length && !user\.value\?\.is_observer && mode\.value !== 'preview'/)
   assert.match(page, /<button v-if="aiAvailable" id="bt-assistant"/)
-  assert.match(page, /function applyAssistant \(fn: \(d: BayesDoc\) => void\) \{ editor\.edit\(\(d\) => \{ fn\(d\) \}, true\) \}/)
+  const applies = page.match(/function applyAssistant \(fn: \(d: BayesDoc\) => void\) \{\n[\s\S]*?\n\}/)?.[0] ?? ''
+  assert.match(applies, /editor\.edit\(\(d\) => \{ fn\(d\) \}, true\)/)
+  assert.equal(applies.match(/editor\./g)?.length, 1, 'one edit, and nothing else touches the model')
   assert.match(page, /@apply="applyAssistant"/)
   assert.match(page, /:read-only="readonly"/)
   // a node chosen on the canvas does not take the person away from the assistant

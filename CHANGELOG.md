@@ -37,6 +37,11 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   out of their field, a node's panel comes in from the node's side, the bar of the changes to save rises, the
   assistants' words fade in as they arrive, and a refused sign-in shakes its card once. Not from the keyboard, and
   not under reduced motion.
+- **The editor of a Bayesian model moves too.** A template is built in front of you; the curve of a prior turns into the
+  new one on the new axes, so that a wider prior is seen to widen; a node put in another box slides there and the view
+  follows it; a copy comes out of its original; the nodes that keep the model from being saved light up in red, those an
+  answer of the assistant has changed in the accent colour; the lines of the Stan program a change has written are tinted
+  for a moment.
 - **The Home reads itself again every 30 seconds**, all its widgets together (they had intervals of their own, from ten
   seconds to never), and at once when you come back to its tab. What is new shows: a new row and a number that has
   changed are tinted for a moment. The Queue, Flows, the workers, the Git state and the pods of a data API say what has

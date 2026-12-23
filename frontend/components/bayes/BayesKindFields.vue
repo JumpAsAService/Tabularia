@@ -9,6 +9,8 @@
 import { computed, reactive, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { CircleAlert, Plus, X } from 'lucide-vue-next'
+import { byHand } from '~/composables/lastPress'
+import { rowKey } from '~/composables/rowKeys'
 import Select from '~/components/ui/Select.vue'
 import BayesSlotField from '~/components/bayes/BayesSlotField.vue'
 import { bayesArgSymbol, bayesConstraintKey } from '~/composables/bayesEditorText'
@@ -133,10 +135,12 @@ const slotError = (path: string): string => {
 
 // ---------------------------------------------------------------- a linear predictor
 
+// the terms and the components a press adds or takes away make room for each other (`v-rows`)
+const slides = () => ({ items: ':scope > .term, :scope > .add', way: byHand() ? 0 as const : null })
 const terms = computed(() => ((props.node.terms ?? []) as Array<{ data: string, coef: BayesTemplateSlot }>).map((x, i) => {
   const data = props.doc.nodes.find(n => n.id === x.data)
   const pair = props.model?.pairs.some(p => p.node === id.value && p.term === i)
-  return { i, data: x.data, view: props.views.get(`terms[${i}].coef`), dataPath: `terms[${i}].data`, std: !!pair && !!data?.standardize, dataName: String(data?.name ?? data?.label ?? '') }
+  return { i, key: rowKey(x), data: x.data, view: props.views.get(`terms[${i}].coef`), dataPath: `terms[${i}].data`, std: !!pair && !!data?.standardize, dataName: String(data?.name ?? data?.label ?? '') }
 }))
 function setIntercept (text: string) {
   // an empty intercept is none: the sum starts with its first term
@@ -231,7 +235,7 @@ const stateNonCentred = computed(() => (props.node.form ?? 'non_centred') !== 'c
   </section>
 
   <!-- a linear predictor: the intercept and the terms -->
-  <section v-else-if="node.kind === 'linear_predictor'" class="sec">
+  <section v-else-if="node.kind === 'linear_predictor'" :key="node.id" v-rows="slides()" class="sec">
     <h3>{{ t('bayes.editor.fields.sum') }}</h3>
     <BayesSlotField
       v-if="interceptView"
@@ -252,7 +256,7 @@ const stateNonCentred = computed(() => (props.node.form ?? 'non_centred') !== 'c
         <Plus :size="13" aria-hidden="true" />{{ t('bayes.editor.fields.addIntercept') }}
       </button>
     </div>
-    <div v-for="x in terms" :key="x.i" class="term">
+    <div v-for="x in terms" :key="x.key" class="term">
       <div class="termhead">
         <span class="tn">{{ t('bayes.editor.fields.term', { n: x.i + 1 }) }}</span>
         <button type="button" class="mini icon" :aria-label="t('bayes.editor.fields.removeTerm', { n: x.i + 1 })" :title="t('bayes.editor.fields.removeTerm', { n: x.i + 1 })" @click="change(d => bayesRemoveTerm(d, id, x.i))">
@@ -373,7 +377,7 @@ const stateNonCentred = computed(() => (props.node.form ?? 'non_centred') !== 'c
 
   <!-- correlated effects: the components and their correlation -->
   <template v-else-if="node.kind === 'correlated_effects'">
-    <section class="sec">
+    <section :key="node.id" v-rows="slides()" class="sec">
       <h3>{{ t('bayes.editor.fields.components', { n: components.length }) }}</h3>
       <div v-for="c in components" :key="c.id" class="term">
         <div class="termhead">

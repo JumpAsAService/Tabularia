@@ -59,6 +59,7 @@ import {
 import { bayesOpenTemplate, bayesTemplate, type BayesOpenOptions, type BayesTemplate } from '~/composables/bayesTemplates'
 import CopyMark from '~/components/ui/CopyMark.vue'
 import { useSaved } from '~/composables/useSaved'
+import { bayesChanged } from '~/composables/bayesMotion'
 
 const { t, te } = useI18n()
 const route = useRoute()
@@ -115,9 +116,10 @@ function emptyModel (): BayesDoc {
   return { format_version: 1, plates: [{ id: 'rows', kind: 'rows', label: t('bayes.editor.newNode.rows') }], nodes: [], layout: { rows: { x: 260, y: 40, w: 760, h: 420 } } }
 }
 
-function reset () {
+/** `sameModel`: another version of the model on screen; its list of versions stays while it is read again. */
+function reset (sameModel = false) {
   detail.value = null
-  versions.value = []
+  if (!sameModel) versions.value = []
   shownVersion.value = null
   baseVersion.value = null
   savedName.value = null
@@ -137,9 +139,9 @@ function reset () {
 let openSeq = 0 // the answers of an address the person has left are dropped (a slow model must not overwrite the next one)
 async function openAddress (q: LocationQuery) {
   const mine = ++openSeq
-  reset()
-  loading.value = false
   const id = num(q.id)
+  reset(id !== null && id === modelId.value)
+  loading.value = false
   const version = num(q.version)
   const project = num(q.project)
   const tpl = typeof q.template === 'string' ? q.template : ''
@@ -272,7 +274,7 @@ function openModel (options: BayesOpenOptions) {
   galleryAsked.value = false
   galleryDismissed.value = true
   tab.value = 'inspector'
-  nextTick(() => canvas.value?.refit())
+  nextTick(() => { canvas.value?.refit(); canvas.value?.build() })
 }
 function cancelDialog () {
   dialogTemplate.value = null
@@ -353,6 +355,8 @@ async function save (): Promise<boolean> {
     if (out.kind === 'refused') {
       refused.value = out.errors
       tab.value = 'problems'
+      const held = new Set(findings.value.filter(f => f.severity === 'error').map(f => ownerOf(f.node)))
+      nextTick(() => canvas.value?.light([...held], 'var(--danger)', 2))
       toast.error(t(out.errors === 1 ? 'bayes.editor.store.refusedOne' : 'bayes.editor.store.refusedMany', { n: out.errors }))
     } else if (out.kind === 'stale') {
       stale.value = out.current
@@ -494,6 +498,8 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', browserWarning)
 
 const canvas = ref<InstanceType<typeof BayesCanvas> | null>(null)
 const palette = ref<InstanceType<typeof BayesPalette> | null>(null)
+/** The node a finding is on: a component's belongs to its node. */
+const ownerOf = (id: string) => id.split('.')[0]!
 const nodeOf = (id: string) => doc.value?.nodes.find(n => n.id === id)
 const labelOf = (id: string): string => nodeOf(id)?.label ?? doc.value?.plates.find(p => p.id === id)?.label ?? id
 
@@ -536,11 +542,12 @@ function add (kind: BayesPaletteKind, at: { x: number, y: number } | null, plate
     correlation: t('bayes.editor.newNode.correlation'),
   }))
   if (!id) return
+  canvas.value?.grows(id)
   selected.value = id
   tab.value = 'inspector'
   focusInspector(id)
   // in sight once Vue Flow has measured it
-  setTimeout(() => canvas.value?.bringIntoView(id), 120)
+  setTimeout(() => canvas.value?.bringIntoView(id, true), 120)
 }
 
 function remove (id: string) {
@@ -551,6 +558,7 @@ function remove (id: string) {
 function duplicate (id: string) {
   const nid = editor.edit(g => bayesDuplicateNode(g, id))
   if (!nid) return
+  canvas.value?.comesFrom(nid, id)
   selected.value = nid
   canvas.value?.focusNode(nid)
 }
@@ -603,7 +611,11 @@ function selectFromCanvas (id: string | null) {
 /** «Show in the graph»: the node selected and brought into sight; the list stays open. */
 function showInGraph (id: string) {
   selected.value = id
-  nextTick(() => canvas.value?.bringIntoView(id))
+  const f = findings.value.filter(x => ownerOf(x.node) === id)
+  nextTick(() => {
+    canvas.value?.bringIntoView(id, true)
+    canvas.value?.light([id], f.some(x => x.severity === 'error') ? 'var(--danger)' : 'var(--warning)', 2)
+  })
 }
 function toProblems () {
   tab.value = 'problems'
@@ -624,7 +636,13 @@ const assistantOpened = ref(false)
 watch(tab, (v) => { if (v === 'assistant') assistantOpened.value = true })
 watch(aiAvailable, (on) => { if (!on && tab.value === 'assistant') tab.value = 'inspector' })
 /** A proposal of the assistant: one change of the editor, as a typed one is (one Undo step). */
-function applyAssistant (fn: (d: BayesDoc) => void) { editor.edit((d) => { fn(d) }, true) }
+function applyAssistant (fn: (d: BayesDoc) => void) {
+  if (!doc.value) return
+  const was = JSON.parse(JSON.stringify(doc.value)) as BayesDoc
+  editor.edit((d) => { fn(d) }, true)
+  const changed = bayesChanged(was, doc.value)
+  nextTick(() => canvas.value?.light(changed, 'var(--accent)'))
+}
 
 const selectedKind = computed(() => (selected.value ? nodeOf(selected.value)?.kind : undefined))
 // the panel opens at 600 px for a node with a chart, where the canvas keeps 560 px (a window of 1400 px or more)

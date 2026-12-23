@@ -22,6 +22,8 @@ import {
   BAYES_STAN_PALETTE, bayesCssToHex, bayesHexIsLight, bayesStanPick, bayesMapIdentifiers, bayesMapTarget, bayesStanKind, bayesStanLines, bayesStanTokenizeLine,
   bayesStanUses, type BayesMapEntry, type BayesStanClass, type BayesStanView,
 } from '~/composables/bayesStanCode'
+import { linesAdded } from '~/composables/bayesMotion'
+import { NEWS_MS } from '~/composables/tint'
 import type { BayesStanProgram, BayesStanStatus } from '~/composables/bayesStanProgram'
 import type { BayesGraphFinding } from '~/composables/bayesGraph'
 import type { BayesDoc } from '~/composables/bayesGraphEdits'
@@ -282,13 +284,27 @@ watch([host, monaco], ([el, m]) => {
   else if (!el && editor) disposeEditor()
 }, { flush: 'post' })
 
+// The lines a change of the graph has written are tinted for a moment: the program is asked for by itself,
+// a moment after the change, and says what it did. Going from the graph's program to a stored one is not news.
+let fresh: Monaco.editor.IEditorDecorationsCollection | null = null
+let freshTimer: ReturnType<typeof setTimeout> | undefined
+function tellLines (lines: number[]) {
+  clearTimeout(freshTimer)
+  fresh?.clear()
+  if (!editor || !lines.length) return
+  fresh = editor.createDecorationsCollection(lines.map(line => ({ range: { startLineNumber: line, startColumn: 1, endLineNumber: line, endColumn: 1 }, options: { isWholeLine: true, className: 'stan-new' } })))
+  freshTimer = setTimeout(() => fresh?.clear(), NEWS_MS)
+}
+
 // a new program: its text in place, the view where it was
-watch(() => props.program?.text, (text) => {
+watch([() => props.program?.text, () => props.view] as const, ([text, now], [, before]) => {
   if (!editor || text === undefined || text === editor.getValue()) return
+  const was = editor.getValue()
   const view = editor.saveViewState()
   editor.getModel()?.setValue(text)
   if (view) editor.restoreViewState(view)
   markUses(false)
+  tellLines(now === 'live' && before === 'live' && was ? linesAdded(was, text) : [])
 })
 watch(() => [props.selected, props.program?.mapping], () => markUses(true))
 watch(theme, async () => {
@@ -297,6 +313,7 @@ watch(theme, async () => {
 })
 onBeforeUnmount(() => {
   if (copiedTimer) clearTimeout(copiedTimer)
+  clearTimeout(freshTimer)
   disposeEditor()
 })
 </script>
@@ -434,6 +451,10 @@ onBeforeUnmount(() => {
 }
 /* the selected node's lines and identifiers (Monaco draws them under its own classes) */
 .host :deep(.stan-line) { background: var(--tint-accent); }
+/* opacity alone moves: the tint is a layer behind the words */
+.host :deep(.stan-new) { background: color-mix(in srgb, var(--accent-2) 30%, transparent); opacity: 0; }
+@media (prefers-reduced-motion: no-preference) { .host :deep(.stan-new) { animation: stan-new 1.6s ease-out; } }
+@keyframes stan-new { from { opacity: 1; } }
 .host :deep(.stan-use) { border-radius: 3px; box-shadow: 0 0 0 1px var(--accent); background: var(--tint-accent); }
 
 .map { display: flex; flex-direction: column; gap: 6px; min-width: 0; }

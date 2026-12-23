@@ -28,7 +28,10 @@ import { bayesEdgeChoices, bayesDropTarget, bayesIsBox, type BayesEdgeChoice, ty
 import { bayesDistribution } from '~/composables/bayesCatalog'
 import { bayesArrowDirection, bayesKeyAction, bayesKeyScope, bayesMoveStep } from '~/composables/bayesEditorKeys'
 import { platformIsMac } from '~/composables/appKeys'
-import { lightEdge } from '~/composables/flowWave'
+import { buildFlow, lightEdge, playWave, runWave } from '~/composables/flowWave'
+import { byHand } from '~/composables/lastPress'
+import { reducedMotion, useNodeSlide } from '~/composables/useNodeSlide'
+import { bayesSlideFrom } from '~/composables/bayesMotion'
 import { focusNodeOf, focusOnCanvas } from '~/composables/nodeKeys'
 import type { BayesModel, BayesGraphFinding } from '~/composables/bayesGraph'
 import type { BayesTemplateGraph, BayesTemplateNode, BayesTemplateSlot } from '~/composables/bayesTemplates'
@@ -67,7 +70,7 @@ const FLOW_ID = 'bayes-canvas'
 const root = ref<HTMLElement | null>(null)
 const {
   fitView, zoomIn: vfZoomIn, zoomOut: vfZoomOut, viewport, setViewport, addSelectedNodes, removeSelectedNodes, getSelectedNodes,
-  getSelectedEdges, removeSelectedEdges, onNodeClick, onPaneClick, onNodesInitialized, findNode, getNodes, onNodeDrag, onNodeDragStop,
+  getSelectedEdges, removeSelectedEdges, onNodeClick, onPaneClick, onNodesInitialized, findNode, getNodes, onNodeDrag, onNodeDragStart, onNodeDragStop,
   onConnect, onConnectStart, onConnectEnd, onEdgeClick, onNodeContextMenu, screenToFlowCoordinate, onMoveEnd,
 } = useVueFlow(FLOW_ID)
 
@@ -222,7 +225,53 @@ const shape = computed(() => JSON.stringify([
 ]))
 const draw = () => bayesCanvasNodes(props.doc).map(n => ({ ...n, selected: n.id === props.selected }))
 const nodes = ref(draw())
-watch(shape, () => { nodes.value = draw() })
+// A node the inspector puts in another box, and the copy of one, slide to their place; what the hand
+// dropped is where the hand left it, and an undo or another document is there at once.
+const { slideNodes, dropSlide, finishSlide } = useNodeSlide(id => findNode(id))
+let bornFrom: { id: string, from: string } | null = null
+watch(() => [shape.value, props.restored] as const, ([, restored], [, before]) => {
+  const next = draw()
+  const born = bornFrom
+  bornFrom = null
+  const moves = restored === before && byHand()
+    ? bayesSlideFrom(new Map(getNodes.value.map(n => [n.id, { x: n.computedPosition.x, y: n.computedPosition.y }])), next, born)
+    : []
+  dropSlide()
+  const from = new Map(moves.map(m => [m.id, m.from]))
+  nodes.value = next.map(n => (from.has(n.id) ? { ...n, position: from.get(n.id)! } : n))
+  if (moves.length) nextTick(() => slideNodes(moves.map(m => ({ id: m.id, ...m.to })), follow(next, moves)))
+})
+/** The view goes with the selected node when its new place is out of sight. */
+function follow (next: ReturnType<typeof draw>, moves: { id: string }[]) {
+  const id = props.selected
+  if (!id || !moves.some(m => m.id === id)) return null
+  const at = { x: 0, y: 0 }
+  for (let n = next.find(x => x.id === id); n; n = next.find(x => x.id === n!.parentNode)) { at.x += n.position.x; at.y += n.position.y }
+  const by = outOfSight(id, at)
+  const vp = { ...viewport.value }
+  return by && ((k: number) => { setViewport({ x: vp.x + by.x * k, y: vp.y + by.y * k, zoom: vp.zoom }) })
+}
+onNodeDragStart(() => { finishSlide(); wave?.stop() })
+
+let wave: { stop: () => void } | null = null
+/** A light on these nodes, all at once: what was just changed in them, or (twice: they are red already) what keeps the model from being saved. */
+function light (ids: string[], color: string, times = 1) {
+  if (!ids.length || !root.value || document.hidden || reducedMotion()) return
+  wave?.stop()
+  wave = playWave(root.value, { nodes: new Map(ids.map(id => [id, 0])), edges: new Map(), last: 0 }, color, undefined, times)
+}
+/** A node just added grows in its place. Called right after the change, before it is drawn. */
+function grows (id: string) {
+  if (byHand()) nextTick(() => { if (root.value) buildFlow(root.value, runWave([]), { nodes: [id], edges: [] }) })
+}
+/** The copy comes out of the node it is a copy of. Called right after the change, before it is drawn. */
+function comesFrom (id: string, from: string) { bornFrom = { id, from } }
+/** A model just opened from a template is built in front of the person: the boxes, then the nodes from what they depend on. */
+function build () {
+  if (!root.value || !byHand() || document.hidden) return
+  const lines = edges.value.map(e => ({ id: e.id, source: e.source, target: e.target }))
+  buildFlow(root.value, runWave(lines), { nodes: [...props.doc.plates, ...props.doc.nodes].map(n => n.id), edges: lines.map(e => e.id) })
+}
 
 const selectedEdge = ref<string | null>(null)
 const edges = computed(() => {
@@ -292,18 +341,25 @@ function onCanvasResize () {
   setViewport({ x: vp.x + dw / 2, y: vp.y, zoom: vp.zoom })
   nextTick(() => bringIntoView(props.selected))
 }
-/** Pans the least that brings a node into sight (a node added, the selected node under a wider panel). */
-function bringIntoView (id: string | null) {
-  const n = id ? findNode(id) : undefined
-  if (!n || !root.value) return
+/** How far the view has to go to show a node that is, or will be, at `at`; null when it is in sight. */
+function outOfSight (id: string, at: { x: number, y: number }): { x: number, y: number } | null {
+  const n = findNode(id)
+  if (!n || !root.value) return null
   const vp = viewport.value
   const shift = (lo: number, hi: number, size: number, margin: number) => (hi > size - margin ? -(hi - size + margin) : lo < margin ? margin - lo : 0)
-  const left = n.computedPosition.x * vp.zoom + vp.x
-  const top = n.computedPosition.y * vp.zoom + vp.y
-  const dx = shift(left, left + (n.dimensions.width || BAYES_NODE_W) * vp.zoom, root.value.clientWidth, 24)
+  const left = at.x * vp.zoom + vp.x
+  const top = at.y * vp.zoom + vp.y
+  const x = shift(left, left + (n.dimensions.width || BAYES_NODE_W) * vp.zoom, root.value.clientWidth, 24)
   // the bottom keeps room for the minimap and the zoom buttons
-  const dy = shift(top, top + (n.dimensions.height || BAYES_NODE_H) * vp.zoom, root.value.clientHeight, 130)
-  if (dx || dy) setViewport({ x: vp.x + dx, y: vp.y + dy, zoom: vp.zoom })
+  const y = shift(top, top + (n.dimensions.height || BAYES_NODE_H) * vp.zoom, root.value.clientHeight, 130)
+  return x || y ? { x, y } : null
+}
+/** Pans the least that brings a node into sight (a node added, the selected node under a wider panel). */
+function bringIntoView (id: string | null, glide = false) {
+  const at = id ? findNode(id)?.computedPosition : undefined
+  const by = id && at ? outOfSight(id, at) : null
+  const vp = viewport.value
+  if (by) setViewport({ x: vp.x + by.x, y: vp.y + by.y, zoom: vp.zoom }, glide && byHand() ? { duration: 260 } : undefined)
 }
 
 // ---------------------------------------------------------------- selection
@@ -552,7 +608,7 @@ function viewCentre (): { x: number, y: number } {
   return screenToFlowCoordinate({ x: r.left + r.width / 2, y: r.top + r.height / 2 })
 }
 
-defineExpose({ focusNode, fit, refit, openNodeMenu, viewCentre, bringIntoView })
+defineExpose({ focusNode, fit, refit, openNodeMenu, viewCentre, bringIntoView, light, grows, comesFrom, build })
 
 // ---------------------------------------------------------------- the keys
 

@@ -8,9 +8,10 @@
 // A parameter, a latent state and correlated effects have charts of their priors (prior-preview):
 // beside the numbers in a panel of 600 px, under them in a narrow one; a card for each hyperprior the
 // arguments read. A computed value that needs no data has the chart of its values.
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AudioWaveform, Boxes, ChartScatter, CircleAlert, CircleDot, Database, Info, Rows3, Sigma, SquareFunction, TriangleAlert, Variable } from 'lucide-vue-next'
+import { byHand } from '~/composables/lastPress'
 import BayesIdentity from '~/components/bayes/BayesIdentity.vue'
 import BayesKindFields from '~/components/bayes/BayesKindFields.vue'
 import BayesPriorChart from '~/components/bayes/BayesPriorChart.vue'
@@ -61,6 +62,15 @@ const words = useBayesWords(() => props.doc)
 const { labelOf, say, typeWords, slotWords } = words
 
 const owner = (id: string): string => { const i = id.indexOf('.'); return i < 0 ? id : id.slice(0, i) }
+// Another node or box pressed: its fields come in from the side it is on, seen from the one before, as
+// the flow editor's do (NodePanel.vue); never from the keyboard.
+const root = ref<HTMLElement | null>(null)
+watch(() => props.selected, (id, was) => {
+  if (!id || !byHand()) return
+  const x = (n: string | null) => (n ? props.doc.layout[n]?.x : undefined)
+  const way = (x(id) ?? 0) >= (x(was) ?? -Infinity) ? 1 : -1
+  root.value?.animate([{ opacity: 0.3, transform: `translateX(${way * 10}px)` }, { opacity: 1, transform: 'none' }], { duration: 160, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' })
+}, { flush: 'post' })
 const nodeById = computed(() => new Map(props.doc.nodes.map(n => [n.id, n])))
 const node = computed<BayesTemplateNode | undefined>(() => (props.selected ? nodeById.value.get(props.selected) : undefined))
 const plate = computed(() => (props.selected ? props.doc.plates.find(p => p.id === props.selected) : undefined))
@@ -171,7 +181,7 @@ const nonCentred = computed(() => (plate.value?.form ?? 'non_centred') !== 'cent
 </script>
 
 <template>
-  <div class="insp">
+  <div ref="root" class="insp">
     <!-- nothing selected -->
     <div v-if="!node && !plate" class="empty">
       <p>{{ t('bayes.editor.inspector.empty') }}</p>

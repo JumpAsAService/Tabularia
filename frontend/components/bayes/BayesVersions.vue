@@ -33,8 +33,8 @@ const noteOf = (v: BayesVersionListed) => {
   <div class="vers">
     <p class="lead">{{ t('bayes.editor.versions.lead') }}</p>
     <p v-if="loading && !versions.length" class="none">{{ t('bayes.editor.versions.loading') }}</p>
-    <ol v-else class="list" :aria-label="t('bayes.editor.versions.title')">
-      <li v-for="v in list" :key="v.version" :class="{ shown: v.version === shown }">
+    <ol v-else v-rows="{ fresh: true }" class="list" :aria-label="t('bayes.editor.versions.title')">
+      <li v-for="v in list" :key="v.version" :data-key="v.version" :class="{ shown: v.version === shown }">
         <div class="top">
           <strong class="vn">v{{ v.version }}</strong>
           <span v-if="v.current" class="tag cur">{{ t('bayes.editor.versions.current') }}</span>
