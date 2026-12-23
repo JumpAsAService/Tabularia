@@ -32,6 +32,7 @@ export default {
     finishPlain: 'Liscia',
     finishGlass: 'Vetro',
     finishHoneycomb: "Nido d'ape",
+    finishBrutal: 'Neobrutalismo',
     light: 'Chiaro',
     dark: 'Scuro',
     engine: 'Motore preferito',

@@ -3,7 +3,7 @@
    texture and the sheen. It is chosen under the theme in the settings menu
    (composables/useFinish.ts) and lives on <html>:
 
-     data-finish="glass | honeycomb"   (absent = plain, the app as it was)
+     data-finish="glass | honeycomb | brutal"   (absent = plain, the app as it was)
      --finish-sheen: a number from 0 to 1, how strong the reflections are (set inline, 0.5 by default)
 
    Every finish is written from the theme's own tokens, so it follows the five themes with no
@@ -102,6 +102,31 @@
   --fin-page-base: color-mix(in srgb, var(--bg) 45%, var(--bg-soft));
 }
 
+/* ── Brutal ───────────────────────────────────────────────────────────────────
+   Neo-brutalism, and unlike the other two a shape as well as a material: no gradient, no
+   texture, solid fills, square corners, sharp borders in the ink colour and hard offset
+   shadows. The solid blocks of colour (top bar, active items, primary button) are the
+   theme's own primary fill, flattened; the sheen slider is how saturated they are
+   (0 leaves the theme's black and white structure alone). The text on a block follows
+   the same slider, --on-accent once the block is coloured. It reaches the tokens
+   (--radius, --shadow-1/2, --control-border) and the surfaces and controls listed in the
+   rules below; whatever a component hard-codes beyond them keeps its old shape. */
+:root[data-finish="brutal"] {
+  --fin-veil: calc(clamp(0, (0.5 - var(--fin-k)) / 0.15, 1) * 100%);   /* 100% = no colour yet */
+  --fin-inkstep: clamp(0, (var(--fin-k) - 0.425) * 1000, 1);           /* 0, then 1: the ink flips */
+  --fin-ink: color-mix(in srgb, var(--on-accent) calc(var(--fin-inkstep) * 100%), var(--text));
+  /* the first tenth of the primary gradient, stretched: a solid block of the theme's colour,
+     under a veil of the panel that thins out as the sheen rises */
+  --fin-block:
+    linear-gradient(color-mix(in srgb, var(--panel) var(--fin-veil), transparent), color-mix(in srgb, var(--panel) var(--fin-veil), transparent)),
+    var(--grad-accent) 0 0 / 1000% 100%;
+  --fin-base: var(--panel);
+  --fin-page-base: var(--bg);
+  --fin-lift: none;
+  --fin-edge: transparent;
+  --fin-line: var(--text);
+}
+
 /* The page: a fixed layer under everything (one paint, nothing to repaint on scroll).
    body and #__nuxt paint --bg in main.css, so they are let through. */
 :root[data-finish]::before {
@@ -168,7 +193,7 @@
    Asked for in the settings menu (data-finish-drift on <html>, off by default): the reflection a
    finish lays on the page wanders, a little and very slowly (a round in two minutes, some tens
    of pixels at the corners), so that nobody sees it move and the page is not quite the one of a
-   minute ago.
+   minute ago. Brutal has no reflection, and nothing runs there.
    The reflection leaves the page's fixed layer for one of its own (body::before: over the
    texture and the ground as before), a little larger than the window so
    its edges never show, and only that layer's transform changes: the layer is not painted
@@ -182,10 +207,10 @@
   66% { transform: translate3d(0.5%, 2%, 0) rotate(2deg) scale(1.02); }
 }
 @media (prefers-reduced-motion: no-preference) and (prefers-contrast: no-preference) {
-  :root[data-finish][data-finish-drift]::before {
+  :root[data-finish][data-finish-drift]:not([data-finish="brutal"])::before {
     background: var(--fin-page-tex), var(--fin-page-base);
   }
-  :root[data-finish][data-finish-drift] body::before {
+  :root[data-finish][data-finish-drift]:not([data-finish="brutal"]) body::before {
     content: "";
     position: fixed;
     inset: -8%;
@@ -228,4 +253,64 @@
   }
   /* no reflection left on the page: nothing to drift */
   :root[data-finish="glass"][data-finish-drift] body::before { content: none; }
+}
+
+/* The shape of brutal: off when more contrast is asked for. */
+@media not ((prefers-contrast: more) or (forced-colors: active)) {
+  :root[data-finish="brutal"] {
+    --radius: 0px;
+    --radius-control: 0px;
+    --radius-small: 0px;
+    --shadow-1: 2px 2px 0 var(--text);
+    --shadow-2: 4px 4px 0 var(--text);
+    --control-border: var(--text);
+  }
+  :root[data-finish="brutal"] :is(.card, .hw, .modal-card, .menu, .sel-panel, [role="dialog"], .tile, [data-fin="box"]) {
+    border: 2px solid var(--text);
+    border-radius: 0;
+    box-shadow: 3px 3px 0 var(--text);
+  }
+  /* a widget of the Home keeps its ink under the pointer; the small boxes with a corner of their own are square too */
+  :root[data-finish="brutal"] .board:not(.editing) .hw.hw:hover { border-color: var(--text); }
+  :root[data-finish="brutal"] :is(.searchbox, .segmented, .sc, .field) { border-radius: 0; }
+  :root[data-finish="brutal"] :is(.searchbox, .segmented) { border-color: var(--text); }
+  :root[data-finish="brutal"] :is(.topbar, .toolbar, .etb, .ddz-top, .rdz-top, .nbpage > .bar, [data-fin="bar"]) {
+    border-bottom: 2px solid var(--text);
+    box-shadow: 0 3px 0 var(--text);
+  }
+  :root[data-finish="brutal"] :is(.hw-head, .modal-head, [data-fin="head"], [data-fin="tabs"]) { border-bottom-width: 2px; border-radius: 0; }
+  :root[data-finish="brutal"] .topbar.topbar { background: var(--fin-block); } /* doubled: out-weighs the shared bars rule */
+  :root[data-finish="brutal"] .topbar :is(.brand, .navlink, .navlink:hover) { color: var(--fin-ink); }
+  :root[data-finish="brutal"] .topbar .navlink.on { background: var(--panel); color: var(--text); border-bottom-color: var(--text); box-shadow: none; }
+  :root[data-finish="brutal"] :is(.navitem.on, .viewtabs button.active) { background: var(--fin-block); color: var(--fin-ink); }
+  :root[data-finish="brutal"] .navitem.on .count { color: inherit; }
+  :root[data-finish="brutal"] .navlink.on:not(.topbar *) { background: var(--fin-block); color: var(--fin-ink); box-shadow: none; }
+  :root[data-finish="brutal"] button:not([role="switch"]) { border-color: var(--text); border-radius: 0; }
+  /* the hard shadow belongs to a button drawn as a box: the plain one and the named kinds. A button that is
+     only its text (a row's name, a crumb, a menu entry: a class of its own takes the border away) would get
+     two loose lines under and beside its words. */
+  :root[data-finish="brutal"] button:not([role="switch"]):is(:not([class]), [class=""], .primary, .mini, .danger, .danger-solid, .btn-link) {
+    box-shadow: 2px 2px 0 var(--text);
+  }
+  :root[data-finish="brutal"] button:not([role="switch"]):is(:not([class]), [class=""], .primary, .mini, .danger, .danger-solid, .btn-link):hover { border-color: var(--text); box-shadow: 3px 3px 0 var(--text); }
+  :root[data-finish="brutal"] button:not([role="switch"]):is(:not([class]), [class=""], .primary, .mini, .danger, .danger-solid, .btn-link):active { transform: translate(2px, 2px); box-shadow: none; }
+  :root[data-finish="brutal"] button:not([role="switch"]):disabled { box-shadow: none; }
+  :root[data-finish="brutal"] :is(button.primary, .btn-link) { background: var(--fin-block); color: var(--fin-ink); }
+  /* the top bar is one block of colour: what is pressed on it (its menus, its icons) is its ink, not
+     boxes of their own. The buttons of a menu opened from the bar are on a panel, and stay boxes. */
+  :root[data-finish="brutal"] .topbar button:not([role="switch"]):not(.menu *),
+  :root[data-finish="brutal"] .topbar button:not([role="switch"]):not(.menu *):hover {
+    border-color: transparent; box-shadow: none; background: transparent; color: var(--fin-ink);
+  }
+  /* a field inside a search box (a page's, the top bar's) has no border of its own: the box is the field */
+  :root[data-finish="brutal"] :is(select, textarea),
+  :root[data-finish="brutal"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([role="switch"]):not([class*="search"] *):not(.topbar *) {
+    border-radius: 0;
+    box-shadow: 2px 2px 0 var(--text);
+  }
+  :root[data-finish="brutal"] :is(select, textarea):focus,
+  :root[data-finish="brutal"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([role="switch"]):not([class*="search"] *):not(.topbar *):focus {
+    border-color: var(--text);
+    box-shadow: 3px 3px 0 var(--accent);
+  }
 }

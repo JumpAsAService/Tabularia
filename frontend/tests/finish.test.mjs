@@ -10,15 +10,15 @@ import vm from 'node:vm'
 
 register('./alias-hooks.mjs', import.meta.url)
 const m = await import('../composables/useFinish.ts')
-const GONE = ['carbon', 'titanium', 'marble', 'slate', 'aurora', 'glow', 'grain', 'brutal', 'retro']
+const GONE = ['carbon', 'titanium', 'marble', 'slate', 'aurora', 'glow', 'grain', 'retro']
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 
 test('finishOf accepts the known finishes and falls back to plain', () => {
-  for (const f of ['plain', 'glass', 'honeycomb']) assert.equal(m.finishOf(f), f)
+  for (const f of ['plain', 'glass', 'honeycomb', 'brutal']) assert.equal(m.finishOf(f), f)
   for (const bad of [null, undefined, '', 'wood', 'GLASS', 3, {}]) assert.equal(m.finishOf(bad), 'plain')
   // the ones the app had up to 1.5.4: whoever chose one is back on the plain app
   for (const gone of GONE) assert.equal(m.finishOf(gone), 'plain')
-  assert.deepEqual(m.FINISHES, ['plain', 'glass', 'honeycomb'])
+  assert.deepEqual(m.FINISHES, ['plain', 'glass', 'honeycomb', 'brutal'])
 })
 
 test('sheenOf clamps to 0-100, rounds to the step of 5, and defaults to 50', () => {
@@ -50,7 +50,7 @@ test('the anti-flash script and the composable give the same finish and sheen fo
   // composable sets at boot, or the reflections jump between the two
   const code = read('nuxt.config.ts').split('\n').find((l) => l.includes('tabularia-finish')).trim().replace(/^"|",?$/g, '')
   const stored = [null, '', '  ', 'abc', '0', '5', '50', '73', '100', '250', '-20', '1e2', 'NaN']
-  const finishes = [null, '', 'plain', 'wood', 'glass', 'honeycomb', ...GONE, 'GLASS']
+  const finishes = [null, '', 'plain', 'wood', 'glass', 'honeycomb', 'brutal', ...GONE, 'GLASS']
   for (const sheen of stored) {
     for (const finish of finishes) {
       const attrs = {}
@@ -114,14 +114,18 @@ test('the reflections drift only when asked for, and the anti-flash script agree
   assert.equal(m.driftOf(null), false) // off by default
 })
 
-test('every finish lays a reflection on the page, which can drift', () => {
+test('a finish can drift exactly when it lays a reflection on the page', () => {
   const css = read('assets/finishes.css')
   for (const f of m.FINISHES.filter((x) => x !== 'plain')) {
     const from = css.indexOf(`:root[data-finish="${f}"] {`)
     assert.ok(from >= 0, f)
     const block = css.slice(from, css.indexOf('\n}', from))
-    assert.match(block, /--fin-page-reflect:/, f)
+    assert.equal(/--fin-page-reflect:/.test(block), m.DRIFT_FINISHES.includes(f), f)
   }
+  assert.ok(!m.DRIFT_FINISHES.includes('plain'))
+  // the stylesheet leaves out the same finishes the menu does
+  const still = m.FINISHES.filter((f) => f !== 'plain' && !m.DRIFT_FINISHES.includes(f)).map((f) => `[data-finish="${f}"]`).join(', ')
+  assert.equal(css.split(`:root[data-finish][data-finish-drift]:not(${still})`).length - 1, 2)
   for (const f of GONE) assert.ok(!css.includes(`"${f}"`), f)
 })
 
@@ -142,9 +146,9 @@ test('the drift is a layer of its own that only moves, slowly and in steps, and 
   assert.ok(travel * (1 + 2 * inset / 100) + 3 < inset, 'the edges of the layer never come into the window')
 })
 
-test('the menu offers the switch only with a finish, and not with reduced motion', () => {
+test('the menu offers the switch only for a finish that can drift, and not with reduced motion', () => {
   const shell = read('components/AppShell.vue')
-  assert.match(shell, /<label v-if="finish !== 'plain'" class="drift-row">\s+<input type="checkbox" role="switch" :checked="drift"/)
+  assert.match(shell, /<label v-if="DRIFT_FINISHES\.includes\(finish\)" class="drift-row">\s+<input type="checkbox" role="switch" :checked="drift"/)
   assert.match(shell, /@media \(prefers-reduced-motion: reduce\), \(prefers-contrast: more\) \{\s+\.drift-row \{ display: none; \}/)
   for (const loc of ['en', 'it', 'fr', 'de', 'es']) assert.match(read(`i18n/locales/${loc}.ts`), /\n\s+drift: '[^']+',/, loc)
 })

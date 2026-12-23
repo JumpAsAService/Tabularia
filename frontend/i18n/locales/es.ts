@@ -32,6 +32,7 @@ export default {
     finishPlain: 'Liso',
     finishGlass: 'Vidrio',
     finishHoneycomb: "Panal",
+    finishBrutal: 'Neobrutalismo',
     light: 'Claro',
     dark: 'Oscuro',
     engine: 'Motor preferido',

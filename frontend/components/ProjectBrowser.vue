@@ -2159,7 +2159,7 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
 
     <!-- the folder's content: one sheet, rounded as the list tables of the other pages, with a ground of its
          own whatever the page behind it is -->
-    <section ref="sheet" class="sheet" data-tour="explore-sheet" :aria-label="current?.name ?? $t('projectBrowser.rootCrumb')">
+    <section ref="sheet" class="sheet" data-tour="explore-sheet" data-fin="box" :aria-label="current?.name ?? $t('projectBrowser.rootCrumb')">
       <!-- kind filter: the numbers say what is inside, before looking. The sheet's heading -->
       <div v-if="state !== 'loading' && segments.length > 1" v-roving.main.slide class="segs" data-tour="explore-filter" data-fin="head" role="radiogroup" :aria-label="$t('exploreKeys.kindFilter')">
         <button class="seg" role="radio" :aria-checked="kindFilter === null" :class="{ on: kindFilter === null }" @click="kindFilter = null">

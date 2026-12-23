@@ -32,6 +32,7 @@ export default {
     finishPlain: 'Glatt',
     finishGlass: 'Glas',
     finishHoneycomb: "Wabe",
+    finishBrutal: 'Neobrutalismus',
     light: 'Hell',
     dark: 'Dunkel',
     engine: 'Bevorzugte Engine',

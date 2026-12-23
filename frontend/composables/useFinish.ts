@@ -1,4 +1,4 @@
-// Surface finish: a material (glass, honeycomb) laid over the colour theme,
+// Surface finish: a material (glass, honeycomb, brutal) laid over the colour theme,
 // plus how strong its highlights are. On <html> it is a `data-finish` attribute (ABSENT for
 // «plain», the app as it is) and an inline `--finish-sheen` number from 0 to 1; the styles are in
 // assets/finishes.css; whether the page's reflections drift is a `data-finish-drift` attribute,
@@ -6,15 +6,17 @@
 // anti-flash script in nuxt.config, which must use the same keys and values.
 import { ref } from 'vue'
 
-export type Finish = 'plain' | 'glass' | 'honeycomb'
-export const FINISHES: Finish[] = ['plain', 'glass', 'honeycomb']
+export type Finish = 'plain' | 'glass' | 'honeycomb' | 'brutal'
+export const FINISHES: Finish[] = ['plain', 'glass', 'honeycomb', 'brutal']
 export const FINISH_STORAGE_KEY = 'tabularia-finish'
 export const SHEEN_STORAGE_KEY = 'tabularia-sheen'
 export const SHEEN_DEFAULT = 50
 export const SHEEN_STEP = 5
+/** The finishes that lay a reflection on the page, which can drift: not the plain app, nor brutal, flat by design. */
+export const DRIFT_FINISHES: Finish[] = ['glass', 'honeycomb']
 export const DRIFT_STORAGE_KEY = 'tabularia-finish-drift'
 
-/** A saved or chosen finish, or 'plain' when it is not a known one (the app had nine more up to 1.5.4). */
+/** A saved or chosen finish, or 'plain' when it is not a known one (the app had eight more up to 1.5.4). */
 export function finishOf(v: unknown): Finish {
   return typeof v === 'string' && (FINISHES as string[]).includes(v) ? (v as Finish) : 'plain'
 }

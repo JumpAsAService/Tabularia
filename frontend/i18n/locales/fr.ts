@@ -32,6 +32,7 @@ export default {
     finishPlain: 'Lisse',
     finishGlass: 'Verre',
     finishHoneycomb: "Nid d'abeille",
+    finishBrutal: 'Néo-brutalisme',
     light: 'Clair',
     dark: 'Sombre',
     engine: 'Moteur préféré',

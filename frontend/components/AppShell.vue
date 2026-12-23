@@ -355,8 +355,8 @@ onMounted(async () => {
                 @input="setSheen(Number(($event.target as HTMLInputElement).value))"
               />
             </div>
-            <!-- only with a finish, and not offered with reduced motion -->
-            <label v-if="finish !== 'plain'" class="drift-row">
+            <!-- only where the finish lays a reflection on the page, and not offered with reduced motion -->
+            <label v-if="DRIFT_FINISHES.includes(finish)" class="drift-row">
               <input type="checkbox" role="switch" :checked="drift" @change="setDrift(($event.target as HTMLInputElement).checked)" />
               {{ t('settings.drift') }}
             </label>

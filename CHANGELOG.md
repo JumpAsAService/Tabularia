@@ -13,9 +13,9 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   yet. Only the words change (Administration → Settings, the page of a model switched off, the
   refusals, the guides); the switch, `SEMANTIC__PREVIEW_ENABLED`, `semantic.previewEnabled` and the
   code `semantic_preview_off` stay as they are.
-- **The finishes are three: plain (the default), glass and honeycomb.** Carbon, titanium, marble, slate,
-  aurora, edge light, grain, neo-brutal and retro-future are gone; whoever had chosen one is back on
-  plain. The reflections' slider and their drift stay.
+- **The finishes are four: plain (the default), glass, honeycomb and neo-brutal.** Carbon, titanium, marble,
+  slate, aurora, edge light, grain and retro-future are gone; whoever had chosen one is back on plain.
+  The reflections' slider and their drift stay. Neo-brutal squares the corners the pages had left round.
 - **The interface shows where things go.** A new page's content settles into place; the mark of a chosen tab
   slides to it (the top bar, the editor, Runs, Administration and the other rows of tabs); the Home's widgets
   slide aside while they are arranged; «Tidy the flow» slides the nodes to their places; a node is ticked when

@@ -33,6 +33,7 @@ export default {
     finishPlain: 'Plain',
     finishGlass: 'Glass',
     finishHoneycomb: "Honeycomb",
+    finishBrutal: 'Neo-brutal',
     light: 'Light',
     dark: 'Dark',
     engine: 'Preferred engine',
