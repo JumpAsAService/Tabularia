@@ -1,0 +1,159 @@
+# Builds the image of the sample data (infrastructure/sampledb) for amd64 and arm64, checks
+# it, certifies that it holds no secrets, and pushes it to Docker Hub as
+# jumpasaservice/tabularia-sampledb:<version of Tabularia>. tabularia-installer downloads it
+# for who asks for the sample data.
+#
+# A release tag v1.2.0 publishes 1.2.0 (and 1.2.0-amd64, 1.2.0-arm64), beside the images of
+# release-images.yml. Run by hand (Actions → Sample data image → Run workflow) it builds the
+# chosen branch under the version given; with "publish" off it stops after the scans.
+
+name: Sample data image
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version of Tabularia it goes with, e.g. 1.5.4"
+        required: true
+      publish:
+        description: "Push to Docker Hub (off: build, test and scan only)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sample-image-${{ inputs.version || github.ref_name }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  REPO: jumpasaservice/tabularia-sampledb
+  PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
+
+jobs:
+  image:
+    name: sampledb ${{ matrix.arch }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    strategy:
+      fail-fast: true
+      matrix:
+        arch: [amd64, arm64]
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Version
+        id: version
+        env:
+          GIVEN: ${{ inputs.version || github.ref_name }}
+        run: |
+          if [[ ! "$GIVEN" =~ ^v?([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?)$ ]]; then
+            echo "::error::$GIVEN is not a version (MAJOR.MINOR.PATCH[-pre])"; exit 1
+          fi
+          echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          echo "IMAGE=$REPO:${BASH_REMATCH[1]}-$ARCH" >> "$GITHUB_ENV"
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: infrastructure/sampledb
+          platforms: linux/${{ matrix.arch }}
+          pull: true
+          no-cache: true
+          load: true
+          push: false
+          provenance: false
+          sbom: false
+          tags: ${{ env.IMAGE }}
+          labels: |
+            org.opencontainers.image.title=tabularia-sampledb
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.licenses=AGPL-3.0-only
+
+      - name: Smoke test
+        run: |
+          check() { if [[ "$2" != "$3" ]]; then echo "::error::$1 is '$2', expected '$3'"; exit 1; fi; }
+          check "user" "$(docker inspect -f '{{.Config.User}}' "$IMAGE")" "10001:10001"
+          check "architecture" "$(docker inspect -f '{{.Architecture}}' "$IMAGE")" "$ARCH"
+          # its own tests, as the installer runs it: read-only root, no privilege
+          docker run --rm --read-only --cap-drop ALL -e SAMPLEDB_REQUIRE_LIBS=1 --entrypoint python "$IMAGE" -m unittest \
+            test_scales test_generate_lifecycle test_generate_experiments test_generate_quotazioni \
+            test_seed_dashboard test_seed_experiments test_seed_flows test_seed_foundation test_seed_timeseries
+
+      - name: Licences of the packages
+        run: python3 .github/scripts/image_licence_check.py check --kind python "$IMAGE"
+
+      - name: Save the image for the scans
+        run: docker save "$IMAGE" -o image.tar
+
+      - name: Scan for your secrets (fingerprints)
+        env:
+          SECRET_FINGERPRINTS: ${{ secrets.SECRET_FINGERPRINTS }}
+        run: |
+          python3 -m venv /tmp/scan
+          /tmp/scan/bin/pip install --quiet --require-hashes -r .github/scripts/requirements.txt
+          /tmp/scan/bin/python .github/scripts/image_secret_scan.py scan image.tar
+
+      - name: Scan for live credentials (TruffleHog)
+        run: |
+          # as release-images.yml: every detector for what is verified, the cloud ones also for
+          # what could not be; quiet, since the output prints the credential and this log is public
+          TRUFFLEHOG_IMAGE=$(sed -n 's/^TRUFFLEHOG_IMAGE=//p' .github/scripts/trufflehog.env)
+          CLOUD_DETECTORS=$(sed -n 's/^CLOUD_DETECTORS=//p' .github/scripts/trufflehog.env)
+          scan() {
+            docker run --rm -v "$PWD:/w:ro" "$TRUFFLEHOG_IMAGE" docker --image file:///w/image.tar \
+              --fail --fail-on-scan-errors --no-update --json "$@" > found.json 2> trufflehog.log ||
+              { echo "::error::TruffleHog: $(wc -l < found.json) findings"; exit 1; }
+          }
+          scan --results=verified
+          scan --results=verified,unknown --include-detectors="$CLOUD_DETECTORS"
+
+      - name: Log in to Docker Hub
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          username: jumpasaservice
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Push
+        if: env.PUBLISH == 'true'
+        run: docker push "$IMAGE"
+
+  publish:
+    name: One name for both architectures
+    needs: image
+    if: github.event_name == 'push' || inputs.publish
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.image.outputs.version }}
+    steps:
+      - name: Log in to Docker Hub
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          username: jumpasaservice
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Join the architectures
+        run: |
+          docker buildx imagetools create -t "$REPO:$VERSION" "$REPO:$VERSION-amd64" "$REPO:$VERSION-arm64"
+          platforms=$(docker buildx imagetools inspect "$REPO:$VERSION" | grep -oE 'linux/(amd64|arm64)' | sort -u | tr '\n' ' ')
+          [[ "$platforms" == "linux/amd64 linux/arm64 " ]] || { echo "::error::platforms '$platforms'"; exit 1; }
+          echo "$REPO:$VERSION ($platforms)" >> "$GITHUB_STEP_SUMMARY"
