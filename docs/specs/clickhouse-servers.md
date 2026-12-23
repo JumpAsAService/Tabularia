@@ -1,8 +1,8 @@
 # Spec: several external ClickHouse servers (`clickhouse-servers`)
 
-Status: **draft, written on 2026-12-23, to be approved by the owner. Nothing is built.** The
-choices still open are in «Decisions for the owner», each with a proposal. What is described
-as today's behaviour was read in the code on the same day.
+Status: **approved by the owner on 2026-12-23, to be built after the consolidation under way.
+Nothing is built yet.** What is described as today's behaviour was read in the code on the same
+day.
 
 ## Objective
 
@@ -157,14 +157,14 @@ network policy on, its address goes into `networkPolicy.egressCIDRs` or `egressN
 chart works out the namespace of the default server alone, since it cannot read the panel's
 settings: the guide and the form say it, and the connection test finds it out.
 
-## Decisions for the owner
+## The owner's decisions (2026-12-23)
 
-| # | Question | Proposal |
+| # | Question | Decision |
 |---|---|---|
-| 1 | Where are the additional servers defined: panel only, or environment and chart too? | **Panel only.** One place, no migration. An installation that keeps everything in its values file would ask for the second: it can be added later without changing the ids |
-| 2 | May a server be reserved to some groups? | **Not in the first version:** allowed or stopped for everyone. It would be about cost, not about secrecy: the data is protected by Tabularia's own permissions in either case. It needs its own checks in every place an engine is chosen |
-| 3 | A server for «everything people look at» (dashboards, reports, views without an engine of their own)? | **Not in the first version:** each dataset can already say its engine. If it turns out to be what everyone does, one setting is enough |
-| 4 | When? | **After the consolidation under way**, so that the semantic models are not changed twice |
+| 1 | Where are the additional servers defined? | **In the panel only.** One place, no migration. The environment and the chart go on describing the default server alone; they can be added later without changing the ids |
+| 2 | May a server be reserved to some groups? | **No:** allowed or stopped for everyone. It would be about cost, not about secrecy: the data is protected by Tabularia's own permissions in either case |
+| 3 | A server for everything people look at (dashboards, reports, views without an engine of their own)? | **No:** each dataset can already say its engine |
+| 4 | When? | **After the consolidation**, so that the semantic models are not changed twice |
 
 ## Pieces
 
@@ -197,6 +197,8 @@ Each one is committed with its tests and leaves an installation with one server 
 
 ## Not doing
 
+- Additional servers from the environment or the chart, servers reserved to groups, one server for all
+  the dashboards (decisions 1, 2 and 3).
 - Choosing a server by load, or moving to another when one is off.
 - Joining, in one flow, data computed on two servers other than through the storage.
 - Managing the servers themselves: creating them, scaling them, their users and their limits.
