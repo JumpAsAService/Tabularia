@@ -633,7 +633,7 @@ watch(draft, async () => {
                   </div>
                 </template>
               </AgentSteps>
-              <MarkdownLite v-if="turn.text" :text="turn.text" />
+              <MarkdownLite v-if="turn.text" :text="turn.text" :live="turn.streaming" />
               <AgentQuestionCard
                 v-if="turn.questions?.length"
                 :questions="turn.questions"

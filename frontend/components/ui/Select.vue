@@ -8,6 +8,7 @@ import { ChevronDown, Check, Search } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import FlagIcon from '~/components/ui/FlagIcon.vue'
 import ConnIcon from '~/components/ui/ConnIcon.vue'
+import { byHand } from '~/composables/lastPress'
 
 const { t } = useI18n()
 
@@ -82,6 +83,9 @@ const triggerEl = ref<HTMLElement | null>(null)
 const panelEl = ref<HTMLElement | null>(null)
 const searchEl = ref<HTMLInputElement | null>(null)
 const panelStyle = ref<Record<string, string>>({})
+// it grows from the field it belongs to when a press opens it; a key opens it and closes it at once
+const up = ref(false)
+const moves = ref(false)
 
 const PANEL_MAX_H = 280
 
@@ -104,7 +108,8 @@ function positionPanel() {
     minWidth: `${r.width}px`,
     maxWidth: `${Math.max(r.width, Math.min(widest, room))}px`,
   }
-  if (below < PANEL_MAX_H + 8 && r.top > below) {
+  up.value = below < PANEL_MAX_H + 8 && r.top > below
+  if (up.value) {
     style.bottom = `${window.innerHeight - r.top + 4}px` // it opens upwards
   } else {
     style.top = `${r.bottom + 4}px`
@@ -128,11 +133,13 @@ const closeOnMove = () => close()
 
 async function openPanel() {
   if (props.disabled) return
+  moves.value = byHand()
+  positionPanel()
   open.value = true
   query.value = ''
   hi.value = norm.value.findIndex((o) => o.value === props.modelValue)
   await nextTick()
-  positionPanel()
+  if (!open.value) return
   if (searchable.value) searchEl.value?.focus()
   // scroll to the selected option
   panelEl.value?.querySelector('.sel-opt.active')?.scrollIntoView({ block: 'nearest' })
@@ -143,6 +150,7 @@ async function openPanel() {
 
 function close() {
   if (!open.value) return
+  moves.value = byHand()
   open.value = false
   document.removeEventListener('mousedown', onDocMousedown)
   window.removeEventListener('scroll', onScroll, true)
@@ -242,7 +250,8 @@ const flatIndex = (o: SelectOption) => filtered.value.indexOf(o)
          parent's scope, and a width a page sets on its <Select class="…"> applies. The
          panel still lives in <body>: its events never pass through the button -->
     <Teleport to="body">
-      <div v-if="open" ref="panelEl" class="sel-panel" :style="panelStyle" @mousedown.stop>
+      <Transition name="sel" :css="moves">
+      <div v-if="open" ref="panelEl" class="sel-panel" :class="{ up }" :style="panelStyle" @mousedown.stop>
         <div v-if="searchable" class="sel-search">
           <Search :size="13" class="sel-search-icon" />
           <input
@@ -290,6 +299,7 @@ const flatIndex = (o: SelectOption) => filtered.value.indexOf(o)
           <p v-else-if="!filtered.length" class="sel-empty">{{ $t('select.noResults') }}</p>
         </div>
       </div>
+      </Transition>
     </Teleport>
   </button>
 </template>
@@ -344,6 +354,16 @@ const flatIndex = (o: SelectOption) => filtered.value.indexOf(o)
   box-shadow: var(--shadow-2);
   padding: 4px;
 }
+/* the list unrolls out of the field and its options are read from the first frame; it goes with a
+   fade, quicker, and lets the pointer through at once */
+.sel-panel { transform-origin: 50% 0; }
+.sel-panel.up { transform-origin: 50% 100%; }
+.sel-enter-active { transition: opacity var(--dur-1) ease-out, transform var(--dur-2) var(--ease-out); }
+.sel-leave-active { transition: opacity var(--dur-1) ease-out; pointer-events: none; }
+.sel-enter-from { opacity: 0; transform: translateY(-6px) scaleY(0.92); }
+.sel-enter-from.up { transform: translateY(6px) scaleY(0.92); }
+.sel-leave-to { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .sel-enter-from, .sel-enter-from.up { transform: none; } }
 /* the search box stays still; only the list scrolls */
 .sel-search {
   display: flex;

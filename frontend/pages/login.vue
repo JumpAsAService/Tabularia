@@ -76,12 +76,21 @@ function onPasswordKey(e: KeyboardEvent) {
   if (typeof e.getModifierState === 'function') capsLock.value = e.getModifierState('CapsLock')
 }
 
+/** «No»: the card shakes its head once. Also after Enter: it is an answer, not a way. */
+function refuse() {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  card.value?.animate(
+    [0, -7, 6, -4, 2, 0].map((x) => ({ transform: `translateX(${x}px)` })),
+    { duration: 340, easing: 'ease-out', composite: 'add' },
+  )
+}
+
 async function onSubmit() {
   error.value = ''
   if (setup.value) {
     const problem = passwordProblem(password.value, rules.value)
-    if (problem) { error.value = t(problem.key, problem.values); return }
-    if (password.value !== confirm.value) { error.value = t('login.passwordsDiffer'); return }
+    if (problem) { error.value = t(problem.key, problem.values); refuse(); return }
+    if (password.value !== confirm.value) { error.value = t('login.passwordsDiffer'); refuse(); return }
   }
   busy.value = true
   try {
@@ -97,6 +106,7 @@ async function onSubmit() {
       : wait ? t('login.tooManyAttempts', { s: wait[1] }) : said
     // it is almost always the password: the focus goes back there, ready to type again
     await nextTick()
+    refuse()
     passwordEl.value?.select()
   } finally {
     busy.value = false

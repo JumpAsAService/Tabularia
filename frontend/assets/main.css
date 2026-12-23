@@ -1073,7 +1073,7 @@ optgroup { font-style: normal; color: var(--muted); }
   pointer-events: none;
 }
 .node-tick path, .copy-tick path { stroke-dasharray: 1; }
-.node.ticked .node-mark-nocache { right: 36px; } /* they share the corner */
+.node.ticked .node-mark-nocache, .node.failed .node-mark-nocache { right: 36px; } /* they share the corner */
 .tick-leave-active { transition: opacity var(--dur-1) ease-out; }
 .tick-leave-to { opacity: 0; }
 @media (prefers-reduced-motion: no-preference) {
@@ -1085,6 +1085,20 @@ optgroup { font-style: normal; color: var(--muted); }
     animation: tick-wave 0.3s var(--ease-out);
   }
 }
+/* the step the last run stopped at (FlowEditor, `fail`): the light that came along the flow goes out
+   here, in one red wave, and the border stays red with a cross until the next run */
+.node.failed, .foreach-box.failed { --tick: var(--danger); border-color: var(--danger); }
+.node.failed .node-tick:not(.node-cross) { display: none; }
+.node-cross { pointer-events: auto; }
+@media (prefers-reduced-motion: no-preference) {
+  .node-cross { animation: cross-in var(--dur-3) var(--ease-out) backwards; }
+  .node.failed::after, .foreach-box.failed::after {
+    content: ""; position: absolute; inset: -1px; pointer-events: none;
+    border: 2px solid var(--danger); border-radius: var(--radius); opacity: 0;
+    animation: tick-wave 0.42s var(--ease-out);
+  }
+}
+@keyframes cross-in { from { opacity: 0; transform: scale(0.6); } }
 @keyframes tick-draw { from { stroke-dashoffset: 1; } }
 @keyframes tick-wave { from { opacity: 0.9; } to { opacity: 0; transform: scale(1.08, 1.16); } }
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, inject } from 'vue'
-import { DatabaseZap, RefreshCw } from 'lucide-vue-next'
+import { DatabaseZap, RefreshCw, X } from 'lucide-vue-next'
 import { Handle, Position } from '@vue-flow/core'
 import { useI18n } from 'vue-i18n'
 import { opMeta } from '~/composables/useOpIcons'
@@ -17,6 +17,9 @@ const cached = computed(() => cachedNodes.has(props.id))
 
 // its result has just been copied there, after a preview
 const ticked = inject<Set<string>>('nodeTicked', new Set())
+// the last run stopped here: what the engine said
+const failures = inject<Map<string, string>>('nodeFailed', new Map())
+const failed = computed(() => failures.get(props.id))
 
 const isJoin = computed(() => props.data?.opType === 'join')
 const isUnion = computed(() => props.data?.opType === 'union')
@@ -33,7 +36,7 @@ const summary = computed(() => opSummary(props.data?.opType ?? '', props.data?.p
 <template>
   <div
     class="node node-op"
-    :class="{ 'node-join': needsRight, 'node-cached': cached, ticked: ticked.has(id) }"
+    :class="{ 'node-join': needsRight, 'node-cached': cached, ticked: ticked.has(id), failed: failed !== undefined }"
     :style="{ '--node-accent': meta.color }"
     data-tour="node-op"
   >
@@ -74,6 +77,7 @@ const summary = computed(() => opSummary(props.data?.opType ?? '', props.data?.p
     <span v-if="stats?.noCache" class="node-mark-nocache" :title="stats.noCache" role="img" :aria-label="stats.noCache"><RefreshCw :size="9" /></span>
 
     <NodeTick :on="ticked.has(id)" />
+    <span v-if="failed !== undefined" class="node-tick node-cross" :title="failed" role="img" :aria-label="$t('operationNode.failedHere')"><X :size="11" :stroke-width="3" /></span>
 
     <Handle id="out" type="source" :position="Position.Right" />
   </div>

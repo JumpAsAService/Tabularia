@@ -11,6 +11,8 @@ import Select from '~/components/ui/Select.vue'
 import { errMessage } from '~/composables/useApi'
 import { useFormat } from '~/composables/useFormat'
 import { useConfirm } from '~/composables/useConfirm'
+import { byHand } from '~/composables/lastPress'
+import { rowKey } from '~/composables/rowKeys'
 import {
   useFlows, type FlowTestOut, type TestExpected, type TestOutcome, type TestRule, type TestRuleKind, type TestSourceRows,
 } from '~/composables/useFlows'
@@ -79,6 +81,9 @@ async function run(testId?: number) {
     if (props.beforeRun && !(await props.beforeRun())) return // the draft is not saved: the tests would run on an older one
     const out = await flowsApi.runTests(props.flowId, testId)
     adopt(out)
+    // top to bottom, as the list is; past the tenth they come with it
+    const ran = new Set(out.map((o) => o.test_id))
+    told.value = new Map(tests.value.filter((x) => ran.has(x.id)).map((x, i) => [x.id, Math.min(i, 9)]))
     const failed = out.filter((o) => !o.passed).length
     if (failed) toast.error(t('flowTests.someFailed', { n: failed }, failed))
     else toast.success(t('flowTests.allPassed', { n: out.length }, out.length))
@@ -88,6 +93,8 @@ async function run(testId?: number) {
     running.value = null
   }
 }
+// the tests just run, each with its turn: its mark is drawn then (`.told`), and not when the list is opened again
+const told = ref(new Map<number, number>())
 const open = ref<number | null>(null) // the test whose outcome is shown rule by rule
 const outcomeOf = (x: FlowTestOut) => x.last_outcome
 
@@ -222,10 +229,10 @@ const canChange = computed(() => !props.readOnly && props.flowId !== null)
           <Select v-model="form.nodeId" :options="checkable" :aria-label="$t('flowTests.node')" />
         </div>
 
-        <fieldset class="ft-group">
+        <fieldset v-rows="byHand() ? 0 : null" class="ft-group">
           <legend>{{ $t('flowTests.expectations') }}</legend>
           <p v-if="!form.rules.length" class="ft-note">{{ $t('flowTests.noRules') }}</p>
-          <div v-for="(d, i) in form.rules" :key="i" class="ft-rule">
+          <div v-for="(d, i) in form.rules" :key="rowKey(d)" class="ft-rule">
             <Select v-model="d.kind" :options="kindOptions" :aria-label="$t('flowTests.ruleKind')" class="ft-kind" />
             <template v-if="d.kind === 'row_count'">
               <label class="ft-mini"><span>{{ $t('flowTests.min') }}</span><input v-model="d.min" type="text" inputmode="numeric" /></label>
@@ -282,8 +289,8 @@ const canChange = computed(() => !props.readOnly && props.flowId !== null)
         <li v-for="x in tests" :key="x.id" class="ft-item" :class="{ bad: outcomeOf(x) && !outcomeOf(x)!.passed }" data-testid="flow-tests-item">
           <div class="ft-row">
             <button type="button" class="ft-name" :aria-expanded="open === x.id" @click="open = open === x.id ? null : x.id">
-              <CheckCircle2 v-if="outcomeOf(x)?.passed" :size="15" class="ok" aria-hidden="true" />
-              <XCircle v-else-if="outcomeOf(x)" :size="15" class="ko" aria-hidden="true" />
+              <CheckCircle2 v-if="outcomeOf(x)?.passed" :key="`ok ${x.last_run_at}`" :size="15" class="ok" :class="{ told: told.has(x.id) }" :style="{ '--turn': told.get(x.id) }" aria-hidden="true" />
+              <XCircle v-else-if="outcomeOf(x)" :key="`ko ${x.last_run_at}`" :size="15" class="ko" :class="{ told: told.has(x.id) }" :style="{ '--turn': told.get(x.id) }" aria-hidden="true" />
               <span v-else class="ft-never" aria-hidden="true" />
               <strong>{{ x.name }}</strong>
               <span class="ft-meta">{{ nodeLabel(x.node_id) }}</span>
@@ -347,6 +354,13 @@ const canChange = computed(() => !props.readOnly && props.flowId !== null)
 .ft-add { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; }
 .ft-form-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .ft-form-actions button { display: inline-flex; align-items: center; gap: 5px; }
+@media (prefers-reduced-motion: no-preference) {
+  .told { animation: ft-told var(--dur-2) ease-out calc(var(--turn) * 40ms) backwards; }
+  /* the tick inside the circle, 8.5 units long */
+  .ok.told :deep(path:last-child) { stroke-dasharray: 9; animation: ft-tick var(--dur-3) var(--ease-out) calc(var(--turn) * 40ms + 60ms) backwards; }
+}
+@keyframes ft-told { from { opacity: 0; } }
+@keyframes ft-tick { from { stroke-dashoffset: 9; } }
 .ft-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .ft-item { border: 1px solid var(--border); border-radius: var(--radius); }
 .ft-item.bad { border-color: color-mix(in srgb, var(--danger) 55%, var(--border)); }

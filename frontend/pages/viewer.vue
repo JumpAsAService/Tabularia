@@ -15,6 +15,8 @@
 // names and types come from the datasource's metadata, never from a query).
 import { DEFAULT_ENGINE_OPTION } from '~/composables/useEngine'
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
+import { byHand } from '~/composables/lastPress'
+import { rowKey } from '~/composables/rowKeys'
 import { useI18n } from 'vue-i18n'
 import { useFormat } from '~/composables/useFormat'
 import { usePopover } from '~/composables/usePopover'
@@ -1187,6 +1189,7 @@ onMounted(async () => {
       <!-- panel of the on-the-fly transformations -->
       <aside class="cfg">
         <div
+          v-rows="byHand() ? 0 : null"
           class="cfg-sec vw-filters"
           :class="{ over: overFilters, armed: !!draggedField }"
           @dragover="onFiltersOver"
@@ -1196,7 +1199,7 @@ onMounted(async () => {
           <div class="cfg-head"><Filter :size="13" /> {{ $t('viewer.filtersTitle') }} <button class="add" :aria-label="$t('viewer.addFilter')" :title="$t('viewer.addFilter')" @click="addFilter"><Plus :size="13" aria-hidden="true" /></button></div>
           <p v-if="draggedField" class="muted small">{{ $t('viewer.dropFilterHint') }}</p>
           <p v-else-if="!filters.length" class="muted small">{{ $t('viewer.noFilters') }}</p>
-          <div v-for="(f, i) in filters" :key="i" class="frow">
+          <div v-for="(f, i) in filters" :key="rowKey(f)" class="frow">
             <Select v-model="f.column" :options="filterCols" :placeholder="$t('viewer.columnPlaceholder')" class="fc" />
             <Select v-model="f.operator" :options="FILTER_OPS" class="fo" />
             <template v-if="f.operator === 'between'">
@@ -1214,10 +1217,10 @@ onMounted(async () => {
           </div>
         </div>
 
-        <div class="cfg-sec">
+        <div v-rows="byHand() ? 0 : null" class="cfg-sec">
           <div class="cfg-head"><Sigma :size="13" /> {{ $t('viewer.computedFieldsTitle') }} <button class="add" :aria-label="$t('viewer.addComputed')" :title="$t('viewer.addComputed')" @click="addComputed"><Plus :size="13" aria-hidden="true" /></button></div>
           <p class="muted small">{{ $t('viewer.computedFieldsHint', { engine }) }}</p>
-          <div v-for="(c, i) in computedFields" :key="i" class="crow">
+          <div v-for="(c, i) in computedFields" :key="rowKey(c)" class="crow">
             <div class="crow-top">
               <input v-model="c.name" type="text" class="cn" :placeholder="$t('viewer.fieldNamePlaceholder')" />
               <button class="rm" :aria-label="$t('viewer.removeComputed')" :title="$t('viewer.removeComputed')" @click="computedFields.splice(i, 1)"><X :size="13" aria-hidden="true" /></button>

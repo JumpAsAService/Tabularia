@@ -4,13 +4,17 @@
 // the columns are the {{column}} placeholders).
 import { Handle, Position } from '@vue-flow/core'
 import { NodeResizer } from '@vue-flow/node-resizer'
-import { Repeat } from 'lucide-vue-next'
+import { computed, inject } from 'vue'
+import { Repeat, X } from 'lucide-vue-next'
 
-defineProps<{ id: string; data: any }>()
+const props = defineProps<{ id: string; data: any }>()
+// the last run stopped here: what the engine said
+const failures = inject<Map<string, string>>('nodeFailed', new Map())
+const failed = computed(() => failures.get(props.id))
 </script>
 
 <template>
-  <div class="foreach-box">
+  <div class="foreach-box" :class="{ failed: failed !== undefined }">
     <!-- resize handles on edges and corners -->
     <NodeResizer
       :min-width="280"
@@ -27,6 +31,8 @@ defineProps<{ id: string; data: any }>()
       {{ $t('foreachNode.title') }}
       <span class="muted hint">{{ $t('foreachNode.hint') }}</span>
     </div>
+
+    <span v-if="failed !== undefined" class="node-tick node-cross" :title="failed" role="img" :aria-label="$t('operationNode.failedHere')"><X :size="11" :stroke-width="3" /></span>
 
     <Handle id="out" type="source" :position="Position.Right" />
   </div>

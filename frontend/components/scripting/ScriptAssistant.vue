@@ -255,7 +255,7 @@ function onKey(e: KeyboardEvent) {
         </div>
         <div class="sa-a" role="group" :aria-label="$t('aiCompliance.assistantLabel')">
           <AiSpeaker who="ai" :model="aiModelLabel(status, turn.model)" />
-          <MarkdownLite v-if="turn.text" :text="turn.text" />
+          <MarkdownLite v-if="turn.text" :text="turn.text" :live="turn.streaming" />
           <p v-if="turn.streaming" class="sa-activity"><LoaderCircle :size="12" class="spin" /> {{ $t('scriptAssistant.working') }}</p>
           <p v-if="turn.error" class="sa-note err"><CircleAlert :size="13" /> <span>{{ turn.error }}</span></p>
           <div v-if="turn.proposal" class="sa-proposal" :class="turn.outcome">

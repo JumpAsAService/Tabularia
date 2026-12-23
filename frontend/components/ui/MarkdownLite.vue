@@ -3,16 +3,24 @@
 // HTML: a model's text is not trusted, and here there is no point where it could become
 // markup. It covers what a model really writes: paragraphs, headings, lists, GFM tables,
 // code blocks and fragments, bold and italic. The rest stays text.
-import { computed, defineComponent, h, type PropType } from 'vue'
+import { computed, defineComponent, h, provide, inject, type PropType } from 'vue'
 
-const props = defineProps<{ text: string }>()
+// `live`: the text is being written. Its words then fade in as they come, each once and where it will
+// stay; what is there already never moves nor fades again. A text opened later is there at once.
+const props = defineProps<{ text: string; live?: boolean }>()
+const written = props.live
+provide('mdWritten', written)
 
 // inline fragments as nodes: never HTML from a string
 const MdInline = defineComponent({
   name: 'MdInline',
   props: { parts: { type: Array as PropType<{ t: string; v: string }[]>, required: true } },
   setup(p) {
-    return () => p.parts.map((x) => (x.t === 'b' ? h('strong', x.v) : x.t === 'i' ? h('em', x.v) : x.t === 'code' ? h('code', { class: 'md-code' }, x.v) : x.v))
+    // a word per element, by its place: the next words are added after it. Bold, italic and code are
+    // told only once their closing mark has come, when their words have been read already: at once.
+    const words = inject('mdWritten', false)
+    const plain = (v: string) => (words ? (v.match(/\s*\S+\s*/g) ?? [v]).map((w) => h('span', { class: 'md-w' }, w)) : v)
+    return () => p.parts.flatMap((x) => (x.t === 'b' ? h('strong', x.v) : x.t === 'i' ? h('em', x.v) : x.t === 'code' ? h('code', { class: 'md-code' }, x.v) : plain(x.v)))
   },
 })
 
@@ -117,6 +125,10 @@ const blocks = computed<Block[]>(() => {
 .md { font-size: 13.5px; line-height: 1.55; color: var(--text); overflow-wrap: anywhere; }
 .md :deep(p), .md p { margin: 0 0 10px; max-width: 72ch; }
 .md > :last-child { margin-bottom: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .md :deep(.md-w) { animation: md-word 0.28s ease-out; }
+}
+@keyframes md-word { from { opacity: 0; } }
 .md-h { margin: 14px 0 6px; font-size: 14px; font-weight: 600; }
 .md ul, .md ol { margin: 0 0 10px; padding-left: 20px; max-width: 72ch; }
 .md li { margin: 2px 0; }

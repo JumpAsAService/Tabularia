@@ -402,7 +402,7 @@ function stepLabel(s: Step): string {
               <ExpandBody><div v-if="s.table && s.open" class="fa-table"><DataGrid :result="s.table" /></div></ExpandBody>
             </li>
           </ol>
-          <MarkdownLite v-if="turn.text" :text="turn.text" />
+          <MarkdownLite v-if="turn.text" :text="turn.text" :live="turn.streaming" />
           <p v-if="turn.streaming" class="fa-activity"><LoaderCircle :size="12" class="spin" /> {{ $t('flowAssistant.working') }}</p>
           <p v-if="turn.error" class="fa-note err"><CircleAlert :size="13" /> <span>{{ turn.error }}</span></p>
           <!-- read from the canvas, not from the model's words: no threshold changes without the person seeing it -->

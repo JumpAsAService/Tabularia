@@ -31,7 +31,12 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   from its side. The cards of a flow group, the Viewer's fields and columns make room for the one you drop; a group
   that runs sends a light from a finished step to the next; a job goes up from the ones waiting to the ones running;
   «Arrange» slides the tables of a semantic model; a column a step adds is tinted for a moment; the test of a
-  connection draws its tick. Not from the keyboard, and not under reduced motion.
+  connection draws its tick. A run that fails marks the step that failed, in red, until you change it or run again;
+  the tests of a flow are ticked in order; the rows of a step's form, of the filters and of the rules make room for
+  each other; on the cluster's map a pod grows in, closes up, or beats once when it restarts; the choice lists open
+  out of their field, a node's panel comes in from the node's side, the bar of the changes to save rises, the
+  assistants' words fade in as they arrive, and a refused sign-in shakes its card once. Not from the keyboard, and
+  not under reduced motion.
 - **A report or an export no longer waits behind a long run.** The workers' queue is split in three: `runs`
   (runs, imports), `documents` (reports, dashboards as PDF, exports, e-mails with documents) and `maintenance`
   (the periodic clean-up), each with its worker; the previews keep theirs. The chart adds `documentsWorker`

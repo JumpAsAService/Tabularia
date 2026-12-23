@@ -12,9 +12,12 @@ export interface RowsOptions {
   way?: RowsWay
   /** the row just dropped: it is where the hand left it */
   held?: string | null
+  /** the new ones grow in their place while they fade in (small things: the cluster's pods) */
+  grow?: boolean
 }
 
 export const ROW_FADE_MS = 150
+const GROW_MS = 260
 /** --dur-arrive and --ease-out (assets/main.css) */
 export const PAGE_MS = 200
 const PAGE_PX = 14
@@ -31,7 +34,7 @@ const CHILDREN = ':scope > *'
 export const rowSpots = (list: HTMLElement, items = CHILDREN) => spotsOf(list, items)
 
 /** After the change is on the page; `before` was read just before it. */
-export function moveRows(list: HTMLElement, before: Spots, { items = CHILDREN, way = 0, held = null }: RowsOptions = {}) {
+export function moveRows(list: HTMLElement, before: Spots, { items = CHILDREN, way = 0, held = null, grow = false }: RowsOptions = {}) {
   if (way === null || !before.size || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
   const after = spotsOf(list, items)
   if (!after.size || !rowsChanged(before.keys(), after.keys())) return
@@ -42,6 +45,8 @@ export function moveRows(list: HTMLElement, before: Spots, { items = CHILDREN, w
   slideBoard(list, before, held, items)
   for (const el of list.querySelectorAll<HTMLElement>(items)) {
     const id = el.dataset.widget ?? el.dataset.key ?? el
-    if (!before.has(id) && id !== held) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ROW_FADE_MS, easing: 'ease' })
+    if (before.has(id) || id === held) continue
+    if (grow) el.animate([{ opacity: 0, transform: 'scale(0.4)' }, { opacity: 1, transform: 'none' }], { duration: GROW_MS, easing: EASE })
+    else el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ROW_FADE_MS, easing: 'ease' })
   }
 }

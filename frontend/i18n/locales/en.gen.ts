@@ -2644,6 +2644,7 @@ export default {
     "transformsGroup": "Transforms"
   },
   "operationNode": {
+    "failedHere": "The run stopped at this step",
     "joinLabel": "{how} join",
     "operationFallback": "operation",
     "paramCount": "no parameters | {n} parameter | {n} parameters",

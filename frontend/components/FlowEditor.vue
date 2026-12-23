@@ -18,6 +18,7 @@ import { useTicks } from '~/composables/useTicks'
 import { removedByDeleteKey, focusNodeOf, focusOnCanvas } from '~/composables/nodeKeys'
 import { FIRST_PAUSE_MS, nextPause } from '~/composables/waits'
 import { knownError } from '~/composables/knownErrors'
+import { failedNodeId } from '~/composables/failedStep'
 import { useAuth } from '~/composables/useAuth'
 import { usePreviewSlots, isSuperseded } from '~/composables/usePreviewSlots'
 import { useFlowPresence } from '~/composables/useFlowPresence'
@@ -345,6 +346,10 @@ provide('nodeCached', cachedNodes)
 // run has succeeded, a step whose copy a preview has just put in the cache ──
 const { ticked: tickedNodes, tick } = useTicks(STATUS_OK_MS)
 provide('nodeTicked', tickedNodes)
+// The step the last run stopped at, with what the engine said of it: marked until the next run, or
+// until the step itself changes
+const failedNodes = reactive(new Map<string, string>())
+provide('nodeFailed', failedNodes)
 let cacheAsked = ''
 let cacheTimer: number | undefined
 let cacheLateTimer: number | undefined
@@ -2128,6 +2133,7 @@ function patchSelected(patch: Record<string, any>) {
     patch = { ...patch, importMissing: undefined }
   }
   updateNodeData(selectedId.value, patch)
+  failedNodes.delete(selectedId.value)
   const step = findNode(selectedId.value)
   if (STEP_TYPES.has(step?.type ?? '')) {
     // a Script, Container or model node's settings change nothing before it: its columns and those
@@ -3462,6 +3468,19 @@ function succeed(ids: string[]) {
   if (!going) return tick(ids)
   for (const id of ids) setTimeout(() => tick([id]), going.at(id))
 }
+/** A run has failed: the light goes along what led to the step it stopped at, and goes out there. An error that
+    names no step, or one that two steps answer to, marks nothing: the bar says it as before. */
+function fail(ends: string[], error: string | null | undefined) {
+  const id = failedNodeId(getNodes.value, getEdges.value, ends, error)
+  if (!id) return
+  const mark = () => { if (findNode(id)) failedNodes.set(id, error ?? '') }
+  const nodes = getNodes.value.map((n) => ({ id: n.id, position: n.position, parentNode: n.parentNode }))
+  const along = upstreamEdgeIds(nodes, chainEdges(), id)
+  const going = waveAlong(getEdges.value.filter((e) => along.has(e.id)), 'var(--accent)', [id])
+  if (!going) return mark()
+  const token = pollToken
+  setTimeout(() => { if (token === pollToken) mark() }, going.at(id))
+}
 onNodeDragStart(() => wave?.stop())
 /** Follows a run to its end: the edges move meanwhile. */
 async function following<T>(poll: () => Promise<T>): Promise<T> {
@@ -3525,6 +3544,7 @@ async function executeRun(publish: PublishSpec | null) {
   runDialogError.value = ''
   busy.value = true // only for the length of the LAUNCH: the canvas stays usable during the run
   pollToken++ // new cycle: the earlier runs' polls stop
+  failedNodes.clear()
   try {
     if (flowId.value !== null) {
       // path with history: the gateway records the run and publishes the output
@@ -3566,6 +3586,7 @@ async function executeOrchestration() {
   if (dirty.value && !(await saveFlow())) return
   busy.value = true
   pollToken++
+  failedNodes.clear()
   try {
     const { run_id } = await flowsApi.runNow(flowId.value!, 'development', runsDraft(!observerOnly.value, hasUnpublished.value, gitManaged.value))
     setStatus(t('flowEditor.orchestrationStarted'), 'busy')
@@ -3601,6 +3622,7 @@ async function pollOrchestration(runId: number) {
       return
     }
     if (run.status === 'FAILURE') {
+      fail(outputNodes().map((n) => n.id), run.error)
       setStatus(t('flowEditor.orchestrationError', { error: run.error ? knownError(run.error, t) : t('flowEditor.unknownError') }), 'error')
       return
     }
@@ -3663,6 +3685,7 @@ async function executeOutputRuns() {
   runDialogError.value = ''
   busy.value = true
   pollToken++ // new cycle: the earlier runs' polls stop
+  failedNodes.clear()
   try {
     for (const node of outputNodes()) {
       const label = describeOutput(node).label
@@ -3798,6 +3821,8 @@ async function pollRun(runId: number, label = '', nodeId = '') {
       return
     }
     if (run.status === 'FAILURE') {
+      // a trial e-mail names no Output: nothing is marked
+      fail(nodeId ? [nodeId] : outputNodes().length ? [] : [leafNodeId(getNodes.value, getEdges.value)], run.error)
       setStatus(`${prefix}${t('flowEditor.errorInline', { error: knownError(run.error, t) })}`, 'error')
       return
     }
@@ -3817,6 +3842,7 @@ async function pollTask(id: string) {
       return
     }
     if (st.status === 'FAILURE') {
+      fail([leafNodeId(getNodes.value, getEdges.value)], st.error)
       setStatus(t('flowEditor.errorGeneric', { error: st.error }), 'error')
       return
     }

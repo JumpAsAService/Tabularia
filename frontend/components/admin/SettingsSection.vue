@@ -567,13 +567,15 @@ const zones = computed(() => {
       <option v-for="z in zones" :key="z" :value="z" />
     </datalist>
 
-    <div v-if="changeCount" class="bar" role="region" :aria-label="$t('engineSettings.pendingRegion')">
-      <span>{{ $t('engineSettings.changes', { n: changeCount }, changeCount) }}</span>
-      <button type="button" :disabled="saving" @click="cancel">{{ $t('engineSettings.cancel') }}</button>
-      <button type="button" class="primary" :disabled="saving || notSavable" @click="save">
-        <LoaderCircle v-if="saving" :size="13" class="spin" /> {{ $t('engineSettings.save') }}
-      </button>
-    </div>
+    <Transition name="savebar">
+      <div v-if="changeCount" class="bar" role="region" :aria-label="$t('engineSettings.pendingRegion')">
+        <span>{{ $t('engineSettings.changes', { n: changeCount }, changeCount) }}</span>
+        <button type="button" :disabled="saving" @click="cancel">{{ $t('engineSettings.cancel') }}</button>
+        <button type="button" class="primary" :disabled="saving || notSavable" @click="save">
+          <LoaderCircle v-if="saving" :size="13" class="spin" /> {{ $t('engineSettings.save') }}
+        </button>
+      </div>
+    </Transition>
   </template>
 </template>
 
@@ -654,6 +656,11 @@ const zones = computed(() => {
   padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel);
   box-shadow: 0 -6px 18px color-mix(in srgb, var(--text) 8%, transparent);
 }
+/* it comes up from the edge it stays at, and goes back under it once there is nothing to save */
+.savebar-enter-active { transition: transform var(--dur-3) var(--ease-out), opacity var(--dur-2) ease-out; }
+.savebar-leave-active { transition: transform var(--dur-2) ease-out, opacity var(--dur-2) ease-out; pointer-events: none; }
+.savebar-enter-from, .savebar-leave-to { opacity: 0; transform: translateY(100%); }
+@media (prefers-reduced-motion: reduce) { .savebar-enter-from, .savebar-leave-to { transform: none; } }
 .bar span { margin-right: auto; font-size: 13px; }
 
 @media (max-width: 720px) {

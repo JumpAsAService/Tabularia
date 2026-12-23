@@ -422,7 +422,7 @@ function onKey (e: KeyboardEvent) {
         </div>
         <div class="ba-a" role="group" :aria-label="t('aiCompliance.assistantLabel')">
           <AiSpeaker who="ai" :model="aiModelLabel(status, turn.model)" />
-          <MarkdownLite v-if="turn.text" :text="turn.text" />
+          <MarkdownLite v-if="turn.text" :text="turn.text" :live="turn.streaming" />
           <p v-if="turn.streaming" class="ba-activity"><LoaderCircle :size="12" class="spin" aria-hidden="true" /> {{ t('bayesAssistant.working') }}</p>
           <p v-if="turn.error" class="ba-note err"><CircleAlert :size="13" aria-hidden="true" /> <span>{{ turn.error }}</span></p>
 

@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { isSuperseded } from '~/composables/usePreviewSlots'
-import { reactive, computed, watch, ref } from 'vue'
+import { reactive, computed, watch, ref, onUpdated } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Info, X, Calendar, Play, GripVertical, Search, ArrowUpNarrowWide, ArrowDownWideNarrow, ChevronUp, ChevronDown } from 'lucide-vue-next'
 import type { ColumnInfo } from '~/composables/useApi'
 import { typedValue, typedValueText } from '~/composables/typedValue'
+import { byHand } from '~/composables/lastPress'
+import { rowKey } from '~/composables/rowKeys'
 import {
   OP_SPECS,
   FILTER_OPERATORS,
@@ -92,6 +94,7 @@ const sortRows = reactive<{ column: string; desc: boolean }[]>([])
 // reorder: the columns' current order (drag-and-drop)
 const reorderCols = reactive<string[]>([])
 const dragIndex = ref<number | null>(null)
+const dropped = ref<string | null>(null) // the column just dropped: it is where the hand left it
 
 // the stored type of a column, as the engine reports it ('' while unknown)
 function dtypeOf(column: string | undefined): string {
@@ -102,8 +105,15 @@ function dtypeOf(column: string | undefined): string {
 let lastEmitted = ''
 const paramsKey = (p: Record<string, any> | null | undefined) => JSON.stringify({ ...(p ?? {}), id: undefined })
 
+// The rows a press adds, takes away or moves make room for each other (`v-rows`). A form rebuilt
+// (another node, Undo) has other rows, not rows that moved: it stands there at once.
+let rebuilt = false
+onUpdated(() => { rebuilt = false })
+const slides = (held: string | null = null) => ({ way: byHand() && !rebuilt ? 0 as const : null, held })
+
 // rebuilds the local state from the params when the node/operation changes
 function rebuild() {
+  rebuilt = true
   lastEmitted = paramsKey(props.params) // the form now shows these: Redo after Undo differs again
   for (const k of Object.keys(state)) delete state[k]
   castRows.length = renameRows.length = fillRows.length = aggRows.length = exprRows.length = joinRows.length = 0
@@ -204,6 +214,7 @@ function dropReorder(target: number) {
   dragIndex.value = null
   if (from === null || from === target) return
   const [moved] = reorderCols.splice(from, 1)
+  dropped.value = moved!
   reorderCols.splice(target, 0, moved)
   emitUpdate()
 }
@@ -602,8 +613,8 @@ const STRATEGY_OPTIONS = Object.entries(STRATEGY_LABELS).map(([value, label]) =>
       <input v-else-if="f.control === 'text'" type="text" v-model="state[f.key]" @change="emitUpdate" />
 
       <!-- cast: column → dtype rows -->
-      <div v-else-if="f.control === 'castlist'" class="rows">
-        <div v-for="(r, i) in castRows" :key="i" class="row">
+      <div v-else-if="f.control === 'castlist'" v-rows="slides()" class="rows">
+        <div v-for="(r, i) in castRows" :key="rowKey(r)" class="row">
           <Select
             :model-value="r.column"
             :options="columnSelectOptions()"
@@ -623,8 +634,8 @@ const STRATEGY_OPTIONS = Object.entries(STRATEGY_LABELS).map(([value, label]) =>
       </div>
 
       <!-- rename: from → to rows -->
-      <div v-else-if="f.control === 'renamelist'" class="rows">
-        <div v-for="(r, i) in renameRows" :key="i" class="row">
+      <div v-else-if="f.control === 'renamelist'" v-rows="slides()" class="rows">
+        <div v-for="(r, i) in renameRows" :key="rowKey(r)" class="row">
           <Select
             :model-value="r.from"
             :options="columnSelectOptions()"
@@ -639,8 +650,8 @@ const STRATEGY_OPTIONS = Object.entries(STRATEGY_LABELS).map(([value, label]) =>
       </div>
 
       <!-- fill_null: column → value rows -->
-      <div v-else-if="f.control === 'filllist'" class="rows">
-        <div v-for="(r, i) in fillRows" :key="i" class="row">
+      <div v-else-if="f.control === 'filllist'" v-rows="slides()" class="rows">
+        <div v-for="(r, i) in fillRows" :key="rowKey(r)" class="row">
           <Select
             :model-value="r.column"
             :options="columnSelectOptions()"
@@ -655,8 +666,8 @@ const STRATEGY_OPTIONS = Object.entries(STRATEGY_LABELS).map(([value, label]) =>
       </div>
 
       <!-- compute: name → SQL expression rows -->
-      <div v-else-if="f.control === 'exprlist'" class="rows">
-        <div v-for="(r, i) in exprRows" :key="i" class="exprrow">
+      <div v-else-if="f.control === 'exprlist'" v-rows="slides()" class="rows">
+        <div v-for="(r, i) in exprRows" :key="rowKey(r)" class="exprrow">
           <div class="exprhead">
             <input type="text" v-model="r.name" :placeholder="$t('paramForm.columnNamePlaceholder')" @change="emitUpdate" />
             <button class="x" @click="removeRow(exprRows, i)"><X :size="13" /></button>
@@ -676,8 +687,8 @@ const STRATEGY_OPTIONS = Object.entries(STRATEGY_LABELS).map(([value, label]) =>
       </div>
 
       <!-- join: left key → right key pairs (different names too) -->
-      <div v-else-if="f.control === 'joinkeys'" class="rows">
-        <div v-for="(r, i) in joinRows" :key="i" class="row">
+      <div v-else-if="f.control === 'joinkeys'" v-rows="slides()" class="rows">
+        <div v-for="(r, i) in joinRows" :key="rowKey(r)" class="row">
           <Select
             :model-value="r.left"
             :options="leftColOptions"
@@ -698,10 +709,11 @@ const STRATEGY_OPTIONS = Object.entries(STRATEGY_LABELS).map(([value, label]) =>
       </div>
 
       <!-- reorder: a draggable list of columns (drag to reorder) -->
-      <div v-else-if="f.control === 'reorder'" class="reorder">
+      <div v-else-if="f.control === 'reorder'" v-rows="slides(dropped)" class="reorder">
         <div
           v-for="(name, i) in reorderCols"
           :key="name"
+          :data-key="name"
           class="reorder-row"
           :class="{ dragging: dragIndex === i }"
           draggable="true"
@@ -721,8 +733,8 @@ const STRATEGY_OPTIONS = Object.entries(STRATEGY_LABELS).map(([value, label]) =>
       </div>
 
       <!-- sort: columns in order, a direction each -->
-      <div v-else-if="f.control === 'sortlist'" class="rows">
-        <div v-for="(r, i) in sortRows" :key="i" class="row sortrow">
+      <div v-else-if="f.control === 'sortlist'" v-rows="slides()" class="rows">
+        <div v-for="(r, i) in sortRows" :key="rowKey(r)" class="row sortrow">
           <span class="sortn" aria-hidden="true">{{ i + 1 }}</span>
           <Select
             :model-value="r.column"
@@ -753,7 +765,7 @@ const STRATEGY_OPTIONS = Object.entries(STRATEGY_LABELS).map(([value, label]) =>
       </div>
 
       <!-- group_by: column/function/alias rows -->
-      <div v-else-if="f.control === 'agglist'" class="rows">
+      <div v-else-if="f.control === 'agglist'" v-rows="slides()" class="rows">
         <div v-if="aggRows.length > AGG_SEARCH_THRESHOLD" class="rowsearch">
           <Search :size="13" />
           <input v-model="aggQuery" type="text" :placeholder="$t('paramForm.searchAggPlaceholder')" />
@@ -761,7 +773,7 @@ const STRATEGY_OPTIONS = Object.entries(STRATEGY_LABELS).map(([value, label]) =>
           <button v-if="aggQuery" class="x" :title="$t('paramForm.clearSearch')" :aria-label="$t('paramForm.clearSearch')" @click="aggQuery = ''"><X :size="12" /></button>
         </div>
         <p v-if="aggRows.length && !visibleAggRows.length" class="muted nomatch">{{ $t('paramForm.noAggMatch') }}</p>
-        <div v-for="{ r, i } in visibleAggRows" :key="i" class="row">
+        <div v-for="{ r, i } in visibleAggRows" :key="rowKey(r)" class="row">
           <Select
             :model-value="r.column"
             :options="columnSelectOptions()"

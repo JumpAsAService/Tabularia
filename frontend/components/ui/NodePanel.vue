@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, inject } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Node } from '@vue-flow/core'
 import { FileText, Settings, Link2, Trash2, Download, FileSpreadsheet, Repeat, Database, HardDriveDownload, RefreshCw, PlayCircle, StickyNote, FlaskConical, Filter, Plus, X, Rows3 } from 'lucide-vue-next'
+import { byHand } from '~/composables/lastPress'
 import type { ColumnInfo } from '~/composables/useApi'
 import type { DatasourceInfo } from '~/composables/useDatasources'
 import { defaultParams, isCompleteSourceFilter, getDefaultSampleRows, type SourceFilter } from '~/composables/useFlowModel'
@@ -271,10 +272,24 @@ function pickDatasource(id: number | null) {
     columns: ds.columns,
   })
 }
+
+// Another node pressed: its settings come in from the side it is on, seen from the one before, over a
+// moment (nothing goes out: the new ones are there, and take the pointer, from the first frame). Not
+// from the keyboard, which walks along the flow a node at a time.
+const root = ref<HTMLElement | null>(null)
+const placeOf = (n: Node | null) => (n as (Node & { computedPosition?: { x: number } }) | null)?.computedPosition?.x ?? n?.position.x
+let from: number | undefined
+watch(() => props.node?.id, (id) => {
+  const at = placeOf(props.node)
+  const way = from === undefined || at === undefined || at >= from ? 1 : -1
+  from = at
+  if (!id || !byHand()) return
+  root.value?.animate([{ opacity: 0.3, transform: `translateX(${way * 10}px)` }, { opacity: 1, transform: 'none' }], { duration: 160, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' })
+}, { flush: 'post' })
 </script>
 
 <template>
-  <div class="nodepanel">
+  <div ref="root" class="nodepanel">
     <ImportMissing v-if="node?.data?.importMissing" :missing="node.data.importMissing" />
     <div v-if="!node" class="muted">{{ $t('nodePanel.noNodeSelected') }}</div>
 
@@ -315,7 +330,7 @@ function pickDatasource(id: number | null) {
 
       <!-- UPSTREAM filters: conditions applied right after reading the source, ALWAYS
            (development and production), before the sample -->
-      <div v-if="node.data.parquetKey" class="filtersbox">
+      <div v-if="node.data.parquetKey" :key="node.id" v-rows="byHand() ? 0 : null" class="filtersbox">
         <label><Filter :size="12" /> {{ $t('nodePanel.sourceFiltersTitle') }}</label>
         <div v-for="(f, i) in sourceFilters()" :key="f.id" class="filterrow" :class="{ incomplete: !isCompleteSourceFilter(f) }">
           <div class="filterhead">

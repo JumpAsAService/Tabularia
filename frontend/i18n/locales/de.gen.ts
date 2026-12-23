@@ -2615,6 +2615,7 @@ export default {
     "transformsGroup": "Transformationen"
   },
   "operationNode": {
+    "failedHere": "Der Lauf ist bei diesem Schritt stehen geblieben",
     "joinLabel": "Join {how}",
     "operationFallback": "Operation",
     "paramCount": "keine Parameter | {n} Parameter | {n} Parameter",

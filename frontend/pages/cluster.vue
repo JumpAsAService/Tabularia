@@ -69,6 +69,9 @@ const cpuHistory = ref<Record<string, number[]>>({})
 // the rows that just changed state, or just appeared: lit for a moment
 const flashing = ref<Set<string>>(new Set())
 let lastTone: Record<string, Tone> | null = null
+// the pods whose containers have just started again: their square beats once
+const beating = ref<Set<string>>(new Set())
+let lastRestarts: Record<string, number> = {}
 
 function remember(snapshot: Snapshot) {
   arrivedAt.value = Date.now()
@@ -86,7 +89,13 @@ function remember(snapshot: Snapshot) {
   if (lastTone) {
     const changed = pods.filter((p) => lastTone![p.name] !== tones[p.name]).map((p) => p.name)
     if (changed.length) light(changed)
+    const again = pods.filter((p) => p.restarts > (lastRestarts[p.name] ?? p.restarts)).map((p) => p.name)
+    if (again.length) {
+      beating.value = new Set(again)
+      setTimeout(() => { beating.value = new Set() }, 700)
+    }
   }
+  lastRestarts = { ...(partial ? lastRestarts : {}), ...Object.fromEntries(pods.map((p) => [p.name, p.restarts])) }
   lastTone = partial && lastTone ? { ...lastTone, ...tones } : tones
 }
 function light(names: string[]) {
@@ -284,9 +293,9 @@ const updated = computed(() => {
               <span v-else>{{ $t('cluster.unscheduled') }}</span>
               <span class="muted">{{ l.pods.length }}</span>
             </div>
-            <div class="tiles">
+            <div v-rows="{ grow: true }" class="tiles">
               <button v-for="{ pod, code } in l.pods" :key="pod.name" type="button" class="tile"
-                      :class="[tone(pod), { code, lit: flashing.has(pod.name) }]"
+                      :class="[tone(pod), { code, lit: flashing.has(pod.name), beat: beating.has(pod.name) }]"
                       :title="`${pod.name} · ${pod.state} · CPU ${cpu(pod.cpu_millis)} · ${mem(pod.memory_bytes)}`"
                       :aria-label="$t('cluster.tileLabel', { name: pod.name, state: pod.state, cpu: cpu(pod.cpu_millis), mem: mem(pod.memory_bytes) })"
                       @click="goTo(pod)" />
@@ -439,6 +448,10 @@ const updated = computed(() => {
 @media (hover: hover) and (pointer: fine) { .tile:hover { transform: scale(1.18); } }
 .tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tile.lit { animation: tile-lit 1.6s var(--ease-out); }
+@media (prefers-reduced-motion: no-preference) {
+  .tile.beat { animation: tile-lit 1.6s var(--ease-out), tile-beat 0.45s ease-in-out; }
+}
+@keyframes tile-beat { 35% { scale: 0.55; } 70% { scale: 1.15; } }
 @keyframes tile-lit { from { box-shadow: 0 0 0 4px color-mix(in srgb, var(--tone) 45%, transparent); } }
 
 /* ── the pods ── */
