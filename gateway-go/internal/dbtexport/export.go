@@ -1005,15 +1005,19 @@ func (p *Project) context(f *Flow) *flowContext {
 	}
 	c.suffix = Slug(f.Name)
 	c.origin = p.origin(f)
-	eng := f.Engine
-	if f.ProductionEngine != nil && *f.ProductionEngine != "" {
-		eng = *f.ProductionEngine
-	}
-	if d, ok := dialects[enginepolicy.Family(eng)]; ok {
+	if d, ok := dialects[enginepolicy.Family(runsOn(f))]; ok {
 		c.dialect = d
 	}
 	p.contexts[f.ID] = c
 	return c
+}
+
+// runsOn is the engine a flow's schedule uses: the production one, else the one it is made on.
+func runsOn(f *Flow) string {
+	if f.ProductionEngine != nil && *f.ProductionEngine != "" {
+		return *f.ProductionEngine
+	}
+	return f.Engine
 }
 
 // isCaught is `except (KeyError, TypeError, ValueError, AttributeError)` (JSONDecodeError is a

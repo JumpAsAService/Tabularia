@@ -385,6 +385,38 @@ and **Back to the environment** returns to them.
   `externalServices.clickhouse.host`): a server elsewhere must be added there first, and
   the test fails at the first step until it is.
 
+### Other ClickHouse servers
+
+With an external ClickHouse the server does the work, not the workers: a heavy nightly flow and
+the dashboards people are looking at compete for one machine. **Administration → Settings → Other
+ClickHouse servers** adds up to seven more, each an engine of its own in the menus. The one above
+is the **default server** and must be set first. With one server nothing changes.
+
+- **Add a server** asks a **label**, what people read and can be changed at any time, and a
+  **name**, chosen once: 2 to 24 lowercase letters, digits and hyphens, starting with a letter.
+  The engine's id is `clickhouse:<name>`, for example `clickhouse:nightly`. Installations that
+  pass flows to each other should use the same names.
+- **The fields** are those of the default server, connection and limits, and start from its
+  values, passwords excluded. From then on the two are separate. **Test connection** and the
+  rules on the passwords are the ones above.
+- **A new server is offered once the engine's processes have restarted**, or a flow could reach a
+  worker that does not know it yet. The restart banner offers it, as for the default server. The
+  limits of a server that is already there apply at once.
+- **Nothing moves by itself.** Whoever makes a flow, a dataset or a semantic model chooses the
+  server; a server that is off is not replaced by another; an installation's default engine is
+  never one of these.
+- **Copies.** Each server keeps its own copies, in tables starting with `_mvs_<name>_`, and its own
+  clean-up. Two entries may name the same server and database without touching each other's.
+- **Changing the address or the database** leaves the old copies where they were; they are made
+  again on the new one.
+- **Remove** is refused, with the list, while a flow, a model, a dataset or a saved view uses the
+  server. The copies are dropped first; if the server does not answer you can remove it all the
+  same, and the panel says which tables stay there. The default server stays while there are others.
+- **They live in the panel only**: neither the environment nor the chart describes them, and the
+  chart's network policy cannot know their addresses: add those to `networkPolicy.egressCIDRs` or
+  `networkPolicy.egressNamespaces` yourself. Each must be reachable from the engine API and from
+  every worker, and with the `s3` transport must reach the installation's bucket.
+
 ## Rules between settings
 
 A change that breaks one of these is refused, and the error names the setting just

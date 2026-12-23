@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/dbtls"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/enginepolicy"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/flowresolver"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pystr"
@@ -659,10 +660,14 @@ func (p *Project) clickhousePayload(f *Flow, conns []*Connection) pyjson.Object 
 	if p.options.Schema != nil && *p.options.Schema != "" {
 		schema = *p.options.Schema
 	}
+	target := pyjson.Object{{Key: "connections", Value: connections}, {Key: "target_schema", Value: schema}}
+	// the project is for one server: the additional one the flow runs on, else (nothing said) the default
+	if eng := runsOn(f); enginepolicy.Family(eng) != eng {
+		target = target.Set("engine", eng)
+	}
 	return pyjson.Object{{Key: "flow_name", Value: f.Name}, {Key: "flow_description", Value: f.Description}, {Key: "mode", Value: "clickhouse"},
 		{Key: "models", Value: p.models}, {Key: "seeds", Value: p.seeds}, {Key: "source_map", Value: sourceMap}, {Key: "sources", Value: sources},
-		{Key: "notes", Value: nil}, {Key: "clickhouse", Value: pyjson.Object{{Key: "connections", Value: connections},
-			{Key: "target_schema", Value: schema}}}, {Key: "layout", Value: p.layout()}, {Key: "exported_by", Value: optStr(p.exportedBy)}}
+		{Key: "notes", Value: nil}, {Key: "clickhouse", Value: target}, {Key: "layout", Value: p.layout()}, {Key: "exported_by", Value: optStr(p.exportedBy)}}
 }
 
 // ── the plan ────────────────────────────────────────────────────────────────

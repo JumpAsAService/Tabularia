@@ -41,7 +41,7 @@ from app.models import Connection, Datasource, SqlScript, SqlScriptVersion, User
 from app.models.permission import Capability
 from app.services import audit, protected
 from app.services import permissions as perm_service
-from app.services.engine_policy import DEFAULT_ENGINE, KNOWN_ENGINES, pick_engine
+from app.services.engine_policy import DEFAULT_ENGINE, KNOWN_ENGINES, engine_family, pick_engine
 from app.services.permissions import is_admin
 
 MAX_SQL_CHARS = 100_000
@@ -100,7 +100,7 @@ def check_content(content: Any) -> dict:
     if len(sql) > MAX_SQL_CHARS:
         raise HTTPException(status_code=422, detail=f"The SQL is too long: at most {MAX_SQL_CHARS:,} characters")
     engine = content.get("engine") or None
-    if engine is not None and engine not in KNOWN_ENGINES:
+    if engine is not None and engine_family(str(engine)) not in KNOWN_ENGINES:
         raise HTTPException(status_code=422, detail=f"Unknown engine: {engine}")
     connection_id = content.get("connection_id")
     if connection_id is not None and (isinstance(connection_id, bool) or not isinstance(connection_id, int)):
@@ -300,7 +300,7 @@ def resolve(session: Session, user: User, sql: str, engine: Optional[str]) -> Re
         text = text[:-1].rstrip()
     if not text:
         raise _refuse("The query is empty")
-    dialect = DIALECTS.get(engine or DEFAULT_ENGINE, "postgres")
+    dialect = DIALECTS.get(engine_family(engine or DEFAULT_ENGINE), "postgres")
     try:
         trees = [t for t in sqlglot.parse(text, read=dialect) if t is not None]
     except SqlglotError as e:
@@ -408,7 +408,7 @@ def named_datasources(session: Session, sql: str, engine: Optional[str],
     (`by_name` of the candidates; default: every datasource), with the folders'
     names `folders` (`folder_names`) — whoever asks for many scripts builds both once.
     A name it cannot place is left out."""
-    tables = _named_tables(sql or "", DIALECTS.get(engine or DEFAULT_ENGINE, "postgres"))
+    tables = _named_tables(sql or "", DIALECTS.get(engine_family(engine or DEFAULT_ENGINE), "postgres"))
     if not tables:
         return []
     if index is None:

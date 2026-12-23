@@ -134,7 +134,9 @@ with a `NetworkPolicy` to the object storage, ClickHouse, Valkey and the approve
 database hosts, and block cloud metadata endpoints such as `169.254.169.254`. The chart
 does it from `networkPolicy.egressCIDRs` (entries are CIDRs or `{cidr, except}`), and
 always carves the metadata address out of a range that holds it, `0.0.0.0/0` included.
-With the list empty no egress policy is rendered.
+With the list empty no egress policy is rendered. The other ClickHouse servers an administrator
+adds in the panel are not known to the chart: with a policy on, add their addresses to the list
+([Other ClickHouse servers](../engine-settings.md#other-clickhouse-servers)).
 
 **Administration → Cluster** (`clusterView.enabled`, on by default) shows the pods of
 the release and of the users' code, their state, CPU and memory, and the warning events,

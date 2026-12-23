@@ -111,7 +111,7 @@ class ExportRequest(BaseModel):
     source_map: dict
     mode: str = "duckdb"          # duckdb | native | clickhouse
     attachments: list = []        # duckdb: [{alias, db_type, conn, pw_env}]
-    native: dict | None = None    # native: {db_type, conn, pw_env, target_schema}
+    native: dict | None = None    # native: {db_type, conn, pw_env, target_schema, engine: an additional server's id}
     clickhouse: dict | None = None  # clickhouse: {connections: [{id, name, db_type, host, port, database, username, pw_env}], target_schema}
     layout: dict | None = None    # the download dialog: {package: project|folder, folder, layers}
     schema_: str | None = Field(None, alias="schema", pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")   # duckdb: the models' schema
@@ -142,7 +142,7 @@ def export_dbt(req: ExportRequest) -> StreamingResponse:
             notes.extend(_timestamptz_note(req, ch))
         clickhouse = None
         if ch:
-            cfg = get_settings().clickhouse_external
+            cfg = _server(req)
             clickhouse = {"host": cfg.host, "port": cfg.port, "secure": cfg.secure, "target_schema": (req.clickhouse or {}).get("target_schema"),
                           "federated": list(ch.federated.values())}
         files = build_dbt_project(
@@ -274,11 +274,25 @@ def _seed_note(seed: dict) -> str:
             "back as Tabularia reads them: read the seed through those models.")
 
 
-def _target_clickhouse(req: ExportRequest) -> TargetClickHouse:
+def _server(req: ExportRequest):
+    """The ClickHouse the project is written for: the flow's own server where it runs on an additional one, else the default."""
+    from app.core import clickhouse_servers
+    from app.core.engine_names import server_name
 
+    engine = (req.clickhouse or {}).get("engine")
+    if not engine:
+        return get_settings().clickhouse_external
+    name = server_name(engine)
+    cfg = clickhouse_servers.config(name) if name else None
+    if cfg is None:
+        raise DbtExportError(f"the flow runs on the ClickHouse server «{name or engine}», which this installation does not have")
+    return cfg
+
+
+def _target_clickhouse(req: ExportRequest) -> TargetClickHouse:
     if not req.clickhouse:
         raise DbtExportError("clickhouse mode without the source connections")
-    return TargetClickHouse(req.clickhouse.get("connections") or [], get_settings().clickhouse_external.host)
+    return TargetClickHouse(req.clickhouse.get("connections") or [], _server(req).host)
 
 
 def _compile(req: ExportRequest, seeds: list[dict], ch: TargetClickHouse | None = None,
@@ -365,7 +379,7 @@ def _compile(req: ExportRequest, seeds: list[dict], ch: TargetClickHouse | None 
     sizes: dict[str, tuple[int, bool, set]] = {}   # ClickHouse: model → (bytes, ephemeral?, models it refs)
     translated: dict[str, str] = {}   # model → the dialect the AI translated it from
     # the ClickHouse SQL is read by a real ClickHouse parser (sqlglot is wrong silently)
-    check = ClickHouseSyntaxCheck() if dialect == "clickhouse" else None
+    check = ClickHouseSyntaxCheck(_server(req) if req.mode == "clickhouse" else None) if dialect == "clickhouse" else None
     try:
         for m in req.models:
             info: dict = {}     # what compile_model_sql tells besides the SQL

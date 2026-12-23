@@ -51,7 +51,7 @@ from app.core.config import get_settings
 from app.core.engine_client import get_engine_client
 from app.models import Datasource, Project, User
 from app.services import ai_models, ai_pricing, ai_prompts, audit, metadata_only
-from app.services.engine_policy import DEFAULT_ENGINE
+from app.services.engine_policy import DEFAULT_ENGINE, engine_family
 from app.services.permissions import readable_project_ids
 
 logger = logging.getLogger(__name__)
@@ -345,9 +345,7 @@ class _EngineRefusal(Exception):
 
 
 def dialect_of(engine: Optional[str]) -> tuple[str, str]:
-    # an additional ClickHouse server, «clickhouse:<name>», is a ClickHouse (backend/app/core/engine_names.py)
-    family = (engine or DEFAULT_ENGINE).lower().split(":", 1)[0]
-    return _DIALECTS.get(family, _DIALECTS["polars"])
+    return _DIALECTS.get(engine_family((engine or DEFAULT_ENGINE).lower()), _DIALECTS["polars"])
 
 
 # what the model is told in metadata-only mode, after the administrators' text: the barrier

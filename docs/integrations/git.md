@@ -210,7 +210,9 @@ asks, but not more than once a minute.
 
 - A file that appears or changes on the branch is **published**: the file's definition becomes
   the flow's draft and its published version, a version noted «from Git» with the commit. Name,
-  description and engines come from the file too.
+  description and engines come from the file too. An engine that is not offered here is replaced as
+  an import does ([Flows](../capabilities/flows.md)), and the table of files says which one was used
+  instead: give the ClickHouse servers the same names in both installations to avoid it.
 - A flow renamed or moved where it is written stays the **same flow** here, with its schedule and
   runs. A file's identity is the pair (installation, flow id) that the file carries. If the
   installation that writes changes (a development rebuilt, flows imported again), the same path

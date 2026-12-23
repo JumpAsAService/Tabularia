@@ -254,3 +254,23 @@ func TestASkippedOutputIsNoted(t *testing.T) {
 		t.Errorf("note = %q", p.note[0])
 	}
 }
+
+// The project is for the server the schedule uses; for the default one the engine is told nothing, as before.
+func TestTheClickHouseProjectIsForTheFlowsServer(t *testing.T) {
+	nightly, main := "clickhouse:nightly", "clickhouse"
+	for _, c := range []struct {
+		flow Flow
+		want any
+	}{
+		{Flow{Engine: main}, nil},
+		{Flow{Engine: nightly}, nightly},
+		{Flow{Engine: "duckdb", ProductionEngine: &nightly}, nightly},
+		{Flow{Engine: nightly, ProductionEngine: &main}, nil},
+	} {
+		p := newProject(context.Background(), nil, "b", "clickhouse", nil, nil)
+		target, _ := p.clickhousePayload(&c.flow, nil).Value("clickhouse").(pyjson.Object)
+		if got := target.Value("engine"); got != c.want {
+			t.Errorf("%+v: %v, not %v", c.flow, got, c.want)
+		}
+	}
+}

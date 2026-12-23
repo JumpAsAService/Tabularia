@@ -1,8 +1,7 @@
 # Spec: several external ClickHouse servers (`clickhouse-servers`)
 
-Status: **approved by the owner on 2026-12-23, to be built after the consolidation under way.
-Nothing is built yet.** What is described as today's behaviour was read in the code on the same
-day.
+Status: **approved by the owner on 2026-12-23 and built, in the five pieces below.** «Today» is what
+was read in the code before it. How to use it: [Other ClickHouse servers](../engine-settings.md#other-clickhouse-servers).
 
 ## Objective
 
@@ -65,7 +64,8 @@ as they are: those are other people's ClickHouse servers, not engines.
 ### Where the servers are kept
 
 In the table `engine_settings`, one row per server, key `clickhouse_server.<name>`, the
-connection as JSON in `value_json`. **No migration.** They travel to the engine's processes as
+connection as JSON in `value_json`. **No migration** for them (revision 0059 only widens the engine of
+the assistant's drafts, which had room for 20 characters). They travel to the engine's processes as
 the other settings do. Passwords are encrypted by the gateway as soon as they are typed, with
 the key and the rules of the default server (`panel-settings.md`, «The external ClickHouse's
 connection»): never shown again, never in the audit or the logs.

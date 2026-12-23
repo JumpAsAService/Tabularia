@@ -14,7 +14,7 @@ from fastapi import HTTPException
 from sqlmodel import Session, select
 
 from app.core.engine_client import get_engine_client
-from app.models import DisabledEngine
+from app.models import DisabledEngine, EngineSetting
 
 # Engines known to the gateway, in sync with the engine's catalog. They live here and
 # not in routes/flows.py because two different routes need them: keeping them in one of
@@ -29,6 +29,22 @@ PREFERRED_ENGINES: tuple[str, ...] = ("duckdb", "polars", "chdb", "clickhouse", 
 DEFAULT_ENGINE = PREFERRED_ENGINES[0]
 
 
+# An additional external ClickHouse server is an engine of its own, «clickhouse:<name>»: one row of engine_settings each,
+# written by the Go gateway (docs/specs/clickhouse-servers.md, gateway-go internal/enginepolicy/servers.go).
+_SERVER_PREFIX = "clickhouse_server."
+
+
+def engine_family(engine_id: str) -> str:
+    """What kind of engine an id is: a server's is a ClickHouse, any other is itself (backend app/core/engine_names.py)."""
+    return "clickhouse" if engine_id.startswith("clickhouse:") else engine_id
+
+
+def engine_ids(session: Session) -> set[str]:
+    """Every engine there is here: the known ones and the additional ClickHouse servers."""
+    keys = session.exec(select(EngineSetting.key).where(EngineSetting.key.startswith(_SERVER_PREFIX, autoescape=True))).all()
+    return set(KNOWN_ENGINES) | {"clickhouse:" + k.removeprefix(_SERVER_PREFIX) for k in keys}
+
+
 def default_engine(allowed: Optional[set[str]] = None) -> str:
     """The first preferred engine among `allowed` (every one when None)."""
     return next((e for e in PREFERRED_ENGINES if allowed is None or e in allowed), DEFAULT_ENGINE)
@@ -41,7 +57,7 @@ def disabled_engines(session: Session) -> set[str]:
 
 def allowed_engines(session: Session) -> set[str]:
     """The engines that may still be chosen for a flow."""
-    return set(KNOWN_ENGINES) - disabled_engines(session)
+    return engine_ids(session) - disabled_engines(session)
 
 
 async def pick_engine(session: Session, requested: Optional[str], before_asking: Optional[Callable[[], None]] = None) -> Optional[str]:

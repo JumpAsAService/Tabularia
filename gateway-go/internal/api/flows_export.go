@@ -22,6 +22,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/audit"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/auth"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/copynames"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/enginepolicy"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/server"
@@ -569,6 +570,67 @@ type importPlan struct {
 	ExistingFlowGitManaged bool      `json:"existing_flow_git_managed"`
 	References             []planRef `json:"references"`
 	Uploads                []string  `json:"uploads"`
+	// a new flow only: a new version keeps the flow's own engines
+	Engines []EngineReplaced `json:"engines"`
+}
+
+// EngineReplaced is an engine a flow's file names that is not offered here, and the one used in its place.
+type EngineReplaced struct {
+	Asked      string `json:"asked"`
+	Used       string `json:"used"` // the production's: "" when it runs on the development engine
+	Production bool   `json:"production"`
+}
+
+// fileEngines are the engines a flow's file asks for, where they are offered here. In place of a ClickHouse server that
+// is not, the default ClickHouse (the same dialect); else the installation's default for the development engine, none
+// for the production's. What was replaced is said.
+func (q *request) fileEngines(flow map[string]any) (engine string, prod *string, replaced []EngineReplaced, ref *auth.Refusal, err error) {
+	offered := func(raw *string) (*string, bool, error) { // the engine to use, nil when there is none; whether it is the one asked
+		if raw == nil || pyStrip(*raw) == "" {
+			return nil, true, nil
+		}
+		e, ref, err := q.validateEngine(raw)
+		if err != nil || ref == nil {
+			return &e, true, err
+		}
+		asked := strings.ToLower(pyStrip(*raw))
+		if family := enginepolicy.Family(asked); family != asked {
+			if e, ref, err = q.validateEngine(&family); err != nil || ref == nil {
+				return &e, false, err
+			}
+		}
+		return nil, false, nil
+	}
+	asked := anyStr(flow["engine"])
+	e, same, err := offered(asked)
+	if err != nil {
+		return "", nil, nil, nil, err
+	}
+	if e != nil {
+		engine = *e
+	} else if engine, ref, err = q.validateEngine(nil); ref != nil || err != nil {
+		return "", nil, nil, ref, err
+	}
+	if !same {
+		replaced = append(replaced, EngineReplaced{Asked: runes(*asked, 40), Used: engine})
+	}
+	asked = anyStr(flow["production_engine"])
+	if prod, same, err = offered(asked); err != nil {
+		return "", nil, nil, nil, err
+	}
+	if !same {
+		replaced = append(replaced, EngineReplaced{Asked: runes(*asked, 40), Used: derefOr(prod, ""), Production: true})
+	}
+	return engine, prod, replaced, nil, nil
+}
+
+// replacedDetail is the engines replaced, for the audit.
+func replacedDetail(replaced []EngineReplaced) []any {
+	out := []any{}
+	for _, r := range replaced {
+		out = append(out, pyjson.Object{{Key: "asked", Value: r.Asked}, {Key: "used", Value: r.Used}, {Key: "production", Value: r.Production}})
+	}
+	return out
 }
 
 // plan matches every reference of the definition in this installation.
@@ -631,7 +693,7 @@ func (q *request) planWith(cat *flowCatalog, file map[string]any, def any,
 		byRef[key] = pr // every candidate: a choice is checked against them all
 		order = append(order, key)
 	}
-	plan := &importPlan{References: []planRef{}, Uploads: []string{}}
+	plan := &importPlan{References: []planRef{}, Uploads: []string{}, Engines: []EngineReplaced{}}
 	for _, k := range order {
 		pr := byRef[k]
 		if len(pr.Candidates) > flowCandidates { // the list offered is cut, not what may be chosen
@@ -665,6 +727,11 @@ func (d *Deps) planFlowImport(w http.ResponseWriter, r *http.Request, p *auth.Pr
 		q.fail(err)
 		return
 	}
+	_, _, replaced, ref, err := q.fileEngines(flow)
+	if q.refused(ref, err) {
+		return
+	}
+	plan.Engines = append(plan.Engines, replaced...)
 	plan.Name, _ = flow["name"].(string)
 	if plan.ExistingFlowID, err = q.sameNameFlow(ids[0], plan.Name); err != nil {
 		q.fail(err)
@@ -932,23 +999,12 @@ func (d *Deps) importFlow(w http.ResponseWriter, r *http.Request, p *auth.Princi
 		}
 	}
 	// the file's engines where this installation offers them, its defaults otherwise
-	engine, ref, err := q.validateEngine(anyStr(flow["engine"]))
-	if err != nil {
-		q.fail(err)
+	engine, prod, replaced, ref, err := q.fileEngines(flow)
+	if q.refused(ref, err) {
 		return
 	}
-	if ref != nil {
-		if engine, ref, err = q.validateEngine(nil); q.refused(ref, err) {
-			return
-		}
-	}
-	prod, ref, err := q.validateProductionEngine(anyStr(flow["production_engine"]))
-	if err != nil {
-		q.fail(err)
-		return
-	}
-	if ref != nil {
-		prod = nil
+	if len(replaced) > 0 {
+		detail = append(detail, pyjson.KV{Key: "engines_replaced", Value: replacedDetail(replaced)})
 	}
 	description, _ := flow["description"].(string)
 	f, ref, err := q.insertFlow(&flowRow{Name: name, Description: description, Definition: definition, ProjectID: project,

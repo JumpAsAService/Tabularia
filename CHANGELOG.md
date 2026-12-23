@@ -41,6 +41,15 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   **Upgrade note:** a compose file or manifests of your own must have the run worker listen to
   `-Q runs,celery` and add the two workers, or nothing is executed
   ([release checklist](docs/deploy/release-checklist.md)).
+- **Several external ClickHouse servers.** Administration → Settings → **Other ClickHouse servers** adds up to
+  seven beside the one there is, each an engine of its own in the menus: the nightly loads on one, what people
+  look at on another. A flow may be made on one and run in production on another; semantic models, datasets and
+  saved views choose theirs. Each keeps its own copies, limits and passwords, is tested before it is saved, and
+  cannot be removed while something uses it. Nothing moves to another server by itself, and with one server nothing
+  changes. One small migration, 0059: the assistant's drafts take a server's name
+  ([guide](docs/engine-settings.md#other-clickhouse-servers)).
+- **Importing a flow, or following it from Git, says when its engine is not here** and which one is used instead;
+  it used to replace it in silence. A ClickHouse server that is missing gives way to the default ClickHouse.
 - The editor's bar stays on one line: «Data ready: select a step to see its rows» is gone, a long message is cut
   short instead of squeezing the buttons, and in a narrow window the flow's name gives way first.
 - The time limit of a model's read stops the query on an external ClickHouse and on chDB too, where it

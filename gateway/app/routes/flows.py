@@ -35,7 +35,7 @@ from app.schemas.models import (
     FlowVersionOut,
     Page,
 )
-from app.services.engine_policy import KNOWN_ENGINES, allowed_engines, default_engine, disabled_engines
+from app.services.engine_policy import KNOWN_ENGINES, allowed_engines, default_engine, disabled_engines, engine_ids
 from app.services.pagination import paginate
 from app.services import permissions as perm_service
 from app.services import flow_access, registry_access, schedule_authority, script_nodes
@@ -62,17 +62,18 @@ def _validate_engine(engine: str | None, session: Session | None = None) -> str:
     applies where there is a session, that is in all the routes — creation, engine
     change and production engine, the three points where an engine is chosen."""
     e = (engine or default_engine(allowed_engines(session) if session is not None else None)).strip().lower()
-    if e not in _AVAILABLE_ENGINES:
+    here = engine_ids(session) if session is not None else _AVAILABLE_ENGINES
+    if e not in here:
         raise HTTPException(
             status_code=422,
-            detail=f"Engine not available: '{engine}'. Choose from: {', '.join(sorted(_AVAILABLE_ENGINES))}.",
+            detail=f"Engine not available: '{engine}'. Choose from: {', '.join(sorted(here))}.",
         )
     forbidden = disabled_engines(session) if session is not None else set()
     if e in forbidden:
         raise HTTPException(
             status_code=422,
             detail=f"The engine '{e}' has been disabled by the administrator. "
-            f"Choose from: {', '.join(sorted(_AVAILABLE_ENGINES - forbidden))}.",
+            f"Choose from: {', '.join(sorted(here - forbidden))}.",
         )
     return e
 

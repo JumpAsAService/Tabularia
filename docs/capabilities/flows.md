@@ -290,8 +290,11 @@ keep a copy, or to send it to a colleague.
   same object when the file comes from here, otherwise the object of the same name in a folder
   of the same path, or the only one of that name. A missing one you match by hand to an object
   you may use, or leave **to fix**. When the folder holds a flow of the same name you choose a
-  **new flow** («name (2)») or a **new version** of that flow. Nothing is written before you
-  confirm.
+  **new flow** («name (2)») or a **new version** of that flow. A new flow whose engine is not
+  offered here takes another one, and the window says which: a ClickHouse server that is missing is
+  replaced by the default one where it is allowed, any other engine by the installation's default;
+  a production engine that has no replacement is left out, so production runs on the flow's own.
+  Nothing is written before you confirm.
 - **To fix**: a node whose object was left to fix, or that read an uploaded file, opens in the
   editor with a warning saying what it misses («Upload the file prices.xlsx again», «the
   datasource orders is not in this installation: choose one»); choosing the object in its panel

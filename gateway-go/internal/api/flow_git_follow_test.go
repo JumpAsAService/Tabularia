@@ -416,3 +416,34 @@ func TestTheWebhookWakesTheLoopOnlyWhenSigned(t *testing.T) {
 		}
 	}
 }
+
+func TestAFollowedFlowSaysTheEngineItCouldNotHave(t *testing.T) {
+	w := newTrashWorld(t)
+	dir := gitBare(t)
+	w.followOn(t, dir)
+	path := "tabularia/Sales/Orders.tabularia-flow.json"
+	content := bytes.Replace(followFile(t, "Orders", 101, fmt.Sprintf(followPlain, "one")), []byte(`"engine": "duckdb"`), []byte(`"engine": "clickhouse:nowhere"`), 1)
+	engines := func() (FollowFileOut, int) {
+		t.Helper()
+		rec := w.call(w.admin, http.MethodGet, "/admin/git/follow", nil)
+		var out FollowOut
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.Files) != 1 {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		return out.Files[0], len(out.Missing)
+	}
+	commitTo(t, dir, flowgit.Change{Kind: "write", Path: path, Content: content})
+	w.followRound(t)
+	if f := w.flowAt(t, []string{"Sales"}, "Orders"); f == nil || f.Engine != "clickhouse" {
+		t.Fatalf("the flow: %+v", f)
+	}
+	if f, missing := engines(); f.State != "applied" || missing != 0 || fmt.Sprint(f.Engines) != "[{clickhouse:nowhere clickhouse false}]" {
+		t.Errorf("%+v, %d objects missing", f, missing)
+	}
+	// the file corrected: nothing to say any more
+	commitTo(t, dir, flowgit.Change{Kind: "write", Path: path, Content: followFile(t, "Orders", 101, fmt.Sprintf(followPlain, "two"))})
+	w.followRound(t)
+	if f, _ := engines(); f.State != "applied" || len(f.Engines) != 0 {
+		t.Errorf("%+v", f)
+	}
+}

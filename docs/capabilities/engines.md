@@ -44,6 +44,10 @@ file as a temporary external table of the query, so nothing is loaded into a dat
   connection settings in [Configuration](../configuration.md#external-clickhouse-engine),
   or once an administrator sets the server in **Administration → Settings → ClickHouse
   connection**, with a connection test ([guide](../engine-settings.md#the-clickhouse-connection)).
+- **More ClickHouse servers**, one entry each in the pickers, once an administrator adds them in
+  the panel: the nightly loads on one, what people look at on another
+  ([guide](../engine-settings.md#other-clickhouse-servers)). Development and production may be two
+  of them.
 - **BigQuery** appears once `BIGQUERY__PROJECT` and the service account's key are set;
   the object storage must be Google Cloud Storage
   ([Configuration](../configuration.md#bigquery-engine)).
@@ -180,7 +184,9 @@ From the measurements published with the project:
 - A duplicate keeps both engines of the original; if one of them is no longer allowed,
   the copy is refused.
 - Multi-replica ClickHouse services are not handled yet: cancelling a query and the
-  **Performance** page talk to one replica.
+  **Performance** page talk to one replica. With several servers the page asks which one.
+- Two ClickHouse servers share no step cache, since their versions may differ: a flow run on the
+  second computes its steps again.
 - DuckDB spills to the worker's temporary disk; on Kubernetes it uses at most half of
   `TMP_SIZE_LIMIT`. chDB has its own memory and spill limits (`CHDB_MAX_*`).
 - Engine limits that can change while everything runs are in **Administration →

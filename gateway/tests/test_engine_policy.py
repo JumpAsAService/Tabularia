@@ -210,3 +210,39 @@ def test_what_nobody_chose_an_engine_for_runs_on_duckdb_or_the_first_allowed(ses
         assert asyncio.run(ep.pick_engine(session, None)) == "chdb"  # the assistant's, a SQL script's
     finally:
         ep.get_engine_client = original
+
+
+# ── the additional ClickHouse servers (docs/specs/clickhouse-servers.md) ─────
+def test_an_additional_server_is_an_engine_to_choose_never_the_default(session, monkeypatch):
+    import asyncio
+    from datetime import datetime, timezone
+
+    from app.models import EngineSetting
+    from app.services import engine_policy as ep
+    from app.services import ai_agent, report_params, sql_scripts
+
+    session.add(EngineSetting(key="clickhouse_server.nightly", value=0, value_json="{}", updated_at=datetime.now(timezone.utc)))
+    session.commit()
+    assert _validate_engine("clickhouse:nightly", session) == "clickhouse:nightly"
+    with pytest.raises(HTTPException) as e:
+        _validate_engine("clickhouse:nowhere", session)
+    assert e.value.status_code == 422 and "clickhouse:nightly" in e.value.detail
+
+    class _Engine:
+        async def get(self, *_a, **_k):
+            class R:
+                def raise_for_status(self): pass
+                def json(self): return [{"id": "clickhouse:nightly", "available": True}, {"id": "clickhouse", "available": True}]
+            return R()
+
+    monkeypatch.setattr(ep, "get_engine_client", _Engine)
+    assert asyncio.run(ep.pick_engine(session, "clickhouse:nightly")) == "clickhouse:nightly"
+    assert asyncio.run(ep.pick_engine(session, None)) == "clickhouse"
+    session.add(DisabledEngine(engine_id="clickhouse:nightly"))
+    session.commit()
+    with pytest.raises(HTTPException):
+        _validate_engine("clickhouse:nightly", session)
+    # it speaks the default server's dialect everywhere the assistant writes SQL
+    for of in (ai_agent.dialect_of, report_params.dialect_of):
+        assert of("clickhouse:nightly") == of("clickhouse")
+    assert sql_scripts.DIALECTS[ep.engine_family("clickhouse:nightly")] == "clickhouse"

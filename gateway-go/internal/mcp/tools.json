@@ -1412,7 +1412,7 @@
      "engine": {
       "anyOf": [
        {
-        "maxLength": 20,
+        "maxLength": 40,
         "type": "string"
        },
        {
@@ -1420,7 +1420,7 @@
        }
       ],
       "default": null,
-      "description": "polars (default), duckdb, chdb, clickhouse or bigquery, among those the administrator allows."
+      "description": "duckdb (default), polars, chdb, clickhouse, clickhouse:<name> (another ClickHouse server) or bigquery, among those the administrator allows."
      }
     },
     "required": [
@@ -4700,7 +4700,7 @@
      "engine": {
       "anyOf": [
        {
-        "maxLength": 20,
+        "maxLength": 40,
         "type": "string"
        },
        {
@@ -4708,7 +4708,7 @@
        }
       ],
       "default": null,
-      "description": "polars (default), duckdb, chdb, clickhouse or bigquery, among those the administrator allows."
+      "description": "duckdb (default), polars, chdb, clickhouse, clickhouse:<name> (another ClickHouse server) or bigquery, among those the administrator allows."
      }
     },
     "required": [

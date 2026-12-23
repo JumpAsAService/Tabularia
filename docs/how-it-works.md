@@ -89,7 +89,9 @@ so keys never travel inside a query nor land in `query_log`. On scans the engine
 previews carry a tag in their query id: when a newer preview supersedes one still running, the
 server is told to `KILL` it. With the `s3` transport an aggregation over 25 million rows
 answers in 0.6 s instead of 18 s, because the parquet is written with large row groups the
-server can skip. Validated on Scaleway's managed ClickHouse.
+server can skip. Validated on Scaleway's managed ClickHouse. An administrator can add other servers
+from the panel, each an engine `clickhouse:<name>`
+([Other ClickHouse servers](engine-settings.md#other-clickhouse-servers)).
 
 **BigQuery.** `BIGQUERY__PROJECT`, `BIGQUERY__CREDENTIALS_FILE` (the service-account key's
 path in the container) or `BIGQUERY__CREDENTIALS_B64` (the same key, base64 on one line),

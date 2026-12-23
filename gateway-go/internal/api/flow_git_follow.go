@@ -726,24 +726,18 @@ func (q *request) followApplyFile(s *gitSettings, r *followRow, now time.Time, c
 		return stop(ref.Detail, nil)
 	}
 	// the file's engines where this installation offers them, its defaults otherwise
-	engine, ref, err := q.validateEngine(anyStr(flow["engine"]))
+	engine, prod, replaced, ref, err := q.fileEngines(flow)
 	if err != nil {
 		return false, err
 	}
 	if ref != nil {
-		if engine, ref, err = q.validateEngine(nil); err != nil || ref != nil {
-			if err != nil {
-				return false, err
-			}
-			return stop(ref.Detail, nil)
-		}
+		return stop(ref.Detail, nil)
 	}
-	prod, ref, err := q.validateProductionEngine(anyStr(flow["production_engine"]))
-	if err != nil {
-		return false, err
-	}
-	if ref != nil {
-		prod = nil
+	// kept in `missing`, which an applied file has no other use for: what it names that is not here
+	var enginesMissing *string
+	if len(replaced) > 0 {
+		b, _ := json.Marshal(replaced)
+		enginesMissing = strp(string(b))
 	}
 	description, _ := flow["description"].(string)
 	description = strings.ReplaceAll(strings.ToValidUTF8(description, "?"), "\x00", "") // a text column holds neither
@@ -862,8 +856,8 @@ func (q *request) followApplyFile(s *gitSettings, r *followRow, now time.Time, c
 			f.ID, version, now, nilIfBlank(commit), subject); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE git_follow_files SET flow_id = $2, applied_blob = $3, error = NULL, missing = NULL,
-			applied_at = $4 WHERE id = $1`, r.id, f.ID, r.blob, now)
+		_, err = tx.Exec(ctx, `UPDATE git_follow_files SET flow_id = $2, applied_blob = $3, error = NULL, missing = $5,
+			applied_at = $4 WHERE id = $1`, r.id, f.ID, r.blob, now, enginesMissing)
 		return err
 	})
 	if errors.Is(err, errFollowStale) {
@@ -879,7 +873,7 @@ func (q *request) followApplyFile(s *gitSettings, r *followRow, now time.Time, c
 	r.flowID = &f.ID
 	audit.Record(ctx, q.d.DB, q.d.Log, audit.Event{ActorLabel: gitActorLabel, Action: "flow.publish", TargetType: strp("flow"),
 		TargetID: &f.ID, TargetLabel: &name, Detail: pyjson.Object{{Key: "version", Value: version}, {Key: "git_commit", Value: commit},
-			{Key: "git_path", Value: r.path}, {Key: "how", Value: how}}})
+			{Key: "git_path", Value: r.path}, {Key: "how", Value: how}, {Key: "engines_replaced", Value: replacedDetail(replaced)}}})
 	return true, nil
 }
 
@@ -957,6 +951,8 @@ type FollowFileOut struct {
 	Error     *string    `json:"error"`
 	AppliedAt *time.Time `json:"applied_at"`
 	UpdatedAt *time.Time `json:"updated_at"`
+	// Engines are the engines it names that were not here when it was applied, and the ones used in their place
+	Engines []EngineReplaced `json:"engines"`
 }
 
 // FollowMissingOut is a reference to match, the files that need it and what may stand for it.
@@ -1002,7 +998,7 @@ func getGitFollow(d *Deps) adminHandler {
 		byKey := map[string]*FollowMissingOut{}
 		var order []string
 		for rows.Next() {
-			var f FollowFileOut
+			f := FollowFileOut{Engines: []EngineReplaced{}}
 			var applied *bool
 			var missing *string
 			if err := rows.Scan(&f.Path, &f.Commit, &f.FlowID, &f.FlowName, &applied, &f.Error, &missing, &f.AppliedAt, &f.UpdatedAt); err != nil {
@@ -1018,6 +1014,9 @@ func getGitFollow(d *Deps) adminHandler {
 				f.State = "error"
 			default:
 				f.State = "waiting"
+			}
+			if f.State == "applied" && missing != nil {
+				_ = json.Unmarshal([]byte(*missing), &f.Engines)
 			}
 			out.Files = append(out.Files, f)
 			if f.State == "applied" || missing == nil {

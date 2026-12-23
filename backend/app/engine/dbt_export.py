@@ -2700,7 +2700,8 @@ class ClickHouseSyntaxCheck:
     A ClickHouse that accepts the connection and never answers waits CHECK_WAIT seconds,
     once: then the check is off for the rest of the export (`skipped`), and the README says so."""
 
-    def __init__(self):
+    def __init__(self, server: Any = None):
+        self._server = server   # the ClickHouse the project is written for; None: the default one
         self._via: Any = None   # "chdb", a clickhouse-connect client, or False (no parser)
         self.skipped = False    # a parser was configured and did not answer: the SQL was not read by it
 
@@ -2727,7 +2728,7 @@ class ClickHouseSyntaxCheck:
 
             from app.core.config import get_settings
 
-            cfg = get_settings().clickhouse_external
+            cfg = self._server or get_settings().clickhouse_external
             if not cfg.host:
                 self._via = False
                 return self._via

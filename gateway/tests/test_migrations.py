@@ -737,3 +737,17 @@ def test_0058_stops_on_two_accounts_with_the_same_email_and_changes_nothing(temp
         assert c.execute(text("SELECT email FROM users ORDER BY id")).scalars().all() == [
             "Anna@example.com", "anna@example.com ", "Zed@example.com"]
         assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0057"
+
+
+def test_0059_a_draft_names_a_clickhouse_server_and_the_drafts_stay(temporary_database):
+    longest = "clickhouse:" + "n" * 24
+    put = text("INSERT INTO agent_drafts (user_id, origin, base_hash, name, engine, definition, counters, created_at, updated_at) "
+               "VALUES (1, 'chat', '', :n, :e, '{}', '{}', now(), now())")
+    with temporary_database.begin() as c:
+        command.upgrade(m._config(c), "0058")
+        _user(c, 1, "anna@example.com")
+        c.execute(put, {"n": "before", "e": "duckdb"})
+    m.migra(temporary_database)  # stops if the database and the models differ
+    with temporary_database.begin() as c:
+        c.execute(put, {"n": "after", "e": longest})
+        assert dict(c.execute(text("SELECT name, engine FROM agent_drafts")).all()) == {"before": "duckdb", "after": longest}

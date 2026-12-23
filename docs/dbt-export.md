@@ -232,6 +232,9 @@ MySQL *database* engine is dropped and made again (it holds no data). `CLICKHOUS
   (`mysql_tinyint1_as_boolean: false`).
 - A **ClickHouse connection** is read directly if it is the ClickHouse the project
   runs on; another ClickHouse server is refused (use the native target there).
+- With [several ClickHouse servers](engine-settings.md#other-clickhouse-servers) the project is
+  written for one: the server of the flow's production engine, else of its development one, else
+  the default server.
 - The profile sets `join_use_nulls = 1` (with ClickHouse's default the missing side of
   an outer join is 0 or `''` on a non-Nullable column instead of NULL) and
   `max_query_size = 16777216` (ClickHouse's 256 KiB refused wide, long flows). A model

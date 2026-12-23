@@ -137,7 +137,7 @@ class DraftArgs(BaseModel):
 class DraftNewArgs(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     folder_id: int = Field(description="Where the flow will be saved (list_folders: can_edit).")
-    engine: Optional[str] = Field(None, max_length=20, description="polars (default), duckdb, chdb, clickhouse or bigquery, among those the administrator allows.")
+    engine: Optional[str] = Field(None, max_length=40, description="duckdb (default), polars, chdb, clickhouse, clickhouse:<name> (another ClickHouse server) or bigquery, among those the administrator allows.")
 
 
 @tool("flow_draft_new", title="Start a new flow", args=DraftNewArgs, level="write", reads_data=False)

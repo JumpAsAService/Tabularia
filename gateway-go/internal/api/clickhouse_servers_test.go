@@ -505,3 +505,58 @@ func TestAServerIsRemovedWithItsCopiesOrSayingWhereTheyAre(t *testing.T) {
 		t.Errorf("%d %s", rec.Code, rec.Body)
 	}
 }
+
+// ── a flow's file that names a server ────────────────────────────────────────
+
+func TestAFileNamingAServerNotHereTakesTheDefaultOneAndSaysSo(t *testing.T) {
+	w := newServersWorld(t)
+	file := func(engine string, production any) map[string]any {
+		return map[string]any{"mode": "new", "file": map[string]any{"format": "tabularia.flow", "format_version": 1, "references": []any{},
+			"exported_from": map[string]any{"app_version": "test", "flow_id": "9"},
+			"flow": map[string]any{"name": "Night", "description": "", "engine": engine, "production_engine": production,
+				"definition": map[string]any{"nodes": []any{}, "edges": []any{}}}}}
+	}
+	send := func(what string, body map[string]any, out any) {
+		t.Helper()
+		rec := w.call(w.editor, http.MethodPost, fmt.Sprintf("/projects/%d/flows/%s", w.folder, what), body)
+		if rec.Code >= 300 {
+			t.Fatalf("%s: %d %s", what, rec.Code, rec.Body)
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(body map[string]any, engine string, production *string, want ...EngineReplaced) {
+		t.Helper()
+		var plan struct{ Engines []EngineReplaced }
+		send("import/plan", body, &plan)
+		if fmt.Sprint(plan.Engines) != fmt.Sprint(want) {
+			t.Errorf("the plan says %v, not %v", plan.Engines, want)
+		}
+		var f struct {
+			ID         int64
+			Engine     string
+			Production *string `json:"production_engine"`
+		}
+		send("import", body, &f)
+		if f.Engine != engine || derefOr(f.Production, "-") != derefOr(production, "-") {
+			t.Errorf("the flow: %s %s", f.Engine, derefOr(f.Production, "-"))
+		}
+		n := w.count(`SELECT count(*) FROM audit_logs WHERE action = 'flow.import' AND target_id = $1 AND detail::text LIKE '%engines_replaced%'`, f.ID)
+		if (n == 1) != (len(want) > 0) {
+			t.Errorf("the audit: %d, with %d engines replaced", n, len(want))
+		}
+	}
+	w.saved("nightly", night(nil))
+	w.eng.has = []string{"nightly"}
+	check(file("clickhouse:nightly", "clickhouse:nightly"), "clickhouse:nightly", strp("clickhouse:nightly"))
+	check(file("clickhouse:nowhere", "clickhouse:nowhere"), "clickhouse", strp("clickhouse"),
+		EngineReplaced{Asked: "clickhouse:nowhere", Used: "clickhouse"}, EngineReplaced{Asked: "clickhouse:nowhere", Used: "clickhouse", Production: true})
+	// the default server stopped: the installation's default engine, and no production engine
+	t.Cleanup(func() { w.exec(`DELETE FROM disabled_engines WHERE engine_id = 'clickhouse'`) })
+	if rec := w.call(w.admin, http.MethodPut, "/engine-policy/clickhouse", map[string]any{"allowed": false}); rec.Code != http.StatusOK {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	check(file("clickhouse:nowhere", "clickhouse:nowhere"), "duckdb", nil,
+		EngineReplaced{Asked: "clickhouse:nowhere", Used: "duckdb"}, EngineReplaced{Asked: "clickhouse:nowhere", Production: true})
+}

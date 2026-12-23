@@ -33,7 +33,7 @@ from xml.etree import ElementTree
 from fastapi import HTTPException
 
 from app.services import report_params
-from app.services.engine_policy import KNOWN_ENGINES
+from app.services.engine_policy import KNOWN_ENGINES, engine_family
 
 MAX_DEFINITION_BYTES = 4 * 1024 * 1024  # the definition as JSON, images included
 MAX_IMAGE_BYTES = 512 * 1024
@@ -484,7 +484,7 @@ def _dataset(ds: Any, i: int, names: set[str], parameters: dict) -> dict:
         _text(src["sql"], f"{at}.sql", f"{what}'s SQL", MAX_SQL_CHARS, required=True)
         if src.get("connection_id") is not None and not ident("connection_id"):
             raise Problem(f"{what}'s connection is a number", f"{at}.connection_id")
-        if src.get("engine") is not None and src.get("engine") not in KNOWN_ENGINES:
+        if src.get("engine") is not None and engine_family(str(src.get("engine"))) not in KNOWN_ENGINES:
             raise Problem(f"{what}: unknown engine {str(src.get('engine'))[:40]}", f"{at}.engine")
         if src.get("connection_id") is not None and src.get("engine") is not None:
             raise Problem(f"{what} runs on its connection: it takes no engine", f"{at}.engine")

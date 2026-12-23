@@ -422,3 +422,16 @@ def test_two_entries_on_one_real_database_keep_their_own_copies(tmp_path):
         for name, eng in engines.items():
             for table in tables(name):
                 eng._client().command(f"DROP TABLE IF EXISTS `{table}`")
+
+
+def test_a_dbt_project_is_written_for_the_flows_server(monkeypatch):
+    from app.api.routes import dbt
+    from app.engine.dbt_export import DbtExportError
+
+    monkeypatch.setattr(clickhouse_servers, "config", lambda name: _cfg(host="ch.night") if name == "nightly" else None)
+    req = lambda **target: dbt.ExportRequest(flow_name="f", models=[], source_map={}, mode="clickhouse", clickhouse=target)  # noqa: E731
+    assert dbt._server(req(engine="clickhouse:nightly")).host == "ch.night"
+    assert dbt._server(req()) is dbt.get_settings().clickhouse_external   # the default server: nothing said
+    for engine in ("clickhouse:gone", "duckdb"):
+        with pytest.raises(DbtExportError, match="does not have"):
+            dbt._server(req(engine=engine))
