@@ -296,20 +296,17 @@ function toggleGridExpanded() {
     gridHeight.value = gridMax()
   }
 }
-// null = nothing has happened yet: the bar describes the canvas instead. A fixed
-// «Load a file to get started.» stayed there after a datasource had been picked
-// (1.2.0 getting-started run).
+// null = nothing has happened yet: an empty canvas says how to begin, one with data says nothing.
 const status = ref<string | null>(null)
 const idleStatus = computed(() =>
   getNodes.value.some((n) => n.type === 'source' && (n.data?.datasourceId != null || !!n.data?.parquetKey))
-    ? t('flowEditor.statusHasData')
+    ? ''
     : t('flowEditor.statusInitial'),
 )
 // kind of state → icon in the toolbar (spinner / check / error)
 const statusKind = ref<'info' | 'ok' | 'error' | 'busy'>('info')
 const toast = useToast()
-// An outcome that went well is said for a few seconds, then the bar describes the canvas
-// again: «Flow "…" loaded» stayed there in green for the whole session. An error stays
+// An outcome that went well is said for a few seconds, then it goes: «Flow "…" loaded» stayed there in green for the whole session. An error stays
 // until something else is said, and so does what is still going on.
 const STATUS_OK_MS = 4000
 let statusTimer: ReturnType<typeof setTimeout> | undefined

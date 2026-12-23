@@ -2267,7 +2267,6 @@ export default {
     "unnamedFlow": "Flujo sin nombre",
     "uploadFailed": "Error al subir: {error}",
     "uploading": "Subiendo {name}…",
-    "statusHasData": "Datos listos: selecciona un paso para ver sus filas.",
     "completeNodeHint": "Configura el nodo en el panel de la derecha para ver su vista previa.",
     "inputOfStep": "Entrada de este paso — aún sin configurar. Configura el paso en el panel de la derecha para ver su resultado.",
   },

@@ -2272,7 +2272,6 @@ export default {
     "unnamedFlow": "Flusso senza nome",
     "uploadFailed": "Upload fallito: {error}",
     "uploading": "Caricamento {name}…",
-    "statusHasData": "Dati pronti: seleziona un passo per vederne le righe.",
     "completeNodeHint": "Imposta il nodo nel pannello a destra per vederne l'anteprima.",
     "inputOfStep": "Ingresso di questo passo — non ancora impostato. Imposta il passo nel pannello a destra per vederne il risultato.",
   },

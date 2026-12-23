@@ -41,6 +41,8 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   **Upgrade note:** a compose file or manifests of your own must have the run worker listen to
   `-Q runs,celery` and add the two workers, or nothing is executed
   ([release checklist](docs/deploy/release-checklist.md)).
+- The editor's bar stays on one line: «Data ready: select a step to see its rows» is gone, a long message is cut
+  short instead of squeezing the buttons, and in a narrow window the flow's name gives way first.
 - The time limit of a model's read stops the query on an external ClickHouse and on chDB too, where it
   used to run on to its own end.
 - The choices of a parameter that read a semantic model no longer hold up the other requests of the API;

@@ -2272,7 +2272,6 @@ export default {
     "unnamedFlow": "Untitled flow",
     "uploadFailed": "Upload failed: {error}",
     "uploading": "Uploading {name}…",
-    "statusHasData": "Data ready: select a step to see its rows.",
     "completeNodeHint": "Set the node in the panel on the right to see its preview.",
     "inputOfStep": "Input of this step — not configured yet. Set the step in the panel on the right to see its result.",
   },

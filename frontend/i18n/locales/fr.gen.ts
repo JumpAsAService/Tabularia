@@ -2267,7 +2267,6 @@ export default {
     "unnamedFlow": "Flux sans nom",
     "uploadFailed": "Échec du téléversement : {error}",
     "uploading": "Téléversement de {name}…",
-    "statusHasData": "Données prêtes : sélectionnez une étape pour en voir les lignes.",
     "completeNodeHint": "Configurez le nœud dans le panneau de droite pour voir son aperçu.",
     "inputOfStep": "Entrée de cette étape — pas encore configurée. Configurez l'étape dans le panneau de droite pour voir son résultat.",
   },

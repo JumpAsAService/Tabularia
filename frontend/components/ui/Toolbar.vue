@@ -133,6 +133,7 @@ const statusIcon = computed(() => {
       :placeholder="$t('toolbar.flowNamePlaceholder')"
       :aria-label="$t('toolbar.flowNamePlaceholder')"
       :readonly="gitManaged"
+      :title="flowName || undefined"
       @input="emit('update:flowName', ($event.target as HTMLInputElement).value)"
     />
     <span v-if="dirty && !gitManaged" class="unsaved" :title="$t('toolbar.unsavedTitle')"><span class="dot" aria-hidden="true" />{{ $t('toolbar.unsaved') }}</span>
@@ -173,14 +174,14 @@ const statusIcon = computed(() => {
     <button v-if="!gitManaged" @click="emit('add-op')"><Plus :size="15" /> {{ $t('toolbar.operation') }}</button>
     <button v-if="!readOnly" class="primary" :disabled="!canRun || busy" @click="emit('run')"><Play :size="15" /> {{ $t('toolbar.run') }}</button>
 
-    <span class="status muted" :class="statusKind">
+    <span class="status muted" :class="statusKind" :title="status || undefined">
       <component
         :is="statusIcon"
         v-if="statusIcon"
         :size="15"
         :class="{ spin: statusKind === 'busy' }"
       />
-      {{ status }}
+      <span class="said">{{ status }}</span>
     </span>
 
     <!-- navigation: INSIDE the bar, so it never covers the run's state -->
@@ -203,7 +204,8 @@ const statusIcon = computed(() => {
 .toolbar-inner {
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
   padding: 8px 12px;
 }
 .brand { display: inline-flex; align-items: center; gap: 6px; }
@@ -226,19 +228,24 @@ const statusIcon = computed(() => {
 .enginebadge.chdb { color: color-mix(in srgb, #fb923c var(--enc-text-mix), var(--text)); background: rgba(251, 146, 60, 0.12); border-color: rgba(251, 146, 60, 0.35); }
 .enginebadge.clickhouse { color: color-mix(in srgb, #60a5fa var(--enc-text-mix), var(--text)); background: rgba(96, 165, 250, 0.12); border-color: rgba(96, 165, 250, 0.35); }
 .enginebadge .prod { margin-left: 5px; opacity: 0.8; font-weight: 500; }
-.flowname { width: 170px; }
+/* in a narrow window the name gives way first, then the bar takes a second row: the buttons stay
+   whole, each on one line */
+.flowname { flex: 100 1 90px; width: 90px; max-width: 170px; }
+.toolbar-inner > button, .navbtn, .brand { flex: none; white-space: nowrap; }
 .projsel { width: 140px; }
 .sep { width: 1px; align-self: stretch; background: var(--border); }
+/* only the room the bar has left: a long message is cut short, it never squeezes the buttons */
 .status {
-  margin-left: auto;
+  flex: 1 1 0;
+  justify-content: flex-end;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
+.status .said { overflow: hidden; text-overflow: ellipsis; }
+.status svg { flex: none; }
 .status.ok { color: var(--accent-2); }
 .status.error { color: var(--danger); }
 .navbtn {

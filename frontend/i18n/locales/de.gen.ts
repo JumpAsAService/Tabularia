@@ -2267,7 +2267,6 @@ export default {
     "unnamedFlow": "Unbenannter Flow",
     "uploadFailed": "Upload fehlgeschlagen: {error}",
     "uploading": "Lade {name} hoch…",
-    "statusHasData": "Daten bereit: Wähle einen Schritt, um seine Zeilen zu sehen.",
     "completeNodeHint": "Richten Sie den Knoten im Bereich rechts ein, um seine Vorschau zu sehen.",
     "inputOfStep": "Eingabe dieses Schritts — noch nicht eingerichtet. Richten Sie den Schritt im Bereich rechts ein, um sein Ergebnis zu sehen.",
   },
