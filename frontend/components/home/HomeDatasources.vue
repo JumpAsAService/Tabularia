@@ -23,10 +23,10 @@ async function load(): Promise<DatasourceInfo[]> {
 
 <template>
   <HomeList
-    v-slot="{ rows }" :load="load" :every="120" :watch-key="JSON.stringify(options)"
+    v-slot="{ rows }" :load="load" :watch-key="JSON.stringify(options)"
     :empty-text="$t('home.datasources.empty')" :failed-text="$t('home.datasources.failed')"
   >
-    <li v-for="d in (rows as DatasourceInfo[])" :key="d.id">
+    <li v-for="d in (rows as DatasourceInfo[])" :key="d.id" :data-key="`${d.id}-${when(d)}`">
       <NuxtLink :to="`/viewer?ds=${d.id}`" class="row">
         <Database :size="14" class="ic" aria-hidden="true" />
         <span class="name">{{ d.name }}</span>

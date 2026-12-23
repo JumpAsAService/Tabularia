@@ -41,6 +41,8 @@ const props = defineProps<{
   dirty?: boolean
   /** published a moment ago, from here: its mark is a tick instead of the dot */
   justPublished?: boolean
+  /** the flow was saved a moment ago: «Save» wears a tick */
+  justSaved?: boolean
   // the published version (what the schedule runs); null = never published. has-unpublished:
   // the draft differs from it (always so for a flow never published)
   publishedVersion?: number | null
@@ -156,7 +158,7 @@ const statusIcon = computed(() => {
       :aria-label="$t('toolbar.folderPlaceholder')"
       @update:model-value="emit('update:projectId', $event)"
     />
-    <button v-if="!readOnly && !gitManaged" :disabled="busy || saving" :title="saveTitle" :aria-keyshortcuts="keys.mac ? 'Meta+S' : 'Control+S'" @click="emit('save')"><Save :size="15" /> {{ $t('toolbar.save') }}</button>
+    <button v-if="!readOnly && !gitManaged" :disabled="busy || saving" :title="saveTitle" :aria-keyshortcuts="keys.mac ? 'Meta+S' : 'Control+S'" @click="emit('save')"><CopyMark v-if="justSaved" done :size="15" /><Save v-else :size="15" /> {{ $t('toolbar.save') }}</button>
     <button v-if="!readOnly && !gitManaged" data-testid="publish-button" :disabled="busy || saving || publishing || !!publishWhy" :title="publishWhy ?? $t('flowPublish.buttonTitle')" :aria-describedby="publishWhy ? 'publish-why' : undefined" @click="emit('publish')"><Send :size="15" /> {{ $t('flowPublish.button') }}</button>
     <span v-if="!readOnly && !gitManaged && publishWhy" id="publish-why" class="sr-only">{{ publishWhy }}</span>
 

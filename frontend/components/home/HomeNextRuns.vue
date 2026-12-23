@@ -17,10 +17,10 @@ const timeOf = (at: string | null) => (at ? fmt.dateTime(at) : '')
 
 <template>
   <HomeList
-    v-slot="{ rows }" :load="load" :every="60" :watch-key="JSON.stringify(options)"
+    v-slot="{ rows }" :load="load" :watch-key="JSON.stringify(options)"
     :empty-text="$t('home.nextRuns.empty', { n: options.hours ?? 24 })" :failed-text="$t('home.nextRuns.failed')"
   >
-    <li v-for="r in (rows as NextRun[])" :key="`${r.kind}-${r.id}`">
+    <li v-for="r in (rows as NextRun[])" :key="`${r.kind}-${r.id}`" :data-key="`${r.kind}-${r.id}-${r.at}`">
       <NuxtLink :to="objectTarget(r.kind, r.id)" class="row" :title="r.schedule">
         <component :is="KIND_ICON[r.kind] ?? Clock3" :size="14" class="ic" aria-hidden="true" />
         <span class="name">{{ r.name }}</span>

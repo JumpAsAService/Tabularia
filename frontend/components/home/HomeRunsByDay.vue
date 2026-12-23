@@ -3,9 +3,10 @@
 // busiest day, split into what succeeded and what failed (GET /runs/activity, the Runs page's
 // calendar: the runs this person may see). The totals are said in words above the chart, and each
 // column says its day and its numbers.
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { dayColumns } from '~/composables/homeLayout'
+import { useHomeBeat } from '~/composables/homeBeat'
 import { useFormat } from '~/composables/useFormat'
 import { useRuns, type RunActivity } from '~/composables/useRuns'
 
@@ -19,10 +20,7 @@ const failed = ref(false)
 async function read() {
   try { activity.value = await runsApi.activity({ days: days.value }); failed.value = false } catch { failed.value = true }
 }
-let timer: ReturnType<typeof setInterval> | undefined
-const whenShown = () => { if (!document.hidden) read() }
-onMounted(() => { read(); timer = setInterval(whenShown, 300_000); document.addEventListener('visibilitychange', whenShown) })
-onBeforeUnmount(() => { clearInterval(timer); document.removeEventListener('visibilitychange', whenShown) })
+useHomeBeat(read)
 watch(days, read)
 
 const cols = computed(() => dayColumns(activity.value?.buckets ?? [], days.value, new Date()))
@@ -39,7 +37,7 @@ const colLabel = (c: { key: string; total: number; ok: number; ko: number }) => 
     <p v-if="failed && !activity" class="msg" role="alert">{{ $t('home.byDay.failed') }} <button type="button" class="retry" @click="read">{{ $t('home.retry') }}</button></p>
     <template v-else>
       <p class="sum">
-        <span class="big">{{ fmt.count(total) }}</span> {{ $t('home.byDay.runs', { n: days }) }}
+        <span v-news="activity ? total : null" class="big">{{ fmt.count(total) }}</span> {{ $t('home.byDay.runs', { n: days }) }}
         <span v-if="rate !== null" class="rate"><b>{{ rate }}%</b> {{ $t('home.byDay.ok') }}</span>
         <span v-if="ko" class="ko"><b>{{ fmt.count(ko) }}</b> {{ $t('home.byDay.ko', ko) }}</span>
       </p>
@@ -67,7 +65,7 @@ const colLabel = (c: { key: string; total: number; ok: number; ko: number }) => 
 .cols { flex: 1; min-height: 40px; list-style: none; margin: 0; padding: 0; display: flex; align-items: stretch; gap: 2px; border-bottom: 1px solid var(--border); }
 .cols li { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; border-radius: 2px 2px 0 0; }
 .cols li:hover { background: var(--row-hover, var(--panel-2)); }
-.seg { display: block; min-height: 2px; }
+.seg { display: block; min-height: 2px; transition: height var(--dur-3) var(--ease-out); }
 .seg.ok { background: var(--accent-2); }
 .seg.ko { background: var(--danger); }
 .seg.other { background: var(--accent); }

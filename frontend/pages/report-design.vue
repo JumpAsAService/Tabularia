@@ -37,6 +37,8 @@ import { useFolderPaths } from '~/composables/useFolderPaths'
 import {
   boxOf, chosenParams, contentWidth, dropParamFilters, forCheck, forSave, mm1, normalize, problemsOf, stillReported, usesOfParam, type BandName, type DDataset, type DItem, type DesignProblem,
 } from '~/composables/reportDesignModel'
+import CopyMark from '~/components/ui/CopyMark.vue'
+import { useSaved } from '~/composables/useSaved'
 
 // one designer per one: Vue would reuse the page when only `?id=` changes, and the old one
 // stayed on screen under the new address
@@ -61,6 +63,7 @@ const version = ref<number | null>(null)
 const loading = ref(true)
 const loadError = ref('')
 const saving = ref(false)
+const { saved, tellSaved } = useSaved()
 
 const dirty = computed(() => !loading.value && (store.text.value !== savedText.value || name.value.trim() !== savedName.value))
 
@@ -116,6 +119,7 @@ async function save(force = false): Promise<boolean> {
     savedText.value = text
     store.problems.value = []
     if (store.text.value === text) store.liveProblems.value = [] // the server took it as it is
+    tellSaved()
     toast.success(t('reportDesigner.saved', { n: d.current_version }))
     return true
   } catch (e: any) {
@@ -538,7 +542,7 @@ useHead(() => ({ title: name.value ? `${name.value} · ${t('reportDesigner.title
       <RdSeg v-model="mode" :options="modeOptions" :label="$t('reportDesigner.modeLabel')" class="rdz-mode" />
 
       <button type="button" class="primary rdz-save" :disabled="saving || loading || !!loadError || (!dirty && version != null)" :title="`${$t('reportDesigner.save')} (Ctrl+S)`" @click="save()">
-        <LoaderCircle v-if="saving" :size="14" class="spin" /><Save v-else :size="14" /> {{ $t('reportDesigner.save') }}
+        <LoaderCircle v-if="saving" :size="14" class="spin" /><CopyMark v-else-if="saved" done :size="14" /><Save v-else :size="14" /> {{ $t('reportDesigner.save') }}
       </button>
       <button type="button" class="rdz-done" :disabled="loading || !!loadError || saving" :title="$t('reportDesigner.doneTitle')" @click="done">
         {{ $t('reportDesigner.done') }}

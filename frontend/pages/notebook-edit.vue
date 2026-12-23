@@ -23,6 +23,8 @@ import { useNotebookFrame } from '~/composables/useNotebookFrame'
 import { useNotebookSession } from '~/composables/useNotebookSession'
 import BrandMark from '~/components/ui/BrandMark.vue'
 import NotebookStage from '~/components/notebooks/NotebookStage.vue'
+import CopyMark from '~/components/ui/CopyMark.vue'
+import { useSaved } from '~/composables/useSaved'
 
 const { t } = useI18n()
 const toast = useToast()
@@ -85,6 +87,7 @@ const savePop = ref<HTMLElement | null>(null)
 usePopover(saveOpen, savePop, () => { saveOpen.value = false })
 const note = ref('')
 const saving = ref(false)
+const { saved, tellSaved } = useSaved()
 
 async function saveVersion() {
   if (notebookId.value == null || saving.value || !ready.value) return
@@ -95,8 +98,10 @@ async function saveVersion() {
     detail.value = d
     saveOpen.value = false
     note.value = ''
-    if (d.current_version > before) toast.success(t('notebook.session.versionSaved', { n: d.current_version }))
-    else toast.info(t('notebook.session.nothingToSave', { n: d.current_version }))
+    if (d.current_version > before) {
+      tellSaved()
+      toast.success(t('notebook.session.versionSaved', { n: d.current_version }))
+    } else toast.info(t('notebook.session.nothingToSave', { n: d.current_version }))
   } catch (e) {
     toast.error(errMessage(e))
   } finally {
@@ -156,6 +161,7 @@ watch(notebookId, open)
             @click="saveByKey = $event.detail === 0; saveOpen = !saveOpen"
           >
             <LoaderCircle v-if="saving" :size="14" class="spin" aria-hidden="true" />
+            <CopyMark v-else-if="saved" done :size="14" />
             <Save v-else :size="14" aria-hidden="true" />
             <span class="lbl">{{ t('notebook.session.save') }}</span>
           </button>

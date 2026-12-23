@@ -26,10 +26,10 @@ async function load(): Promise<RecentItem[]> {
 
 <template>
   <HomeList
-    v-slot="{ rows }" :load="load" :every="60" :watch-key="JSON.stringify(options)"
+    v-slot="{ rows }" :load="load" :watch-key="JSON.stringify(options)"
     :empty-text="$t('home.recent.empty')" :failed-text="$t('home.recent.failed')"
   >
-    <li v-for="it in (rows as RecentItem[])" :key="`${it.kind}-${it.id}`">
+    <li v-for="it in (rows as RecentItem[])" :key="`${it.kind}-${it.id}`" :data-key="`${it.kind}-${it.id}-${it.at}`">
       <NuxtLink :to="objectTarget(it.kind, it.id)" class="row">
         <component :is="KIND_ICON[it.kind] ?? Folder" :size="14" class="ic" aria-hidden="true" />
         <span class="name">{{ it.name }}</span>

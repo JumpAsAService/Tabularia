@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The «Running now» widget: what is running or waiting to start, among the runs this person may
-// see (the Runs search, by state), read every ten seconds while the page shows.
+// see (the Runs search, by state), read at the Home's beat.
 import { LoaderCircle } from 'lucide-vue-next'
 import HomeList from '~/components/home/HomeList.vue'
 import { runTarget } from '~/composables/exploreList'
@@ -19,8 +19,8 @@ async function load(): Promise<RunInfo[]> {
 </script>
 
 <template>
-  <HomeList v-slot="{ rows }" :load="load" :every="10" :empty-text="$t('home.running.empty')" :failed-text="$t('home.running.failed')">
-    <li v-for="r in (rows as RunInfo[])" :key="r.id">
+  <HomeList v-slot="{ rows }" :load="load" :empty-text="$t('home.running.empty')" :failed-text="$t('home.running.failed')">
+    <li v-for="r in (rows as RunInfo[])" :key="r.id" :data-key="`${r.id}-${r.status}`">
       <NuxtLink :to="runTarget(r)" class="row">
         <LoaderCircle :size="14" class="ic spin" :class="{ wait: r.status === 'PENDING' }" aria-hidden="true" />
         <span class="name">{{ runName(r) }}</span>

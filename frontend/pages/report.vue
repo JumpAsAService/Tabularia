@@ -617,8 +617,8 @@ const notesOpen = ref(false)
             <div v-else-if="versions === null" class="vsk" aria-busy="true">
               <span v-for="i in 3" :key="i" class="sk" style="width: 100%; height: 46px" />
             </div>
-            <ol v-else class="versions">
-              <li v-for="v in versions" :key="v.version" :class="{ current: v.current }">
+            <ol v-else v-rows="{ fresh: true }" class="versions">
+              <li v-for="v in versions" :key="v.version" :data-key="v.version" :class="{ current: v.current }">
                 <div class="vtop">
                   <strong>v{{ v.version }}</strong>
                   <span v-if="v.current" class="tag">{{ $t('report.currentVersion') }}</span>

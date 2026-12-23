@@ -32,6 +32,8 @@ import {
 import Select from '~/components/ui/Select.vue'
 import ScheduleDialog from '~/components/ui/ScheduleDialog.vue'
 import DataGrid from '~/components/ui/DataGrid.vue'
+import CopyMark from '~/components/ui/CopyMark.vue'
+import { useSaved } from '~/composables/useSaved'
 
 // Monaco weighs a few MB: loaded with the editor, not with the page
 const SqlEditor = defineAsyncComponent(() => import('~/components/sql/SqlEditor.vue'))
@@ -52,6 +54,7 @@ const detail = ref<SqlScriptDetail | null>(null)
 const loading = ref(true)
 const loadError = ref('')
 const saving = ref(false)
+const { saved, tellSaved } = useSaved()
 
 // what is on screen; `savedAs` is the same thing as last saved, to tell unsaved changes
 const name = ref('')
@@ -159,12 +162,14 @@ async function save() {
     if (scriptId.value != null) {
       apply(await api.update(scriptId.value, { name: n, description: description.value.trim(), content }))
       await loadVersions()
+      tellSaved()
       toast.success(t('sqlScript.saved', { name: n }))
     } else if (projectId.value != null) {
       const d = await api.create(projectId.value, { name: n, description: description.value.trim(), content })
       apply(d)
       navigateTo(`/sql-script?id=${d.id}`, { replace: true })
       await loadVersions()
+      tellSaved()
       toast.success(t('sqlScript.created', { name: n }))
     }
   } catch (e) {
@@ -569,6 +574,7 @@ watch(() => route.query.id, (id) => {
           </button>
           <button v-if="canEdit" class="primary" :disabled="saving || loading || !!viewing || (!dirty && scriptId != null)" @click="save">
             <LoaderCircle v-if="saving" :size="14" class="spin" />
+            <CopyMark v-else-if="saved" done :size="14" />
             <Save v-else :size="14" />
             {{ scriptId == null ? $t('sqlScript.create') : $t('sqlScript.save') }}
           </button>
@@ -605,7 +611,7 @@ watch(() => route.query.id, (id) => {
 
           <div class="card result" aria-live="polite">
             <h2><Table2 :size="15" /> {{ $t('sqlScript.result') }}
-              <span v-if="resultLine && !running && !runError" class="muted small rline">{{ resultLine }}</span>
+              <span v-if="resultLine && !running && !runError" class="muted small rline"><CopyMark done :size="13" class="rok" />{{ resultLine }}</span>
               <span v-if="result && !runError" class="exports">
                 <button type="button" class="mini" :disabled="running || !!exporting || cannotRun" :title="$t('sqlScript.exportCsvTitle')" @click="exportResult('csv')">
                   <LoaderCircle v-if="exporting === 'csv'" :size="12" class="spin" /><Download v-else :size="12" /> CSV
@@ -663,7 +669,7 @@ watch(() => route.query.id, (id) => {
                 <LoaderCircle v-if="writing" :size="13" class="spin" />
                 <CircleCheck v-else-if="lastWrite.status === 'SUCCESS'" :size="13" />
                 <CircleX v-else :size="13" />
-                <span>{{ writeLine(lastWrite) }}</span>
+                <span v-news="`${lastWrite.run_id}-${lastWrite.status}`">{{ writeLine(lastWrite) }}</span>
               </div>
               <p v-if="lastWrite?.status === 'FAILURE' && lastWrite.error" class="err small werr">{{ lastWrite.error }}</p>
               <div v-if="detail?.runnable" class="dest-actions">
@@ -772,8 +778,8 @@ watch(() => route.query.id, (id) => {
 
           <div v-if="scriptId != null" class="card" :aria-label="$t('sqlScript.versions')">
             <h2><History :size="15" /> {{ $t('sqlScript.versions') }}</h2>
-            <ol class="versions">
-              <li v-for="v in versions" :key="v.version" :class="{ current: v.current, seen: viewing?.version === v.version }">
+            <ol v-rows="{ fresh: true }" class="versions">
+              <li v-for="v in versions" :key="v.version" :data-key="v.version" :class="{ current: v.current, seen: viewing?.version === v.version }">
                 <div class="vtop">
                   <strong>v{{ v.version }}</strong>
                   <span v-if="v.current" class="tag">{{ $t('sqlScript.currentVersion') }}</span>
@@ -830,7 +836,8 @@ watch(() => route.query.id, (id) => {
 .card h2 { margin: 0; font-size: 13.5px; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
 .editor { padding: 0; height: clamp(220px, 40vh, 520px); resize: vertical; overflow: hidden; }
 .keys { margin: -4px 0 0; }
-.rline { font-weight: 400; }
+.rline { font-weight: 400; display: inline-flex; align-items: center; gap: 5px; }
+.rok { flex: none; color: var(--accent-2); }
 .result { min-height: 120px; }
 .result :deep(.datagrid) { max-height: 52vh; overflow: auto; }
 .note { margin: 0; padding: 8px 10px; border-radius: var(--radius-control); background: var(--bg-soft); border: 1px solid var(--border); }

@@ -44,6 +44,8 @@ import {
   useFlowGroups, MAX_GROUP_COLUMNS, MAX_GROUP_STEPS, compactable, syncable, rivalKinds, rivalMessageKey,
   type FlowGroupCell, type FlowGroupCellKind, type FlowGroupCellLabel, type FlowGroupDetail, type FlowGroupRun, type PushmailConfig,
 } from '~/composables/useFlowGroups'
+import CopyMark from '~/components/ui/CopyMark.vue'
+import { useSaved } from '~/composables/useSaved'
 
 const { t } = useI18n()
 const { confirmAction } = useConfirm()
@@ -72,6 +74,7 @@ const grid = ref<Grid>([[null, null]])
 const loading = ref(!!groupId.value)
 const loadError = ref('')
 const saving = ref(false)
+const { saved, tellSaved } = useSaved()
 
 // a new group is the author's to edit; an existing one says what the reader may do
 const canEdit = computed(() => (detail.value ? detail.value.can_edit : true))
@@ -475,11 +478,13 @@ async function save() {
   try {
     if (groupId.value != null) {
       apply(await groupsApi.update(groupId.value, { name: n, definition }))
+      tellSaved()
       toast.success(t('flowGroups.saved', { name: n }))
     } else if (projectId.value != null) {
       const d = await groupsApi.create(projectId.value, { name: n, definition })
       apply(d)
       navigateTo(`/flow-group?id=${d.id}`, { replace: true })
+      tellSaved()
       toast.success(t('flowGroups.created', { name: n }))
     }
   } catch (e) {
@@ -705,6 +710,7 @@ async function saveSchedule(cron: string) {
           </button>
           <button v-if="canEdit" class="primary" :disabled="saving || (!dirty && groupId != null)" @click="save">
             <LoaderCircle v-if="saving" :size="14" class="spin" />
+            <CopyMark v-else-if="saved" done :size="14" />
             <Save v-else :size="14" />
             {{ saving ? $t('flowGroups.saving') : $t('flowGroups.save') }}
           </button>

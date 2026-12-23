@@ -8,6 +8,8 @@ import { Link2, LoaderCircle, Save, Trash2 } from 'lucide-vue-next'
 import { errMessage } from '~/composables/useApi'
 import { useFormat } from '~/composables/useFormat'
 import { useShareLinks, type ShareLink, type ShareSettings } from '~/composables/shareLinks'
+import CopyMark from '~/components/ui/CopyMark.vue'
+import { useSaved } from '~/composables/useSaved'
 
 const props = defineProps<{ canWrite: boolean }>()
 const emit = defineEmits<{ (e: 'count', n: number): void }>()
@@ -22,6 +24,7 @@ const draft = ref({ enabled: true, max_days: 90, ai_comments_per_hour: 20 })
 const links = ref<ShareLink[]>([])
 const publicBase = ref('')
 const busy = ref(false)
+const { saved, tellSaved } = useSaved()
 const filter = ref<'live' | 'all'>('live')
 const revoking = ref<number | null>(null)
 
@@ -49,6 +52,7 @@ async function save() {
   busy.value = true
   try {
     settings.value = await api.saveSettings(draft.value)
+    tellSaved()
     toast.success(t('share.adminSaved'))
     await load()
   } catch (e) {
@@ -102,7 +106,7 @@ const objectHref = (l: ShareLink) => (l.kind === 'report' ? `/report?id=${l.obje
       <p class="hint">{{ publicBase ? $t('share.adminPublicBase', { url: publicBase }) : $t('share.adminPublicBaseNone') }}</p>
       <div v-if="props.canWrite" class="actions">
         <button type="button" class="primary" :disabled="!dirty || !valid || busy" @click="save">
-          <LoaderCircle v-if="busy" :size="14" class="spin" /><Save v-else :size="14" /> {{ $t('share.adminSave') }}
+          <LoaderCircle v-if="busy" :size="14" class="spin" /><CopyMark v-else-if="saved" done :size="14" /><Save v-else :size="14" /> {{ $t('share.adminSave') }}
         </button>
       </div>
     </div>

@@ -270,7 +270,7 @@ async function remove () {
                 <th class="r"><span class="sr-only">{{ t('bayesModels.list.colActions') }}</span></th>
               </tr>
             </thead>
-            <tbody>
+            <tbody v-rows>
               <tr v-for="m in shown" :key="m.id">
                 <td class="nmc">
                   <div class="nm">

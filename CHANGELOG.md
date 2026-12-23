@@ -37,6 +37,11 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   out of their field, a node's panel comes in from the node's side, the bar of the changes to save rises, the
   assistants' words fade in as they arrive, and a refused sign-in shakes its card once. Not from the keyboard, and
   not under reduced motion.
+- **The Home reads itself again every 30 seconds**, all its widgets together (they had intervals of their own, from ten
+  seconds to never), and at once when you come back to its tab. What is new shows: a new row and a number that has
+  changed are tinted for a moment. The Queue, Flows, the workers, the Git state and the pods of a data API say what has
+  changed in the same way; «Save» wears a tick once it has saved, and so does the result of a query or a script; a new
+  version and a new run enter their list from the top.
 - **A report or an export no longer waits behind a long run.** The workers' queue is split in three: `runs`
   (runs, imports), `documents` (reports, dashboards as PDF, exports, e-mails with documents) and `maintenance`
   (the periodic clean-up), each with its worker; the previews keep theirs. The chart adds `documentsWorker`

@@ -617,7 +617,7 @@ function detailSummary(e: AuditEntry): string {
               <th>{{ $t('audit.colWhen') }}</th><th>{{ $t('audit.colWho') }}</th><th>{{ $t('audit.colAction') }}</th><th>{{ $t('audit.colTarget') }}</th><th>{{ $t('audit.colDetail') }}</th><th>IP</th><th></th>
             </tr>
           </thead>
-          <tbody>
+          <tbody v-rows>
             <tr v-for="e in items" :key="e.id" :class="{ fail: e.outcome === 'failure' }">
               <td class="when">{{ fmtDate(e.ts) }}</td>
               <td class="who">{{ e.actor_label }}</td>

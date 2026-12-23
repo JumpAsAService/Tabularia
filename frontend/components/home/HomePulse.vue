@@ -3,7 +3,8 @@
 // how many failed (the Runs page's calendar, today's cell), what is running now, what is due in
 // the next 24 hours. One line, read as a sentence; it is the same for every layout, so the page
 // says something even with no widget on it.
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { ref } from 'vue'
+import { useHomeBeat } from '~/composables/homeBeat'
 import { innermostRuns } from '~/composables/homeLayout'
 import { useFormat } from '~/composables/useFormat'
 import { useRuns } from '~/composables/useRuns'
@@ -21,33 +22,33 @@ async function read() {
     apiFetch<{ items: unknown[] }>('/home/next-runs?hours=24'),
   ])
   const cell = activity.status === 'fulfilled' ? activity.value.buckets.find((b) => b.key === key) : undefined
+  // a number that could not be read stays as it was: a zero would be told as news
+  const was = n.value
+  const counted = activity.status === 'fulfilled'
   n.value = {
-    today: cell?.total ?? 0,
-    failed: cell?.failure ?? 0,
+    today: counted ? cell?.total ?? 0 : was?.today ?? 0,
+    failed: counted ? cell?.failure ?? 0 : was?.failed ?? 0,
     // a flow running is two rows, the orchestration and the flow: counted once
-    running: running.status === 'fulfilled' ? innermostRuns(running.value.items).length : 0,
-    due: due.status === 'fulfilled' ? due.value.items.length : 0,
+    running: running.status === 'fulfilled' ? innermostRuns(running.value.items).length : was?.running ?? 0,
+    due: due.status === 'fulfilled' ? due.value.items.length : was?.due ?? 0,
   }
 }
-let timer: ReturnType<typeof setInterval> | undefined
-const whenShown = () => { if (!document.hidden) read() }
-onMounted(() => { read(); timer = setInterval(whenShown, 60_000); document.addEventListener('visibilitychange', whenShown) })
-onBeforeUnmount(() => { clearInterval(timer); document.removeEventListener('visibilitychange', whenShown) })
+useHomeBeat(read)
 </script>
 
 <template>
   <nav class="pulse" :aria-label="$t('home.pulse.label')">
     <NuxtLink to="/runs" class="cell">
-      <span class="num">{{ n ? fmt.count(n.today) : '–' }}</span><span class="what">{{ $t('home.pulse.today', n?.today ?? 2) }}</span>
+      <span v-news="n?.today" class="num">{{ n ? fmt.count(n.today) : '–' }}</span><span class="what">{{ $t('home.pulse.today', n?.today ?? 2) }}</span>
     </NuxtLink>
     <NuxtLink to="/runs" class="cell" :class="{ ko: !!n?.failed }">
-      <span class="num">{{ n ? fmt.count(n.failed) : '–' }}</span><span class="what">{{ $t('home.pulse.failed', n?.failed ?? 2) }}</span>
+      <span v-news="n?.failed" class="num">{{ n ? fmt.count(n.failed) : '–' }}</span><span class="what">{{ $t('home.pulse.failed', n?.failed ?? 2) }}</span>
     </NuxtLink>
     <NuxtLink to="/runs" class="cell" :class="{ live: !!n?.running }">
-      <span class="num">{{ n ? fmt.count(n.running) : '–' }}</span><span class="what">{{ $t('home.pulse.running', n?.running ?? 2) }}</span>
+      <span v-news="n?.running" class="num">{{ n ? fmt.count(n.running) : '–' }}</span><span class="what">{{ $t('home.pulse.running', n?.running ?? 2) }}</span>
     </NuxtLink>
     <NuxtLink to="/flows" class="cell">
-      <span class="num">{{ n ? (n.due >= 50 ? '50+' : fmt.count(n.due)) : '–' }}</span><span class="what">{{ $t('home.pulse.due', n?.due ?? 2) }}</span>
+      <span v-news="n?.due" class="num">{{ n ? (n.due >= 50 ? '50+' : fmt.count(n.due)) : '–' }}</span><span class="what">{{ $t('home.pulse.due', n?.due ?? 2) }}</span>
     </NuxtLink>
   </nav>
 </template>

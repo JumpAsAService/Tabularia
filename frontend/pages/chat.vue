@@ -493,7 +493,7 @@ watch(draft, async () => {
           <Search :size="13" />
           <input v-model="filter" type="search" :placeholder="$t('chat.railFilter')" :aria-label="$t('chat.railFilter')" />
         </label>
-        <ul class="rail-list">
+        <ul v-rows class="rail-list">
           <li v-for="d in shown" :key="d.id">
             <button class="ds" :class="{ on: focus.includes(d.id) }" type="button" :aria-pressed="focus.includes(d.id)" @click="toggleFocus(d.id)">
               <span class="ds-name">
@@ -552,7 +552,7 @@ watch(draft, async () => {
           </div>
           <p v-if="!chats.length" class="muted small">{{ $t('chat.historyEmpty') }}</p>
           <p v-else-if="!chatsFiltered.length" class="muted small">{{ $t('chat.searchNoResults', { q: chatFilter }) }}</p>
-          <ul v-else>
+          <ul v-else v-rows>
             <li v-for="c in chatsFiltered" :key="c.id" :class="{ sel: c.id === chatId }">
               <button
                 type="button"

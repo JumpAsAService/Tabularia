@@ -18,6 +18,8 @@ import type { RunInfo } from '~/composables/useRuns'
 import RunProgressText from '~/components/ui/RunProgressText.vue'
 import MissingValues from '~/components/ui/MissingValues.vue'
 import { runNotes, notesText, type RunNotes } from '~/composables/usePlaceholders'
+import CopyMark from '~/components/ui/CopyMark.vue'
+import { useSaved } from '~/composables/useSaved'
 
 const dsApi = useDatasources()
 const projectsApi = useProjects()
@@ -65,6 +67,7 @@ const drafts = reactive<Record<number, Record<string, string>>>({})
 const aboutDrafts = reactive<Record<number, string>>({})
 const MAX_ABOUT = 4000
 const savingDescriptions = ref<number | null>(null)
+const { saved, tellSaved } = useSaved<number>()
 const describedCount = (d: DatasourceInfo) => Object.keys(d.column_descriptions ?? {}).length
 
 // Sort keys, saved with the same button. Database imports only: a flow sets them
@@ -193,6 +196,7 @@ async function saveDescriptions(d: DatasourceInfo) {
     })
     items.value = items.value.map((x) => (x.id === updated.id ? { ...x, ...updated } : x))
     resetDraft(updated)
+    tellSaved(d.id)
     toast.success(t('datasources.docsSavedToast', { n: describedCount(updated) }))
     if (keysChanged) toast.success(t('sortKeys.savedToast'))
     if (modeChanged) toast.success(t('refreshMode.savedToast'))
@@ -573,7 +577,7 @@ async function saveSchedule(cron: string) {
             <span class="spacer" />
             <button v-if="isDirty(d)" :disabled="savingDescriptions === d.id" @click="resetDraft(d)">{{ $t('columnDescriptions.cancel') }}</button>
             <button class="primary" :disabled="!isDirty(d) || modeIncomplete(d) || savingDescriptions === d.id" @click="saveDescriptions(d)">
-              <LoaderCircle v-if="savingDescriptions === d.id" :size="13" class="spin" /><Save v-else :size="13" /> {{ $t('columnDescriptions.save') }}
+              <LoaderCircle v-if="savingDescriptions === d.id" :size="13" class="spin" /><CopyMark v-else-if="saved === d.id" done :size="13" /><Save v-else :size="13" /> {{ $t('columnDescriptions.save') }}
             </button>
           </div>
         </div>

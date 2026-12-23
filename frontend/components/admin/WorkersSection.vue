@@ -229,10 +229,10 @@ const groups = computed(() => state.value?.groups ?? [])
       <div class="head">
         <h4 :id="`workers-${g.kind}`"><component :is="ICONS[g.kind]" :size="14" /> {{ $t(`workers.groups.${g.kind}.title`) }}</h4>
         <div class="figures">
-          <span class="figure"><strong>{{ g.queued ?? '—' }}</strong> {{ $t('workers.queued', g.queued ?? 0) }}</span>
-          <span class="figure"><strong>{{ g.workers.length }}</strong> {{ $t('workers.live', g.workers.length) }}</span>
+          <span class="figure"><strong v-news="g.queued">{{ g.queued ?? '—' }}</strong> {{ $t('workers.queued', g.queued ?? 0) }}</span>
+          <span class="figure"><strong v-news="g.workers.length">{{ g.workers.length }}</strong> {{ $t('workers.live', g.workers.length) }}</span>
           <span class="figure">
-            <strong>{{ totals(g).busy }}/{{ totals(g).processes }}</strong> {{ $t('workers.busy', totals(g).processes) }}
+            <strong v-news="`${totals(g).busy}/${totals(g).processes}`">{{ totals(g).busy }}/{{ totals(g).processes }}</strong> {{ $t('workers.busy', totals(g).processes) }}
           </span>
         </div>
       </div>
@@ -396,8 +396,8 @@ const groups = computed(() => state.value?.groups ?? [])
               <th scope="col">{{ $t('workers.table.since') }}</th>
             </tr>
           </thead>
-          <tbody>
-            <tr v-for="w in g.workers" :key="w.name">
+          <tbody v-rows="{ fresh: true }">
+            <tr v-for="w in g.workers" :key="w.name" :data-key="w.name">
               <td class="mono">{{ w.name }}</td>
               <td>
                 <div class="measure">

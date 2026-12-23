@@ -115,7 +115,8 @@ migration); everything else in the Go gateway.
 - Each widget is a named region with a heading, loads on its own, and fails on its own: one
   widget's error never blanks the page. Skeleton while loading; an empty state that says
   what would fill it.
-- Refresh: each widget type has its own interval (below), paused while the tab is hidden.
+- Refresh: every widget that reads data reads again at the same moment, every 30 s, paused while
+  the tab is hidden and at once when it shows again. What is new is tinted for a moment.
 - Five languages, five themes, reduced motion, as the rest of the interface.
 
 ### The catalogue
@@ -125,11 +126,11 @@ First version:
 | Widget | Shows | Options | Refresh |
 |---|---|---|---|
 | **Clock** | Time and date, in the browser's zone or a chosen one; the schedules' zone beside it | Zone, 12/24 h, seconds | In the browser |
-| **Recent** | The objects the person opened or changed last, any kind, with folder and time | How many (5–20), kinds | 60 s |
-| **Favourites** | Objects the person pinned | Order by hand | On change |
-| **Next runs** | The schedules due in the next 24 h among the objects the person can see | Mine / all, hours ahead | 60 s |
-| **Failed runs** | The last failed runs, with the error's first line and «Open», «Run again» where allowed | Mine / all, days back | 60 s |
-| **Flow durations** | For one to five flows, the duration of their last runs as a chart, with the median; with no flow chosen, the flows the person ran last | Flows, how many runs | 5 min |
+| **Recent** | The objects the person opened or changed last, any kind, with folder and time | How many (5–20), kinds | 30 s |
+| **Favourites** | Objects the person pinned | Order by hand | On change, 30 s |
+| **Next runs** | The schedules due in the next 24 h among the objects the person can see | Mine / all, hours ahead | 30 s |
+| **Failed runs** | The last failed runs, with the error's first line and «Open», «Run again» where allowed | Mine / all, days back | 30 s |
+| **Flow durations** | For one to five flows, the duration of their last runs as a chart, with the median; with no flow chosen, the flows the person ran last | Flows, how many runs | 30 s |
 | **Shortcuts** | Buttons to pages and tabs (Flows, Viewer, Reports…); for administrators also the sections of Administration. Kept as paths of the installation (`/flows`, `/admin?tab=users`), never an address of elsewhere; a path under an administration page is refused to, and hidden from, whoever is not an administrator | Which, in what order | Never |
 | **Note** | The person's own text, with links | Text (Markdown subset, no HTML) | Never |
 

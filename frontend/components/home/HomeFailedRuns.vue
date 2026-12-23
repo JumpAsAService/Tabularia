@@ -24,10 +24,10 @@ async function load(): Promise<RunInfo[]> {
 
 <template>
   <HomeList
-    v-slot="{ rows }" :load="load" :every="60" :watch-key="JSON.stringify(options)"
+    v-slot="{ rows }" :load="load" :watch-key="JSON.stringify(options)"
     :empty-text="$t('home.failed.empty', { n: options.days ?? 7 })" :failed-text="$t('home.failed.failed')"
   >
-    <li v-for="r in (rows as RunInfo[])" :key="r.id">
+    <li v-for="r in (rows as RunInfo[])" :key="r.id" :data-key="r.id">
       <NuxtLink :to="runTarget(r)" class="row" :title="r.error ? knownError(r.error, t) : undefined">
         <XCircle :size="14" class="ic ko" aria-hidden="true" />
         <span class="name">{{ runName(r) }}</span>

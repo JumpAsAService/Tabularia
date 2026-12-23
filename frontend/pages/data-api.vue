@@ -32,6 +32,8 @@ import SecretOnce from '~/components/ui/SecretOnce.vue'
 import DataApiStatus from '~/components/dataapi/DataApiStatus.vue'
 import DataApiDocs from '~/components/dataapi/DataApiDocs.vue'
 import DataApiRuntimeForm from '~/components/dataapi/DataApiRuntimeForm.vue'
+import CopyMark from '~/components/ui/CopyMark.vue'
+import { useSaved } from '~/composables/useSaved'
 
 const { t } = useI18n()
 const { confirmAction } = useConfirm()
@@ -49,6 +51,7 @@ const limits = ref<DataApiLimits | null>(null)
 const loading = ref(true)
 const loadError = ref('')
 const saving = ref(false)
+const { saved, tellSaved } = useSaved()
 
 // what is on screen; `savedAs` is the same thing as last saved, to tell unsaved changes
 const name = ref('')
@@ -270,12 +273,14 @@ async function save() {
     if (apiId.value != null) {
       apply(await api.update(apiId.value, body))
       await loadVersions()
+      tellSaved()
       toast.success(t('dataApi.saved', { name: body.name }))
     } else if (projectId.value != null) {
       const d = await api.create(projectId.value, body)
       apply(d)
       navigateTo(`/data-api?id=${d.id}`, { replace: true })
       await Promise.all([loadVersions(), loadKeys()])
+      tellSaved()
       toast.success(t('dataApi.created', { name: body.name }))
     }
   } catch (e) {
@@ -487,7 +492,7 @@ watch(() => route.query.id, (id) => {
             </button>
           </template>
           <button v-if="canEdit && !off" class="primary" :disabled="saving || loading || (!dirty && apiId != null)" @click="save">
-            <LoaderCircle v-if="saving" :size="14" class="spin" /><Save v-else :size="14" />
+            <LoaderCircle v-if="saving" :size="14" class="spin" /><CopyMark v-else-if="saved" done :size="14" /><Save v-else :size="14" />
             {{ apiId == null ? $t('dataApi.create') : $t('dataApi.save') }}
           </button>
         </div>
@@ -723,11 +728,11 @@ watch(() => route.query.id, (id) => {
               </div>
             </form>
             <button v-else-if="!secret" type="button" @click="startKey"><Plus :size="14" /> {{ $t('dataApi.newKey') }}</button>
-            <ul class="keys">
-              <li v-for="k in keys" :key="k.id" :class="{ dead: !keyAnswers(k.state) }">
+            <ul v-rows="{ fresh: true }" class="keys">
+              <li v-for="k in keys" :key="k.id" :data-key="k.id" :class="{ dead: !keyAnswers(k.state) }">
                 <div class="ktop">
                   <strong>{{ k.name }}</strong>
-                  <span class="tag" :class="`k-${k.state}`">{{ keyStateLabel(k) }}</span>
+                  <span v-news="k.state" class="tag" :class="`k-${k.state}`">{{ keyStateLabel(k) }}</span>
                 </div>
                 <code class="muted small">tdk_{{ k.hint }}…</code>
                 <div class="muted small">
@@ -777,8 +782,8 @@ watch(() => route.query.id, (id) => {
 
           <div v-if="apiId != null" class="card" :aria-label="$t('dataApi.versions')">
             <h2><History :size="15" /> {{ $t('dataApi.versions') }}</h2>
-            <ol class="versions">
-              <li v-for="v in versions" :key="v.version" :class="{ current: v.current }">
+            <ol v-rows="{ fresh: true }" class="versions">
+              <li v-for="v in versions" :key="v.version" :data-key="v.version" :class="{ current: v.current }">
                 <div class="vtop">
                   <strong>v{{ v.version }}</strong>
                   <span v-if="v.current" class="tag">{{ $t('dataApi.currentVersion') }}</span>

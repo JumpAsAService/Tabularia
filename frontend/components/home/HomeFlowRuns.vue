@@ -4,9 +4,10 @@
 // failure, still going); it says its time, duration and trigger. The colour
 // is never alone: each bar has its words for a screen reader and on hover, and the line beside
 // the flow's name says the last outcome in text.
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { durationText, median, runBars, type FlowRunBar } from '~/composables/homeLayout'
+import { useHomeBeat } from '~/composables/homeBeat'
 import { useFormat } from '~/composables/useFormat'
 import { useFolderPaths } from '~/composables/useFolderPaths'
 
@@ -30,10 +31,7 @@ async function read() {
     flows.value ??= []
   }
 }
-let timer: ReturnType<typeof setInterval> | undefined
-const whenShown = () => { if (!document.hidden) read() }
-onMounted(() => { read(); timer = setInterval(whenShown, 60_000); document.addEventListener('visibilitychange', whenShown) })
-onBeforeUnmount(() => { clearInterval(timer); document.removeEventListener('visibilitychange', whenShown) })
+useHomeBeat(read)
 watch(() => JSON.stringify(props.options), read)
 
 const rows = computed(() => (flows.value ?? []).map((f) => {
@@ -50,16 +48,16 @@ const barLabel = (r: FlowRunBar) => `${statusText(r.status)} · ${fmt.dateTime(r
     <p v-if="flows === null" v-skeleton class="msg"><span class="sk" style="width: 60%" /></p>
     <p v-else-if="failed && !rows.length" class="msg" role="alert">{{ $t('home.flowRuns.failed') }} <button type="button" class="retry" @click="read">{{ $t('home.retry') }}</button></p>
     <p v-else-if="!rows.length" class="msg">{{ $t('home.flowRuns.empty') }}</p>
-    <ul v-else class="flows">
+    <ul v-else v-rows class="flows">
       <li v-for="f in rows" :key="f.id" class="flow">
         <div class="who">
           <NuxtLink :to="`/editor?flow=${f.id}`" class="name">{{ f.name }}</NuxtLink>
           <span class="where">{{ pathOf(f.project_id) }}</span>
-          <span v-if="f.last" class="last" :class="`t-${f.bars[f.bars.length - 1]!.tone}`">
+          <span v-if="f.last" v-news="`${f.last.id}-${f.last.status}`" class="last" :class="`t-${f.bars[f.bars.length - 1]!.tone}`">
             <span class="dot" aria-hidden="true" />{{ statusText(f.last.status) }} · {{ fmt.ago(f.last.started_at) }}
           </span>
         </div>
-        <ol v-if="f.bars.length" class="bars" :aria-label="$t('home.flowRuns.barsOf', { name: f.name, n: f.bars.length })">
+        <ol v-if="f.bars.length" v-rows class="bars" :aria-label="$t('home.flowRuns.barsOf', { name: f.name, n: f.bars.length })">
           <li v-for="b in f.bars" :key="b.run.id">
             <span class="bar" :class="`t-${b.tone}`" role="img" :style="{ '--h': `${b.height}%` }" :title="barLabel(b.run)" :aria-label="barLabel(b.run)" />
           </li>
@@ -75,7 +73,7 @@ const barLabel = (r: FlowRunBar) => `${statusText(r.status)} · ${fmt.dateTime(r
 </template>
 
 <style scoped>
-.fr { height: 100%; overflow: auto; }
+.fr { height: 100%; margin: 0 -4px; padding: 0 4px; overflow: auto; }
 .msg { margin: 2px 0; color: var(--muted); font-size: 13px; }
 .msg .sk { display: inline-block; height: 12px; }
 .msg.none { align-self: center; }
@@ -86,14 +84,14 @@ const barLabel = (r: FlowRunBar) => `${statusText(r.status)} · ${fmt.dateTime(r
 .name { color: var(--text); font-size: 13.5px; font-weight: 600; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .name:hover, .name:focus-visible { color: var(--accent-hi, var(--accent)); text-decoration: underline; }
 .where { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.last { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.last { align-self: flex-start; margin-top: 2px; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
 .last.t-ok .dot { color: var(--accent-2); }
 .last.t-ko, .nums .t-ko { color: var(--danger-text, var(--danger)); }
 .last.t-live .dot { color: var(--accent); }
 .bars { list-style: none; margin: 0; padding: 0; display: flex; align-items: flex-end; gap: 3px; height: 56px; border-bottom: 1px solid var(--border); }
 .bars li { flex: 1 1 0; min-width: 4px; max-width: 16px; height: 100%; display: flex; align-items: flex-end; }
-.bar { display: block; width: 100%; height: var(--h); min-height: 4px; border-radius: 3px 3px 0 0; background: var(--accent-2); transform-origin: bottom; }
+.bar { display: block; width: 100%; height: var(--h); min-height: 4px; border-radius: 3px 3px 0 0; background: var(--accent-2); transform-origin: bottom; transition: height var(--dur-3) var(--ease-out), background-color var(--dur-3) ease-out; }
 .bar.t-ko { background: var(--danger); }
 .bar.t-live { background: var(--accent); }
 .bar:hover { filter: brightness(1.25); outline: 2px solid var(--text); outline-offset: 1px; }

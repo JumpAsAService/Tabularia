@@ -111,7 +111,7 @@ const barWidth = computed(() => 100 / Math.max(bars.value.length, 1))
 <template>
   <div class="card st" :aria-label="$t('dataApi.stTitle')">
     <h2><Server :size="15" /> {{ $t('dataApi.stTitle') }}
-      <span v-if="status" class="sum" :class="tone" role="status">{{ summary }}</span>
+      <span v-if="status" v-news="summary" class="sum" :class="tone" role="status">{{ summary }}</span>
     </h2>
     <p v-if="failed" class="err small" role="alert">{{ failed }}</p>
     <template v-if="status">
@@ -123,12 +123,12 @@ const barWidth = computed(() => 100 / Math.max(bars.value.length, 1))
         <div v-if="status.disk"><dt>{{ $t('dataApi.stDisk') }}</dt><dd>{{ status.disk }}</dd></div>
         <div v-if="status.checked_at"><dt>{{ $t('dataApi.stChecked') }}</dt><dd>{{ fmtx.dateTime(status.checked_at, { seconds: true }) }}</dd></div>
       </dl>
-      <ul v-if="pods.length" class="pods">
-        <li v-for="p in pods" :key="p.name" :class="p.condition">
+      <ul v-if="pods.length" v-rows="{ fresh: true }" class="pods">
+        <li v-for="p in pods" :key="p.name" :data-key="p.name" :class="p.condition">
           <div class="ptop">
             <span class="dot" :class="p.condition" aria-hidden="true" />
             <code :title="p.name">{{ short(p.name) }}</code>
-            <span class="tag" :class="`c-${p.condition}`">{{ condLabel(p) }}</span>
+            <span v-news="p.condition" class="tag" :class="`c-${p.condition}`">{{ condLabel(p) }}</span>
             <span v-if="p.node" class="muted small">{{ $t('dataApi.stOnNode', { node: p.node }) }}</span>
             <span v-if="p.restarts" class="muted small">{{ $t('dataApi.stRestarts', { n: p.restarts }, p.restarts) }}</span>
           </div>

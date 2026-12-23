@@ -1073,6 +1073,7 @@ optgroup { font-style: normal; color: var(--muted); }
   pointer-events: none;
 }
 .node-tick path, .copy-tick path { stroke-dasharray: 1; }
+:where([data-news]) { display: inline-block; } /* `v-news`: the weakest rule, any class of its own wins */
 .node.ticked .node-mark-nocache, .node.failed .node-mark-nocache { right: 36px; } /* they share the corner */
 .tick-leave-active { transition: opacity var(--dur-1) ease-out; }
 .tick-leave-to { opacity: 0; }

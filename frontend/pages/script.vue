@@ -27,6 +27,8 @@ import {
 import { useDatasources, type DatasourceInfo } from '~/composables/useDatasources'
 import { useProjects, type Project } from '~/composables/useProjects'
 import Select from '~/components/ui/Select.vue'
+import CopyMark from '~/components/ui/CopyMark.vue'
+import { useSaved } from '~/composables/useSaved'
 
 // Monaco weighs a few MB: loaded when the editor opens, not with the page
 const ScriptEditor = defineAsyncComponent(() => import('~/components/scripting/ScriptEditor.vue'))
@@ -50,6 +52,7 @@ const detail = ref<SavedScriptDetail | null>(null)
 const loading = ref(true)
 const loadError = ref('')
 const saving = ref(false)
+const { saved, tellSaved } = useSaved()
 
 // what is on screen; `savedAs` is the same thing as last saved, to tell unsaved changes
 const name = ref('')
@@ -152,6 +155,7 @@ async function save() {
         name: n, description: description.value.trim(), environment_id: environmentId.value, content: content.value,
       }))
       await loadVersions()
+      tellSaved()
       toast.success(t('scripts.saved', { name: n }))
     } else if (projectId.value != null) {
       const d = await scriptsApi.create(projectId.value, {
@@ -160,6 +164,7 @@ async function save() {
       apply(d)
       navigateTo(`/script?id=${d.id}`, { replace: true })
       await loadVersions()
+      tellSaved()
       toast.success(t('scripts.created', { name: n }))
     }
   } catch (e) {
@@ -284,6 +289,8 @@ function setOutput(patch: Partial<ScriptContent['output']>) {
 // ── runs ─────────────────────────────────────────────────────────────────────
 const runs = ref<ScriptRun[]>([])
 const selectedRunId = ref<number | null>(null)
+/** the run this page has just seen succeed: its outcome wears a tick */
+const finished = ref<ScriptRun['run_id'] | null>(null)
 const selectedRun = computed(() => runs.value.find((r) => r.run_id === selectedRunId.value) ?? null)
 const launching = ref(false)
 const live = computed(() => runs.value.some((r) => r.status === 'PENDING' || r.status === 'STARTED'))
@@ -339,7 +346,10 @@ async function follow(runId: number) {
       following = null
       if (r) {
         selectedRunId.value = r.run_id
-        if (r.status === 'SUCCESS') toast.success(t('scripts.runSucceeded', { name: name.value }))
+        if (r.status === 'SUCCESS') {
+          finished.value = r.run_id
+          toast.success(t('scripts.runSucceeded', { name: name.value }))
+        }
         else toast.error(t('scripts.runFailed', { name: name.value }))
       }
       return
@@ -498,6 +508,7 @@ const unavailable = computed(() => {
           </button>
           <button v-if="canEdit" class="primary" :disabled="saving || loading || (!dirty && scriptId != null) || !!unavailable || inputsInvalid" @click="save">
             <LoaderCircle v-if="saving" :size="14" class="spin" />
+            <CopyMark v-else-if="saved" done :size="14" />
             <Save v-else :size="14" />
             {{ scriptId == null ? $t('scripts.create') : $t('scripts.save') }}
           </button>
@@ -644,8 +655,8 @@ const unavailable = computed(() => {
             </p>
             <p v-if="!runs.length" class="muted small">{{ $t('scripts.noRuns') }}</p>
             <div v-else class="runs-body">
-              <ol class="run-list">
-                <li v-for="r in runs" :key="r.run_id">
+              <ol v-rows="{ fresh: true }" class="run-list">
+                <li v-for="r in runs" :key="r.run_id" :data-key="r.run_id">
                   <button type="button" :class="['run-item', r.status.toLowerCase(), { on: r.run_id === selectedRunId }]" @click="selectedRunId = r.run_id">
                     <component :is="runIcon(r.status)" :size="13" :class="{ spin: r.status === 'STARTED' }" />
                     <span class="rwhen">{{ r.started_at ? fmtx.dateTime(r.started_at) : '' }}</span>
@@ -655,7 +666,7 @@ const unavailable = computed(() => {
               </ol>
               <div v-if="selectedRun" class="run-detail">
                 <div class="rmeta small">
-                  <strong :class="['rstatus', selectedRun.status.toLowerCase()]">{{ statusLabel(selectedRun.status) }}</strong>
+                  <strong :key="selectedRun.run_id" v-news="selectedRun.status" :class="['rstatus', selectedRun.status.toLowerCase()]"><CopyMark v-if="finished === selectedRun.run_id" done :size="12" /> {{ statusLabel(selectedRun.status) }}</strong>
                   <span>{{ selectedRun.trigger_type === 'schedule' ? $t('scripts.triggerSchedule') : $t('scripts.triggerManual') }}<template v-if="selectedRun.launched_by"> · {{ selectedRun.launched_by }}</template></span>
                   <span v-if="duration(selectedRun)">{{ duration(selectedRun) }}</span>
                   <span v-if="(selectedRun.attempts ?? 0) > 1">{{ $t('scripts.attempts', { n: selectedRun.attempts }) }}</span>
@@ -688,8 +699,8 @@ const unavailable = computed(() => {
 
         <aside v-if="scriptId != null" class="side card" :aria-label="$t('scripts.versions')">
           <h2><History :size="15" /> {{ $t('scripts.versions') }}</h2>
-          <ol class="versions">
-            <li v-for="v in versions" :key="v.version" :class="{ current: v.current }">
+          <ol v-rows="{ fresh: true }" class="versions">
+            <li v-for="v in versions" :key="v.version" :data-key="v.version" :class="{ current: v.current }">
               <div class="vtop">
                 <strong>v{{ v.version }}</strong>
                 <span v-if="v.current" class="tag">{{ $t('scripts.currentVersion') }}</span>

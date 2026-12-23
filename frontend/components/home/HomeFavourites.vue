@@ -1,9 +1,10 @@
 <script setup lang="ts">
 // The «Favourites» widget: the objects this person pinned from Explore (a row's menu, «Add to
 // home»), in the order pinned. Only what they may still see is listed; the star unpins.
-import { onMounted, ref } from 'vue'
+import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Bookmark, Braces, Database, DatabaseSearch, FileChartColumn, FileCode2, Folder, LayoutDashboard, NotebookPen, Rows3, StarOff, Workflow } from 'lucide-vue-next'
+import { useHomeBeat } from '~/composables/homeBeat'
 import { objectTarget } from '~/composables/exploreList'
 import { useFolderPaths } from '~/composables/useFolderPaths'
 import { useHomeFavourites } from '~/composables/useHomeFavourites'
@@ -19,7 +20,7 @@ const KIND_ICON: Record<string, any> = {
 }
 const failed = ref(false)
 const read = () => favs.load(true).then(() => { failed.value = false }, () => { failed.value = true })
-onMounted(read)
+useHomeBeat(read)
 const unpin = (kind: string, id: number) => favs.toggle(kind, id).catch(() => toast.error(t('home.saveFailed')))
 </script>
 
@@ -28,7 +29,7 @@ const unpin = (kind: string, id: number) => favs.toggle(kind, id).catch(() => to
     <p v-if="failed && !favs.items.value?.length" class="msg" role="alert">{{ $t('home.recent.failed') }} <button type="button" class="retry" @click="read">{{ $t('home.retry') }}</button></p>
     <p v-else-if="favs.items.value === null" v-skeleton class="msg"><span class="sk" style="width: 55%" /></p>
     <p v-else-if="!favs.items.value.length" class="msg">{{ $t('home.favourites.empty') }}</p>
-    <ul v-else class="rows">
+    <ul v-else v-rows class="rows">
       <li v-for="it in favs.items.value" :key="`${it.kind}-${it.id}`">
         <NuxtLink :to="objectTarget(it.kind, it.id)" class="row">
           <component :is="KIND_ICON[it.kind] ?? Folder" :size="14" class="ic" aria-hidden="true" />
@@ -42,7 +43,7 @@ const unpin = (kind: string, id: number) => favs.toggle(kind, id).catch(() => to
 </template>
 
 <style scoped>
-.fv { height: 100%; overflow: auto; }
+.fv { height: 100%; margin: 0 -6px; padding: 0 6px; overflow: auto; }
 .msg { margin: 2px 0; color: var(--muted); font-size: 13px; }
 .msg .sk { display: inline-block; height: 12px; }
 .retry { min-height: 0; padding: 0 2px; border: none; background: none; color: var(--accent); font-size: 13px; text-decoration: underline; }

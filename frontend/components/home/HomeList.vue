@@ -1,13 +1,17 @@
 <script setup lang="ts">
 // The shell of a widget that lists things read from the gateway: loading, failed (with «Try
-// again»), empty, or the rows. Read again every `every` seconds while the tab shows, never while
-// it is hidden; one widget's failure stays in that widget.
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+// again»), empty, or the rows. Read again at the Home's beat (composables/homeBeat.ts): a row that
+// was not there is tinted for a moment, told by its `data-key`, which also holds what makes it news
+// again (a datasource's last refresh). One widget's failure stays in that widget.
+import { nextTick, ref, watch } from 'vue'
+import { useHomeBeat } from '~/composables/homeBeat'
+import type { RowsWay } from '~/composables/rowsSlide'
 
-const props = defineProps<{ load: () => Promise<unknown[]>; every?: number; watchKey?: string; emptyText: string; failedText: string }>()
+const props = defineProps<{ load: () => Promise<unknown[]>; watchKey?: string; emptyText: string; failedText: string }>()
 const rows = ref<unknown[] | null>(null)
 const failed = ref(false)
-let timer: ReturnType<typeof setInterval> | undefined
+/** other rows because the person asked for others are not news */
+const way = ref<RowsWay>(0)
 
 async function read() {
   try {
@@ -18,17 +22,13 @@ async function read() {
     if (rows.value === null) rows.value = []
   }
 }
-const whenShown = () => { if (!document.hidden) read() }
-onMounted(() => {
-  read()
-  if (props.every) timer = setInterval(whenShown, props.every * 1000)
-  document.addEventListener('visibilitychange', whenShown)
+useHomeBeat(read)
+watch(() => props.watchKey, async () => {
+  way.value = null
+  await read()
+  await nextTick()
+  way.value = 0
 })
-onBeforeUnmount(() => {
-  clearInterval(timer)
-  document.removeEventListener('visibilitychange', whenShown)
-})
-watch(() => props.watchKey, () => read())
 </script>
 
 <template>
@@ -38,12 +38,13 @@ watch(() => props.watchKey, () => read())
       {{ failedText }} <button type="button" class="retry" @click="read">{{ $t('home.retry') }}</button>
     </p>
     <p v-else-if="!rows.length" class="msg">{{ emptyText }}</p>
-    <ul v-else class="rows"><slot :rows="rows" /></ul>
+    <!-- there from the first answer, so that the first row of an empty list is news too -->
+    <ul v-if="rows !== null" v-show="rows.length" v-rows="{ way, fresh: true, first: true }" class="rows"><slot :rows="rows" /></ul>
   </div>
 </template>
 
 <style scoped>
-.hl { height: 100%; overflow: auto; }
+.hl { height: 100%; margin: 0 -6px; padding: 0 6px; overflow: auto; } /* room for a row's tint, wider than its words */
 .msg { margin: 2px 0; color: var(--muted); font-size: 13px; }
 .msg .sk { display: inline-block; height: 12px; }
 .retry { min-height: 0; padding: 0 2px; border: none; background: none; color: var(--accent); font-size: 13px; text-decoration: underline; }

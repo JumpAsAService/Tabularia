@@ -397,13 +397,15 @@ async function saveSchedule(cron: string, productionEngine?: string, notify?: { 
           <button class="flow-head" :disabled="!!f.locked_reason" @click="toggle(f)">
             <ChevronRight :size="14" class="chev" :class="{ rot: expanded === f.id }" />
             <span class="fname">
-              <component
-                :is="runStatus(f).icon"
-                :size="14"
-                class="rstat"
-                :class="[runStatus(f).cls, { spin: runStatus(f).cls === 'run' }]"
-                :title="runStatus(f).label"
-              />
+              <span v-news="f.last_run_status" class="rnews">
+                <component
+                  :is="runStatus(f).icon"
+                  :size="14"
+                  class="rstat"
+                  :class="[runStatus(f).cls, { spin: runStatus(f).cls === 'run' }]"
+                  :title="runStatus(f).label"
+                />
+              </span>
               {{ f.name }}
               <Lock v-if="f.locked_reason" :size="12" class="lock" :aria-label="$t('projectBrowser.lockedFlow')" />
             </span>
@@ -552,7 +554,8 @@ async function saveSchedule(cron: string, productionEngine?: string, notify?: { 
 .flow-head:hover { background: var(--panel-2); }
 .chev { color: var(--muted); transition: transform var(--dur-2); flex: none; }
 .chev.rot { transform: rotate(90deg); }
-.fname { display: inline-flex; align-items: center; gap: 7px; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fname { margin: -4px; padding: 4px; display: inline-flex; align-items: center; gap: 7px; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rnews { flex: none; display: inline-flex; }
 .rstat { flex: none; }
 .rstat.ok { color: var(--accent-2); }
 .rstat.fail { color: var(--danger); }

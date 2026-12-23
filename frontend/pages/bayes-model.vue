@@ -57,6 +57,8 @@ import {
   bayesSetSeriesPart, bayesSetTarget, bayesWriteSlot, type BayesDoc, type BayesEdgeChoice, type BayesPaletteKind,
 } from '~/composables/bayesGraphEdits'
 import { bayesOpenTemplate, bayesTemplate, type BayesOpenOptions, type BayesTemplate } from '~/composables/bayesTemplates'
+import CopyMark from '~/components/ui/CopyMark.vue'
+import { useSaved } from '~/composables/useSaved'
 
 const { t, te } = useI18n()
 const route = useRoute()
@@ -299,6 +301,7 @@ useHead({ title: computed(() => `${title.value} · ${t('bayes.editor.title')}`) 
 // ---------------------------------------------------------------- saving
 
 const saving = ref(false)
+const { saved, tellSaved } = useSaved()
 /** errors of the last refused save, while the graph is still the one refused */
 const refused = ref(0)
 const notSaved = computed(() => (fromGateway.value && refused.value > 0 ? findings.value.filter(f => f.severity === 'error').length : 0))
@@ -336,10 +339,12 @@ async function save (): Promise<boolean> {
         modelId.value = d.id
         quietRoute = true
         await router.replace({ path: '/bayes-model', query: { id: String(d.id) } })
+        tellSaved()
         toast.success(t('bayes.editor.store.created', { name: d.name }))
       } else if (d.current_version === was) {
         toast.info(t('bayes.editor.store.unchanged'))
       } else {
+        tellSaved()
         toast.success(t('bayes.editor.store.saved', { n: d.current_version }))
       }
       loadVersions()
@@ -800,7 +805,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onPageKeys))
           aria-keyshortcuts="Control+S Meta+S"
           @click="save"
         >
-          <LoaderCircle v-if="saving" :size="15" class="spin" aria-hidden="true" /><Save v-else :size="15" aria-hidden="true" />
+          <LoaderCircle v-if="saving" :size="15" class="spin" aria-hidden="true" /><CopyMark v-else-if="saved" done :size="15" /><Save v-else :size="15" aria-hidden="true" />
           {{ saving ? t('bayes.editor.store.saving') : t('bayes.editor.store.save') }}
         </button>
         <button v-else-if="readonly && detail?.editable && shownVersion !== null" type="button" class="primary savebtn" :disabled="restoring !== null" @click="restoreAsk = shownVersion">

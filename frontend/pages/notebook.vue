@@ -27,6 +27,8 @@ import {
   personName, useNotebooks, type NotebookDetail, type NotebookSession, type NotebookVersion,
 } from '~/composables/useNotebooks'
 import Select from '~/components/ui/Select.vue'
+import CopyMark from '~/components/ui/CopyMark.vue'
+import { useSaved } from '~/composables/useSaved'
 
 // Monaco weighs a few MB: loaded when the editor opens, not with the page
 const ScriptEditor = defineAsyncComponent(() => import('~/components/scripting/ScriptEditor.vue'))
@@ -50,6 +52,7 @@ const detail = ref<NotebookDetail | null>(null)
 const loading = ref(true)
 const loadError = ref('')
 const saving = ref(false)
+const { saved, tellSaved } = useSaved()
 
 // what is on screen; `savedAs` is the same thing as last saved, to tell unsaved changes
 const name = ref('')
@@ -156,6 +159,7 @@ async function save() {
         max_visitors: visitorsValue.value,
       }))
       await loadVersions()
+      tellSaved()
       toast.success(t('notebook.saved', { name: n }))
     } else if (projectId.value != null) {
       const d = await api.create(projectId.value, {
@@ -164,6 +168,7 @@ async function save() {
       apply(d)
       navigateTo(`/notebook?id=${d.id}`, { replace: true })
       await loadVersions()
+      tellSaved()
       toast.success(t('notebook.created', { name: n }))
     }
   } catch (e) {
@@ -405,6 +410,7 @@ const unavailable = computed(() => {
           </template>
           <button v-if="canEdit" class="primary" :disabled="saving || loading || (!dirty && notebookId != null) || !!unavailable" @click="save">
             <LoaderCircle v-if="saving" :size="14" class="spin" />
+            <CopyMark v-else-if="saved" done :size="14" />
             <Save v-else :size="14" />
             {{ notebookId == null ? $t('notebook.create') : $t('notebook.save') }}
           </button>
@@ -517,8 +523,8 @@ const unavailable = computed(() => {
 
         <aside v-if="notebookId != null" class="side card" :aria-label="$t('notebook.versions')">
           <h2><History :size="15" /> {{ $t('notebook.versions') }}</h2>
-          <ol class="versions">
-            <li v-for="v in versions" :key="v.version" :class="{ current: v.current }">
+          <ol v-rows="{ fresh: true }" class="versions">
+            <li v-for="v in versions" :key="v.version" :data-key="v.version" :class="{ current: v.current }">
               <div class="vtop">
                 <strong>v{{ v.version }}</strong>
                 <span v-if="v.current" class="tag">{{ $t('notebook.currentVersion') }}</span>

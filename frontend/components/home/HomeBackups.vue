@@ -1,8 +1,9 @@
 <script setup lang="ts">
 // The «Backups» widget, for administrators: the last backup of Tabularia's database, how it went
 // and when the next one is due (Administration → Backups' own state).
-import { onMounted, ref } from 'vue'
+import { ref } from 'vue'
 import { CheckCircle2, CircleSlash, XCircle } from 'lucide-vue-next'
+import { useHomeBeat } from '~/composables/homeBeat'
 import { bytesText, durationText } from '~/composables/homeLayout'
 import { useBackups, type BackupState } from '~/composables/useBackups'
 import { useFormat } from '~/composables/useFormat'
@@ -15,7 +16,7 @@ const failed = ref(false)
 async function read() {
   try { b.value = await api.get(); failed.value = false } catch { failed.value = true }
 }
-onMounted(read)
+useHomeBeat(read)
 </script>
 
 <template>
@@ -24,8 +25,8 @@ onMounted(read)
     <p v-else-if="!b" v-skeleton class="msg"><span class="sk" style="width: 50%" /></p>
     <p v-else-if="!b.available" class="state off"><CircleSlash :size="16" aria-hidden="true" /> {{ $t('home.backups.unavailable') }}</p>
     <template v-else>
-      <p v-if="b.last_error_at && (!b.last_ok_at || b.last_error_at > b.last_ok_at)" class="state ko"><XCircle :size="16" aria-hidden="true" /> {{ $t('home.backups.lastFailed', { when: fmt.ago(b.last_error_at) }) }}</p>
-      <p v-else-if="b.last_ok_at" class="state ok"><CheckCircle2 :size="16" aria-hidden="true" /> {{ $t('home.backups.lastOk', { when: fmt.ago(b.last_ok_at) }) }}</p>
+      <p v-if="b.last_error_at && (!b.last_ok_at || b.last_error_at > b.last_ok_at)" v-news="b.last_error_at" class="state ko"><XCircle :size="16" aria-hidden="true" /> {{ $t('home.backups.lastFailed', { when: fmt.ago(b.last_error_at) }) }}</p>
+      <p v-else-if="b.last_ok_at" v-news="b.last_ok_at" class="state ok"><CheckCircle2 :size="16" aria-hidden="true" /> {{ $t('home.backups.lastOk', { when: fmt.ago(b.last_ok_at) }) }}</p>
       <p v-else class="state off"><CircleSlash :size="16" aria-hidden="true" /> {{ $t('home.backups.never') }}</p>
       <p v-if="b.last_ok_at" class="sub">{{ bytesText(b.last_size) }} · {{ durationText(b.last_seconds) }}</p>
       <p class="sub">{{ b.enabled && b.next_at ? $t('home.backups.next', { when: fmt.dateTime(b.next_at) }) : $t('home.backups.disabled') }}</p>

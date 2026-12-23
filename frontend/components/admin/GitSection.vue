@@ -280,14 +280,14 @@ const tone = computed<'off' | 'ok' | 'error' | 'waiting'>(() => {
       <template v-if="state">
         <div class="state" :class="tone" role="status">
           <component :is="tone === 'ok' ? CheckCircle2 : tone === 'error' ? XCircle : TriangleAlert" :size="15" />
-          <span v-if="following">{{ tone === 'error' ? $t('adminGit.followStateError') : tone === 'waiting' ? $t('adminGit.followStateWaiting') : $t('adminGit.followStateOk') }}</span>
-          <span v-else>{{ !state.enabled ? $t('adminGit.stateOff') : tone === 'error' ? $t('adminGit.stateError') : tone === 'waiting' ? $t('adminGit.stateWaiting') : $t('adminGit.stateOk') }}</span>
+          <span v-if="following" v-news="tone">{{ tone === 'error' ? $t('adminGit.followStateError') : tone === 'waiting' ? $t('adminGit.followStateWaiting') : $t('adminGit.followStateOk') }}</span>
+          <span v-else v-news="`${state.enabled}-${tone}`">{{ !state.enabled ? $t('adminGit.stateOff') : tone === 'error' ? $t('adminGit.stateError') : tone === 'waiting' ? $t('adminGit.stateWaiting') : $t('adminGit.stateOk') }}</span>
         </div>
         <template v-if="following">
           <dl class="numbers">
             <div>
               <dt>{{ $t('adminGit.followCommit') }}</dt>
-              <dd v-if="followFacts.hash"><code>{{ followFacts.hash }}</code> <small v-if="followFacts.readAt">{{ $t('adminGit.readOn', { when: fmt.dateTime(followFacts.readAt) }) }}</small></dd>
+              <dd v-if="followFacts.hash"><code v-news="followFacts.hash">{{ followFacts.hash }}</code> <small v-if="followFacts.readAt">{{ $t('adminGit.readOn', { when: fmt.dateTime(followFacts.readAt) }) }}</small></dd>
               <dd v-else>{{ $t('adminGit.none') }}</dd>
             </div>
             <div>
@@ -297,11 +297,11 @@ const tone = computed<'off' | 'ok' | 'error' | 'waiting'>(() => {
             </div>
             <div>
               <dt>{{ $t('adminGit.filesApplied') }}</dt>
-              <dd>{{ fmt.count(followFacts.applied) }}</dd>
+              <dd><span v-news="followFacts.applied">{{ fmt.count(followFacts.applied) }}</span></dd>
             </div>
             <div>
               <dt>{{ $t('adminGit.filesWaiting') }}</dt>
-              <dd>{{ fmt.count(followFacts.waiting) }}</dd>
+              <dd><span v-news="followFacts.waiting">{{ fmt.count(followFacts.waiting) }}</span></dd>
             </div>
           </dl>
           <p v-if="followFacts.error" class="last-error">
@@ -316,13 +316,13 @@ const tone = computed<'off' | 'ok' | 'error' | 'waiting'>(() => {
         <dl v-else class="numbers">
           <div>
             <dt>{{ $t('adminGit.lastCommit') }}</dt>
-            <dd v-if="facts.hash"><code>{{ facts.hash }}</code> <small>{{ fmt.dateTime(facts.commitAt) }}</small></dd>
+            <dd v-if="facts.hash"><code v-news="facts.hash">{{ facts.hash }}</code> <small>{{ fmt.dateTime(facts.commitAt) }}</small></dd>
             <dd v-else>{{ $t('adminGit.none') }}</dd>
           </div>
           <div>
             <dt>{{ $t('adminGit.waiting') }}</dt>
             <dd>
-              {{ fmt.count(facts.waiting) }}
+              <span v-news="facts.waiting">{{ fmt.count(facts.waiting) }}</span>
               <small v-if="facts.waitingSince">{{ $t('adminGit.since', { when: fmt.dateTime(facts.waitingSince) }) }}</small>
             </dd>
           </div>

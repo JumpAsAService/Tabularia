@@ -49,8 +49,9 @@ A widget reads the same data as the page it mirrors, with your rights: *Failed r
 lists what the **Runs** page would list for you, *Flow runs* only flows you may open,
 *Favourites* only what you may still see. Putting a widget on the page never shows more
 than you may already see, and a widget of the administrators is not offered to anyone
-else. The lists read again by themselves while the page is in view (every minute; the
-queue and what is running every ten seconds).
+else. All the widgets read again together every 30 seconds while the page is in view, and
+at once when you come back to its tab, so two of them never tell a run differently. What is
+new is tinted for a moment: a row that was not there, a number that has changed.
 
 In the charts the colour is never the only sign: every bar and every column says its
 day, its duration and how it ended when the pointer is on it and to a screen reader, and

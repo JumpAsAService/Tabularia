@@ -11,8 +11,8 @@ const fmt = useFormat()
 </script>
 
 <template>
-  <HomeList v-slot="{ rows }" :load="() => api.list()" :every="300" :empty-text="$t('home.notices.empty')" :failed-text="$t('home.notices.failed')">
-    <li v-for="b in (rows as Banner[])" :key="b.id" class="notice" :class="`lv-${b.level}`">
+  <HomeList v-slot="{ rows }" :load="() => api.list()" :empty-text="$t('home.notices.empty')" :failed-text="$t('home.notices.failed')">
+    <li v-for="b in (rows as Banner[])" :key="b.id" :data-key="b.id" class="notice" :class="`lv-${b.level}`">
       <Megaphone :size="14" class="ic" aria-hidden="true" />
       <span class="text">{{ b.message }}</span>
       <span class="when">{{ fmt.ago(b.created_at) }}</span>

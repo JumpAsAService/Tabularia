@@ -93,7 +93,7 @@ const statusIcon = (s: string | null) => (s === 'SUCCESS' ? CircleCheck : s === 
                 <th>{{ $t('scriptingTab.schedule') }}</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody v-rows>
               <tr v-for="x in shown" :key="x.id">
                 <td><NuxtLink :to="`/script?id=${x.id}`" class="sname">{{ x.name }}</NuxtLink> <span class="muted small">v{{ x.current_version }}</span></td>
                 <td class="muted">{{ folderPaths.pathOf(x.project_id) ?? '—' }}</td>

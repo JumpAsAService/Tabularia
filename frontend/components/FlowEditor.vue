@@ -74,6 +74,8 @@ import { useDatasources, type DatasourceInfo } from '~/composables/useDatasource
 import { useConnections, type ConnectionInfo } from '~/composables/useConnections'
 import { skeletonPad } from '~/composables/useSkeleton'
 import { useI18n } from 'vue-i18n'
+import CopyMark from '~/components/ui/CopyMark.vue'
+import { useSaved } from '~/composables/useSaved'
 
 const api = useApi()
 const { t } = useI18n()
@@ -846,6 +848,7 @@ function adoptPublishState(f: { published_version?: number | null; has_unpublish
 // Returns whether the draft is saved (the publication waits for it). A save under way is not started
 // twice: a second click (or Ctrl+S) gets the same answer, so a new flow is not created two times.
 const saving = ref(false)
+const { saved, tellSaved } = useSaved()
 let savingNow: Promise<boolean> | null = null
 function saveFlow(): Promise<boolean> {
   if (savingNow) return savingNow
@@ -888,6 +891,7 @@ async function saveFlowNow(): Promise<boolean> {
     }
     savedSnap.value = currentSnap.value = definition
     savedName.value = flowName.value.trim()
+    tellSaved()
     setStatus(t('flowEditor.flowSaved', { name: flowName.value.trim() }), 'ok')
     loadScriptOutputs() // a saved change of code makes the scripts' outputs stale
     return true
@@ -3874,6 +3878,7 @@ async function pollTask(id: string) {
       @logout="leave"
       :dirty="dirty"
       :just-published="justPublished"
+      :just-saved="!!saved"
       :published-version="publishedVersion"
       :has-unpublished="hasUnpublished"
       :can-publish="canPublish"

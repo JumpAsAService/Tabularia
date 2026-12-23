@@ -52,6 +52,8 @@ import SmFields from '~/components/semantic/SmFields.vue'
 import SmInspector from '~/components/semantic/SmInspector.vue'
 import SmModelParts from '~/components/semantic/SmModelParts.vue'
 import SmQuestion from '~/components/semantic/SmQuestion.vue'
+import CopyMark from '~/components/ui/CopyMark.vue'
+import { useSaved } from '~/composables/useSaved'
 
 const { t } = useI18n()
 const { confirmAction } = useConfirm()
@@ -222,6 +224,7 @@ watch(warnedNow, (ws) => { keyWarnings.value = Object.fromEntries(keyWarningsByT
 
 // ── saving ───────────────────────────────────────────────────────────────────
 const busy = ref<'' | 'save' | 'check' | 'publish' | 'other'>('')
+const { saved, tellSaved } = useSaved()
 const stale = ref<{ hash: string } | null>(null)
 
 /** Saves the draft. True when it is saved (or there was nothing to save). One save at a time: a
@@ -249,17 +252,18 @@ async function saveNow(): Promise<boolean> {
   const was = busy.value
   busy.value = 'save'
   try {
-    const saved = await api.update(id, {
+    const kept = await api.update(id, {
       name: name.value.trim(), description: description.value, model: modelForSave(model.value), base_hash: baseHash.value,
     })
     // what was typed while it was going is not lost: the page keeps its model unless it is the one sent
     const same = canonical(modelForSave(model.value)) === sent
-    apply(saved, !same)
-    if (!same) savedModel.value = canonical(modelForSave(saved.model))
-    else { name.value = saved.name; description.value = saved.description }
+    apply(kept, !same)
+    if (!same) savedModel.value = canonical(modelForSave(kept.model))
+    else { name.value = kept.name; description.value = kept.description }
     stale.value = null
     problems.value = []
     checkedWarnings.value = null
+    tellSaved()
     toast.success(t('semanticDesigner.saved'))
     return true
   } catch (e) {
@@ -919,7 +923,7 @@ const published = computed(() => detail.value?.published_version ?? null)
             </button>
             <template v-if="editable">
               <button type="button" :disabled="!!busy || !dirty" :title="saveHint" data-save @click="save">
-                <LoaderCircle v-if="busy === 'save'" :size="14" class="spin" /><Save v-else :size="14" /> {{ $t('semanticModels.save') }}
+                <LoaderCircle v-if="busy === 'save'" :size="14" class="spin" /><CopyMark v-else-if="saved" done :size="14" /><Save v-else :size="14" /> {{ $t('semanticModels.save') }}
               </button>
               <button type="button" :disabled="!!busy" data-check @click="verify">
                 <LoaderCircle v-if="busy === 'check'" :size="14" class="spin" /><ShieldCheck v-else :size="14" /> {{ $t('semanticDesigner.verify') }}
@@ -1033,8 +1037,8 @@ const published = computed(() => detail.value?.published_version ?? null)
               </template>
               <h2>{{ $t('semanticModels.versionsTitle') }}</h2>
               <p v-if="!versions.length" class="muted small">{{ $t('semanticModels.versionsNone') }}</p>
-              <ul v-else class="versions">
-                <li v-for="v in versions" :key="v.version">
+              <ul v-else v-rows="{ fresh: true }" class="versions">
+                <li v-for="v in versions" :key="v.version" :data-key="v.version">
                   <span class="vn">v{{ v.version }}</span>
                   <span class="muted small">{{ fmtx.dateTime(v.created_at) }}<template v-if="v.created_by"> · {{ v.created_by }}</template></span>
                   <span v-if="v.published" class="tag st published">{{ $t('semanticModels.current') }}</span>

@@ -1,8 +1,9 @@
 // The columns of the data grid (components/ui/DataGrid.vue) when they change under the eye: arranged
 // by hand in the Viewer, the ones that make room slide; one that was not there comes in tinted. The
 // cells are drawn by their place, so each column's cells on screen are moved one by one.
+import { tint } from '~/composables/tint'
+
 const SLIDE_MS = 180
-const TINT_MS = 700
 /** --ease-out (assets/main.css) */
 const EASE = 'cubic-bezier(0.16, 1, 0.3, 1)'
 /** A grid wider and taller than this on screen changes at once: it would take more than a frame. */
@@ -63,8 +64,6 @@ export function tintColumns(box: HTMLElement, names: string[], fresh: string[]) 
   const rows = rowsOnScreen(box)
   if (fresh.length * rows.length > MAX_CELLS) return
   for (const name of fresh) {
-    for (const el of cellsOf(box, rows, names.indexOf(name))) {
-      el.animate([{ backgroundColor: 'color-mix(in srgb, var(--accent) 26%, var(--panel))' }, {}], { duration: TINT_MS, easing: 'ease-out' })
-    }
+    for (const el of cellsOf(box, rows, names.indexOf(name))) tint(el)
   }
 }

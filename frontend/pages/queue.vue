@@ -115,16 +115,16 @@ const reserved = computed(() => data.value?.reserved ?? [])
       <!-- summary -->
       <div class="stats" data-tour="queue-stats">
         <div class="stat">
-          <span class="n">{{ workers.length }}</span><span class="l">{{ $t('queue.workersOnline') }}</span>
+          <span v-news="data?.workers.length" class="n">{{ workers.length }}</span><span class="l">{{ $t('queue.workersOnline') }}</span>
         </div>
         <div class="stat">
-          <span class="n">{{ data?.running_count ?? 0 }}</span><span class="l">{{ $t('queue.runningCount') }}</span>
+          <span v-news="data?.running_count" class="n">{{ data?.running_count ?? 0 }}</span><span class="l">{{ $t('queue.runningCount') }}</span>
         </div>
         <div class="stat">
-          <span class="n">{{ data?.waiting ?? 0 }}</span><span class="l">{{ $t('queue.waitingCount') }}</span>
+          <span v-news="data?.waiting" class="n">{{ data?.waiting ?? 0 }}</span><span class="l">{{ $t('queue.waitingCount') }}</span>
         </div>
         <div class="stat sub">
-          <span class="n">{{ data?.queued ?? 0 }}</span><span class="l">{{ $t('queue.queuedInBroker') }}</span>
+          <span v-news="data?.queued" class="n">{{ data?.queued ?? 0 }}</span><span class="l">{{ $t('queue.queuedInBroker') }}</span>
         </div>
       </div>
 
@@ -152,7 +152,7 @@ const reserved = computed(() => data.value?.reserved ?? [])
       </div>
 
       <!-- a job that starts goes from the ones waiting up to the ones running -->
-      <div v-rows="{ items: '.job' }">
+      <div v-rows="{ items: '.job', fresh: true }">
         <!-- running -->
         <div class="section-title">{{ $t('queue.runningSectionTitle') }} <span class="muted">({{ running.length }})</span></div>
         <p v-if="!running.length && !loading" class="muted">{{ $t('queue.noJobsRunning') }}</p>
@@ -221,7 +221,7 @@ const reserved = computed(() => data.value?.reserved ?? [])
 .wname { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; font-size: 13px; word-break: break-all; }
 .wmeta { font-size: 12.5px; margin: 6px 0 8px; }
 .wbar { display: flex; gap: 3px; flex-wrap: wrap; }
-.slot { width: 14px; height: 8px; border-radius: 2px; background: var(--border); }
+.slot { width: 14px; height: 8px; border-radius: 2px; background: var(--border); transition: background-color var(--dur-3) ease-out; }
 .slot.busy { background: #34d399; }
 
 .jobs { display: flex; flex-direction: column; gap: 4px; }

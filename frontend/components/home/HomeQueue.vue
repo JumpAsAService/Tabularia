@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // The «Queue» widget, for administrators: how many jobs are running and waiting and how many
-// workers answer (the Queue page's own overview), read every ten seconds while the page shows.
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+// workers answer (the Queue page's own overview), read at the Home's beat.
+import { computed, ref } from 'vue'
+import { useHomeBeat } from '~/composables/homeBeat'
 import { useQueue, type QueueOverview } from '~/composables/useQueue'
 
 defineProps<{ options: Record<string, any> }>()
@@ -11,10 +12,7 @@ const failed = ref(false)
 async function read() {
   try { q.value = await api.overview(); failed.value = false } catch { failed.value = true }
 }
-let timer: ReturnType<typeof setInterval> | undefined
-const whenShown = () => { if (!document.hidden) read() }
-onMounted(() => { read(); timer = setInterval(whenShown, 10_000); document.addEventListener('visibilitychange', whenShown) })
-onBeforeUnmount(() => { clearInterval(timer); document.removeEventListener('visibilitychange', whenShown) })
+useHomeBeat(read)
 const slots = computed(() => (q.value?.workers ?? []).reduce((n, w) => n + (w.concurrency ?? 0), 0))
 </script>
 
@@ -24,9 +22,9 @@ const slots = computed(() => (q.value?.workers ?? []).reduce((n, w) => n + (w.co
     <p v-else-if="!q" v-skeleton class="msg"><span class="sk" style="width: 50%" /></p>
     <template v-else>
       <dl class="nums">
-        <div><dd>{{ q.running_count }}</dd><dt>{{ $t('home.queue.running') }}</dt></div>
-        <div :class="{ hot: q.waiting > 0 }"><dd>{{ q.waiting }}</dd><dt>{{ $t('home.queue.waiting') }}</dt></div>
-        <div :class="{ ko: !q.workers.length }"><dd>{{ q.workers.length }}</dd><dt>{{ $t('home.queue.workers') }}</dt></div>
+        <div><dd><span v-news="q.running_count">{{ q.running_count }}</span></dd><dt>{{ $t('home.queue.running') }}</dt></div>
+        <div :class="{ hot: q.waiting > 0 }"><dd><span v-news="q.waiting">{{ q.waiting }}</span></dd><dt>{{ $t('home.queue.waiting') }}</dt></div>
+        <div :class="{ ko: !q.workers.length }"><dd><span v-news="q.workers.length">{{ q.workers.length }}</span></dd><dt>{{ $t('home.queue.workers') }}</dt></div>
       </dl>
       <div v-if="slots" class="load" role="img" :aria-label="$t('home.queue.load', { n: q.running_count, of: slots })">
         <span :style="{ width: `${Math.min(100, (q.running_count / slots) * 100)}%` }" />
@@ -38,12 +36,12 @@ const slots = computed(() => (q.value?.workers ?? []).reduce((n, w) => n + (w.co
 </template>
 
 <style scoped>
-.qu { display: flex; flex-direction: column; gap: 8px; height: 100%; overflow: auto; }
+.qu { display: flex; flex-direction: column; gap: 8px; height: 100%; margin: 0 -4px; padding: 0 4px; overflow: auto; }
 .msg { margin: 2px 0; color: var(--muted); font-size: 13px; }
 .msg .sk { display: inline-block; height: 12px; }
 .retry { min-height: 0; padding: 0 2px; border: none; background: none; color: var(--accent); font-size: 13px; text-decoration: underline; }
 .nums { display: flex; gap: 22px; margin: 0; }
-.nums div { display: flex; flex-direction: column-reverse; gap: 1px; }
+.nums div { display: flex; flex-direction: column-reverse; gap: 4px; }
 .nums dd { margin: 0; font-size: 26px; font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; }
 .nums dt { color: var(--muted); font-size: 12px; }
 .nums .hot dd { color: var(--warning); }
