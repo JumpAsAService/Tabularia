@@ -620,10 +620,14 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | DELETE | `/admin/workers/{kind}/scaling` | `give_back` | **Go** |
 | PUT | `/admin/workers/{kind}/scaling` | `scala` | **Go** |
 
-## Go only (147)
+## Go only (151)
 
 | Method | Path | Served by |
 |---|---|---|
+| GET | `/admin/clickhouse-servers` | **Go** |
+| DELETE | `/admin/clickhouse-servers/{name}` | **Go** |
+| PUT | `/admin/clickhouse-servers/{name}` | **Go** |
+| POST | `/admin/clickhouse-servers/{name}/check` | **Go** |
 | GET | `/admin/data-apis` | **Go** |
 | DELETE | `/admin/data-apis/{api_id}` | **Go** |
 | POST | `/admin/data-apis/{api_id}/pause` | **Go** |

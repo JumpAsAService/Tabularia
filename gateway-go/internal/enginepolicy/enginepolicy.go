@@ -5,7 +5,6 @@ package enginepolicy
 
 import (
 	"context"
-	"sort"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -20,7 +19,8 @@ var Preferred = []string{"duckdb", "polars", "chdb", "clickhouse", "bigquery"}
 // DefaultEngine is DEFAULT_ENGINE.
 const DefaultEngine = "duckdb"
 
-// Default is default_engine: the first preferred engine among `allowed` (every one when nil).
+// Default is default_engine: the first preferred engine among `allowed` (every one when nil). Never an additional
+// ClickHouse server: one is used only where somebody chose it.
 func Default(allowed map[string]bool) string {
 	for _, e := range Preferred {
 		if allowed == nil || allowed[e] {
@@ -63,30 +63,21 @@ func Disabled(ctx context.Context, q Querier) (map[string]bool, error) {
 	return out, rows.Err()
 }
 
-// Allowed is allowed_engines: the known ones not disabled.
+// Allowed is allowed_engines: the ones there are here and not disabled.
 func Allowed(ctx context.Context, q Querier) (map[string]bool, error) {
 	off, err := Disabled(ctx, q)
 	if err != nil {
 		return nil, err
 	}
+	all, err := All(ctx, q)
+	if err != nil {
+		return nil, err
+	}
 	out := map[string]bool{}
-	for _, e := range Known {
+	for _, e := range all {
 		if !off[e] {
 			out[e] = true
 		}
 	}
 	return out, nil
-}
-
-// SortedKnown is sorted(KNOWN_ENGINES) less the ones given (routes/flows.py _validate_engine's
-// messages).
-func SortedKnown(except map[string]bool) []string {
-	var out []string
-	for _, k := range Known {
-		if !except[k] {
-			out = append(out, k)
-		}
-	}
-	sort.Strings(out)
-	return out
 }

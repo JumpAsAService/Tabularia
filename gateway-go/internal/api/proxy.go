@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,6 +21,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/auth"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/enginepolicy"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/objects"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/server"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/statcatalog"
@@ -298,7 +301,7 @@ func (d *Deps) proxyOperations(w http.ResponseWriter, r *http.Request, _ *auth.P
 }
 
 // proxyEngines is GET /engines: the engine's catalog with the installation's policy.
-func (d *Deps) proxyEngines(w http.ResponseWriter, r *http.Request, _ *auth.Principal) {
+func (d *Deps) proxyEngines(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
 	res, raw, err := d.Engine.JSON(r.Context(), http.MethodGet, "/engines", nil)
 	if err != nil {
 		d.Log.Error("engine unreachable", "err", err)
@@ -319,16 +322,53 @@ func (d *Deps) proxyEngines(w http.ResponseWriter, r *http.Request, _ *auth.Prin
 		server.InternalError(w)
 		return
 	}
-	if list, ok := catalog.([]any); ok && len(forbidden) > 0 {
-		for i, e := range list {
-			if o := pyjson.Obj(e); o != nil {
-				if id, ok := o.Value("id").(string); ok && forbidden[id] {
-					list[i] = o.Set("available", false).Set("disabled_by_admin", true)
-				}
-			}
+	if list, ok := catalog.([]any); ok {
+		if catalog, err = d.offeredEngines(r.Context(), p, list, forbidden); err != nil {
+			server.InternalError(w)
+			return
 		}
 	}
 	server.JSON(w, http.StatusOK, pyValue{catalog})
+}
+
+// offeredEngines is the engine's catalog as this installation offers it: the engines the administrator stopped are not
+// available; an additional ClickHouse server removed here is not there, though the engine, until it restarts, still has
+// it; and its address is the administrators' to read.
+func (d *Deps) offeredEngines(ctx context.Context, p *auth.Principal, list []any, forbidden map[string]bool) ([]any, error) {
+	var defined []string
+	admin, asked := false, false
+	out := []any{}
+	for _, e := range list {
+		o := pyjson.Obj(e)
+		id, _ := o.Value("id").(string)
+		if o == nil || id == "" {
+			out = append(out, e)
+			continue
+		}
+		if enginepolicy.Family(id) != id {
+			if !asked { // only where there are some: an installation with one server asks nothing more
+				var err error
+				if defined, err = enginepolicy.Servers(ctx, d.DB); err != nil {
+					return nil, err
+				}
+				if admin, err = perm.For(d.DB, &p.User).IsAdmin(ctx); err != nil {
+					return nil, err
+				}
+				asked = true
+			}
+			if !slices.Contains(defined, id) {
+				continue
+			}
+			if !admin {
+				o = o.Set("description", "External ClickHouse server: transforms run on the server, not in the worker.").Set("address", nil)
+			}
+		}
+		if forbidden[id] {
+			o = o.Set("available", false).Set("disabled_by_admin", true)
+		}
+		out = append(out, o)
+	}
+	return out, nil
 }
 
 // pyValue writes any value pyjson.Loads gave as Starlette's JSONResponse does.

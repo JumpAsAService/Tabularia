@@ -344,25 +344,9 @@ func (rs *Resolver) PickEngine(ctx context.Context, requested any) (string, erro
 }
 
 func (rs *Resolver) pickEngine(ctx context.Context, requested any) (string, error) {
-	disabled := map[string]bool{}
-	rows, err := rs.Q.Query(ctx, `SELECT engine_id FROM disabled_engines`)
+	allowed, err := enginepolicy.Allowed(ctx, rs.Q)
 	if err != nil {
 		return "", err
-	}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return "", err
-		}
-		disabled[id] = true
-	}
-	rows.Close()
-	allowed := map[string]bool{}
-	for _, e := range enginepolicy.Known {
-		if !disabled[e] {
-			allowed[e] = true
-		}
 	}
 	usable, ok := rs.usableEngines(ctx, allowed)
 	if !ok {
@@ -384,14 +368,15 @@ func (rs *Resolver) pickEngine(ctx context.Context, requested any) (string, erro
 		}
 		return "", refusal(422, "This engine cannot be used: %s. Available: %s", pystr.Str(requested), names)
 	}
-	if len(usable) == 0 {
-		return "", refusal(422, "No engine is available")
-	}
 	in := map[string]bool{}
 	for _, u := range usable {
 		in[u] = true
 	}
-	return enginepolicy.Default(in), nil
+	// an additional ClickHouse server is never the default: with nothing else there is none
+	if e := enginepolicy.Default(in); in[e] {
+		return e, nil
+	}
+	return "", refusal(422, "No engine is available")
 }
 
 // usableEngines reads the engine's catalog (GET /engines); false when it cannot be read.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -458,9 +459,13 @@ func (q *request) validateEngine(raw *string) (string, *auth.Refusal, error) {
 		e = enginepolicy.Default(allowed)
 	}
 	e = strings.ToLower(pyStrip(e))
-	if !enginepolicy.IsKnown(e) {
+	all, err := enginepolicy.All(q.ctx, q.d.DB)
+	if err != nil {
+		return "", nil, err
+	}
+	if !slices.Contains(all, e) {
 		return "", &auth.Refusal{Status: 422, Detail: fmt.Sprintf("Engine not available: '%s'. Choose from: %s.",
-			shown, strings.Join(enginepolicy.SortedKnown(nil), ", "))}, nil
+			shown, strings.Join(enginepolicy.Sorted(all, nil), ", "))}, nil
 	}
 	forbidden, err := enginepolicy.Disabled(q.ctx, q.d.DB)
 	if err != nil {
@@ -468,7 +473,7 @@ func (q *request) validateEngine(raw *string) (string, *auth.Refusal, error) {
 	}
 	if forbidden[e] {
 		return "", &auth.Refusal{Status: 422, Detail: fmt.Sprintf("The engine '%s' has been disabled by the administrator. Choose from: %s.",
-			e, strings.Join(enginepolicy.SortedKnown(forbidden), ", "))}, nil
+			e, strings.Join(enginepolicy.Sorted(all, forbidden), ", "))}, nil
 	}
 	return e, nil, nil
 }

@@ -1,9 +1,9 @@
 package api
 
 import (
-	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/audit"
@@ -21,6 +21,8 @@ type EnginePolicyOut struct {
 	EngineID   string `json:"engine_id"`
 	Allowed    bool   `json:"allowed"`
 	FlowsUsing int64  `json:"flows_using"`
+	// OthersUsing are the models, reports, dashboards, data APIs, scripts and views that name it.
+	OthersUsing int64 `json:"others_using"`
 }
 
 func init() {
@@ -33,11 +35,17 @@ func init() {
 	})
 }
 
-// flowsUsing is routes/engine_policy.py _flows_using: the development OR the production engine.
-func flowsUsing(ctx context.Context, d *Deps, engineID string) (int64, error) {
-	var n int64
-	err := d.DB.QueryRow(ctx, `SELECT count(*) FROM flows WHERE engine = $1 OR production_engine = $1`, engineID).Scan(&n)
-	return n, err
+// policyOf is what the panel shows of one engine: the flows that use it (development OR production) and the rest.
+func policyOf(uses map[string][]EngineUse, engineID string, allowed bool) EnginePolicyOut {
+	out := EnginePolicyOut{EngineID: engineID, Allowed: allowed}
+	for _, u := range uses[engineID] {
+		if u.Kind == "flow" {
+			out.FlowsUsing++
+		} else {
+			out.OthersUsing++
+		}
+	}
+	return out
 }
 
 // listEnginePolicy is GET /engine-policy (list_engine_policy → _state).
@@ -49,15 +57,19 @@ func listEnginePolicy(d *Deps) deps.Handler {
 			server.InternalError(w)
 			return
 		}
-		out := make([]EnginePolicyOut, 0, len(enginepolicy.Known))
-		for _, e := range enginepolicy.Known {
-			n, err := flowsUsing(r.Context(), d, e)
-			if err != nil {
-				d.Log.Error("engine policy", "err", err)
-				server.InternalError(w)
-				return
-			}
-			out = append(out, EnginePolicyOut{EngineID: e, Allowed: !off[e], FlowsUsing: n})
+		all, err := enginepolicy.All(r.Context(), d.DB)
+		if err != nil {
+			fail500(d, w, "engine policy", err)
+			return
+		}
+		uses, err := engineUses(r.Context(), d.DB)
+		if err != nil {
+			fail500(d, w, "engine policy", err)
+			return
+		}
+		out := make([]EnginePolicyOut, 0, len(all))
+		for _, e := range all {
+			out = append(out, policyOf(uses, e, !off[e]))
 		}
 		server.JSON(w, http.StatusOK, out)
 	}
@@ -76,7 +88,12 @@ func setEnginePolicy(d *Deps) deps.Handler {
 		}
 		ctx := r.Context()
 		eid := pyd.Lower(pyd.Strip(engineID))
-		if !enginepolicy.IsKnown(eid) {
+		all, err := enginepolicy.All(ctx, d.DB)
+		if err != nil {
+			fail500(d, w, "engine policy", err)
+			return
+		}
+		if !slices.Contains(all, eid) {
 			server.Refuse(w, notFound(fmt.Sprintf("Unknown engine: '%s'", engineID)))
 			return
 		}
@@ -94,11 +111,14 @@ func setEnginePolicy(d *Deps) deps.Handler {
 				}
 			}
 		} else {
-			n := len(off)
-			if !off[eid] {
-				n++
+			// an additional ClickHouse server does not count: it is never what a flow without an engine gets
+			left := 0
+			for _, e := range enginepolicy.Known {
+				if e != eid && !off[e] {
+					left++
+				}
 			}
-			if n >= len(enginepolicy.Known) {
+			if left == 0 {
 				server.Refuse(w, &auth.Refusal{Status: http.StatusUnprocessableEntity,
 					Detail: "At least one engine must stay allowed: without one, no flow could be created."})
 				return
@@ -111,18 +131,19 @@ func setEnginePolicy(d *Deps) deps.Handler {
 				}
 			}
 		}
-		used, err := flowsUsing(ctx, d, eid)
+		uses, err := engineUses(ctx, d.DB)
 		if err != nil {
 			fail500(d, w, "engine policy", err)
 			return
 		}
+		out := policyOf(uses, eid, allowed)
 		action := "engine.disallow"
 		if allowed {
 			action = "engine.allow"
 		}
 		kind := "engine"
 		audit.Record(ctx, d.DB, d.Log, audit.Event{Actor: &p.User, Action: action, TargetType: &kind, TargetLabel: &eid,
-			Detail: pyjson.Object{{Key: "flows_using", Value: used}}})
-		server.JSON(w, http.StatusOK, EnginePolicyOut{EngineID: eid, Allowed: allowed, FlowsUsing: used})
+			Detail: pyjson.Object{{Key: "flows_using", Value: out.FlowsUsing}}})
+		server.JSON(w, http.StatusOK, out)
 	}
 }

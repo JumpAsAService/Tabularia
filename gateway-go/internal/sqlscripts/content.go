@@ -44,7 +44,7 @@ func CheckContent(content any) (pyjson.Object, *auth.Refusal) {
 	}
 	if engine != nil {
 		e, isText := engine.(string)
-		if !isText || !enginepolicy.IsKnown(e) {
+		if !isText || !enginepolicy.CanBe(e) {
 			return nil, unprocessable("Unknown engine: " + pyjson.Str(engine))
 		}
 	}

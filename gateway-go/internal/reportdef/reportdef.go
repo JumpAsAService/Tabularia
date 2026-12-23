@@ -1747,8 +1747,8 @@ func fieldModel(value any, where, what string) error {
 	return nil
 }
 
-// knownEngine says whether a dataset's engine is one of the installation's.
+// knownEngine says whether a dataset's engine is one there can be (enginepolicy.CanBe).
 func knownEngine(v any) bool {
 	s, isText := v.(string)
-	return isText && enginepolicy.IsKnown(s)
+	return isText && enginepolicy.CanBe(s)
 }

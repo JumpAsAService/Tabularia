@@ -21,6 +21,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/audit"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/auth"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/copynames"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/enginepolicy"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyd"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
@@ -434,7 +435,12 @@ func (q *request) semanticPlanOf(l *semanticLoaded, project int64) (*semanticImp
 	if engine, _ := l.parsed.Definition["engine"].(string); engine != "" && q.d.Engine != nil {
 		rs := &reports.Resolver{Q: q.d.DB, C: q.c, Engine: q.d.Engine, Log: q.d.Log, SQL: q.d.SQL}
 		pe := &semanticPlanEngine{Name: engine, Usable: []string{}}
-		for _, e := range semanticmodels.Engines {
+
+		servers, err := enginepolicy.Servers(q.ctx, q.d.DB)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range append(slices.Clone(semanticmodels.Engines), servers...) {
 			if _, err := rs.PickEngine(q.ctx, e); err == nil {
 				pe.Usable = append(pe.Usable, e)
 				if e == engine {

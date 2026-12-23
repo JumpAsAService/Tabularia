@@ -14,6 +14,10 @@ var goOnlyRoutes = []struct {
 	// a step's row count and «Cancel» on a slow preview (api/proxy.go)
 	// a flow as a JSON file, and back (api/flows_export.go)
 	{after: "/flows/{flow_id}/email-test", route: pyRoute{path: "/flows/{flow_id}/export", methods: []string{"GET"}, regex: `^/flows/(?P<flow_id>[^/]+)/export$`}},
+	// the ClickHouse servers next to the default one (api/clickhouse_servers.go)
+	{after: "/admin/engine-settings/clickhouse-check", route: pyRoute{path: "/admin/clickhouse-servers", methods: []string{"GET"}, regex: `^/admin/clickhouse\-servers$`}},
+	{after: "/admin/clickhouse-servers", route: pyRoute{path: "/admin/clickhouse-servers/{name}", methods: []string{"PUT", "DELETE"}, regex: `^/admin/clickhouse\-servers/(?P<name>[^/]+)$`}},
+	{after: "/admin/clickhouse-servers/{name}", route: pyRoute{path: "/admin/clickhouse-servers/{name}/check", methods: []string{"POST"}, regex: `^/admin/clickhouse\-servers/(?P<name>[^/]+)/check$`}},
 	{after: "/git/webhook", route: pyRoute{path: "/projects/{project_id}/flows/import/plan", methods: []string{"POST"}, regex: `^/projects/(?P<project_id>[^/]+)/flows/import/plan$`}},
 	{after: "/flows/{flow_id}/export", route: pyRoute{path: "/flows/{flow_id}/publish", methods: []string{"POST"}, regex: `^/flows/(?P<flow_id>[^/]+)/publish$`}},
 	{after: "/flows/{flow_id}/publish", route: pyRoute{path: "/flows/{flow_id}/tests", methods: []string{"GET", "POST"}, regex: `^/flows/(?P<flow_id>[^/]+)/tests$`}},

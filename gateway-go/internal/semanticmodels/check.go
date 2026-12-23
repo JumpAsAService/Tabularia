@@ -13,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/enginepolicy"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
 )
 
@@ -55,7 +56,7 @@ const (
 const Format = 1
 
 // Engines a model can be asked on: the SQL ones (Polars answers no model, its formulas are not SQL).
-// An empty engine is the installation's default.
+// An empty engine is the installation's default; «clickhouse» stands for the additional servers too.
 var Engines = []string{"duckdb", "chdb", "clickhouse", "bigquery"}
 
 // Modes of a model.
@@ -643,7 +644,7 @@ func (c *checker) definition(top any, publish bool) *Definition {
 		}
 	}
 	if ev, present := o["engine"]; present && ev != nil {
-		if e, isStr := ev.(string); isStr && slices.Contains(Engines, e) {
+		if e, isStr := ev.(string); isStr && slices.Contains(Engines, enginepolicy.Family(e)) {
 			def.Engine = e
 		} else {
 			c.add("engine", "The model", "«engine» is one of %s, or empty for the installation's default", strings.Join(Engines, ", "))

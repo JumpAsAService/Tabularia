@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/url"
 	"sort"
 	"time"
 
@@ -310,11 +311,17 @@ func warehousePerformance(d *Deps) deps.Handler {
 		q := pyd.ParseQuery(r.URL.RawQuery)
 		minutes := ps.Query(q, "minutes", pyd.Int().Ge(5).Le(1440), 60)
 		limit := ps.Query(q, "limit", pyd.Int().Ge(1).Le(50), 20)
+		// which server: the default one, or an additional one
+		asked, _ := ps.Query(q, "engine", pyd.Str().MaxLen(40), "clickhouse").(string)
 		if resp := ps.Response(); resp != nil {
 			resp.Write(w)
 			return
 		}
 		// httpx writes the params in the order given: minutes, then limit
-		performanceEngine(d, w, r, "/observability/warehouse", fmt.Sprintf("minutes=%d&limit=%d", minutes, limit))
+		query := fmt.Sprintf("minutes=%d&limit=%d", minutes, limit)
+		if asked != "clickhouse" { // an engine of before knows no other
+			query += "&engine=" + url.QueryEscape(asked)
+		}
+		performanceEngine(d, w, r, "/observability/warehouse", query)
 	}
 }

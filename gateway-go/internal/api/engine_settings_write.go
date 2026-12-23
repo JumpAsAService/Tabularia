@@ -61,6 +61,30 @@ func init() {
 	})
 }
 
+// clickhouseHost is the setting the default ClickHouse server is there with, and is not without.
+const clickhouseHost = "clickhouse_external.host"
+
+// setInEnvironment says whether a setting has a value of the environment's under the panel's.
+func setInEnvironment(catalog any, key string) bool {
+	o, _ := catalog.(*pyd.Object)
+	if o == nil {
+		return false
+	}
+	items, _ := o.Get("items")
+	list, _ := items.([]any)
+	for _, e := range list {
+		item, _ := e.(*pyd.Object)
+		if item == nil {
+			continue
+		}
+		if k, _ := item.Get("key"); k == key {
+			v, _ := item.Get("env_value")
+			return pyd.Truthy(v)
+		}
+	}
+	return false
+}
+
 // lockSettings is engine_panel_settings.lock: the advisory lock until the transaction ends,
 // asked again every 100 ms for 10 s.
 func lockSettings(ctx context.Context, tx pgx.Tx, key int64) (bool, error) {
@@ -123,7 +147,8 @@ func pushSettings(ctx context.Context, d *Deps, values pyjson.Object, changed []
 	send := pyjson.Object{}
 	for _, kv := range values {
 		if !fromGateway[kv.Key] {
-			send = append(send, kv)
+			// a ClickHouse server's row is an object, read here as a body is
+			send = append(send, pyjson.KV{Key: kv.Key, Value: toPyjson(kv.Value)})
 		}
 	}
 	if withGateway && d.Panel.FromPanel() {
@@ -284,6 +309,99 @@ func maskedSetting(kind string, v any) any {
 	return v
 }
 
+// engineAnswer is the engine's answer to the values it accepted.
+type engineAnswer struct {
+	parsed any
+	raw    []byte
+}
+
+// applyOnEngine has the engine check and apply the saved values (`before`) with the asked ones on top (nil: removed),
+// all or none; refused here, and false, when it does not. Nothing is saved yet.
+func applyOnEngine(ctx context.Context, d *Deps, w http.ResponseWriter, before, asked pyjson.Object, changedKeys []string) (engineAnswer, bool) {
+	valid, err := pushDiscarding(ctx, d, before)
+	if errors.Is(err, errEngineRefuses) {
+		server.Refuse(w, &auth.Refusal{Status: http.StatusServiceUnavailable, Detail: nothingChanged})
+		return engineAnswer{}, false
+	}
+	if err != nil {
+		server.InternalError(w)
+		return engineAnswer{}, false
+	}
+	sending := pyjson.Object{}
+	for _, kv := range valid {
+		if _, isAsked := asked.Get(kv.Key); !isAsked {
+			sending = append(sending, kv)
+		}
+	}
+	for _, kv := range asked {
+		if kv.Value != nil {
+			sending = sending.Set(kv.Key, kv.Value)
+		}
+	}
+	status, parsed, raw, err := pushSettings(ctx, d, sending, changedKeys, true)
+	if err == nil && status == http.StatusUnprocessableEntity {
+		keys, kerr := errorKeys(parsed, raw)
+		if kerr != nil {
+			server.InternalError(w)
+			return engineAnswer{}, false
+		}
+		onlyGateway := len(keys) > 0
+		for k := range keys {
+			if ks, _ := k.(string); !fromGateway[ks] {
+				onlyGateway = false
+			}
+		}
+		if onlyGateway {
+			status, parsed, raw, err = pushSettings(ctx, d, sending, changedKeys, false)
+		}
+	}
+	if err != nil {
+		server.Refuse(w, &auth.Refusal{Status: http.StatusServiceUnavailable, Detail: nothingChanged})
+		return engineAnswer{}, false
+	}
+	switch {
+	case status == http.StatusUnprocessableEntity:
+		if parsed == nil {
+			server.InternalError(w)
+			return engineAnswer{}, false
+		}
+		out, _ := pyd.Dumps(parsed)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = w.Write(out)
+		return engineAnswer{}, false
+	case status == http.StatusNotFound:
+		server.Refuse(w, &auth.Refusal{Status: http.StatusServiceUnavailable, Detail: engineSettingsOld + ": nothing was changed"})
+		return engineAnswer{}, false
+	case status >= 400:
+		server.Refuse(w, &auth.Refusal{Status: http.StatusBadGateway, Detail: fmt.Sprintf("The engine answered %d: nothing was changed", status)})
+		return engineAnswer{}, false
+	}
+	return engineAnswer{parsed, raw}, true
+}
+
+// markRollouts records that these components read a changed setting only when they start.
+func markRollouts(ctx context.Context, tx pgx.Tx, components []string, now time.Time) error {
+	for _, c := range components {
+		if !rolloutComponent[c] {
+			continue
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO settings_rollouts (component, changed_at) VALUES ($1, $2)
+			ON CONFLICT (component) DO UPDATE SET changed_at = EXCLUDED.changed_at`, c, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func saveEngineSetting(ctx context.Context, tx pgx.Tx, key string, v any, now time.Time, by string) error {
+	value, js := columnsOf(v)
+	_, err := tx.Exec(ctx, `INSERT INTO engine_settings (key, value, value_json, updated_at, updated_by) VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, value_json = EXCLUDED.value_json,
+		updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by`, key, value, js, now, by)
+	return err
+}
+
 // writeEngineSettings is PUT /admin/engine-settings (routes/engine_settings.py write): the
 // engine checks and applies them first, all or none, then they are saved.
 func writeEngineSettings(d *Deps) deps.Handler {
@@ -380,6 +498,10 @@ func writeEngineSettings(d *Deps) deps.Handler {
 				changes = append(changes, change{kv.Key, b, a})
 			}
 		}
+		if v, isAsked := asked.Get(clickhouseHost); isAsked && v == nil && len(serverKeys(rows)) > 0 && !setInEnvironment(cat, clickhouseHost) {
+			writeErrors(w, pyjson.Object{{Key: "key", Value: clickhouseHost}, {Key: "code", Value: "other_servers"}})
+			return
+		}
 		if len(changes) == 0 {
 			_ = tx.Rollback(ctx)
 			readEngineSettings(d)(w, r, p)
@@ -389,72 +511,17 @@ func writeEngineSettings(d *Deps) deps.Handler {
 		for i, c := range changes {
 			changedKeys[i] = c.key
 		}
-		valid, err := pushDiscarding(ctx, d, before)
-		if errors.Is(err, errEngineRefuses) {
-			server.Refuse(w, &auth.Refusal{Status: http.StatusServiceUnavailable, Detail: nothingChanged})
-			return
-		}
-		if err != nil {
-			server.InternalError(w)
-			return
-		}
-		sending := pyjson.Object{}
-		for _, kv := range valid {
-			if _, isAsked := asked.Get(kv.Key); !isAsked {
-				sending = append(sending, kv)
-			}
-		}
-		for _, kv := range asked {
-			if kv.Value != nil {
-				sending = sending.Set(kv.Key, kv.Value)
-			}
-		}
-		status, parsed, raw, err := pushSettings(ctx, d, sending, changedKeys, true)
-		if err == nil && status == http.StatusUnprocessableEntity {
-			keys, kerr := errorKeys(parsed, raw)
-			if kerr != nil {
-				server.InternalError(w)
-				return
-			}
-			onlyGateway := len(keys) > 0
-			for k := range keys {
-				if ks, _ := k.(string); !fromGateway[ks] {
-					onlyGateway = false
-				}
-			}
-			if onlyGateway {
-				status, parsed, raw, err = pushSettings(ctx, d, sending, changedKeys, false)
-			}
-		}
-		if err != nil {
-			server.Refuse(w, &auth.Refusal{Status: http.StatusServiceUnavailable, Detail: nothingChanged})
-			return
-		}
-		switch {
-		case status == http.StatusUnprocessableEntity:
-			if parsed == nil {
-				server.InternalError(w)
-				return
-			}
-			out, _ := pyd.Dumps(parsed)
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusUnprocessableEntity)
-			_, _ = w.Write(out)
-			return
-		case status == http.StatusNotFound:
-			server.Refuse(w, &auth.Refusal{Status: http.StatusServiceUnavailable, Detail: engineSettingsOld + ": nothing was changed"})
-			return
-		case status >= 400:
-			server.Refuse(w, &auth.Refusal{Status: http.StatusBadGateway, Detail: fmt.Sprintf("The engine answered %d: nothing was changed", status)})
+		answer, ok := applyOnEngine(ctx, d, w, before, asked, changedKeys)
+		if !ok {
 			return
 		}
 		// the components that read them at start: rollout.mark_changed
 		restart := map[string][]string{}
-		if _, err := pyd.LoadsStr(string(raw)); err != nil {
+		if _, err := pyd.LoadsStr(string(answer.raw)); err != nil {
 			server.InternalError(w) // r.json() of an answer that is not JSON
 			return
 		}
-		if o, ok := parsed.(*pyd.Object); ok {
+		if o, ok := answer.parsed.(*pyd.Object); ok {
 			items, _ := o.Get("items")
 			list, _ := items.([]any)
 			for _, e := range list {
@@ -480,29 +547,20 @@ func writeEngineSettings(d *Deps) deps.Handler {
 				}
 				restart[ks] = comps
 			}
-		} else if parsed != nil {
+		} else if answer.parsed != nil {
 			server.InternalError(w)
 			return
 		}
 		now := time.Now().UTC()
 		for _, c := range changes {
-			for _, comp := range restart[c.key] {
-				if !rolloutComponent[comp] {
-					continue
-				}
-				if _, err := tx.Exec(ctx, `INSERT INTO settings_rollouts (component, changed_at) VALUES ($1, $2)
-					ON CONFLICT (component) DO UPDATE SET changed_at = EXCLUDED.changed_at`, comp, now); err != nil {
-					fail500(d, w, "engine settings", err)
-					return
-				}
+			if err := markRollouts(ctx, tx, restart[c.key], now); err != nil {
+				fail500(d, w, "engine settings", err)
+				return
 			}
 		}
 		for _, c := range changes {
 			if v, in := after.Get(c.key); in {
-				value, js := columnsOf(v)
-				if _, err := tx.Exec(ctx, `INSERT INTO engine_settings (key, value, value_json, updated_at, updated_by) VALUES ($1, $2, $3, $4, $5)
-					ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, value_json = EXCLUDED.value_json,
-					updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by`, c.key, value, js, now, p.User.Email); err != nil {
+				if err := saveEngineSetting(ctx, tx, c.key, v, now, p.User.Email); err != nil {
 					fail500(d, w, "engine settings", err)
 					return
 				}
@@ -635,52 +693,38 @@ func clickhouseCheck(d *Deps) deps.Handler {
 			writePyStatus(w, http.StatusUnprocessableEntity, pyjson.Object{{Key: "detail", Value: pyjson.Object{{Key: "errors", Value: wrong}}}})
 			return
 		}
-		raw, _ := pyjson.Dumps(pyjson.Object{{Key: "values", Value: sealedValues}}, pyjson.Options{})
-		ctx, cancel := context.WithTimeout(r.Context(), 150*time.Second) // CHECK_TIMEOUT
-		defer cancel()
-		req, err := d.Engine.Request(ctx, http.MethodPost, "/settings/clickhouse-check", bytes.NewReader([]byte(raw)))
+		answerClickHouseCheck(d, w, r, pyjson.Object{{Key: "values", Value: sealedValues}})
+	}
+}
+
+// answerClickHouseCheck has the engine try a connection and passes on what it says, step by step.
+func answerClickHouseCheck(d *Deps, w http.ResponseWriter, r *http.Request, payload pyjson.Object) {
+	status, raw, err := engineCall(r.Context(), d, "/settings/clickhouse-check", payload)
+	if err != nil {
+		detail(w, http.StatusServiceUnavailable, "The engine is not responding: the connection was not tested")
+		return
+	}
+	switch {
+	case status == http.StatusNotFound:
+		detail(w, http.StatusServiceUnavailable, engineSettingsOld)
+	case status >= 400 && status != http.StatusUnprocessableEntity:
+		detail(w, http.StatusBadGateway, fmt.Sprintf("The engine answered %d: the connection was not tested", status))
+	default:
+		parsed, err := pyd.LoadsStr(string(raw))
 		if err != nil {
-			fail500(d, w, "clickhouse check", err)
+			server.InternalError(w)
 			return
 		}
-		req.Header.Set("Content-Type", "application/json")
-		res, err := d.Engine.Do(req)
+		out, err := pyd.Dumps(parsed)
 		if err != nil {
-			server.Refuse(w, &auth.Refusal{Status: http.StatusServiceUnavailable, Detail: "The engine is not responding: the connection was not tested"})
+			server.InternalError(w)
 			return
 		}
-		defer res.Body.Close()
-		var b bytes.Buffer
-		_, _ = b.ReadFrom(res.Body)
-		switch {
-		case res.StatusCode == http.StatusNotFound:
-			server.Refuse(w, &auth.Refusal{Status: http.StatusServiceUnavailable, Detail: engineSettingsOld})
-		case res.StatusCode == http.StatusUnprocessableEntity:
-			parsed, err := pyd.LoadsStr(b.String())
-			if err != nil {
-				server.InternalError(w)
-				return
-			}
-			out, _ := pyd.Dumps(parsed)
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusUnprocessableEntity)
-			_, _ = w.Write(out)
-		case res.StatusCode >= 400:
-			server.Refuse(w, &auth.Refusal{Status: http.StatusBadGateway, Detail: fmt.Sprintf("The engine answered %d: the connection was not tested", res.StatusCode)})
-		default:
-			parsed, err := pyd.LoadsStr(b.String())
-			if err != nil {
-				server.InternalError(w)
-				return
-			}
-			out, err := pyd.Dumps(parsed)
-			if err != nil {
-				server.InternalError(w)
-				return
-			}
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(out)
+		if status != http.StatusUnprocessableEntity {
+			status = http.StatusOK
 		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = w.Write(out)
 	}
 }
