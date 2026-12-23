@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import BrandMark from '~/components/ui/BrandMark.vue'
+import CopyMark from '~/components/ui/CopyMark.vue'
 import HelpMark from '~/components/ui/HelpMark.vue'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -38,6 +39,8 @@ const props = defineProps<{
   readOnly?: boolean
   // changes not saved yet (the editor decides)
   dirty?: boolean
+  /** published a moment ago, from here: its mark is a tick instead of the dot */
+  justPublished?: boolean
   // the published version (what the schedule runs); null = never published. has-unpublished:
   // the draft differs from it (always so for a flow never published)
   publishedVersion?: number | null
@@ -134,7 +137,8 @@ const statusIcon = computed(() => {
     />
     <span v-if="dirty && !gitManaged" class="unsaved" :title="$t('toolbar.unsavedTitle')"><span class="dot" aria-hidden="true" />{{ $t('toolbar.unsaved') }}</span>
     <span v-if="!gitManaged" class="pubstate" :class="publishState" data-testid="publish-state">
-      <span class="dot" aria-hidden="true" />{{ publishLabel }}
+      <CopyMark v-if="justPublished && publishState === 'published'" done :size="12" />
+      <span v-else class="dot" aria-hidden="true" />{{ publishLabel }}
       <HelpMark path="capabilities/flows#draft-and-published-version" :label="$t('flowPublish.helpLabel')">{{ $t('flowPublish.help') }}</HelpMark>
     </span>
     <Select

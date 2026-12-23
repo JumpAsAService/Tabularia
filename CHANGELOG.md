@@ -23,7 +23,10 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   and so is a «Copy» button; the last menus that popped open grow from their button. A run that has gone well sends a
   wave from the sources to the Output; the flow the assistant writes is built in front of you, step by step; an
   element chosen in the Lineage lights the path it comes from and leads to, while the rest steps back (its edges no
-  longer move all the time); a new theme opens in a circle from where you chose it. Not from the keyboard, and not
+  longer move all the time); a new theme opens in a circle from where you chose it.
+  A publication sends its wave too, and two nodes you join light their connection; signing in, the mark goes to its place
+  in the bar; in Explore the rows close the gap of one deleted or moved, and a folder comes in from the side it lies on;
+  «Expand» of a report's preview grows. Not from the keyboard, and not
   under reduced motion.
 - The time limit of a model's read stops the query on an external ClickHouse and on chDB too, where it
   used to run on to its own end.

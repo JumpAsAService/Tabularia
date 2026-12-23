@@ -1,5 +1,5 @@
 // Something that goes along a flow, one step at a time: the wave a run leaves behind when it has
-// gone well, a flow the assistant builds, the path of what is chosen in the lineage.
+// gone well, or a publication, the light along a connection just made, a flow the assistant builds, the path of what is chosen in the lineage.
 //
 // The order is worked out here on ids alone (`runWave`, `spreadFrom`); the motion is played on what
 // Vue Flow has drawn (`playWave`, `buildFlow`), with animations that end by themselves: nothing of
@@ -16,15 +16,17 @@ export interface Wave {
   last: number
 }
 
-/** One step, and the most a whole wave takes: a long flow goes faster, not on for longer. */
+/** One step (alone, it takes longer: it is all there is to see), and the most a whole wave takes: a
+    long flow goes faster, not on for longer. */
 const STEP_MS = 130
+const ALONE_MS = 220
 const WAVE_MS = 780
 /** --ease-out (assets/main.css) */
 const EASE = 'cubic-bezier(0.16, 1, 0.3, 1)'
 /** The part of an edge that is lit at one time. */
 const LIT = 0.4
 
-export function stepMs(last: number) { return Math.min(STEP_MS, WAVE_MS / Math.max(1, last)) }
+export function stepMs(last: number) { return last <= 1 ? ALONE_MS : Math.min(STEP_MS, WAVE_MS / last) }
 
 /**
  * From where nothing comes in, onwards: a node is reached once everything that enters it has

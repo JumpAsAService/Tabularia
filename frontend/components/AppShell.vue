@@ -11,6 +11,7 @@ import { useRegistriesEditor } from '~/composables/useRegistries'
 import { useModelGroups } from '~/composables/useModelGroups'
 import { useTour } from '~/composables/useTour'
 import { arriveBar, leaveBar, pointBar } from '~/composables/slideMark'
+import { arriveBrand } from '~/composables/brandFlight'
 // The app's shell: navbar with brand, sections and user. The pages use it as a wrapper
 // (<AppShell>…content…</AppShell>); the editor stays full screen.
 import { computed, onMounted, ref, nextTick, type Component } from 'vue'
@@ -118,6 +119,8 @@ onMounted(() => { scriptingEditor.load(); registriesEditor.load(); modelGroups.l
 // the current page's mark slides over from the link of the page before
 const bar = ref<HTMLElement | null>(null)
 onMounted(() => { if (bar.value) arriveBar(bar.value, route.path) })
+// and the brand comes over from the sign-in card
+onMounted(() => arriveBrand(bar.value?.parentElement ?? null))
 
 // The list of keys (the keyboard button beside the gear, and «?»): the keys of everywhere
 // and whatever the page on screen declared. This bar's button is where the list opens.

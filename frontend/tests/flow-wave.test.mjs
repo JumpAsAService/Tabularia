@@ -56,10 +56,10 @@ test('the lineage’s path: a circle ends, and a node with nothing around it is 
 })
 
 test('a long flow goes faster, not on for longer', () => {
-  assert.equal(stepMs(1), 130)
+  assert.equal(stepMs(1), 220) // alone (two nodes just joined), it is all there is to see
+  assert.equal(stepMs(2), 130)
   assert.equal(stepMs(6), 130)
   assert.ok(stepMs(40) * 40 <= 780.001)
-  assert.equal(stepMs(0), 130)
 })
 
 test('a node is built from the inside: the transform of Vue Flow’s own element is its place', () => {
@@ -70,8 +70,9 @@ test('a node is built from the inside: the transform of Vue Flow’s own element
 
 test('the wave plays only for who is looking and wants motion; the tick is there all the same', () => {
   const editor = read('components/FlowEditor.vue')
-  const f = editor.slice(editor.indexOf('function succeed('), editor.indexOf('/** Follows a run to its end'))
-  assert.match(f, /if \(!along\.size \|\| !canvasEl\.value \|\| document\.hidden \|\| reducedMotion\(\)\) return tick\(ids\)/)
+  const f = editor.slice(editor.indexOf('function waveAlong('), editor.indexOf('/** Follows a run to its end'))
+  assert.match(f, /if \(!edges\.length \|\| !canvasEl\.value \|\| document\.hidden \|\| reducedMotion\(\)\) return null/)
+  assert.match(f, /if \(!going\) return tick\(ids\)/)
   assert.match(f, /setTimeout\(\(\) => tick\(\[id\]\)/)
   assert.match(f, /onNodeDragStart\(\(\) => wave\?\.stop\(\)\)/) // a copy of an edge would stay where the edge was
   assert.match(editor, /if \(added\.length && canvasEl\.value && !reducedMotion\(\)\)/)
@@ -83,7 +84,6 @@ test('the wave plays only for who is looking and wants motion; the tick is there
 
 test('the circle of a new theme opens for a press of the pointer alone, and the theme changes in any case', () => {
   const theme = read('composables/useTheme.ts')
-  assert.match(theme, /addEventListener\('keydown', \(\) => \{ press = null \}, true\)/)
-  assert.match(theme, /if \(!from \|\| !doc\.startViewTransition \|\| window\.matchMedia\('\(prefers-reduced-motion: reduce\)'\)\.matches\) return change\(\)/)
+  assert.match(theme, /const from = motionPress\(\)\n  if \(!from \|\| !doc\.startViewTransition\) return change\(\)/)
   assert.match(theme, /\.catch\(\(\) => \{\}\)/)
 })

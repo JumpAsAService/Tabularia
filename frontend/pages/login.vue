@@ -2,6 +2,7 @@
 import { ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { LogIn, KeyRound, Eye, EyeOff, CircleAlert, ArrowUp, Clock, UserPlus } from 'lucide-vue-next'
+import { leaveBrand } from '~/composables/brandFlight'
 import { passwordProblem, usePasswordRules } from '~/composables/usePasswordRules'
 import { errMessage } from '~/composables/useApi'
 import { useLocale } from '~/composables/useLocale'
@@ -86,6 +87,7 @@ async function onSubmit() {
   try {
     if (setup.value) await setupAdmin(email.value, password.value, fullName.value)
     else await login(email.value, password.value)
+    leaveBrand(card.value)
     await navigateTo('/')
   } catch (e) {
     // the two answers of a wrong sign-in, in the page's language (the server's are in English)

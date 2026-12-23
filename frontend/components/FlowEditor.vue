@@ -54,6 +54,7 @@ import { usePopover } from '~/composables/usePopover'
 import { computeAutoLayout } from '~/composables/useFlowLayout'
 import { edgeCacheClass, edgeCacheKey, withEdgeCacheClass } from '~/composables/edgeCache'
 import { buildFlow, playWave, runWave } from '~/composables/flowWave'
+import { motionPress } from '~/composables/lastPress'
 import { planStep, chainNeighbour, upstreamEdgeIds, flowEndIds, openingViewport, easeOutExpo, FLOW_STEP_X, type ChainNode, type ChainEdge, type StepOptions, type Walk } from '~/composables/flowChain'
 import { createFlowHistory } from '~/composables/useFlowHistory'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
@@ -278,8 +279,14 @@ function viewKeys(e: KeyboardEvent) {
 // «Expand» of the Report tab: the preview to its largest height (the resizer's own limit),
 // and back to the height it had. Not remembered: the next visit opens at the kept height.
 const gridBefore = ref<number | null>(null)
+// the height grows there, for this change alone: under the hand that drags it, it follows the hand
+const gridGrows = ref(false)
 const gridExpanded = computed(() => gridBefore.value !== null && gridHeight.value >= gridMax() - 1)
 function toggleGridExpanded() {
+  if (motionPress()) {
+    gridGrows.value = true
+    setTimeout(() => { gridGrows.value = false }, 260)
+  }
   if (gridExpanded.value) {
     gridHeight.value = clampGrid(gridBefore.value ?? Math.round(window.innerHeight * 0.34))
     gridBefore.value = null
@@ -1009,6 +1016,8 @@ async function readTestResult(nodeId: string, test: FlowTestOut, limit: number):
 const publishOpen = ref(false)
 const publishing = ref(false)
 const publishMessage = ref('')
+// its tick, beside the name, for a moment: a flow found published wears none
+const justPublished = ref(false)
 // the tests that stopped the publication (409), and the reason an administrator gives to publish all the same
 const publishRefused = ref<PublishRefusal | null>(null)
 // a publication runs every test: the Tests panel reads their outcomes again after one
@@ -1036,6 +1045,9 @@ async function confirmPublish(force = false) {
     testsRefresh.value++
     adoptPublishState(f)
     publishOpen.value = false
+    justPublished.value = true
+    setTimeout(() => { justPublished.value = false }, 4000)
+    waveAlong(getEdges.value, 'var(--accent)')
     toast.success(t('flowPublish.published', { n: f.published_version ?? '' }))
   } catch (e) {
     const refusal = publishRefusal(e)
@@ -1368,6 +1380,8 @@ onConnect((conn: Connection) => {
     targetHandle: conn.targetHandle ?? undefined,
     class: seqTarget ? 'edge-seq' : undefined,
   })
+  // the two are joined: a light goes along the new edge, once it is drawn
+  requestAnimationFrame(() => waveAlong(getEdges.value.filter((e) => e.id === `e-${conn.source}-${handle}-${conn.target}`), 'var(--accent)', [conn.source!]))
   if (!seqTarget) {
     // only the DATA edges change the columns downstream; the sequence does not
     invalidateColumns()
@@ -3496,16 +3510,22 @@ watch(workingEdges, (now) => {
     if (!!e.animated !== on) e.animated = on
   }
 })
-/** These Outputs have been written: a wave goes along what led to them, and each is ticked as it gets there. */
+/** A light goes along these edges, in their order. Null when there is nothing to see: no edge, a hidden tab, reduced motion. */
 let wave: ReturnType<typeof playWave> | undefined
+function waveAlong(edges: { id: string; source: string; target: string }[], color: string, quiet: string[] = []) {
+  if (!edges.length || !canvasEl.value || document.hidden || reducedMotion()) return null
+  const way = runWave(edges)
+  wave?.stop()
+  wave = playWave(canvasEl.value, way, color, new Set(quiet))
+  return { at: (id: string) => (way.nodes.get(id) ?? 0) * wave!.step }
+}
+/** These Outputs have been written: a wave goes along what led to them, and each is ticked as it gets there. */
 function succeed(ids: string[]) {
   const nodes = getNodes.value.map((n) => ({ id: n.id, position: n.position, parentNode: n.parentNode }))
   const along = new Set(ids.flatMap((id) => [...upstreamEdgeIds(nodes, chainEdges(), id)]))
-  if (!along.size || !canvasEl.value || document.hidden || reducedMotion()) return tick(ids)
-  const way = runWave(getEdges.value.filter((e) => along.has(e.id)))
-  wave?.stop()
-  const { step } = (wave = playWave(canvasEl.value, way, 'var(--accent-2)', new Set(ids)))
-  for (const id of ids) setTimeout(() => tick([id]), (way.nodes.get(id) ?? 0) * step)
+  const going = waveAlong(getEdges.value.filter((e) => along.has(e.id)), 'var(--accent-2)', ids)
+  if (!going) return tick(ids)
+  for (const id of ids) setTimeout(() => tick([id]), going.at(id))
 }
 onNodeDragStart(() => wave?.stop())
 /** Follows a run to its end: the edges move meanwhile. */
@@ -3871,7 +3891,7 @@ async function pollTask(id: string) {
 </script>
 
 <template>
-  <div v-label-fields class="app" :style="appStyle">
+  <div v-label-fields class="app" :class="{ 'grid-grows': gridGrows }" :style="appStyle">
     <Toolbar
       class="toolbar"
       data-tour="editor-toolbar"
@@ -3892,6 +3912,7 @@ async function pollTask(id: string) {
       @save="saveFlow"
       @logout="leave"
       :dirty="dirty"
+      :just-published="justPublished"
       :published-version="publishedVersion"
       :has-unpublished="hasUnpublished"
       :can-publish="canPublish"

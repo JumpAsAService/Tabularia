@@ -801,6 +801,9 @@ optgroup { font-style: normal; color: var(--muted); }
   gap: 1px;
   background: var(--border-soft);
 }
+/* «Expand» of the preview (FlowEditor, gridGrows): the height itself moves, so the canvas gives way
+   to the data instead of being covered; only then, never under the hand that drags the handle */
+.app.grid-grows { transition: grid-template-rows var(--dur-3) var(--ease-out); }
 .app > .toolbar { grid-area: toolbar; }
 .app > .sidebar { grid-area: sidebar; }
 .app > .canvas  { grid-area: canvas; min-width: 0; }

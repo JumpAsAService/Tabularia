@@ -99,6 +99,8 @@ import ContractDialog from '~/components/ui/ContractDialog.vue'
 import FlowImportDialog from '~/components/FlowImportDialog.vue'
 import SemanticImportDialog from '~/components/semantic/SemanticImportDialog.vue'
 import { useSemanticPreview } from '~/composables/useSemanticPreview'
+import { slideBoard, spotsOf } from '~/composables/boardSlide'
+import { motionPress } from '~/composables/lastPress'
 import { listState, rowActions, primaryAction, keyCommand, stepRow, dependentsOf, lineageType, DEPENDENT_TYPES, type DependentType, type RowAction, type RowFacts } from '~/composables/exploreList'
 import { EXPLORE_KIND_ORDER, cardOrder, exploreViewLoad, exploreViewSave, gridKey, type CardRow, type ExploreView, type GridDir } from '~/composables/exploreCards'
 import ExploreCards from '~/components/explore/ExploreCards.vue'
@@ -257,9 +259,19 @@ function personalLabel(p: Project): string {
  */
 function openFolder(id: number | null, focus: string | null = null) {
   pendingFocus = focus
+  if (id !== currentId.value && motionPress()) way = id !== null && projects.value.find((p) => p.id === id)?.parent_id === currentId.value ? 1 : -1
   if (folderOfRoute() !== id) navigateTo(id == null ? '/explore' : `/explore?folder=${id}`)
   currentId.value = id
   loadFolder(id)
+  if (id === null) nextTick(comeIn) // the folders are here already: nothing is loaded
+}
+
+// Which way the folder just opened lies: into one, its list comes in from the right; back up, from the left
+let way = 0
+function comeIn() {
+  const list = sheet.value?.querySelector<HTMLElement>(':scope > table.rows, :scope > .explore-cards, :scope > .emptybox')
+  if (way && list) list.animate([{ transform: `translateX(${way * 14}px)` }, { transform: 'none' }], { duration: 200, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' }) // --dur-arrive, --ease-out
+  way = 0
 }
 
 function folderOfRoute(): number | null {
@@ -446,6 +458,7 @@ const cardsEl = ref<{ step: (from: string | null, dir: GridDir) => string | null
 const state = computed(() => listState({
   treeLoaded: treeLoaded.value, folderLoading: loading.value, total: rows.value.length, visible: visibleRows.value.length,
 }))
+watch(state, (now) => { if (now !== 'loading') comeIn() }, { flush: 'post' })
 const segments = computed(() =>
   (EXPLORE_KIND_ORDER as readonly Kind[])
     .filter((k) => counts.value[k])
@@ -677,15 +690,26 @@ async function refreshDatasource(ds: DatasourceInfo) {
 
 // ── Rows that arrive or leave because of a command here ───────────────────────
 // A created, duplicated or deleted row fades (150 ms in, 100 ms out) and a new one keeps a
-// short accent tint, so the eye finds it. Only around those commands: the list changing
-// because of a folder, the filter or a segment never moves.
+// short accent tint, so the eye finds it; the others slide to make room, or to close the gap
+// (composables/boardSlide.ts). Only around those commands: the filter or a segment never moves them.
 const animateRows = ref(false)
 let rowMotionTimer: ReturnType<typeof setTimeout> | undefined
+const sheet = ref<HTMLElement | null>(null)
+const ITEMS = '[data-key]'
+let rowsBefore: ReturnType<typeof spotsOf> | null = null
+/** Called right before the list changes. */
 function rowMotion() {
   animateRows.value = true
+  const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  rowsBefore = sheet.value && !calm ? spotsOf(sheet.value, ITEMS) : null
   clearTimeout(rowMotionTimer)
-  rowMotionTimer = setTimeout(() => { animateRows.value = false }, 400)
+  rowMotionTimer = setTimeout(() => { animateRows.value = false; rowsBefore = null }, 400)
 }
+/** Once the new list is on the page, and again once a row has faded: until then it holds its place. */
+function closeUp() {
+  if (sheet.value && rowsBefore && animateRows.value) slideBoard(sheet.value, rowsBefore, null, ITEMS)
+}
+watch(visibleRows, closeUp, { flush: 'post' })
 const freshKey = ref<string | null>(null)
 function markFresh(key: string) {
   freshKey.value = key
@@ -742,45 +766,59 @@ async function moveRow(row: Row, target: number | null) {
   try {
     if (row.kind === 'flow') {
       await flowsApi.update(row.id, { project_id: target })
+      rowMotion()
       flows.value = flows.value.filter((f) => f.id !== row.id)
     } else if (row.kind === 'group') {
       await groupsApi.update(row.id, { project_id: target })
+      rowMotion()
       flowGroups.value = flowGroups.value.filter((g) => g.id !== row.id)
     } else if (row.kind === 'datasource') {
       await dsApi.update(row.id, { project_id: target })
+      rowMotion()
       dsList.value = dsList.value.filter((d) => d.id !== row.id)
     } else if (row.kind === 'view') {
       await viewsApi.update(row.id, { project_id: target })
+      rowMotion()
       savedViews.value = savedViews.value.filter((v) => v.id !== row.id)
     } else if (row.kind === 'script') {
       await scriptsApi.update(row.id, { project_id: target })
+      rowMotion()
       scripts.value = scripts.value.filter((x) => x.id !== row.id)
     } else if (row.kind === 'sql') {
       await sqlApi.update(row.id, { project_id: target })
+      rowMotion()
       sqlScripts.value = sqlScripts.value.filter((x) => x.id !== row.id)
     } else if (row.kind === 'bayes') {
       await bayesApi.update(row.id, { project_id: target })
+      rowMotion()
       bayesModels.value = bayesModels.value.filter((x) => x.id !== row.id)
     } else if (row.kind === 'semantic') {
       await semanticApi.update(row.id, { project_id: target })
+      rowMotion()
       semanticModels.value = semanticModels.value.filter((x) => x.id !== row.id)
     } else if (row.kind === 'notebook') {
       await notebooksApi.update(row.id, { project_id: target })
+      rowMotion()
       notebooks.value = notebooks.value.filter((x) => x.id !== row.id)
     } else if (row.kind === 'report') {
       await reportsApi.update(row.id, { project_id: target })
+      rowMotion()
       reports.value = reports.value.filter((x) => x.id !== row.id)
     } else if (row.kind === 'dashboard') {
       await dashboardsApi.update(row.id, { project_id: target })
+      rowMotion()
       dashboards.value = dashboards.value.filter((x) => x.id !== row.id)
     } else if (row.kind === 'dataapi') {
       await dataApisApi.update(row.id, { project_id: target })
+      rowMotion()
       dataApis.value = dataApis.value.filter((x) => x.id !== row.id)
     } else if (row.kind === 'connection') {
       await connApi.update(row.id, { project_id: target })
+      rowMotion()
       connections.value = connections.value.filter((c) => c.id !== row.id)
     } else {
       await api.update(row.id, { parent_id: target })
+      rowMotion()
       projects.value = projects.value.map((p) => (p.id === row.id ? { ...p, parent_id: target } : p))
       folderPaths.load(true) // the paths under this folder changed
     }
@@ -2106,7 +2144,7 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
 
     <!-- the folder's content: one sheet, rounded as the list tables of the other pages, with a ground of its
          own whatever the page behind it is -->
-    <section class="sheet" data-tour="explore-sheet" :aria-label="current?.name ?? $t('projectBrowser.rootCrumb')">
+    <section ref="sheet" class="sheet" data-tour="explore-sheet" :aria-label="current?.name ?? $t('projectBrowser.rootCrumb')">
       <!-- kind filter: the numbers say what is inside, before looking. The sheet's heading -->
       <div v-if="state !== 'loading' && segments.length > 1" v-roving.main.slide class="segs" data-tour="explore-filter" data-fin="head" role="radiogroup" :aria-label="$t('exploreKeys.kindFilter')">
         <button class="seg" role="radio" :aria-checked="kindFilter === null" :class="{ on: kindFilter === null }" @click="kindFilter = null">
@@ -2214,7 +2252,7 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
       <table v-else class="rows" @focusin="onRowsFocus">
         <!-- rows fade in and out only when created, duplicated or deleted here (animateRows):
              never when the folder, the filter or a segment changes the list -->
-        <TransitionGroup tag="tbody" name="row" :css="animateRows">
+        <TransitionGroup tag="tbody" name="row" :css="animateRows" @after-leave="closeUp">
           <template v-for="r in visibleRows" :key="`${r.kind}-${r.id}`">
             <tr
               :data-key="rowKey(r)"
