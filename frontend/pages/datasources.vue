@@ -33,7 +33,7 @@ const withTrashNote = (ask: string) => (trashDays.value > 0 ? `${ask} ${t('trash
 const fmtx = useFormat()
 
 // server-side search (name/description, over the whole dataset) + pagination
-const { q, items, total, offset, pageSize, loading, error, load, next, prev } =
+const { q, items, total, offset, pageSize, loading, busy, way, error, load, next, prev } =
   usePagedList<DatasourceInfo>((p) => dsApi.listPaged(p), { initialQuery: String(useRoute().query.q ?? '') })
 
 // Coming from the global search (?ds=<id>): the row opens and comes into view, once.
@@ -363,7 +363,7 @@ async function saveSchedule(cron: string) {
       {{ q ? $t('datasources.noSearchResults') : $t('datasources.emptyState') }}
     </p>
 
-    <div v-else class="dsl" data-tour="datasources-list">
+    <div v-else v-rows="way" class="dsl paged" :aria-busy="busy" data-tour="datasources-list">
       <div v-for="d in items" :id="`ds-${d.id}`" :key="d.id" :data-tour="`datasource-${d.id}`" class="ds" :class="{ open: expanded === d.id }">
         <div class="ds-row">
           <button class="ds-head" @click="toggle(d)">
@@ -581,7 +581,7 @@ async function saveSchedule(cron: string) {
       </div>
     </div>
 
-    <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="loading" @prev="prev" @next="next" />
+    <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" />
 
     <ContractDialog :open="contractFor !== null" :datasource="contractFor" @close="contractFor = null" @changed="load()" />
     <ScheduleDialog

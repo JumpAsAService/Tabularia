@@ -42,7 +42,7 @@ test('every kind of object that is moved or deleted in Explore closes its gap', 
   }
   assert.match(s, /@after-leave="closeUp"/)
   // not at the next tick from rowMotion(): it runs before the list changes, and that tick comes before the page does
-  assert.match(s, /watch\(visibleRows, closeUp, \{ flush: 'post' \}\)/)
+  assert.match(s, /watch\(visibleRows, \(\) => \{\n  if \(filtered && sheet\.value\) moveRows\([^\n]*\n  else closeUp\(\)\n  filtered = null\n\}, \{ flush: 'post' \}\)/)
 })
 
 test('a folder shows which way it lies only for a press, and once', () => {

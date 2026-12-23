@@ -55,7 +55,8 @@ import { computeAutoLayout } from '~/composables/useFlowLayout'
 import { edgeCacheClass, edgeCacheKey, withEdgeCacheClass } from '~/composables/edgeCache'
 import { buildFlow, playWave, runWave } from '~/composables/flowWave'
 import { motionPress } from '~/composables/lastPress'
-import { planStep, chainNeighbour, upstreamEdgeIds, flowEndIds, openingViewport, easeOutExpo, FLOW_STEP_X, type ChainNode, type ChainEdge, type StepOptions, type Walk } from '~/composables/flowChain'
+import { reducedMotion, useNodeSlide } from '~/composables/useNodeSlide'
+import { planStep, chainNeighbour, upstreamEdgeIds, flowEndIds, openingViewport, FLOW_STEP_X, type ChainNode, type ChainEdge, type StepOptions, type Walk } from '~/composables/flowChain'
 import { createFlowHistory } from '~/composables/useFlowHistory'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { opensAnotherFlow } from '~/composables/editorAddress'
@@ -627,73 +628,10 @@ const apiTransform = (body: Parameters<typeof api.transform>[0]) =>
 const projectsList = ref<{ id: number; name: string }[]>([])
 
 // ── Nodes that make room (a step inserted in a chain), or are put in order (autoLayout) ──
-// What follows an inserted step moves one step on, over SLIDE_MS with --ease-out. The
-// position IS the transform of Vue Flow's wrapper: a CSS transition there would make every
-// drag rubbery and leave the edges, drawn from the positions, a step ahead of their nodes.
-// So the positions themselves move, frame by frame, for the nodes of this one slide only;
-// the saved form (and so the history: ONE step) holds where they are going from the start.
-const SLIDE_MS = 180
-const slideTo = new Map<string, { x: number; y: number }>()
-let slideFrame = 0
-const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
-function settledPosition(n: Node): { x: number; y: number } {
-  // read in any case: whoever watches the saved form keeps watching this node's position
-  const { x, y } = n.position
-  const to = slideTo.get(n.id)
-  return to ? { x: to.x, y: to.y } : { x, y }
-}
-function slideNodes(moves: { id: string; x: number; y: number }[]) {
-  finishSlide()
-  const from = new Map<string, { x: number; y: number }>()
-  for (const m of moves) {
-    const n = findNode(m.id)
-    if (!n) continue
-    if (reducedMotion()) n.position = { x: m.x, y: m.y }
-    else {
-      from.set(m.id, { ...n.position })
-      slideTo.set(m.id, { x: m.x, y: m.y })
-    }
-  }
-  if (!slideTo.size) return
-  // the clock starts at the second frame, not at the call: the frame that draws the new node
-  // is a long one (measured: 170 ms), and --ease-out spends most of its way in its first
-  // third — started at once, the slide was all but over when the first frame showed
-  let t0 = 0
-  let waited = false
-  const frame = (now: number) => {
-    if (!waited) {
-      waited = true
-      slideFrame = requestAnimationFrame(frame)
-      return
-    }
-    t0 ||= now
-    const k = easeOutExpo((now - t0) / SLIDE_MS)
-    if (k >= 1) return finishSlide()
-    for (const [id, to] of slideTo) {
-      const n = findNode(id)
-      const a = from.get(id)
-      if (n && a) n.position = { x: a.x + (to.x - a.x) * k, y: a.y + (to.y - a.y) * k }
-    }
-    slideFrame = requestAnimationFrame(frame)
-  }
-  slideFrame = requestAnimationFrame(frame)
-}
-/** The slide ends now, every node where it was going (a drag starts, another change comes). */
-function finishSlide() {
-  cancelAnimationFrame(slideFrame)
-  for (const [id, to] of slideTo) {
-    const n = findNode(id)
-    if (n) n.position = { ...to }
-  }
-  slideTo.clear()
-}
-/** The canvas is replaced whole (a load, an undo): nothing of the slide is written on it. */
-function dropSlide() {
-  cancelAnimationFrame(slideFrame)
-  slideTo.clear()
-}
+// What follows an inserted step moves one step on (composables/useNodeSlide.ts). The saved form
+// (and so the history: ONE step) holds where the nodes are going from the start.
+const { slideTo, settledPosition, slideNodes, finishSlide, dropSlide } = useNodeSlide(findNode)
 onNodeDragStart(finishSlide)
-onUnmounted(dropSlide)
 /** The canvas as the chain's rules read it (composables/flowChain.ts). */
 function chainNodes(): ChainNode[] {
   return getNodes.value.map((n) => ({

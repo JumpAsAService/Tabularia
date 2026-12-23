@@ -26,8 +26,12 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   longer move all the time); a new theme opens in a circle from where you chose it.
   A publication sends its wave too, and two nodes you join light their connection; signing in, the mark goes to its place
   in the bar; in Explore the rows close the gap of one deleted or moved, and a folder comes in from the side it lies on;
-  «Expand» of a report's preview grows. Not from the keyboard, and not
-  under reduced motion.
+  «Expand» of a report's preview grows. A list that is filtered, searched or turned to its next page stays on
+  screen until the answer comes, instead of giving way to grey bars: its rows close up, and the next page comes in
+  from its side. The cards of a flow group, the Viewer's fields and columns make room for the one you drop; a group
+  that runs sends a light from a finished step to the next; a job goes up from the ones waiting to the ones running;
+  «Arrange» slides the tables of a semantic model; a column a step adds is tinted for a moment; the test of a
+  connection draws its tick. Not from the keyboard, and not under reduced motion.
 - The time limit of a model's read stops the query on an external ClickHouse and on chDB too, where it
   used to run on to its own end.
 - The choices of a parameter that read a semantic model no longer hold up the other requests of the API;

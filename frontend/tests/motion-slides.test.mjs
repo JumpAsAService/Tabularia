@@ -104,7 +104,9 @@ test('a flow group: a step wears the tick when it succeeds under the eyes, not f
   assert.match(page, /const before = shownRun\.value\s+runs\.value = answer\s+tickSucceeded\(before\)/)
   const fn = page.slice(page.indexOf('function tickSucceeded'), page.indexOf('async function loadRuns'))
   assert.match(fn, /if \(!before \|\| shownRun\.value\?\.id !== before\.id\) return/)
-  assert.match(fn, /stateOf\(r, c\)\?\.state === 'succeeded' && before\.cells\?\.\[r\]\?\.\[c\]\?\.state !== 'succeeded'/)
+  assert.match(fn, /now = .*stateOf\(r, c\)\?\.state === 'succeeded'/)
+  assert.match(fn, /then = .*before\.cells\?\.\[r\]\?\.\[c\]\?\.state === 'succeeded'/)
+  assert.match(fn, /now\(r, c\) && !then\(r, c\)/)
 })
 
 test('every panel that hangs from a button opens with `pop`, and at once from the keyboard', () => {

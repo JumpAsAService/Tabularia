@@ -151,47 +151,50 @@ const reserved = computed(() => data.value?.reserved ?? [])
         </div>
       </div>
 
-      <!-- running -->
-      <div class="section-title">{{ $t('queue.runningSectionTitle') }} <span class="muted">({{ running.length }})</span></div>
-      <p v-if="!running.length && !loading" class="muted">{{ $t('queue.noJobsRunning') }}</p>
-      <div v-else class="jobs">
-        <div v-for="j in running" :key="j.task_id" class="job">
-          <span class="jspin"><Loader :size="13" /></span>
-          <span class="jname">{{ label(j.task_name) }}</span>
-          <code class="jid" :title="j.task_id">{{ j.task_id?.slice(0, 8) }}</code>
-          <span class="jworker muted">{{ j.worker }}</span>
-          <span class="jrt muted">{{ fmtRuntime(j.runtime_s) }}</span>
-          <button v-if="canWrite" class="mini danger" :disabled="stopping[j.task_id]" @click="stop(j.task_id)">
-            <Square :size="12" /> {{ stopping[j.task_id] ? $t('queue.stoppingLabel') : $t('queue.stopLabel') }}
-          </button>
-        </div>
-      </div>
-
-      <!-- waiting -->
-      <div class="section-title">
-        {{ $t('queue.waitingSectionTitle') }} <span class="muted">({{ data?.waiting ?? 0 }})</span>
-      </div>
-      <p v-if="!reserved.length && !(data?.queued)" class="muted">{{ $t('queue.noJobsWaiting') }}</p>
-      <template v-else>
-        <div v-if="reserved.length" class="jobs">
-          <div v-for="j in reserved" :key="j.task_id" class="job">
-            <span class="jspin waiting">•</span>
+      <!-- a job that starts goes from the ones waiting up to the ones running -->
+      <div v-rows="{ items: '.job' }">
+        <!-- running -->
+        <div class="section-title">{{ $t('queue.runningSectionTitle') }} <span class="muted">({{ running.length }})</span></div>
+        <p v-if="!running.length && !loading" class="muted">{{ $t('queue.noJobsRunning') }}</p>
+        <div v-else class="jobs">
+          <div v-for="j in running" :key="j.task_id" :data-key="j.task_id" class="job">
+            <span class="jspin"><Loader :size="13" /></span>
             <span class="jname">{{ label(j.task_name) }}</span>
             <code class="jid" :title="j.task_id">{{ j.task_id?.slice(0, 8) }}</code>
-            <span class="jworker muted">prefetch · {{ j.worker }}</span>
-            <span class="jrt muted">—</span>
+            <span class="jworker muted">{{ j.worker }}</span>
+            <span class="jrt muted">{{ fmtRuntime(j.runtime_s) }}</span>
             <button v-if="canWrite" class="mini danger" :disabled="stopping[j.task_id]" @click="stop(j.task_id)">
-              <Square :size="12" /> {{ stopping[j.task_id] ? $t('queue.removingLabel') : $t('queue.removeLabel') }}
+              <Square :size="12" /> {{ stopping[j.task_id] ? $t('queue.stoppingLabel') : $t('queue.stopLabel') }}
             </button>
           </div>
         </div>
-        <p v-if="data?.queued" class="muted queued-note">
-          {{ $t('queue.queuedNote', { n: data.queued }) }}
-          <template v-if="data.queues?.length">
-            ({{ data.queues.map((q) => `${q.name}: ${q.messages}`).join(', ') }})
-          </template>
-        </p>
-      </template>
+
+        <!-- waiting -->
+        <div class="section-title">
+          {{ $t('queue.waitingSectionTitle') }} <span class="muted">({{ data?.waiting ?? 0 }})</span>
+        </div>
+        <p v-if="!reserved.length && !(data?.queued)" class="muted">{{ $t('queue.noJobsWaiting') }}</p>
+        <template v-else>
+          <div v-if="reserved.length" class="jobs">
+            <div v-for="j in reserved" :key="j.task_id" :data-key="j.task_id" class="job">
+              <span class="jspin waiting">•</span>
+              <span class="jname">{{ label(j.task_name) }}</span>
+              <code class="jid" :title="j.task_id">{{ j.task_id?.slice(0, 8) }}</code>
+              <span class="jworker muted">prefetch · {{ j.worker }}</span>
+              <span class="jrt muted">—</span>
+              <button v-if="canWrite" class="mini danger" :disabled="stopping[j.task_id]" @click="stop(j.task_id)">
+                <Square :size="12" /> {{ stopping[j.task_id] ? $t('queue.removingLabel') : $t('queue.removeLabel') }}
+              </button>
+            </div>
+          </div>
+          <p v-if="data?.queued" class="muted queued-note">
+            {{ $t('queue.queuedNote', { n: data.queued }) }}
+            <template v-if="data.queues?.length">
+              ({{ data.queues.map((q) => `${q.name}: ${q.messages}`).join(', ') }})
+            </template>
+          </p>
+        </template>
+      </div>
     </template>
   </AppShell>
 </template>

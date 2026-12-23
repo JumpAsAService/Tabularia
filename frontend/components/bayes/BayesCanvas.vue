@@ -28,6 +28,7 @@ import { bayesEdgeChoices, bayesDropTarget, bayesIsBox, type BayesEdgeChoice, ty
 import { bayesDistribution } from '~/composables/bayesCatalog'
 import { bayesArrowDirection, bayesKeyAction, bayesKeyScope, bayesMoveStep } from '~/composables/bayesEditorKeys'
 import { platformIsMac } from '~/composables/appKeys'
+import { lightEdge } from '~/composables/flowWave'
 import { focusNodeOf, focusOnCanvas } from '~/composables/nodeKeys'
 import type { BayesModel, BayesGraphFinding } from '~/composables/bayesGraph'
 import type { BayesTemplateGraph, BayesTemplateNode, BayesTemplateSlot } from '~/composables/bayesTemplates'
@@ -445,7 +446,9 @@ function openSlotMenu (source: string, target: string, byKey: boolean) {
     items,
     act: (id) => {
       const c = choices[Number(id)]
-      if (c) emit('connect', target, c)
+      if (!c) return
+      linking = { source, target, at: performance.now() }
+      emit('connect', target, c)
     },
   })
 }
@@ -505,6 +508,16 @@ function openLinksMenu (id: string, byKey: boolean) {
     },
   })
 }
+
+// the graph is read anew by the mirror before it has the edge: the light waits for it, a little
+let linking: { source: string, target: string, at: number } | null = null
+watch(() => edges.value.map(e => e.id), (ids, was) => {
+  if (!linking) return
+  const { source, target, at } = linking
+  const edge = edges.value.find(e => e.source === source && e.target === target)
+  if (performance.now() - at > 1000) linking = null
+  else if (edge && !was.includes(edge.id)) { linking = null; lightEdge(root.value, edge) }
+})
 
 // An edge drawn by hand: from a source handle to another node's handle, or dropped on its body.
 let connectFrom: string | null = null

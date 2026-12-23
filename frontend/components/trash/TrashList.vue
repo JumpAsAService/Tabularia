@@ -144,7 +144,7 @@ const left = (i: TrashItem) => daysLeft(i.purge_at)
             <th v-if="props.canWrite"><span class="sr-only">{{ $t('trash.colActions') }}</span></th>
           </tr>
         </thead>
-        <tbody>
+        <tbody v-rows>
           <tr v-for="i in items" :key="i.id">
             <!-- what is deleted is faded; the buttons that act on it are not -->
             <td class="gone">

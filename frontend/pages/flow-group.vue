@@ -22,6 +22,8 @@ import {
 } from 'lucide-vue-next'
 import { errMessage } from '~/composables/useApi'
 import { useTicks } from '~/composables/useTicks'
+import { byHand } from '~/composables/lastPress'
+import { lightStep, stepsDone, STEP_LIGHT_MS } from '~/composables/stepLight'
 import NodeTick from '~/components/nodes/NodeTick.vue'
 import { knownError } from '~/composables/knownErrors'
 import { useFormat } from '~/composables/useFormat'
@@ -96,6 +98,19 @@ const savedAs = ref(snapshot('', grid.value))
 const dirty = computed(() => snapshot(name.value, grid.value) !== savedAs.value)
 
 const keyOf = (c: { kind: FlowGroupCellKind; id: number }) => `${c.kind}:${c.id}`
+
+// each card by what it runs, wherever it goes (`v-rows`): the same thing in two steps is told by its turn
+const cardKeys = computed(() => {
+  const seen = new Map<string, number>()
+  return grid.value.map((row) => row.map((cell) => {
+    if (!cell) return ''
+    const key = keyOf(cell)
+    const n = seen.get(key) ?? 0
+    seen.set(key, n + 1)
+    return n ? `${key}#${n}` : key
+  }))
+})
+const board = ref<HTMLElement | null>(null)
 
 function addStep() {
   if (grid.value.length >= MAX_GROUP_STEPS) return
@@ -383,7 +398,13 @@ function dropCell(e: DragEvent, r: number, c: number) {
   e.preventDefault()
   const d = dragging
   endDrag()
-  if (d) place(d, r, c, d.from)
+  if (d) { place(d, r, c, d.from); hold(r, c) }
+}
+// the card just dropped is where the hand left it: only the others slide
+const held = ref<string | null>(null)
+function hold(r: number, c: number) {
+  held.value = cardKeys.value[r]?.[c] || null
+  nextTick(() => { held.value = null })
 }
 // dropped on "add step": a new step that starts with it
 function dropNewStep(e: DragEvent) {
@@ -393,6 +414,7 @@ function dropNewStep(e: DragEvent) {
   if (!d || grid.value.length >= MAX_GROUP_STEPS) return
   addStep()
   place(d, grid.value.length - 1, 0, d.from)
+  hold(grid.value.length - 1, 0)
 }
 function endDrag() {
   dragging = null
@@ -540,9 +562,15 @@ const shownRun = computed(() => runs.value.find((r) => r.id === shownRunId.value
 const { ticked, tick } = useTicks()
 function tickSucceeded(before: FlowGroupRun | null) {
   if (!before || shownRun.value?.id !== before.id) return
+  const now = (r: number, c: number) => stateOf(r, c)?.state === 'succeeded'
+  const then = (r: number, c: number) => before.cells?.[r]?.[c]?.state === 'succeeded'
   tick(grid.value.flatMap((row, r) => row.map((_, c) => [r, c]))
-    .filter(([r, c]) => stateOf(r, c)?.state === 'succeeded' && before.cells?.[r]?.[c]?.state !== 'succeeded')
+    .filter(([r, c]) => now(r, c) && !then(r, c))
     .map(([r, c]) => `${r}-${c}`))
+  // a whole step has gone well: the light goes down to the next one
+  if (document.hidden || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  const done = stepsDone(grid.value.map((row, r) => row.flatMap((cell, c) => (cell ? [{ now: now(r, c), before: then(r, c) }] : []))))
+  void nextTick(() => done.forEach((r, i) => { if (board.value) lightStep(board.value, r, 'var(--accent-2)', i * STEP_LIGHT_MS) }))
 }
 
 async function loadRuns() {
@@ -737,7 +765,7 @@ async function saveSchedule(cron: string) {
           <p v-if="canEdit" class="lead muted">{{ $t('flowGroups.lead') }}</p>
 
           <div class="gridwrap">
-            <div class="steps" :style="{ gridTemplateColumns: `76px repeat(${cols}, minmax(200px, 280px)) ${canEdit ? '34px' : ''}` }">
+            <div ref="board" v-rows="{ items: '.card, .stephead, .colhead', way: byHand() ? 0 : null, held }" class="steps" :style="{ gridTemplateColumns: `76px repeat(${cols}, minmax(200px, 280px)) ${canEdit ? '34px' : ''}` }">
               <!-- column heads: where a column is removed -->
               <div class="corner" />
               <div v-for="c in cols" :key="`h${c}`" class="colhead">
@@ -788,6 +816,8 @@ async function saveSchedule(cron: string) {
                   <template v-if="row[c - 1]">
                     <div
                       class="card"
+                      :data-key="cardKeys[r]![c - 1]"
+                      :data-step="r"
                       :class="{ ticked: ticked.has(`${r}-${c - 1}`) }"
                       :draggable="canEdit"
                       @dragstart="startDrag($event, { ...row[c - 1]!, from: [r, c - 1] }, labelFor(row[c - 1]!).name ?? '')"
@@ -997,7 +1027,7 @@ async function saveSchedule(cron: string) {
 /* ── the grid ────────────────────────────────────────────────────────────── */
 /* room for the halo of the cells at the edges: the scrolling box would cut it */
 .gridwrap { overflow-x: auto; padding: 10px 18px 8px 4px; } /* on top, room for a first step's tick */
-.steps { display: grid; gap: 8px; align-items: stretch; min-width: min-content; }
+.steps { position: relative; display: grid; gap: 8px; align-items: stretch; min-width: min-content; }
 .corner { min-height: 0; }
 .colhead, .stephead {
   display: flex; align-items: center; gap: 4px;

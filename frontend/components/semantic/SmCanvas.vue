@@ -22,6 +22,9 @@ import {
   addAttribute, attributesOf, canvasTables, columnsOfTable, fitWidth, MAX_TABLES, tablesOf, isDateType, isLoose, measuresOf, positionsOf, problemCounts, setPosition, setPositions, setWidth, tableDatasource,
   warningText, type SmDatasource, type SmModel, type SmPoint, type SmSel,
 } from '~/composables/semanticDesign'
+import { lightEdge } from '~/composables/flowWave'
+import { motionPress } from '~/composables/lastPress'
+import { useNodeSlide } from '~/composables/useNodeSlide'
 import { datasourceDragOf, draggedDatasource, endDatasourceDrag } from '~/composables/semanticDrag'
 import type { SemanticProblem, SemanticWarning } from '~/composables/useSemanticModels'
 
@@ -57,8 +60,10 @@ const FLOW_ID = 'sm-canvas'
 const root = ref<HTMLElement | null>(null)
 const {
   fitView, zoomIn, zoomOut, viewport, onNodeClick, onEdgeClick, onPaneClick, onNodeDragStop, onNodesChange, onConnect, getNodes, findNode, getSelectedNodes,
-  getSelectedEdges, addSelectedNodes, removeSelectedNodes, removeSelectedEdges, screenToFlowCoordinate, onNodesInitialized,
+  getSelectedEdges, addSelectedNodes, removeSelectedNodes, removeSelectedEdges, screenToFlowCoordinate, onNodesInitialized, onNodeDragStart, setViewport,
 } = useVueFlow(FLOW_ID)
+const { slideTo, slideNodes, finishSlide } = useNodeSlide(findNode)
+onNodeDragStart(finishSlide)
 
 // ── what each card says ──────────────────────────────────────────────────────
 
@@ -122,7 +127,8 @@ const shape = computed(() => JSON.stringify([props.editable, drawn().map((x) => 
 const draw = () => drawn().map((x) => ({
   id: x.alias,
   type: 'sm',
-  position: { x: at.value[x.alias]?.x ?? 0, y: at.value[x.alias]?.y ?? 0 },
+  // a card on its way («Arrange») is drawn where it is: the slide takes it on
+  position: (slideTo.has(x.alias) && findNode(x.alias)?.position) || { x: at.value[x.alias]?.x ?? 0, y: at.value[x.alias]?.y ?? 0 },
   // the card's width: the one the person gave it (the height is its columns')
   style: { width: `${widthOf(props.model, x.alias)}px` },
   // the card is dragged by its head: its body holds buttons, a scroll and the handles
@@ -170,7 +176,21 @@ const edges = computed(() => joinEdges(props.model, at.value, shownColumns).map(
 }))
 
 // the model is fitted when it first has a table, and again when «Arrange» is pressed
-const fit = () => fitView({ padding: 0.15, maxZoom: 1 })
+const PADDING = 0.15
+const fit = () => fitView({ padding: PADDING, maxZoom: 1 })
+/** From the view of now to what `fit` would show once the cards are in their new places, by `k` of the way. */
+function viewTo(boxes: { x: number; y: number; width: number; height: number }[]) {
+  const pane = root.value?.getBoundingClientRect()
+  if (!pane) return null
+  const x = Math.min(...boxes.map((b) => b.x))
+  const y = Math.min(...boxes.map((b) => b.y))
+  const width = Math.max(...boxes.map((b) => b.x + b.width)) - x
+  const height = Math.max(...boxes.map((b) => b.y + b.height)) - y
+  const zoom = Math.max(0.2, Math.min(1, pane.width / (width * (1 + PADDING)), pane.height / (height * (1 + PADDING))))
+  const from = { ...viewport.value }
+  const to = { x: pane.width / 2 - (x + width / 2) * zoom, y: pane.height / 2 - (y + height / 2) * zoom, zoom }
+  return (k: number) => void setViewport({ x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k, zoom: from.zoom + (to.zoom - from.zoom) * k })
+}
 let fitted = false
 onNodesInitialized(() => { if (!fitted && getNodes.value.length) { fitted = true; void fit() } })
 // a card added where it cannot be seen (with its button, or by the layout) brings the view to it
@@ -263,8 +283,13 @@ function resized(alias: string, width: number) {
 
 function arrange() {
   if (!props.editable) return
-  emit('layout', setPositions(props.model, autoLayout(props.model, heightOf)))
-  nextTick(() => setTimeout(() => void fit(), 80))
+  const to = autoLayout(props.model, heightOf)
+  const boxes = getNodes.value.filter((n) => to[n.id]).map((n) => ({ id: n.id, ...to[n.id]!, width: n.dimensions.width, height: n.dimensions.height }))
+  const slides = !!motionPress() && boxes.length > 0
+  // the view goes with the cards: `fitView` would frame the places they are leaving
+  if (slides) slideNodes(boxes, viewTo(boxes))
+  emit('layout', setPositions(props.model, to))
+  if (!slides) void nextTick(() => setTimeout(() => void fit(), 80))
 }
 
 // ── linking two columns ──────────────────────────────────────────────────────
@@ -283,6 +308,11 @@ async function link(from: { table: string, column: string }, to: { table: string
     return
   }
   emit('edit', r.model, true, { kind: 'join', key: r.table })
+  void nextTick(() => {
+    const edge = edges.value.find((e) => edgeTable(e.id) === r.table)
+    // the join is chosen, so already in the accent: a light of the same colour would not be seen on it
+    if (edge) lightEdge(root.value, edge, 'color-mix(in srgb, var(--accent) 25%, var(--text))')
+  })
 }
 
 onConnect((c: Connection) => {

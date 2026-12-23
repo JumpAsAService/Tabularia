@@ -5,7 +5,8 @@
 import { nextTick, onMounted, ref, watch } from 'vue'
 import { useTrashDays } from '~/composables/useTrash'
 import { useI18n } from 'vue-i18n'
-import { Plug, Search, Trash2, Folder, Pencil, CheckCircle2, XCircle, LoaderCircle } from 'lucide-vue-next'
+import { Plug, Search, Trash2, Folder, Pencil, XCircle, LoaderCircle } from 'lucide-vue-next'
+import CopyMark from '~/components/ui/CopyMark.vue'
 import { errMessage } from '~/composables/useApi'
 import {
   useConnections,
@@ -30,7 +31,7 @@ const trashDays = useTrashDays()
 const withTrashNote = (ask: string) => (trashDays.value > 0 ? `${ask} ${t('trash.deleteNote', { n: trashDays.value }, trashDays.value)}` : ask)
 
 // server-side search (name/host/database, over the whole dataset) + pagination
-const { q, items, total, offset, pageSize, loading, error, load, next, prev } =
+const { q, items, total, offset, pageSize, loading, busy, way, error, load, next, prev } =
   usePagedList<ConnectionInfo>((p) => connApi.listPaged(p), { initialQuery: String(useRoute().query.q ?? '') })
 // coming from the global search (?conn=<id>): the row is highlighted and in view
 const target = Number(useRoute().query.conn) || null
@@ -118,12 +119,12 @@ async function remove(c: ConnectionInfo) {
       <thead>
         <tr><th>{{ $t('connections.colName') }}</th><th>{{ $t('connections.colType') }}</th><th>{{ $t('connections.colHostDatabase') }}</th><th>{{ $t('connections.colFolder') }}</th><th /></tr>
       </thead>
-      <tbody>
+      <tbody v-rows="way" class="paged" :aria-busy="busy">
         <tr v-for="c in items" :id="`conn-${c.id}`" :key="c.id" :data-tour="`connection-${c.id}`" :class="{ target: c.id === target }">
           <td>
             <span class="rowlink"><ConnIcon :type="c.db_type" :size="15" /> {{ c.name }}</span>
             <div v-if="c.description" class="muted desc">{{ c.description }}</div>
-            <div v-if="testState[c.id] === 'ok'" class="okline"><CheckCircle2 :size="12" /> {{ $t('connections.connectionWorks') }}</div>
+            <div v-if="testState[c.id] === 'ok'" class="okline"><CopyMark done :size="12" /> {{ $t('connections.connectionWorks') }}</div>
             <div v-else-if="testState[c.id] && testState[c.id] !== 'busy'" class="koline" :title="testState[c.id]">
               <XCircle :size="12" /> {{ String(testState[c.id]).slice(0, 90) }}
             </div>
@@ -143,7 +144,7 @@ async function remove(c: ConnectionInfo) {
       </tbody>
     </table>
 
-    <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="loading" @prev="prev" @next="next" />
+    <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" />
 
     <ConnectionDialog
       :open="!!editing"
@@ -162,6 +163,9 @@ async function remove(c: ConnectionInfo) {
 <style scoped>
 /* the connection opened from the global search: it is found at a glance */
 tr.target td { background: var(--tint-accent); }
+/* what a test has said: its tick is drawn, its words fade in */
+@media (prefers-reduced-motion: no-preference) { .okline, .koline { animation: said-in var(--dur-2) ease; } }
+@keyframes said-in { from { opacity: 0; } }
 /* a phone: the table fits (752 px wide, the page scrolled sideways) */
 @media (max-width: 720px) {
   td.nowrap { white-space: normal; overflow-wrap: anywhere; }

@@ -35,7 +35,7 @@ const sortOptions = computed(() => [
   { value: 'updated', label: t('dashboardsTab.sortUpdated') },
 ])
 
-const { q, items, total, offset, pageSize, loading, error, load, next, prev } = usePagedList<DashboardRow>(
+const { q, items, total, offset, pageSize, loading, busy, way, error, load, next, prev } = usePagedList<DashboardRow>(
   (p) => api.listPaged({ ...p, sort: sort.value }),
   { pageSize: PAGE_SIZE, initialQuery: String(route.query.q ?? ''), initialOffset: offsetOf(route.query) },
 )
@@ -158,7 +158,7 @@ function openRow(ev: MouseEvent, r: DashboardRow) {
           <th><span class="sr-only">{{ $t('dashboardsTab.colActions') }}</span></th>
         </tr>
       </thead>
-      <tbody>
+      <tbody v-rows="way" class="paged" :aria-busy="busy">
         <tr v-for="r in items" :key="r.id" class="row" @click="openRow($event, r)">
           <td class="name">
             <NuxtLink :to="viewerLink(r)" class="rowlink"><LayoutDashboard :size="14" /> {{ r.name }}</NuxtLink>
@@ -199,7 +199,7 @@ function openRow(ev: MouseEvent, r: DashboardRow) {
       </tbody>
     </table>
 
-    <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="loading" @prev="prev" @next="next" />
+    <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" />
 
     <Modal :open="newOpen" :title="$t('dashboardsTab.newTitle')" :width="460" @close="newOpen = false">
       <form id="new-dashboard" class="newform" @submit.prevent="createNew">

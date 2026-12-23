@@ -1091,6 +1091,15 @@ optgroup { font-style: normal; color: var(--muted); }
 /* what goes along an edge, over it (composables/flowWave.ts) */
 .wave-path { fill: none; stroke-width: 3; stroke-linecap: round; pointer-events: none; }
 
+/* what goes from a step of a flow group to the next one (composables/stepLight.ts) */
+.step-light { position: absolute; width: 3px; border-radius: 999px; overflow: hidden; pointer-events: none; }
+.step-light > span { display: block; width: 100%; border-radius: inherit; }
+
+/* a list whose next rows are on their way (composables/usePagedList.ts): it stays, and dims only
+   when they take their time */
+.paged { transition: opacity var(--dur-2) ease; }
+.paged[aria-busy="true"] { opacity: 0.55; transition-delay: 0.2s; }
+
 /* the new theme opens in a circle from where it was chosen (composables/useTheme.ts) */
 [data-theme-wipe]::view-transition-old(root),
 [data-theme-wipe]::view-transition-new(root) { animation: none; mix-blend-mode: normal; }

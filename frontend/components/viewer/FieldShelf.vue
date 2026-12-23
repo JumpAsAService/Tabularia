@@ -9,6 +9,7 @@ import { computed, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { X } from 'lucide-vue-next'
 import { draggedField, endFieldDrag, fieldDragOf, fieldDragOutside, startFieldDrag, type FieldDragPayload } from '~/composables/fieldDrag'
+import { byHand } from '~/composables/lastPress'
 import { insertionSlot, type ShelfArea } from '~/composables/viewerColumns'
 
 export interface ShelfChip { name: string; dtype: string; func?: string; unused?: boolean }
@@ -37,6 +38,9 @@ const { t } = useI18n()
 const box = ref<HTMLElement | null>(null)
 const over = ref(false)
 const slot = ref(-1) // where the dragged field would land
+// the chip just dropped is where the hand left it; the others make room (`v-rows`), but not for a key
+const dropped = ref<string | null>(null)
+const chipKey = (c: { name: string; func?: string }) => `${c.name}\u0001${c.func ?? ''}`
 const armed = computed(() => !!draggedField.value)
 
 function chipEls(): HTMLElement[] {
@@ -74,7 +78,9 @@ function onDrop(e: DragEvent) {
   const at = slotAt(e)
   slot.value = -1
   endFieldDrag()
+  dropped.value = p.name
   emit('place', p, at)
+  nextTick(() => { dropped.value = null })
 }
 function onChipDrag(e: DragEvent, i: number) {
   const c = props.chips[i]
@@ -133,10 +139,10 @@ defineExpose({ focusChip })
   >
     <h3 class="fs-title"><slot name="icon" /> {{ title }}</h3>
     <p v-if="!chips.length" class="fs-hint">{{ hint }}</p>
-    <ul v-else class="fs-chips">
-      <template v-for="(c, i) in chips" :key="`${c.name}\u0001${c.func ?? ''}`">
+    <ul v-else v-rows="{ items: '.fs-chip', way: byHand() ? 0 : null, held: chips.filter((c) => c.name === dropped).map(chipKey)[0] ?? null }" class="fs-chips">
+      <template v-for="(c, i) in chips" :key="chipKey(c)">
         <li v-if="slot === i" class="fs-ins" aria-hidden="true" />
-        <li class="fs-chip" :class="{ lift: draggedField?.from === area && draggedField.index === i, unused: c.unused }">
+        <li class="fs-chip" :data-key="chipKey(c)" :class="{ lift: draggedField?.from === area && draggedField.index === i, unused: c.unused }">
           <Select
             v-if="funcs && c.func"
             :model-value="c.func"

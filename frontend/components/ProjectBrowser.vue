@@ -100,6 +100,7 @@ import FlowImportDialog from '~/components/FlowImportDialog.vue'
 import SemanticImportDialog from '~/components/semantic/SemanticImportDialog.vue'
 import { useSemanticPreview } from '~/composables/useSemanticPreview'
 import { slideBoard, spotsOf } from '~/composables/boardSlide'
+import { moveRows } from '~/composables/rowsSlide'
 import { motionPress } from '~/composables/lastPress'
 import { listState, rowActions, primaryAction, keyCommand, stepRow, dependentsOf, lineageType, DEPENDENT_TYPES, type DependentType, type RowAction, type RowFacts } from '~/composables/exploreList'
 import { EXPLORE_KIND_ORDER, cardOrder, exploreViewLoad, exploreViewSave, gridKey, type CardRow, type ExploreView, type GridDir } from '~/composables/exploreCards'
@@ -691,7 +692,7 @@ async function refreshDatasource(ds: DatasourceInfo) {
 // ── Rows that arrive or leave because of a command here ───────────────────────
 // A created, duplicated or deleted row fades (150 ms in, 100 ms out) and a new one keeps a
 // short accent tint, so the eye finds it; the others slide to make room, or to close the gap
-// (composables/boardSlide.ts). Only around those commands: the filter or a segment never moves them.
+// (composables/boardSlide.ts). A filter only slides them (below), with no tint.
 const animateRows = ref(false)
 let rowMotionTimer: ReturnType<typeof setTimeout> | undefined
 const sheet = ref<HTMLElement | null>(null)
@@ -709,7 +710,21 @@ function rowMotion() {
 function closeUp() {
   if (sheet.value && rowsBefore && animateRows.value) slideBoard(sheet.value, rowsBefore, null, ITEMS)
 }
-watch(visibleRows, closeUp, { flush: 'post' })
+// a filter, or a search, that leaves out some rows of this folder: the others close up in the same way
+// (for a press on a kind, or as one types: the arrows along the kinds move nothing)
+let drawn: { folder: number | null; kind: Kind | null; q: string } = { folder: null, kind: null, q: '' }
+let filtered: ReturnType<typeof spotsOf> | null = null
+watch(visibleRows, () => {
+  const was = drawn
+  drawn = { folder: currentId.value, kind: kindFilter.value, q: q.value }
+  const filters = was.folder === drawn.folder && (was.q !== drawn.q || (was.kind !== drawn.kind && !!motionPress()))
+  filtered = filters && !loading.value && !animateRows.value && sheet.value ? spotsOf(sheet.value, ITEMS) : null
+})
+watch(visibleRows, () => {
+  if (filtered && sheet.value) moveRows(sheet.value, filtered, { items: ITEMS })
+  else closeUp()
+  filtered = null
+}, { flush: 'post' })
 const freshKey = ref<string | null>(null)
 function markFresh(key: string) {
   freshKey.value = key

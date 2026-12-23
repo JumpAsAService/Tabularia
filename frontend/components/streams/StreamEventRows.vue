@@ -5,15 +5,16 @@
 // when. Used by the Runs page and by a consumer's own page.
 import { CircleCheck, OctagonAlert, Play, Square } from 'lucide-vue-next'
 import { useFormat } from '~/composables/useFormat'
+import type { RowsWay } from '~/composables/rowsSlide'
 import type { StreamEvent } from '~/composables/useStreamConsumers'
 
-withDefaults(defineProps<{ events: StreamEvent[]; showConsumer?: boolean }>(), { showConsumer: true })
+withDefaults(defineProps<{ events: StreamEvent[]; showConsumer?: boolean; way?: RowsWay }>(), { showConsumer: true, way: 0 })
 const fmtx = useFormat()
 const ICON = { failure: OctagonAlert, recovery: CircleCheck, start: Play, stop: Square } as const
 </script>
 
 <template>
-  <ul class="ser" :class="{ own: !showConsumer }">
+  <ul v-rows="way" class="ser paged" :class="{ own: !showConsumer }">
     <li v-for="e in events" :key="e.id" class="ev" :data-kind="e.kind">
       <span class="kind" :class="e.kind">
         <component :is="ICON[e.kind]" :size="12" aria-hidden="true" /> {{ $t(`streamConsumer.event_${e.kind}`) }}

@@ -15,7 +15,7 @@ const emit = defineEmits<{ (e: 'total', n: number): void }>()
 const api = useStreamConsumers()
 const kind = ref<StreamEventKind | ''>('failure') // the failures by default
 
-const { q, items, total, offset, pageSize, loading, error, load, next, prev } = usePagedList<StreamEvent>(
+const { q, items, total, offset, pageSize, loading, busy, way, error, load, next, prev } = usePagedList<StreamEvent>(
   (p) => api.allEvents({ ...p, kind: kind.value || undefined }),
 )
 watch(kind, () => {
@@ -46,9 +46,9 @@ watch(total, (n) => emit('total', n), { immediate: true })
     <p v-else-if="!items.length" class="muted">
       {{ q ? $t('streamConsumer.eventsNoneSearch') : kind === 'failure' ? $t('streamConsumer.eventsNoneFailures') : $t('streamConsumer.eventsNone') }}
     </p>
-    <StreamEventRows v-else :events="items" />
+    <StreamEventRows v-else :events="items" :way="way" :aria-busy="busy" />
 
-    <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="loading" @prev="prev" @next="next" />
+    <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" />
   </div>
 </template>
 

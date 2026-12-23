@@ -17,6 +17,8 @@ import { ArrowLeft, ArrowRight, Ban, Check, CircleAlert, Filter, MousePointerCli
 import CopyMark from '~/components/ui/CopyMark.vue'
 import type { ColumnStats, HistogramResult, PreviewResult, ProfileResult, TopValuesResult } from '~/composables/useApi'
 import { readableNumber } from '~/composables/readableNumber'
+import { columnLefts, slideColumns, tintColumns } from '~/composables/columnsSlide'
+import { byHand } from '~/composables/lastPress'
 import { usePopover } from '~/composables/usePopover'
 import { isSuperseded } from '~/composables/usePreviewSlots'
 import { draggedField, endFieldDrag, fieldDragOf, fieldDragOutside, startFieldDrag } from '~/composables/fieldDrag'
@@ -383,6 +385,32 @@ watch(() => cols.value.map((c) => c.name).join('\u0001'), () => {
   afterArrange = null
   then?.()
 }, { flush: 'post' })
+// what makes room slides, for the hand and not for a key; a column that was not there comes in tinted
+const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
+const names = computed(() => cols.value.map((c) => c.name))
+let leftsBefore: Map<string, number> | null = null
+let heldName = ''
+watch(names, (now, was) => {
+  leftsBefore = props.arrange && was.length && now.join('\u0001') !== was.join('\u0001') && scroller.value && byHand()
+    ? columnLefts(scroller.value, was) : null
+})
+watch(names, (now) => {
+  const before = leftsBefore
+  leftsBefore = null
+  const box = scroller.value
+  // another table altogether is not this one arranged
+  if (before && box && now.some((n) => before.has(n))) {
+    slideColumns(box, now, before, heldName)
+    tintColumns(box, now, now.filter((n) => !before.has(n)))
+  }
+  heldName = ''
+}, { flush: 'post' })
+// the editor: the columns the step has added, when its rows come (the header says «new» as well)
+const added = computed(() => (props.arrange ? [] : names.value.filter((n) => markOf(n)?.kind === 'new')))
+watch(added, (now, was) => {
+  const fresh = now.filter((n) => !was.includes(n))
+  if (fresh.length && fresh.length < names.value.length && scroller.value && !calm()) tintColumns(scroller.value, names.value, fresh)
+}, { flush: 'post' })
 /** The active cell's column one place along; the active cell goes with it. */
 function shiftActive(delta: number) {
   const at = active.value
@@ -459,7 +487,9 @@ function onFieldDrop(e: DragEvent) {
   const at = dropAt.value
   dropAt.value = null
   endFieldDrag()
-  if (at) emit('place', p.name, at.slot)
+  if (!at) return
+  if (p.from === 'table') heldName = p.name
+  emit('place', p.name, at.slot)
 }
 // A name dragged: along the header it moves its column, released anywhere outside the table
 // it removes it. The window takes the drop outside (a drag ended with Esc drops nowhere,

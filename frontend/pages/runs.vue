@@ -41,7 +41,7 @@ const VIEWS = computed<{ value: View; label: string }[]>(() => [
 ])
 const expanded = ref<number | null>(null)
 
-const { q, items, total, offset, pageSize, loading, error, load, next, prev } = usePagedList<RunInfo>(
+const { q, items, total, offset, pageSize, loading, busy, way, error, load, next, prev } = usePagedList<RunInfo>(
   (p) => runsApi.search({ ...p, status: status.value || undefined }),
 )
 // the state is an extra filter: on change it goes back to the first page and reloads
@@ -146,7 +146,7 @@ const STATUSES = computed<{ value: 'FAILURE' | 'SUCCESS' | ''; label: string }[]
         : (q ? $t('runs.noRunsSearch') : $t('runs.noRunsAny')) }}
     </p>
 
-    <div v-else class="runs" data-tour="runs-list">
+    <div v-else v-rows="way" class="runs paged" :aria-busy="busy" data-tour="runs-list">
       <div v-for="g in groups" :key="g.head.id" class="run" :class="{ open: !!shown(g) }">
         <button class="run-row" :aria-expanded="!!shown(g)" @click="toggle(g)">
           <ChevronRight :size="14" class="chev" :class="{ rot: !!shown(g) }" />
@@ -216,7 +216,7 @@ const STATUSES = computed<{ value: 'FAILURE' | 'SUCCESS' | ''; label: string }[]
       </div>
     </div>
 
-    <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="loading" @prev="prev" @next="next" />
+    <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" />
     </template>
   </AppShell>
 </template>

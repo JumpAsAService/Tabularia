@@ -68,7 +68,7 @@ const fmtx = useFormat()
 const { user: me } = useAuth()
 const canExportDbt = computed(() => !!me.value?.is_superuser)
 
-const { q, items, total, offset, pageSize, loading, error, load, next, prev } =
+const { q, items, total, offset, pageSize, loading, busy, way, error, load, next, prev } =
   usePagedList<FlowSummary>((p) => flowsApi.listPaged(p))
 
 // engines available for the "New flow" picker (the flow is pinned to the chosen engine).
@@ -178,7 +178,7 @@ onMounted(() => {
   listTimer = setInterval(() => {
     const running = items.value.some((x) => (x.last_run_status === 'PENDING' || x.last_run_status === 'STARTED')
       && ![...followed.values()].includes(x.id))
-    if (running && !loading.value) load({ quiet: true })
+    if (running && !busy.value) load({ quiet: true })
   }, 10_000)
 })
 onBeforeUnmount(() => {
@@ -390,7 +390,7 @@ async function saveSchedule(cron: string, productionEngine?: string, notify?: { 
       {{ q ? $t('flows.noResultsSearch') : $t('flows.noFlows') }}
     </p>
 
-    <div v-else class="flows" data-tour="flows-list">
+    <div v-else v-rows="way" class="flows paged" :aria-busy="busy" data-tour="flows-list">
       <div v-for="f in items" :key="f.id" class="flow" :class="{ open: expanded === f.id, blocked: !!f.locked_reason }"
            :title="f.locked_reason || undefined" :aria-disabled="f.locked_reason ? 'true' : undefined">
         <div class="flow-row">
@@ -491,7 +491,7 @@ async function saveSchedule(cron: string, productionEngine?: string, notify?: { 
       </div>
     </div>
 
-    <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="loading" @prev="prev" @next="next" />
+    <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" />
 
     <ScheduleDialog
       :open="!!scheduleFor"

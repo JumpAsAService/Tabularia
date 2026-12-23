@@ -3,7 +3,8 @@
 // never shown: when editing, empty field = do not change it.
 import { computed, ref, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Plug, X, CheckCircle2, XCircle, LoaderCircle, KeyRound, ShieldCheck, ShieldAlert, TriangleAlert, Info, FileUp, Share2 } from 'lucide-vue-next'
+import { Plug, X, XCircle, LoaderCircle, KeyRound, ShieldCheck, ShieldAlert, TriangleAlert, Info, FileUp, Share2 } from 'lucide-vue-next'
+import CopyMark from '~/components/ui/CopyMark.vue'
 import { errMessage } from '~/composables/useApi'
 import { useDialogA11y } from '~/composables/useDialogA11y'
 import {
@@ -1135,7 +1136,7 @@ function confirm() {
 
         <p v-if="testResult" class="cd-test" :class="testResult.ok ? 'ok' : 'ko'">
           <KeyRound v-if="testResult.ok && isSftp" :size="14" />
-          <CheckCircle2 v-else-if="testResult.ok" :size="14" />
+          <CopyMark v-else-if="testResult.ok" done :size="14" />
           <XCircle v-else :size="14" />
           <span>{{ testResult.message }}</span>
         </p>
@@ -1195,6 +1196,8 @@ function confirm() {
 .cd-hint { opacity: 0.7; font-weight: 400; }
 .cd-note { font-size: 11.5px; margin: 0; }
 .cd-test { display: flex; align-items: flex-start; gap: 6px; font-size: 12px; margin: 0; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: no-preference) { .cd-test { animation: cd-test-in var(--dur-2) ease; } }
+@keyframes cd-test-in { from { opacity: 0; } }
 .cd-test svg { flex: none; margin-top: 1px; }
 .cd-test span { white-space: pre-line; }
 .cd-check > span { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text); }

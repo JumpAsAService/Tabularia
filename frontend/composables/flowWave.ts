@@ -6,6 +6,8 @@
 // it is written on the nodes, on their positions or in the saved flow. Who calls asks about reduced
 // motion first: here nothing does.
 
+import { byHand } from '~/composables/lastPress'
+
 export interface WaveEdge { id: string; source: string; target: string }
 export interface Wave {
   /** node → the step at which it is reached */
@@ -92,7 +94,8 @@ export function spreadFrom(edges: WaveEdge[], start: string): Wave {
 }
 
 const nodeOf = (root: Element, id: string) => root.querySelector<HTMLElement>(`.vue-flow__node[data-id="${CSS.escape(id)}"]`)
-const cardOf = (node: HTMLElement | null) => node?.querySelector<HTMLElement>('.node')
+/** What is seen of a node: a flow's card, a table of the semantic model, a node of the Bayesian one. */
+const cardOf = (node: HTMLElement | null) => node?.querySelector<HTMLElement>('.node, .smn, .bn')
 const pathOf = (root: Element, id: string) =>
   root.querySelector<SVGPathElement>(`.vue-flow__edge[data-id="${CSS.escape(id)}"] .vue-flow__edge-path`)
 
@@ -161,4 +164,10 @@ export function buildFlow(root: Element, wave: Wave, fresh: { nodes: string[]; e
   setTimeout(() => seen.disconnect(), 2000) // something was never drawn
   take()
   return 120 + wave.last * step + 260
+}
+
+/** A connection just made by hand: a light goes along it from what it starts at, once it is drawn. */
+export function lightEdge(root: Element | null, edge: WaveEdge, color = 'var(--accent)') {
+  if (!root || document.hidden || !byHand()) return
+  requestAnimationFrame(() => requestAnimationFrame(() => playWave(root, runWave([edge]), color, new Set([edge.source]))))
 }
