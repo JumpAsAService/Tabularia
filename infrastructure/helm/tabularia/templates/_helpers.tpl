@@ -156,7 +156,8 @@ metadata:
     app.kubernetes.io/component: {{ .role }}
 spec:
   {{- if .singleton }}
-  # Singleton: see README → Why beat is a singleton.
+  # One pod: beat must be a singleton (README → Why beat is a singleton), and one is
+  # all the maintenance worker needs.
   replicas: 1
   strategy:
     type: Recreate
@@ -283,15 +284,16 @@ spec:
 {{- end -}}
 
 {{/*
-Admin → Workers on Kubernetes (adminScaling.enabled): where the gateway finds the two
+Admin → Workers on Kubernetes (adminScaling.enabled): where the gateway finds the
 worker Deployments, their autoscalers (none, a CPU HPA or a KEDA ScaledObject, by
-the same name) and the highest maxReplicas the panel may set for each.
+the same name) and the highest maxReplicas the panel may set for each. The maintenance
+worker is one pod: the panel only shows it.
 */}}
 {{- define "tabularia.scalingEnv" -}}
 {{- $full := include "tabularia.fullname" . -}}
 - name: KUBERNETES__SCALING
   value: "true"
-{{- range $kind, $v := dict "run" (dict "role" "worker" "cfg" .Values.worker) "preview" (dict "role" "preview-worker" "cfg" .Values.previewWorker) }}
+{{- range $kind, $v := dict "run" (dict "role" "worker" "cfg" .Values.worker) "documents" (dict "role" "documents-worker" "cfg" .Values.documentsWorker) "preview" (dict "role" "preview-worker" "cfg" .Values.previewWorker) }}
 {{- $name := printf "%s-%s" $full $v.role }}
 {{- $a := $v.cfg.autoscaling }}
 - name: KUBERNETES__{{ upper $kind }}_WORKER_DEPLOYMENT
@@ -301,6 +303,8 @@ the same name) and the highest maxReplicas the panel may set for each.
 - name: KUBERNETES__{{ upper $kind }}_WORKER_MAX_REPLICAS
   value: {{ $a.panelMaxReplicas | default $a.maxReplicas | quote }}
 {{- end }}
+- name: KUBERNETES__MAINTENANCE_WORKER_DEPLOYMENT
+  value: {{ printf "%s-maintenance-worker" $full | quote }}
 {{- end -}}
 
 {{/*

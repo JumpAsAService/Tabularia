@@ -35,6 +35,10 @@ func TargetOf(cfg config.KubeJobsConfig, kind string) (ScalingTarget, error) {
 	switch kind {
 	case "run":
 		auto, deployment, ceiling = cfg.RunWorkerAutoscaler, cfg.RunWorkerDeployment, cfg.RunWorkerMaxReplicas
+	case "documents":
+		auto, deployment, ceiling = cfg.DocumentsWorkerAutoscaler, cfg.DocumentsWorkerDeployment, cfg.DocumentsWorkerMaxReplicas
+	case "maintenance": // one pod is all it needs: no autoscaler, the panel only shows it
+		deployment, ceiling = cfg.MaintenanceWorkerDeployment, 1
 	case "preview":
 		auto, deployment, ceiling = cfg.PreviewWorkerAutoscaler, cfg.PreviewWorkerDeployment, cfg.PreviewWorkerMaxReplicas
 	default: // getattr(k, f"{kind}_worker_autoscaler"): an AttributeError

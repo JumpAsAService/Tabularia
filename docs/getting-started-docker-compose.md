@@ -76,7 +76,7 @@ to edit.
 | | Measured | Give Docker at least |
 |---|---|---|
 | CPU | 8 cores used for the first build | 4 cores |
-| Memory | 2.6 GB at rest, with the sample data | 8 GB. The engine and the two workers may grow to 4–6 GB each while they work (14 GB together): with less memory for Docker, lower `BACKEND_MEM_LIMIT`, `WORKER_MEM_LIMIT` and `PREVIEW_WORKER_MEM_LIMIT` in `.env` |
+| Memory | 2.6 GB at rest, with the sample data | 8 GB. The engine and the run, documents and preview workers may grow to 4–6 GB each while they work (18 GB together): with less memory for Docker, lower `BACKEND_MEM_LIMIT`, `WORKER_MEM_LIMIT`, `DOCUMENTS_WORKER_MEM_LIMIT` and `PREVIEW_WORKER_MEM_LIMIT` in `.env` |
 | Disk | 13.5 GB after the first start, with the sample data (images and build cache take most of it) | 20 GB free |
 | Time | 2 min 42 s for the first `docker compose up -d` (8 cores, a fast connection); then about 15 s until the sign-in page answers | count 5–15 minutes on a laptop or a slower link |
 
@@ -655,8 +655,8 @@ docker inspect -f '{{.State.OOMKilled}}' infrastructure-preview-worker-1
 ```
 
 prints `true`. Give Docker more memory (Docker Desktop: *Settings → Resources*); the
-ceilings of the engine containers are `BACKEND_MEM_LIMIT`, `WORKER_MEM_LIMIT` and
-`PREVIEW_WORKER_MEM_LIMIT` in `.env`.
+ceilings of the engine containers are `BACKEND_MEM_LIMIT`, `WORKER_MEM_LIMIT`,
+`DOCUMENTS_WORKER_MEM_LIMIT`, `PREVIEW_WORKER_MEM_LIMIT` and `MAINTENANCE_WORKER_MEM_LIMIT` in `.env`.
 
 **The browser says *Unable to connect*.** The app is not there yet: the first
 `docker compose up -d` is still building (its output shows the build steps), or the app

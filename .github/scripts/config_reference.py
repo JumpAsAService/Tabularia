@@ -488,7 +488,7 @@ def show_helm(var: Variable, text: dict) -> str:
 def restarted(components: str) -> str:
     """«worker, preview-worker» → «workers»: the words of the panel's restart banner."""
     names = {"gateway": "gateway", "orchestrator": "orchestrator", "engine": "engine API", "beat": "scheduler (beat)",
-             "worker": "workers", "preview-worker": "workers"}
+             "worker": "workers", "documents-worker": "workers", "preview-worker": "workers", "maintenance-worker": "workers"}
     seen = []
     for c in components.split(", "):
         n = names.get(c, c)

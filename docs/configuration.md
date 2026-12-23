@@ -36,7 +36,7 @@ gateway image with `APP__ROLE=ai`, which answers the assistant's routes and the 
 the gateway asks for (`GATEWAY_GO__AI_SERVICE`, required, is its address), creates the first
 administrator and, as before, runs the schema migrations (`python -m app.db.migra`). Both
 read the same variables. The *engine* is one image with several roles: the internal engine
-API, the run and preview workers, and the beat scheduler; they all read the same
+API, the workers (runs, documents, previews, maintenance), and the beat scheduler; they all read the same
 settings. The *frontend* reads a few public values at startup. A variable only matters to
 the service it is listed under; giving it to the others is harmless.
 
@@ -58,11 +58,11 @@ SFTP, S3, APIs, SharePoint) belong to each connection, encrypted with
 | Read by | Variables |
 |---|---|
 | [Shared by the gateway and the engine](#shared-by-the-gateway-and-the-engine) | 7 |
-| [Gateway](#gateway) | 179 |
-| [Engine and workers](#engine-and-workers) | 114 |
+| [Gateway](#gateway) | 182 |
+| [Engine and workers](#engine-and-workers) | 116 |
 | [Frontend](#frontend) | 7 |
-| [Compose and Helm only](#compose-and-helm-only) | 64 |
-| **Total** | **371** |
+| [Compose and Helm only](#compose-and-helm-only) | 68 |
+| **Total** | **380** |
 
 ## Before production
 
@@ -351,6 +351,9 @@ Lets an administrator change the minimum and maximum number of worker pods from 
 | `KUBERNETES__ROLLOUT` | boolean | `false` | `settingsRollout.enabled` (on by default) | Administration → Settings restarts the pods that read a changed setting only when they start, one at a time, by eviction (docs/engine-settings.md). Off, it names the components to restart by hand. |
 | `KUBERNETES__RELEASE` | string | empty | set by the chart | The Helm release: Administration → Settings selects its pods by `app.kubernetes.io/instance` to restart them, and names it in the command it shows when it cannot. |
 | `KUBERNETES__APP_NAME` | string | empty | set by the chart | The `app.kubernetes.io/name` of the release's pods, so that the rollout of Administration → Settings leaves alone the other charts of an umbrella release with components of the same names. |
+| `KUBERNETES__DOCUMENTS_WORKER_AUTOSCALER` | string | empty | set by the chart with `adminScaling.enabled` | Their autoscaler, as for the run workers. |
+| `KUBERNETES__DOCUMENTS_WORKER_DEPLOYMENT` | string | empty | set by the chart with `adminScaling.enabled` | Deployment of the documents workers (reports, PDFs, exports). |
+| `KUBERNETES__DOCUMENTS_WORKER_MAX_REPLICAS` | integer, ≥ 1 | `6` | `documentsWorker.autoscaling.panelMaxReplicas` (or `maxReplicas`) | The highest maximum of documents-worker pods the panel may set. |
 | `KUBERNETES_SERVICE_HOST` | string | empty | `extraEnv` | Set by Kubernetes in every container, never by hand: the gateway knows from it that it runs in a cluster, also when no service account token is mounted. |
 | `HOSTNAME` | string | empty | `extraEnv` | Set by the container runtime, never by hand: the pod's name, so that the orchestrator running a rollout of Administration → Settings evicts itself last. |
 
@@ -433,8 +436,8 @@ Pixel-perfect reports: the gateway checks a report's definition at every save, r
 
 ## Engine and workers
 
-The data plane: in Compose the `backend`, `worker`, `preview-worker` and `beat`
-services; on Kubernetes the engine, the two worker Deployments and beat. Same image, same
+The data plane: in Compose the `backend`, `worker`, `documents-worker`, `preview-worker`,
+`maintenance-worker` and `beat` services; on Kubernetes the engine, the four worker Deployments and beat. Same image, same
 settings: a variable that concerns only one role says so.
 
 ### Engine API and previews
@@ -498,7 +501,7 @@ Read by both services, so listed under [Shared by the gateway and the engine](#s
 |---|---|---|---|---|
 | `CELERY__BROKER_URL` | string | empty | `extraEnv` | Broker URL, to put the queue somewhere else entirely. Empty = built from `REDIS__*`. |
 | `CELERY__RESULT_BACKEND` | string | empty | `extraEnv` | Result store, likewise. Empty = built from `REDIS__*`. |
-| `CELERY__WORKER_CONCURRENCY` | integer | `2` | `worker.concurrency`, `previewWorker.concurrency` | Processes per worker container (each runs one task at a time). The preview workers have their own value (`PREVIEW_WORKER_CONCURRENCY` in Compose). |
+| `CELERY__WORKER_CONCURRENCY` | integer | `2` | `worker.concurrency`, `documentsWorker.concurrency`, `previewWorker.concurrency`, `maintenanceWorker.concurrency` | Processes per worker container (each runs one task at a time). The other workers have their own value (`DOCUMENTS_WORKER_CONCURRENCY` and `PREVIEW_WORKER_CONCURRENCY` in Compose; the maintenance worker has one process). |
 | `CELERY__TASK_SOFT_TIME_LIMIT` | integer | `3300` | `engine.taskSoftTimeLimitSeconds` | Seconds after which a task is told to stop, so it can close files and connections and report the failure before the hard limit. Keep it below `CELERY__TASK_TIME_LIMIT`. Also adjustable in Administration → Settings. |
 | `CELERY__TASK_SERIALIZER` | string | `json` | `extraEnv` | Format of the task messages. JSON is a security property (no pickled objects): leave it. |
 | `CELERY__RESULT_SERIALIZER` | string | `json` | `extraEnv` | Format of the results. Leave it. |
@@ -510,6 +513,8 @@ Read by both services, so listed under [Shared by the gateway and the engine](#s
 | `CELERY__MAX_MEMORY_PER_CHILD_FALLBACK_KB` | integer | `1500000` | `extraEnv` | The cap used when the container has no readable memory limit. Also adjustable in Administration → Settings, applied after a restart of the workers. |
 | `CELERY__MAX_MEMORY_PER_CHILD_FLOOR_KB` | integer | `512000` | `extraEnv` | The cap is never below this, so processes are not replaced too often. Also adjustable in Administration → Settings, applied after a restart of the workers. |
 | `WORKERS__RUN_CONCURRENCY` | integer | `0` | `extraEnv` | Processes per run-worker container, resized within seconds without stopping running tasks. 0 = keep `CELERY__WORKER_CONCURRENCY`. Also adjustable in Administration → Workers. |
+| `WORKERS__DOCUMENTS_CONCURRENCY` | integer | `0` | `extraEnv` | The same for the documents workers. Also adjustable in Administration → Workers. |
+| `WORKERS__MAINTENANCE_CONCURRENCY` | integer | `0` | `extraEnv` | The same for the maintenance worker. One is enough. Also adjustable in Administration → Workers. |
 | `WORKERS__PREVIEW_CONCURRENCY` | integer | `0` | `extraEnv` | The same for the preview workers. Also adjustable in Administration → Workers. |
 
 ### Step cache and metrics
@@ -657,7 +662,7 @@ The SMTP connections of email outputs and notices are set up in the app; the dep
 
 ### Reports
 
-What one render of a pixel-perfect report may read and use. The run workers render reports (the `celery` queue, as downloads); the pages are laid out by a child process of the worker, with its own memory and time, and the charts are drawn by the chart service, ECharts to SVG, a sidecar of the worker pods on Kubernetes and the `chart-renderer` service on Compose.
+What one render of a pixel-perfect report may read and use. The documents workers render reports (the `documents` queue, as downloads); the pages are laid out by a child process of the worker, with its own memory and time, and the charts are drawn by the chart service, ECharts to SVG, a sidecar of the documents-worker pods on Kubernetes and the `chart-renderer` service on Compose.
 
 | Variable | Type | Default | Helm value | Description |
 |---|---|---|---|---|
@@ -719,12 +724,16 @@ containers.
 | `WORKER_MEM_LIMIT` | `6g` | Compose (`infrastructure/.env`) | Memory ceiling of the run worker. Keep the sum of the ceilings below the machine's RAM; the per-process cap is derived from it. |
 | `PREVIEW_WORKER_CONCURRENCY` | `4` | Compose (`infrastructure/.env`) | Processes of the preview worker (its `CELERY__WORKER_CONCURRENCY`). The per-process memory cap is the ceiling divided by this. |
 | `PREVIEW_WORKER_MEM_LIMIT` | `4g` | Compose (`infrastructure/.env`) | Memory ceiling of the preview worker. |
+| `DOCUMENTS_WORKER_CONCURRENCY` | `2` | Compose (`infrastructure/.env`) | Processes of the documents worker (its `CELERY__WORKER_CONCURRENCY`). |
+| `DOCUMENTS_WORKER_MEM_LIMIT` | `4g` | Compose (`infrastructure/.env`) | Memory ceiling of the documents worker. A report of 3 million rows may take 1.5 GB: keep it above that × its processes. |
+| `MAINTENANCE_WORKER_MEM_LIMIT` | `512m` | Compose (`infrastructure/.env`) | Memory ceiling of the maintenance worker. |
 | `GRAFANA_ADMIN_USER` | `admin` | Compose (`infrastructure/.env`) | Grafana administrator of the development stack. |
 | `GRAFANA_ADMIN_PASSWORD` | development value (hidden) | Compose (`infrastructure/.env`) | **Production:** change it wherever Grafana is reachable by others. Its password. |
 | `SAMPLES_SCALE` | `small` | Compose (`infrastructure/.env`) | Size of the sample data: `small` (seconds, fits a laptop), `medium`, `robust` (42M order lines, minutes and a few GB), `massive` (a billion CRM activities in ClickHouse, a couple of hours and about 50 GB free). Generated once; `robusta`, `robust`'s earlier name, is still accepted. |
 | `SAMPLES_ENGINE` | empty | Compose (`infrastructure/.env`) | Engine of the sample flows. Empty = the first one the policy allows, DuckDB first (it spills to disk where Polars holds a group in memory), then Polars. |
 | `SAMPLES_RUN_FLOWS` | `true` | Compose (`infrastructure/.env`) | Run the sample flows once at initialisation, so their outputs and views exist. |
 | `MALLOC_ARENA_MAX` | `2` | Compose and Helm (set on the engine containers) | glibc's variable, set to 2 on the engine containers: one memory arena per thread inflates the resident memory of Polars and Arrow thread pools. |
+| `KUBERNETES__MAINTENANCE_WORKER_DEPLOYMENT` | empty | Helm chart | Deployment of the maintenance worker, shown in the panel; its one pod is not adjustable. |
 | `DATA_API__NAMESPACE` | the scripts' namespace | Helm chart | Where the orchestrator runs the data APIs' pods and keeps their objects (Deployment, Service, Secret, Ingress, NetworkPolicy, PodDisruptionBudget, autoscaler). Empty: `SCRIPTS__NAMESPACE`. The chart gives the orchestrator, and it only, the rights there. |
 | `DATA_API__IMAGE` | *(set by the chart)* | Helm chart | The image of the data APIs' pods, `tabularia-data-api`. |
 | `DATA_API__IMAGE_PULL_POLICY` | `IfNotPresent` | Helm chart | The pull policy of the data APIs' pods: `Always`, `IfNotPresent` or `Never`. |

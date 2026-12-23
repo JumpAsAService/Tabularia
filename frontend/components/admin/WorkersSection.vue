@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Workers (Admin panel): who runs flows, imports and previews, how busy they are,
+// Workers (Admin panel): who runs flows, documents, previews and the upkeep, how busy they are,
 // and how big. The processes per worker are engine settings: every worker resizes
 // its pool within seconds, growing at once and shrinking only by idle processes.
 // On Kubernetes the minimum and maximum pods of each kind go to their autoscaler
@@ -7,7 +7,7 @@
 // The observer sees everything and changes nothing.
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Cpu, Eye, LoaderCircle, Play, RotateCcw, Server } from 'lucide-vue-next'
+import { Cpu, Eye, FileText, LoaderCircle, Play, RotateCcw, Server, Wrench } from 'lucide-vue-next'
 import { errMessage } from '~/composables/useApi'
 import { useFormat } from '~/composables/useFormat'
 import { useEngineSettings } from '~/composables/useEngineSettings'
@@ -24,8 +24,10 @@ const settingsApi = useEngineSettings()
 const toast = useToast()
 
 const REFRESH_MS = 5000
-const ICONS: Record<WorkerKind, any> = { run: Play, preview: Eye }
-const SERVICE: Record<WorkerKind, string> = { run: 'worker', preview: 'preview-worker' }
+const ICONS: Record<WorkerKind, any> = { run: Play, documents: FileText, preview: Eye, maintenance: Wrench }
+const SERVICE: Record<WorkerKind, string> = {
+  run: 'worker', documents: 'documents-worker', preview: 'preview-worker', maintenance: 'maintenance-worker',
+}
 
 const state = ref<WorkersState | null>(null)
 const error = ref('')
@@ -302,7 +304,8 @@ const groups = computed(() => state.value?.groups ?? [])
       <div class="item">
         <div class="description">
           <span class="name"><Server :size="13" class="icon" /> {{ $t('workers.pods.title') }}</span>
-          <p v-if="g.scaling.mode === 'none' && g.scaling.on_kubernetes" class="help">{{ $t('workers.pods.chart') }}</p>
+          <p v-if="g.kind === 'maintenance'" class="help">{{ $t('workers.pods.one') }}</p>
+          <p v-else-if="g.scaling.mode === 'none' && g.scaling.on_kubernetes" class="help">{{ $t('workers.pods.chart') }}</p>
           <template v-else-if="g.scaling.mode === 'none'">
             <p class="help">{{ $t('workers.pods.compose') }}</p>
             <p class="meta"><code>docker compose up -d --scale {{ SERVICE[g.kind] }}=N</code></p>

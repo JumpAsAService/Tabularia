@@ -391,7 +391,7 @@ _EXPORT_ERROR_STATUS = {"not_found": 404, "unprocessable": 422, "bad_request": 4
 
 
 def _send_export(request: ExportRequest, task_id: str):
-    """Hands the export to a worker (the queue of the runs: an export is as heavy as
+    """Hands the export to a worker (the documents' queue: an export is as heavy as
     one). The optional kwargs travel only when set, for the reason given in
     `submit_transform_data_task`."""
     kwargs = {
@@ -577,7 +577,7 @@ def queue_overview():
     # backlog in the broker (tasks queued but not yet handed to a worker): LLEN of the
     # Redis/Valkey queues — inspect does NOT see them. A direct redis client on the
     # broker URL (sturdier than the kombu channel inside the uvicorn process).
-    queue_names = {q.get("name") for qs in active_queues.values() for q in qs} or {"celery"}
+    queue_names = {q.get("name") for qs in active_queues.values() for q in qs} or set(QUEUE_OF.values())
     broker: dict[str, int] = {}
     try:
         import redis

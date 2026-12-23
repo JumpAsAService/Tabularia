@@ -3603,7 +3603,7 @@ export default {
   "workers": {
     "navTitle": "Worker",
     "title": "Worker",
-    "lead": "Die Prozesse, die Flows, Importe und Vorschauen ausführen. Die Prozesse pro Worker werden hier geändert und gelten innerhalb von {seconds} Sekunden, ohne Neustart: Ein Worker wächst sofort und schrumpft nur, wenn ein Prozess frei ist, sodass keine Aufgabe unterbrochen wird.",
+    "lead": "Die Prozesse, die Flows, Importe, Dokumente und Vorschauen ausführen, jede Art mit eigener Warteschlange. Die Prozesse pro Worker werden hier geändert und gelten innerhalb von {seconds} Sekunden, ohne Neustart: Ein Worker wächst sofort und schrumpft nur, wenn ein Prozess frei ist, sodass keine Aufgabe unterbrochen wird.",
     "readOnly": "Nur Administratoren können sie ändern.",
     "lockedByEnv": "Das Panel ist in der Umgebung abgeschaltet (ENGINE__SETTINGS_PANEL=false): Die Prozesse pro Worker werden in der Umgebung geändert.",
     "unknown": "Die Engine kann den Zustand der Worker gerade nicht lesen: Die Liste kann leer sein, obwohl sie arbeiten.",
@@ -3621,9 +3621,17 @@ export default {
         "title": "Ausführungen und Importe",
         "lead": "Flow-Ausführungen, Aktualisierungen aus Datenbanken und das Schreiben der Ausgaben: die schwere Arbeit, in der Warteschlange „{queue}“."
       },
+      "documents": {
+        "title": "Dokumente und Exporte",
+        "lead": "Berichte, Dashboards als PDF, Exporte und E-Mails mit Anhängen, in einer eigenen Warteschlange („{queue}“): Wer auf eine Datei wartet, steht nie hinter einer langen Ausführung."
+      },
       "preview": {
         "title": "Vorschauen",
         "lead": "Die Vorschauen von Editor und Viewer, in einer eigenen Warteschlange („{queue}“), damit sie nie hinter einer Ausführung warten."
+      },
+      "maintenance": {
+        "title": "Wartung",
+        "lead": "Das regelmäßige Aufräumen des Caches und der Exporte, in der Warteschlange „{queue}“: kurze Aufgaben, die niemandem den Platz nehmen."
       }
     },
     "processes": {
@@ -3643,6 +3651,7 @@ export default {
       "title": "Pods",
       "compose": "In dieser Installation wird die Anzahl der Container außerhalb der App geändert, zum Beispiel:",
       "chart": "Auf diesem Cluster legen die Werte des Charts die Pods fest (Replikas oder Autoscaling); um ihre Grenzen von hier aus zu ändern, aktiviere adminScaling im Chart.",
+      "one": "Einer genügt: Er erledigt nur kurze, regelmäßige Aufgaben.",
       "noAutoscaler": "Ohne Autoscaling legt das Chart die Pods fest ({replicas}): Aktivieren Sie das Autoscaling für diese Worker, um ihre Grenzen hier zu ändern.",
       "hpa": "Autoscaling nach CPU (HPA)",
       "keda": "Autoscaling nach der Warteschlange „{queue}“ (KEDA)",
@@ -3826,7 +3835,9 @@ export default {
       "orchestrator": "Orchestrator",
       "engine": "Engine-API",
       "worker": "Lauf-Worker",
+      "documents_worker": "Dokument-Worker",
       "preview_worker": "Vorschau-Worker",
+      "maintenance_worker": "Wartungs-Worker",
       "beat": "Scheduler (beat)"
     },
     "units": {

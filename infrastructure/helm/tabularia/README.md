@@ -191,7 +191,7 @@ default, and what the development compose file runs); the chart does not use it.
 ## Why beat is a singleton
 
 Beat is the clock: it enqueues periodic jobs (cache eviction, storage statistics)
-and the workers execute them. Two beats enqueue everything twice. It does no work
+and the maintenance worker executes them. Two beats enqueue everything twice. It does no work
 itself, so one small pod is enough.
 
 ## Scaling
@@ -199,9 +199,11 @@ itself, so one small pod is enough.
 | Component | Scales | Notes |
 |---|---|---|
 | Frontend | freely | stateless |
-| Engine API | freely | receives uploads, builds exports |
+| Engine API | freely | receives uploads, hands over exports |
 | Run worker | freely | the heavy one; size `/tmp` and memory together |
+| Documents worker | freely | reports, PDFs, exports: a person waits for them, so they never stand behind a run |
 | Preview worker | freely | keeps interactive previews off the run queue |
+| Maintenance worker | one | the periodic clean-up: short jobs, one process |
 | Gateway | freely | see above |
 | Orchestrator | freely | one is enough, a second is for failover; see above |
 | Beat | **no** | see above |
@@ -211,8 +213,8 @@ itself, so one small pod is enough.
 The HPAs in this chart scale on CPU because that is what works everywhere, but
 CPU is a poor signal here: a worker waiting on a slow database uses almost no CPU
 while being entirely busy. The signal that matches the work is **queue length** —
-the Redis lists `celery` and `preview`. Use KEDA if you can: with KEDA installed in
-the cluster, `worker.autoscaling.keda.enabled` (and the same for `previewWorker`)
+the Redis lists `runs`, `documents` and `preview`. Use KEDA if you can: with KEDA installed in
+the cluster, `worker.autoscaling.keda.enabled` (and the same for `documentsWorker` and `previewWorker`)
 replaces the CPU HPA with a ScaledObject that adds a pod for every `listLength`
 tasks waiting. The gateway is the exception: it is busy exactly when it burns CPU,
 so `gateway.autoscaling` on CPU is the right signal for it.
@@ -225,7 +227,7 @@ grace period. Prefer letting the queue drain over aggressive scale-in.
 Admin → Workers shows every worker, its busy processes, its memory and the tasks
 waiting, and lets an administrator change two things:
 
-- **Processes per worker**, for the run and the preview workers. Every worker
+- **Processes per worker**, for every kind of worker. Each worker
   resizes its own pool within seconds, on any installation: it grows at once and
   shrinks only by idle processes, so no task is interrupted. The pod's memory
   limit stays the chart's: give the pods room for the most processes you allow.
@@ -233,8 +235,8 @@ waiting, and lets an administrator change two things:
   and an autoscaler on the workers (`autoscaling.enabled`, CPU HPA or KEDA).
 
 With `adminScaling.enabled`, the gateway's and the orchestrator's service accounts
-(`<release>-tabularia-scaler`, `<release>-tabularia-orchestrator`) may `get` the two worker Deployments
-and `get`/`patch` their two autoscalers, named one by one — nothing else, in this
+(`<release>-tabularia-scaler`, `<release>-tabularia-orchestrator`) may `get` the worker Deployments
+and `get`/`patch` the autoscalers of the run, documents and preview workers, named one by one — nothing else, in this
 namespace only. The panel cannot set a maximum above `autoscaling.panelMaxReplicas`:
 that is your budget per Deployment. An HPA keeps at least one pod; KEDA may go to
 zero.
@@ -387,8 +389,9 @@ left on device" rather than anything clearer.
 
 | Role | What lands there | Size for |
 |---|---|---|
-| Engine API | uploads and their parquet conversion, CSV/Excel exports | the largest file a user uploads |
+| Engine API | uploads and their parquet conversion | the largest file a user uploads |
 | Run worker | source parquet, refresh results, data written to outputs | the largest dataset a run touches |
+| Documents worker | the parquet a report or an export reads, the file it writes | the largest export |
 | Preview worker | source parquet | the largest source |
 | Beat | its schedule file | a few MB |
 | Gateway, frontend | little | the defaults are fine |

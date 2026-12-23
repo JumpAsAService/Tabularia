@@ -24,7 +24,7 @@ together, with PostgreSQL, Valkey (or Redis) and an S3-compatible object storage
 
 The same image also draws the reports' charts: `node /app/chart-renderer/render.mjs --serve
 8090 --host 127.0.0.1` runs the chart service, which the Helm chart starts as a sidecar of
-the run workers.
+the documents workers.
 
 ## Tags
 

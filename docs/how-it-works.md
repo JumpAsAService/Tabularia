@@ -24,7 +24,7 @@ source files that implement it.
 | PostgreSQL | The metadata: users, groups, folders, versioned flows, encrypted connection credentials, runs, schedules, the audit log. Its schema evolves through Alembic revisions ([database migrations](database-migrations.md)) |
 | Engine API | Internal, reached only by the gateway: turns every preview, count, profile and run into a task for the workers |
 | Valkey | The Celery broker, the step-cache index, the preview slots, the counters behind the metrics; any Redis-compatible server works |
-| Run worker, preview worker | Celery workers on two queues (`celery`: runs, imports, exports; `preview`: interactive previews), running the in-process engines and the clients of the external ones |
+| Run, documents, preview and maintenance workers | Celery workers, one queue each (`runs`: runs and imports; `documents`: reports, PDFs, exports, e-mails with documents; `preview`: interactive previews; `maintenance`: the periodic clean-up), running the in-process engines and the clients of the external ones |
 | Celery beat | Cache eviction and storage statistics; exactly one copy |
 | Object storage | One bucket, all parquet: `raw/` uploads, `datasets/` snapshots, `cache/` steps, `out/` results. MinIO locally; any S3, or Google Cloud Storage through its S3 API |
 | External engines *(optional)* | A managed ClickHouse reading and writing the parquet through `s3()`; Google BigQuery reading it as temporary external tables over GCS |
@@ -154,9 +154,9 @@ The stack of `infrastructure/` is the development and trial installation
 | `gateway` | the Go gateway in role `all` (requests, schedules and runs), on :8000 |
 | `ai` | the AI service: the assistants, SQL parsing, the migrations |
 | `backend` | the engine API |
-| `worker`, `preview-worker` | the Celery workers of runs and imports, and of previews |
+| `worker`, `documents-worker`, `preview-worker`, `maintenance-worker` | the Celery workers of runs and imports, of documents and exports, of previews, and of the periodic clean-up |
 | `beat` | the clock of the periodic tasks; one copy |
-| `chart-renderer` | draws the reports' charts as SVG on the server, for the worker that renders a report; internal |
+| `chart-renderer` | draws the reports' charts as SVG on the server, for the `documents-worker` that renders a report; internal |
 | `keys-init` | gives the `keys` volume, with the encryption key, to the services, then exits |
 | `postgres` | the metadata |
 | `redis` | Valkey: broker, cache index, counters |

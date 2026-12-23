@@ -5,12 +5,14 @@
 # filesystem. Development and production use the same file and the same
 # rules: only what gets installed changes.
 #
-# The same image for the four roles, only the command changes (see
+# The same image for every role, only the command changes (see
 # docs/deploy/kubernetes.md):
-#   API      uvicorn app.api.main:app --host 0.0.0.0 --port 8000      (default)
-#   worker   celery -A app.tasks.celery_app worker -E -Q celery --loglevel=info
-#   preview  celery -A app.tasks.celery_app worker -E -Q preview --loglevel=info
-#   beat     celery -A app.tasks.celery_app beat --schedule /tmp/celerybeat-schedule --loglevel=info
+#   API          uvicorn app.api.main:app --host 0.0.0.0 --port 8000      (default)
+#   worker       celery -A app.tasks.celery_app worker -E -Q runs,celery --loglevel=info
+#   documents    celery -A app.tasks.celery_app worker -E -Q documents --loglevel=info
+#   maintenance  celery -A app.tasks.celery_app worker -E -Q maintenance --loglevel=info
+#   preview      celery -A app.tasks.celery_app worker -E -Q preview --loglevel=info
+#   beat         celery -A app.tasks.celery_app beat --schedule /tmp/celerybeat-schedule --loglevel=info
 #
 # The only writable directory: /tmp (TMPDIR). Uploads, intermediate parquet
 # files, DuckDB/Polars spills and chDB's state end up here. At runtime it is

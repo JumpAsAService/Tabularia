@@ -286,8 +286,6 @@ services:
       # the stack's own services, also with no .env (the code's defaults are for running outside Docker)
       - REDIS__HOST=${REDIS__HOST:-redis}
       - STORAGE__ENDPOINT=${STORAGE__ENDPOINT:-http://minio:9000}
-      # the reports' charts, drawn by the chart-renderer service below
-      - REPORTS__CHART_URL=${REPORTS__CHART_URL:-http://chart-renderer:8090}
     volumes:
       - ../backend:/app
       - keys:/var/lib/tabularia/keys
@@ -307,12 +305,13 @@ services:
     # this service scales to N replicas without duplicating the periodic tasks.
     # No --concurrency → it comes from the config (CELERY__WORKER_CONCURRENCY,
     # default 2), the single source of truth also used for the per-child memory
-    # cap. -Q celery: consumes ONLY the default queue (the heavy runs); the
-    # previews go to the `preview` queue, served by the preview-worker below.
-    command: celery -A app.tasks.celery_app worker -E -Q celery --loglevel=info
+    # cap. -Q runs: the flows' runs and the database imports; documents, previews and the
+    # periodic clean-up have a queue and a worker of their own, below. `celery` is the queue
+    # of the releases before: still read for one release, so what waited there is not lost.
+    command: celery -A app.tasks.celery_app worker -E -Q runs,celery --loglevel=info
 
   # Beat = the stack's ONLY clock: schedules the periodic tasks (step cache
-  # eviction, storage-stats) and queues them; the workers are the ones that RUN
+  # eviction, storage-stats) and queues them; the maintenance-worker is the one that RUNS
   # them. MUST stay at 1 replica — N beats queue the periodic tasks N times. It
   # runs no tasks, so it is light and does not touch the storage (only the broker).
   beat:
@@ -402,6 +401,100 @@ services:
     memswap_limit: ${PREVIEW_WORKER_MEM_LIMIT:-4g}
     command: celery -A app.tasks.celery_app worker -E -Q preview --loglevel=info
 
+  # Worker DEDICATED to documents: the `documents` queue — reports, dashboards as PDF, exports,
+  # e-mails with documents. A person waits for them, so they never stand behind a long run.
+  documents-worker:
+    # SINGLE backend image (see backend/Dockerfile): with chDB and pytest in
+    # development, without them in production; same rules, non-root user
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+      args:
+        WITH_CHDB: "true"
+        WITH_DEV: "true"
+        WITH_MSSQL: ${WITH_MSSQL:-false}
+    image: tabularia-backend:dev
+    # built from this clone, never pulled: no registry has this name, and a first `up`
+    # would stop on «pull access denied» on some Docker versions instead of building it
+    pull_policy: build
+    # no container_name → scalable with --scale documents-worker=N
+    restart: unless-stopped
+    # .env is optional: with no file at all the stack starts, the Fernet key is created in the
+    # `keys` volume and the first administrator is created at the sign-in page
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - MALLOC_ARENA_MAX=2
+      - CELERY__WORKER_CONCURRENCY=${DOCUMENTS_WORKER_CONCURRENCY:-2}
+      - SECURITY__FERNET_KEY=${SECURITY__FERNET_KEY:-}
+      # empty key: the one created at the first start in the shared `keys` volume
+      - SECURITY__KEYS_DIR=/var/lib/tabularia/keys
+      # the stack's own services, also with no .env (the code's defaults are for running outside Docker)
+      - REDIS__HOST=${REDIS__HOST:-redis}
+      - STORAGE__ENDPOINT=${STORAGE__ENDPOINT:-http://minio:9000}
+      # the reports' charts, drawn by the chart-renderer service below
+      - REPORTS__CHART_URL=${REPORTS__CHART_URL:-http://chart-renderer:8090}
+    volumes:
+      - ../backend:/app
+      - keys:/var/lib/tabularia/keys
+    depends_on:
+      keys-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    mem_limit: ${DOCUMENTS_WORKER_MEM_LIMIT:-4g}
+    memswap_limit: ${DOCUMENTS_WORKER_MEM_LIMIT:-4g}
+    command: celery -A app.tasks.celery_app worker -E -Q documents --loglevel=info
+
+  # Worker of the periodic clean-up beat asks for (step cache, materialized copies, forgotten
+  # exports, the storage's figures): the `maintenance` queue. Short jobs: one process, one
+  # container, little memory.
+  maintenance-worker:
+    # SINGLE backend image (see backend/Dockerfile): with chDB and pytest in
+    # development, without them in production; same rules, non-root user
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+      args:
+        WITH_CHDB: "true"
+        WITH_DEV: "true"
+        WITH_MSSQL: ${WITH_MSSQL:-false}
+    image: tabularia-backend:dev
+    # built from this clone, never pulled: no registry has this name, and a first `up`
+    # would stop on «pull access denied» on some Docker versions instead of building it
+    pull_policy: build
+    restart: unless-stopped
+    # .env is optional: with no file at all the stack starts, the Fernet key is created in the
+    # `keys` volume and the first administrator is created at the sign-in page
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - MALLOC_ARENA_MAX=2
+      - CELERY__WORKER_CONCURRENCY=1
+      - SECURITY__FERNET_KEY=${SECURITY__FERNET_KEY:-}
+      # empty key: the one created at the first start in the shared `keys` volume
+      - SECURITY__KEYS_DIR=/var/lib/tabularia/keys
+      # the stack's own services, also with no .env (the code's defaults are for running outside Docker)
+      - REDIS__HOST=${REDIS__HOST:-redis}
+      - STORAGE__ENDPOINT=${STORAGE__ENDPOINT:-http://minio:9000}
+    volumes:
+      - ../backend:/app
+      - keys:/var/lib/tabularia/keys
+    depends_on:
+      keys-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    mem_limit: ${MAINTENANCE_WORKER_MEM_LIMIT:-512m}
+    memswap_limit: ${MAINTENANCE_WORKER_MEM_LIMIT:-512m}
+    command: celery -A app.tasks.celery_app worker -E -Q maintenance --loglevel=info
+
   frontend:
     build:
       context: ../frontend
@@ -425,7 +518,7 @@ services:
       - gateway
 
   # The reports' charts: ECharts drawn to SVG on the server (frontend/chart-renderer), called by
-  # the worker while it renders a report (REPORTS__CHART_URL). Internal: no port on the host.
+  # the documents-worker while it renders a report (REPORTS__CHART_URL). Internal: no port on the host.
   # The frontend's development image has Node and ECharts; the code comes from the bind mount.
   chart-renderer:
     build:

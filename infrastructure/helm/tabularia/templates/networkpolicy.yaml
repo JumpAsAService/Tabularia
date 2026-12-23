@@ -58,6 +58,11 @@ spec:
             matchLabels:
               app.kubernetes.io/name: {{ include "tabularia.name" . }}
               app.kubernetes.io/instance: {{ .Release.Name }}
+              app.kubernetes.io/component: documents-worker
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ include "tabularia.name" . }}
+              app.kubernetes.io/instance: {{ .Release.Name }}
               app.kubernetes.io/component: preview-worker
       ports:
         - protocol: TCP
@@ -95,7 +100,7 @@ spec:
         operator: In
         # and the egress proxy of the scripts without internet access: the storage it
         # reaches is the engine's and the scripts bucket, already allowed below
-        values: [engine, worker, preview-worker, beat, egress-proxy]
+        values: [engine, worker, documents-worker, preview-worker, maintenance-worker, beat, egress-proxy]
   policyTypes:
     - Egress
   egress:

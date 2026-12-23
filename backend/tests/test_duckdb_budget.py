@@ -50,7 +50,8 @@ def test_a_tiny_share_still_leaves_a_floor(monkeypatch):
 
 
 @pytest.mark.parametrize("argv, key", [
-    (["celery", "-A", "app.tasks.celery_app", "worker", "-E", "-Q", "celery"], "workers.run_concurrency"),
+    (["celery", "-A", "app.tasks.celery_app", "worker", "-E", "-Q", "runs,celery"], "workers.run_concurrency"),
+    (["celery", "-A", "app.tasks.celery_app", "worker", "-E", "-Q", "documents"], "workers.documents_concurrency"),
     (["celery", "-A", "app.tasks.celery_app", "worker", "-E", "--queues=preview"], "workers.preview_concurrency"),
 ])
 def test_the_panels_pool_size_is_the_share(monkeypatch, isolated_panel_settings, argv, key):
@@ -81,7 +82,7 @@ def test_duckdb_spills_within_the_pods_tmp(monkeypatch):
     import duckdb
 
     monkeypatch.setattr(config.get_settings().celery, "worker_concurrency", 2)
-    monkeypatch.setattr(duckdb_budget.sys, "argv", ["celery", "worker", "-Q", "celery"])
+    monkeypatch.setattr(duckdb_budget.sys, "argv", ["celery", "worker", "-Q", "runs,celery"])
     monkeypatch.setenv("TMP_SIZE_LIMIT", "8Gi")
     assert duckdb_budget.spill_mib() == 2048  # half of 8 GiB, for two processes
     with_contract = duckdb.connect(":memory:")

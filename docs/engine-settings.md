@@ -219,11 +219,11 @@ Container node) or greyed out (an engine that is not configured).
 |---|---|---|---|
 | Longest a task can run (hard limit) | `CELERY__TASK_TIME_LIMIT` | 1 min – stale timeout − 5 min | live |
 | Shutdown notice (soft limit) | `CELERY__TASK_SOFT_TIME_LIMIT` | 30 s – 7 d | live |
-| Tasks before a process is renewed | `CELERY__MAX_TASKS_PER_CHILD` | 1 – 100,000 | ↻ worker, preview-worker |
-| Memory of a process before it is renewed | `CELERY__MAX_MEMORY_PER_CHILD_KB` | 100 MiB – 256 GiB | ↻ worker, preview-worker |
-| Share of the container's memory | `CELERY__MAX_MEMORY_HEADROOM_FRAC` | 0.1 – 0.95 | ↻ worker, preview-worker |
-| Memory per process without a limit | `CELERY__MAX_MEMORY_PER_CHILD_FALLBACK_KB` | 100 MiB – 256 GiB | ↻ worker, preview-worker |
-| Least memory per process | `CELERY__MAX_MEMORY_PER_CHILD_FLOOR_KB` | 50 MiB – 256 GiB | ↻ worker, preview-worker |
+| Tasks before a process is renewed | `CELERY__MAX_TASKS_PER_CHILD` | 1 – 100,000 | ↻ worker, documents-worker, preview-worker, maintenance-worker |
+| Memory of a process before it is renewed | `CELERY__MAX_MEMORY_PER_CHILD_KB` | 100 MiB – 256 GiB | ↻ worker, documents-worker, preview-worker, maintenance-worker |
+| Share of the container's memory | `CELERY__MAX_MEMORY_HEADROOM_FRAC` | 0.1 – 0.95 | ↻ worker, documents-worker, preview-worker, maintenance-worker |
+| Memory per process without a limit | `CELERY__MAX_MEMORY_PER_CHILD_FALLBACK_KB` | 100 MiB – 256 GiB | ↻ worker, documents-worker, preview-worker, maintenance-worker |
+| Least memory per process | `CELERY__MAX_MEMORY_PER_CHILD_FLOOR_KB` | 50 MiB – 256 GiB | ↻ worker, documents-worker, preview-worker, maintenance-worker |
 
 **Step cache**
 
@@ -247,11 +247,11 @@ Container node) or greyed out (an engine that is not configured).
 
 | Setting | Variable | Panel range | Applies |
 |---|---|---|---|
-| Memory of a chDB query | `CHDB_MAX_MEMORY_USAGE` | 128 MiB – 1 TiB | ↻ worker, preview-worker |
-| Aggregations to disk above | `CHDB_MAX_BYTES_BEFORE_EXTERNAL_GROUP_BY` | 0 – 1 TiB | ↻ worker, preview-worker |
-| Sorts to disk above | `CHDB_MAX_BYTES_BEFORE_EXTERNAL_SORT` | 0 – 1 TiB | ↻ worker, preview-worker |
-| Memory of a chDB join | `CHDB_MAX_BYTES_IN_JOIN` | 0 – 1 TiB | ↻ worker, preview-worker |
-| Most rows of a cross join | `ENGINE_MAX_CROSS_JOIN_ROWS` | 1,000 – 1e+10 | ↻ worker, preview-worker |
+| Memory of a chDB query | `CHDB_MAX_MEMORY_USAGE` | 128 MiB – 1 TiB | ↻ worker, documents-worker, preview-worker |
+| Aggregations to disk above | `CHDB_MAX_BYTES_BEFORE_EXTERNAL_GROUP_BY` | 0 – 1 TiB | ↻ worker, documents-worker, preview-worker |
+| Sorts to disk above | `CHDB_MAX_BYTES_BEFORE_EXTERNAL_SORT` | 0 – 1 TiB | ↻ worker, documents-worker, preview-worker |
+| Memory of a chDB join | `CHDB_MAX_BYTES_IN_JOIN` | 0 – 1 TiB | ↻ worker, documents-worker, preview-worker |
+| Most rows of a cross join | `ENGINE_MAX_CROSS_JOIN_ROWS` | 1,000 – 1e+10 | ↻ worker, documents-worker, preview-worker |
 
 **Engine API**
 
@@ -320,7 +320,7 @@ Container node) or greyed out (an engine that is not configured).
 
 | Setting | Variable | Panel values | Applies |
 |---|---|---|---|
-| Server | `CLICKHOUSE_EXTERNAL__HOST` | a host name or address, without scheme, path or port | ↻ engine, worker, preview-worker, beat |
+| Server | `CLICKHOUSE_EXTERNAL__HOST` | a host name or address, without scheme, path or port | ↻ engine, worker, documents-worker, preview-worker, maintenance-worker, beat |
 | Port | `CLICKHOUSE_EXTERNAL__PORT` | 1 – 65535 | ↻ same |
 | TLS | `CLICKHOUSE_EXTERNAL__SECURE` | on / off | ↻ same |
 | Working database | `CLICKHOUSE_EXTERNAL__DATABASE` | letters, digits, `_`, `-` | ↻ same |
@@ -374,7 +374,7 @@ and **Back to the environment** returns to them.
   can be overridden by a `SETTINGS` clause in hand-written SQL (a dataset or a SQL node; the
   settings that name a file of the server are refused). The only barrier that holds is a set of
   `<max>` constraints in the profile of the ClickHouse user Tabularia connects with.
-- **Applies after a restart** of the engine API, the workers, the preview workers and the
+- **Applies after a restart** of the engine API, every worker and the
   scheduler: a process keeps its connection for its life. After **Save**, the restart
   banner offers the rollout (see [Restarts](#restarts)).
 - **The ClickHouse engine appears** in the flows' engine picker once a server is set, and
@@ -473,8 +473,8 @@ the previous value, and a banner on top of the page lists those components.
 **On Kubernetes** (Helm `settingsRollout.enabled`, on by default) **Restart them** restarts
 those components, one pod at a time: the orchestrator evicts the oldest pod started before
 the request through the Kubernetes eviction API, waits until all the component's pods are
-ready again, evicts the next, and goes on component after component: run workers, preview
-workers, scheduler, engine API, gateway, orchestrator. The new pods read the panel's values
+ready again, evicts the next, and goes on component after component: run workers, documents
+workers, preview workers, maintenance worker, scheduler, engine API, gateway, orchestrator. The new pods read the panel's values
 when they start; nothing in the Deployments changes. The banner follows the restart and
 can stop it.
 
@@ -517,7 +517,7 @@ in its log. The engine API cannot wait (the values come through it): one started
 empty Valkey keeps the environment's threads and preview wait until it restarts.
 
 **With `settingsRollout.enabled: false`**, or **on Docker Compose**, the banner names what
-to restart (`docker compose restart worker preview-worker`, or the Deployments by label)
+to restart (`docker compose restart worker documents-worker preview-worker maintenance-worker`, or the Deployments by label)
 and the administrator says when it is done.
 
 ## Who

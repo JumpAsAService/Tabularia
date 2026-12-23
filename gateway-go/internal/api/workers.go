@@ -47,7 +47,11 @@ var workerOut = pyd.NewModel("WorkerOut",
 	pyd.F("seen_at", pyd.Optional(pyd.Float())).Default(nil),
 )
 
-var workerQueues = map[string]string{"run": "celery", "preview": "preview"}
+// workerKinds are the kinds of worker and the queue each serves (the engine's tasks/queues.py),
+// in the panel's order.
+var workerKinds = []struct{ kind, queue string }{
+	{"run", "runs"}, {"documents", "documents"}, {"preview", "preview"}, {"maintenance", "maintenance"},
+}
 
 func init() {
 	register("workers", func(d *Deps) []server.Route {
@@ -144,7 +148,8 @@ func workersState(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.Princ
 	workers, hasWorkers := live.Get("workers")
 	queuedV, _ := live.Get("queued")
 	groups := []any{}
-	for _, kind := range []string{"run", "preview"} {
+	for _, wk := range workerKinds {
+		kind := wk.kind
 		key := "workers." + kind + "_concurrency"
 		item := items[key]
 		row, hasRow := saved[key]
@@ -155,7 +160,7 @@ func workersState(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.Princ
 				server.InternalError(w)
 				return
 			}
-			queued = dictGet(q, workerQueues[kind])
+			queued = dictGet(q, wk.queue)
 		}
 		// ConcurrencyOut(...) and the WorkerOut(**w), arguments of GroupOut, are checked as they
 		// are built; the scaling is awaited next; GroupOut checks `queued` last
@@ -209,7 +214,7 @@ func workersState(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.Princ
 			return
 		}
 		groups = append(groups, pyjson.Object{
-			{Key: "kind", Value: kind}, {Key: "queue", Value: workerQueues[kind]}, {Key: "queued", Value: queuedOut},
+			{Key: "kind", Value: kind}, {Key: "queue", Value: wk.queue}, {Key: "queued", Value: queuedOut},
 			{Key: "concurrency", Value: pyjson.Object{{Key: "key", Value: key}, {Key: "min", Value: min}, {Key: "max", Value: max},
 				{Key: "value", Value: value}, {Key: "applied", Value: applied}, {Key: "updated_at", Value: at}, {Key: "updated_by", Value: by}}},
 			{Key: "workers", Value: list},
@@ -271,7 +276,7 @@ func setScaling(d *Deps, put bool) deps.Handler {
 			return
 		}
 		var ps pyd.Params
-		kindV := ps.Path("kind", r.PathValue("kind"), pyd.Literal("run", "preview"))
+		kindV := ps.Path("kind", r.PathValue("kind"), pyd.Literal("run", "documents", "preview", "maintenance"))
 		var body *pyd.ModelValue
 		if put {
 			body = ps.Body(bodyOf(r), gatewaymodels.ScalingIn)

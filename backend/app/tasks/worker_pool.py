@@ -1,9 +1,9 @@
 """Worker pools sized from Admin → Workers, and the state every worker reports.
 
-The administrator sets how many processes a worker container runs: one value for
-the workers of the run queue, one for those of the preview queue
-(`workers.run_concurrency`, `workers.preview_concurrency`, settings from the panel:
-core/panel_settings.py). Every worker checks the value each `TICK` seconds and resizes
+The administrator sets how many processes a worker container runs, one value for each
+kind of worker (tasks/queues.py): `workers.run_concurrency`, `workers.documents_concurrency`,
+`workers.maintenance_concurrency`, `workers.preview_concurrency`, settings from the panel
+(core/panel_settings.py). Every worker checks the value each `TICK` seconds and resizes
 its own prefork pool. It grows at once; it shrinks by idle processes only, so a
 busy one finishes its task and goes at a later check. No task is interrupted and
 nothing restarts. With no value set, a worker keeps the size it started with
@@ -22,11 +22,12 @@ import logging
 import os
 import threading
 import time
-from typing import Any, Iterable
+from typing import Any
 
 from celery import bootsteps
 
 from app.core import panel_settings
+from app.tasks.queues import kind_of
 
 logger = logging.getLogger(__name__)
 
@@ -34,21 +35,12 @@ TICK = 10.0  # seconds between two checks: the settings are re-read as often
 TTL = 45  # seconds a worker's state lasts without being written again
 REGISTRY = "tabularia:workers"  # the names of the workers that reported
 KEY_PREFIX = "tabularia:worker:"
-PREVIEW_QUEUE = "preview"
-
-
-def kind_of(queues: Iterable[str]) -> str:
-    """'preview' for a worker serving only the preview queue, 'run' otherwise (a
-    worker on both queues is sized as a run worker)."""
-    names = set(queues)
-    return "preview" if names and names <= {PREVIEW_QUEUE} else "run"
 
 
 def target_size(kind: str, started_with: int) -> int:
     from app.core.config import get_settings
 
-    w = get_settings().workers
-    value = w.preview_concurrency if kind == "preview" else w.run_concurrency
+    value = getattr(get_settings().workers, f"{kind}_concurrency")
     return value if value > 0 else started_with
 
 

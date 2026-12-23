@@ -3,9 +3,9 @@
 At most one pod of each scalable component down at a time during voluntary
 disruptions (node drains, cluster upgrades): they move one by one. maxUnavailable
 rather than minAvailable, so that a component scaled to one replica is never
-blocked from moving. Beat is left out: it is a singleton with Recreate.
+blocked from moving. Beat and the maintenance worker are left out: one pod each, with Recreate.
 */}}
-{{- $components := list "gateway" "orchestrator" "engine" "worker" "preview-worker" "frontend" }}
+{{- $components := list "gateway" "orchestrator" "engine" "worker" "documents-worker" "preview-worker" "frontend" }}
 {{- if include "tabularia.egressProxyOn" . }}
 {{- $components = append $components "egress-proxy" }}
 {{- end }}

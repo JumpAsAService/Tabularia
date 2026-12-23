@@ -68,8 +68,8 @@ an environment variable, off by default so that development runs what is publish
 
 ```bash
 cd infrastructure
-WITH_MSSQL=true docker compose build backend worker preview-worker beat
-docker compose up -d backend worker preview-worker beat
+WITH_MSSQL=true docker compose build backend worker documents-worker preview-worker maintenance-worker beat
+docker compose up -d backend worker documents-worker preview-worker maintenance-worker beat
 ```
 
 ### b. Extend the published image
@@ -96,7 +96,7 @@ the `FROM` line and build again.
 ### c. Point your deployment at your image
 
 Push the image to your registry, then run it everywhere the backend image runs: the
-engine API, both workers and beat.
+engine API, every worker and beat.
 
 - **Docker Compose**: set `image:` of those four services to your image.
 - **Helm**: the chart joins `image.registry` with each component's repository. To

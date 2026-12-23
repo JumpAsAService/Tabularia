@@ -418,25 +418,25 @@ semantic:
   datasetMaxRows: 1000000
   datasetSeconds: 120
 
-# Pixel-perfect reports (docs/specs/reports.md): what one render may read and use. The run
-# workers render them (the `celery` queue, as the Viewer's exports): the pages are laid out by
+# Pixel-perfect reports (docs/specs/reports.md): what one render may read and use. The documents
+# workers render them (the `documents` queue, as the Viewer's exports): the pages are laid out by
 # a child process of the worker, the charts drawn by the chartRenderer sidecar below.
 reports:
   # The most rows a report reads from each of its datasets: one more stops the render and
   # names the dataset (aggregate it in SQL, or filter it). The report computes in columns
   # with DuckDB: a million rows take some 1.5 s and half a GiB of the worker's memory while
-  # it renders (measured; 10 million, 10 s and 2.2 GiB): with worker.concurrency renders at
-  # once, keep worker.resources.limits.memory above concurrency × that.
+  # it renders (measured; 10 million, 10 s and 2.2 GiB): with documentsWorker.concurrency renders at
+  # once, keep documentsWorker.resources.limits.memory above concurrency × that.
   maxRows: 3000000
   # The most pages of one report (with renderMemoryMb below: 1024 holds 200 with a margin).
   maxPages: 200
   # The memory and the time of the child process that lays the pages out (Typst). It needs
   # about 4.5 MiB a page of tables (the screen's SVG pages a little more): 1024 holds 200. For longer reports raise it,
-  # and worker.resources.limits.memory by as much for every render that may run at once
-  # (worker.concurrency).
+  # and documentsWorker.resources.limits.memory by as much for every render that may run at
+  # once (documentsWorker.concurrency).
   renderMemoryMb: 1024
   renderSeconds: 120
-  # ECharts drawn to SVG for the reports' charts: a sidecar of every run-worker pod, from the
+  # ECharts drawn to SVG for the reports' charts: a sidecar of every documents-worker pod, from the
   # frontend image, listening on 127.0.0.1 only — nothing outside the pod reaches it, so no
   # Service and no NetworkPolicy. A native sidecar (an init container that keeps running,
   # Kubernetes 1.29 or later): it starts before the worker and stops after it. false = no
@@ -675,7 +675,7 @@ worker:
     # CPU is a poor signal for queue workers — see README → Autoscaling.
     targetCPUUtilizationPercentage: 70
     # Scale on the queue instead, with KEDA (installed in the cluster): one more
-    # pod for every `listLength` tasks waiting in `celery`. Replaces the CPU HPA.
+    # pod for every `listLength` tasks waiting in `runs`. Replaces the CPU HPA.
     keda:
       enabled: false
       listLength: 5
@@ -688,6 +688,53 @@ worker:
     # The highest maxReplicas Admin → Workers may set (adminScaling): your budget
     # for this Deployment.
     panelMaxReplicas: 10
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  podAnnotations: {}
+
+# Reports, dashboards as PDF, exports, e-mails with documents: a person waits for them, so
+# they have a queue and a worker of their own and never stand behind a long run.
+documentsWorker:
+  replicaCount: 2
+  # Documents at once per pod. A report of `reports.maxRows` rows may take 1.5 GiB, and its
+  # pages reports.renderMemoryMb: keep the memory limit above concurrency × their sum.
+  concurrency: 2
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { memory: 6Gi }
+  # The parquet an export or a report reads, and the file it writes.
+  tmpSizeLimit: 20Gi
+  # An export of a large table takes as long as a run: as worker.terminationGracePeriodSeconds.
+  terminationGracePeriodSeconds: 3600
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+    # Queue-length scaling with KEDA on the `documents` list (see worker.autoscaling.keda).
+    keda:
+      enabled: false
+      listLength: 3
+      pollingInterval: 10
+      cooldownPeriod: 600
+    panelMaxReplicas: 6
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  podAnnotations: {}
+
+# The periodic clean-up (step cache, materialized copies, forgotten exports) and the storage's
+# figures for the metrics: short jobs on a queue of their own. One pod, one process: replicas
+# are not configurable.
+maintenanceWorker:
+  concurrency: 1
+  # Measured: 230 MiB at most, with every clean-up run.
+  resources:
+    requests: { cpu: 25m, memory: 256Mi }
+    limits: { memory: 512Mi }
+  tmpSizeLimit: 256Mi
+  terminationGracePeriodSeconds: 120
   nodeSelector: {}
   tolerations: []
   affinity: {}
@@ -729,8 +776,8 @@ previewWorker:
   affinity: {}
   podAnnotations: {}
 
-# The clock. Enqueues periodic jobs (cache eviction, storage stats); the workers
-# execute them. MUST stay at one replica: N beats enqueue everything N times.
+# The clock. Enqueues periodic jobs (cache eviction, storage stats); the maintenance
+# worker executes them. MUST stay at one replica: N beats enqueue everything N times.
 # Replicas are not configurable and the strategy is Recreate.
 beat:
   resources:
@@ -961,11 +1008,11 @@ networkPolicy:
   # allowed from it. Setting this alone also turns the egress policy on.
   egressNamespaces: []
 
-# Admin → Workers may change the minimum and maximum pods of the two worker
-# Deployments on this cluster. Off by default: it gives the gateway and the
-# orchestrator a service account of their own, allowed to read the two worker
-# Deployments and patch their two autoscalers — those objects, by name, and nothing
-# else. The bounds only exist with worker/previewWorker.autoscaling enabled (CPU
+# Admin → Workers may change the minimum and maximum pods of the run, documents
+# and preview workers on this cluster. Off by default: it gives the gateway and the
+# orchestrator a service account of their own, allowed to read the worker
+# Deployments and patch their autoscalers — those objects, by name, and nothing
+# else. The bounds only exist with worker/documentsWorker/previewWorker.autoscaling enabled (CPU
 # HPA or KEDA); without, the panel shows the pods read-only. What the panel sets is
 # kept applied: with GitOps, ignore those fields there (README → Scaling from the
 # admin panel).

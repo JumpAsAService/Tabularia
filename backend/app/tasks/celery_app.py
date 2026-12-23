@@ -6,6 +6,7 @@ from celery import Celery, Task
 from celery.signals import before_task_publish, task_postrun, task_revoked, worker_init, worker_process_init, worker_ready
 from app.core import panel_settings
 from app.core.config import get_settings, resolve_max_memory_per_child_kb, settings_from_env
+from app.tasks.queues import DOCUMENTS, MAINTENANCE, PREVIEW, RUNS
 from app.tasks.worker_pool import PoolFromPanel
 
 logger = logging.getLogger(__name__)
@@ -93,23 +94,36 @@ celery_app.conf.update(
     # task events for celery-exporter (metrics: active tasks, durations, outcomes)
     worker_send_task_events=True,
     task_send_sent_event=True,
-    # separate queues: the heavy runs on the default queue, the PREVIEWS on a dedicated
-    # queue served by a worker of its own (interactive, low latency), so they do not
-    # get stuck behind a long run holding the pool's slots.
-    task_default_queue="celery",
+    # one queue per kind of work, each with a worker of its own (tasks/queues.py): a long run
+    # holding its pool's slots stops neither a preview, nor the PDF a person waits for, nor
+    # the upkeep. What is not named here is a run or an import.
+    task_default_queue=RUNS,
     task_routes={
-        "app.tasks.jobs.preview_task": {"queue": "preview"},
-        "app.tasks.jobs.db_query_task": {"queue": "preview"},
+        "app.tasks.jobs.preview_task": {"queue": PREVIEW},
+        "app.tasks.jobs.db_query_task": {"queue": PREVIEW},
         # a report's parameter form waits for its choices as for a preview
-        "app.tasks.report_jobs.report_choices_task": {"queue": "preview"},
+        "app.tasks.report_jobs.report_choices_task": {"queue": PREVIEW},
         # a semantic model's check, compilation and questions are asked as a preview is
-        "app.tasks.semantic_jobs.semantic_task": {"queue": "preview"},
+        "app.tasks.semantic_jobs.semantic_task": {"queue": PREVIEW},
         # the read-ahead of a run's tables into the preview worker's local cache (the questions are asked there)
-        "app.tasks.semantic_jobs.warm_cache_task": {"queue": "preview"},
+        "app.tasks.semantic_jobs.warm_cache_task": {"queue": PREVIEW},
         # a contract's checks asked for by hand are as interactive as a preview; the one
         # on a saved script's output is a run's, as heavy as the data (exact names first)
-        "app.tasks.contract_jobs.check_before_publish_task": {"queue": "celery"},
-        "app.tasks.contract_jobs.*": {"queue": "preview"},
+        "app.tasks.contract_jobs.check_before_publish_task": {"queue": RUNS},
+        "app.tasks.contract_jobs.*": {"queue": PREVIEW},
+        # the documents and the exports, with the e-mails that carry them (they render reports)
+        "app.tasks.report_jobs.render_report_task": {"queue": DOCUMENTS},
+        "app.tasks.report_jobs.render_stat_report_task": {"queue": DOCUMENTS},
+        "app.tasks.report_jobs.render_model_report_task": {"queue": DOCUMENTS},
+        "app.tasks.report_jobs.render_dashboard_task": {"queue": DOCUMENTS},
+        "app.tasks.jobs.export_task": {"queue": DOCUMENTS},
+        "app.tasks.jobs.db_export_task": {"queue": DOCUMENTS},
+        "app.tasks.jobs.pushmail_task": {"queue": DOCUMENTS},
+        # what beat schedules below
+        "app.tasks.jobs.evict_cache_task": {"queue": MAINTENANCE},
+        "app.tasks.jobs.storage_stats_task": {"queue": MAINTENANCE},
+        "app.tasks.jobs.evict_matview_task": {"queue": MAINTENANCE},
+        "app.tasks.jobs.sweep_exports_task": {"queue": MAINTENANCE},
     },
 )
 
@@ -143,6 +157,10 @@ celery_app.conf.beat_schedule = {
         "schedule": 900.0,
     },
 }
+# a sweep nobody took before the next one is due is worth nothing: with no maintenance
+# worker they would pile up, and all run at once when it comes back
+for _entry in celery_app.conf.beat_schedule.values():
+    _entry["options"] = {"expires": _entry["schedule"]}
 
 
 def broker_lists(queue: str) -> list[str]:

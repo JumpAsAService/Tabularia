@@ -3632,7 +3632,7 @@ export default {
   "workers": {
     "navTitle": "Workers",
     "title": "Workers",
-    "lead": "The processes that run flows, imports and previews. The processes per worker change here and apply within {seconds} seconds, without restarts: a worker grows at once and shrinks only when a process is free, so no task is ever interrupted.",
+    "lead": "The processes that run flows, imports, documents and previews, each kind with its own queue. The processes per worker change here and apply within {seconds} seconds, without restarts: a worker grows at once and shrinks only when a process is free, so no task is ever interrupted.",
     "readOnly": "Only administrators can change them.",
     "lockedByEnv": "The panel is switched off by the environment (ENGINE__SETTINGS_PANEL=false): the processes per worker are changed in the environment.",
     "unknown": "The engine cannot read the workers' state right now: the list may be empty even though they are working.",
@@ -3650,9 +3650,17 @@ export default {
         "title": "Runs and imports",
         "lead": "Flow runs, database refreshes and output writes: the heavy work, on the queue «{queue}»."
       },
+      "documents": {
+        "title": "Documents and exports",
+        "lead": "Reports, dashboards as PDF, exports and e-mails with attachments, on a queue of their own («{queue}»): whoever waits for a file never stands behind a long run."
+      },
       "preview": {
         "title": "Previews",
         "lead": "The previews of the editor and the viewer, on a queue of their own («{queue}»), so they never wait behind a run."
+      },
+      "maintenance": {
+        "title": "Maintenance",
+        "lead": "The periodic clean-up of the cache and of the exports, on the queue «{queue}»: short jobs that take nobody else's place."
       }
     },
     "processes": {
@@ -3672,6 +3680,7 @@ export default {
       "title": "Pods",
       "compose": "On this installation the number of containers is changed outside the app, for example:",
       "chart": "On this cluster the chart's values set the pods (replicas or autoscaling); to change their bounds from here, enable adminScaling in the chart.",
+      "one": "One is enough: it only does short, periodic jobs.",
       "noAutoscaler": "Without autoscaling the chart sets the pods ({replicas}): enable autoscaling on these workers to change their bounds from here.",
       "hpa": "Autoscaling on CPU (HPA)",
       "keda": "Autoscaling on the queue «{queue}» (KEDA)",
@@ -3855,7 +3864,9 @@ export default {
       "orchestrator": "Orchestrator",
       "engine": "Engine API",
       "worker": "Run workers",
+      "documents_worker": "Document workers",
       "preview_worker": "Preview workers",
+      "maintenance_worker": "Maintenance worker",
       "beat": "Scheduler (beat)"
     },
     "units": {

@@ -364,7 +364,7 @@ kubectl get pods --namespace tabularia --watch
 ```
 
 Wait until every line shows STATUS `Running` and READY with its two numbers equal:
-`1/1`, and `2/2` for the worker, which runs the chart service beside it (5 to 15 minutes
+`1/1`, and `2/2` for the documents worker, which runs the chart service beside it (5 to 15 minutes
 the first time). Then press **Ctrl+C** to stop watching.
 
 **Open the door from your browser to Tabularia.** This command keeps running while you

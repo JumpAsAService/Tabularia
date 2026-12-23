@@ -51,6 +51,8 @@ engineApi:
   replicaCount: 1
 worker:
   replicaCount: 1
+documentsWorker:
+  replicaCount: 1
 previewWorker:
   replicaCount: 1
 frontend:

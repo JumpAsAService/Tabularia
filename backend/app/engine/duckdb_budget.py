@@ -68,7 +68,7 @@ def _container_cpus() -> int:
 
 
 def _queues(argv: list[str]) -> list[str]:
-    """The queues of the worker this process belongs to (`-Q celery`, `--queues=preview`);
+    """The queues of the worker this process belongs to (`-Q runs`, `--queues=preview`);
     a child of the pool has its worker's command line."""
     for i, arg in enumerate(argv):
         if arg in ("-Q", "--queues") and i + 1 < len(argv):
@@ -83,7 +83,8 @@ def _queues(argv: list[str]) -> list[str]:
 def processes() -> int:
     """The processes of this worker's pool: the panel's size for its queue when it set
     one, else the environment's concurrency (what the pool started with)."""
-    from app.tasks.worker_pool import kind_of, target_size
+    from app.tasks.queues import kind_of
+    from app.tasks.worker_pool import target_size
 
     started_with = max(1, get_settings().celery.worker_concurrency)
     return max(1, target_size(kind_of(_queues(sys.argv)), started_with))

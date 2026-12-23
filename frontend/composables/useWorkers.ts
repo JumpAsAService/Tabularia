@@ -3,7 +3,7 @@
 // processes per worker are engine settings (useEngineSettings saves them); the
 // bounds go to the cluster through the gateway.
 
-export type WorkerKind = 'run' | 'preview'
+export type WorkerKind = 'run' | 'documents' | 'preview' | 'maintenance'
 
 export interface WorkerState {
   name: string

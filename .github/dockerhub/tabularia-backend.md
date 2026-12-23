@@ -9,14 +9,16 @@ datasets, pixel-perfect reports and live dashboards. Permissions, data contracts
 and an audit trail come with it from the first day.
 
 **This image is the engine**: where the data is read, transformed and written. One image,
-four roles, chosen by the command:
+six roles, chosen by the command:
 
 | Role | Command | Replicas |
 |---|---|---|
 | Engine API — previews, the viewer, imports, exports | image default (`uvicorn` on port 8000) | any |
-| Run worker — flows, imports, exports, reports and dashboards rendered | `celery -A app.tasks.celery_app worker -E -Q celery --loglevel=info` | any |
+| Run worker — flows, imports | `celery -A app.tasks.celery_app worker -E -Q runs,celery --loglevel=info` | any |
+| Documents worker — reports, dashboards as PDF, exports | `celery -A app.tasks.celery_app worker -E -Q documents --loglevel=info` | any |
 | Preview worker — the editor's previews and the dashboards' tiles | `celery -A app.tasks.celery_app worker -E -Q preview --loglevel=info` | any |
-| Scheduler of the upkeep (cache sweep, metrics) | `celery -A app.tasks.celery_app beat --schedule /tmp/celerybeat-schedule --loglevel=info` | **exactly 1** |
+| Maintenance worker — cache sweep, metrics | `celery -A app.tasks.celery_app worker -E -Q maintenance --loglevel=info` | 1 |
+| Scheduler of the maintenance worker's jobs | `celery -A app.tasks.celery_app beat --schedule /tmp/celerybeat-schedule --loglevel=info` | **exactly 1** |
 
 The engine answers only the gateway: every request carries a token derived from the key the
 two share, and on Kubernetes a network policy closes it to everything else. A working
@@ -40,7 +42,7 @@ S3-compatible object storage.
   in the published image, for its licence: build with `--build-arg WITH_MSSQL=true`
   ([SQL Server](https://tabularia.org/docs/sqlserver/)).
 - **Reports**: the Typst compiler lays out the PDF pages; the charts come from the chart
-  service in the frontend image (a sidecar of the run workers on Kubernetes).
+  service in the frontend image (a sidecar of the documents workers on Kubernetes).
 
 Python and R code in flows does not run here: it runs in images of its own, built by
 Tabularia on Kubernetes from the environments an administrator defines.

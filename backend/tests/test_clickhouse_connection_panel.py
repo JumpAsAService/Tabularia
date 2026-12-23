@@ -122,7 +122,7 @@ def test_the_connection_waits_for_the_process_to_start_again():
     s = get_settings()
     assert (s.clickhouse_external.host, s.clickhouse_external.port) == ("ch.nuovo", 8443)
     item = panel_settings.BY_KEY["clickhouse_external.host"]
-    assert set(item.rollout) == {"engine", "worker", "preview-worker", "beat"}
+    assert set(item.rollout) == {"engine", "worker", "documents-worker", "preview-worker", "maintenance-worker", "beat"}
 
 
 def test_clickhouse_shows_available_when_the_panel_gives_it_a_host(monkeypatch):

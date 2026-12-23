@@ -1,8 +1,8 @@
 """How many exports a person has running or waiting: a cap, so that one person cannot hold
-the whole export queue (EXPORT__MAX_RUNNING_PER_PERSON).
+the whole queue of the documents (EXPORT__MAX_RUNNING_PER_PERSON).
 
 The exports, the SQL scripts' results and the documents (reports, dashboards) are
-written on the queue of the flows' runs, each for up to the tasks' time limit. Each one
+written on a queue of their own (`documents`), each for up to the tasks' time limit. Each one
 takes a place when it is queued (`admit`, from the engine's API) and gives it back when
 its task ends (`task_ended`, from the worker: Celery's task_postrun and task_revoked). A
 place a killed worker never gave back expires with the time the task could have lasted.
@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 _PREFIX = "dataprep:export:running:"
 # who each export belongs to, written when it starts (app/api/exports.py)
 OWNER_PREFIX = "dataprep:export:owner:"
-# the tasks that take a place: the export queue's
+# the tasks that take a place
 TASKS = frozenset({
     "app.tasks.jobs.export_task",
     "app.tasks.jobs.db_export_task",

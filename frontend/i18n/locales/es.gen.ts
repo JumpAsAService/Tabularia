@@ -3603,7 +3603,7 @@ export default {
   "workers": {
     "navTitle": "Workers",
     "title": "Workers",
-    "lead": "Los procesos que ejecutan flujos, importaciones y vistas previas. Los procesos por worker se cambian aquí y se aplican en {seconds} segundos, sin reinicios: un worker crece enseguida y solo disminuye cuando un proceso queda libre, así ninguna tarea se interrumpe.",
+    "lead": "Los procesos que ejecutan flujos, importaciones, documentos y vistas previas, cada tipo con su cola. Los procesos por worker se cambian aquí y se aplican en {seconds} segundos, sin reinicios: un worker crece enseguida y solo disminuye cuando un proceso queda libre, así ninguna tarea se interrumpe.",
     "readOnly": "Solo los administradores pueden cambiarlos.",
     "lockedByEnv": "El panel está desactivado por el entorno (ENGINE__SETTINGS_PANEL=false): los procesos por worker se cambian en el entorno.",
     "unknown": "El motor no puede leer el estado de los workers en este momento: la lista puede estar vacía aunque estén trabajando.",
@@ -3621,9 +3621,17 @@ export default {
         "title": "Ejecuciones e importaciones",
         "lead": "Ejecuciones de flujos, actualizaciones desde bases de datos y escrituras de salidas: el trabajo pesado, en la cola «{queue}»."
       },
+      "documents": {
+        "title": "Documentos y exportaciones",
+        "lead": "Informes, paneles en PDF, exportaciones y correos con adjuntos, en una cola propia («{queue}»): quien espera un archivo nunca queda detrás de una ejecución larga."
+      },
       "preview": {
         "title": "Vistas previas",
         "lead": "Las vistas previas del editor y del visor, en una cola propia («{queue}»), para que nunca esperen detrás de una ejecución."
+      },
+      "maintenance": {
+        "title": "Mantenimiento",
+        "lead": "La limpieza periódica de la caché y de las exportaciones, en la cola «{queue}»: tareas breves que no quitan sitio a nadie."
       }
     },
     "processes": {
@@ -3643,6 +3651,7 @@ export default {
       "title": "Pods",
       "compose": "En esta instalación el número de contenedores se cambia fuera de la aplicación, por ejemplo:",
       "chart": "En este clúster los pods los fijan los valores del chart (réplicas o autoescalado); para cambiar sus límites desde aquí, activa adminScaling en el chart.",
+      "one": "Con uno basta: solo hace tareas breves y periódicas.",
       "noAutoscaler": "Sin autoscaling, la chart fija los pods ({replicas}): activa el autoscaling en estos workers para cambiar sus límites desde aquí.",
       "hpa": "Autoscaling por CPU (HPA)",
       "keda": "Autoscaling por la cola «{queue}» (KEDA)",
@@ -3826,7 +3835,9 @@ export default {
       "orchestrator": "Orquestador",
       "engine": "API del motor",
       "worker": "Workers de ejecución",
+      "documents_worker": "Workers de documentos",
       "preview_worker": "Workers de vista previa",
+      "maintenance_worker": "Worker de mantenimiento",
       "beat": "Programador (beat)"
     },
     "units": {

@@ -320,6 +320,16 @@ guide's step 13, «Run it again», does the same.
 build that starts while the old orchestrator is still running fails with *Forbidden*
 (its service account no longer creates builds): **Build again** once the upgrade is done.
 
+**From 1.5.x to the next release:** the workers' queue `celery` becomes three: `runs`,
+`documents` and `maintenance`. The chart and the compose of `infrastructure/` have the two new
+workers; **a compose file or manifests of your own must be changed before the upgrade**: the
+run worker listens to `-Q runs,celery`, and two workers are added, `-Q documents` (with
+`REPORTS__CHART_URL` and the chart service) and `-Q maintenance` (one copy, one process).
+Without them no run starts, no report or export is made and nothing is cleaned up. The order
+does not matter: what is queued waits for its worker, and what the old release had left in
+`celery` is still executed. Going back to 1.5.x, let the queues empty first: its workers do not
+read the new ones.
+
 **From 1.2.0 to 1.2.1:** the migration step, then the engine API and the workers, then
 the gateways and orchestrators: the gateway's scripting environments and Container
 nodes call the engine's new `/scripts` endpoints. Nothing else depends on the order.
@@ -371,7 +381,7 @@ below, gateway first, is for an upgrade from 1.0.x.
    every tile shows numbers, a click on a bar filters the others, **PDF** downloads
    what is on the screen. Open **Analysis → Reports** and a report («Margin review»): its pages
    show with their charts (a report with charts that fails saying the chart service
-   does not answer means the run workers' `chart-renderer` sidecar, or the Compose
+   does not answer means the documents workers' `chart-renderer` sidecar (the run workers' up to 1.5), or the Compose
    service, is not running), and PDF and Excel download. Where an AI model is enabled, add an AI
    comment to a copy of a dashboard and **Try it**: a text marked as written by AI, or a
    line saying why there is none. Where scripting is on, open a notebook's app: it opens

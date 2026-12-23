@@ -27,10 +27,11 @@ import (
 )
 
 // rolloutOrder is settings_rollout.ORDER: the orchestrator, which runs a rollout, last.
-var rolloutOrder = []string{"worker", "preview-worker", "beat", "engine", "gateway", "orchestrator"}
+var rolloutOrder = []string{"worker", "documents-worker", "preview-worker", "maintenance-worker", "beat", "engine", "gateway", "orchestrator"}
 
 // rolloutCompose is settings_rollout.COMPOSE.
-var rolloutCompose = map[string]string{"worker": "worker", "preview-worker": "preview-worker", "beat": "beat", "engine": "backend",
+var rolloutCompose = map[string]string{"worker": "worker", "documents-worker": "documents-worker", "preview-worker": "preview-worker",
+	"maintenance-worker": "maintenance-worker", "beat": "beat", "engine": "backend",
 	"gateway": "gateway", "orchestrator": "gateway"}
 
 const envOnlySettings = "On this installation the settings can only be changed in the environment (ENGINE__SETTINGS_PANEL=false)"
@@ -258,7 +259,7 @@ func rolloutStatus(ctx context.Context, d *Deps, full bool) (pyjson.Object, erro
 	if err := rs.Err(); err != nil {
 		return nil, err
 	}
-	// the six components' pods read together, not one after the other
+	// the components' pods read together, not one after the other
 	type read struct {
 		pods []any
 		err  error

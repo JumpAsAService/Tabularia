@@ -97,6 +97,14 @@ worker:
   tmpSizeLimit: 100Gi
   terminationGracePeriodSeconds: 3600
 
+documentsWorker:
+  replicaCount: 2
+  concurrency: 2
+  resources:
+    requests: { cpu: 500m, memory: 1Gi }
+    limits: { memory: 6Gi }
+  tmpSizeLimit: 20Gi
+
 previewWorker:
   replicaCount: 2
   concurrency: 4

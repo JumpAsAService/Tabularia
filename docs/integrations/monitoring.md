@@ -51,16 +51,17 @@ the workers need no metrics endpoint of their own, and **every engine replica re
 same totals**. Aggregate them with `max`, not `sum` (the examples below do). If Valkey
 loses its data, the totals start again from zero.
 
-The storage sizes are measured by the scheduler (`beat`) every
+The storage sizes are measured by the maintenance worker, asked by the scheduler (`beat`) every
 `METRICS__STORAGE_STATS_INTERVAL_SECONDS` (60 by default), a listing of the four prefixes.
 
 ### Celery workers
 
-The run and preview workers expose no HTTP endpoint. They send Celery task events (they
+The workers expose no HTTP endpoint. They send Celery task events (they
 start with `-E`), which a Celery exporter reads from the broker and turns into metrics:
-tasks running per worker, task durations, outcomes, queue length. The two queues are
-`celery` (runs, database imports, exports) and `preview` (the previews of the editor and
-the Viewer).
+tasks running per worker, task durations, outcomes, queue length. The queues are
+`runs` (runs, database imports), `documents` (reports, dashboards as PDF, exports, e-mails
+with documents), `preview` (the previews of the editor and the Viewer) and `maintenance`
+(the periodic clean-up). `celery`, the queue of the releases up to 1.5, stays empty.
 
 ### The pages in the interface
 
@@ -80,7 +81,7 @@ the Viewer).
 - **Workers** (a section of **Administration**) shows the processes of each worker and
   changes how many there are, within seconds and without restarts; on Kubernetes, with
   `adminScaling.enabled` and the workers' autoscaling on, also the minimum and maximum
-  pods of the two worker Deployments.
+  pods of the run, documents and preview workers.
 - **Cluster** shows, on Kubernetes, the pods of Tabularia and of its users' code, their
   state and restarts, CPU and memory against their limits (with metrics-server in the
   cluster) and the warning events. On Docker Compose the page says it has nothing to show.

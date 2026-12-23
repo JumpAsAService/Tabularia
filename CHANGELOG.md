@@ -32,6 +32,15 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   that runs sends a light from a finished step to the next; a job goes up from the ones waiting to the ones running;
   «Arrange» slides the tables of a semantic model; a column a step adds is tinted for a moment; the test of a
   connection draws its tick. Not from the keyboard, and not under reduced motion.
+- **A report or an export no longer waits behind a long run.** The workers' queue is split in three: `runs`
+  (runs, imports), `documents` (reports, dashboards as PDF, exports, e-mails with documents) and `maintenance`
+  (the periodic clean-up), each with its worker; the previews keep theirs. The chart adds `documentsWorker`
+  (two pods, as the run workers, with an autoscaler and its place in Administration → Workers) and
+  `maintenanceWorker` (one small pod); Compose adds `documents-worker` and `maintenance-worker`. The charts'
+  sidecar moves to the documents workers. A periodic job nobody took expires instead of piling up.
+  **Upgrade note:** a compose file or manifests of your own must have the run worker listen to
+  `-Q runs,celery` and add the two workers, or nothing is executed
+  ([release checklist](docs/deploy/release-checklist.md)).
 - The time limit of a model's read stops the query on an external ClickHouse and on chDB too, where it
   used to run on to its own end.
 - The choices of a parameter that read a semantic model no longer hold up the other requests of the API;

@@ -60,12 +60,12 @@ One expandable box per component. `↻` = family 2, with the components rolled o
 
 | Group | Settings |
 |---|---|
-| Workers and runs | `CELERY__TASK_TIME_LIMIT`, `CELERY__TASK_SOFT_TIME_LIMIT`; ↻ worker, preview-worker: `CELERY__MAX_TASKS_PER_CHILD`, `CELERY__MAX_MEMORY_PER_CHILD_KB`, `CELERY__MAX_MEMORY_HEADROOM_FRAC`, `CELERY__MAX_MEMORY_PER_CHILD_FALLBACK_KB`, `CELERY__MAX_MEMORY_PER_CHILD_FLOOR_KB` (processes per worker: Administration → Workers) |
+| Workers and runs | `CELERY__TASK_TIME_LIMIT`, `CELERY__TASK_SOFT_TIME_LIMIT`; ↻ every worker: `CELERY__MAX_TASKS_PER_CHILD`, `CELERY__MAX_MEMORY_PER_CHILD_KB`, `CELERY__MAX_MEMORY_HEADROOM_FRAC`, `CELERY__MAX_MEMORY_PER_CHILD_FALLBACK_KB`, `CELERY__MAX_MEMORY_PER_CHILD_FLOOR_KB` (processes per worker: Administration → Workers) |
 | Step cache | `CACHE__TTL_SECONDS`, `CACHE__MAX_STEP_ROWS`; ↻ beat: `CACHE__SWEEP_INTERVAL_SECONDS`, `METRICS__STORAGE_STATS_INTERVAL_SECONDS` |
 | Dashboards | `DASHBOARDS__CACHE_SECONDS`, `DASHBOARDS__CACHE_TILE_BYTES`, `DASHBOARDS__CACHE_VALKEY_BYTES`, `DASHBOARDS__CACHE_BUCKET_BYTES` |
-| Embedded engines ↻ worker, preview-worker | `CHDB_MAX_MEMORY_USAGE`, `CHDB_MAX_BYTES_BEFORE_EXTERNAL_GROUP_BY`, `CHDB_MAX_BYTES_BEFORE_EXTERNAL_SORT`, `CHDB_MAX_BYTES_IN_JOIN`, `ENGINE_MAX_CROSS_JOIN_ROWS` |
+| Embedded engines ↻ worker, documents-worker, preview-worker | `CHDB_MAX_MEMORY_USAGE`, `CHDB_MAX_BYTES_BEFORE_EXTERNAL_GROUP_BY`, `CHDB_MAX_BYTES_BEFORE_EXTERNAL_SORT`, `CHDB_MAX_BYTES_IN_JOIN`, `ENGINE_MAX_CROSS_JOIN_ROWS` |
 | Engine API ↻ engine | `APP__ENGINE_API_THREADS`, `PREVIEW_TIMEOUT_SECONDS` |
-| ClickHouse connection ↻ engine, worker, preview-worker, beat | `CLICKHOUSE_EXTERNAL__HOST`, `…__PORT`, `…__SECURE`, `…__DATABASE`, `…__USERNAME`, `…__PASSWORD`, `…__AI_USERNAME`, `…__AI_PASSWORD`, `…__TRANSPORT`, `…__S3_ENDPOINT`, `…__S3_NAMED_COLLECTION`, `…__MATERIALIZE_DATABASE` |
+| ClickHouse connection ↻ engine, every worker, beat | `CLICKHOUSE_EXTERNAL__HOST`, `…__PORT`, `…__SECURE`, `…__DATABASE`, `…__USERNAME`, `…__PASSWORD`, `…__AI_USERNAME`, `…__AI_PASSWORD`, `…__TRANSPORT`, `…__S3_ENDPOINT`, `…__S3_NAMED_COLLECTION`, `…__MATERIALIZE_DATABASE` |
 | External ClickHouse (when configured) | `CLICKHOUSE_EXTERNAL__CONNECT_TIMEOUT`, `…__MAX_EXECUTION_TIME`, `…__PARQUET_SCAN_MAX_THREADS`, `…__MATERIALIZE_MIN_ROWS`, `…__MATERIALIZE_MODEL_MIN_ROWS`, `…__MATERIALIZE_TTL_SECONDS` |
 | BigQuery (when configured) | `BIGQUERY__MAXIMUM_BYTES_BILLED` |
 | Imports | `INGEST__PARQUET_ROW_GROUP_ROWS`, `INGEST__DB_READ_TIMEOUT_SECONDS` |
@@ -91,7 +91,7 @@ to shorten the trail of what administrators do: the installer decides).
 
 **The owner's decision (2026-11-02): configuring everything from Administration is
 worth it, the ClickHouse server included.** The connection's items are engine settings of
-family 2 (`rollout`: engine, worker, preview-worker, beat), with three kinds the panel did
+family 2 (`rollout`: engine, every worker, beat), with three kinds the panel did
 not have: `str` (a text with a shape: host, name, url, user; `optional` when it may be
 empty), `choice` (the transport) and `secret` (the passwords).
 

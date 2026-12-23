@@ -49,8 +49,9 @@ Deployments at the same time.
   dropped in the same release; see [database migrations](../database-migrations.md)).
   That is what lets the old and the new pods serve side by side for a minute.
 - **The workers** stop taking tasks and finish the one in progress before stopping, up to
-  `worker.terminationGracePeriodSeconds` (one hour) and
-  `previewWorker.terminationGracePeriodSeconds` (two minutes). A run longer than that is
+  `worker.terminationGracePeriodSeconds` and `documentsWorker.terminationGracePeriodSeconds`
+  (one hour), `previewWorker.terminationGracePeriodSeconds` and
+  `maintenanceWorker.terminationGracePeriodSeconds` (two minutes). A run longer than that is
   cut and marked failed.
 - **Beat** is a single pod: the old one stops before the new one starts, a pause of a few
   seconds in the periodic housekeeping.

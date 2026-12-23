@@ -60,18 +60,22 @@ type JobsConfig struct {
 // (internal/settings, settings_jobs.go): these are then the environment's.
 type KubeJobsConfig struct {
 	// KubernetesSettings
-	Namespace                string // empty = the pod's own (NamespaceFile)
-	NamespaceFile            string
-	RunWorkerDeployment      string
-	RunWorkerAutoscaler      string // "hpa/<name>" | "scaledobject/<name>" | ""
-	RunWorkerMaxReplicas     int64
-	PreviewWorkerDeployment  string
-	PreviewWorkerAutoscaler  string
-	PreviewWorkerMaxReplicas int64
-	Timeout                  float64 // kubernetes.timeout_seconds
-	Rollout                  bool
-	Release                  string
-	AppName                  string
+	Namespace                   string // empty = the pod's own (NamespaceFile)
+	NamespaceFile               string
+	RunWorkerDeployment         string
+	RunWorkerAutoscaler         string // "hpa/<name>" | "scaledobject/<name>" | ""
+	RunWorkerMaxReplicas        int64
+	PreviewWorkerDeployment     string
+	PreviewWorkerAutoscaler     string
+	PreviewWorkerMaxReplicas    int64
+	DocumentsWorkerDeployment   string
+	DocumentsWorkerAutoscaler   string
+	DocumentsWorkerMaxReplicas  int64
+	MaintenanceWorkerDeployment string  // no autoscaler: one pod
+	Timeout                     float64 // kubernetes.timeout_seconds
+	Rollout                     bool
+	Release                     string
+	AppName                     string
 
 	// ScriptsSettings
 	RegistryInsecure     bool
@@ -139,6 +143,10 @@ func loadKubeJobs(r *reader) KubeJobsConfig {
 		PreviewWorkerDeployment:     r.str("KUBERNETES__PREVIEW_WORKER_DEPLOYMENT", ""),
 		PreviewWorkerAutoscaler:     r.str("KUBERNETES__PREVIEW_WORKER_AUTOSCALER", ""),
 		PreviewWorkerMaxReplicas:    int64(r.integer("KUBERNETES__PREVIEW_WORKER_MAX_REPLICAS", 8, 1, 0)),
+		DocumentsWorkerDeployment:   r.str("KUBERNETES__DOCUMENTS_WORKER_DEPLOYMENT", ""),
+		DocumentsWorkerAutoscaler:   r.str("KUBERNETES__DOCUMENTS_WORKER_AUTOSCALER", ""),
+		DocumentsWorkerMaxReplicas:  int64(r.integer("KUBERNETES__DOCUMENTS_WORKER_MAX_REPLICAS", 6, 1, 0)),
+		MaintenanceWorkerDeployment: r.str("KUBERNETES__MAINTENANCE_WORKER_DEPLOYMENT", ""),
 		Timeout:                     r.float("KUBERNETES__TIMEOUT_SECONDS", 10),
 		Rollout:                     r.boolean("KUBERNETES__ROLLOUT", false),
 		Release:                     r.str("KUBERNETES__RELEASE", ""),

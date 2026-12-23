@@ -18,6 +18,15 @@ func TestTargetAndCheck(t *testing.T) {
 	if prev.Autoscaler != "" || prev.Floor() != 1 {
 		t.Fatalf("preview = %+v", prev)
 	}
+	docs, err := TargetOf(config.KubeJobsConfig{DocumentsWorkerAutoscaler: "scaledobject/d", DocumentsWorkerDeployment: "d", DocumentsWorkerMaxReplicas: 6}, "documents")
+	if err != nil || docs != (ScalingTarget{"documents", "d", "scaledobject", "d", 6}) || docs.Floor() != 0 {
+		t.Fatalf("documents = %+v %v", docs, err)
+	}
+	// the upkeep's one pod: shown, never scaled from the panel
+	upkeep, err := TargetOf(config.KubeJobsConfig{MaintenanceWorkerDeployment: "m"}, "maintenance")
+	if err != nil || upkeep.Deployment != "m" || upkeep.Autoscaler != "" || Check(upkeep, 1, 1) == nil {
+		t.Fatalf("maintenance = %+v %v", upkeep, err)
+	}
 	if _, err := TargetOf(cfg, "x"); err == nil {
 		t.Error("an unknown kind: an error expected")
 	}

@@ -58,7 +58,7 @@ class Timer:
 
 
 class Consumer:
-    def __init__(self, processes=2, busy=0, queues=("celery",), name="celery@w1"):
+    def __init__(self, processes=2, busy=0, queues=("runs", "celery"), name="celery@w1"):
         self.pool, self.hostname = Pool(processes, busy), name
         self.app, self.controller, self.timer = App(queues), Controller(), Timer()
         self.prefetch = []
@@ -67,10 +67,10 @@ class Consumer:
         self.prefetch.append(delta)
 
 
-def test_a_worker_on_the_preview_queue_only_is_a_preview_worker():
-    assert kind_of(["preview"]) == "preview"
-    assert kind_of(["celery"]) == "run"
-    assert kind_of(["celery", "preview"]) == "run"
+def test_a_worker_on_one_queue_is_of_its_kind_and_on_several_a_run_worker():
+    assert [kind_of([q]) for q in ("preview", "documents", "maintenance", "runs")] == ["preview", "documents", "maintenance", "run"]
+    assert kind_of(["runs", "celery"]) == "run"  # the run workers, with the queue of up to 1.5.4
+    assert kind_of(["runs", "documents", "maintenance", "preview"]) == "run"
     assert kind_of([]) == "run"
 
 
@@ -197,10 +197,27 @@ def test_the_engine_api_lists_the_workers_and_the_queues(monkeypatch):
     from app.api.routes import workers as route
 
     report({"name": "celery@a", "processes": 2})
-    monkeypatch.setattr(route, "_queued", lambda: {"celery": 3, "preview": 0})
+    monkeypatch.setattr(route, "_queued", lambda: {"runs": 3, "preview": 0})
     out = route.workers()
     assert [w["name"] for w in out["workers"]] == ["celery@a"]
-    assert out["queued"] == {"celery": 3, "preview": 0} and out["tick_seconds"] == worker_pool.TICK
+    assert out["queued"] == {"runs": 3, "preview": 0} and out["tick_seconds"] == worker_pool.TICK
+
+
+def test_what_an_older_engine_left_in_the_old_queue_counts_with_the_runs(monkeypatch):
+    import redis
+
+    from app.api.routes import workers as route
+
+    lengths = {"runs": 2, "celery": 3, "documents": 1}
+    monkeypatch.setattr(redis, "from_url", lambda *a, **kw: type("R", (), {"llen": lambda self, k: lengths.get(k, 0)})())
+    assert route._queued() == {"runs": 5, "documents": 1, "maintenance": 0, "preview": 0}
+
+
+@pytest.mark.parametrize("kind", ["run", "documents", "maintenance", "preview"])
+def test_every_kind_has_a_size_of_its_own(kind):
+    panel_settings.write({f"workers.{kind}_concurrency": 7})
+    assert {k: target_size(k, 2) for k in ("run", "documents", "maintenance", "preview")} == {
+        k: 7 if k == kind else 2 for k in ("run", "documents", "maintenance", "preview")}
 
 
 @pytest.mark.parametrize("value", [0, 33])

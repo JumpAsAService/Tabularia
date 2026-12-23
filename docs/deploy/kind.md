@@ -539,7 +539,7 @@ done
 kubectl get pods --namespace tabularia --watch
 ```
 
-When every pod is `Running` and ready (`1/1`; `2/2` for the two `worker` pods, which carry
+When every pod is `Running` and ready (`1/1`; `2/2` for the two `documents-worker` pods, which carry
 the chart service next to the worker), after a minute or two, press Ctrl+C and open
 **http://localhost:8080** (on Windows, in the browser of Windows). Sign in with `$ADMIN_EMAIL` and `$ADMIN_PASSWORD`.
 
@@ -735,7 +735,7 @@ Reload Explore. The `Sample` folder holds:
 | Two reports | **Analysis → Reports**, or `Sample` in Explore | *Margin review*: two pages, 2025 against 2024, with a list of categories and the months; *Agent scorecard*: three pages, with an Area list and an Agent list that follows it. **PDF** and **Excel** download them, **Edit** opens them in the designer: [what to look at in them](../capabilities/reports.md#the-sample-reports) |
 | A dashboard | **Analysis → Dashboards**, or `Sample` in Explore | *Sales overview*: [tiles that answer a click](../capabilities/dashboards.md#example-sales-overview) |
 
-The reports draw their charts with the chart service, a sidecar of the worker pods: if one says
+The reports draw their charts with the chart service, a sidecar of the `documents-worker` pods: if one says
 the service does not answer, those pods are not ready yet. As on Docker Compose, the folder has no
 permissions on it: other people see it once the administrator shares it. A colleague's
 account starts with their [personal folder](../governance/permissions.md#personal-folders)

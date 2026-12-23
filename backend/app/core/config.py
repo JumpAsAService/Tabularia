@@ -166,12 +166,15 @@ def cgroup_mem_used_bytes() -> Optional[int]:
 # Workers: processes per worker container
 # ─────────────────────────────────────────────────────────────────────────────
 class WorkersSettings(BaseModel):
-    # env: WORKERS__RUN_CONCURRENCY / WORKERS__PREVIEW_CONCURRENCY — processes per
-    # worker container, for the run queue (`celery`) and for the preview queue.
+    # env: WORKERS__RUN_CONCURRENCY / WORKERS__DOCUMENTS_CONCURRENCY /
+    # WORKERS__MAINTENANCE_CONCURRENCY / WORKERS__PREVIEW_CONCURRENCY — processes per
+    # worker container, for each kind of worker (app/tasks/queues.py).
     # Usually set from Admin → Workers: every worker resizes its pool within seconds,
     # without stopping the tasks it is running (app/tasks/worker_pool.py).
     # 0 = keep the size the container started with (CELERY__WORKER_CONCURRENCY).
     run_concurrency: int = 0
+    documents_concurrency: int = 0
+    maintenance_concurrency: int = 0
     preview_concurrency: int = 0
 
 

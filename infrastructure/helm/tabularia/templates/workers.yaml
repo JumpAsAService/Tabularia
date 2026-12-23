@@ -1,22 +1,33 @@
 {{/*
-The three Celery roles. They share one template because they must share one
+The Celery roles. They share one template because they must share one
 configuration; only the command, the queue and the sizing differ.
 
-  worker         — runs, database refreshes, output writes, exports and reports. The
-                   heavy one; with the reports' chart service as a sidecar.
-  preview-worker — interactive previews on their own queue, so a preview never
-                   queues behind a long run.
-  beat           — the clock. Enqueues periodic jobs; the workers execute them.
+  worker             — runs, database refreshes, output writes. The heavy one.
+  documents-worker   — reports, dashboards, exports, e-mails with documents: a person
+                       waits for them, so they never queue behind a long run. With
+                       the reports' chart service as a sidecar.
+  preview-worker     — interactive previews on their own queue.
+  maintenance-worker — the periodic clean-up beat enqueues: short and light, one pod.
+  beat               — the clock. Enqueues periodic jobs; the maintenance worker
+                       executes them.
 
-Both workers scale horizontally. Beat MUST NOT: it is a singleton, because N
+The first three scale horizontally. Beat MUST NOT: it is a singleton, because N
 beats enqueue every periodic job N times.
 */}}
 {{- include "tabularia.celeryDeployment" (dict
       "root" $
       "role" "worker"
       "cfg" .Values.worker
+      "command" (list "celery" "-A" "app.tasks.celery_app" "worker" "-E" "-Q" "runs,celery" "--loglevel=info")
+   ) }}
+{{- /* `celery` is the queue of up to 1.5.4: what an older engine sent before the upgrade. For one release. */}}
+---
+{{ include "tabularia.celeryDeployment" (dict
+      "root" $
+      "role" "documents-worker"
+      "cfg" .Values.documentsWorker
       "chartRenderer" true
-      "command" (list "celery" "-A" "app.tasks.celery_app" "worker" "-E" "-Q" "celery" "--loglevel=info")
+      "command" (list "celery" "-A" "app.tasks.celery_app" "worker" "-E" "-Q" "documents" "--loglevel=info")
    ) }}
 ---
 {{ include "tabularia.celeryDeployment" (dict
@@ -24,6 +35,14 @@ beats enqueue every periodic job N times.
       "role" "preview-worker"
       "cfg" .Values.previewWorker
       "command" (list "celery" "-A" "app.tasks.celery_app" "worker" "-E" "-Q" "preview" "--loglevel=info")
+   ) }}
+---
+{{ include "tabularia.celeryDeployment" (dict
+      "root" $
+      "role" "maintenance-worker"
+      "cfg" .Values.maintenanceWorker
+      "singleton" true
+      "command" (list "celery" "-A" "app.tasks.celery_app" "worker" "-E" "-Q" "maintenance" "--loglevel=info")
    ) }}
 ---
 {{ include "tabularia.celeryDeployment" (dict

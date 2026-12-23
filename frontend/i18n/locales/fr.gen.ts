@@ -3603,7 +3603,7 @@ export default {
   "workers": {
     "navTitle": "Workers",
     "title": "Workers",
-    "lead": "Les processus qui exécutent les flux, les imports et les aperçus. Le nombre de processus par worker se change ici et s'applique en {seconds} secondes, sans redémarrage : un worker grandit tout de suite et ne diminue que lorsqu'un processus est libre, si bien qu'aucune tâche n'est interrompue.",
+    "lead": "Les processus qui exécutent les flux, les imports, les documents et les aperçus, chaque type avec sa file. Le nombre de processus par worker se change ici et s'applique en {seconds} secondes, sans redémarrage : un worker grandit tout de suite et ne diminue que lorsqu'un processus est libre, si bien qu'aucune tâche n'est interrompue.",
     "readOnly": "Seuls les administrateurs peuvent les modifier.",
     "lockedByEnv": "Le panneau est désactivé par l'environnement (ENGINE__SETTINGS_PANEL=false) : les processus par worker se changent dans l'environnement.",
     "unknown": "Le moteur ne parvient pas à lire l'état des workers pour l'instant : la liste peut être vide même s'ils travaillent.",
@@ -3621,9 +3621,17 @@ export default {
         "title": "Exécutions et imports",
         "lead": "Exécutions des flux, rafraîchissements depuis les bases de données et écritures des sorties : le travail lourd, sur la file « {queue} »."
       },
+      "documents": {
+        "title": "Documents et exports",
+        "lead": "Rapports, tableaux de bord en PDF, exports et e-mails avec pièces jointes, sur une file à part (« {queue} ») : qui attend un fichier ne reste jamais derrière une longue exécution."
+      },
       "preview": {
         "title": "Aperçus",
         "lead": "Les aperçus de l'éditeur et du visualiseur, sur une file à part (« {queue} »), pour ne jamais attendre derrière une exécution."
+      },
+      "maintenance": {
+        "title": "Maintenance",
+        "lead": "Le nettoyage périodique du cache et des exports, sur la file « {queue} » : des tâches courtes qui ne prennent la place de personne."
       }
     },
     "processes": {
@@ -3643,6 +3651,7 @@ export default {
       "title": "Pods",
       "compose": "Sur cette installation, le nombre de conteneurs se change en dehors de l'application, par exemple :",
       "chart": "Sur ce cluster, les pods sont fixés par les valeurs du chart (réplicas ou autoscaling) ; pour modifier leurs limites d'ici, activez adminScaling dans le chart.",
+      "one": "Un seul suffit : il ne fait que des tâches courtes et périodiques.",
       "noAutoscaler": "Sans autoscaling, la chart fixe les pods ({replicas}) : activez l'autoscaling sur ces workers pour en changer les bornes d'ici.",
       "hpa": "Autoscaling sur le CPU (HPA)",
       "keda": "Autoscaling sur la file « {queue} » (KEDA)",
@@ -3826,7 +3835,9 @@ export default {
       "orchestrator": "Orchestrateur",
       "engine": "API du moteur",
       "worker": "Workers d'exécution",
+      "documents_worker": "Workers des documents",
       "preview_worker": "Workers d'aperçu",
+      "maintenance_worker": "Worker de maintenance",
       "beat": "Planificateur (beat)"
     },
     "units": {

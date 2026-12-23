@@ -37,8 +37,10 @@ certificate authority), follow [A company-like cluster on one computer](kind.md)
 | Orchestrator (the gateway's background work) | `gateway-go/Dockerfile` | image default, `APP__ROLE=orchestrator` | none | 1, or more for failover |
 | AI service (assistant, SQL parsing, first administrator) | `gateway/Dockerfile`, see [Gateway image](#gateway-image-gatewaydockerfile) | `uvicorn app.main:app`, `APP__ROLE=ai` | internal only | 1, or more for failover |
 | Engine API | `backend/Dockerfile`, see [Backend image](#backend-image-backenddockerfile) | image default | **internal only** | N |
-| Run worker | `backend/Dockerfile` | `celery -A app.tasks.celery_app worker -E -Q celery --loglevel=info` | none | N |
+| Run worker | `backend/Dockerfile` | `celery -A app.tasks.celery_app worker -E -Q runs,celery --loglevel=info` | none | N |
+| Documents worker (reports, PDFs, exports) | `backend/Dockerfile`, with the chart service beside it | `celery -A app.tasks.celery_app worker -E -Q documents --loglevel=info` | none | N |
 | Preview worker | `backend/Dockerfile` | `celery -A app.tasks.celery_app worker -E -Q preview --loglevel=info` | none | N |
+| Maintenance worker (periodic clean-up) | `backend/Dockerfile` | `celery -A app.tasks.celery_app worker -E -Q maintenance --loglevel=info` | none | 1 |
 | Celery beat | `backend/Dockerfile` | `celery -A app.tasks.celery_app beat --schedule /tmp/celerybeat-schedule --loglevel=info` | none | **exactly 1** |
 | Data API pods *(optional, one Deployment per active data API, made by the orchestrator)* | `gateway-go/dataapi/Dockerfile` | image default | through the ingress, `/data/{address}/` only | the data API's runtime |
 | PostgreSQL | managed service recommended | — | internal | — |
@@ -271,8 +273,9 @@ and the kubelet evicts the pod.
 
 | Role | What lands in `/tmp` | Size for |
 |---|---|---|
-| Engine API | uploaded files and their parquet conversion, CSV/Excel exports | largest upload or export |
+| Engine API | uploaded files and their parquet conversion | largest upload |
 | Run worker | source parquet for in-process engines, database refresh results, data written to database or S3 outputs | largest dataset |
+| Documents worker | the parquet a report or an export reads, the file it writes | largest export |
 | Preview worker | source parquet for in-process engines | largest source |
 | Beat | its schedule file | a few KB |
 
@@ -303,7 +306,7 @@ applies unchanged.
 - **Graceful shutdown.** A run can last up to the Celery task limit (3600 s). On
   `SIGTERM` a worker stops taking tasks and waits for the running ones; with Kubernetes'
   default `terminationGracePeriodSeconds: 30`, every deploy would kill in-flight runs
-  (the chart sets 3600 s for the run workers, 120 s for the preview workers). Tasks are not
+  (the chart sets 3600 s for the run and documents workers, 120 s for the preview and maintenance workers). Tasks are not
   redelivered (`acks_late` is off, on purpose: outputs in append mode are not
   idempotent). Keep the grace period above the task limit (raised from Administration →
   Settings too), or accept that deploys interrupt the longer runs.

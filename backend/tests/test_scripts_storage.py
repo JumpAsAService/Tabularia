@@ -230,7 +230,7 @@ def test_the_evaluation_of_a_scripts_output_goes_to_the_runs_queue():
     def queue(name):
         return celery_app.amqp.router.route({}, name)["queue"].name
 
-    assert queue("app.tasks.contract_jobs.check_before_publish_task") == "celery"
+    assert queue("app.tasks.contract_jobs.check_before_publish_task") == "runs"
     assert queue("app.tasks.contract_jobs.evaluate_contract_task") == "preview"
 
 

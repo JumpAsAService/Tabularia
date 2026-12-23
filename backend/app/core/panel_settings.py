@@ -83,10 +83,13 @@ class Item:
         return self.env_name or f"{self.section.upper()}__{self.field.upper()}"
 
 
-WORKERS = ("worker", "preview-worker")
+# every worker recycles its processes; those that compute also open the embedded engines
+WORKERS = ("worker", "documents-worker", "preview-worker", "maintenance-worker")
+COMPUTE = ("worker", "documents-worker", "preview-worker")
 # every process that may open the external ClickHouse: previews and the viewer (engine,
-# preview-worker), runs (worker), the copies' sweep (beat)
-CLICKHOUSE = ("engine", "worker", "preview-worker", "beat")
+# preview-worker), runs (worker), exports (documents-worker), the copies' sweep
+# (maintenance-worker, scheduled by beat)
+CLICKHOUSE = ("engine", "worker", "documents-worker", "preview-worker", "maintenance-worker", "beat")
 
 # the shapes of a text item: a host without scheme or path (the port has a field of its
 # own), a name ClickHouse takes without quoting surprises, an http(s) address, a user name
@@ -185,20 +188,22 @@ ITEMS: tuple[Item, ...] = (
     Item("celery.max_memory_per_child_floor_kb", "execution", "kilobytes", 50 * 1024, 256 * 1024**2, rollout=WORKERS),
     Item("cache.sweep_interval_seconds", "cache", "seconds", 60, 7 * 86_400, rollout=("beat",)),
     Item("metrics.storage_stats_interval_seconds", "cache", "seconds", 10, 3600, rollout=("beat",)),
-    Item("chdb.max_memory_usage", "embedded", "bytes", 128 * 1024**2, 1024**4, rollout=WORKERS,
+    Item("chdb.max_memory_usage", "embedded", "bytes", 128 * 1024**2, 1024**4, rollout=COMPUTE,
          env_name="CHDB_MAX_MEMORY_USAGE", default=1_500_000_000),
-    Item("chdb.max_bytes_before_external_group_by", "embedded", "bytes", 0, 1024**4, rollout=WORKERS,
+    Item("chdb.max_bytes_before_external_group_by", "embedded", "bytes", 0, 1024**4, rollout=COMPUTE,
          env_name="CHDB_MAX_BYTES_BEFORE_EXTERNAL_GROUP_BY", default=512 * 1024**2),
-    Item("chdb.max_bytes_before_external_sort", "embedded", "bytes", 0, 1024**4, rollout=WORKERS,
+    Item("chdb.max_bytes_before_external_sort", "embedded", "bytes", 0, 1024**4, rollout=COMPUTE,
          env_name="CHDB_MAX_BYTES_BEFORE_EXTERNAL_SORT", default=512 * 1024**2),
-    Item("chdb.max_bytes_in_join", "embedded", "bytes", 0, 1024**4, rollout=WORKERS,
+    Item("chdb.max_bytes_in_join", "embedded", "bytes", 0, 1024**4, rollout=COMPUTE,
          env_name="CHDB_MAX_BYTES_IN_JOIN", default=512 * 1024**2),
-    Item("engine.max_cross_join_rows", "execution", "rows", 1000, 10_000_000_000, rollout=WORKERS,
+    Item("engine.max_cross_join_rows", "execution", "rows", 1000, 10_000_000_000, rollout=COMPUTE,
          env_name="ENGINE_MAX_CROSS_JOIN_ROWS", default=50_000_000),
     # the external ClickHouse's connection: the server, who signs in, how it reaches the data
     *CLICKHOUSE_CONNECTION,
     # processes per worker container: shown in Admin → Workers, not among the settings
     Item("workers.run_concurrency", "workers", "processes", 1, 32),
+    Item("workers.documents_concurrency", "workers", "processes", 1, 32),
+    Item("workers.maintenance_concurrency", "workers", "processes", 1, 32),
     Item("workers.preview_concurrency", "workers", "processes", 1, 32),
 )
 BY_KEY = {v.key: v for v in ITEMS}

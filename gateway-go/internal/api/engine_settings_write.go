@@ -530,7 +530,7 @@ func writeEngineSettings(d *Deps) deps.Handler {
 }
 
 // rolloutComponent is settings_rollout.ORDER.
-var rolloutComponent = map[string]bool{"worker": true, "preview-worker": true, "beat": true, "engine": true, "gateway": true, "orchestrator": true}
+var rolloutComponent = map[string]bool{"worker": true, "documents-worker": true, "preview-worker": true, "maintenance-worker": true, "beat": true, "engine": true, "gateway": true, "orchestrator": true}
 
 // sortedRowKeys is the order `saved()` reads the rows in: the table's, by its primary key
 // scan as PostgreSQL returns them.

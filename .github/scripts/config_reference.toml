@@ -55,7 +55,7 @@ gateway image with `APP__ROLE=ai`, which answers the assistant's routes and the 
 the gateway asks for (`GATEWAY_GO__AI_SERVICE`, required, is its address), creates the first
 administrator and, as before, runs the schema migrations (`python -m app.db.migra`). Both
 read the same variables. The *engine* is one image with several roles: the internal engine
-API, the run and preview workers, and the beat scheduler; they all read the same
+API, the workers (runs, documents, previews, maintenance), and the beat scheduler; they all read the same
 settings. The *frontend* reads a few public values at startup. A variable only matters to
 the service it is listed under; giving it to the others is harmless.
 
@@ -89,8 +89,8 @@ The control plane: in Compose the `gateway` service; on Kubernetes the `gateway`
 and `orchestrator` workloads.
 """
 engine_intro = """
-The data plane: in Compose the `backend`, `worker`, `preview-worker` and `beat`
-services; on Kubernetes the engine, the two worker Deployments and beat. Same image, same
+The data plane: in Compose the `backend`, `worker`, `documents-worker`, `preview-worker`,
+`maintenance-worker` and `beat` services; on Kubernetes the engine, the four worker Deployments and beat. Same image, same
 settings: a variable that concerns only one role says so.
 """
 frontend_intro = """
@@ -390,7 +390,7 @@ id = "engine-reports"
 component = "engine"
 title = "Reports"
 prefixes = ["REPORTS"]
-intro = "What one render of a pixel-perfect report may read and use. The run workers render reports (the `celery` queue, as downloads); the pages are laid out by a child process of the worker, with its own memory and time, and the charts are drawn by the chart service, ECharts to SVG, a sidecar of the worker pods on Kubernetes and the `chart-renderer` service on Compose."
+intro = "What one render of a pixel-perfect report may read and use. The documents workers render reports (the `documents` queue, as downloads); the pages are laid out by a child process of the worker, with its own memory and time, and the charts are drawn by the chart service, ECharts to SVG, a sidecar of the documents-worker pods on Kubernetes and the `chart-renderer` service on Compose."
 
 [[section]]
 id = "engine-dashboards"
@@ -890,6 +890,34 @@ helm = "set by the chart with `adminScaling.enabled`"
 text = "The highest maximum of run-worker pods the panel may set."
 helm = "`worker.autoscaling.panelMaxReplicas` (or `maxReplicas`)"
 
+[var.KUBERNETES__DOCUMENTS_WORKER_DEPLOYMENT]
+text = "Deployment of the documents workers (reports, PDFs, exports)."
+helm = "set by the chart with `adminScaling.enabled`"
+go = "gateway-go/internal/config/config_jobs.go"
+section = "gateway-kubernetes"
+type = "string"
+default = "empty"
+
+[var.KUBERNETES__DOCUMENTS_WORKER_AUTOSCALER]
+text = "Their autoscaler, as for the run workers."
+helm = "set by the chart with `adminScaling.enabled`"
+go = "gateway-go/internal/config/config_jobs.go"
+section = "gateway-kubernetes"
+type = "string"
+default = "empty"
+
+[var.KUBERNETES__DOCUMENTS_WORKER_MAX_REPLICAS]
+text = "The highest maximum of documents-worker pods the panel may set."
+helm = "`documentsWorker.autoscaling.panelMaxReplicas` (or `maxReplicas`)"
+go = "gateway-go/internal/config/config_jobs.go"
+section = "gateway-kubernetes"
+type = "integer, ≥ 1"
+default = "`6`"
+
+[var.KUBERNETES__MAINTENANCE_WORKER_DEPLOYMENT]
+text = "Deployment of the maintenance worker, shown in the panel; its one pod is not adjustable."
+helm = "set by the chart with `adminScaling.enabled`"
+
 [var.KUBERNETES__PREVIEW_WORKER_DEPLOYMENT]
 text = "Deployment of the preview workers."
 helm = "set by the chart with `adminScaling.enabled`"
@@ -1152,8 +1180,8 @@ text = "Broker URL, to put the queue somewhere else entirely. Empty = built from
 text = "Result store, likewise. Empty = built from `REDIS__*`."
 
 [var.CELERY__WORKER_CONCURRENCY]
-text = "Processes per worker container (each runs one task at a time). The preview workers have their own value (`PREVIEW_WORKER_CONCURRENCY` in Compose)."
-helm = "`worker.concurrency`, `previewWorker.concurrency`"
+text = "Processes per worker container (each runs one task at a time). The other workers have their own value (`DOCUMENTS_WORKER_CONCURRENCY` and `PREVIEW_WORKER_CONCURRENCY` in Compose; the maintenance worker has one process)."
+helm = "`worker.concurrency`, `documentsWorker.concurrency`, `previewWorker.concurrency`, `maintenanceWorker.concurrency`"
 
 [var.CELERY__TASK_SOFT_TIME_LIMIT]
 text = "Seconds after which a task is told to stop, so it can close files and connections and report the failure before the hard limit. Keep it below `CELERY__TASK_TIME_LIMIT`."
@@ -1188,8 +1216,14 @@ text = "The cap is never below this, so processes are not replaced too often."
 [var.WORKERS__RUN_CONCURRENCY]
 text = "Processes per run-worker container, resized within seconds without stopping running tasks. 0 = keep `CELERY__WORKER_CONCURRENCY`."
 
+[var.WORKERS__DOCUMENTS_CONCURRENCY]
+text = "The same for the documents workers."
+
 [var.WORKERS__PREVIEW_CONCURRENCY]
 text = "The same for the preview workers."
+
+[var.WORKERS__MAINTENANCE_CONCURRENCY]
+text = "The same for the maintenance worker. One is enough."
 
 [var.CACHE__TTL_SECONDS]
 text = "A cached step unused for this long is deleted (its parquet and its index entry)."
@@ -1506,6 +1540,15 @@ text = "Memory ceiling of the engine API container."
 
 [var.WORKER_MEM_LIMIT]
 text = "Memory ceiling of the run worker. Keep the sum of the ceilings below the machine's RAM; the per-process cap is derived from it."
+
+[var.DOCUMENTS_WORKER_MEM_LIMIT]
+text = "Memory ceiling of the documents worker. A report of 3 million rows may take 1.5 GB: keep it above that × its processes."
+
+[var.DOCUMENTS_WORKER_CONCURRENCY]
+text = "Processes of the documents worker (its `CELERY__WORKER_CONCURRENCY`)."
+
+[var.MAINTENANCE_WORKER_MEM_LIMIT]
+text = "Memory ceiling of the maintenance worker."
 
 [var.PREVIEW_WORKER_MEM_LIMIT]
 text = "Memory ceiling of the preview worker."

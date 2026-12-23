@@ -236,7 +236,7 @@ def test_the_catalog_says_environment_value_and_range():
         "import", "export", "execution", "cache", "dashboards", "clickhouse", "clickhouse_connection", "bigquery",
         "workers", "sftp", "s3", "api", "placeholders", "upload", "engine_api", "embedded"}
     assert items["api.min_interval_seconds"]["kind"] == "float" and items["export.max_rows"]["kind"] == "int"
-    assert items["celery.max_tasks_per_child"]["rollout"] == ["worker", "preview-worker"]
+    assert items["celery.max_tasks_per_child"]["rollout"] == ["worker", "documents-worker", "preview-worker", "maintenance-worker"]
     assert items["chdb.max_memory_usage"]["env_var"] == "CHDB_MAX_MEMORY_USAGE"
 
 

@@ -3632,7 +3632,7 @@ export default {
   "workers": {
     "navTitle": "Worker",
     "title": "Worker",
-    "lead": "I processi che eseguono flussi, import e anteprime. I processi per worker si cambiano qui e valgono entro {seconds} secondi, senza riavvii: un worker cresce subito e cala solo quando un processo è libero, così nessun task viene interrotto.",
+    "lead": "I processi che eseguono flussi, import, documenti e anteprime, ognuno con la sua coda. I processi per worker si cambiano qui e valgono entro {seconds} secondi, senza riavvii: un worker cresce subito e cala solo quando un processo è libero, così nessun task viene interrotto.",
     "readOnly": "Solo gli amministratori possono cambiarli.",
     "lockedByEnv": "Il pannello è spento dall'ambiente (ENGINE__SETTINGS_PANEL=false): i processi per worker si cambiano nell'ambiente.",
     "unknown": "Il motore non riesce a leggere lo stato dei worker in questo momento: l'elenco può essere vuoto anche se stanno lavorando.",
@@ -3650,9 +3650,17 @@ export default {
         "title": "Run e import",
         "lead": "Esecuzioni dei flussi, aggiornamenti dai database e scritture degli output: il lavoro pesante, sulla coda «{queue}»."
       },
+      "documents": {
+        "title": "Documenti ed export",
+        "lead": "Report, dashboard in PDF, export ed e-mail con allegati, su una coda a parte («{queue}»): chi aspetta un file non resta dietro un run lungo."
+      },
       "preview": {
         "title": "Anteprime",
         "lead": "Le anteprime dell'editor e del viewer, su una coda tutta loro («{queue}»), così non aspettano mai dietro un run."
+      },
+      "maintenance": {
+        "title": "Manutenzione",
+        "lead": "Le pulizie periodiche della cache e degli export, sulla coda «{queue}»: lavori brevi, che non tolgono posto agli altri."
       }
     },
     "processes": {
@@ -3672,6 +3680,7 @@ export default {
       "title": "Pod",
       "compose": "Su questa installazione il numero di container si cambia fuori dall'app, per esempio:",
       "chart": "Su questo cluster i pod li decidono i valori del chart (repliche o autoscaling); per cambiarne i limiti da qui, attiva adminScaling nel chart.",
+      "one": "Ne basta uno: fa solo lavori brevi e periodici.",
       "noAutoscaler": "Senza autoscaling i pod li decide la chart ({replicas}): accendi l'autoscaling su questi worker per cambiarne i limiti da qui.",
       "hpa": "Autoscaling sulla CPU (HPA)",
       "keda": "Autoscaling sulla coda «{queue}» (KEDA)",
@@ -3855,7 +3864,9 @@ export default {
       "orchestrator": "Orchestratore",
       "engine": "API del motore",
       "worker": "Worker delle esecuzioni",
+      "documents_worker": "Worker dei documenti",
       "preview_worker": "Worker delle anteprime",
+      "maintenance_worker": "Worker della manutenzione",
       "beat": "Pianificatore (beat)"
     },
     "units": {
