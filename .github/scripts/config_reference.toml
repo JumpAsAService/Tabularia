@@ -1523,7 +1523,7 @@ default = "`127.0.0.1`"
 text = "Size of the sample data: `small` (seconds, fits a laptop), `medium`, `robust` (42M order lines, minutes and a few GB), `massive` (a billion CRM activities in ClickHouse, a couple of hours and about 50 GB free). Generated once; `robusta`, `robust`'s earlier name, is still accepted."
 
 [var.SAMPLES_ENGINE]
-text = "Engine of the sample flows. Empty = the first one the policy allows, DuckDB first (it spills to disk where Polars holds a group in memory), then Polars."
+text = "Engine of the sample flows. Empty = the first one the policy allows, DuckDB first then Polars."
 
 [var.SAMPLES_RUN_FLOWS]
 text = "Run the sample flows once at initialisation, so their outputs and views exist."
@@ -1565,7 +1565,7 @@ production = "change it wherever Grafana is reachable by others."
 default = "development value (hidden)"
 
 [var.TMP_SIZE_LIMIT]
-text = "Set by the Helm chart on the workers and the engine: the `sizeLimit` of their `/tmp` (an emptyDir), a Kubernetes quantity (`50Gi`). Past it the kubelet evicts the pod at once, so DuckDB spills at most half of it, shared by the worker's processes, and a query that needs more fails saying so. Unset (Compose): DuckDB's own cap, most of the free disk."
+text = "Set by the Helm chart on the workers and the engine: the `sizeLimit` of their `/tmp` (an emptyDir), a Kubernetes quantity (`50Gi`). Past it the kubelet evicts the pod at once, so DuckDB and Polars spill at most half of it, shared by the worker's processes, and a query that needs more fails saying so. Unset (Compose): most of the free disk."
 section = "engine-embedded"
 where = "Helm (set on the workers and the engine)"
 
