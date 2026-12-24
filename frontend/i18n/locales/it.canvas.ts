@@ -61,4 +61,5 @@ export default {
     doneMany: '«{name}» tolto: i {n} passi che lo leggevano ora leggono «{from}»',
     undo: 'Annulla',
   },
+  flowGuides: { key: 'Tenuto mentre si trascina un nodo: va dove lo si porta, senza allinearsi', back: 'Mentre si trascina un nodo o si tira un filo: tutto torna com’era' },
 }

@@ -61,4 +61,5 @@ export default {
     doneMany: '“{name}” removed: the {n} steps that read it now read “{from}”',
     undo: 'Undo',
   },
+  flowGuides: { key: 'Held while a node is dragged: it goes where it is taken, without falling into line', back: 'While a node is dragged or a thread is pulled: all goes back as it was' },
 }

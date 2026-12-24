@@ -27,6 +27,7 @@ import type { NodeStats } from '~/composables/useNodeStats'
 import FlowEdge from '~/components/edges/FlowEdge.vue'
 import LinkThread from '~/components/edges/LinkThread.vue'
 import SpliceThread from '~/components/edges/SpliceThread.vue'
+import FlowGuides from '~/components/edges/FlowGuides.vue'
 import LinkPicker from '~/components/ui/LinkPicker.vue'
 import ScriptNode from '~/components/nodes/ScriptNode.vue'
 import ContainerNode from '~/components/nodes/ContainerNode.vue'
@@ -71,6 +72,7 @@ import { linkReplaces, isSequenceHandle } from '~/composables/flowLinks'
 import { useFlowLink, type LinkDrop, type LinkMade } from '~/composables/useFlowLink'
 import { spliceOut, spliceSides } from '~/composables/flowSplice'
 import { spliceKind, useFlowSplice } from '~/composables/useFlowSplice'
+import { useFlowGuides } from '~/composables/useFlowGuides'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { opensAnotherFlow } from '~/composables/editorAddress'
 import { createFileLoads, FILE_LOADS_KEY } from '~/composables/fileLoads'
@@ -160,8 +162,6 @@ const {
   onNodeDragStart,
   onNodeDrag,
   onNodeDragStop,
-  onSelectionDragStart,
-  onSelectionDragStop,
   onNodesInitialized,
 } = flowStore
 
@@ -1664,27 +1664,30 @@ function inSpaceOf(nodeId: string, { x, y }: { x: number; y: number }) {
 }
 const boxOf = (n: { computedPosition: { x: number; y: number }; dimensions: { width: number; height: number } }) =>
   ({ x: n.computedPosition.x, y: n.computedPosition.y, width: n.dimensions.width, height: n.dimensions.height })
+// in the hand it lifts, and falls into line with the nodes around it (composables/useFlowGuides.ts)
+const guides = useFlowGuides(flowStore, canvasEl, () => splice.cancel())
 onNodeDragStart(({ node, nodes }) => {
   takeInHand()
+  guides.take(nodes)
   if (nodes.length === 1 && !gitManaged.value) splice.take(node.id, boxOf(node))
 })
-onNodeDrag(({ node }) => {
+onNodeDrag(({ event, node }) => {
+  guides.over(event.altKey)
   const { width, height } = node.dimensions
   const outer = node.parentNode ? findNode(node.parentNode)?.computedPosition : undefined
   splice.over({ x: node.position.x + (outer?.x ?? 0), y: node.position.y + (outer?.y ?? 0), width, height })
 })
 onNodeDragStop(({ node }) => {
+  guides.drop()
   const edge = splice.drop()
   if (edge) spliceInto(node.id, edge)
   outOfHand()
 })
-onSelectionDragStart(takeInHand)
-onSelectionDragStop(outOfHand)
 function takeInHand() {
   history.hold()
   inHand.value = true
   // a drag whose end is never told (its node went away) must not leave the history closed
-  const let_ = () => setTimeout(() => { if (splice.taken()) splice.cancel(); outOfHand() }, 60)
+  const let_ = () => setTimeout(() => { guides.drop(); if (splice.taken()) splice.cancel(); outOfHand() }, 60)
   for (const up of ['pointerup', 'pointercancel']) window.addEventListener(up, let_, { capture: true, once: true })
 }
 function outOfHand() {
@@ -2425,6 +2428,8 @@ useKeyGroups(() => {
     [`${k.chord(k.alt, '←')} · ${k.chord(k.alt, '→')}`, t('canvasKeys.walk')],
     [`${k.chord(k.alt, '↑')} · ${k.chord(k.alt, '↓')}`, t('canvasKeys.branches')],
     [k.chord(k.shift, '← ↑ → ↓'), t('canvasKeys.move')],
+    [k.alt, t('flowGuides.key')],
+    ['Esc', t('flowGuides.back')],
     ['c', t('flowLink.key')],
     [k.ways({ pc: ['Del'], any: [k.backspace] }), t('canvasKeys.remove')],
     [k.ways({ pc: [k.chord(k.shift, 'Del')], any: [k.chord(k.shift, k.backspace)] }), t('flowSplice.key')],
@@ -4597,6 +4602,7 @@ async function pollTask(id: string) {
         <template #connection-line />
         <template #zoom-pane>
           <SpliceThread :open="splice.open.value" />
+          <FlowGuides :lines="splice.open.value ? null : guides.lines.value" />
           <LinkThread :link="link" :name="nodeName" :kind="inputKind" />
           <RunSteps :run="runSteps" />
         </template>

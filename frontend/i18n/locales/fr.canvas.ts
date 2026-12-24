@@ -61,4 +61,5 @@ export default {
     doneMany: '« {name} » retiré : les {n} étapes qui le lisaient lisent maintenant « {from} »',
     undo: 'Annuler',
   },
+  flowGuides: { key: 'Maintenue pendant le déplacement d’un nœud : il va où on le mène, sans s’aligner', back: 'Pendant le déplacement d’un nœud ou d’un fil : tout redevient comme avant' },
 }

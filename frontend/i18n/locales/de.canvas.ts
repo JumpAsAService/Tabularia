@@ -61,4 +61,5 @@ export default {
     doneMany: '„{name}“ entfernt: Die {n} Schritte dahinter lesen jetzt „{from}“',
     undo: 'Rückgängig',
   },
+  flowGuides: { key: 'Beim Ziehen eines Knotens gehalten: Er bleibt genau dort, wohin man ihn zieht, ohne sich auszurichten', back: 'Beim Ziehen eines Knotens oder einer Verbindung: Alles ist wieder wie vorher' },
 }
