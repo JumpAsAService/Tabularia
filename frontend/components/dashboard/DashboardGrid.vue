@@ -5,11 +5,14 @@
 // window's: the breakpoints are asked of the browser, which says when one is crossed, so
 // resizing costs nothing in between.
 //
+// A tile hidden or shown again by its condition makes the others slide (composables/boardSlide.ts).
+//
 // In the viewer (`expandable`) one tile at a time can be as large as the window: its button, or E on the
 // tile under the pointer or the focus.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import DashboardTile from '~/components/dashboard/DashboardTile.vue'
 import TileExpand from '~/components/dashboard/TileExpand.vue'
+import { slideBoard, spotsOf } from '~/composables/boardSlide'
 import { asksToGrow } from '~/composables/dashboardExpand'
 import type { KindCtx } from '~/composables/chartKinds'
 import { GRID_GAP_PX, GRID_ROW_PX, MEDIUM_FROM_PX, WIDE_FROM_PX, columnsOf, gridWidth, placeTiles, type GridWidth } from '~/composables/dashboardGrid'
@@ -17,7 +20,7 @@ import type { ClickSide, ClickValue, TileClick } from '~/composables/dashboardCl
 import type { CommentSlots } from '~/composables/dashboardComments'
 import type { TileSlots } from '~/composables/dashboardTiles'
 
-const props = defineProps<{ tiles: Record<string, any>[]; slots: TileSlots; ctx: KindCtx; saidAbove?: boolean; awaiting?: boolean; expandable?: boolean; clicks?: TileClick[]; comments?: CommentSlots }>()
+const props = defineProps<{ tiles: Record<string, any>[]; slots: TileSlots; ctx: KindCtx; saidAbove?: boolean; awaiting?: boolean; expandable?: boolean; lively?: boolean; clicks?: TileClick[]; comments?: CommentSlots }>()
 const emit = defineEmits<{
   (e: 'retry', id: string): void
   (e: 'sort', id: string, column: number): void
@@ -27,6 +30,7 @@ const emit = defineEmits<{
   (e: 'ask-comment', id: string): void
 }>()
 
+const TILES = ':scope > [data-tile]'
 const width = ref<GridWidth>(import.meta.client ? gridWidth(window.innerWidth) : 'wide')
 let queries: MediaQueryList[] = []
 const measure = () => { width.value = gridWidth(window.innerWidth) }
@@ -67,6 +71,14 @@ const byId = computed(() => new Map(props.tiles.map((t) => [t.id as string, t]))
 const hidden = computed(() => new Set(Object.entries(props.slots)
   .filter(([, slot]) => slot.answer && !('error' in slot.answer) && slot.answer.hidden).map(([id]) => id)))
 const placed = computed(() => placeTiles(props.tiles as any, width.value, hidden.value))
+// a tile its condition hides, or shows again: the others slide to their places
+watch(hidden, (now, was) => {
+  const el = board.value
+  if (!el || !props.lively || (now.size === was.size && [...now].every((id) => was.has(id)))) return
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  const spots = spotsOf(el, TILES)
+  nextTick(() => slideBoard(el, spots, null, TILES))
+})
 const enlarged = computed(() => {
   const at = large.value
   const slot = at ? props.slots[at.id] : undefined
@@ -99,6 +111,7 @@ const gridStyle = computed(() => ({
       :said-above="saidAbove"
       :awaiting="awaiting"
       :expandable="expandable"
+      :lively="lively"
       :away="large?.id === p.id"
       @expand="(byPointer: boolean) => expand(p.id, byPointer)"
       :clicks="clicks"
@@ -117,6 +130,7 @@ const gridStyle = computed(() => ({
     >
       <DashboardTile
         big
+        :lively="lively"
         :tile="enlarged.tile"
         :entry="enlarged.slot"
         :ctx="ctx"

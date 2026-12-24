@@ -18,6 +18,7 @@ import type { KindCtx } from '~/composables/chartKinds'
 import { canFilter, clicksOfTile, type ClickSide, type ClickValue, type TileClick } from '~/composables/dashboardClicks'
 import type { CommentSlot } from '~/composables/dashboardComments'
 import { tileStyleOf } from '~/composables/dashboardStyle'
+import { morphs } from '~/composables/dashboardMorph'
 import { compactFigure } from '~/composables/kpiFit'
 import { tileStates, type TileSlot } from '~/composables/dashboardTiles'
 import { clockOf } from '~/composables/screenCache'
@@ -39,6 +40,8 @@ const props = defineProps<{
   /** its large one is on screen: the place stays, empty */
   away?: boolean
   clicks?: TileClick[]
+  /** on a screen that is read: a chart's numbers move to the new ones */
+  lively?: boolean
   /** in the designer: the title as it is being written, which the numbers on screen are older than */
   drawing?: boolean
   /** what an AI comment has to say */
@@ -106,9 +109,12 @@ const staleTime = computed(() => {
 })
 const from = computed(() => (props.entry.before && props.tile.dataset ? clockOf(props.entry.read ?? numbers.value?.computed_at, locale.value) : ''))
 const body = ref<HTMLElement | null>(null)
+const route = useRoute()
+// a chart that goes to its new numbers by itself needs no dissolve over them
+const moves = computed(() => !!props.lively && kind.value === 'chart' && morphs(numbers.value?.kind))
 watch(() => props.entry, (now, was) => {
   // only what is new dissolves in: the same numbers are the same object, and stay as they are
-  if (was.before && !now.before && now.answer !== was.answer) {
+  if (was.before && !now.before && now.answer !== was.answer && !moves.value) {
     body.value?.animate?.([{ opacity: 0.15 }, { opacity: 1 }], { duration: 260, easing: 'ease-out' })
   }
 })
@@ -208,6 +214,8 @@ const chosenColumns = computed(() => clicksOfTile(props.clicks ?? [], props.tile
           :label="title"
           :small="!big && tile.grid.h < 6"
           :now="big"
+          :lively="lively"
+          :grows-as="lively && !big && !entry.before ? `${route.query.id ?? route.path}:${tile.id}` : undefined"
           :filters="canFilter(tile)"
           :chosen="chosenRows"
           @pick="(v: ClickValue, add: boolean) => emit('pick', 'rows', v, add)"
@@ -239,10 +247,11 @@ const chosenColumns = computed(() => clicksOfTile(props.clicks ?? [], props.tile
 .tile {
   position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; box-sizing: border-box;
   padding: 10px 12px; background: var(--panel); border: 1px solid var(--border-soft); border-radius: var(--radius); color: var(--text);
-  /* not at once: an answer from the cache comes back before the eye would notice */
-  transition: opacity var(--dur-2) ease 0.15s;
+  transition: opacity var(--dur-2) ease;
 }
-.tile.dim { opacity: 0.45; }
+/* not at once: an answer from the cache comes back before the eye would notice. Coming back to full
+   waits for nothing: the new numbers are moving */
+.tile.dim { opacity: 0.45; transition-delay: 0.15s; }
 /* from the moment the value changes, not from the request: the old numbers never sit under a new value */
 .tile.awaiting { opacity: 0.45; transition-delay: 0s; }
 .t-kpi { justify-content: center; }

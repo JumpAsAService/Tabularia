@@ -5,8 +5,9 @@
 //
 // The numbers are written by the server in the dashboard's language and format, and travel with
 // each point (`t`); what ECharts works out by itself (the ticks of an axis) is written here, in the same
-// language. No animation: a chart must not draw itself again at every refresh, and a wall of them
-// would never stop moving. Every dynamic piece of a tooltip goes through `esc` (chartKinds.ts).
+// language. The option itself asks for no animation: what moves on a screen, from the numbers shown to
+// the new ones, is the chart tile's doing (composables/dashboardMorph.ts). Every dynamic piece of a
+// tooltip goes through `esc` (chartKinds.ts).
 //
 // What a click chose (`withChosen`) is drawn on the same numbers: an edge in the ink of the theme on
 // what is chosen, the rest faded, so that it is read without telling colours apart and on any theme.

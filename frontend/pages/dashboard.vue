@@ -7,6 +7,8 @@
 //   that differ from the defaults, `{none}` an optional one emptied; a link opens the same
 //   dashboard, Back goes back to the values before. A value chosen in a list, a yes or no and a date
 //   apply by themselves (composables/reportAutoApply.ts), unless the dashboard is slow to read.
+// - New numbers are reached from the ones on screen (composables/dashboardMorph.ts): after a value, a
+//   read again or a return to the page, never after a click on a chart.
 // - A click on a tile filters the others on its dataset (composables/dashboardClicks.ts): it is in
 //   the address too, `&click.by_area=Nord-Est`, so that a link holds it and Back undoes it. Only the
 //   tiles of that dataset are asked again, and the tile clicked keeps its bars. What the server found
@@ -442,6 +444,7 @@ watch(() => route.fullPath, () => {
     for (const id of ids) if (!still.includes(id)) delete turned[id]
     pages.value = turned
     if (ids.length) {
+      byClick.value = true
       // the numbers its text speaks of are going: it goes at once, and the button or a text kept come after them
       const touched = commentsReading(tiles.value, ids)
       comments.blank(touched)
@@ -462,6 +465,7 @@ const pages = ref<Record<string, number>>({})
 const viewState = ref<ReportState>({ items: {} })
 const problem = ref('') // a value of the form the server refused: no tile can answer
 const asking = ref(0) // requests for the whole dashboard on their way
+const byClick = ref(false) // the numbers on their way answer a click: the charts do not move for it
 const refreshFailedAt = ref<string | null>(null)
 const reading = computed(() => readingData(slots.value, tiles.value))
 const oldest = computed(() => oldestRead(reading.value))
@@ -557,6 +561,7 @@ async function ask(ids: string[] | null, how: { changed: boolean; refresh?: bool
 }
 
 async function askAll(how: { changed: boolean; refresh?: boolean }) {
+  byClick.value = false
   const every = commentIds(tiles.value)
   if (how.changed) comments.blank(every) // other values: other numbers, and not a word about them yet
   const turn = owe(every, 'open')
@@ -698,6 +703,7 @@ async function tick() {
     return
   }
   const before = reading.value
+  byClick.value = false
   if (await ask(null, { changed: false })) {
     if (askSourceAgain(before, reading.value)) await ask(null, { changed: false, refresh: true })
     payComments(owe(commentIds(tiles.value), 'refresh'))
@@ -902,6 +908,7 @@ onBeforeUnmount(() => {
           v-else
           data-tour="dashboard-tiles"
           expandable
+          :lively="!byClick"
           :tiles="tiles"
           :slots="slots"
           :ctx="ctx"

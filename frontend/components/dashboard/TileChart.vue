@@ -1,7 +1,9 @@
 <script setup lang="ts">
 // A chart tile: the numbers the server worked out, drawn in the app's theme by
 // composables/dashboardCharts.ts. The option is replaced whole, or a series that went away would
-// stay on the canvas. No entrance animation: the numbers change, the picture does not perform.
+// stay on the canvas. On a screen that is read (`lively`), new numbers are reached from the ones shown,
+// the values and the axes together (composables/dashboardMorph.ts), and a chart grows once, the first
+// time the tab draws it. In the designer, and after a click, it is simply there.
 //
 // A chart is made when it comes near the window: all forty of a large dashboard at once kept the
 // page from answering for half a second (measured on Chrome, 540 ms); the ones out of sight wait.
@@ -10,7 +12,7 @@
 // as a choice; Ctrl or Cmd adds it. A line's points are small, and hidden when crowded: there a click
 // anywhere over a category names it. The canvas cannot be reached from the keyboard, so a list of the
 // chart's categories shows when it takes the focus; choosing there adds a value, as Ctrl does.
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
@@ -21,6 +23,10 @@ import Select from '~/components/ui/Select.vue'
 import type { KindCtx } from '~/composables/chartKinds'
 import { greySeries, tileChartOption } from '~/composables/dashboardCharts'
 import { clickedValue, valueText, type ClickValue } from '~/composables/dashboardClicks'
+import {
+  INTRO_MS, MORPH_MS, cubicInOut, extentsOf, fewEnough, firstDrawing, frameOf, morphs, still, takeTurn, valuesOf,
+  type Extents, type Values,
+} from '~/composables/dashboardMorph'
 import type { TileNumbers } from '~/composables/useDashboards'
 
 use([
@@ -28,7 +34,11 @@ use([
   GridComponent, LegendComponent, TooltipComponent, VisualMapContinuousComponent,
 ])
 
-const props = defineProps<{ answer: TileNumbers; ctx: KindCtx; label: string; small?: boolean; filters?: boolean; chosen?: ClickValue[]; now?: boolean }>()
+const props = defineProps<{ answer: TileNumbers; ctx: KindCtx; label: string; small?: boolean; filters?: boolean; chosen?: ClickValue[]; now?: boolean
+  /** its numbers move to the new ones */
+  lively?: boolean
+  /** which chart this is, where it may grow as it is first drawn */
+  growsAs?: string }>()
 const emit = defineEmits<{ (e: 'pick', value: ClickValue, add: boolean): void }>()
 const { t } = useI18n()
 
@@ -63,7 +73,74 @@ onBeforeUnmount(() => {
   resizing?.disconnect()
 })
 
-const option = computed(() => tileChartOption(props.ctx, props.answer, { small: props.small, width: width.value, chosen: props.chosen }))
+const calm = () => typeof window === 'undefined' || !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+/** Somebody is looking at it: the page in front, the chart in the window. */
+function inSight() {
+  const at = box.value?.getBoundingClientRect()
+  return !!at && !document.hidden && at.width > 0 && at.bottom > 0 && at.top < window.innerHeight
+}
+
+// asked at the first option built for a chart about to be drawn, and for as long as it grows
+let growingUntil: number | null = null
+function growing(): boolean {
+  if (growingUntil === null) {
+    if (!near.value) return false
+    const first = !!props.growsAs && firstDrawing(props.growsAs)
+    growingUntil = first && !calm() && inSight() ? performance.now() + INTRO_MS : 0
+  }
+  return performance.now() < growingUntil
+}
+
+const option = computed(() => {
+  const built = tileChartOption(props.ctx, props.answer, { small: props.small, width: width.value, chosen: props.chosen })
+  return growing() ? { ...built, animation: true, animationDuration: INTRO_MS, animationEasing: 'cubicOut' } : built
+})
+
+// ── new numbers ──────────────────────────────────────────────────────────────
+const FRAME_MS_MOST = 34
+let frame = 0
+function halt() {
+  cancelAnimationFrame(frame)
+  frame = 0
+}
+/** From what is on the canvas now, a move under way included, to the option VChart has just drawn. */
+function morph(chart: any, from: Values, fromEnds: Extents) {
+  const target = option.value
+  if (!fewEnough(target)) return
+  const toEnds = extentsOf(chart)
+  if (still(target, from, fromEnds, toEnds) || !takeTurn(performance.now())) return
+  const draw = (p: number) => chart.setOption({ ...frameOf(target, from, fromEnds, toEnds, p), animation: false })
+  draw(0)
+  // the time of the frames drawn, not of the clock: an answer also redraws tables and figures, and
+  // the move must not be half over when the page next paints
+  let run = 0
+  let last: number | null = null
+  const step = (time: number) => {
+    // drawn anew meanwhile (another width, a choice): that is what stays
+    if (chart.isDisposed() || option.value !== target) return
+    if (last !== null) run += Math.min(time - last, FRAME_MS_MOST)
+    last = time
+    const t = Math.min(1, run / MORPH_MS)
+    if (t < 1) {
+      draw(cubicInOut(t))
+      frame = requestAnimationFrame(step)
+    } else {
+      chart.setOption({ ...target, animation: false }, { notMerge: true })
+    }
+  }
+  frame = requestAnimationFrame(step)
+}
+// before the chart takes the new option: what it shows is read, then moved from
+watch(() => props.answer, (now, was) => {
+  halt()
+  const chart = drawn.value?.chart
+  if (!chart || !props.lively || now.kind !== was.kind || !morphs(now.kind) || now.empty || calm() || !inSight()) return
+  const from = valuesOf(chart.getOption())
+  const fromEnds = extentsOf(chart)
+  growingUntil = 0
+  nextTick(() => { if (!chart.isDisposed()) morph(chart, from, fromEnds) })
+})
+onBeforeUnmount(halt)
 
 // ── a click ──────────────────────────────────────────────────────────────────
 const drawn = ref<any>(null)
