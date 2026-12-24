@@ -101,6 +101,8 @@ import SemanticImportDialog from '~/components/semantic/SemanticImportDialog.vue
 import { useSemanticPreview } from '~/composables/useSemanticPreview'
 import { slideBoard, spotsOf } from '~/composables/boardSlide'
 import { lastSeen, readAhead, readSeen } from '~/composables/lastSeen'
+import { flushDeletesNamed, flushPendingDeletes, isDeleting, resetPendingDeletes, usePendingDelete } from '~/composables/pendingDelete'
+import { alwaysAsks } from '~/composables/deleteRules'
 import { moveRows } from '~/composables/rowsSlide'
 import { motionPress } from '~/composables/lastPress'
 import { listState, rowActions, primaryAction, keyCommand, stepRow, dependentsOf, lineageType, DEPENDENT_TYPES, type DependentType, type RowAction, type RowFacts } from '~/composables/exploreList'
@@ -290,6 +292,9 @@ watch(() => route.query.folder, () => {
   loadFolder(id)
 })
 
+// ── Deletions that can still be taken back (composables/pendingDelete.ts) ─────
+const { deleteLater } = usePendingDelete()
+
 // ── Unified row: one kind of row for six kinds of resource ────────────
 type Kind = 'folder' | 'flow' | 'group' | 'datasource' | 'view' | 'script' | 'sql' | 'bayes' | 'semantic' | 'notebook' | 'report' | 'dashboard' | 'dataapi' | 'stream' | 'connection'
 interface Row {
@@ -410,7 +415,8 @@ const rows = computed<Row[]>(() => {
       meta: `${c.db_type}${c.database ? ' · ' + c.database : ''}`, raw: c,
     })
   }
-  return out
+  // those being deleted are left out of every answer, a fresh one or one seen before
+  return out.filter((r) => !isDeleting(`${r.kind}-${r.id}`))
 })
 
 // ── Local search + kind filter ────────────────────────────────────────
@@ -911,6 +917,7 @@ async function commitRename(row: Row) {
     return
   }
   renameBusy.value = true
+  await flushDeletesNamed(name)
   const rename = <T extends { id: number; name: string }>(list: T[]) =>
     list.map((x) => (x.id === row.id ? { ...x, name } : x)).sort(byName)
   try {
@@ -1273,21 +1280,74 @@ type Deps = 'loading' | 'failed' | 'untracked' | Partial<Record<DependentType, n
 const delAsk = ref<{ row: Row; deps: Deps; busy: boolean; after?: () => void } | null>(null)
 const delCancel = ref<HTMLButtonElement | null>(null)
 
-/** Asks before deleting: the dialog opens at once, what uses the object arrives in it. */
+// What uses an object, asked of the lineage graph. The row the keyboard or the menu is on is asked
+// ahead, so that «Delete» takes it away at once; an answer is good for a few seconds only.
+const depsAsked = new Map<string, { at: number; answer: Promise<Deps> }>()
+const DEPS_FRESH_MS = 15_000
+function depsOf(row: Row): Promise<Deps> {
+  const lt = lineageType(row.kind)
+  if (!lt) return Promise.resolve('untracked')
+  const hit = depsAsked.get(rowKey(row))
+  if (hit && Date.now() - hit.at < DEPS_FRESH_MS) return hit.answer
+  const answer: Promise<Deps> = coreApi.lineage({ type: lt, id: row.id, direction: 'both', depth: 1 })
+    .then((g) => dependentsOf(g, g.center ?? ''), () => { depsAsked.delete(rowKey(row)); return 'failed' as const })
+  depsAsked.set(rowKey(row), { at: Date.now(), answer })
+  return answer
+}
+// rows whose uses are being asked: dimmed, the key has been heard
+const doomed = ref(new Set<string>())
+
+/**
+ * Deletes. What nothing leans on leaves at once and can be taken back for a few seconds
+ * (composables/deleteRules.ts says which); the rest keeps the dialog, which names what uses it.
+ */
 async function removeRow(row: Row, after?: () => void) {
   rowMenu.value = null
+  const key = rowKey(row)
+  if (doomed.value.has(key)) return
+  let deps: Deps | null = null
+  if (!alwaysAsks(row)) {
+    doomed.value.add(key)
+    deps = await depsOf(row)
+    doomed.value.delete(key)
+    const used = deps === 'failed' || (typeof deps === 'object' && Object.values(deps).some((n) => n))
+    if (!used) {
+      leaveList(row)
+      after?.()
+      return
+    }
+  }
   const lt = lineageType(row.kind)
-  const ask = { row, deps: (lt ? 'loading' : 'untracked') as Deps, busy: false, after }
+  const ask = { row, deps: deps ?? ((lt ? 'loading' : 'untracked') as Deps), busy: false, after }
   delAsk.value = ask
   // after the dialog's own focus on its card (useDialogA11y): the safe choice is the default
   setTimeout(() => delCancel.value?.focus(), 0)
-  if (!lt) return
-  try {
-    const g = await coreApi.lineage({ type: lt, id: row.id, direction: 'both', depth: 1 })
-    if (delAsk.value?.row === row) delAsk.value = { ...delAsk.value, deps: dependentsOf(g, g.center ?? '') }
-  } catch {
-    if (delAsk.value?.row === row) delAsk.value = { ...delAsk.value, deps: 'failed' }
-  }
+  if (!lt || deps) return
+  const known = await depsOf(row)
+  if (delAsk.value?.row === row) delAsk.value = { ...delAsk.value, deps: known }
+}
+
+/** The row slides out and the keyboard goes to the one that takes its place. */
+function leaveList(row: Row) {
+  const key = rowKey(row)
+  const list = navRows.value
+  const at = list.findIndex((r) => rowKey(r) === key)
+  const next = at < 0 ? undefined : list[at + 1] ?? list[at - 1]
+  // the focus follows only if it was on the row, or nowhere (its menu has just closed)
+  const held = !document.activeElement || document.activeElement === document.body || !!rowEl(key)?.contains(document.activeElement)
+  const folder = currentId.value
+  rowMotion()
+  if (expandedFlowId.value === row.id && row.kind === 'flow') expandedFlowId.value = null
+  deleteLater({
+    kind: row.kind,
+    id: row.id,
+    name: row.name,
+    // back where it was, lit for a moment (if that folder is still the one on screen)
+    back: () => { if (currentId.value === folder) { rowMotion(); markFresh(key); nextTick(() => activate(key)) } },
+    done: () => { trashVersion.value++ },
+  })
+  if (held && next) nextTick(() => activate(rowKey(next)))
+  else if (activeKey.value === key) activeKey.value = next ? rowKey(next) : null
 }
 
 /** «Used by 2 flows and 1 flow group», or what is known instead. */
@@ -1311,6 +1371,8 @@ const depsUsed = computed(() => {
 // something came back from the trash into this folder (or a folder came back): the tree and the
 // open folder's lists are read again
 async function trashRestored() {
+  await flushPendingDeletes()
+  resetPendingDeletes() // what comes back has the same id as what was just deleted
   await loadProjects()
   await loadFolder(currentId.value, { quiet: true })
 }
@@ -1671,6 +1733,18 @@ const searchInput = ref<HTMLInputElement | null>(null)
 const startBand = ref<InstanceType<typeof ExploreStart> | null>(null)
 const activeKey = ref<string | null>(null)
 let pendingFocus: string | null = null
+
+let depsRest: ReturnType<typeof setTimeout> | undefined
+watch([activeKey, () => rowMenu.value?.key], ([active, menu]) => {
+  clearTimeout(depsRest)
+  const key = menu ?? active
+  if (!key) return
+  depsRest = setTimeout(() => {
+    const row = rows.value.find((r) => rowKey(r) === key)
+    if (row && !row.locked && !alwaysAsks(row) && rowActions(rowFacts(row)).some((a) => a.id === 'delete')) depsOf(row)
+  }, 150)
+})
+onUnmounted(() => clearTimeout(depsRest))
 
 function rowEl(key: string): HTMLElement | null {
   return document.querySelector<HTMLElement>(`table.rows tr[data-key="${key}"], .explore-cards [data-key="${key}"]`)
@@ -2310,7 +2384,7 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
             <tr
               :data-key="rowKey(r)"
               tabindex="-1"
-              :class="{ folderrow: r.kind === 'folder', 'k-semantic': r.kind === 'semantic', openable: openable(r), blocked: !!r.locked, active: activeKey === rowKey(r), fresh: freshKey === rowKey(r) }"
+              :class="{ folderrow: r.kind === 'folder', 'k-semantic': r.kind === 'semantic', openable: openable(r), blocked: !!r.locked, active: activeKey === rowKey(r), fresh: freshKey === rowKey(r), doomed: doomed.has(rowKey(r)) }"
               :title="r.locked || undefined"
               :aria-disabled="r.locked ? 'true' : undefined"
               @click="rowClick($event, r)"
@@ -2896,6 +2970,11 @@ tr.k-semantic .kicon { color: var(--violet); }
 .row-enter-active { transition: opacity 150ms ease-out; }
 .row-leave-active { transition: opacity 100ms ease-out; }
 .row-enter-from, .row-leave-to { opacity: 0; }
+/* a row that goes (deleted, moved) slides a little towards where one reads on */
+.row-leave-active { transition: opacity 140ms ease-out, transform 140ms var(--ease-out); }
+.row-leave-to { transform: translateX(24px); }
+table.rows tr.doomed > td { opacity: 0.45; transition: opacity var(--dur-2) ease-out; }
+@media (prefers-reduced-motion: reduce) { .row-leave-to { transform: none; } }
 table.rows tr.fresh td { animation: row-fresh 1.4s var(--ease-out); }
 @keyframes row-fresh { from { background: var(--tint-accent); } to { background: transparent; } }
 .runmeta { display: flex; align-items: center; gap: 6px; font-size: 12px; margin: 4px 2px; }

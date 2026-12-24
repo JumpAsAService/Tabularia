@@ -7,4 +7,12 @@ export default {
     openFolder: 'Open folder',
     seeRuns: 'See runs',
   },
+  pendingDelete: {
+    one: '“{name}” will be deleted',
+    many: '{n} will be deleted, the last one is “{name}”',
+    undo: 'Undo',
+    undoLast: 'Undo the last',
+    failed: '“{name}” was not deleted: {why}',
+    restored: '“{name}” will not be deleted',
+  },
 }

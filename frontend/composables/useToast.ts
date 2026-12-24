@@ -5,7 +5,14 @@ import { countdown, overflowing, pause, remaining, resume, type Countdown } from
 
 export type ToastKind = 'success' | 'error' | 'warning' | 'info'
 
-export interface ToastAction { label: string; run: () => void }
+export interface ToastAction {
+  label: string
+  run: () => void
+  /** the toast stays: its own owner says when it goes (and what it says next) */
+  keep?: boolean
+  /** the key chord that does the same, shown beside the label: 'mod+z' */
+  keys?: string
+}
 
 export interface ToastOptions {
   /** a toast that speaks for a recurring situation: a new one with the same key replaces it */
@@ -23,6 +30,8 @@ export interface Toast {
   message: string
   key?: string
   actionLabel?: string
+  actionKeys?: string
+  actionKeeps?: boolean
   /** how long it stays, in ms; 0 = until it is closed */
   ttl: number
   /** raised when it is replaced: its time starts again */
@@ -70,10 +79,10 @@ export function useToast() {
     x?.onClose?.(why)
   }
 
-  /** The toast's own action: done once, and the toast goes. */
+  /** The toast's own action: done once, and the toast goes (unless its owner keeps it). */
   function act(id: number) {
     const fn = extras.get(id)?.run
-    dismiss(id, 'action')
+    if (!toasts.value.find((t) => t.id === id)?.actionKeeps) dismiss(id, 'action')
     fn?.()
   }
 
@@ -95,7 +104,10 @@ export function useToast() {
     const id = same?.id ?? nextId++
     // an error stays until it is closed: it must be read, not glimpsed
     const ttl = o.ttlMs ?? (kind === 'error' ? 0 : o.action ? 6000 : kind === 'warning' ? 5000 : 3500)
-    const toast: Toast = { id, kind, message, key, actionLabel: o.action?.label, ttl, seq: (same?.seq ?? 0) + 1 }
+    const toast: Toast = {
+      id, kind, message, key, ttl, seq: (same?.seq ?? 0) + 1,
+      actionLabel: o.action?.label, actionKeys: o.action?.keys, actionKeeps: o.action?.keep,
+    }
     toasts.value = same ? toasts.value.map((t) => (t.id === id ? toast : t)) : [...toasts.value, toast]
     if (!import.meta.client) return id
     extras.set(id, { run: o.action?.run, onClose: o.onClose })
@@ -107,8 +119,14 @@ export function useToast() {
     return id
   }
 
+  // words for the screen reader alone, where what happened is already on the page
+  const said = useState<string>('toasts-said', () => '')
+  const say = (message: string) => { said.value = message }
+
   return {
     toasts,
+    said,
+    say,
     held,
     show,
     act,

@@ -1,5 +1,6 @@
 // Authentication state: the session sits in an HttpOnly cookie the gateway writes (the
 // JavaScript neither reads nor touches it) + the current user.
+import { flushPendingDeletes, resetPendingDeletes } from '~/composables/pendingDelete'
 
 export interface Me {
   id: number
@@ -75,6 +76,7 @@ export function syncLocale(me: Me | null, code?: string) {
 // was copied in the editors, the guided tour's sample folder): dropped when the person changes
 function forgetPerUserCaches() {
   forgetSeen() // composables/lastSeen.ts
+  resetPendingDeletes()
   resetScriptingEditor()
   resetModelGroups()
   resetRegistriesEditor()
@@ -185,6 +187,7 @@ export function useAuth() {
   // it was copied. `reason` reaches the sign-in page, which says it.
   async function logout(reason?: 'idle') {
     useLeaving().value = true
+    await flushPendingDeletes() // while the session still holds
     try {
       await $fetch(`${base}/auth/logout`, { method: 'POST', credentials: 'include', headers: CSRF_HEADERS })
     } catch {

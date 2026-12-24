@@ -11,7 +11,8 @@ import { toastLeft, useToast, type Toast } from '~/composables/useToast'
 import { PILE_FROM, toastSpots } from '~/composables/toastClock'
 
 const { t } = useI18n()
-const { toasts, held, dismiss, act, hold } = useToast()
+const { toasts, said, held, dismiss, act, hold } = useToast()
+const mac = ref(false) // read once in the browser: it names the chords
 
 const icons = { success: CheckCircle2, error: XCircle, warning: TriangleAlert, info: Info }
 const root = ref<HTMLElement | null>(null)
@@ -77,7 +78,13 @@ function leaveFocus(id: number) {
   else goBack()
 }
 function close(id: number) { leaveFocus(id); dismiss(id) }
-function doIt(id: number) { leaveFocus(id); act(id) }
+function doIt(toast: Toast) {
+  if (!toast.actionKeeps) leaveFocus(toast.id)
+  act(toast.id)
+  // the owner of a kept toast has taken it away: the keyboard goes back where it was
+  if (toast.actionKeeps && !toasts.value.some((x) => x.id === toast.id) && root.value?.contains(document.activeElement)) goBack()
+}
+const chord = (keys: string) => keys.replace('mod+', mac.value ? '⌘' : 'Ctrl ').toUpperCase().replace('CTRL', 'Ctrl')
 
 // a toast that goes under the pointer or with the focus sends no «leave»: nothing must stay held
 watch(() => toasts.value.length, async (n) => {
@@ -139,6 +146,7 @@ watch(() => toasts.value, () => { if (calm.value) count() })
 
 const onVisibility = () => hold('hidden', document.visibilityState === 'hidden')
 onMounted(() => {
+  mac.value = /Mac|iP(hone|ad)/.test(navigator.platform)
   sizes = new ResizeObserver(() => {
     for (const [id, el] of cardEls) if (el.offsetHeight) heights.set(id, el.offsetHeight)
   })
@@ -183,6 +191,7 @@ function slotStyle(i: number, toast: Toast) {
       @focusin="focusIn"
       @focusout="focusOut"
     >
+      <p class="sr-only" role="status">{{ said }}</p>
       <TransitionGroup name="toast" tag="div" aria-live="polite" :duration="{ enter: 340, leave: 220 }">
         <div
           v-for="(toast, i) in toasts"
@@ -204,8 +213,8 @@ function slotStyle(i: number, toast: Toast) {
           >
             <component :is="icons[toast.kind]" :size="16" class="ticon" aria-hidden="true" />
             <span class="tmsg">{{ toast.message }}</span>
-            <button v-if="toast.actionLabel" type="button" class="tact" aria-keyshortcuts="Alt+N F8" :title="t('toastLive.reach')" @click.stop="doIt(toast.id)">
-              {{ toast.actionLabel }}
+            <button v-if="toast.actionLabel" type="button" class="tact" :aria-keyshortcuts="toast.actionKeys ? 'Control+Z Meta+Z' : 'Alt+N F8'" :title="t('toastLive.reach')" @click.stop="doIt(toast)">
+              {{ toast.actionLabel }}<kbd v-if="toast.actionKeys" class="tkbd" aria-hidden="true">{{ chord(toast.actionKeys) }}</kbd>
             </button>
             <span v-if="toast.actionLabel" class="sr-only">{{ t('toastLive.reach') }}</span>
             <span v-if="calm && toast.ttl" class="tsecs" aria-hidden="true">{{ t('toastLive.seconds', { n: left.get(toast.id) ?? 0 }) }}</span>
@@ -295,6 +304,9 @@ function slotStyle(i: number, toast: Toast) {
   background: var(--tint-accent);
   border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
 }
+/* the chord that does the same, where there is a keyboard to have it */
+.tkbd { margin-left: 7px; font: inherit; font-size: 11px; font-weight: 500; opacity: 0.65; }
+@media (hover: none) { .tkbd { display: none; } }
 .tact:hover { border-color: var(--accent); box-shadow: none; }
 .tact:active { transform: scale(0.96); }
 .tsecs { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }

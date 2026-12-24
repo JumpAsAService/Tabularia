@@ -50,7 +50,7 @@ test('past the most, the oldest with nothing to do leaves first', () => {
 
 test('the action is its own button, the error stays, and the thread stops when held', () => {
   const host = read('components/ui/ToastHost.vue')
-  assert.match(host, /class="tact"[^>]*@click\.stop="doIt\(toast\.id\)"/)
+  assert.match(host, /class="tact"[^>]*@click\.stop="doIt\(toast\)"/)
   assert.match(host, /\.held \.tbar \{ animation-play-state: paused; \}/)
   assert.match(host, /e\.code === 'F8' \|\| \(e\.code === 'KeyN' && e\.altKey/)
   assert.match(host, /aria-live="polite"/)

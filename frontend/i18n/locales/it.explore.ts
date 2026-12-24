@@ -7,4 +7,12 @@ export default {
     openFolder: 'Apri la cartella',
     seeRuns: 'Vedi le esecuzioni',
   },
+  pendingDelete: {
+    one: '«{name}» verrà eliminato',
+    many: '{n} verranno eliminati, l’ultimo è «{name}»',
+    undo: 'Annulla',
+    undoLast: 'Annulla l’ultimo',
+    failed: '«{name}» non è stato eliminato: {why}',
+    restored: '«{name}» non verrà eliminato',
+  },
 }

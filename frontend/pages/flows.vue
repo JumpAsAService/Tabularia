@@ -2,7 +2,11 @@
 // Flows in the readable folders, with a server-side search + pagination. Every flow has
 // an expander (like the Runs) with run metrics, the runs' timeline (Gantt) and the
 // version history with promotion.
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { isDeleting, usePendingDelete } from '~/composables/pendingDelete'
+import { alwaysAsks } from '~/composables/deleteRules'
+import { dependentsOf } from '~/composables/exploreList'
+import { NEWS_MS, tint } from '~/composables/tint'
 import { useTrashDays } from '~/composables/useTrash'
 import Modal from '~/components/ui/Modal.vue'
 import { usePopover } from '~/composables/usePopover'
@@ -271,7 +275,58 @@ async function promote(id: number, version: number) {
   }
 }
 
+// Deleting (composables/pendingDelete.ts): a flow nothing leans on slides out at once and can be
+// taken back for a few seconds; a scheduled or used one keeps the question.
+const { deleteLater } = usePendingDelete()
+const listed = computed(() => items.value.filter((f) => !isDeleting(`flow-${f.id}`)))
+const rowOf = (id: number) => document.querySelector<HTMLElement>(`[data-flow="${id}"]`)
+const doomed = ref(new Set<number>()) // being asked who uses them
+
+async function usedBy(id: number) {
+  try {
+    const g = await api.lineage({ type: 'flow', id, direction: 'both', depth: 1 })
+    return Object.values(dependentsOf(g, g.center ?? '')).some((n) => n)
+  } catch {
+    return true // unknown: it asks
+  }
+}
+
+async function deleteLaterRow(f: FlowSummary) {
+  const at = listed.value.findIndex((x) => x.id === f.id)
+  const next = listed.value[at + 1] ?? listed.value[at - 1]
+  const row = rowOf(f.id)
+  const held = !!row?.contains(document.activeElement)
+  if (row && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    await row.animate([{ transform: 'none', opacity: 1 }, { transform: 'translateX(24px)', opacity: 0 }], { duration: 140, easing: 'ease-out', fill: 'forwards' }).finished
+  }
+  if (expanded.value === f.id) expanded.value = null
+  deleteLater({
+    kind: 'flow',
+    id: f.id,
+    name: f.name,
+    back: () => nextTick(() => { const el = rowOf(f.id); if (el) { tint(el, NEWS_MS); el.querySelector<HTMLElement>('.flow-head')?.focus() } }),
+    done: () => { load({ quiet: true }) }, // the total and the page's window
+  })
+  if (held && next) nextTick(() => rowOf(next.id)?.querySelector<HTMLElement>('.flow-head')?.focus())
+}
+
+/** Delete (or Ctrl/⌘+Backspace) on the row that holds the focus. */
+function onRowKey(e: KeyboardEvent, f: FlowSummary) {
+  if (!(e.key === 'Delete' || (e.key === 'Backspace' && (e.ctrlKey || e.metaKey))) || f.git_managed || f.locked_reason) return
+  if ((e.target as HTMLElement).closest('input, textarea, select')) return
+  e.preventDefault()
+  deleteFlow(f)
+}
+
 async function deleteFlow(f: FlowSummary) {
+  if (doomed.value.has(f.id)) return
+  if (!alwaysAsks({ kind: 'flow', raw: f })) {
+    doomed.value.add(f.id)
+    const used = await usedBy(f.id)
+    if (!used) await deleteLaterRow(f)
+    doomed.value.delete(f.id)
+    if (!used) return
+  }
   if (!(await confirmAction(withTrashNote(t('flows.confirmDelete', { name: f.name })), 'delete'))) return
   try {
     await flowsApi.remove(f.id)
@@ -357,7 +412,7 @@ async function saveSchedule(cron: string, productionEngine?: string, notify?: { 
 
 <template>
   <div class="page-head">
-    <h1><Workflow :size="18" /> Flows <span class="muted count">{{ total }}</span></h1>
+    <h1><Workflow :size="18" /> Flows <span class="muted count">{{ total - (items.length - listed.length) }}</span></h1>
     <div class="head-actions">
       <span class="searchbox"><Search :size="14" /><input v-model="q" type="text" :placeholder="$t('flows.searchPlaceholder')" :aria-label="$t('flows.searchPlaceholder')" /></span>
       <div class="newflow">
@@ -390,12 +445,12 @@ async function saveSchedule(cron: string, productionEngine?: string, notify?: { 
 
   <p v-if="error" class="err">{{ error }}</p>
   <SkeletonRows v-else-if="loading" :rows="5" />
-  <p v-else-if="!items.length" class="muted">
+  <p v-else-if="!listed.length" class="muted">
     {{ q ? $t('flows.noResultsSearch') : $t('flows.noFlows') }}
   </p>
 
   <div v-else v-rows="way" class="flows paged" :aria-busy="busy" data-tour="flows-list">
-    <div v-for="f in items" :key="f.id" class="flow" :class="{ open: expanded === f.id, blocked: !!f.locked_reason }"
+    <div v-for="f in listed" :key="f.id" class="flow" :class="{ open: expanded === f.id, blocked: !!f.locked_reason, doomed: doomed.has(f.id) }" :data-flow="f.id" @keydown="onRowKey($event, f)"
          :title="f.locked_reason || undefined" :aria-disabled="f.locked_reason ? 'true' : undefined">
       <div class="flow-row">
         <button class="flow-head" :disabled="!!f.locked_reason" @click="toggle(f)">
@@ -539,6 +594,7 @@ async function saveSchedule(cron: string, productionEngine?: string, notify?: { 
 <!-- stili condivisi delle pagine-lista: .btn-link, .mini, .err, .tag, … -->
 <style scoped src="~/assets/listpage.css" />
 <style scoped>
+.flow.doomed { opacity: 0.45; transition: opacity var(--dur-2) ease-out; }
 .flow.blocked { opacity: 0.45; cursor: not-allowed; }
 .flow.blocked .flow-head { cursor: not-allowed; }
 .lock { margin-left: 6px; vertical-align: -1px; color: var(--muted); }

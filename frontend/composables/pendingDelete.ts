@@ -1,0 +1,122 @@
+// «Delete» without a question, with six seconds to take it back. The object leaves the lists at
+// once and the server is told when the notice goes: by its time, by being closed, or because the
+// tab is hidden or closed, or one signs out. If the browser dies before, nothing is deleted.
+// The queue is the app's, not a page's: it survives a change of page.
+import { reactive } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { errMessage } from '~/composables/useApi'
+import { useApiClient } from '~/composables/useApiClient'
+import { createDeleteQueue, type Deletion } from '~/composables/deleteQueue'
+import { useToast } from '~/composables/useToast'
+
+export const UNDO_MS = 6000
+/** How long a deleted key is still left out: an answer asked before the deletion may arrive after. */
+const GONE_MS = 30_000
+const NOTICE = 'pending-delete'
+
+const PATHS: Record<string, string> = {
+  flow: 'flows', group: 'flow-groups', view: 'saved-views', script: 'scripts', sql: 'sql-scripts',
+  bayes: 'bayes-models', semantic: 'semantic-models', notebook: 'notebooks', report: 'reports',
+  dashboard: 'dashboards', dataapi: 'data-apis', stream: 'stream-consumers',
+}
+
+/** The keys (`kind-id`) the lists leave out. In the browser only: the server's is always empty. */
+const hidden = reactive(new Set<string>())
+export const isDeleting = (key: string) => hidden.has(key)
+
+/** The words and the hands of the queue, taken from the component that first deletes something
+ *  (they need the app's context, which a timer no longer has). */
+interface Kit {
+  toast: ReturnType<typeof useToast>
+  t: (key: string, params?: Record<string, unknown>, plural?: number) => string
+  apiFetch: ReturnType<typeof useApiClient>['apiFetch']
+  why: (e: unknown) => string
+}
+let kit: Kit
+let noticeId = 0
+/** the page the last deletion was made on: Ctrl/⌘+Z takes it back there, and only there */
+let madeAt = ''
+
+const queue = createDeleteQueue({
+  hide: (key) => hidden.add(key),
+  show: (key) => hidden.delete(key),
+  settled: (key) => { setTimeout(() => hidden.delete(key), GONE_MS) },
+  refused: (d, e) => { kit.toast.error(kit.t('pendingDelete.failed', { name: d.name, why: kit.why(e) })) },
+  notice: (waiting) => {
+    listen(waiting.length > 0)
+    if (!waiting.length) {
+      if (noticeId) kit.toast.dismiss(noticeId)
+      noticeId = 0
+      return
+    }
+    const last = waiting[waiting.length - 1]
+    const many = waiting.length > 1
+    noticeId = kit.toast.show('info', kit.t(many ? 'pendingDelete.many' : 'pendingDelete.one', { n: waiting.length, name: last.name }), {
+      key: NOTICE,
+      ttlMs: UNDO_MS,
+      action: { label: kit.t(many ? 'pendingDelete.undoLast' : 'pendingDelete.undo'), run: undoDelete, keep: true, keys: 'mod+z' },
+      // closed by hand, or its time is over
+      onClose: () => { noticeId = 0; queue.flush() },
+    })
+  },
+})
+
+function undoDelete() {
+  const d = queue.undo()
+  if (d) kit.toast.say(kit.t('pendingDelete.restored', { name: d.name }))
+}
+
+const onHidden = () => { if (document.visibilityState === 'hidden') queue.flush(true) }
+const onPageHide = () => { queue.flush(true) }
+function onKey(e: KeyboardEvent) {
+  if (e.defaultPrevented || e.key.toLowerCase() !== 'z' || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return
+  // a field's own undo, a dialog's keys, another page's editor: not ours
+  if (window.location.pathname !== madeAt) return
+  if ((e.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable="true"]')) return
+  if (document.querySelector('[aria-modal="true"]')) return
+  e.preventDefault()
+  undoDelete()
+}
+let listening = false
+function listen(on: boolean) {
+  if (on === listening) return
+  listening = on
+  const to = on ? 'addEventListener' : 'removeEventListener'
+  document[to]('visibilitychange', onHidden)
+  window[to]('pagehide', onPageHide)
+  document[to]('keydown', onKey as EventListener)
+}
+
+export function usePendingDelete() {
+  const toast = useToast()
+  const { t } = useI18n()
+  const { apiFetch } = useApiClient()
+  const mine: Kit = { toast, t: t as Kit['t'], apiFetch, why: (e) => errMessage(e) }
+
+  /** Takes the object off the lists and deletes it once the time to take it back is over. */
+  function deleteLater(d: { kind: string; id: number; name: string; back?: () => void; done?: () => void }) {
+    kit = mine
+    madeAt = window.location.pathname
+    const path = `/${PATHS[d.kind]}/${d.id}`
+    const item: Deletion = {
+      key: `${d.kind}-${d.id}`,
+      name: d.name,
+      send: (leaving) => mine.apiFetch(path, { method: 'DELETE', keepalive: leaving }),
+      back: d.back,
+      done: d.done,
+    }
+    queue.add(item)
+  }
+
+  return { deleteLater }
+}
+
+/** A name about to be taken again: the object that still holds it is deleted now. */
+export const flushDeletesNamed = (name: string) => queue.flush(false, (d) => d.name === name.trim())
+/** Before signing out: everything waiting is sent while the session still holds. */
+export const flushPendingDeletes = () => queue.flush(true)
+/** Something restored from the trash, or another person in the tab. */
+export function resetPendingDeletes() {
+  queue.drop()
+  hidden.clear()
+}
