@@ -10,7 +10,8 @@
 //   (1 = 100%, a millimetre is 96/25.4 px). The scroll position is kept, as a fraction,
 //   when the zoom changes, and as it is when new pages replace the old ones (a sort, a
 //   group closed): the new images in view are decoded before they are swapped in, so
-//   nothing jumps; the others load as they come near.
+//   nothing jumps; the others load as they come near. A page that changed fades in over the one it
+//   replaces, briefly; not after the keyboard, with reduced motion, or in a quick run of changes.
 // - `busy`: a render is running. Without pages yet, a page-shaped skeleton; with pages,
 //   they stay readable, a thin bar says something is coming.
 // - `definition`: the report the pages come from, to place the hotspots on the table's
@@ -34,11 +35,9 @@ const props = withDefaults(defineProps<{
   /** names the document the pages are of: when it changes, the view goes back to the top
    *  (another report); without it, or the same, the place is kept (a sort, a group closed) */
   docKey?: string | null
-  /** the next new pages fade in over the place of the old ones (those of the last visit) */
-  dissolve?: boolean
   /** pages already seen: shown at once, with no skeleton while they are decoded */
   atOnce?: boolean
-}>(), { hotspots: () => [], zoom: 'fit', busy: false, definition: null, label: '', docKey: null, dissolve: false, atOnce: false })
+}>(), { hotspots: () => [], zoom: 'fit', busy: false, definition: null, label: '', docKey: null, atOnce: false })
 
 const emit = defineEmits<{
   (e: 'hotspot', h: ReportHotspot): void
@@ -52,7 +51,6 @@ const GUTTER = 24 // px around the pages: the desk under the paper
 
 const scroller = ref<HTMLElement | null>(null)
 const width = ref(0)
-const stack = ref<HTMLElement | null>(null)
 
 // ── the images: Blob URLs, swapped once the new ones in view are decoded ─────
 const shown = ref<string[]>([])
@@ -76,6 +74,47 @@ function revokeLater(urls: string[]) {
   if (urls.length) requestAnimationFrame(() => setTimeout(() => urls.forEach((u) => URL.revokeObjectURL(u)), 0))
 }
 
+// ── the old page under the new one, for the moment it takes to fade in ────────
+const FADE_LOST_MS = 1000
+// changes closer than this are somebody going through them: nothing fades in their way
+const QUICK_RUN_MS = 500
+const under = ref<(string | null)[]>([])
+// which <img> a page's place is on: the old page stays in the element that already has it painted
+// (a new one would take its time, and show the paper bare), the new one comes in another
+const elementOf: number[] = []
+function imagesOf(i: number, url: string) {
+  const key = elementOf[i] ?? 0
+  const old = under.value[i]
+  return old ? [{ key: key - 1, src: old, was: true }, { key, src: url, was: false }] : [{ key, src: url, was: false }]
+}
+let fade: ReturnType<typeof setTimeout> | null = null
+let swappedAt = 0
+let byKeyboard = false // the next pages answer a key: they are simply there
+function endFade() {
+  if (fade) clearTimeout(fade)
+  fade = null
+  const gone = under.value.filter((u): u is string => !!u)
+  under.value = []
+  revokeLater(gone)
+}
+function fading(old: string[], svgs: string[], pages: string[], at: number): (string | null)[] {
+  const dry = byKeyboard || performance.now() - swappedAt < QUICK_RUN_MS
+    || !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  byKeyboard = false
+  swappedAt = performance.now()
+  // those in view or next to it, and only those that are not as they were
+  if (dry) return []
+  return old.map((u, i) => {
+    if (Math.abs(i - at) > DECODE_AROUND || i >= pages.length || svgs[i] === pages[i]) return null
+    elementOf[i] = (elementOf[i] ?? 0) + 1
+    return u
+  })
+}
+function onHot(h: ReportHotspot, e: MouseEvent) {
+  byKeyboard = e.detail === 0
+  emit('hotspot', h)
+}
+
 watch(() => props.pages, async (pages) => {
   const mine = ++generation
   const doc = props.docKey
@@ -92,11 +131,15 @@ watch(() => props.pages, async (pages) => {
     return
   }
   const old = shown.value
+  endFade()
+  if (old.length && scrollOnSwap(shownDoc, doc) !== 'top') under.value = fading(old, shownSvgs.value, pages, at)
   shown.value = urls
   shownSvgs.value = pages
   swapping.value = false
-  revokeLater(old)
-  if (old.length && props.dissolve) nextTick(() => stack.value?.animate?.([{ opacity: 0.25 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' }))
+  revokeLater(old.filter((u) => !under.value.includes(u)))
+  // the fade's own end takes the old page away: a timer alone could ring before the new one was
+  // painted, after the long frame that lays them out. This one is for a fade that never ran
+  if (under.value.some(Boolean)) fade = setTimeout(endFade, FADE_LOST_MS)
   const move = scrollOnSwap(shownDoc, doc)
   shownDoc = doc
   if (move === 'top') {
@@ -106,6 +149,7 @@ watch(() => props.pages, async (pages) => {
 
 onBeforeUnmount(() => {
   generation++
+  endFade()
   shown.value.forEach((u) => URL.revokeObjectURL(u))
 })
 
@@ -238,7 +282,7 @@ const skeleton = computed(() => pageSizeMm(undefined, props.definition))
     @scroll.passive="onScroll"
   >
     <div v-if="pending && shown.length" class="rp-progress" aria-hidden="true"><span /></div>
-    <div ref="stack" class="rp-stack" :class="{ dim: pending && shown.length }" :style="{ padding: `${GUTTER}px` }">
+    <div class="rp-stack" :class="{ dim: pending && shown.length }" :style="{ padding: `${GUTTER}px` }">
       <template v-if="shown.length">
         <div
           v-for="(url, i) in shown"
@@ -246,7 +290,18 @@ const skeleton = computed(() => pageSizeMm(undefined, props.definition))
           class="rp-page"
           :style="{ width: px(sizes[i].w), aspectRatio: `${sizes[i].w} / ${sizes[i].h}` }"
         >
-          <img :src="url" :alt="$t('report.pageAlt', { n: i + 1, total: shown.length })" loading="lazy" decoding="async" draggable="false" />
+          <img
+            v-for="image in imagesOf(i, url)"
+            :key="image.key"
+            :class="image.was ? 'was' : ['now', { in: under[i] }]"
+            :src="image.src"
+            :alt="image.was ? '' : $t('report.pageAlt', { n: i + 1, total: shown.length })"
+            :aria-hidden="image.was || undefined"
+            loading="lazy"
+            decoding="async"
+            draggable="false"
+            @animationend="endFade"
+          />
           <button
             v-for="h in byPage.get(i + 1) ?? []"
             :key="hotKey(h)"
@@ -256,7 +311,7 @@ const skeleton = computed(() => pageSizeMm(undefined, props.definition))
             :style="boxStyle(h, i)"
             :aria-label="hotLabel(h)"
             :title="hotLabel(h)"
-            @click="emit('hotspot', h)"
+            @click="onHot(h, $event)"
           />
         </div>
       </template>
@@ -297,14 +352,19 @@ const skeleton = computed(() => pageSizeMm(undefined, props.definition))
 .rp-stack {
   display: flex; flex-direction: column; align-items: center; gap: 20px;
   width: max-content; min-width: 100%; box-sizing: border-box;
-  transition: opacity 0.18s ease 0.15s; /* a quick render does not blink */
+  transition: opacity 0.12s ease;
 }
-.rp-stack.dim { opacity: 0.62; }
+/* a quick render does not blink; new pages are at full strength as soon as they are here */
+.rp-stack.dim { opacity: 0.62; transition-delay: 0.15s; }
 .rp-page {
   position: relative; flex-shrink: 0; background: #fff;
   border-radius: 2px; box-shadow: var(--shadow-2), 0 0 0 1px var(--border);
 }
 .rp-page img { display: block; width: 100%; height: 100%; user-select: none; }
+.rp-page img.now { position: relative; }
+.rp-page img.was { position: absolute; inset: 0; }
+.rp-page img.in { animation: rp-in 100ms ease-out both; }
+@keyframes rp-in { from { opacity: 0; } }
 
 /* where a click sorts or opens: invisible on the paper until pointed at or focused */
 .rp-hot {

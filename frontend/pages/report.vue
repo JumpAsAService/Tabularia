@@ -16,7 +16,7 @@
 //   are the report as shown).
 //
 // - Opened again in the same tab, it shows the pages it showed last (composables/screenCache.ts), with
-//   their time, and renders them again behind: the same pages stay as they are, others dissolve in.
+//   their time, and renders them again behind: the same pages stay as they are, others fade in.
 //
 // /report?id=N
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -354,7 +354,6 @@ watch(() => route.fullPath, () => {
 const screen = ref<ReportScreen>({ pages: [], hotspots: [] })
 const warnings = ref<string[]>([])
 const busy = ref(false)
-const dissolve = ref(false) // the next pages fade in: they replace those of the last visit
 const applied = ref<ReportParams>({}) // the values of the pages on screen
 const viewState = ref<ReportState>({ items: {} })
 const announce = ref('')
@@ -406,7 +405,6 @@ async function renderScreen(after?: () => string) {
     if (Date.now() - started > SLOW_REPORT_MS) slow.value = true
     // the same pages again (read again behind what was shown) stay as they are on screen
     if (next.pages.length !== screen.value.pages.length || next.pages.some((p, i) => p !== screen.value.pages[i])) {
-      dissolve.value = !!from.value
       screen.value = next
     }
     // the same note twice says nothing more (a table on every page notes the same column)
@@ -776,7 +774,6 @@ const notesOpen = ref(false)
               :hotspots="screen.hotspots"
               :zoom="zoom"
               :busy="(busy && !from) || loading || awaiting"
-              :dissolve="dissolve"
               :at-once="!!from"
               :definition="detail?.content ?? null"
               :label="detail ? $t('report.pagesOf', { name: detail.name }) : ''"

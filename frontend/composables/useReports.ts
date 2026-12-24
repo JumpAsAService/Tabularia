@@ -9,7 +9,7 @@
 // `followRender` from here.
 // a type only: useApi.ts reaches Nuxt at import time, and the tests load this module bare
 import type { Page } from '~/composables/useApi'
-import { FIRST_PAUSE_MS, nextPause } from '~/composables/waits'
+import { nextPause } from '~/composables/waits'
 
 // ── the definition (`v: 1`): lengths in millimetres, colours #rrggbb ─────────
 export type ReportPageSize = 'A4' | 'A3' | 'A5' | 'Letter' | 'Legal' | { w: number; h: number }
@@ -214,6 +214,29 @@ function aborted(): Error {
   return Object.assign(new Error('aborted'), { name: 'AbortError' })
 }
 
+// A report is mostly written within a second or two, with its pages waited for on screen: looked at
+// close together for the first seconds (a pause that doubles showed a render ready at 1 s after 1.9),
+// then less and less often, as anything else running (composables/waits.ts).
+const FIRST_LOOK_MS = 120
+const QUICK_LOOK_MS = 220
+const QUICK_FOR_MS = 3000
+/** The pause before the next look at a render started at `since`; `previous` 0 before the first. */
+export function renderPause(previous: number, since: number, now = Date.now()): number {
+  if (!previous) return FIRST_LOOK_MS
+  return now - since < QUICK_FOR_MS ? QUICK_LOOK_MS : nextPause(previous, since, 2000)
+}
+
+// A look that fails says the network or the gateway is away, not that the render is: given up on only
+// after a few failures over a few seconds, and looked at less closely meanwhile.
+const LOST_AFTER_TRIES = 5
+const LOST_AFTER_MS = 5000
+export function renderLost(failures: number, since: number, now = Date.now()): boolean {
+  return failures >= LOST_AFTER_TRIES && now - since >= LOST_AFTER_MS
+}
+export function retryPause(failures: number): number {
+  return Math.min(2000, 300 * 2 ** (failures - 1))
+}
+
 function pause(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(aborted())
@@ -235,25 +258,27 @@ export function useReports() {
 
   /**
    * Follows a render started by `render` (or the designer's preview) until its file is
-   * written: often at first, then once a second (composables/waits.ts). Throws a
+   * written: often at first, then once a second (renderPause). Throws a
    * RenderError with the engine's reason when it fails, an AbortError when `signal` stops
    * it. A network blip does not lose a render still running.
    */
   async function followRender(taskId: string, opts: { signal?: AbortSignal } = {}): Promise<RenderOutcome> {
     const since = Date.now()
-    let delay = FIRST_PAUSE_MS
+    let delay = 0
     let failures = 0
+    let failingSince = 0
     let state: RenderStatus
     for (;;) {
+      delay = failures ? retryPause(failures) : renderPause(delay, since)
       await pause(delay, opts.signal)
-      delay = nextPause(delay, since, 2000)
       try {
         state = await apiFetch<RenderStatus>(`/tasks/exports/${encodeURIComponent(taskId)}`, { signal: opts.signal })
         failures = 0
       } catch (e: any) {
         if (opts.signal?.aborted) throw aborted()
         const code = e?.response?.status ?? e?.statusCode
-        if ((code && code < 500) || ++failures >= 5) throw e
+        if (!failures++) failingSince = Date.now()
+        if ((code && code < 500) || renderLost(failures, failingSince)) throw e
         continue
       }
       if (state.status === 'failed') {
