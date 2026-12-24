@@ -2,8 +2,9 @@
 // The one data grid of the product: a step's preview in the flow editor, the Viewer's table,
 // a datasource's panel, a SQL script's result, the assistant's tables.
 //
-// It draws only the rows in view (and a margin around them): a Viewer of thousands of rows
-// and dozens of columns costs what the rows on screen cost. The columns get their widths
+// It draws only the rows in view (and a margin around them), and of a wide table only the
+// columns in view: thousands of rows and hundreds of columns cost what is on screen, and a row
+// already drawn is not looked at again (`v-memo`). The columns get their widths
 // once per result, measured in the page's own type on the longest values, so they do not
 // move while the rows under them change and no value is cut below a column's cap. The
 // header stays in place over its own scroll box.
@@ -13,12 +14,15 @@
 // Ctrl+C copies its exact value; the headers are its first row.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft, ArrowRight, ArrowUp, Ban, Check, CircleAlert, Filter, MousePointerClick, PaintBucket, X } from 'lucide-vue-next'
+import { ArrowLeft, ArrowRight, ArrowUp, Ban, Check, CircleAlert, Filter, MousePointerClick, PaintBucket, Search, X } from 'lucide-vue-next'
 import CopyMark from '~/components/ui/CopyMark.vue'
 import type { ColumnStats, HistogramResult, PreviewResult, ProfileResult, TopValuesResult } from '~/composables/useApi'
 import { readableNumber } from '~/composables/readableNumber'
 import { copyText } from '~/composables/useCopyText'
 import { columnLefts, slideColumns, tintColumns } from '~/composables/columnsSlide'
+import { columnSlots, columnStarts, leftToAim, leftToReveal, sameSlots, visibleColumns, type ColumnSlot, type ColumnSpan } from '~/composables/gridColumns'
+import { glideLeft } from '~/composables/gridGlide'
+import ColumnFinder from '~/components/ui/ColumnFinder.vue'
 import { byHand } from '~/composables/lastPress'
 import { usePopover } from '~/composables/usePopover'
 import { isSuperseded } from '~/composables/usePreviewSlots'
@@ -160,31 +164,30 @@ function tip(v: unknown, name: string, dtype: string, j: number): string | undef
   return shown !== exact || cappedCols.value[j] ? exact : undefined
 }
 
-// A row's cells as drawn (text, tooltip, class), made the first time the row comes into
-// view and kept for the result: scrolling back and forth only diffs, it formats nothing.
-// A plain Map, not reactive: it follows the result through `cellsFor`'s dependency on it.
+// A cell as drawn (text, tooltip, class), made the first time it comes into view and kept for
+// the result: scrolling back and forth formats nothing.
 type Cell = { text: string; tip: string | undefined; cls: string; wait?: boolean }
 // the columns whose longest values pass the cap (see computeWidths)
 const cappedCols = ref<boolean[]>([])
-let cellMemo = new Map<number, Cell[]>()
 const waitingSet = computed(() => new Set(props.waiting ?? []))
-watch([() => props.result, order, formatters, () => props.readable, cappedCols, pending, waitingSet], () => { cellMemo = new Map() })
-function cellsFor(i: number): Cell[] {
-  void props.result // re-read when the result changes
-  void order.value // and when its rows change places
-  void cappedCols.value // and when the columns that take a tooltip do
-  let cells = cellMemo.get(i)
-  if (cells) return cells
-  const row = rows.value[i] ?? {}
-  cells = cols.value.map((c, j) => {
-    // a column named before its values came: a skeleton in its cells, never a false ∅
-    if (waitingSet.value.has(c.name)) return { text: '', tip: undefined, cls: 'dg-wait' + (isNum(c.dtype) ? ' num' : ''), wait: true }
-    const v = row[c.name]
-    const nul = v === null || v === undefined
-    return { text: text(v, c.name, c.dtype), tip: tip(v, c.name, c.dtype, j), cls: (nul ? 'null' : '') + (isNum(c.dtype) ? ' num' : '') }
-  })
-  cellMemo.set(i, cells)
-  return cells
+// what was made so far, row by row: another (empty) one as soon as a cell could be drawn otherwise
+const cellMemo = computed(() => {
+  void [props.result, order.value, formatters.value, props.readable, cappedCols.value, cols.value, waitingSet.value]
+  return new Map<number, Cell[]>()
+})
+function cellOf(i: number, j: number): Cell {
+  const memo = cellMemo.value
+  let cells = memo.get(i)
+  if (!cells) memo.set(i, (cells = []))
+  return (cells[j] ??= makeCell(i, j))
+}
+function makeCell(i: number, j: number): Cell {
+  const c = cols.value[j]!
+  // a column named before its values came: a skeleton in its cells, never a false ∅
+  if (waitingSet.value.has(c.name)) return { text: '', tip: undefined, cls: 'dg-wait' + (isNum(c.dtype) ? ' num' : ''), wait: true }
+  const v = rows.value[i]?.[c.name]
+  const nul = v === null || v === undefined
+  return { text: text(v, c.name, c.dtype), tip: tip(v, c.name, c.dtype, j), cls: (nul ? 'null' : '') + (isNum(c.dtype) ? ' num' : '') }
 }
 
 // ── the summary the grid says itself (the surfaces without a tab bar) ─────────────
@@ -242,6 +245,14 @@ function nullBar(name: string): 'wait' | 'on' | 'off' {
   return props.profileState === 'loading' && !props.profile && !props.stale && !pending.value ? 'wait' : 'off'
 }
 
+// ── the press ── (what it is on stays drawn: a selection starts there, or a name's drag)
+function onPress(e: PointerEvent) {
+  kbd.value = false
+  stopGlide()
+  const at = ((e.target as HTMLElement).closest?.('td, th') as HTMLElement | null)?.dataset.c
+  if (at !== undefined) pressedCol.value = Number(at)
+}
+
 // ── copy: a column's name, a cell's exact value, a selection's ──────────────────
 const copied = ref('')
 const copiedCell = ref('')
@@ -268,16 +279,16 @@ function onCopy(e: ClipboardEvent) {
   const sel = window.getSelection()
   const box = scroller.value
   if (!sel || sel.isCollapsed || !box || !e.clipboardData) return
-  const cells = [...box.querySelectorAll<HTMLTableCellElement>('td[data-c]')].filter((td) => sel.containsNode(td, true))
+  // the columns that are not drawn are one cell for all of them (`data-from`): selected with it
+  const cells = [...box.querySelectorAll<HTMLTableCellElement>('td[data-c], td[data-from]')].filter((td) => sel.containsNode(td, true))
   if (!cells.length) return
   if (cells.length === 1 && !cells[0].classList.contains('num')) return
   const byRow = new Map<number, unknown[]>()
   for (const td of cells) {
     const r = Number(td.dataset.r)
-    const c = cols.value[Number(td.dataset.c)]
-    if (!c) continue
     if (!byRow.has(r)) byRow.set(r, [])
-    byRow.get(r)!.push(rows.value[r]?.[c.name])
+    const from = Number(td.dataset.c ?? td.dataset.from)
+    for (const c of cols.value.slice(from, Number(td.dataset.to ?? from + 1))) byRow.get(r)!.push(rows.value[r]?.[c.name])
   }
   e.clipboardData.setData('text/plain', toTsv([...byRow.values()]))
   e.preventDefault()
@@ -290,8 +301,20 @@ const active = ref<CellPos>({ r: -1, c: 0 })
 const kbd = ref(false)
 // an active cell scrolled out of the rows drawn: its column's header keeps the tab stop
 const activeDrawn = computed(() => active.value.r < 0 || (active.value.r >= win.value.start && active.value.r < win.value.end))
+// (by its name, not by its place: a header goes with its column, and so does the focus in it)
+const heads = computed(() => slots.value.map((s) => ({ key: s.j < 0 ? s.key : `n:${cols.value[s.j]!.name}`, j: s.j, c: s.j < 0 ? null : cols.value[s.j]! })))
 const headTab = (j: number) => (active.value.c === j && (active.value.r < 0 || !activeDrawn.value) ? 0 : -1)
-const cellTab = (i: number, j: number) => (active.value.r === i && active.value.c === j ? 0 : undefined)
+/** What a cell of row `i` carries; the columns that are not drawn are one empty cell. */
+function cellAttrs(i: number, s: ColumnSlot): Record<string, unknown> {
+  const { j } = s
+  if (j < 0) return { class: 'dg-gap', 'aria-hidden': 'true', 'data-r': i, 'data-from': s.from, 'data-to': s.to }
+  const cell = cellOf(i, j)
+  const on = active.value.r === i && active.value.c === j
+  return {
+    role: 'gridcell', 'aria-colindex': j + 2, 'data-r': i, 'data-c': j, title: cell.tip, tabindex: on ? 0 : undefined,
+    class: `${cell.cls}${copiedCell.value === `${i}:${j}` ? ' dg-copied' : ''}${on ? ' dg-act' : ''}`,
+  }
+}
 function headButton(j: number): HTMLButtonElement | null {
   return scroller.value?.querySelector<HTMLButtonElement>(`thead th[aria-colindex="${j + 2}"] .cn`) ?? null
 }
@@ -315,15 +338,17 @@ function reveal(p: CellPos) {
       scrollTop.value = box.scrollTop
     }
   }
-  const th = headButton(p.c)?.closest('th') as HTMLElement | null
-  if (th) {
-    const left = th.offsetLeft - rnWidth.value
-    const right = th.offsetLeft + th.offsetWidth - box.clientWidth
-    if (box.scrollLeft > left) box.scrollLeft = Math.max(0, left)
-    else if (box.scrollLeft < right) box.scrollLeft = right
-  }
+  scrollTo(leftToReveal(starts.value, p.c, box.scrollLeft, box.clientWidth - rnWidth.value))
+}
+/** Sideways, at once: the columns that come into view are drawn with the next tick. */
+function scrollTo(left: number) {
+  const box = scroller.value
+  if (!box || Math.abs(left - box.scrollLeft) < 0.5) return
+  box.scrollLeft = left
+  scrollLeft.value = box.scrollLeft
 }
 async function goTo(p: CellPos) {
+  stopGlide()
   active.value = p
   reveal(p)
   await nextTick()
@@ -368,6 +393,13 @@ function onGridKey(e: KeyboardEvent) {
     if (!e.repeat) void askOrder(active.value.c)
     return
   }
+  // /: a column by its name (the browser's own search finds none of the columns out of view)
+  if (canSeek.value && !mod && e.key === '/') {
+    e.preventDefault()
+    e.stopPropagation()
+    openFinder(true)
+    return
+  }
   // the page's shortcuts (save, undo) but the grid's own: Ctrl/⌘ with Home, End, ↑ and ↓
   if (mod && !['Home', 'End', 'ArrowUp', 'ArrowDown'].includes(e.key)) return
   if (e.key === 'Enter' && inCell && profiling.value) {
@@ -383,6 +415,7 @@ function onGridKey(e: KeyboardEvent) {
   void goTo(to)
 }
 function onGridFocus(e: FocusEvent) {
+  within.value = true
   const td = (e.target as HTMLElement).closest?.('td[data-c]') as HTMLElement | null
   if (td) active.value = { r: Number(td.dataset.r), c: Number(td.dataset.c) }
 }
@@ -408,19 +441,28 @@ watch(() => cols.value.map((c) => c.name).join('\u0001'), () => {
 const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 const names = computed(() => cols.value.map((c) => c.name))
 let leftsBefore: Map<string, number> | null = null
+let leftsDrawn = new Map<string, number>()
 let heldName = ''
 watch(names, (now, was) => {
   leftsBefore = props.arrange && was.length && now.join('\u0001') !== was.join('\u0001') && scroller.value && byHand()
-    ? columnLefts(scroller.value, was) : null
+    ? leftsDrawn : null
 })
-watch(names, (now) => {
+watch(names, (now, had) => {
   const before = leftsBefore
   leftsBefore = null
+  leftsDrawn = columnLefts(now, starts.value, rnWidth.value)
   const box = scroller.value
   // another table altogether is not this one arranged
   if (before && box && now.some((n) => before.has(n))) {
-    slideColumns(box, now, before, heldName)
+    slideColumns(box, now, before, leftsDrawn, heldName)
     tintColumns(box, now, now.filter((n) => !before.has(n)))
+  }
+  // one column more, out of view: the table goes to it
+  const fresh = props.arrange && box && had.length ? now.filter((n) => !had.includes(n)) : []
+  if (box && fresh.length === 1 && now.length === had.length + 1) {
+    const to = leftToReveal(starts.value, now.indexOf(fresh[0]!), box.scrollLeft, box.clientWidth - rnWidth.value)
+    if (byHand()) stopGlide = glideLeft(box, to)
+    else scrollTo(to)
   }
   heldName = ''
 }, { flush: 'post' })
@@ -476,8 +518,10 @@ function shiftFromPop(delta: number) {
 const dropAt = ref<{ slot: number; x: number } | null>(null)
 const frameEl = ref<HTMLElement | null>(null)
 function headEdges(): { left: number; right: number }[] {
-  const ths = scroller.value?.querySelectorAll<HTMLElement>('thead th[aria-colindex]:not(.rn)') ?? []
-  return [...ths].map((th) => { const r = th.getBoundingClientRect(); return { left: r.left, right: r.right } })
+  const box = scroller.value
+  if (!box) return []
+  const at = box.getBoundingClientRect().left + rnWidth.value - box.scrollLeft
+  return cols.value.map((_, j) => ({ left: at + starts.value[j]!, right: at + starts.value[j + 1]! }))
 }
 function onFieldOver(e: DragEvent) {
   if (!props.arrange || pending.value) return
@@ -507,7 +551,13 @@ function onFieldDrop(e: DragEvent) {
   dropAt.value = null
   endFieldDrag()
   if (!at) return
-  if (p.from === 'table') heldName = p.name
+  if (p.from === 'table') {
+    heldName = p.name
+    afterArrange = () => { // the one just dropped is where the keys go on from
+      active.value = { r: -1, c: Math.max(0, names.value.indexOf(p.name)) }
+      nextTick(() => headButton(active.value.c)?.focus({ preventScroll: true }))
+    }
+  }
   emit('place', p.name, at.slot)
 }
 // A name dragged: along the header it moves its column, released anywhere outside the table
@@ -673,16 +723,35 @@ watch(() => props.result, async () => {
 watch(() => props.ordering, (on) => { if (!on) arrival = null }, { flush: 'post' })
 watch(() => props.sorted, (now) => { if (arrival && !gridSameSort(arrival.sort, now)) arrival = null })
 
-// ── the column under the pointer, tinted like the row (its <col>, one class) ──────
-const hoverCol = ref(-1)
+// ── the column under the pointer ─────────────────────────────────────────────
+// Tinted like the row, by one band behind the table and a line under its name, which go from a
+// column to the next. Moved by hand: a pointer crossing the table draws none of its cells again.
+const bandEl = ref<HTMLElement | null>(null)
+const lineEl = ref<HTMLElement | null>(null)
+let bandAt = -1
+function bandTo(j: number, found = false) {
+  const comes = bandAt < 0
+  if (j === bandAt && !found) return
+  bandAt = j
+  for (const el of [bandEl.value, lineEl.value]) {
+    if (!el) continue
+    el.toggleAttribute('data-on', j >= 0)
+    el.toggleAttribute('data-found', found)
+    if (j < 0) continue
+    el.style.transitionProperty = comes || found ? 'opacity' : '' // it comes in where it is wanted, not from where it was last
+    el.style.transform = `translateX(${rnWidth.value + starts.value[j]!}px) scaleX(${starts.value[j + 1]! - starts.value[j]!})`
+  }
+}
 function onOver(e: MouseEvent) {
   const cell = (e.target as HTMLElement).closest?.('td, th') as HTMLTableCellElement | null
-  hoverCol.value = cell ? cell.cellIndex : -1
+  const at = cell?.dataset.c === undefined ? -1 : Number(cell.dataset.c)
+  bandTo(at)
+  // on the header, but not on what in it answers for itself: the press is the order's
+  if (cell?.tagName === 'TH') cell.toggleAttribute('data-aim', !(e.target as HTMLElement).closest('.cn, .cx, .cs'))
   // a value wider than its cell without a tooltip of its own gets one, the first time it is pointed at
-  if (cell?.tagName === 'TD' && cell.dataset.c !== undefined) {
-    const at = Number(cell.dataset.c)
+  if (cell?.tagName === 'TD' && at >= 0) {
     const c = cols.value[at]
-    if (!c || cellsFor(Number(cell.dataset.r))[at]?.tip) return
+    if (!c || cellOf(Number(cell.dataset.r), at).tip) return
     // read again each time: the cell is a place, another row may have come into it
     cell.title = cell.scrollWidth > cell.clientWidth ? exactText(rows.value[Number(cell.dataset.r)]?.[c.name]) : ''
   }
@@ -693,6 +762,7 @@ const scroller = ref<HTMLElement | null>(null)
 const rowH = ref(26) // measured on the first row drawn
 const headH = ref(41)
 const viewport = ref(400)
+const viewW = ref(1000)
 const scrollTop = ref(0)
 // scrolled sideways: the pinned row numbers cast a shadow on the columns under them
 const scrolledX = ref(false)
@@ -702,12 +772,28 @@ const shownRows = computed(() => {
   for (let i = win.value.start; i < win.value.end; i++) out.push(i)
   return out
 })
+// …and which columns (composables/gridColumns.ts): all of them, or of a wide table the ones in
+// view, moving in steps as the rows do. The active cell's and the pressed one's stay drawn: the
+// focus, a selection and a name being dragged live in them.
+const scrollLeft = ref(0) // where it was when the columns drawn changed last
+const starts = computed(() => columnStarts(widths.value))
+const pressedCol = ref(-1)
+const spanAt = (left: number): ColumnSpan => visibleColumns(starts.value, left, viewW.value - rnWidth.value)
+const colSpan = computed<ColumnSpan>((was) => {
+  const now = spanAt(scrollLeft.value)
+  return was && was.start === now.start && was.end === now.end ? was : now
+})
+const slots = computed<ColumnSlot[]>((was) => {
+  const now = columnSlots(starts.value, colSpan.value, [active.value.c, pressedCol.value])
+  return was && sameSlots(was, now) ? was : now
+})
 const padTop = computed(() => win.value.start * rowH.value)
 const padBottom = computed(() => Math.max(0, (rows.value.length - win.value.end) * rowH.value))
 
 let frame = 0
 function onScroll() {
-  if (popOpen.value) popOpen.value = false // anchored to a header that moved
+  // anchored to a header that moved (not by the profile's own arrows, which take the panel along)
+  if (popOpen.value && (scroller.value?.scrollLeft !== popAt.left || scroller.value.scrollTop !== popAt.top)) popOpen.value = false
   if (frame) return
   frame = requestAnimationFrame(() => {
     frame = 0
@@ -721,12 +807,15 @@ function onScroll() {
     const before = win.value
     const after = visibleWindow(Math.max(0, next - headH.value), viewport.value, rowH.value, rows.value.length)
     if (after.start !== before.start || after.end !== before.end) scrollTop.value = next
+    const span = spanAt(el.scrollLeft)
+    if (span.start !== colSpan.value.start || span.end !== colSpan.value.end) scrollLeft.value = el.scrollLeft
   })
 }
 function measure() {
   const el = scroller.value
   if (!el) return
   viewport.value = el.clientHeight || viewport.value
+  viewW.value = el.clientWidth || viewW.value
   const head = el.querySelector('thead') as HTMLElement | null
   if (head?.offsetHeight) headH.value = head.offsetHeight
   const row = el.querySelector('tbody tr[aria-rowindex]') as HTMLElement | null
@@ -759,12 +848,23 @@ onBeforeUnmount(() => {
 // a new result with other columns starts from the top-left; the same columns (a parameter
 // changed, the same step again) keep the place
 let lastShape = ''
-watch(cols, async (cs) => {
+watch(cols, async (cs, had) => {
   const shape = cs.map((c) => c.name).join('\u0001')
-  if (shape !== lastShape) {
+  // arranged by hand, it is the same table: one more column, one less, and the eye where it was
+  const arranged = props.arrange && shape !== lastShape && had.some((c) => cs.some((x) => x.name === c.name))
+  if (arranged) {
+    lastShape = shape
+    pressedCol.value = -1
+    const at = cs.findIndex((c) => c.name === had[active.value.c]?.name)
+    active.value = { r: Math.min(active.value.r, rows.value.length - 1), c: at >= 0 ? at : Math.min(active.value.c, cs.length - 1) }
+    await nextTick()
+    if (scroller.value) { scrollTop.value = scroller.value.scrollTop; scrollLeft.value = scroller.value.scrollLeft }
+  } else if (shape !== lastShape) {
     lastShape = shape
     active.value = { r: -1, c: 0 }
+    pressedCol.value = -1
     scrollTop.value = 0
+    scrollLeft.value = 0
     scrolledX.value = false
     await nextTick()
     if (scroller.value) { scroller.value.scrollTop = 0; scroller.value.scrollLeft = 0 }
@@ -906,6 +1006,12 @@ function computeWidths() {
 }
 // the marks as text: a new object with the same marks (the editor recomputes them) measures nothing
 watch([() => props.result, cols, formatters, () => JSON.stringify(props.changes?.marks ?? {}), () => props.readable, fontsEpoch, waitingSet], computeWidths, { immediate: true })
+watch(starts, (now) => {
+  leftsDrawn = columnLefts(names.value, now, rnWidth.value)
+  const at = bandAt
+  bandAt = -1
+  bandTo(at < cols.value.length ? at : -1)
+}, { flush: 'post' })
 function onFontsLoaded() { refit = true; fontsEpoch.value++ }
 onMounted(() => {
   const fonts = typeof document !== 'undefined' ? document.fonts : undefined
@@ -919,6 +1025,61 @@ onBeforeUnmount(() => {
 // the row numbers' width: of the rows on screen, or of the ones before while the next compute
 const rnWidth = computed(() => Math.round(measureText(String(pending.value ? props.result?.rows.length || 100 : rows.value.length), `400 11px ${SANS}`) + 18))
 const tableWidth = computed(() => widths.value.reduce((s, w) => s + w, rnWidth.value))
+
+// ── a column by its name ────────────────────────────────────────────────────
+// `/` from a cell, or the lens over the row numbers when the table is wider than its place. The
+// table goes to the column being found while its name is written; Esc puts it back where it was.
+const canSeek = computed(() => cols.value.length > 1 && tableWidth.value > viewW.value + 1)
+const within = ref(false) // the focus is in the grid: «/» is its own (components/ui/AppKeys.vue reads it from the lens)
+const finderOpen = ref(false)
+const finderByKey = ref(false)
+const finderStyle = ref<Record<string, string>>({})
+const cornerEl = ref<HTMLElement | null>(null)
+const FINDER_W = 300
+let seekFrom = 0
+let stopGlide = () => {}
+onBeforeUnmount(() => stopGlide())
+function openFinder(byKey: boolean) {
+  if (!cornerEl.value || !scroller.value) return
+  popOpen.value = false
+  stopGlide()
+  seekFrom = scroller.value.scrollLeft
+  finderByKey.value = byKey
+  finderStyle.value = byHeader(cornerEl.value, FINDER_W)
+  finderOpen.value = true
+}
+/** Where the table goes for a column: not under the panel, which covers its left side. */
+function aimLeft(j: number): number {
+  const box = scroller.value!
+  const view = box.clientWidth - rnWidth.value
+  return leftToAim(starts.value, j, box.scrollLeft, view, view > FINDER_W * 1.6 ? FINDER_W - rnWidth.value + 8 : 0)
+}
+function seekShow(j: number) {
+  if (!scroller.value) return
+  if (j >= 0) scrollTo(aimLeft(j))
+  bandTo(j, j >= 0)
+}
+function seekCancel() {
+  finderOpen.value = false
+  scrollTo(seekFrom)
+  bandTo(-1)
+}
+async function seekGo(j: number, hand: boolean) {
+  finderOpen.value = false
+  const box = scroller.value
+  const c = cols.value[j]
+  if (!box || !c) return
+  const to = aimLeft(j)
+  const drawn = active.value.r >= win.value.start && active.value.r < win.value.end
+  await nextTick() // the panel gives the focus back first
+  active.value = { r: drawn ? active.value.r : -1, c: j }
+  bandTo(j, true)
+  if (hand && !calm()) stopGlide = glideLeft(box, to)
+  else scrollTo(to)
+  await nextTick()
+  cellEl(active.value)?.focus({ preventScroll: true })
+  tintColumns(box, names.value, [c.name])
+}
 
 // ── the skeleton: the same columns as the last result (clamp 3–8), stable widths ──
 const SK_WIDTHS = [64, 40, 88, 52, 72, 46, 60, 78]
@@ -961,15 +1122,20 @@ watch(() => cols.value.map((c) => c.name).join('\u0001'), () => {
   if (j < 0) popOpen.value = false
   else { popCol.value = j; nextTick(() => place(j)) }
 })
+let popAt = { left: 0, top: 0 } // where the table was scrolled when the panel was placed
 function place(j: number) {
   const th = headButton(j)?.closest('th') as HTMLElement | null
   if (!th) return
+  popAt = { left: scroller.value!.scrollLeft, top: scroller.value!.scrollTop }
+  popStyle.value = byHeader(th, 300)
+}
+/** A panel under a header cell; over it when there is no room under. */
+function byHeader(th: HTMLElement, W: number): Record<string, string> {
   const r = th.getBoundingClientRect()
-  const W = 300
   const left = Math.max(8, Math.min(r.left, window.innerWidth - W - 8))
   const below = window.innerHeight - r.bottom - 12
   const above = r.top - 12
-  popStyle.value = below >= 260 || below >= above
+  return below >= 260 || below >= above
     ? { left: `${left}px`, top: `${r.bottom + 4}px`, maxHeight: `${Math.max(140, below)}px` }
     : { left: `${left}px`, bottom: `${window.innerHeight - r.top + 4}px`, maxHeight: `${Math.max(140, above)}px` }
 }
@@ -1145,15 +1311,20 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
           @scroll.passive="onScroll"
           @copy="onCopy"
           @mouseover="onOver"
-          @mouseleave="hoverCol = -1"
+          @mouseleave="bandTo(-1)"
+          @wheel.passive="stopGlide()"
           @keydown="onGridKey"
           @focusin="onGridFocus"
+          @focusout="within = false"
           @click="onGridClick"
-          @pointerdown="kbd = false"
+          @pointerdown="onPress"
           @dragover="onFieldOver"
           @dragleave="onFieldLeave"
           @drop="onFieldDrop"
         >
+          <div class="dg-sheet" :style="{ width: `${tableWidth}px` }">
+          <span ref="bandEl" class="dg-band" aria-hidden="true" />
+          <span class="dg-rail" aria-hidden="true"><span ref="lineEl" :style="{ top: `${headH - 2}px` }" /></span>
           <table
             class="data dg-table"
             role="grid"
@@ -1165,16 +1336,32 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
           >
             <colgroup>
               <col :style="{ width: `${rnWidth}px` }" />
-              <col v-for="(c, j) in cols" :key="c.name" :style="{ width: `${widths[j]}px` }" :class="{ hc: j + 1 === hoverCol, 'dg-by': sortable && sorted?.column === c.name }" />
+              <col v-for="s in slots" :key="s.key" :style="{ width: `${s.width}px` }" :class="{ 'dg-by': sortable && s.j >= 0 && sorted?.column === cols[s.j].name }" />
             </colgroup>
             <thead>
               <tr role="row" aria-rowindex="1">
-                <th class="rn" role="columnheader" aria-colindex="1"><span class="sr-only">{{ $t('dataGrid.rowNumber') }}</span></th>
+                <th ref="cornerEl" class="rn" role="columnheader" aria-colindex="1"><span class="sr-only">{{ $t('dataGrid.rowNumber') }}</span>
+                  <!-- the pointer's way to a column by its name (the keyboard has «/», from any cell) -->
+                  <button
+                    v-if="canSeek"
+                    type="button"
+                    class="dg-seek"
+                    tabindex="-1"
+                    aria-haspopup="dialog"
+                    :aria-expanded="finderOpen"
+                    :aria-label="$t('gridFind.open')"
+                    :aria-keyshortcuts="within ? '/' : undefined"
+                    :title="`${$t('gridFind.open')} (/)`"
+                    @click="finderOpen ? (finderOpen = false) : openFinder($event.detail === 0)"
+                  ><Search :size="13" aria-hidden="true" /></button>
+                </th>
+                <template v-for="{ key, j, c } in heads" :key="key">
+                <th v-if="!c" class="dg-gap" aria-hidden="true" />
                 <th
-                  v-for="(c, j) in cols"
-                  :key="c.name"
+                  v-else
                   role="columnheader"
                   :aria-colindex="j + 2"
+                  :data-c="j"
                   :class="{ num: isNum(c.dtype), marked: !!markOf(c.name), 'dg-lift': arrange && draggedField?.from === 'table' && draggedField.name === c.name, 'dg-can': canOrder(c) }"
                   :aria-sort="sortWay(c)"
                   :title="headTitle(c)"
@@ -1235,45 +1422,49 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
                     <span v-if="nullBar(c.name) === 'on'" class="sr-only">, {{ nullsLine(stats(c.name)!) }}</span>
                   </template>
                 </th>
+                </template>
               </tr>
             </thead>
             <tbody>
-              <tr v-if="padTop" class="spacer" aria-hidden="true"><td :colspan="cols.length + 1" :style="{ height: `${padTop}px` }" /></tr>
-              <tr v-for="i in shownRows" :key="i" role="row" :aria-rowindex="i + 2" :class="{ even: i % 2 === 1 }">
+              <tr v-if="padTop" class="spacer" aria-hidden="true"><td :colspan="slots.length + 1" :style="{ height: `${padTop}px` }" /></tr>
+              <!-- a row is drawn again only when something of it has changed -->
+              <tr
+                v-for="i in shownRows"
+                :key="i"
+                v-memo="[cellMemo, slots, active.r === i ? active.c : -1, copiedCell.startsWith(`${i}:`) ? copiedCell : '']"
+                role="row"
+                :aria-rowindex="i + 2"
+                :class="{ even: i % 2 === 1 }"
+              >
                 <td class="rn" role="rowheader" aria-colindex="1">{{ i + 1 }}</td>
-                <td
-                  v-for="(cell, j) in cellsFor(i)"
-                  :key="j"
-                  role="gridcell"
-                  :aria-colindex="j + 2"
-                  :data-r="i"
-                  :data-c="j"
-                  :class="[cell.cls, { 'dg-copied': copiedCell === `${i}:${j}`, 'dg-act': active.r === i && active.c === j }]"
-                  :title="cell.tip"
-                  :tabindex="cellTab(i, j)"
-                ><span v-if="cell.wait" class="sk" :style="{ width: skW(i, j) }" /><template v-else>{{ cell.text }}</template></td>
+                <td v-for="s in slots" :key="s.key" v-bind="cellAttrs(i, s)"><span v-if="s.j >= 0 && cellOf(i, s.j).wait" class="sk" :style="{ width: skW(i, s.j) }" /><template v-else-if="s.j >= 0">{{ cellOf(i, s.j).text }}</template></td>
               </tr>
-              <tr v-if="padBottom" class="spacer" aria-hidden="true"><td :colspan="cols.length + 1" :style="{ height: `${padBottom}px` }" /></tr>
+              <tr v-if="padBottom" class="spacer" aria-hidden="true"><td :colspan="slots.length + 1" :style="{ height: `${padBottom}px` }" /></tr>
               <!-- the rows of what is being computed, under its header -->
               <template v-if="pending">
                 <tr v-for="r in 8" :key="`sk${r}`" class="dg-skrow" aria-hidden="true">
                   <td class="rn" />
-                  <td v-for="(c, j) in cols" :key="c.name" :class="{ num: isNum(c.dtype) }"><span class="sk" :style="{ width: skW(r, j) }" /></td>
+                  <td v-for="{ key, j, c } in heads" :key="key" :class="{ num: c && isNum(c.dtype) }"><span v-if="c" class="sk" :style="{ width: skW(r, j) }" /></td>
                 </tr>
               </template>
             </tbody>
           </table>
+          </div>
           <p v-if="!rows.length && !pending" class="dg-norows muted">{{ noRows ?? $t('dataGrid.noRows') }}</p>
         </div>
         <!-- the engine is at work: the rows here are of the order, or of the filters, before -->
         <span v-if="(ordering || (soft && stale && !pending)) && result" class="dg-run" :style="{ top: `${headH - 1}px` }" aria-hidden="true"><span /></span>
         <!-- where a dragged field would land: a line between two names, the table's height -->
         <span v-if="dropAt" class="dg-insert" :style="{ transform: `translateX(${dropAt.x - 1}px)` }" aria-hidden="true" />
-        <span :id="hintId" class="sr-only">{{ profiling ? $t('dataGrid.keysHintProfile') : $t('dataGrid.keysHint') }}<template v-if="sortable && !orderRefused"> {{ $t('gridSort.hint') }}</template><template v-if="arrange"> {{ $t('dataGrid.keysHintArrange') }}</template></span>
+        <span :id="hintId" class="sr-only">{{ profiling ? $t('dataGrid.keysHintProfile') : $t('dataGrid.keysHint') }}<template v-if="sortable && !orderRefused"> {{ $t('gridSort.hint') }}</template><template v-if="canSeek"> {{ $t('gridFind.hint') }}</template><template v-if="arrange"> {{ $t('dataGrid.keysHintArrange') }}</template></span>
         <span v-if="sortable" class="sr-only" role="status" aria-live="polite">{{ orderSaid }}</span>
       </div>
     </template>
 
+    <ColumnFinder
+      v-model:open="finderOpen" :columns="cols" :by-key="finderByKey" :place="finderStyle" :opener="cornerEl"
+      @show="seekShow" @go="seekGo" @cancel="seekCancel"
+    />
     <Teleport to="body">
       <div
         v-if="popOpen && popColumn"
@@ -1429,6 +1620,23 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
 @media (prefers-reduced-motion: reduce) { .dg-table tbody, .dg-table thead th > * { transition: none; } .dg-soft.dg-stale .dg-table tbody { transition: opacity 0s linear 0.2s; } }
 
 .dg-table { table-layout: fixed; }
+/* the table and, behind it, the band of the column under the pointer: a pixel wide, stretched */
+.dg-sheet { position: relative; isolation: isolate; }
+.dg-band, .dg-rail > span {
+  position: absolute; left: 0; width: 1px; transform-origin: 0 0; opacity: 0; pointer-events: none;
+  transition: transform 90ms var(--ease-out), opacity var(--dur-tint) ease-out;
+}
+.dg-band { top: 0; bottom: 0; z-index: -1; background: var(--row-hover); }
+.dg-band[data-on] { opacity: 1; }
+.dg-band[data-found] { background: var(--tint-accent); }
+/* and a line under its name, on the header's own rule */
+.dg-rail { position: sticky; display: block; top: 0; height: 0; z-index: 3; }
+.dg-rail > span { height: 2px; background: var(--accent); }
+.dg-rail > span[data-on] { opacity: 0.45; }
+.dg-rail > span[data-found] { opacity: 1; }
+/* the columns out of view: one cell as wide as they are, with nothing in it */
+.dg-table .dg-gap { padding: 0; }
+.dg-table td.dg-gap { user-select: none; }
 .data th.num, .data td.num { text-align: right; }
 /* one line height for every row: a ∅ drawn from a fallback font made its row 3px taller */
 .dg-table td { white-space: nowrap; line-height: 15px; }
@@ -1469,9 +1677,16 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
 .dg-table tbody tr.even td.rn { background-image: linear-gradient(var(--row-even), var(--row-even)); }
 .dg-table tbody tr:hover td.rn { background-image: linear-gradient(var(--row-hover), var(--row-hover)); }
 .dg-table thead th { z-index: 2; }
-.dg-table thead th.rn { z-index: 3; background: var(--panel-2); box-shadow: inset 0 -1px 0 var(--border), inset -1px 0 0 var(--border); }
+.dg-table thead th.rn { z-index: 4; background: var(--panel-2); box-shadow: inset 0 -1px 0 var(--border), inset -1px 0 0 var(--border); }
 .dg-sx .dg-table thead th.rn { box-shadow: inset 0 -1px 0 var(--border), inset -1px 0 0 var(--border), var(--shadow-pin); }
-@media (prefers-reduced-motion: reduce) { .dg-table .rn { transition: none; } }
+/* the lens over the row numbers */
+.dg-table thead th.rn { padding: 0; vertical-align: middle; text-align: center; }
+.dg-seek {
+  display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin: 0; padding: 0;
+  border: 0; border-radius: var(--radius-small); background: none; box-shadow: none; color: var(--muted); cursor: pointer;
+}
+.dg-seek:hover, .dg-seek[aria-expanded="true"] { color: var(--accent-hi, var(--accent)); background: var(--tint-accent); box-shadow: none; }
+@media (prefers-reduced-motion: reduce) { .dg-table .rn { transition: none; } .dg-band, .dg-rail > span { transition: opacity var(--dur-tint) ease-out; } }
 
 /* the header: the name (a button: the profile, or a copy of the name) over the short type,
    the step's mark and the share of nulls */
@@ -1507,10 +1722,9 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
 .dg-table th .so:active { transform: none; }
 .dg-table th .so.off { cursor: not-allowed; }
 .dg-table col.dg-by { background: color-mix(in srgb, var(--accent) 5%, transparent); }
-.dg-table col.dg-by.hc { background: color-mix(in srgb, var(--accent) 9%, transparent); }
 @media (hover: hover) and (pointer: fine) {
   .dg-table th.dg-can:hover .so { opacity: 0.6; transform: none; }
-  .dg-table th.dg-can:hover:not(:has(.cn:hover, .cx:hover)) .so:not(.off) { opacity: 1; color: var(--accent-hi, var(--accent)); }
+  .dg-table th.dg-can[data-aim]:hover .so:not(.off) { opacity: 1; color: var(--accent-hi, var(--accent)); }
   .dg-table th.dg-can .so:hover { background: none; box-shadow: none; }
   .dg-table th.dg-can:hover .so.off { opacity: 0.35; }
 }

@@ -17,6 +17,15 @@ export default {
     key: "Ordina le righe per questa colonna: crescente, decrescente, com'erano",
     hint: "s ordina le righe per la colonna attiva.",
   },
+  gridFind: {
+    open: "Vai a una colonna",
+    placeholder: "Nome della colonna",
+    found: "{n} trovata | {n} trovate",
+    more: "e altre {n}: scrivi ancora qualche lettera",
+    none: "Nessuna colonna con questo nome",
+    key: "Vai a una colonna per nome, se la tabella è più larga dello schermo",
+    hint: "/ va a una colonna per nome.",
+  },
   viewerLive: {
     refresh: "Aggiorna",
     refreshTitle: "Rilegge i dati adesso",

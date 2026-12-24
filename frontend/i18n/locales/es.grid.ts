@@ -17,6 +17,15 @@ export default {
     key: "Ordenar las filas por esta columna: ascendente, descendente, como estaban",
     hint: "s ordena las filas por la columna activa.",
   },
+  gridFind: {
+    open: "Ir a una columna",
+    placeholder: "Nombre de la columna",
+    found: "{n} encontrada | {n} encontradas",
+    more: "y {n} más: escribe alguna letra más",
+    none: "Ninguna columna con este nombre",
+    key: "Ir a una columna por su nombre, cuando la tabla es más ancha que la pantalla",
+    hint: "/ va a una columna por su nombre.",
+  },
   viewerLive: {
     refresh: "Actualizar",
     refreshTitle: "Vuelve a leer los datos ahora",

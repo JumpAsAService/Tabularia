@@ -17,6 +17,15 @@ export default {
     key: "Trier les lignes selon cette colonne : croissant, décroissant, ordre de départ",
     hint: "s trie les lignes selon la colonne active.",
   },
+  gridFind: {
+    open: "Aller à une colonne",
+    placeholder: "Nom de la colonne",
+    found: "{n} trouvée | {n} trouvées",
+    more: "et {n} autres : tapez encore quelques lettres",
+    none: "Aucune colonne de ce nom",
+    key: "Aller à une colonne par son nom, quand le tableau est plus large que l’écran",
+    hint: "/ va à une colonne par son nom.",
+  },
   viewerLive: {
     refresh: "Actualiser",
     refreshTitle: "Relit les données maintenant",

@@ -52,6 +52,7 @@ const keys = computed(() => {
     list.push([k.enter, t('gridKeys.enter')], ['← →', t('gridKeys.profileArrows')], ['Esc', t('gridKeys.escape')])
   }
   if (props.order) list.push(['s', t('gridSort.key')])
+  list.push(['/', t('gridFind.key')])
   if (props.arrange) {
     list.push(
       [`${k.chord(k.shift, '←')} · ${k.chord(k.shift, '→')}`, t('gridKeys.moveColumn')],

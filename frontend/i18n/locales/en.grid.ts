@@ -17,6 +17,15 @@ export default {
     key: "Order the rows by this column: ascending, descending, as they came",
     hint: "s orders the rows by the active column.",
   },
+  gridFind: {
+    open: "Go to a column",
+    placeholder: "Column name",
+    found: "{n} found | {n} found",
+    more: "and {n} more: type a few more letters",
+    none: "No column with this name",
+    key: "Go to a column by its name, when the table is wider than the screen",
+    hint: "/ goes to a column by its name.",
+  },
   viewerLive: {
     refresh: "Refresh",
     refreshTitle: "Reads the data again now",

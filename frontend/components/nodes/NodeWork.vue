@@ -64,8 +64,9 @@ const near = computed(() => Math.min(2.6, Math.max(1, 0.95 / viewport.value.zoom
   position: absolute; left: 50%; top: 50%; width: 143cqmax; height: 143cqmax; translate: -50% -50%; /* it covers the corners at every angle */
   background: conic-gradient(transparent 0 45%, color-mix(in srgb, var(--work) 40%, transparent) 70%, var(--work) 90%, color-mix(in srgb, var(--work) 35%, var(--text)) 99%, transparent 100%);
 }
-/* the border it is on steps back while the light is there: on a chosen node the two are one colour */
-.vue-flow__node.selected .node:has(> .node-work:not(.done)) {
+/* the border it is on steps back while the light is there: on a chosen node the two are one colour
+   (two :has(), not a :not() inside one: tests/grid-columns.test.mjs says what that costs every page) */
+.vue-flow__node.selected .node:has(> .node-work):not(:has(> .node-work.done)) {
   border-color: color-mix(in srgb, var(--node-accent) 28%, var(--border));
   box-shadow: 0 0 18px color-mix(in srgb, var(--node-accent) 34%, transparent);
 }

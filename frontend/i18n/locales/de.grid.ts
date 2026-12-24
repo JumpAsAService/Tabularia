@@ -17,6 +17,15 @@ export default {
     key: "Zeilen nach dieser Spalte sortieren: aufsteigend, absteigend, wie ursprünglich",
     hint: "s sortiert die Zeilen nach der aktiven Spalte.",
   },
+  gridFind: {
+    open: "Zu einer Spalte springen",
+    placeholder: "Name der Spalte",
+    found: "{n} gefunden | {n} gefunden",
+    more: "und {n} weitere: noch ein paar Buchstaben tippen",
+    none: "Keine Spalte mit diesem Namen",
+    key: "Per Namen zu einer Spalte springen, wenn die Tabelle breiter als der Bildschirm ist",
+    hint: "/ springt per Namen zu einer Spalte.",
+  },
   viewerLive: {
     refresh: "Aktualisieren",
     refreshTitle: "Liest die Daten jetzt neu",
