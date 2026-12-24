@@ -4,15 +4,20 @@
 // so the keyboard and a screen reader go through the tiles as the eye does. The width is the
 // window's: the breakpoints are asked of the browser, which says when one is crossed, so
 // resizing costs nothing in between.
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+//
+// In the viewer (`expandable`) one tile at a time can be as large as the window: its button, or E on the
+// tile under the pointer or the focus.
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import DashboardTile from '~/components/dashboard/DashboardTile.vue'
+import TileExpand from '~/components/dashboard/TileExpand.vue'
+import { asksToGrow } from '~/composables/dashboardExpand'
 import type { KindCtx } from '~/composables/chartKinds'
 import { GRID_GAP_PX, GRID_ROW_PX, MEDIUM_FROM_PX, WIDE_FROM_PX, columnsOf, gridWidth, placeTiles, type GridWidth } from '~/composables/dashboardGrid'
 import type { ClickSide, ClickValue, TileClick } from '~/composables/dashboardClicks'
 import type { CommentSlots } from '~/composables/dashboardComments'
 import type { TileSlots } from '~/composables/dashboardTiles'
 
-const props = defineProps<{ tiles: Record<string, any>[]; slots: TileSlots; ctx: KindCtx; saidAbove?: boolean; awaiting?: boolean; clicks?: TileClick[]; comments?: CommentSlots }>()
+const props = defineProps<{ tiles: Record<string, any>[]; slots: TileSlots; ctx: KindCtx; saidAbove?: boolean; awaiting?: boolean; expandable?: boolean; clicks?: TileClick[]; comments?: CommentSlots }>()
 const emit = defineEmits<{
   (e: 'retry', id: string): void
   (e: 'sort', id: string, column: number): void
@@ -25,6 +30,32 @@ const emit = defineEmits<{
 const width = ref<GridWidth>(import.meta.client ? gridWidth(window.innerWidth) : 'wide')
 let queries: MediaQueryList[] = []
 const measure = () => { width.value = gridWidth(window.innerWidth) }
+// ── one tile large ───────────────────────────────────────────────────────────
+const board = ref<HTMLElement | null>(null)
+const large = ref<{ id: string; moving: boolean; turn: number } | null>(null)
+let turns = 0
+const placeOf = (id: string) => board.value?.querySelector<HTMLElement>(`[data-tile="${CSS.escape(id)}"]`) ?? null
+function expand(id: string, moving: boolean) {
+  // the focus goes back to where it was asked: on the button, which not every browser focuses on a click
+  placeOf(id)?.querySelector<HTMLElement>('.grow')?.focus({ preventScroll: true })
+  large.value = { id, moving, turn: ++turns }
+}
+function closed() {
+  const id = large.value?.id
+  large.value = null
+  // the tile is shown again before it can take the focus
+  if (id) nextTick(() => placeOf(id)?.querySelector<HTMLElement>('.grow')?.focus({ preventScroll: true }))
+}
+function onKey(e: KeyboardEvent) {
+  if (!props.expandable || large.value || !asksToGrow(e) || document.querySelector('[aria-modal="true"]')) return
+  const tile = document.activeElement?.closest?.<HTMLElement>('[data-tile]') ?? board.value?.querySelector<HTMLElement>('[data-tile]:hover')
+  if (!tile || !board.value?.contains(tile) || !tile.querySelector('.grow')) return
+  e.preventDefault()
+  expand(tile.dataset.tile!, false)
+}
+onMounted(() => document.addEventListener('keydown', onKey))
+onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
+
 onMounted(() => {
   queries = [WIDE_FROM_PX, MEDIUM_FROM_PX].map((px) => window.matchMedia(`(min-width: ${px}px)`))
   queries.forEach((q) => q.addEventListener('change', measure))
@@ -36,6 +67,20 @@ const byId = computed(() => new Map(props.tiles.map((t) => [t.id as string, t]))
 const hidden = computed(() => new Set(Object.entries(props.slots)
   .filter(([, slot]) => slot.answer && !('error' in slot.answer) && slot.answer.hidden).map(([id]) => id)))
 const placed = computed(() => placeTiles(props.tiles as any, width.value, hidden.value))
+const enlarged = computed(() => {
+  const at = large.value
+  const slot = at ? props.slots[at.id] : undefined
+  const tile = at ? byId.value.get(at.id) : undefined
+  if (!at || !slot?.answer || !tile || hidden.value.has(at.id)) return null
+  const answer = slot.answer
+  const numbers = 'error' in answer ? null : answer
+  return {
+    ...at, tile, slot, title: numbers?.title || tile.title || tile.label || '',
+    read: tile.dataset ? slot.read ?? numbers?.computed_at ?? null : null,
+  }
+})
+// a dashboard read anew, or a tile its own condition hides: the large one goes with it
+watch(enlarged, (now) => { if (!now) large.value = null })
 const gridStyle = computed(() => ({
   gridTemplateColumns: `repeat(${columnsOf(width.value)}, minmax(0, 1fr))`,
   gridAutoRows: `${GRID_ROW_PX}px`,
@@ -44,7 +89,7 @@ const gridStyle = computed(() => ({
 </script>
 
 <template>
-  <div class="board" :style="gridStyle">
+  <div ref="board" class="board" :style="gridStyle">
     <DashboardTile
       v-for="p in placed"
       :key="p.id"
@@ -53,6 +98,9 @@ const gridStyle = computed(() => ({
       :ctx="ctx"
       :said-above="saidAbove"
       :awaiting="awaiting"
+      :expandable="expandable"
+      :away="large?.id === p.id"
+      @expand="(byPointer: boolean) => expand(p.id, byPointer)"
       :clicks="clicks"
       :comment="comments?.[p.id]"
       :style="{ gridColumn: `${p.x + 1} / span ${p.w}`, gridRow: `${p.y + 1} / span ${p.h}` }"
@@ -63,6 +111,25 @@ const gridStyle = computed(() => ({
       @pick="(on: ClickSide, v: ClickValue, add: boolean) => emit('pick', p.id, on, v, add)"
       @ask-comment="emit('ask-comment', p.id)"
     />
+    <TileExpand
+      v-if="enlarged" :key="enlarged.turn" :title="enlarged.title" :read="enlarged.read" :before="enlarged.slot.before"
+      :place="() => placeOf(enlarged!.id)" :moving="enlarged.moving" @closed="closed"
+    >
+      <DashboardTile
+        big
+        :tile="enlarged.tile"
+        :entry="enlarged.slot"
+        :ctx="ctx"
+        :said-above="saidAbove"
+        :awaiting="awaiting"
+        :clicks="clicks"
+        @retry="emit('retry', enlarged.id)"
+        @sort="(c: number) => emit('sort', enlarged!.id, c)"
+        @toggle="(k: unknown[], closed: boolean) => emit('toggle', enlarged!.id, k, closed)"
+        @page="(n: number) => emit('page', enlarged!.id, n)"
+        @pick="(on: ClickSide, v: ClickValue, add: boolean) => emit('pick', enlarged!.id, on, v, add)"
+      />
+    </TileExpand>
   </div>
 </template>
 

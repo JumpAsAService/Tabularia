@@ -12,4 +12,12 @@ export default {
     slowReport: 'Hier dauert das Rendern länger: „Bericht anzeigen“ drücken',
     reportUpdated: 'Bericht aktualisiert',
   },
+  // a tile as large as the window (components/dashboard/TileExpand.vue)
+  tileZoom: {
+    open: '{title} vergrößern',
+    openTitle: 'Vergrößern (E)',
+    close: 'Schließen',
+    closeTitle: 'Schließen (Esc)',
+    dialog: '{title}, vergrößert',
+  },
 }

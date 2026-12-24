@@ -12,4 +12,12 @@ export default {
     slowReport: 'Slow to render here: press View report',
     reportUpdated: 'Report updated',
   },
+  // a tile as large as the window (components/dashboard/TileExpand.vue)
+  tileZoom: {
+    open: 'Enlarge {title}',
+    openTitle: 'Enlarge (E)',
+    close: 'Close',
+    closeTitle: 'Close (Esc)',
+    dialog: '{title}, enlarged',
+  },
 }

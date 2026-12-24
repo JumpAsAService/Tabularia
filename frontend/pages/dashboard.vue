@@ -901,6 +901,7 @@ onBeforeUnmount(() => {
         <DashboardGrid
           v-else
           data-tour="dashboard-tiles"
+          expandable
           :tiles="tiles"
           :slots="slots"
           :ctx="ctx"

@@ -5,10 +5,11 @@
 // are, with their time. Motion only for that state, and not with reduced motion. An AI comment
 // (TileComment) has an answer of its own, which the numbers do not wait for.
 // Numbers of the last time the page was open say their time until the new ones come; those that
-// differ then dissolve in, the others stay still.
+// differ then dissolve in, the others stay still. In the viewer a chart or a table can be made as large as
+// the window (TileExpand.vue): its button is always in the same corner, and the chart itself stays for clicks.
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Clock, EyeOff, LoaderCircle, Lock, RefreshCw, TriangleAlert } from 'lucide-vue-next'
+import { Clock, EyeOff, LoaderCircle, Lock, Maximize2, RefreshCw, TriangleAlert } from 'lucide-vue-next'
 import KpiCard from '~/components/ui/KpiCard.vue'
 import TileChart from '~/components/dashboard/TileChart.vue'
 import TileComment from '~/components/dashboard/TileComment.vue'
@@ -31,6 +32,12 @@ const props = defineProps<{
   saidAbove?: boolean
   /** another value is chosen and about to be asked for */
   awaiting?: boolean
+  /** a chart or a table here may be made large */
+  expandable?: boolean
+  /** this is the large one, inside the window that says its title */
+  big?: boolean
+  /** its large one is on screen: the place stays, empty */
+  away?: boolean
   clicks?: TileClick[]
   /** in the designer: the title as it is being written, which the numbers on screen are older than */
   drawing?: boolean
@@ -44,6 +51,7 @@ const emit = defineEmits<{
   (e: 'page', page: number): void
   (e: 'pick', on: ClickSide, value: ClickValue, add: boolean): void
   (e: 'ask-comment'): void
+  (e: 'expand', byPointer: boolean): void
 }>()
 
 const { t, te, locale } = useI18n()
@@ -56,7 +64,8 @@ const kind = computed<string>(() => props.tile.type)
 const title = computed(() => (props.drawing ? '' : numbers.value?.title) || props.tile.title || props.tile.label || '')
 // a KPI says its name itself, as its card does, when it has a card to show; a text or an image
 // with none needs no header
-const headed = computed(() => !!title.value && (kind.value !== 'kpi' || !numbers.value))
+const headed = computed(() => !props.big && !!title.value && (kind.value !== 'kpi' || !numbers.value))
+const grows = computed(() => !!props.expandable && !!numbers.value && (kind.value === 'chart' || kind.value === 'table'))
 const headingId = computed(() => `tile-${props.tile.id}`)
 
 const errorTitle = computed(() => {
@@ -118,15 +127,22 @@ const chosenColumns = computed(() => clicksOfTile(props.clicks ?? [], props.tile
 <template>
   <section
     class="tile"
-    :class="[`t-${kind}`, { dim: state.dim, awaiting: awaiting && !!tile.dataset && state.numbers }]"
+:class="[`t-${kind}`, { dim: state.dim, awaiting: awaiting && !!tile.dataset && state.numbers, grows, away }]"
     :aria-labelledby="headed ? headingId : undefined"
     :aria-label="headed ? undefined : title || $t(`dashboard.type_${kind}`)"
     :aria-busy="state.loading ? 'true' : 'false'"
+    :data-tile="big ? undefined : tile.id"
     :style="kind === 'kpi' || kind === 'text' ? owned : undefined"
   >
     <header v-if="headed" class="thead">
       <h2 :id="headingId" :title="title">{{ title }}</h2>
     </header>
+    <button
+      v-if="grows" type="button" class="grow" :title="$t('tileZoom.openTitle')" :aria-label="$t('tileZoom.open', { title })"
+      aria-haspopup="dialog" aria-keyshortcuts="e" @click="emit('expand', $event.detail > 0)"
+    >
+      <Maximize2 :size="13" aria-hidden="true" />
+    </button>
     <Transition name="from">
       <p v-if="from" class="from" :class="{ headed }" :title="$t('recall.tileFrom', { time: from })">
         <Clock :size="11" aria-hidden="true" /> <span aria-hidden="true">{{ from }}</span><span class="sr-only">{{ $t('recall.tileFrom', { time: from }) }}</span>
@@ -190,7 +206,8 @@ const chosenColumns = computed(() => clicksOfTile(props.clicks ?? [], props.tile
           :answer="numbers"
           :ctx="ctx"
           :label="title"
-          :small="tile.grid.h < 6"
+          :small="!big && tile.grid.h < 6"
+          :now="big"
           :filters="canFilter(tile)"
           :chosen="chosenRows"
           @pick="(v: ClickValue, add: boolean) => emit('pick', 'rows', v, add)"
@@ -251,6 +268,19 @@ const chosenColumns = computed(() => clicksOfTile(props.clicks ?? [], props.tile
   background: var(--panel-2); border: 1px solid var(--border-soft); border-radius: var(--radius-small);
 }
 .from.headed { top: 8px; }
+/* the button's corner: the others in it step aside */
+.grows .from, .grows .stale.over, .grows .norows.over { right: 36px; }
+.grows .thead { padding-right: 26px; }
+.grow {
+  position: absolute; z-index: 4; top: 6px; right: 7px; display: inline-flex; padding: 4px; min-height: 0; color: var(--muted);
+  background: var(--panel-2); border: 1px solid var(--border-soft); border-radius: var(--radius-small); box-shadow: none;
+  opacity: 0; transition: opacity 0.14s ease, color 0.14s ease;
+}
+.tile:hover > .grow, .tile:has(:focus-visible) > .grow { opacity: 1; }
+.grow:hover { color: var(--text); }
+/* no pointer to rest on a tile: always there */
+@media (hover: none) { .grow { opacity: 0.85; } }
+.tile.away { visibility: hidden; }
 .from-leave-active { transition: opacity 0.22s ease; }
 .from-leave-to { opacity: 0; }
 .norows.over { position: absolute; top: 8px; right: 10px; margin: 0; z-index: 2; max-width: calc(100% - 20px); }

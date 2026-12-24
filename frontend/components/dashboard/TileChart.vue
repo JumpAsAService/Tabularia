@@ -28,12 +28,13 @@ use([
   GridComponent, LegendComponent, TooltipComponent, VisualMapContinuousComponent,
 ])
 
-const props = defineProps<{ answer: TileNumbers; ctx: KindCtx; label: string; small?: boolean; filters?: boolean; chosen?: ClickValue[] }>()
+const props = defineProps<{ answer: TileNumbers; ctx: KindCtx; label: string; small?: boolean; filters?: boolean; chosen?: ClickValue[]; now?: boolean }>()
 const emit = defineEmits<{ (e: 'pick', value: ClickValue, add: boolean): void }>()
 const { t } = useI18n()
 
 const box = ref<HTMLElement | null>(null)
-const near = ref(typeof IntersectionObserver === 'undefined')
+// `now`: asked to be seen at once (the large tile), drawn in its first frame
+const near = ref(props.now || typeof IntersectionObserver === 'undefined')
 let watching: IntersectionObserver | null = null
 // by steps: the names along an axis fit the tile, and a window being dragged draws no chart at every pixel
 const WIDTH_STEP_PX = 40

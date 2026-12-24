@@ -12,4 +12,12 @@ export default {
     slowReport: 'Rendu lent ici : appuyez sur « Afficher le rapport »',
     reportUpdated: 'Rapport mis à jour',
   },
+  // a tile as large as the window (components/dashboard/TileExpand.vue)
+  tileZoom: {
+    open: 'Agrandir {title}',
+    openTitle: 'Agrandir (E)',
+    close: 'Fermer',
+    closeTitle: 'Fermer (Échap)',
+    dialog: '{title}, en grand',
+  },
 }
