@@ -18,9 +18,9 @@ import type { KindCtx } from '~/composables/chartKinds'
 import { GRID_GAP_PX, GRID_ROW_PX, MEDIUM_FROM_PX, WIDE_FROM_PX, columnsOf, gridWidth, placeTiles, type GridWidth } from '~/composables/dashboardGrid'
 import type { ClickSide, ClickValue, TileClick } from '~/composables/dashboardClicks'
 import type { CommentSlots } from '~/composables/dashboardComments'
-import type { TileSlots } from '~/composables/dashboardTiles'
+import type { TileMark, TileSlots } from '~/composables/dashboardTiles'
 
-const props = defineProps<{ tiles: Record<string, any>[]; slots: TileSlots; ctx: KindCtx; saidAbove?: boolean; awaiting?: boolean; expandable?: boolean; lively?: boolean; clicks?: TileClick[]; comments?: CommentSlots }>()
+const props = defineProps<{ tiles: Record<string, any>[]; slots: TileSlots; ctx: KindCtx; saidAbove?: boolean; awaiting?: boolean; expandable?: boolean; lively?: boolean; clicks?: TileClick[]; comments?: CommentSlots; marks?: Record<string, TileMark> }>()
 const emit = defineEmits<{
   (e: 'retry', id: string): void
   (e: 'sort', id: string, column: number): void
@@ -28,6 +28,7 @@ const emit = defineEmits<{
   (e: 'page', id: string, page: number): void
   (e: 'pick', id: string, on: ClickSide, value: ClickValue, add: boolean): void
   (e: 'ask-comment', id: string): void
+  (e: 'seen', id: string): void
 }>()
 
 const TILES = ':scope > [data-tile]'
@@ -43,6 +44,7 @@ function expand(id: string, moving: boolean) {
   // the focus goes back to where it was asked: on the button, which not every browser focuses on a click
   placeOf(id)?.querySelector<HTMLElement>('.grow')?.focus({ preventScroll: true })
   large.value = { id, moving, turn: ++turns }
+  emit('seen', id)
 }
 function closed() {
   const id = large.value?.id
@@ -112,6 +114,8 @@ const gridStyle = computed(() => ({
       :awaiting="awaiting"
       :expandable="expandable"
       :lively="lively"
+      :mark="marks?.[p.id]"
+      @seen="emit('seen', p.id)"
       :away="large?.id === p.id"
       @expand="(byPointer: boolean) => expand(p.id, byPointer)"
       :clicks="clicks"

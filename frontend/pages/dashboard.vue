@@ -7,6 +7,7 @@
 //   that differ from the defaults, `{none}` an optional one emptied; a link opens the same
 //   dashboard, Back goes back to the values before. A value chosen in a list, a yes or no and a date
 //   apply by themselves (composables/reportAutoApply.ts), unless the dashboard is slow to read.
+// - An update that changed a few tiles lights their edges and leaves on them when, until looked at.
 // - New numbers are reached from the ones on screen (composables/dashboardMorph.ts): after a value, a
 //   read again or a return to the page, never after a click on a chart.
 // - A click on a tile filters the others on its dataset (composables/dashboardClicks.ts): it is in
@@ -37,7 +38,7 @@ import { errMessage } from '~/composables/useApi'
 import { useChartTheme } from '~/composables/useChartTheme'
 import { dashboardCtx } from '~/composables/dashboardCharts'
 import {
-  askSourceAgain, beginAsking, emptySlots, oldestRead, pagesAfter, pagesFor, readingData, recalledSlots, refreshPause, tookAnswer, tookFailure, type TileSlots,
+  askSourceAgain, beginAsking, changedTiles, emptySlots, marksAfter, oldestRead, pagesAfter, pagesFor, readingData, recalledSlots, refreshPause, tookAnswer, tookFailure, type TileMark, type TileSlots,
 } from '~/composables/dashboardTiles'
 import { clockOf, dropScreens, keepScreen, keptScreen, screenKey } from '~/composables/screenCache'
 import { useFolderPaths } from '~/composables/useFolderPaths'
@@ -305,6 +306,7 @@ async function load() {
   stopRefreshing()
   forgetComments()
   onShow = null
+  marks.value = {}
   auto.cancel()
   slow.value = false
   sent.value = []
@@ -444,6 +446,7 @@ watch(() => route.fullPath, () => {
     for (const id of ids) if (!still.includes(id)) delete turned[id]
     pages.value = turned
     if (ids.length) {
+      for (const id of ids) if (!still.includes(id)) seen(id)
       byClick.value = true
       // the numbers its text speaks of are going: it goes at once, and the button or a text kept come after them
       const touched = commentsReading(tiles.value, ids)
@@ -455,6 +458,7 @@ watch(() => route.fullPath, () => {
   }
   refreshChoices()
   pages.value = {}
+  marks.value = {}
   showTiles(true)
 })
 
@@ -497,9 +501,10 @@ function stopAsking() {
 /** Asks for some tiles, or all of them (`null`). `changed`: another question than the numbers on
  *  screen answer. What the answer brings counts only for the tiles this is still the latest
  *  request of; a request none of its tiles is waiting for any more is dropped. True when an answer came. */
-async function ask(ids: string[] | null, how: { changed: boolean; refresh?: boolean; still?: string[] }): Promise<boolean> {
+async function ask(ids: string[] | null, how: { changed: boolean; refresh?: boolean; still?: string[] }): Promise<number> {
   const id = dashboardId.value
-  if (id == null) return false
+  if (id == null) return 0
+  // (callers count on this number being taken before anything is awaited)
   const mine = ++seq
   const key = keyHere()
   const asked = ids ?? tileIds.value
@@ -523,7 +528,7 @@ async function ask(ids: string[] | null, how: { changed: boolean; refresh?: bool
       clicks: clickSends(clicks.value),
       refresh: !!how.refresh,
     }, controller.signal)
-    if (controller.signal.aborted || dashboardId.value !== id) return false
+    if (controller.signal.aborted || dashboardId.value !== id) return 0
     if (!ids && Date.now() - started > SLOW_DASHBOARD_MS && Object.values(answer.tiles).some((a) => !('error' in a) && !a.cached)) slow.value = true
     slots.value = tookAnswer(slots.value, mine, answer.tiles, { keep: !how.changed, still: how.still })
     pages.value = pagesAfter(pages.value, slots.value, mine, answer.tiles)
@@ -534,26 +539,27 @@ async function ask(ids: string[] | null, how: { changed: boolean; refresh?: bool
       answeredByItself(true)
     }
     remember(key)
-    return true
+    return mine
   } catch (e: any) {
-    if (isAbort(e) || dashboardId.value !== id) return false
+    if (isAbort(e) || dashboardId.value !== id) return 0
     const status = e?.response?.status ?? e?.statusCode
     const detailOf = e?.data?.detail
     if (status === 404) {
       gone()
-      return false
+      return 0
     }
     if (how.changed && status === 400 && typeof detailOf?.parameter === 'string') {
       // a value that does not fit: the form says which, and the numbers of the values before go
       fieldErrors.value = { ...fieldErrors.value, [detailOf.parameter]: errMessage(e) }
       problem.value = errMessage(e)
       slots.value = emptySlots(tileIds.value)
-      return false
+      answeredByItself(false)
+      return 0
     }
     if (!ids) answeredByItself(false)
     slots.value = tookFailure(slots.value, mine, errMessage(e), { keep: !how.changed, still: how.still })
     if (!ids && !how.changed) refreshFailedAt.value = new Date().toISOString()
-    return false
+    return 0
   } finally {
     inFlight.delete(mine)
     if (!ids) asking.value = Math.max(0, asking.value - 1)
@@ -573,6 +579,33 @@ async function askAll(how: { changed: boolean; refresh?: boolean }) {
 
 // ── the AI comments ──────────────────────────────────────────────────────────
 const commentSlots = shallowRef<CommentSlots>({})
+// ── what an update changed ───────────────────────────────────────────────────
+const marks = ref<Record<string, TileMark>>({})
+const hour = ref<HTMLElement | null>(null)
+let updates = 0
+const titleOf = (id: string) => {
+  const answer = slots.value[id]?.answer as TileNumbers | null
+  const tile = tiles.value.find((x) => x.id === id)
+  return answer?.title || tile?.title || tile?.label || id
+}
+/** After an update (the timer's, or Refresh): marks, the time of the header moving once, and what to say.
+ *  `asked`: the update's own requests, as a tile a click or a sort asked meanwhile changed for that. */
+function tellChanges(before: TileSlots, asked: number[]): string {
+  const news = changedTiles(before, reading.value, asked)
+  if (!news.changed.length) return ''
+  marks.value = marksAfter(marks.value, slots.value, news, ++updates)
+  if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    nextTick(() => hour.value?.animate?.([{ opacity: 0.2, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' }))
+  }
+  const n = news.changed.length
+  return news.lit.length ? t('tileNews.lit', { n, titles: news.lit.map(titleOf).join(', ') }, n) : t('tileNews.many', { n }, n)
+}
+function seen(id: string) {
+  if (!marks.value[id]) return
+  const { [id]: _seen, ...rest } = marks.value
+  marks.value = rest
+}
+
 const comments = createComments({
   slots: () => commentSlots.value,
   setSlots: (s) => {
@@ -643,7 +676,9 @@ async function download(format: 'pdf' | 'png') {
 
 async function refreshNow() {
   if (asking.value || waiting.value) return
-  if (await askAll({ changed: false, refresh: true })) announce.value = t('dashboard.updated')
+  const before = reading.value
+  const mine = seq + 1
+  if (await askAll({ changed: false, refresh: true })) announce.value = tellChanges(before, [mine]) || t('dashboard.updated')
 }
 
 // a tile's own actions: only that tile is asked for
@@ -652,6 +687,7 @@ function retryTile(id: string) {
   ask([id], { changed: false }).then(() => payComments(turn))
 }
 function changeView(id: string, hot: Pick<ReportHotspot, 'kind' | 'column' | 'key' | 'closed'>, keepPage: boolean) {
+  seen(id)
   viewState.value = stateAfter(viewState.value, { ...hot, item: id } as ReportHotspot)
   if (!keepPage) pages.value = { ...pages.value, [id]: 0 }
   ask([id], { changed: true })
@@ -669,6 +705,7 @@ function toggleGroup(id: string, key: unknown[], closed: boolean) {
   announce.value = t(closed ? 'report.groupOpened' : 'report.groupClosed', { name })
 }
 function pageTile(id: string, page: number) {
+  seen(id)
   pages.value = { ...pages.value, [id]: Math.max(0, page) }
   ask([id], { changed: true })
 }
@@ -704,8 +741,14 @@ async function tick() {
   }
   const before = reading.value
   byClick.value = false
+  const mine = [seq + 1]
   if (await ask(null, { changed: false })) {
-    if (askSourceAgain(before, reading.value)) await ask(null, { changed: false, refresh: true })
+    if (askSourceAgain(before, reading.value)) {
+      mine.push(seq + 1)
+      await ask(null, { changed: false, refresh: true })
+    }
+    const said = tellChanges(before, mine)
+    if (said) announce.value = said
     payComments(owe(commentIds(tiles.value), 'refresh'))
   }
   scheduleRefresh()
@@ -802,7 +845,7 @@ onBeforeUnmount(() => {
           <div class="actions">
             <span v-if="oldest" class="when" :class="{ catching }" :title="$t('dashboard.dataFromTitle')">
               <Clock :size="13" aria-hidden="true" />
-              {{ catching ? $t('recall.numbers', { time: clockOf(oldest, locale) }) : $t('dashboard.dataFrom', { time: timeOf(oldest) }) }}
+              <span ref="hour" class="hour">{{ catching ? $t('recall.numbers', { time: clockOf(oldest, locale) }) : $t('dashboard.dataFrom', { time: timeOf(oldest) }) }}</span>
             </span>
             <span v-if="everyLabel && !wall" class="every">{{ everyLabel }}</span>
             <template v-if="!wall">
@@ -909,6 +952,8 @@ onBeforeUnmount(() => {
           data-tour="dashboard-tiles"
           expandable
           :lively="!byClick"
+          :marks="marks"
+          @seen="seen"
           :tiles="tiles"
           :slots="slots"
           :ctx="ctx"
@@ -953,6 +998,7 @@ onBeforeUnmount(() => {
 .when, .every { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .every::before { content: "·"; margin-right: 3px; }
 .when.catching { color: var(--text); }
+.hour { display: inline-block; }
 /* reading again behind what is shown: a thread under the header, in the gap, so nothing moves */
 .catch-thread { position: absolute; left: 0; right: 0; bottom: -6px; height: 2px; border-radius: 1px; overflow: hidden; pointer-events: none; background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .catch-thread i { position: absolute; inset: 0 auto 0 0; width: 30%; border-radius: inherit; background: linear-gradient(90deg, transparent, var(--accent) 60%, var(--accent)); animation: catch-run 1.05s var(--ease-in-out, ease-in-out) infinite; }

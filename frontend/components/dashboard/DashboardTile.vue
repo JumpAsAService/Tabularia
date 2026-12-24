@@ -4,6 +4,8 @@
 // for a new question dim the old ones (they are not its answer); read again they stay as they
 // are, with their time. Motion only for that state, and not with reduced motion. An AI comment
 // (TileComment) has an answer of its own, which the numbers do not wait for.
+// What an update changed lights the tile's edge once and leaves «changed 10:42» on it until it is
+// looked at (the pointer or the focus on it).
 // Numbers of the last time the page was open say their time until the new ones come; those that
 // differ then dissolve in, the others stay still. In the viewer a chart or a table can be made as large as
 // the window (TileExpand.vue): its button is always in the same corner, and the chart itself stays for clicks.
@@ -20,7 +22,7 @@ import type { CommentSlot } from '~/composables/dashboardComments'
 import { tileStyleOf } from '~/composables/dashboardStyle'
 import { morphs } from '~/composables/dashboardMorph'
 import { compactFigure } from '~/composables/kpiFit'
-import { tileStates, type TileSlot } from '~/composables/dashboardTiles'
+import { tileStates, type TileMark, type TileSlot } from '~/composables/dashboardTiles'
 import { clockOf } from '~/composables/screenCache'
 import { useFormat } from '~/composables/useFormat'
 import type { TileNumbers } from '~/composables/useDashboards'
@@ -46,6 +48,8 @@ const props = defineProps<{
   drawing?: boolean
   /** what an AI comment has to say */
   comment?: CommentSlot | null
+  /** an update changed these numbers, and nobody has looked yet */
+  mark?: TileMark | null
 }>()
 const emit = defineEmits<{
   (e: 'retry'): void
@@ -55,6 +59,7 @@ const emit = defineEmits<{
   (e: 'pick', on: ClickSide, value: ClickValue, add: boolean): void
   (e: 'ask-comment'): void
   (e: 'expand', byPointer: boolean): void
+  (e: 'seen'): void
 }>()
 
 const { t, te, locale } = useI18n()
@@ -108,6 +113,8 @@ const staleTime = computed(() => {
   return at ? fmtx.dateTime(at, { seconds: true }) : ''
 })
 const from = computed(() => (props.entry.before && props.tile.dataset ? clockOf(props.entry.read ?? numbers.value?.computed_at, locale.value) : ''))
+const markedAt = computed(() => (props.mark?.at ? clockOf(props.mark.at, locale.value) : ''))
+const look = () => { if (props.mark) emit('seen') }
 const body = ref<HTMLElement | null>(null)
 const route = useRoute()
 // a chart that goes to its new numbers by itself needs no dissolve over them
@@ -133,7 +140,9 @@ const chosenColumns = computed(() => clicksOfTile(props.clicks ?? [], props.tile
 <template>
   <section
     class="tile"
-:class="[`t-${kind}`, { dim: state.dim, awaiting: awaiting && !!tile.dataset && state.numbers, grows, away }]"
+:class="[`t-${kind}`, { dim: state.dim, awaiting: awaiting && !!tile.dataset && state.numbers, grows, away, marked: markedAt, recalled: from }]"
+    @pointerenter="look"
+    @focusin="look"
     :aria-labelledby="headed ? headingId : undefined"
     :aria-label="headed ? undefined : title || $t(`dashboard.type_${kind}`)"
     :aria-busy="state.loading ? 'true' : 'false'"
@@ -152,6 +161,13 @@ const chosenColumns = computed(() => clicksOfTile(props.clicks ?? [], props.tile
     <Transition name="from">
       <p v-if="from" class="from" :class="{ headed }" :title="$t('recall.tileFrom', { time: from })">
         <Clock :size="11" aria-hidden="true" /> <span aria-hidden="true">{{ from }}</span><span class="sr-only">{{ $t('recall.tileFrom', { time: from }) }}</span>
+      </p>
+    </Transition>
+    <!-- keyed: each update lights it anew -->
+    <span v-if="mark" :key="mark.turn" class="lit" aria-hidden="true" />
+    <Transition name="from">
+      <p v-if="markedAt" class="from mark" :class="{ headed }" :title="$t('tileNews.markTitle', { time: markedAt })">
+        <i aria-hidden="true" /> <span aria-hidden="true">{{ $t('tileNews.mark', { time: markedAt }) }}</span><span class="sr-only">{{ $t('tileNews.markTitle', { time: markedAt }) }}</span>
       </p>
     </Transition>
     <p v-if="showStale" class="stale" :class="{ over: !headed }" role="status" :title="$t('dashboard.staleTitle', { error: state.trouble! })">
@@ -277,6 +293,20 @@ const chosenColumns = computed(() => clicksOfTile(props.clicks ?? [], props.tile
   background: var(--panel-2); border: 1px solid var(--border-soft); border-radius: var(--radius-small);
 }
 .from.headed { top: 8px; }
+/* what an update changed: the edge in the accent, over everything and out of the pointer's way, and
+   only its opacity moves. 1.6 s (composables/tint.ts, NEWS_MS): nobody asked for this change */
+.lit {
+  position: absolute; inset: 0; z-index: 5; pointer-events: none; border-radius: inherit; opacity: 0;
+  box-shadow: inset 0 0 0 2px var(--accent), inset 0 0 18px color-mix(in srgb, var(--accent) 22%, transparent);
+  animation: lit 1.6s ease-in;
+}
+@keyframes lit { 0% { opacity: 0; } 9%, 35% { opacity: 1; } 100% { opacity: 0; } }
+.mark i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.marked .thead { padding-right: 112px; }
+.marked.grows .thead { padding-right: 134px; }
+/* a KPI says its name itself, at the top of the card: it steps aside for the same corner */
+.t-kpi.recalled :deep(.kpi-label) { padding-right: 56px; }
+.t-kpi.marked :deep(.kpi-label) { padding-right: 112px; }
 /* the button's corner: the others in it step aside */
 .grows .from, .grows .stale.over, .grows .norows.over { right: 36px; }
 .grows .thead { padding-right: 26px; }
@@ -314,5 +344,10 @@ const chosenColumns = computed(() => clicksOfTile(props.clicks ?? [], props.tile
 .failed .mini { display: inline-flex; align-items: center; gap: 4px; }
 .ttext { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; overflow: auto; min-height: 0; }
 .timg { flex: 1; min-height: 0; width: 100%; height: 100%; display: block; }
-@media (prefers-reduced-motion: reduce) { .tile { transition: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .tile { transition: none; }
+  /* there, then gone: nothing fades */
+  .lit { animation: lit-held 1.6s step-end; }
+}
+@keyframes lit-held { from { opacity: 1; } to { opacity: 0; } }
 </style>

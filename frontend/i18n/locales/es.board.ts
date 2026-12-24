@@ -12,6 +12,13 @@ export default {
     slowReport: 'Aquí la generación es lenta: pulsa «Ver informe»',
     reportUpdated: 'Informe actualizado',
   },
+  // what an update changed on a dashboard (composables/dashboardTiles.ts, «changedTiles»)
+  tileNews: {
+    mark: 'cambió {time}',
+    markTitle: 'Estas cifras cambiaron a las {time}',
+    lit: 'Cambió {n} mosaico: {titles} | Cambiaron {n} mosaicos: {titles}',
+    many: 'Panel actualizado: {n} mosaico modificado | Panel actualizado: {n} mosaicos modificados',
+  },
   // a tile as large as the window (components/dashboard/TileExpand.vue)
   tileZoom: {
     open: 'Ampliar {title}',

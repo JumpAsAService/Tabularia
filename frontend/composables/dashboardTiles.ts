@@ -156,3 +156,30 @@ export function pagesAfter(pages: Record<string, number>, slots: TileSlots, seq:
 export function pagesFor(pages: Record<string, number>, ids: string[] | null): Record<string, number> {
   return Object.fromEntries(Object.entries(pages).filter(([id, page]) => page > 0 && (ids === null || ids.includes(id))))
 }
+
+/** What an update (the same question read again) changed among the tiles that read data. `lit`:
+ *  those to point at, none when half of them or more changed, as a screen all lit says nothing.
+ *  Numbers recalled from the last visit are not an update's before. `asked`: the update's own requests;
+ *  a tile asked by another meanwhile (a click, a sort, a page) changed for that, not for the update. */
+export function changedTiles(before: TileSlots, after: TileSlots, asked?: number[]): { changed: string[]; lit: string[] } {
+  const shown = (slot?: TileSlot) => !!slot && hasNumbers(slot) && !(slot.answer as { hidden?: boolean }).hidden
+  const ids = Object.keys(after)
+  const changed = ids.filter((id) => shown(before[id]) && !before[id].before && shown(after[id]) && after[id].answer !== before[id].answer
+    && (!asked || asked.includes(after[id].asked)))
+  return { changed, lit: changed.length * 2 < ids.length ? changed : [] }
+}
+
+/** The marks left on the tiles («changed at 10:42») after an update: the tiles lit get one, and one
+ *  already marked that changed again takes the new time, or loses it when too many changed to say. */
+export interface TileMark { at: string; turn: number }
+export function marksAfter(marks: Record<string, TileMark>, slots: TileSlots, news: { changed: string[]; lit: string[] }, turn: number) {
+  if (!news.changed.length) return marks
+  const next = { ...marks }
+  for (const id of news.changed) delete next[id]
+  for (const id of news.lit) {
+    const slot = slots[id]
+    const answer = slot.answer as { computed_at?: string }
+    next[id] = { at: slot.read ?? answer.computed_at ?? '', turn }
+  }
+  return next
+}

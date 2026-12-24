@@ -85,3 +85,41 @@ test('the designer and a click leave the charts where they are', () => {
   assert.match(source('pages/dashboard.vue'), /:lively="!byClick"/)
   assert.doesNotMatch(source('components/dashboard/designer/DdCanvas.vue'), /lively/)
 })
+
+// ── what an update changed ───────────────────────────────────────────────────
+const { changedTiles, marksAfter } = await import('../composables/dashboardTiles.ts')
+const answer = (value, extra = {}) => ({ type: 'kpi', value, computed_at: '2026-12-24T10:42:00Z', ...extra })
+const screen = (answers) => Object.fromEntries(Object.entries(answers).map(([id, a]) => [id, { answer: a, asked: 1, waiting: false, trouble: null }]))
+
+test('an update lights the few tiles it changed, and none when half changed', () => {
+  const was = screen({ a: answer(1), b: answer(2), c: answer(3), d: answer(4), e: answer(5) })
+  const one = { ...was, a: { ...was.a, answer: answer(9) }, b: { ...was.b, answer: answer(8) } }
+  assert.deepEqual(changedTiles(was, one), { changed: ['a', 'b'], lit: ['a', 'b'] })
+  const most = { ...one, c: { ...was.c, answer: answer(7) } }
+  assert.deepEqual(changedTiles(was, most), { changed: ['a', 'b', 'c'], lit: [] })
+  assert.deepEqual(changedTiles(was, was), { changed: [], lit: [] })
+})
+
+test('a first answer, numbers recalled from the last visit, a failure and a hidden tile are not news', () => {
+  const was = screen({ a: null, b: answer(2), c: answer(3), d: answer(4) })
+  was.b.before = true
+  const is = screen({ a: answer(1), b: answer(9), c: { error: 'no', code: 'error' }, d: answer(8, { hidden: true }) })
+  assert.deepEqual(changedTiles(was, is).changed, [])
+})
+
+test('a mark says when, stays until seen, and goes when too much changed to say', () => {
+  const slots = screen({ a: answer(1), b: answer(2) })
+  const first = marksAfter({}, slots, { changed: ['a'], lit: ['a'] }, 1)
+  assert.deepEqual(first, { a: { at: '2026-12-24T10:42:00Z', turn: 1 } })
+  assert.equal(marksAfter(first, slots, { changed: [], lit: [] }, 2), first)
+  assert.deepEqual(Object.keys(marksAfter(first, slots, { changed: ['b'], lit: ['b'] }, 2)), ['a', 'b'])
+  assert.deepEqual(marksAfter(first, slots, { changed: ['a', 'b'], lit: [] }, 3), {})
+})
+
+test('a tile asked by a click while the update was on its way did not change for the update', () => {
+  const slot = (answer, asked) => ({ answer, asked, waiting: false, trouble: null })
+  const n = () => ({ kind: 'kpi', value: 1 })
+  const was = { a: slot(n(), 1), b: slot(n(), 1), c: slot(n(), 1) }
+  const now = { a: slot(n(), 2), b: slot(n(), 3), c: was.c }
+  assert.deepEqual(changedTiles(was, now, [2]).changed, ['a'])
+})

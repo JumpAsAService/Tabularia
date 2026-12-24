@@ -106,7 +106,7 @@ const sparkOpt = computed(() => (props.spark
 
 <template>
   <div ref="card" class="kpi" :class="{ dense, fit }">
-    <p class="kpi-label">{{ label }}</p>
+    <p class="kpi-label" :title="fit ? label : undefined">{{ label }}</p>
     <p ref="figure" class="kpi-value" :title="squeezed ? shown : undefined">{{ squeezed ? short : shown }}</p>
     <span v-if="fit" class="kpi-rulers" aria-hidden="true">
       <span ref="rulerWhole" class="kpi-ruler">{{ shown }}</span>
