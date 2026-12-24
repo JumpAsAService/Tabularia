@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted, provide, shallowRef, toRaw } from 'vue'
+import { ref, reactive, computed, watch, nextTick, onBeforeUnmount, onMounted, onUnmounted, provide, shallowRef, toRaw, defineAsyncComponent } from 'vue'
 import { VueFlow, useVueFlow } from '@vue-flow/core'
 import type { Node, Connection } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
@@ -8,8 +8,6 @@ import { MiniMap } from '@vue-flow/minimap'
 import { opMeta } from '~/composables/useOpIcons'
 
 import { Table2, BarChart3, FileChartColumn, ClipboardCheck, XCircle, Wand2, Users, Undo2, Redo2, Sparkles, SlidersHorizontal, ShieldAlert, FlaskConical, X, RotateCw, RefreshCw, MoreHorizontal, Plus, Minus, Maximize, Lock, LockOpen, GitBranch, LoaderCircle } from 'lucide-vue-next'
-import FlowAssistant from '~/components/FlowAssistant.vue'
-import FlowTestsPanel from '~/components/FlowTestsPanel.vue'
 import { importMissingResolved, runsDraft } from '~/composables/flowEditorRules'
 import { publishRefusal, rowsAsArrays, ruleSummary, swapSources, MAX_TEST_ROWS } from '~/composables/flowTests'
 import { useAi, type AiStatus } from '~/composables/useAi'
@@ -43,13 +41,18 @@ import type { DetailAsk } from '~/components/ui/DataGrid.vue'
 import GridKeys from '~/components/ui/GridKeys.vue'
 import { useKeyGroups, useKeyHelp } from '~/composables/useKeyHelp'
 import { SOURCE_ID, buildIncoming, resolveChain, leafNodeId, defaultParams, sampleLabel } from '~/composables/useFlowModel'
+import { editorMemory, forgetEditorMemory, previewFresh as fresh, takeFlow, type FlowChanges, type FlowKept } from '~/composables/flowCache'
+import { createFlowOpening, passingError } from '~/composables/flowOpening'
+import { boxStyle } from '~/composables/flowBox'
+import { flowSeenInLists, whenIdle } from '~/composables/flowAhead'
+import { lastSeen, readSeen } from '~/composables/lastSeen'
+import CanvasGhost from '~/components/ui/CanvasGhost.vue'
 import { Recent, previewKey, columnChanges, consumedColumns, nodeRowsPhrase, rowsPhrase, suggestSample, type RowCount } from '~/composables/previewGrid'
 import { opSubject } from '~/composables/opSummary'
 import { statIsOp, statIsUnset } from '~/composables/statTests'
 import {
   STAT_REPORT_REMEMBERED, statModelReportOf, type StatModelRuns, type StatModelView, type StatReportChain, type StatReportShown,
 } from '~/composables/statReport'
-import StatReportView from '~/components/ui/StatReportView.vue'
 import { profileOpen, profileStart } from '~/composables/profileAsk'
 import { usePopover } from '~/composables/usePopover'
 import { computeAutoLayout } from '~/composables/useFlowLayout'
@@ -67,7 +70,7 @@ import FlowShortcutsDialog from '~/components/ui/FlowShortcutsDialog.vue'
 import { flowShortcutsShown } from '~/composables/flowShortcuts'
 import SheetPickerDialog from '~/components/ui/SheetPickerDialog.vue'
 import { buildClip, instantiateClip, readClip, writeClip, type ClipNode, type FlowClip } from '~/composables/useFlowClipboard'
-import { useFlows, type PublishRefusal, type FlowTestOut, type TestSourceRows, type TestExpected } from '~/composables/useFlows'
+import { useFlows, type FlowDetail, type PublishRefusal, type FlowTestOut, type TestSourceRows, type TestExpected } from '~/composables/useFlows'
 import { useProjects } from '~/composables/useProjects'
 import { useRuns, type PublishSpec, type DestinationSpec, type MirrorSpec } from '~/composables/useRuns'
 import { useDatasources, type DatasourceInfo } from '~/composables/useDatasources'
@@ -76,6 +79,19 @@ import { skeletonPad } from '~/composables/useSkeleton'
 import { useI18n } from 'vue-i18n'
 import CopyMark from '~/components/ui/CopyMark.vue'
 import { useSaved } from '~/composables/useSaved'
+
+// What most visits never look at travels by itself (the charts alone are half a megabyte), and is
+// fetched once the flow is there and the page is quiet: by the time its tab is chosen it is here.
+const LATER = {
+  chart: () => import('~/components/ui/ChartPanel.vue'),
+  tests: () => import('~/components/FlowTestsPanel.vue'),
+  report: () => import('~/components/ui/StatReportView.vue'),
+  assistant: () => import('~/components/FlowAssistant.vue'),
+}
+const ChartPanel = defineAsyncComponent(LATER.chart)
+const FlowTestsPanel = defineAsyncComponent(LATER.tests)
+const StatReportView = defineAsyncComponent(LATER.report)
+const FlowAssistant = defineAsyncComponent(LATER.assistant)
 
 const api = useApi()
 const { t } = useI18n()
@@ -137,7 +153,11 @@ const {
 const addNodes: typeof addNodesNow = (nodes) =>
   addNodesNow(typeof nodes === 'function' ? nodes : (Array.isArray(nodes) ? nodes : [nodes]).map((n) => ({ ...n, class: 'node-new' })))
 
-const initialNodes: Node[] = [
+// what this tab kept of the flows it had open, and of their previews (composables/flowCache.ts)
+const memory = editorMemory()
+const openedAt = Date.now()
+// a new flow starts from an empty source; a saved one from nothing, never from something it does not hold
+const initialNodes: Node[] = route.query.flow ? [] : [
   {
     id: SOURCE_ID,
     type: 'source',
@@ -147,8 +167,9 @@ const initialNodes: Node[] = [
 ]
 
 // ── UI state ────────────────────────────────────────────────────────────
-const selectedId = ref<string | null>(SOURCE_ID)
-const operations = ref<string[]>([])
+const selectedId = ref<string | null>(route.query.flow ? null : SOURCE_ID)
+const operations = ref<string[]>(memory.operations)
+const operationsLost = ref(false) // the server did not give them
 const inputColumns = ref<ColumnInfo[]>([])
 const rightColumns = ref<ColumnInfo[]>([])
 const columnsLoading = ref(false) // resolving the selected node's columns in progress
@@ -183,7 +204,15 @@ function deniedToObserver(): boolean {
   return true
 }
 // A flow from Git is changed in the repository: nothing is added, removed or linked here.
+// Nor before a saved flow is here, or while the version of its copy is being checked: the changes
+// would be made on what is about to be replaced.
+let toldClosed: string | null = null // what was answered while it was closed: it goes as that changes
 function deniedToGit(): boolean {
+  if (opening.value !== 'ready') {
+    setStatus(loadBlocked.value || t(check.value && check.value !== 'running' ? 'flowOpening.closed' : 'flowOpening.wait'), 'info')
+    toldClosed = status.value
+    return true
+  }
   if (!gitManaged.value) return false
   setStatus(t('flowEditor.gitReadOnly'), 'error')
   return true
@@ -302,7 +331,8 @@ function toggleGridExpanded() {
 // null = nothing has happened yet: an empty canvas says how to begin, one with data says nothing.
 const status = ref<string | null>(null)
 const idleStatus = computed(() =>
-  getNodes.value.some((n) => n.type === 'source' && (n.data?.datasourceId != null || !!n.data?.parquetKey))
+  // nor does one still waiting for its flow
+  opening.value === 'asked' || getNodes.value.some((n) => n.type === 'source' && (n.data?.datasourceId != null || !!n.data?.parquetKey))
     ? ''
     : t('flowEditor.statusInitial'),
 )
@@ -476,15 +506,12 @@ const cancelledNodeId = ref<string | null>(null)
 const profile = ref<ProfileResult | null>(null)
 const profileState = ref<'none' | 'loading' | 'done' | 'failed'>('none')
 const profileError = ref('') // why the whole profile was not made, said in its place
-// The previews and counts this page has seen: a step opened again shows at once, without
+// The previews and counts this tab has seen: a step opened again shows at once, without
 // asking the server (whose step cache would still recompute the last step). Same engine,
-// source, chain and limit, same answer; kept a few minutes.
-const PREVIEW_MEMO_MS = 10 * 60 * 1000
-const previewMemo = new Recent<{ at: number; res: PreviewResult }>(40)
-const countMemo = new Recent<{ at: number; rows: number; over: boolean }>(120)
-const profileMemo = new Recent<{ at: number; res: ProfileResult }>(60)
-const fresh = <V extends { at: number }>(e: V | undefined): V | undefined =>
-  e && Date.now() - e.at < PREVIEW_MEMO_MS ? e : undefined
+// source, chain and limit, same answer; kept a few minutes, also when the editor is left.
+const { previews: previewMemo, counts: countMemo, profiles: profileMemo, tops: topMemo } = memory
+// when the rows on screen were read, if that was in a visit before this one: it is said beside them
+const previewSeenAt = ref<number | null>(null)
 
 // the nodes that run outside the engine and hand their output to the nodes after them
 const STEP_TYPES = new Set(['script', 'container', 'model', 'model_predict', 'bayes_model'])
@@ -503,6 +530,14 @@ const canRun = computed(
 
 // ── Saved flow (persisted in the gateway) ───────────────────────────────
 const flowId = ref<number | null>(route.query.flow ? Number(route.query.flow) : null)
+// What the editor asks first, before its other questions stand in the browser's queue: the flow
+// (asked at the click already, when a click led here) and the catalog its sources are read from
+const kept = flowId.value === null ? undefined : memory.flows.get(`${flowId.value}`)
+const askFlow = () => flowsApi.get(flowId.value!)
+let flowAsked: Promise<FlowDetail> | null = flowId.value === null ? null : takeFlow(flowId.value, askFlow)
+flowAsked?.catch(() => { /* said when it is read, below */ })
+const datasources = ref<DatasourceInfo[]>(memory.datasources)
+const catalogAsked = refreshDatasources()
 // who ELSE has this flow open: whoever saves last overwrites, so a warning
 const { others: alsoOpenBy } = useFlowPresence(flowId)
 // Script nodes: the environments this person may write them for (the palette offers
@@ -537,6 +572,7 @@ async function loadScriptOutputs() {
   if (flowId.value === null || !getNodes.value.some((n) => STEP_TYPES.has(n.type ?? ''))) return
   try {
     scriptOutputs.value = await scriptingEditor.outputs(flowId.value)
+    refreshIfMoved()
   } catch { /* the nodes after a script just have no preview */ }
 }
 
@@ -547,8 +583,6 @@ interface ScriptTrial { runId: number | null; status: string; startedAt: number;
 const scriptTrials = reactive<Record<string, ScriptTrial>>({})
 // a Bayesian model node's Report tab: the sampling's report or its prior predictive check's (per node, for this visit)
 const reportViews = reactive<Record<string, StatModelView>>({})
-let editorGone = false // the page was left: the trials stop following their runs
-onUnmounted(() => { editorGone = true })
 async function runScriptNode(nodeId: string, check?: 'prior_predictive') {
   if (deniedToObserver()) return
   const live = scriptTrials[nodeId]
@@ -603,7 +637,7 @@ const alsoOpenLabel = computed(() => {
   return mails.length <= 2 ? mails.join(', ') : `${mails.slice(0, 2).join(', ')} +${mails.length - 2}`
 })
 const projectId = ref<number | null>(route.query.project ? Number(route.query.project) : null)
-const flowName = ref(t('flowEditor.unnamedFlow'))
+const flowName = ref(flowId.value === null ? t('flowEditor.unnamedFlow') : '')
 // the flow's engine: chosen at creation (?engine=… from the Flows page) for a new flow,
 // or loaded from flow.engine. Opening the editor without an explicit choice uses the
 // user's FAVOURITE engine. Passed to preview/run and saved.
@@ -629,7 +663,7 @@ const apiPreview = (body: Parameters<typeof api.preview>[0], slot?: 'preview' | 
   previewSlots.preview({ ...body, engine: flowEngine.value }, slot)
 const apiTransform = (body: Parameters<typeof api.transform>[0]) =>
   dataApi.transform({ ...body, engine: flowEngine.value })
-const projectsList = ref<{ id: number; name: string }[]>([])
+const projectsList = ref<{ id: number; name: string }[]>(lastSeen('projects') ?? [])
 
 // ── Nodes that make room (a step inserted in a chain), or are put in order (autoLayout) ──
 // What follows an inserted step moves one step on (composables/useNodeSlide.ts). The saved form
@@ -653,15 +687,9 @@ function serializeCanvas(): string {
       type: n.type,
       position: settledPosition(n),
       data: n.data,
-      // foreach container: children (parentNode) and the box's size
+      // foreach container: its children say so (parentNode); a loop and a note keep their size
       ...(n.parentNode ? { parentNode: n.parentNode } : {}),
-      ...(n.type === 'foreach'
-        ? { style: { width: `${n.dimensions?.width || 460}px`, height: `${n.dimensions?.height || 280}px` } }
-        : {}),
-      // note: persist the box's size (resizable)
-      ...(n.type === 'comment'
-        ? { style: { width: `${n.dimensions?.width || 220}px`, height: `${n.dimensions?.height || 120}px` } }
-        : {}),
+      ...((style) => style && { style })(boxStyle(n)),
     })),
     edges: getEdges.value.map((e) => ({
       id: e.id,
@@ -673,23 +701,148 @@ function serializeCanvas(): string {
   })
 }
 
-async function loadFlow(id: number) {
-  const f = await flowsApi.get(id)
-  loadBlocked.value = ''
+// ── Opening a saved flow (composables/flowOpening.ts) ──────────────────────
+// Asked, then drawn; or, one this tab has had open, drawn at once as it was left and closed to
+// changes until the server says that version is still the one.
+let editorGone = false // the page was left: what is on its way has nowhere to go
+onUnmounted(() => { editorGone = true })
+let serverFlow: FlowDetail | null = kept?.flow ?? null // as the server gave it last
+const { opening, check, ask: openFlow, again: openAgain } = createFlowOpening({
+  kept,
+  saved: flowId.value !== null,
+  read: () => {
+    const going = flowAsked ?? askFlow()
+    flowAsked = null // «Try again» asks anew
+    return going
+  },
+  dirty: () => { history.flush(); return dirty.value },
+  gone: () => editorGone,
+  draw: drawFlow,
+  confirm: (f) => { adoptHead(f); loadScriptOutputs() },
+  replace: replaceFlow,
+  refuse: refuseFlow,
+})
+watch([opening, check], () => {
+  if (toldClosed && status.value === toldClosed) status.value = null
+  toldClosed = null
+})
+/** The canvas holds a copy whose version is not confirmed: to look at, not to change. */
+const held = computed(() => opening.value === 'kept')
+/** The version on the canvas is known, or cannot be: nothing is computed on one about to change. */
+const versionSettled = () => new Promise<void>((done) => {
+  if (opening.value === 'ready' || (held.value && check.value !== 'running')) return done()
+  const stop = watch([opening, check], () => {
+    if (opening.value !== 'ready' && check.value === 'running') return
+    stop()
+    done()
+  })
+})
+
+/** What is said of a flow around its canvas: the name, the folder, the engines, whether it is published. */
+function adoptHead(f: Omit<FlowDetail, 'definition'>) {
   flowName.value = f.name
   projectId.value = f.project_id
   flowEngine.value = f.engine || 'polars'
   flowProductionEngine.value = f.production_engine ?? null
   adoptPublishState(f)
   savedName.value = f.name
+  if ('definition' in f) serverFlow = f as FlowDetail
+}
+/** The first time in this tab: the whole flow at once, in the place of the shape that waited for it. */
+function drawFlow(f: FlowDetail) {
+  loadBlocked.value = ''
+  adoptHead(f)
   adoptReference = true
   fitView_ = true
+  arriving.value = 'placing'
   applyDefinition(JSON.parse(f.definition || '{}'))
   selectedId.value = null
   history.reset() // a flow just loaded has nothing to undo
   setStatus(t('flowEditor.flowLoaded', { name: f.name }), 'ok', true)
   loadScriptOutputs()
+  if (!getNodes.value.length) arriving.value = ''
+  else setTimeout(flowArrived, 700) // a node that is never measured does not keep the others hidden
 }
+/** As it was left: no motion, nothing asked. Its preview is there too, when it was seen a short while ago. */
+function drawKept(k: FlowKept) {
+  adoptHead(flowSeenInLists(k.flow.id, window.history.state?.back) ?? k.flow)
+  scriptOutputs.value = k.outputs
+  adoptReference = true
+  applyDefinition(JSON.parse(k.flow.definition || '{}'))
+  history.reset()
+  Object.assign(nodeColumns, k.columns)
+  Object.assign(nodeStats, k.stats)
+  for (const id of k.cached ?? []) cachedNodes.add(id)
+  if (k.selected && findNode(k.selected)) {
+    selectedId.value = k.selected
+    selectOnCanvas(k.selected)
+    refreshForNode(k.selected)
+  }
+}
+/** It was changed elsewhere since it was left: what moved slides to its place, what is different glows. */
+function replaceFlow(f: FlowDetail, { touched, moved }: FlowChanges) {
+  adoptHead(f)
+  adoptReference = true
+  applyDefinition(JSON.parse(f.definition || '{}'))
+  if (!reducedMotion()) {
+    for (const m of moved) {
+      const n = findNode(m.id)
+      if (n) n.position = { ...m.from }
+    }
+  }
+  slideNodes(moved.map((m) => ({ id: m.id, ...m.to })))
+  glowOn(touched.filter((id) => findNode(id)))
+  history.reset()
+  cachedNodes.clear()
+  for (const k of Object.keys(nodeColumns)) delete nodeColumns[k]
+  invalidateStats()
+  loadScriptOutputs()
+  if (selectedId.value && findNode(selectedId.value)) {
+    selectOnCanvas(selectedId.value)
+    refreshForNode(selectedId.value)
+  } else {
+    selectedId.value = null
+    clearPreview()
+  }
+  setStatus(t('flowOpening.changedMeanwhile'), 'info')
+  toast.info(t('flowOpening.changedMeanwhile'), { key: 'flow-changed' }) // the bar has no room for it on most screens
+}
+/** It cannot be opened: nothing of it is shown, nor kept when it is gone or closed to this person. */
+function refuseFlow(e: unknown) {
+  if (!passingError(e)) forgetEditorMemory()
+  loadBlocked.value = errMessage(e)
+  retryOpen.value = passingError(e)
+  setStatus(t('flowEditor.flowLoadFailed', { error: loadBlocked.value }), 'error')
+  // nothing on the canvas: it is not a new flow, and nothing of this one is shown
+  applyDefinition({ nodes: [], edges: [] })
+  selectedId.value = null
+  clearPreview()
+}
+const retryOpen = ref(false) // no answer came: the same question may have one
+function openRefused() {
+  loadBlocked.value = ''
+  setStatus('', 'info')
+  void openFlow()
+}
+// `placing`: on the canvas, not yet where it is looked at (its nodes are being measured); then it comes in, once
+const arriving = ref<'' | 'placing' | 'in'>('')
+function flowArrived() {
+  if (arriving.value !== 'placing') return
+  arriving.value = 'in'
+  setTimeout(() => { arriving.value = '' }, 320)
+}
+/** What the next visit starts from. */
+function keepFlow() {
+  if (flowId.value === null || !serverFlow || loadBlocked.value || opening.value === 'asked') return
+  history.flush()
+  // left with changes that were not saved: what was known of the nodes is of those, not of the flow
+  const asSaved = currentSnap.value === savedSnap.value
+  memory.flows.set(`${flowId.value}`, {
+    flow: serverFlow, view: getViewport(), selected: selectedId.value, outputs: scriptOutputs.value,
+    ...(asSaved ? { columns: { ...nodeColumns }, stats: { ...nodeStats }, cached: [...cachedNodes] } : {}),
+  })
+}
+onBeforeUnmount(keepFlow)
 
 // Puts a definition on the canvas (the saved one, or a snapshot of the history).
 // `keepCounters`: the ids' counters NEVER go back — after an undo a new node must not
@@ -838,11 +991,12 @@ const gitManaged = ref(false)
 const gitBranch = ref<string | null>(null) // the branch it follows
 const publishedVersion = ref<number | null>(null)
 const hasUnpublished = ref(true)
-function adoptPublishState(f: { published_version?: number | null; has_unpublished_changes?: boolean; git_managed?: boolean; git_branch?: string | null }) {
+function adoptPublishState<F extends { published_version?: number | null; has_unpublished_changes?: boolean; git_managed?: boolean; git_branch?: string | null }>(f: F): F {
   gitManaged.value = !!f.git_managed
   gitBranch.value = f.git_managed ? (f.git_branch ?? null) : null
   publishedVersion.value = f.published_version ?? null
   hasUnpublished.value = f.has_unpublished_changes ?? true
+  return f
 }
 
 // Returns whether the draft is saved (the publication waits for it). A save under way is not started
@@ -862,6 +1016,11 @@ function saveFlow(): Promise<boolean> {
 async function saveFlowNow(): Promise<boolean> {
   if (deniedToObserver()) return false
   if (gitManaged.value) return false
+  // over a copy not confirmed yet, or an empty canvas waiting for its flow, nothing is ever written
+  if (opening.value !== 'ready' && !loadBlocked.value) {
+    deniedToGit()
+    return false
+  }
   if (loadBlocked.value) {
     setStatus(t('flowEditor.cannotSaveUnopened', { error: loadBlocked.value }), 'error')
     return false
@@ -878,7 +1037,7 @@ async function saveFlowNow(): Promise<boolean> {
   const definition = serializeCanvas()
   try {
     if (flowId.value !== null) {
-      adoptPublishState(await flowsApi.update(flowId.value, { name: flowName.value.trim(), definition: definition }))
+      serverFlow = adoptPublishState(await flowsApi.update(flowId.value, { name: flowName.value.trim(), definition: definition }))
     } else {
       const f = await flowsApi.create(projectId.value, {
         name: flowName.value.trim(),
@@ -886,6 +1045,7 @@ async function saveFlowNow(): Promise<boolean> {
         engine: flowEngine.value,
       })
       flowId.value = f.id
+      serverFlow = f
       adoptPublishState(f)
       router.replace({ query: { flow: String(f.id) } }) // the URL now points at the saved flow
     }
@@ -971,7 +1131,7 @@ const canPublish = computed(() => !observerOnly.value && flowId.value !== null)
 // nothing to publish: the draft is the published version (the server would answer 200 all the same)
 const nothingToPublish = computed(() => publishedVersion.value !== null && !hasUnpublished.value && !dirty.value)
 async function startPublish() {
-  if (!canPublish.value || nothingToPublish.value || saving.value) return
+  if (!canPublish.value || nothingToPublish.value || saving.value || opening.value !== 'ready') return
   history.flush()
   if (dirty.value && !(await saveFlow())) return // not saved: saveFlow said why, nothing is published
   if (publishedVersion.value !== null && !hasUnpublished.value) { setStatus(t('flowPublish.nothingToPublish'), 'info'); return }
@@ -987,6 +1147,7 @@ async function confirmPublish(force = false) {
   try {
     const f = await flowsApi.publishFlow(flowId.value, publishMessage.value, force ? forceReason.value : '')
     testsRefresh.value++
+    serverFlow = f
     adoptPublishState(f)
     publishOpen.value = false
     justPublished.value = true
@@ -1062,6 +1223,7 @@ onNodesInitialized(() => {
   if (!fitView_) return
   fitView_ = false
   fitReadable()
+  flowArrived()
 })
 // A flow too long to be read whole does not open as a row of unreadable rectangles (twelve
 // nodes fitted at 0.35): it opens at the zoom nodes are read at, on its END — the outputs,
@@ -1106,7 +1268,20 @@ onMounted(async () => {
 // the ids this editor has handed out: the assistant numbers its nodes after them
 const assistantCounters = () => ({ 'op-': opCounter, 'src-': sourceCounter, 'out-': outputCounter })
 
+/** These nodes glow for a moment, `after` so many ms: something else than this hand changed them. */
+function glowOn(ids: string[], after = 0) {
+  const glow = (on: boolean) => {
+    for (const id of ids) {
+      const n = findNode(id)
+      if (n && (on || n.class === 'ai-touched')) n.class = on ? 'ai-touched' : undefined
+    }
+  }
+  setTimeout(() => glow(true), after)
+  setTimeout(() => glow(false), after + 2600)
+}
+
 function applyAssistant(change: { definition: string; touched: string[] }) {
+  if (held.value) return
   let def: any
   try {
     def = JSON.parse(change.definition)
@@ -1128,14 +1303,7 @@ function applyAssistant(change: { definition: string; touched: string[] }) {
     const fresh = getEdges.value.filter((e) => !linked.has(e.id))
     built = buildFlow(canvasEl.value, runWave(fresh), { nodes: added, edges: fresh.map((e) => e.id) })
   }
-  const glow = (on: boolean) => {
-    for (const id of touched) {
-      const n = findNode(id)
-      if (n && (on || n.class === 'ai-touched')) n.class = on ? 'ai-touched' : undefined
-    }
-  }
-  setTimeout(() => glow(true), built)
-  setTimeout(() => glow(false), built + 2600)
+  glowOn(touched, built)
   const last = touched[touched.length - 1]
   if (last) {
     // as a click on it would: its settings in the panel, its rows in the grid
@@ -1153,35 +1321,37 @@ function fitWhenMeasured(ids: string[], frames = 30) {
   else requestAnimationFrame(() => fitWhenMeasured(ids, frames - 1))
 }
 
+// what a preview needs before it is asked: the development sample, and the catalog's current files
+let settle: () => void
+const settledIn = new Promise<void>((done) => { settle = done })
 onMounted(async () => {
-  if (!signedIn.value) await fetchMe()
-  // side by side, one round trip instead of four in a row: the app's settings (the
+  if (kept) drawKept(kept)
+  else if (flowId.value !== null) {
+    const known = flowSeenInLists(flowId.value, window.history.state?.back)
+    if (known) adoptHead(known)
+  }
+  void openFlow().then(refreshIfMoved)
+  // side by side, one round trip instead of five in a row: the app's settings (the
   // automatic development sample must be known BEFORE the first preview), the operations,
-  // the projects' list (the toolbar's selector AND the run dialog) and the catalog, which
-  // comes BEFORE the flow: loadFlow reattaches the datasource sources to the current
-  // snapshot (the saved keys become stale at every refresh)
+  // the projects' list (the toolbar's selector AND the run dialog), the catalog, who is here
   const [, ops] = await Promise.all([
     useAppInfo().load(),
     api.operations().then((o) => ({ ok: true as const, o }), (e) => ({ ok: false as const, e })),
-    projectsApi.list().then((p) => { projectsList.value = p }, () => { projectsList.value = [] }),
-    refreshDatasources(),
+    readSeen('projects', () => projectsApi.list()).then((p) => { projectsList.value = p }, () => { projectsList.value = [] }),
+    catalogAsked,
+    signedIn.value ? null : fetchMe(),
   ])
+  settle()
   if (!ops.ok) {
+    operationsLost.value = true
     setStatus(t('flowEditor.backendUnreachable', { error: errMessage(ops.e) }), 'error')
     return
   }
-  operations.value = ops.o
+  operations.value = memory.operations = ops.o
   refreshConnections() // for the Output node: may come later, does not block the load
   refreshFlows() // for the "Run flow" node
-  try {
-    if (flowId.value !== null) await loadFlow(flowId.value)
-  } catch (e) {
-    loadBlocked.value = errMessage(e)
-    setStatus(t('flowEditor.flowLoadFailed', { error: loadBlocked.value }), 'error')
-    // nothing on the canvas: it is not a new flow, and nothing of this one is shown
-    applyDefinition({ nodes: [], edges: [] })
-    selectedId.value = null
-  }
+  if (editorGone) return
+  whenIdle(() => { if (!editorGone) for (const get of Object.values(LATER)) get().catch(() => { /* asked again when it is chosen */ }) })
   if (flowId.value === null && route.query.ds) {
     // «New flow from here» (Explore's datasource panel, ?ds=<id>): the source starts on that
     // datasource, as if picked in its panel — part of the starting canvas, not a change
@@ -1206,7 +1376,7 @@ onMounted(async () => {
 })
 
 // ── Datasource catalog (for the source node's picker) ────────────────
-const datasources = ref<DatasourceInfo[]>([])
+// (`datasources`, declared where it is first asked)
 // the data contract state of each datasource, for the icon on the source nodes
 provide('datasourceContracts', computed(() => new Map(datasources.value.filter((d) => d.contract).map((d) => [d.id, d.contract!] as const))))
 
@@ -1214,7 +1384,7 @@ provide('datasourceContracts', computed(() => new Map(datasources.value.filter((
 // snapshot: the key in the node may be STALE (a refresh/overwrite replaces the snapshot
 // and deletes the old blob) and the preview would use it → 404. It does it by id, as the
 // server-side scheduler. It covers the nested sources too (join/foreach): they are all
-// 'source' nodes. At the FIRST load the canvas is empty (no-op) and loadFlow sees to
+// 'source' nodes. While the canvas is empty it does nothing, and applyDefinition sees to
 // it; then every refresh of the catalog synchronizes again.
 function syncSourceKeys() {
   let changed = false
@@ -1231,20 +1401,30 @@ function syncSourceKeys() {
 
 async function refreshDatasources() {
   try {
-    datasources.value = await dsApi.list()
+    datasources.value = memory.datasources = await dsApi.list()
+    // a flow just put on the canvas: its first still state is yet to come, and takes the new keys in
+    // (closed now, it would be the canvas before its nodes were measured)
+    if (adoptReference) {
+      syncSourceKeys()
+      refreshIfMoved()
+      return
+    }
     // reattaching a source to its new snapshot is not a user's change: undoing it would
-    // bring back a key that no longer exists
+    // bring back a key that no longer exists, and it leaves nothing to save
+    history.flush()
+    const clean = currentSnap.value === savedSnap.value
+    const before = serializeCanvas()
     history.quietly(syncSourceKeys)
-  } catch {
-    datasources.value = []
-  }
+    if (clean && serializeCanvas() !== before) adoptReference = true
+    refreshIfMoved()
+  } catch { /* the list read before stays, if there is one */ }
 }
 
 // ── Usable connections (for the Output node towards a database) ──────────
-const connectionsList = ref<ConnectionInfo[]>([])
+const connectionsList = ref<ConnectionInfo[]>(lastSeen('editor connections') ?? [])
 async function refreshConnections() {
   try {
-    connectionsList.value = await connApi.list()
+    connectionsList.value = await readSeen('editor connections', () => connApi.list())
   } catch {
     connectionsList.value = []
   }
@@ -1254,7 +1434,7 @@ async function refreshConnections() {
 const flowsList = ref<{ id: number; name: string; project_id: number }[]>([])
 async function refreshFlows() {
   try {
-    flowsList.value = (await flowsApi.list()).map((f) => ({ id: f.id, name: f.name, project_id: f.project_id }))
+    flowsList.value = (await readSeen('editor flows', () => flowsApi.list())).map((f) => ({ id: f.id, name: f.name, project_id: f.project_id }))
   } catch {
     flowsList.value = []
   }
@@ -1914,6 +2094,7 @@ function miniMapColor(node: { type?: string; data?: any }): string {
 
 // ── Auto-layout ("Tidy the flow", a button in the canvas Controls) ────
 function autoLayout() {
+  if (opening.value !== 'ready' && deniedToGit()) return
   finishSlide()
   const { positions, childPositions, containerSizes } = computeAutoLayout(getNodes.value, getEdges.value)
   for (const [id, size] of containerSizes) {
@@ -2131,7 +2312,7 @@ function dropOnCanvas(ev: DragEvent) {
 // clears the node's «to fix» warning (importMissing)
 // (a node can lack several: the warning goes away when all the empty ones are filled)
 function patchSelected(patch: Record<string, any>) {
-  if (!selectedId.value) return
+  if (!selectedId.value || opening.value !== 'ready') return
   const current = findNode(selectedId.value)?.data
   if (current?.importMissing && importMissingResolved(current, patch)) {
     patch = { ...patch, importMissing: undefined }
@@ -2497,7 +2678,8 @@ async function refreshForNode(nodeId: string) {
   const shown = showFromMemory(nodeId)
   if (!shown) {
     beginCompute(nodeId)
-    await new Promise((r) => setTimeout(r, CLICK_SETTLE_MS))
+    // nor before what it is computed from is known: the flow's version, the sources' files
+    await Promise.all([new Promise((r) => setTimeout(r, CLICK_SETTLE_MS)), settledIn, versionSettled()])
     if (colSeq !== columnsSeq) return
     // The rows first, then the input columns when they are not known already: side by side
     // they computed the same upstream chain twice at once (measured on kind: a worker at
@@ -2658,6 +2840,7 @@ function clearPreview() {
 }
 function endCompute() {
   computingNodeId.value = null
+  previewSeenAt.value = null
   clearInterval(clockTimer)
   clockTimer = undefined
   clearTimeout(computingWordTimer)
@@ -2673,11 +2856,29 @@ function showFromMemory(nodeId: string): boolean {
   previewSeq++ // a preview still in flight for another node no longer writes
   previewSlots.cancel('preview')
   endCompute()
+  previewSeenAt.value = hit.at < openedAt ? hit.at : null
   // the line over the rows is this node's: not the hint left by a step not set yet
   previewNote.value = scriptNote(chain.afterScript)
   showPreview(nodeId, hit.res, key, body, 0)
   previewLoading.value = false
   return true
+}
+
+/** The rows on screen are of files that are not the current ones any more (a datasource refreshed, a script run again
+ *  while one was elsewhere): the node is computed again. */
+let shownKey = ''
+function refreshIfMoved() {
+  const id = selectedId.value
+  if (!id || editorGone || opening.value !== 'ready' || previewNodeId.value !== id || computingNodeId.value || inputShownFor.value) return
+  const { key } = previewBody(id)
+  if (key && shownKey && key !== shownKey) refreshForNode(id)
+}
+/** «Compute again» on rows seen in a visit before this one. */
+function previewAgain() {
+  const id = previewNodeId.value
+  if (!id || computingNodeId.value) return
+  for (const memo of [previewMemo, countMemo, profileMemo]) memo.delete(shownKey)
+  refreshForNode(id)
 }
 
 /** The data come from a script's last run: which, and whether its code changed since. */
@@ -2726,6 +2927,7 @@ function showPreview(nodeId: string, res: PreviewResult, key: string, body: NonN
   inputShownFor.value = null
   preview.value = res
   previewNodeId.value = nodeId
+  shownKey = key
   previewError.value = ''
   previewMs.value = ms
   nodeColumns[nodeId] = res.columns
@@ -2874,7 +3076,6 @@ function stopProfile() {
 }
 // a column's most frequent values or a number's histogram, when the column is opened in the
 // grid (after the whole profile): one query a column
-const topMemo = new Recent<{ at: number; res: TopValuesResult | HistogramResult }>(120)
 async function columnDetail(column: string, ask: DetailAsk): Promise<TopValuesResult | HistogramResult> {
   const id = previewNodeId.value
   const { body, key } = id ? previewBody(id) : { body: null, key: null }
@@ -3054,6 +3255,7 @@ async function runPreview(nodeId: string) {
 }
 
 // ── What the tab bar says about the rows on screen ─────────────────────────────────
+const seenAtText = computed(() => (previewSeenAt.value ? new Date(previewSeenAt.value).toLocaleTimeString(fmt.locale.value, { hour: '2-digit', minute: '2-digit' }) : ''))
 const computeSeconds = computed(() => (computingNodeId.value ? Math.floor((clock.value - computeStartedAt.value) / 1000) : 0))
 // the columns of the node being computed when this page knows them (its last preview, a
 // source's schema): the grid's header names them at once over the rows that are going
@@ -3502,6 +3704,7 @@ const hasControlNodes = () =>
 
 function run() {
   if (deniedToObserver()) return
+  if (opening.value !== 'ready' && deniedToGit()) return // never what an old copy says
   // flows with control nodes → server orchestration (refresh→output→runflow), no dialog:
   // the configuration is on the nodes
   if (hasControlNodes()) {
@@ -3884,7 +4087,10 @@ async function pollTask(id: string) {
       :can-publish="canPublish"
       :nothing-to-publish="nothingToPublish"
       :git-managed="gitManaged"
-      :saving="saving"
+      :saving="saving || opening !== 'ready'"
+      :unknown="opening === 'asked' && !savedName && !loadBlocked"
+      :check="check"
+      @check-again="openAgain().then(refreshIfMoved)"
       :publishing="publishing"
       @publish="startPublish"
       @update:flow-name="flowName = $event"
@@ -3902,7 +4108,7 @@ async function pollTask(id: string) {
 
     <div class="sidebar" data-tour="editor-palette">
       <OpSidebar
-        :operations="operations" :read-only="observerOnly || gitManaged" :scripting="scriptingAvailable" :containers="containersAvailable"
+        :operations="operations" :loading="!operations.length && !operationsLost" :read-only="observerOnly || gitManaged" :scripting="scriptingAvailable" :containers="containersAvailable"
         :scripting-off="scriptingEditor.state.value?.disabled_reason === 'kubernetes'"
         :containers-off="registriesEditor.state.value?.disabled_reason === 'kubernetes'"
         :mlflow-connections="connectionsList.filter((c) => c.db_type === 'mlflow').length"
@@ -3911,7 +4117,7 @@ async function pollTask(id: string) {
     </div>
 
     <div
-      ref="canvasEl" class="canvas" data-tour="editor-canvas" tabindex="-1"
+      ref="canvasEl" class="canvas" :class="[arriving, { held }]" data-tour="editor-canvas" tabindex="-1"
       @drop="onCanvasDrop" @dragover="onCanvasDragOver" @dragleave="onCanvasDragLeave"
       @contextmenu="onCanvasContextMenu" @keydown.capture="onCanvasKeys"
     >
@@ -3921,9 +4127,19 @@ async function pollTask(id: string) {
         <ShieldAlert :size="22" />
         <h2>{{ $t('flowEditor.cannotOpenTitle') }}</h2>
         <p>{{ loadBlocked }}</p>
+        <button v-if="retryOpen" type="button" data-testid="open-again" @click="openRefused"><RotateCw :size="13" aria-hidden="true" /> {{ $t('flowOpening.failedAgain') }}</button>
       </div>
+      <!-- a saved flow this tab has not seen yet: where it is about to be -->
+      <Transition name="ghost">
+        <div v-if="opening === 'asked' && !loadBlocked" class="ghost-at" role="status">
+          <CanvasGhost /><span class="sr-only">{{ $t('flowOpening.loading') }}</span>
+        </div>
+      </Transition>
       <VueFlow
         :nodes="initialNodes"
+        :default-viewport="kept?.view"
+        :nodes-draggable="!held"
+        :nodes-connectable="!held"
         :min-zoom="0.2"
         :delete-key-code="null"
       >
@@ -4063,6 +4279,7 @@ async function pollTask(id: string) {
       />
       <NodePanel
         v-show="!aiReady || rightTab === 'node'"
+        :inert="held"
         :node="selectedNode"
         :operations="operations"
         :input-columns="inputColumns"
@@ -4170,6 +4387,15 @@ async function pollTask(id: string) {
             <template v-else-if="preview">
               <span class="pv-node" :title="nodeFullName(previewNodeId)">{{ nodeName(previewNodeId) }}</span>
               <span class="pv-part pv-rows"><span class="pv-long">{{ summaryRows }}</span><span class="pv-short">{{ summaryRowsShort }}</span></span>
+              <!-- rows read in a visit before this one say when, and can be read again -->
+              <span v-if="previewSeenAt" class="pv-part pv-quiet pv-failed pv-seen" :title="$t('flowOpening.seenAtWhy')"><span class="pv-long">{{ $t('flowOpening.seenAt', { when: seenAtText }) }}</span><span class="pv-short">{{ seenAtText }}</span><button
+                type="button"
+                class="pv-retry"
+                data-testid="seen-again"
+                :aria-label="`${$t('flowOpening.seenAt', { when: seenAtText })}. ${$t('flowOpening.seenAgain')}`"
+                :title="$t('flowOpening.seenAgain')"
+                @click="previewAgain"
+              ><RotateCw :size="11" aria-hidden="true" /></button></span>
               <span v-if="rowCount.state === 'counting'" class="pv-part pv-quiet">{{ $t('dataGrid.counting') }}</span>
               <span
                 v-else-if="rowCount.state === 'failed'"
@@ -4301,7 +4527,7 @@ async function pollTask(id: string) {
           :profile-whole="profileWhole"
           :column-detail="previewIsExpected ? undefined : columnDetail"
           :value-actions="valueActions"
-          :empty="selectedId ? $t('dataGrid.nothingYet') : undefined"
+          :empty="selectedId ? $t('dataGrid.nothingYet') : opening === 'asked' && !loadBlocked ? $t('flowOpening.loading') : undefined"
           :no-rows="previewIsExpected ? $t('models.node.noRowsBeforeRun') : undefined"
         >
           <template #action>
@@ -4417,6 +4643,23 @@ async function pollTask(id: string) {
 .not-open svg { color: var(--warning); }
 .not-open h2 { margin: 0; font-size: 16px; }
 .not-open p { margin: 0; max-width: 520px; font-size: 13.5px; line-height: 1.5; color: var(--muted); }
+/* A flow opened for the first time in this tab takes the place of the shape that waited for it: whole
+   and at once, its steps first and their links a moment after. Not before it is where it is looked
+   at: nothing jumps. A flow opened again has none of this: it is there. */
+.canvas.placing :deep(.vue-flow__transformationpane) { visibility: hidden; }
+.canvas.placing :deep(.vue-flow__node) { visibility: hidden !important; }
+.ghost-at { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.ghost-leave-active { transition: opacity 0.09s ease-out; }
+.ghost-leave-to { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .canvas.in :deep(.vue-flow__node .node), .canvas.in :deep(.foreach-box), .canvas.in :deep(.comment-box) { animation: flow-step-in 0.22s var(--ease-out) backwards; }
+  .canvas.in :deep(.vue-flow__edges) { animation: flow-links-in 0.26s ease-out 0.05s backwards; }
+}
+@media (prefers-reduced-motion: reduce) { .canvas.in :deep(.vue-flow__nodes) { animation: flow-links-in 0.14s ease-out; } }
+@keyframes flow-step-in { from { opacity: 0; transform: scale(0.965); } }
+@keyframes flow-links-in { from { opacity: 0; } }
+/* a copy whose version is being checked: its notes and its boxes keep their size and words, as the rest */
+.canvas.held :deep(.vue-flow__resize-control), .canvas.held :deep(.comment-text) { pointer-events: none; }
 /* the right panel with the assistant beside the node settings */
 .panel.tabbed { display: flex; flex-direction: column; min-height: 0; }
 .panel.tabbed > .nodepanel, .panel.tabbed > .fa { flex: 1; min-height: 0; height: auto; }
@@ -4468,6 +4711,10 @@ async function pollTask(id: string) {
 .pv-more-pop { right: 0; left: auto; min-width: 0; width: max-content; padding: 4px; }
 .pv-more-item { display: inline-flex; align-items: center; gap: 6px; width: 100%; padding: 5px 8px; font-size: 12px; border: 0; background: none; box-shadow: none; }
 .pv-more-item:hover { background: var(--row-hover); box-shadow: none; }
+@container pvbar (max-width: 1100px) {
+  .pv-seen .pv-long { display: none; }
+  .pv-seen .pv-short { display: inline; }
+}
 @container pvbar (max-width: 960px) {
   .pv-bar .pv-sample-btn { display: none; }
   .pv-bar .pv-more { display: inline-flex; }

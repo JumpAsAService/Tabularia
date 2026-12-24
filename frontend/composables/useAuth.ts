@@ -87,6 +87,7 @@ function forgetPerUserCaches() {
   resetFlowClipboard()
   resetReportClipboard()
   resetTour()
+  forgetEditorMemory() // the flows and previews the editor keeps, composables/flowCache.ts
 }
 
 export function useAuth() {

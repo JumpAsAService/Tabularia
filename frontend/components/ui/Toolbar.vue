@@ -2,6 +2,8 @@
 import BrandMark from '~/components/ui/BrandMark.vue'
 import CopyMark from '~/components/ui/CopyMark.vue'
 import HelpMark from '~/components/ui/HelpMark.vue'
+import FlowCheck from '~/components/ui/FlowCheck.vue'
+import type { FlowCheck as Check } from '~/composables/flowOpening'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { keyNames, platformIsMac } from '~/composables/appKeys'
@@ -56,11 +58,15 @@ const props = defineProps<{
   // the draft IS the published version: there is nothing to publish
   nothingToPublish?: boolean
   publishing?: boolean
+  // a saved flow on its way, of which not even the name is known: nothing is said of it yet
+  unknown?: boolean
+  // the canvas is the copy kept from before, and nothing can be saved over it until its version is confirmed
+  check?: Check
 }>()
 
 // the keys of this keyboard: ⌘S on a Mac, Ctrl+S elsewhere
 const keys = keyNames(platformIsMac())
-const saveTitle = computed(() => `${t('toolbar.saveFlowTitle')} (${keys.chord(keys.mod, 'S')})`)
+const saveTitle = computed(() => (props.check ? t('flowOpening.checkingWhy') : `${t('toolbar.saveFlowTitle')} (${keys.chord(keys.mod, 'S')})`))
 // why Publish is off (null: it is on); read by assistive technology too, not only in the tooltip
 const publishWhy = computed(() => (!props.canPublish ? t('flowPublish.saveFirst') : props.nothingToPublish ? t('flowPublish.nothingToPublish') : null))
 
@@ -95,6 +101,7 @@ const emit = defineEmits<{
   (e: 'publish'): void
   (e: 'update:flowName', name: string): void
   (e: 'logout'): void
+  (e: 'check-again'): void
   (e: 'update:projectId', id: number | null): void
 }>()
 
@@ -124,7 +131,9 @@ const statusIcon = computed(() => {
     <strong class="brand"><BrandMark :size="20" /> Tabularia</strong>
 
     <!-- the flow's run engine -->
+    <span v-if="unknown" class="sk enginebadge-sk" aria-hidden="true" />
     <span
+      v-else
       class="enginebadge"
       :class="badgeClass"
       :title="engineTitle"
@@ -133,7 +142,9 @@ const statusIcon = computed(() => {
     </span>
 
     <!-- flow name + destination + save -->
+    <span v-if="unknown" class="sk flowname-sk" aria-hidden="true" />
     <input
+      v-else
       class="flowname"
       type="text"
       :value="flowName"
@@ -141,14 +152,18 @@ const statusIcon = computed(() => {
       :aria-label="$t('toolbar.flowNamePlaceholder')"
       :readonly="gitManaged"
       :title="flowName || undefined"
+      @beforeinput="check && $event.preventDefault()"
       @input="emit('update:flowName', ($event.target as HTMLInputElement).value)"
     />
     <span v-if="dirty && !gitManaged" class="unsaved" :title="$t('toolbar.unsavedTitle')"><span class="dot" aria-hidden="true" />{{ $t('toolbar.unsaved') }}</span>
-    <span v-if="!gitManaged" class="pubstate" :class="publishState" data-testid="publish-state">
-      <CopyMark v-if="justPublished && publishState === 'published'" done :size="12" />
-      <span v-else class="dot" aria-hidden="true" />{{ publishLabel }}
-      <HelpMark path="capabilities/flows#draft-and-published-version" :label="$t('flowPublish.helpLabel')">{{ $t('flowPublish.help') }}</HelpMark>
-    </span>
+    <!-- a copy whose version is being checked says so in the place of its state, which is the copy's too: the bar keeps its width -->
+    <FlowCheck :state="check ?? null" @again="emit('check-again')">
+      <span v-if="!gitManaged && !unknown" class="pubstate" :class="publishState" data-testid="publish-state">
+        <CopyMark v-if="justPublished && publishState === 'published'" done :size="12" />
+        <span v-else class="dot" aria-hidden="true" />{{ publishLabel }}
+        <HelpMark path="capabilities/flows#draft-and-published-version" :label="$t('flowPublish.helpLabel')">{{ $t('flowPublish.help') }}</HelpMark>
+      </span>
+    </FlowCheck>
     <Select
       v-if="projects?.length && projectId === null"
       class="projsel"
@@ -158,7 +173,7 @@ const statusIcon = computed(() => {
       :aria-label="$t('toolbar.folderPlaceholder')"
       @update:model-value="emit('update:projectId', $event)"
     />
-    <button v-if="!readOnly && !gitManaged" :disabled="busy || saving" :title="saveTitle" :aria-keyshortcuts="keys.mac ? 'Meta+S' : 'Control+S'" @click="emit('save')"><CopyMark v-if="justSaved" done :size="15" /><Save v-else :size="15" /> {{ $t('toolbar.save') }}</button>
+    <button v-if="!readOnly && !gitManaged" :disabled="busy || saving" :title="saveTitle" :aria-keyshortcuts="keys.mac ? 'Meta+S' : 'Control+S'" @click="emit('save')"><CopyMark v-if="justSaved" done :size="15" /><LoaderCircle v-else-if="check === 'running'" :size="15" class="spin" /><Save v-else :size="15" /> {{ $t('toolbar.save') }}</button>
     <button v-if="!readOnly && !gitManaged" data-testid="publish-button" :disabled="busy || saving || publishing || !!publishWhy" :title="publishWhy ?? $t('flowPublish.buttonTitle')" :aria-describedby="publishWhy ? 'publish-why' : undefined" @click="emit('publish')"><Send :size="15" /> {{ $t('flowPublish.button') }}</button>
     <span v-if="!readOnly && !gitManaged && publishWhy" id="publish-why" class="sr-only">{{ publishWhy }}</span>
 
@@ -237,7 +252,9 @@ const statusIcon = computed(() => {
 .enginebadge .prod { margin-left: 5px; opacity: 0.8; font-weight: 500; }
 /* in a narrow window the name gives way first, then the bar takes a second row: the buttons stay
    whole, each on one line */
-.flowname { flex: 100 1 90px; width: 90px; max-width: 170px; }
+.flowname, .flowname-sk { flex: 100 1 90px; width: 90px; max-width: 170px; }
+.flowname-sk { height: 32px; border-radius: var(--radius-control); }
+.enginebadge-sk { width: 78px; height: 23px; border-radius: 999px; }
 .toolbar-inner > button, .navbtn, .brand { flex: none; white-space: nowrap; }
 .projsel { width: 140px; }
 .sep { width: 1px; align-self: stretch; background: var(--border); }

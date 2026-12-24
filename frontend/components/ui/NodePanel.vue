@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, inject, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Node } from '@vue-flow/core'
 import { FileText, Settings, Link2, Trash2, Download, FileSpreadsheet, Repeat, Database, HardDriveDownload, RefreshCw, PlayCircle, StickyNote, FlaskConical, Filter, Plus, X, Rows3 } from 'lucide-vue-next'
@@ -17,10 +17,12 @@ import ImportMissing from '~/components/nodes/ImportMissing.vue'
 import HelpMark from '~/components/ui/HelpMark.vue'
 import TemplatePreview from '~/components/ui/TemplatePreview.vue'
 import PlaceholderCheat from '~/components/ui/PlaceholderCheat.vue'
-import ScriptNodePanel from '~/components/scripting/ScriptNodePanel.vue'
-import ContainerNodePanel from '~/components/containers/ContainerNodePanel.vue'
-import ModelNodePanel from '~/components/models/ModelNodePanel.vue'
-import BayesNodePanel from '~/components/bayes/BayesNodePanel.vue'
+
+// the settings of the nodes few flows have, each with the code it needs: fetched when one is chosen
+const ScriptNodePanel = defineAsyncComponent(() => import('~/components/scripting/ScriptNodePanel.vue'))
+const ContainerNodePanel = defineAsyncComponent(() => import('~/components/containers/ContainerNodePanel.vue'))
+const ModelNodePanel = defineAsyncComponent(() => import('~/components/models/ModelNodePanel.vue'))
+const BayesNodePanel = defineAsyncComponent(() => import('~/components/bayes/BayesNodePanel.vue'))
 
 const props = defineProps<{
   node: Node | null

@@ -16,13 +16,14 @@ const { t } = useI18n()
 const emit = defineEmits<{ (e: 'add', opType: string): void }>()
 
 // readOnly: observer — transformations only, no sources, controls, outputs
+// loading: the operations are on their way: their places are kept, nothing under them moves later
 // scripting: the person may write Script nodes (an environment is there for them)
 // containers: the person may use Container nodes (a registry is granted to them)
 // scriptingOff / containersOff: an installation without Kubernetes (Docker Compose): the
 // two nodes are shown greyed out, not dragged, with the reason
 // mlflowConnections: how many `mlflow` connections the person may use (Predict needs one)
 const props = defineProps<{
-  operations: string[]; readOnly?: boolean; scripting?: boolean; containers?: boolean
+  operations: string[]; loading?: boolean; readOnly?: boolean; scripting?: boolean; containers?: boolean
   scriptingOff?: boolean; containersOff?: boolean; mlflowConnections?: number
 }>()
 
@@ -152,6 +153,11 @@ function onDragStart(ev: DragEvent, kind: string) {
         <span>{{ $t(opMeta(op).label) }}</span>
         <GripVertical :size="13" class="grip" />
       </div>
+    </template>
+
+    <template v-if="loading && !query">
+      <div class="group-title">{{ $t('opSidebar.transformsGroup') }}</div>
+      <div v-for="i in 18" :key="i" class="item waiting" aria-hidden="true"><span class="sk" /><span class="sk" :style="{ width: `${64 + ((i * 37) % 58)}px` }" /></div>
     </template>
 
     <template v-if="statGroups.length">
@@ -347,14 +353,17 @@ function onDragStart(ev: DragEvent, kind: string) {
       </div>
     </template>
 
-    <p v-if="!operations.length" class="muted empty">{{ $t('opSidebar.noOperationsLoaded') }}</p>
-    <p v-else-if="noResults" class="muted empty">{{ $t('opSidebar.noResultsFor', { query }) }}</p>
+    <p v-if="!operations.length && !loading" class="muted empty">{{ $t('opSidebar.noOperationsLoaded') }}</p>
+    <p v-else-if="noResults && !loading" class="muted empty">{{ $t('opSidebar.noResultsFor', { query }) }}</p>
   </aside>
 </template>
 
 <style scoped>
 .item.off { opacity: .45; cursor: not-allowed; }
 .item.preset { padding-left: 22px; }
+.item.waiting { height: 33px; cursor: default; pointer-events: none; }
+.item.waiting .sk { height: 10px; }
+.item.waiting .sk:first-child { width: 15px; height: 15px; }
 .opsidebar {
   height: 100%;
   overflow-y: auto;

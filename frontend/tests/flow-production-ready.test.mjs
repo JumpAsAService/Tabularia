@@ -121,7 +121,7 @@ test('the tests run on a saved draft: saved first, nothing goes on when that fai
 
 test('a save under way is not started twice, and the buttons wait for it', () => {
   assert.match(editor, /if \(savingNow\) return savingNow/)
-  assert.match(editor, /:saving="saving"/)
+  assert.match(editor, /:saving="saving \|\| opening !== 'ready'"/) // nor before the flow is open to changes (flow-opening.test.mjs)
   assert.match(toolbar, /:disabled="busy \|\| saving"/)
   assert.match(toolbar, /busy \|\| saving \|\| publishing/)
 })
