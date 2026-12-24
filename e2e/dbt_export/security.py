@@ -16,7 +16,7 @@ A quote in a native output's table name is refused with name_not_quotable (dbt-p
 model's table unescaped in its own SQL), by the plan before the download and by the download.
 Creates everything and removes it at the end. usage: python3 security.py"""
 import io, json, os, sys, time, zipfile
-from common import api as _api, dbt, sign_in, export, ok, outcomes, connection_passwords, sample_postgres
+from common import api as _api, run_flow, dbt, sign_in, export, ok, outcomes, connection_passwords, sample_postgres
 import common
 
 CAP_VIEW = sys.argv[1] if len(sys.argv) > 1 else "view"
@@ -150,16 +150,6 @@ def api(*a, **k):
     return as_user(ADMIN, *a, **k)
 
 
-def wait_run(rid, seconds=300):
-    end = time.time() + seconds
-    while time.time() < end:
-        st, r = api("GET", f"/runs/{rid}")
-        if st == 200 and r["status"] in ("SUCCESS", "FAILURE"):
-            return r
-        time.sleep(2)
-    return r
-
-
 def main():
     global ADMIN
     sign_in()
@@ -177,7 +167,7 @@ def main():
                            {"id": "o", "type": "output", "data": {"destType": "datasource", "name": "zzsec dati segreti", "projectId": priv["id"], "overwrite": True}}],
                  "edges": [{"source": "s", "target": "l", "targetHandle": "left"}, {"source": "l", "target": "o", "targetHandle": "left"}]}
         st, fp = api("POST", f"/projects/{priv['id']}/flows", {"name": "zzsec segreto", "definition": json.dumps(defin), "engine": "duckdb"})
-        r = wait_run(api("POST", f"/flows/{fp['id']}/run-now?mode=production")[1]["run_id"])
+        r = run_flow(fp['id'])
         ok("the private flow published the data", r["status"] == "SUCCESS", r)
         api("DELETE", f"/flows/{fp['id']}")
         secrets = next(d for d in api("GET", "/datasources")[1] if d["name"] == "zzsec dati segreti"); created["ds"].append(secrets["id"])

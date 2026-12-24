@@ -200,6 +200,7 @@ def main_phase(api: Api) -> None:
                                                          "engine": engine})
     fid = state["flow_id"] = flow["id"]
     save(state)
+    api.j("POST", f"/flows/{fid}/publish", json={"message": "proof"})  # what runs is the published version
     orch = api.j("POST", f"/flows/{fid}/run-now")
     run = wait_run(api, f"/runs/{orch['run_id']}", 240)
     check("the server-side orchestration (the scheduler's road) succeeds", run.get("status") == "SUCCESS", run)

@@ -10,7 +10,7 @@ not the engine's.
 usage: python3 sample_flows.py [clickhouse] [duckdb] [native] [--flow NAME]"""
 import json, sys
 
-from common import (wait_run, api, compare, dbt, sign_in, export, ok, connection_passwords,
+from common import (run_flow, api, compare, dbt, sign_in, export, ok, connection_passwords,
                     clean_clickhouse, summary, model_slug)
 
 TARGETS = [a for a in sys.argv[1:] if a in ("clickhouse", "duckdb", "native")] or ["clickhouse", "duckdb", "native"]
@@ -58,7 +58,7 @@ ok(f"the sample flows are there ({len(flows)})", flows, "needs the stack with th
 variables = connection_passwords()
 for f in flows:
     print(f"\n== «{f['name']}»", flush=True)
-    run = wait_run(api("POST", f"/flows/{f['id']}/run-now?mode=production")[1]["run_id"])
+    run = run_flow(f['id'], publish=False)
     if not ok(f"{f['name']}: the flow runs in Tabularia", run.get("status") == "SUCCESS", (run.get("error") or "")[:300]):
         continue
     ds = {d["name"]: d for d in api("GET", "/datasources")[1]}

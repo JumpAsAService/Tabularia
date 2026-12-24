@@ -469,6 +469,20 @@ def sample_postgres(sql: str) -> subprocess.CompletedProcess:
     return exec_in(PG_CONTAINER, 'psql -q -t -A -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"', sql)
 
 
+def run_flow(flow_id, publish=True):
+    """Runs the flow as Tabularia's scheduler does and waits for the end. What runs is the published
+    version, so the draft an oracle has just written is published first; `publish=False` is for the
+    flows of the installation (the samples), which run as they are."""
+    if publish:
+        st, answer = api("POST", f"/flows/{flow_id}/publish", {"message": "dbt oracle"})
+        if st != 200:
+            raise RuntimeError(f"flow {flow_id} not published: {st} {str(answer)[:300]}")
+    st, answer = api("POST", f"/flows/{flow_id}/run-now?mode=production")
+    if not isinstance(answer, dict) or not answer.get("run_id"):
+        raise RuntimeError(f"flow {flow_id} not run: {st} {str(answer)[:300]}")
+    return wait_run(answer["run_id"])
+
+
 def wait_run(rid, seconds=900):
     import time
 

@@ -92,7 +92,10 @@ def flow(name, nodes, edges, engine=ENGINE):
 
 
 def launch(f):
-    st, r = api("POST", f"/flows/{f['id']}/run-now?mode=production")
+    # what runs is the published version
+    st, r = api("POST", f"/flows/{f['id']}/publish", {"message": "dbt oracle"})
+    if st == 200:
+        st, r = api("POST", f"/flows/{f['id']}/run-now?mode=production")
     if st not in (200, 201, 202):
         return {"status": "REFUSED", "detail": r}
     return wait_run(r["run_id"])

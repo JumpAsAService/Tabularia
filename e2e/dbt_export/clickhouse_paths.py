@@ -38,7 +38,7 @@ usage: python3 clickhouse_paths.py [--only pg|query|ch|mix|seed|excel|limit] [--
 import io, json, os, re, sys, time, zipfile
 
 from environment import CH_HOST, CH_PORT, KUBE, WORKDIR
-from common import (api, sign_in, ok, outcomes, connection_passwords, sample_postgres, sample_clickhouse,
+from common import (api, run_flow, sign_in, ok, outcomes, connection_passwords, sample_postgres, sample_clickhouse,
                     run_dbt_image, clickhouse_settings, remove_folder, reach_sources, kube_cleanup, clean_clickhouse)
 import matrix as M
 
@@ -409,7 +409,7 @@ def run_and_compare(flow, folder_id, cases, target, tag, variables, pg, warehous
 
 def make_flow(name, cases, folder_id, sources):
     f = M.build(name, cases, folder_id, sources)
-    run = M.wait_run(api("POST", f"/flows/{f['id']}/run-now?mode=production")[1]["run_id"])
+    run = run_flow(f['id'])
     if run["status"] != "SUCCESS":
         print("  (Tabularia's run has errors:", (run.get("error") or "")[:600], ")", flush=True)
     return f

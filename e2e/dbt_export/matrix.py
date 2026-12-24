@@ -16,7 +16,7 @@ usage: python3 matrix.py [--engine clickhouse|duckdb|polars] [--only duckdb|nati
 import json, math, os, re, subprocess, sys, time
 
 from environment import CH_HOST, CH_PORT
-from common import (TZ_NAME, api, sign_in, outcomes, export, read_csv, ok, connection_passwords,
+from common import (TZ_NAME, api, run_flow, sign_in, outcomes, export, read_csv, ok, connection_passwords,
                     sample_postgres, clean_clickhouse, run_dbt_image)
 
 PG_CONN = {}   # the sample Postgres connection in Tabularia: host, database, user (to read dbt's tables)
@@ -331,16 +331,6 @@ def build(flow_name, cases, folder, sources):
     return f
 
 
-def wait_run(rid, seconds=900):
-    end = time.time() + seconds
-    while time.time() < end:
-        st, r = api("GET", f"/runs/{rid}")
-        if st == 200 and r["status"] in ("SUCCESS", "FAILURE"):
-            return r
-        time.sleep(3)
-    return r
-
-
 def tabularia_result(folder, name):
     """(columns, rows, {column: dtype}) of what Tabularia published: the CSV keeps '' apart from NULL."""
     d = next((x for x in api("GET", "/datasources")[1] if x["name"] == name and x["project_id"] == folder), None)
@@ -429,7 +419,7 @@ if __name__ == "__main__":
         for flow_name, cs, targets, required in flows:
             print(f"\n== flow «{flow_name}»: {len(cs)} cases", flush=True)
             f = build(flow_name, cs, folder, sources)
-            run = wait_run(api("POST", f"/flows/{f['id']}/run-now?mode=production")[1]["run_id"])
+            run = run_flow(f['id'])
             if run["status"] != "SUCCESS":
                 print("  (Tabularia's run has errors:", (run.get("error") or "")[:400], ")")
             tab = {c[0]: tabularia_result(folder, c[0]) for c in cs}

@@ -151,6 +151,7 @@ def main_phase(api: Api) -> None:
     check("the editor's run writes the file and reports it", run.get("status") == "SUCCESS" and dest.get("path", "").endswith(f"_{launched['id']}.csv"),
           run)
     state["manual_path"] = dest.get("path")
+    api.j("POST", f"/flows/{fid}/publish", json={"message": "proof"})  # what runs is the published version
     orch = api.j("POST", f"/flows/{fid}/run-now")
     run = wait_run(api, f"/runs/{orch['run_id']}", 240)
     check("the server-side orchestration (the scheduler's road) succeeds", run.get("status") == "SUCCESS", run)

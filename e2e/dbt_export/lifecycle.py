@@ -13,8 +13,8 @@ password and with an unreachable source: the password is in no file and not on t
 usage: python3 lifecycle.py"""
 import json, os, re, shutil, subprocess, sys, time
 
-from common import api, clickhouse_databases, suite_database, test_outcomes, test_slug as slug, sample_clickhouse, sign_in, outcomes, export, ok, connection_passwords, sample_postgres, datasource_rows
-from matrix import wait_run, compare, dbt, read_dbt
+from common import api, run_flow, clickhouse_databases, suite_database, test_outcomes, test_slug as slug, sample_clickhouse, sign_in, outcomes, export, ok, connection_passwords, sample_postgres, datasource_rows
+from matrix import compare, dbt, read_dbt
 
 sign_in()
 conn = {c["db_type"]: c for c in api("GET", "/connections")[1]}
@@ -42,7 +42,7 @@ def flow(name, nodes, edges):
 
 
 def launch(f):
-    return wait_run(api("POST", f"/flows/{f['id']}/run-now?mode=production")[1]["run_id"])
+    return run_flow(f['id'])
 
 
 def ds(name):

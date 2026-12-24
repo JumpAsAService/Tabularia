@@ -12,7 +12,7 @@ itself: the shared steps are an ephemeral model, and on native the append model 
 very table Tabularia wrote (<connection schema>.dbt_righe): one dbt run doubles its rows.
 Removes everything at the end. usage: python3 round_trip.py"""
 import json, sys, time
-from common import api, compare, dbt, sign_in, outcomes, export, ok, connection_passwords, sample_postgres, datasource_rows
+from common import api, run_flow, compare, dbt, sign_in, outcomes, export, ok, connection_passwords, sample_postgres, datasource_rows
 
 sign_in()
 ds = {d["name"]: d for d in api("GET", "/datasources")[1]}
@@ -37,16 +37,6 @@ def create_flow(name, definition, description):
         if st != 422 or "has been disabled" not in str(f):
             return st, f
     return st, f
-
-
-def wait_run(rid, seconds=300):
-    end = time.time() + seconds
-    while time.time() < end:
-        st, r = api("GET", f"/runs/{rid}")
-        if st == 200 and r["status"] in ("SUCCESS", "FAILURE"):
-            return r
-        time.sleep(2)
-    return r
 
 
 def wait_datasource(name, seconds=120):
@@ -106,7 +96,7 @@ try:
     if not ok("the upstream flow created", st in (200, 201), (st, fa)):
         raise SystemExit(1)
     created["flows"].append(fa["id"])
-    run = wait_run(api("POST", f"/flows/{fa['id']}/run-now?mode=production")[1]["run_id"])
+    run = run_flow(fa['id'])
     ok("the upstream flow succeeded (datasource + table)", run["status"] == "SUCCESS", run)
     base = wait_datasource("DBT base")
     ok("the datasource «DBT base» is published", base is not None)
@@ -136,7 +126,7 @@ try:
     if not ok("the downstream flow created", st in (200, 201), (st, fb)):
         raise SystemExit(1)
     created["flows"].append(fb["id"])
-    run = wait_run(api("POST", f"/flows/{fb['id']}/run-now?mode=production")[1]["run_id"])
+    run = run_flow(fb['id'])
     ok("the downstream flow succeeded", run["status"] == "SUCCESS", run)
     final = wait_datasource("DBT finale"); states = wait_datasource("DBT stati")
     ok("the datasources «DBT finale» and «DBT stati» are published", final is not None and states is not None)

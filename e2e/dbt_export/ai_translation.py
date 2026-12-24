@@ -6,7 +6,7 @@ on ClickHouse and gives the same data as Tabularia; exporting again does not cal
 AI again (same zip). Needs an enabled AI model: paid calls to the provider. usage: python3 ai_translation.py"""
 import hashlib, io, json, os, subprocess, sys, time, zipfile
 from environment import WORKDIR
-from common import wait_run, api, compare, dbt, sign_in, outcomes, ok, connection_passwords, clean_clickhouse, remove_folder
+from common import run_flow, api, compare, dbt, sign_in, outcomes, ok, connection_passwords, clean_clickhouse, remove_folder
 
 QUERY = "SELECT id, canale, stato FROM vendite.ordini WHERE canale SIMILAR TO 'G(DO|astronomia)' AND id < 400"
 sign_in()
@@ -25,7 +25,7 @@ try:
              {"id": "o", "type": "output", "data": {"destType": "datasource", "name": "zzai output", "projectId": C, "overwrite": True}}]
     st, f = api("POST", f"/projects/{C}/flows", {"name": "zzai flow", "engine": "clickhouse",
                                                   "definition": json.dumps({"nodes": nodes, "edges": [{"source": "s", "target": "o", "targetHandle": "left"}]})})
-    run = wait_run(api("POST", f"/flows/{f['id']}/run-now?mode=production")[1]["run_id"])
+    run = run_flow(f['id'])
     ok("the flow runs in Tabularia", run["status"] == "SUCCESS", run.get("error"))
 
     st, answer = api("POST", f"/flows/{f['id']}/export/dbt", {"target": "clickhouse"}, raw=True)
