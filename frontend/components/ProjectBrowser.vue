@@ -19,7 +19,7 @@ import { useI18n } from 'vue-i18n'
 import { knownError } from '~/composables/knownErrors'
 import { useFormat } from '~/composables/useFormat'
 import { useFolderPaths } from '~/composables/useFolderPaths'
-import {
+import { Eye,
   ChevronRight,
   Folder,
   RefreshCw,
@@ -111,6 +111,8 @@ import { listState, rowActions, primaryAction, keyCommand, stepRow, dependentsOf
 import { EXPLORE_KIND_ORDER, cardOrder, exploreViewLoad, exploreViewSave, gridKey, type CardRow, type ExploreView, type GridDir } from '~/composables/exploreCards'
 import ExploreCards from '~/components/explore/ExploreCards.vue'
 import RowDrag, { type DragItem } from '~/components/explore/RowDrag.vue'
+import PeekPanel from '~/components/explore/PeekPanel.vue'
+import { useListPeek, type PeekItem } from '~/composables/useListPeek'
 import TrashList from '~/components/trash/TrashList.vue'
 import { useTrashDays } from '~/composables/useTrash'
 import Modal from '~/components/ui/Modal.vue'
@@ -1775,6 +1777,8 @@ useKeyGroups(() => [{
     [kn.ways({ pc: ['Shift+F10'], any: ['m'] }), t('exploreKeys.menu')],
     ['↑ ↓ · ' + kn.enter + ' · Esc', t('exploreKeys.menuPick')],
     [kn.ways({ pc: ['Del'], mac: [kn.chord(kn.mod, kn.backspace)] }), t('exploreKeys.remove')],
+    [t('peek.space'), t('peek.key')],
+    [t('peek.shiftSpace'), t('peek.into')],
     ['h', t('exploreKeys.history')],
     ['n', t('exploreKeys.new')],
   ] as [string, string][],
@@ -1835,6 +1839,8 @@ function onKey(e: KeyboardEvent) {
   if (e.defaultPrevented) return
   // a dialog, a side panel or a menu open: the keys are theirs
   if (document.querySelector('[aria-modal="true"], [role="menu"], .menu-pop, .sel-panel, .gk-pop')) return
+  // the quick look: the space bar on a row, Esc, and what is typed inside it
+  if (peek.handleKey(e)) return
   const el = e.target as HTMLElement | null
   const inField = !!el?.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]')
   const onControl = !!el?.closest?.('button, a[href]')
@@ -1918,6 +1924,41 @@ function onKey(e: KeyboardEvent) {
 onMounted(() => document.addEventListener('keydown', onKey))
 onUnmounted(() => document.removeEventListener('keydown', onKey))
 
+// ── The quick look: what a row holds, beside the list (composables/useListPeek.ts) ──
+const peek = useListPeek({
+  items: () => navRows.value.map((r): PeekItem => ({
+    key: rowKey(r), kind: r.kind, id: r.id, name: r.name, meta: r.meta, icon: KIND_ICON[r.kind],
+    description: r.raw.description ?? '', href: r.to, locked: r.locked, raw: r.raw,
+  })),
+  ready: () => state.value !== 'loading',
+  rowAt: (el) => {
+    const host = el.closest('table.rows tr[data-key], .explore-cards [data-key]')
+    return host && (el === host || el.matches('.asname')) ? host.getAttribute('data-key') : null
+  },
+  focus: (key) => { if (rowEl(key)) activate(key) },
+})
+watch(activeKey, (key) => { if (key) peek.follow(key) })
+watch(() => settingsOpen.value, (open) => { if (open) peek.close(true) })
+function openFromPeek(item: PeekItem) {
+  const row = navRows.value.find((r) => rowKey(r) === item.key)
+  if (!row) return
+  peek.close(true)
+  if (row.kind === 'datasource' && row.to) navigateTo(row.to)
+  else openRow(row)
+}
+const peekRunning = ref(false)
+async function runFromPeek(item: PeekItem) {
+  peekRunning.value = true
+  try {
+    const run = await flowsApi.runNow(item.id, 'production')
+    toast.success(t('flows.runProdStarted', { id: run.run_id }), { action: { label: t('toastLive.seeRuns'), run: () => { navigateTo('/runs') } } })
+  } catch (e) {
+    toast.error(t('optimistic.notRun', { name: item.name, why: errMessage(e) }))
+  } finally {
+    peekRunning.value = false
+  }
+}
+
 // ── Dialogs ────────────────────────────────────────────────────────────────
 const showConnDialog = ref(false)
 const editingConn = ref<ConnectionInfo | null>(null)
@@ -1968,6 +2009,7 @@ function rowClick(e: MouseEvent, r: Row) {
 const dsOpen = ref<DatasourceInfo | null>(null)
 function openDs(ds: DatasourceInfo) {
   rowMenu.value = null
+  peek.close(true)
   dsOpen.value = ds
 }
 /** The name is a real link (to the Viewer) for the new tab; a plain click opens the panel. */
@@ -2378,6 +2420,8 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
         :menu-key="rowMenu?.key ?? null"
         :duplicating="duplicating"
         :detail-key="detailKey"
+        :peeked-key="peek.key.value"
+        @peek="(r: CardRow, detail: number) => { activeKey = `${r.kind}-${r.id}`; peek.toggle(`${r.kind}-${r.id}`, detail === 0) }"
         :expanded-flow-id="expandedFlowId"
         :user-id="user?.id ?? null"
         :facts="rowFacts"
@@ -2436,7 +2480,7 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
             <tr
               :data-key="rowKey(r)"
               tabindex="-1"
-              :class="{ folderrow: r.kind === 'folder', 'k-semantic': r.kind === 'semantic', openable: openable(r), blocked: !!r.locked, active: activeKey === rowKey(r), fresh: freshKey === rowKey(r), doomed: doomed.has(rowKey(r)) }"
+              :class="{ folderrow: r.kind === 'folder', 'k-semantic': r.kind === 'semantic', openable: openable(r), blocked: !!r.locked, active: activeKey === rowKey(r), peeked: peek.key.value === rowKey(r), fresh: freshKey === rowKey(r), doomed: doomed.has(rowKey(r)) }"
               :title="r.locked || undefined"
               :aria-disabled="r.locked ? 'true' : undefined"
               @click="rowClick($event, r)"
@@ -2483,6 +2527,11 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
                 <span v-else-if="r.kind === 'flow' && r.raw.has_unpublished_changes" class="tag pub-tag changes" :title="$t('flowPublish.unpublishedTitle')">{{ $t('flowPublish.unpublishedShort') }}</span>
                 <span v-if="r.kind === 'flow' && r.raw.git_managed" class="tag git-tag" data-testid="git-tag" :title="$t('projectBrowser.fromGitTitle')"><GitBranch :size="11" aria-hidden="true" /> {{ $t('projectBrowser.fromGit') }}</span>
                 <ContractBadge v-if="r.kind === 'datasource'" :contract="r.raw.contract" :size="15" />
+                <button
+                  v-if="!r.locked && renaming !== rowKey(r)" type="button" class="mini peek-eye" :aria-pressed="peek.key.value === rowKey(r)"
+                  :aria-label="$t('peek.lookAt', { name: r.name })" :title="`${$t('peek.look')} (${$t('peek.space')})`"
+                  @click="activeKey = rowKey(r); peek.toggle(rowKey(r), $event.detail === 0)"
+                ><Eye :size="13" /></button>
                 <!-- on a phone the meta's column is gone: the meta goes under the name -->
                 <span v-if="r.meta || r.progressRun" class="rmeta-sub muted">
                   <RunProgressText v-if="r.progressRun" :run="r.progressRun" :sr-label="r.meta" />
@@ -2574,6 +2623,8 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
       <!-- what was deleted in this folder and can still be restored: administrators and observers only -->
       <TrashList v-if="seesTrash && state !== 'loading'" :folder="currentId" :can-write="isSuper" :version="trashVersion" @restored="trashRestored" />
     </section>
+
+    <PeekPanel :item="peek.item.value" :by-key="peek.byKey.value" :running="peekRunning" @close="peek.close" @open="openFromPeek" @run="runFromPeek" />
 
     <RowDrag
       :root="exploreEl"
@@ -3042,6 +3093,11 @@ tr.k-semantic .kicon { color: var(--violet); }
 @keyframes pin-pop { from { transform: scale(1); opacity: 0.3; } 50% { transform: scale(1.45); opacity: 1; } to { transform: scale(1); } }
 @media (prefers-reduced-motion: reduce) { .pinstar.pop { animation: none; } }
 table.rows tr.doomed > td { opacity: 0.45; transition: opacity var(--dur-2) ease-out; }
+/* the eye takes no room of its own: inline it wrapped under the name on a narrow window, and
+   rows were taller for something not seen */
+table.rows td.rname { position: relative; }
+table.rows td.rname .peek-eye { position: absolute; right: 4px; top: 50%; translate: 0 -50%; background: var(--panel-2); }
+@media (hover: none) { table.rows td.rname { padding-right: 40px; } }
 @media (prefers-reduced-motion: reduce) { .row-leave-to { transform: none; } }
 table.rows tr.fresh td { animation: row-fresh 1.4s var(--ease-out); }
 @keyframes row-fresh { from { background: var(--tint-accent); } to { background: transparent; } }

@@ -1202,7 +1202,9 @@ table.data td.null { color: var(--muted); font-style: italic; }
    without reduced motion; elsewhere the hover is a colour change and nothing more. What
    is met hundreds of times a day (grid rows, menu entries) only tints, in --dur-tint.
    The report designer and viewer and the dashboards (.rv .dv .rdz .ddz) keep their own:
-   every rule hangs on --hv-scope, at zero specificity, so the components' own rules win. */
+   every rule hangs on --hv-scope, at zero specificity, so the components' own rules win.
+   Those pages say so on <html> (data-paper): asked with :has(), every node put in or taken out
+   had the style of the whole document worked out again. */
 :root {
   --dur-tint: 80ms;    /* rows, menu entries, options: tinted at once */
   --dur-hover: 140ms;  /* links, tabs, chips, checkboxes */
@@ -1210,18 +1212,18 @@ table.data td.null { color: var(--muted); font-style: italic; }
 }
 
 /* colour changes everywhere (also on touch, where they are just the tap state) */
-:where(:root:not(:has(.rv, .dv, .rdz, .ddz))) :where(
+:where(:root:not([data-paper])) :where(
   [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"],
   .menu-item, .rm-item, .crumb, .seg, .navitem
 ) { transition: background-color var(--dur-tint), color var(--dur-tint), border-color var(--dur-tint); }
-:where(:root:not(:has(.rv, .dv, .rdz, .ddz))) :where(table.list, table.rows, table.data) :where(td) {
+:where(:root:not([data-paper])) :where(table.list, table.rows, table.data) :where(td) {
   transition: background-color var(--dur-tint);
 }
-:where(:root:not(:has(.rv, .dv, .rdz, .ddz))) :where(.rowlink, .asname) {
+:where(:root:not([data-paper])) :where(.rowlink, .asname) {
   transition: color var(--dur-hover), text-decoration-color var(--dur-hover);
 }
-:where(:root:not(:has(.rv, .dv, .rdz, .ddz))) :where(.vue-flow__edge-path) { transition: stroke var(--dur-hover); }
-:where(:root:not(:has(.rv, .dv, .rdz, .ddz))) :where(input[type="checkbox"], input[type="radio"]) {
+:where(:root:not([data-paper])) :where(.vue-flow__edge-path) { transition: stroke var(--dur-hover); }
+:where(:root:not([data-paper])) :where(input[type="checkbox"], input[type="radio"]) {
   transition: box-shadow var(--dur-hover);
 }
 
@@ -1229,24 +1231,24 @@ table.data td.null { color: var(--muted); font-style: italic; }
   /* a row's name (.rowlink, Explore's .asname): accent and its underline comes in, set in
      listpage.css and ProjectBrowser.vue, whose own rules would win over these */
   /* checkbox and radio: a soft accent halo, the focus ring keeps the outline */
-  :where(:root:not(:has(.rv, .dv, .rdz, .ddz))) :where(input[type="checkbox"], input[type="radio"]):where(:not(:disabled)):hover {
+  :where(:root:not([data-paper])) :where(input[type="checkbox"], input[type="radio"]):where(:not(:disabled)):hover {
     box-shadow: 0 0 0 3px var(--tint-accent);
   }
 }
 
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   /* prose links (an <a> with no class, or .link): the underline is DRAWN from the left */
-  :where(:root:not(:has(.rv, .dv, .rdz, .ddz))) :where(a:not([class]), a.link) {
+  :where(:root:not([data-paper])) :where(a:not([class]), a.link) {
     text-decoration: none;
     background: linear-gradient(currentColor, currentColor) left 100% / 0 1px no-repeat;
     transition: background-size var(--dur-hover) var(--ease-out), color var(--dur-hover);
   }
-  :where(:root:not(:has(.rv, .dv, .rdz, .ddz))) :where(a:not([class]), a.link):hover { background-size: 100% 1px; }
+  :where(:root:not([data-paper])) :where(a:not([class]), a.link):hover { background-size: 100% 1px; }
 
   /* the editor's view tabs: an accent line grows from the centre under the tab, the one the
      active tab carries in full */
-  :where(:root:not(:has(.rv, .dv, .rdz, .ddz))) :where(.viewtabs button) { position: relative; }
-  :where(:root:not(:has(.rv, .dv, .rdz, .ddz))) :where(.viewtabs button:not(.active))::after {
+  :where(:root:not([data-paper])) :where(.viewtabs button) { position: relative; }
+  :where(:root:not([data-paper])) :where(.viewtabs button:not(.active))::after {
     content: "";
     position: absolute;
     left: 10px;
@@ -1260,17 +1262,17 @@ table.data td.null { color: var(--muted); font-style: italic; }
     transition: transform var(--dur-hover) var(--ease-out);
     pointer-events: none;
   }
-  :where(:root:not(:has(.rv, .dv, .rdz, .ddz))) :where(.viewtabs button:not(.active)):hover::after { transform: scaleX(1); }
+  :where(:root:not([data-paper])) :where(.viewtabs button:not(.active)):hover::after { transform: scaleX(1); }
 
   /* ── Icons that move by their meaning ──────────────────────────────────────────
      A lucide icon is an <svg class="lucide lucide-<name>">: inside any control under the
      pointer it moves once, in --dur-icon, by what it does. Only the icons of actions; the
      spinners and the status icons never move. Never inside a menu entry or an option: those
      only tint (they are met hundreds of times a day). */
-  :where(:root:not(:has(.rv, .dv, .rdz, .ddz))) :where(button, a, [role="button"], [role="tab"], label):where(:not([role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], .menu-item, .rm-item)) :where(svg.lucide) {
+  :where(:root:not([data-paper])) :where(button, a, [role="button"], [role="tab"], label):where(:not([role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], .menu-item, .rm-item)) :where(svg.lucide) {
     transition: transform var(--dur-icon) var(--ease-out);
   }
-  :where(:root:not(:has(.rv, .dv, .rdz, .ddz))) :where(button:not(:disabled, [aria-disabled="true"]), a, [role="button"], [role="tab"]):where(:not([role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], .menu-item, .rm-item)):hover :where(svg.lucide) {
+  :where(:root:not([data-paper])) :where(button:not(:disabled, [aria-disabled="true"]), a, [role="button"], [role="tab"]):where(:not([role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], .menu-item, .rm-item)):hover :where(svg.lucide) {
     /* reload, again */
     &:where(.lucide-refresh-cw, .lucide-rotate-cw, .lucide-repeat, .lucide-history) { transform: rotate(180deg); }
     &:where(.lucide-rotate-ccw) { transform: rotate(-180deg); }
@@ -1318,18 +1320,18 @@ table.data td.null { color: var(--muted); font-style: italic; }
     &:where(.lucide-shield) { transform: scale(1.12); }                       /* Administration: on guard */
   }
   /* the bars rise from their floor, not from their middle */
-  :where(:root:not(:has(.rv, .dv, .rdz, .ddz))) :where(svg.lucide-chart-no-axes-combined, svg.lucide-chart-column, svg.lucide-chart-line) {
+  :where(:root:not([data-paper])) :where(svg.lucide-chart-no-axes-combined, svg.lucide-chart-column, svg.lucide-chart-line) {
     transform-origin: 50% 85%;
   }
 
   /* more actions: the three dots ripple once, left to right (lucide draws the middle one
      first, then the right, then the left) */
-  :where(:root:not(:has(.rv, .dv, .rdz, .ddz))) :where(button:not(:disabled, [aria-disabled="true"]), a, [role="button"]):hover :where(svg.lucide-ellipsis, svg.lucide-ellipsis-vertical) circle {
+  :where(:root:not([data-paper])) :where(button:not(:disabled, [aria-disabled="true"]), a, [role="button"]):hover :where(svg.lucide-ellipsis, svg.lucide-ellipsis-vertical) circle {
     animation: hv-dots 420ms var(--ease-out) 1 both;
   }
-  :where(:root:not(:has(.rv, .dv, .rdz, .ddz))) :where(svg.lucide-ellipsis, svg.lucide-ellipsis-vertical) circle:nth-child(1) { animation-delay: 60ms; }
-  :where(:root:not(:has(.rv, .dv, .rdz, .ddz))) :where(svg.lucide-ellipsis, svg.lucide-ellipsis-vertical) circle:nth-child(2) { animation-delay: 120ms; }
-  :where(:root:not(:has(.rv, .dv, .rdz, .ddz))) :where(svg.lucide-ellipsis, svg.lucide-ellipsis-vertical) circle:nth-child(3) { animation-delay: 0ms; }
+  :where(:root:not([data-paper])) :where(svg.lucide-ellipsis, svg.lucide-ellipsis-vertical) circle:nth-child(1) { animation-delay: 60ms; }
+  :where(:root:not([data-paper])) :where(svg.lucide-ellipsis, svg.lucide-ellipsis-vertical) circle:nth-child(2) { animation-delay: 120ms; }
+  :where(:root:not([data-paper])) :where(svg.lucide-ellipsis, svg.lucide-ellipsis-vertical) circle:nth-child(3) { animation-delay: 0ms; }
   @keyframes hv-dots {
     0%, 100% { transform: translateY(0); }
     45% { transform: translateY(-2.5px); }

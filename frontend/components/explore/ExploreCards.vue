@@ -10,7 +10,7 @@
 // card while the pointer rests on it or the keyboard is on it, and on a device with no hover it is in the
 // card's menu («Details»). The same words are the card's accessible description, so nothing is hover-only.
 import { computed, ref } from 'vue'
-import { GitBranch, FolderKey, Lock, LoaderCircle, Ellipsis, History, RefreshCw, Star } from 'lucide-vue-next'
+import { GitBranch, FolderKey, Lock, LoaderCircle, Ellipsis, History, RefreshCw, Star, Eye } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import ConnIcon from '~/components/ui/ConnIcon.vue'
 import ContractBadge from '~/components/ui/ContractBadge.vue'
@@ -31,6 +31,8 @@ const props = defineProps<{
   duplicating: string | null
   /** the card whose detail is pinned open (the menu's «Details») */
   detailKey: string | null
+  /** the card looked at in the quick look */
+  peekedKey: string | null
   expandedFlowId: number | null
   userId: number | null
   facts: (r: R) => RowFacts
@@ -51,6 +53,7 @@ const emit = defineEmits<{
   (e: 'more', ev: MouseEvent, r: R): void
   (e: 'history', ev: MouseEvent, r: R): void
   (e: 'refresh', r: R): void
+  (e: 'peek', r: R, detail: number): void
   (e: 'commitRename', r: R, byBlur?: boolean): void
   (e: 'cancelRename'): void
 }>()
@@ -123,6 +126,7 @@ const isMore = (r: R) => props.menuKey === key(r)
             active: activeKey === key(r),
             fresh: freshKey === key(r),
             pinned: detailKey === key(r),
+            peeked: peekedKey === key(r),
             editing: renaming === key(r) || moving === key(r),
             wide: r.kind === 'flow' && expandedFlowId === r.id,
           }"
@@ -168,6 +172,10 @@ const isMore = (r: R) => props.menuKey === key(r)
             </span>
 
             <Star v-if="pinned(r)" :size="12" class="pinstar" :class="{ pop: justPinned === key(r) }" role="img" :aria-label="$t('optimistic.pinnedMark')" />
+            <button
+              v-if="!r.locked && renaming !== key(r)" type="button" class="mini peek-eye" :aria-pressed="peekedKey === key(r)"
+              :aria-label="$t('peek.lookAt', { name: r.name })" :title="$t('peek.look')" @click="emit('peek', r, $event.detail)"
+            ><Eye :size="13" /></button>
 
             <div v-if="!r.locked && renaming !== key(r)" class="racts">
               <slot v-if="moving === key(r)" name="move" :row="r" />

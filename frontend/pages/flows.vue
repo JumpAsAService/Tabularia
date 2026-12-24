@@ -13,7 +13,7 @@ import Modal from '~/components/ui/Modal.vue'
 import { usePopover } from '~/composables/usePopover'
 import { useI18n } from 'vue-i18n'
 import { useFormat } from '~/composables/useFormat'
-import {
+import { Eye,
   Workflow, Search, Trash2, Folder, Plus, CalendarClock, ChevronRight, Pencil, ArrowUpFromLine, User,
   CheckCircle2, XCircle, LoaderCircle, Circle, Download, Play, Lock,
 } from 'lucide-vue-next'
@@ -32,6 +32,8 @@ import {
 import { useProjects } from '~/composables/useProjects'
 import { useRuns, type RunInfo } from '~/composables/useRuns'
 import { usePagedList } from '~/composables/usePagedList'
+import PeekPanel from '~/components/explore/PeekPanel.vue'
+import { useListPeek, type PeekItem } from '~/composables/useListPeek'
 import { DEFAULT_ENGINE_OPTION, type EngineOpt } from '~/composables/useEngine'
 
 definePageMeta({ layout: 'shell' })
@@ -411,6 +413,19 @@ function fmtDur(secs: number | null | undefined): string {
   return `${Math.floor(secs / 60)}m ${Math.round(secs % 60)}s`
 }
 
+// ── The quick look: what a flow holds, beside the list (composables/useListPeek.ts) ──
+const peek = useListPeek({
+  items: () => listed.value.map((f): PeekItem => ({
+    key: `flow-${f.id}`, kind: 'flow', id: f.id, name: f.name, icon: Workflow, description: f.description ?? '',
+    meta: [folderName.value[f.project_id] ?? `#${f.project_id}`, fmtDate(f.updated_at)].join(' · '),
+    href: `/editor?flow=${f.id}`, locked: f.locked_reason, raw: f,
+  })),
+  ready: () => !loading.value && !busy.value,
+  rowAt: (el) => (el.matches('.flow-head') ? `flow-${el.closest('[data-flow]')?.getAttribute('data-flow')}` : null),
+  focus: (key) => document.querySelector<HTMLElement>(`[data-flow="${key.slice(5)}"] .flow-head`)?.focus(),
+  walk: { open: (item) => { navigateTo(item.href!) } },
+})
+
 // Available SMTP connections: without at least one, the notice cannot be sent and the
 // section in the dialog does not show at all — better missing than disabled.
 const smtpConnections = ref<{ id: number; name: string }[]>([])
@@ -464,6 +479,11 @@ async function saveSchedule(cron: string, productionEngine?: string, notify?: { 
   <!-- overview: the activity's calendar plot (hourly drill-down on click) -->
   <RunCalendar data-tour="flows-activity" />
 
+  <PeekPanel
+    :item="peek.item.value" :by-key="peek.byKey.value" :running="!!peek.item.value && runningProd.has(peek.item.value.id)"
+    @close="peek.close" @open="(i) => navigateTo(i.href!)" @run="(i) => runProduction(i.raw)"
+  />
+
   <!-- the schedules' forecast load: critical time slots (collisions) -->
   <ScheduleLoad />
 
@@ -474,7 +494,7 @@ async function saveSchedule(cron: string, productionEngine?: string, notify?: { 
   </p>
 
   <div v-else v-rows="way" class="flows paged" :aria-busy="busy" data-tour="flows-list">
-    <div v-for="f in listed" :key="f.id" class="flow" :class="{ open: expanded === f.id, blocked: !!f.locked_reason, doomed: doomed.has(f.id) }" :data-flow="f.id" @keydown="onRowKey($event, f)"
+    <div v-for="f in listed" :key="f.id" class="flow" :class="{ peeked: peek.key.value === `flow-${f.id}`, open: expanded === f.id, blocked: !!f.locked_reason, doomed: doomed.has(f.id) }" :data-flow="f.id" @keydown="onRowKey($event, f)" @focusin="peek.follow(`flow-${f.id}`)"
          :title="f.locked_reason || undefined" :aria-disabled="f.locked_reason ? 'true' : undefined">
       <div class="flow-row">
         <button class="flow-head" :disabled="!!f.locked_reason" @click="toggle(f)">
@@ -506,6 +526,11 @@ async function saveSchedule(cron: string, productionEngine?: string, notify?: { 
           <span class="when muted">{{ fmtDate(f.updated_at) }}</span>
         </button>
         <div v-if="!f.locked_reason" class="flow-actions">
+          <button
+            type="button" class="mini peek-eye" :aria-pressed="peek.key.value === `flow-${f.id}`"
+            :aria-label="$t('peek.lookAt', { name: f.name })" :title="`${$t('peek.look')} (${$t('peek.space')})`"
+            @click="peek.toggle(`flow-${f.id}`, $event.detail === 0)"
+          ><Eye :size="13" /></button>
           <button class="mini" :title="$t('flows.openEditorTitle')" :aria-label="$t('flows.openEditorTitle')" @click="navigateTo(`/editor?flow=${f.id}`)"><Pencil :size="13" /></button>
           <button class="mini" :title="$t('flows.exportDbtTitle')" :disabled="exporting === f.id"
             @click="exportMenuFlow = f">

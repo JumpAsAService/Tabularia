@@ -65,6 +65,7 @@ import { pageGoing } from '~/composables/pageGoing'
 
 const { t, locale } = useI18n()
 const route = useRoute()
+useHead({ htmlAttrs: { 'data-paper': '' } }) // this page keeps its own hovers (assets/main.css)
 const router = useRouter()
 // a share link's page hosts this viewer: its object, its address, its APIs (composables/viewerHost.ts)
 const host = useViewerHost()

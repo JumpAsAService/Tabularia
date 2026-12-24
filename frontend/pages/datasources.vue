@@ -5,7 +5,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 import { useTrashDays } from '~/composables/useTrash'
 import { useI18n } from 'vue-i18n'
 import { useFormat } from '~/composables/useFormat'
-import { Database, Search, Trash2, Folder, RefreshCw, LoaderCircle, CalendarClock, BookText, ChevronRight, Save, Sparkles, ScrollText, ListOrdered, TriangleAlert, RefreshCcwDot, Layers } from 'lucide-vue-next'
+import { Database, Search, Trash2, Folder, RefreshCw, LoaderCircle, CalendarClock, BookText, ChevronRight, Eye, Save, Sparkles, ScrollText, ListOrdered, TriangleAlert, RefreshCcwDot, Layers } from 'lucide-vue-next'
 import { errMessage } from '~/composables/useApi'
 import { knownError } from '~/composables/knownErrors'
 import { useDatasources, type DatasourceInfo } from '~/composables/useDatasources'
@@ -14,6 +14,8 @@ import { ingestMode } from '~/composables/runGroups'
 import HelpMark from '~/components/ui/HelpMark.vue'
 import { useProjects } from '~/composables/useProjects'
 import { usePagedList } from '~/composables/usePagedList'
+import PeekPanel from '~/components/explore/PeekPanel.vue'
+import { useListPeek, type PeekItem } from '~/composables/useListPeek'
 import type { RunInfo } from '~/composables/useRuns'
 import RunProgressText from '~/components/ui/RunProgressText.vue'
 import MissingValues from '~/components/ui/MissingValues.vue'
@@ -209,6 +211,19 @@ async function saveDescriptions(d: DatasourceInfo) {
   }
 }
 
+// ── The quick look: what a datasource holds, beside the list (composables/useListPeek.ts) ──
+const peek = useListPeek({
+  items: () => items.value.map((d): PeekItem => ({
+    key: `datasource-${d.id}`, kind: 'datasource', id: d.id, name: d.name, icon: Database, description: d.description ?? '',
+    meta: [d.rows != null ? t('projectBrowser.rowsCount', { n: fmtx.count(d.rows) }) : '', fmtDate(d.refreshed_at ?? d.updated_at)].filter(Boolean).join(' · '),
+    href: `/viewer?ds=${d.id}`, raw: d,
+  })),
+  ready: () => !loading.value && !busy.value,
+  rowAt: (el) => (el.matches('.ds-head') ? `datasource-${el.closest('.ds')?.id.slice(3)}` : null),
+  focus: (key) => document.querySelector<HTMLElement>(`#ds-${key.slice(11)} .ds-head`)?.focus(),
+  walk: { open: (item) => { navigateTo(item.href!) } },
+})
+
 function fmtDate(iso: string | null): string {
   return iso ? fmtx.dateTime(iso) : ''
 }
@@ -362,6 +377,7 @@ async function saveSchedule(cron: string) {
     </div>
   </div>
 
+  <PeekPanel :item="peek.item.value" :by-key="peek.byKey.value" @close="peek.close" @open="(i) => navigateTo(i.href!)" />
   <p v-if="error" class="err">{{ error }}</p>
   <SkeletonRows v-else-if="loading" :rows="4" />
   <p v-else-if="!items.length" class="muted">
@@ -369,7 +385,7 @@ async function saveSchedule(cron: string) {
   </p>
 
   <div v-else v-rows="way" class="dsl paged" :aria-busy="busy" data-tour="datasources-list">
-    <div v-for="d in items" :id="`ds-${d.id}`" :key="d.id" :data-tour="`datasource-${d.id}`" class="ds" :class="{ open: expanded === d.id }">
+    <div v-for="d in items" :id="`ds-${d.id}`" :key="d.id" :data-tour="`datasource-${d.id}`" class="ds" :class="{ open: expanded === d.id, peeked: peek.key.value === `datasource-${d.id}` }" @focusin="peek.follow(`datasource-${d.id}`)">
       <div class="ds-row">
         <button class="ds-head" @click="toggle(d)">
           <ChevronRight :size="14" class="chev" :class="{ rot: expanded === d.id }" />
@@ -416,6 +432,11 @@ async function saveSchedule(cron: string) {
           <span class="when muted">{{ fmtDate(d.refreshed_at ?? d.updated_at) }}</span>
         </button>
         <div class="ds-actions">
+          <button
+            type="button" class="mini peek-eye" :aria-pressed="peek.key.value === `datasource-${d.id}`"
+            :aria-label="$t('peek.lookAt', { name: d.name })" :title="`${$t('peek.look')} (${$t('peek.space')})`"
+            @click="peek.toggle(`datasource-${d.id}`, $event.detail === 0)"
+          ><Eye :size="13" /></button>
           <button
             v-if="d.kind === 'database'"
             class="mini"
