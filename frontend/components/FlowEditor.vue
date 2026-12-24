@@ -32,6 +32,7 @@ import LinkPicker from '~/components/ui/LinkPicker.vue'
 import ScriptNode from '~/components/nodes/ScriptNode.vue'
 import RunSteps from '~/components/ui/RunSteps.vue'
 import RunFollow from '~/components/ui/RunFollow.vue'
+import NodeEnterBack from '~/components/ui/NodeEnterBack.vue'
 import ContainerNode from '~/components/nodes/ContainerNode.vue'
 import ModelNode from '~/components/nodes/ModelNode.vue'
 import PredictNode from '~/components/nodes/PredictNode.vue'
@@ -69,6 +70,7 @@ import { useRunSteps } from '~/composables/useRunSteps'
 import { nodeOfRun } from '~/composables/flowRunSteps'
 import { useCanvasCamera } from '~/composables/useCanvasCamera'
 import { viewOn } from '~/composables/canvasCamera'
+import { useNodeEnter } from '~/composables/useNodeEnter'
 import { edgeCacheClass, edgeCacheKey, withEdgeCacheClass } from '~/composables/edgeCache'
 import { buildFlow, playWave, runWave } from '~/composables/flowWave'
 import { byHand, motionPress } from '~/composables/lastPress'
@@ -1880,6 +1882,7 @@ function focusNewNode(id: string, frames = 10) {
 // «unsaved» and its nodes out of line. A bare arrow moves nothing now; Shift+arrow still
 // moves the node, for whoever lays a flow out without a mouse; Alt+arrow walks the graph.
 function onCanvasKeys(e: KeyboardEvent) {
+  if (nodeEnter.key(e)) return
   const way = WALKS[e.key]
   const el = e.target as HTMLElement | null
   if (!way || !el || el.closest('input, textarea, select, [contenteditable="true"], .nokey')) return
@@ -2182,6 +2185,12 @@ function revealNode(id: string, instant = false) {
   void camera.goTo(viewOn({ x: n.computedPosition.x, y: n.computedPosition.y, width: w, height: h }, pane, zoom), instant ? 0 : 300)
 }
 const camera = useCanvasCamera(flowStore, canvasEl)
+// A double click goes into a node, Enter on the chosen one to its first field; Esc comes back
+const nodeEnter = useNodeEnter(flowStore, canvasEl, camera, {
+  selected: selectedId,
+  open: () => { rightTab.value = 'node' },
+  panel: () => canvasEl.value?.parentElement?.querySelector<HTMLElement>('.panel .nodepanel') ?? null,
+})
 
 /** The node a Models palette item makes («model:linear», «model:arima:sarima», «model_predict»), or null. */
 function modelStepOf(kind: string): { type: string; data: Record<string, any> } | null {
@@ -2440,6 +2449,8 @@ useKeyGroups(() => {
   const k = keyHelp.names
   const nodes: [string, string][] = [
     [`Tab · ${k.enter}`, t('canvasKeys.tabEnter')],
+    [k.enter, t('nodeEnter.enter')],
+    ['Esc', t('nodeEnter.leave')],
     [`${k.chord(k.alt, '←')} · ${k.chord(k.alt, '→')}`, t('canvasKeys.walk')],
     [`${k.chord(k.alt, '↑')} · ${k.chord(k.alt, '↓')}`, t('canvasKeys.branches')],
     [k.chord(k.shift, '← ↑ → ↓'), t('canvasKeys.move')],
@@ -2919,6 +2930,8 @@ function onKeydown(e: KeyboardEvent) {
     nextTick(() => saveFlow())
     return
   }
+  // Esc, from a field of the node one went into: back to the canvas (a preview being computed there is stopped first)
+  if (e.key === 'Escape' && !runDialogOpen.value && nodeEnter.escape(e, !!computingNodeId.value)) return
   if (typingInAField() || runDialogOpen.value) return
   // Esc stops a preview being computed, from the preview or the canvas (the radial menu, a
   // dialog, a popover and an open Select take their own Esc first)
@@ -4706,6 +4719,7 @@ async function pollTask(id: string) {
         :edges-updatable="nodesConnectable && !held && !gitManaged && !observerOnly"
         :edge-updater-radius="9"
         :min-zoom="0.2"
+        :zoom-on-double-click="false"
         :delete-key-code="null"
       >
         <template #edge-default="props">
@@ -4812,6 +4826,7 @@ async function pollTask(id: string) {
       <FileGhost :drag="fileDrag" />
       <LinkPicker ref="linkPicker" :link="link" :flow="flowStore" :name="nodeFullName" :kind="inputKind" @pick="linkNodes" @reveal="(id: string) => revealNode(id, true)" @close="focusNodeOf(canvasEl, $event)" />
       <RunFollow :run="runSteps" :camera="camera" :name="nodeName" />
+      <NodeEnterBack :inside="nodeEnter" />
     </div>
 
     <div class="panel" data-tour="editor-panel" :class="{ tabbed: aiReady }">

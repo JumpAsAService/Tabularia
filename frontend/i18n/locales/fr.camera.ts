@@ -13,4 +13,9 @@ export default {
     stopped: 'Arrêtée à « {name} »',
     goThere: 'Aller à l’étape',
   },
+  nodeEnter: {
+    back: 'Revenir à la vue',
+    enter: 'Sur le nœud choisi : au premier champ de son panneau (le double-clic aussi)',
+    leave: 'Depuis le panneau : retour au nœud, et à la vue d’avant',
+  },
 }

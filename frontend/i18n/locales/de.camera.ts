@@ -13,4 +13,9 @@ export default {
     stopped: 'Angehalten bei „{name}“',
     goThere: 'Zum Schritt',
   },
+  nodeEnter: {
+    back: 'Zurück zur Ansicht',
+    enter: 'Auf dem gewählten Knoten: ins erste Feld seines Bereichs (auch per Doppelklick)',
+    leave: 'Aus dem Bereich: zurück zum Knoten und zur vorherigen Ansicht',
+  },
 }

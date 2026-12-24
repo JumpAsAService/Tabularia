@@ -13,4 +13,9 @@ export default {
     stopped: 'It stopped at “{name}”',
     goThere: 'Go to the step',
   },
+  nodeEnter: {
+    back: 'Back to the view',
+    enter: 'On the chosen node: to the first field of its panel (a double click too)',
+    leave: 'From the panel: back to the node, and to the view before',
+  },
 }

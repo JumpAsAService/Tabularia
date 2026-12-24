@@ -13,4 +13,9 @@ export default {
     stopped: 'Se detuvo en «{name}»',
     goThere: 'Ir al paso',
   },
+  nodeEnter: {
+    back: 'Volver a la vista',
+    enter: 'En el nodo elegido: al primer campo de su panel (también con doble clic)',
+    leave: 'Desde el panel: de vuelta al nodo y a la vista anterior',
+  },
 }
