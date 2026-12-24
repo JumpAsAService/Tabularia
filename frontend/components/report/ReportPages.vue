@@ -34,7 +34,11 @@ const props = withDefaults(defineProps<{
   /** names the document the pages are of: when it changes, the view goes back to the top
    *  (another report); without it, or the same, the place is kept (a sort, a group closed) */
   docKey?: string | null
-}>(), { hotspots: () => [], zoom: 'fit', busy: false, definition: null, label: '', docKey: null })
+  /** the next new pages fade in over the place of the old ones (those of the last visit) */
+  dissolve?: boolean
+  /** pages already seen: shown at once, with no skeleton while they are decoded */
+  atOnce?: boolean
+}>(), { hotspots: () => [], zoom: 'fit', busy: false, definition: null, label: '', docKey: null, dissolve: false, atOnce: false })
 
 const emit = defineEmits<{
   (e: 'hotspot', h: ReportHotspot): void
@@ -48,6 +52,7 @@ const GUTTER = 24 // px around the pages: the desk under the paper
 
 const scroller = ref<HTMLElement | null>(null)
 const width = ref(0)
+const stack = ref<HTMLElement | null>(null)
 
 // ── the images: Blob URLs, swapped once the new ones in view are decoded ─────
 const shown = ref<string[]>([])
@@ -77,7 +82,7 @@ watch(() => props.pages, async (pages) => {
   swapping.value = true
   const urls = pages.map((svg) => URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' })))
   const at = Math.min(current.value, urls.length) - 1
-  await Promise.all(urls.slice(Math.max(0, at - 1), at + DECODE_AROUND + 1).map((u) => {
+  if (!(props.atOnce && !shown.value.length)) await Promise.all(urls.slice(Math.max(0, at - 1), at + DECODE_AROUND + 1).map((u) => {
     const img = new Image()
     img.src = u
     return img.decode().catch(() => undefined) // an image that fails shows its alt text
@@ -91,6 +96,7 @@ watch(() => props.pages, async (pages) => {
   shownSvgs.value = pages
   swapping.value = false
   revokeLater(old)
+  if (old.length && props.dissolve) nextTick(() => stack.value?.animate?.([{ opacity: 0.25 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' }))
   const move = scrollOnSwap(shownDoc, doc)
   shownDoc = doc
   if (move === 'top') {
@@ -232,7 +238,7 @@ const skeleton = computed(() => pageSizeMm(undefined, props.definition))
     @scroll.passive="onScroll"
   >
     <div v-if="pending && shown.length" class="rp-progress" aria-hidden="true"><span /></div>
-    <div class="rp-stack" :class="{ dim: pending && shown.length }" :style="{ padding: `${GUTTER}px` }">
+    <div ref="stack" class="rp-stack" :class="{ dim: pending && shown.length }" :style="{ padding: `${GUTTER}px` }">
       <template v-if="shown.length">
         <div
           v-for="(url, i) in shown"

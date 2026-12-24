@@ -23,6 +23,9 @@
 //   «When a call is made»). A click goes through the same way as an opening, and only `asked`, the button's,
 //   writes after one; the numbers a text was written on bring it back, so Back and Clear all do.
 //
+// - Opened again in the same tab, it shows what it showed last (composables/screenCache.ts), each tile
+//   with the time of its numbers, and reads everything again behind: the definition first, then the tiles.
+//
 // /dashboard?id=N
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -31,8 +34,9 @@ import { errMessage } from '~/composables/useApi'
 import { useChartTheme } from '~/composables/useChartTheme'
 import { dashboardCtx } from '~/composables/dashboardCharts'
 import {
-  askSourceAgain, beginAsking, emptySlots, oldestRead, pagesAfter, pagesFor, readingData, refreshPause, tookAnswer, tookFailure, type TileSlots,
+  askSourceAgain, beginAsking, emptySlots, oldestRead, pagesAfter, pagesFor, readingData, recalledSlots, refreshPause, tookAnswer, tookFailure, type TileSlots,
 } from '~/composables/dashboardTiles'
+import { clockOf, dropScreens, keepScreen, keptScreen, screenKey } from '~/composables/screenCache'
 import { useFolderPaths } from '~/composables/useFolderPaths'
 import { useFormat } from '~/composables/useFormat'
 import { commentIds, commentsReading, createComments, type CommentMoment, type CommentSlots } from '~/composables/dashboardComments'
@@ -53,7 +57,7 @@ import ShareDialog from '~/components/share/ShareDialog.vue'
 import { useViewerHost } from '~/composables/viewerHost'
 import { useShareLinks } from '~/composables/shareLinks'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 // a share link's page hosts this viewer: its object, its address, its APIs (composables/viewerHost.ts)
@@ -203,6 +207,44 @@ function settle(answered: Record<string, unknown>) {
 }
 
 // ── loading ──────────────────────────────────────────────────────────────────
+// what the screen showed, for the next time it opens (never a share link's: its visitors are anybody)
+interface Screen {
+  detail: DashboardDetail
+  parameters: ReportParameter[]
+  values: string
+  slots: TileSlots
+  pages: Record<string, number>
+  view: ReportState
+  comments: CommentSlots
+  canShare: boolean
+}
+let onShow: Screen | null = null // the one being written for this address
+let turn = 0 // moves when the address does: a load still on its way then leaves the screen alone
+const keyHere = () => (!host && dashboardId.value != null && route.path === here ? screenKey('dashboard', dashboardId.value, route.query) : '')
+// only a screen whole and true: nothing on its way, nothing left over from a read that failed
+function remember(key: string) {
+  const all = Object.values(slots.value)
+  if (!key || !detail.value || waiting.value || problem.value || !all.length) return
+  if (all.some((s) => !s.answer || s.waiting || s.trouble || s.before || ('error' in s.answer && s.answer.code === 'request'))) return
+  onShow = {
+    detail: detail.value, parameters: parameters.value, values: JSON.stringify(toParams(chosen.value)),
+    slots: slots.value, pages: pages.value, view: viewState.value, comments: commentSlots.value, canShare: canShare.value,
+  }
+  keepScreen(key, onShow)
+}
+function recall(kept: Screen) {
+  detail.value = kept.detail
+  parameters.value = kept.parameters
+  formFromUrl()
+  clicks.value = clicksInQuery(route.query, markModelTiles(kept.detail.content.tiles, kept.detail.content.datasets))
+  pages.value = kept.pages
+  viewState.value = kept.view
+  slots.value = recalledSlots(kept.slots)
+  commentSlots.value = kept.comments
+  canShare.value = kept.canShare
+  announce.value = t('recall.numbers', { time: clockOf(oldestRead(readingData(kept.slots, tiles.value)), locale.value) })
+}
+
 async function load() {
   const id = host ? host.objectId : Number(route.query.id)
   const known = Number.isInteger(id) && id > 0
@@ -210,6 +252,7 @@ async function load() {
   stopAsking()
   stopRefreshing()
   forgetComments()
+  onShow = null
   detail.value = null
   parameters.value = []
   clicks.value = []
@@ -222,51 +265,78 @@ async function load() {
   refreshFailedAt.value = null
   notFound.value = false
   loadError.value = ''
+  canShare.value = false
   if (!known) {
     notFound.value = true
     loading.value = false
     return
   }
-  loading.value = true
+  const kept = keyHere() ? keptScreen<Screen>(keyHere()) : undefined
+  if (kept) recall(kept)
+  loading.value = !kept
+  const mine = turn
+  const overtaken = () => left || dashboardId.value !== id || turn !== mine
   try {
+    // both at once: the form is not a round trip behind the grid
+    const asked = api.parameters(id)
+    asked.catch(() => { /* awaited below, when the dashboard has parameters */ })
     const found = await api.get(id)
-    if (dashboardId.value !== id) return
-    detail.value = found
-    slots.value = emptySlots(found.content.tiles.map((tile) => tile.id))
+    if (left || dashboardId.value !== id) return
+    // saved since it was last on screen: its numbers may not be this definition's
+    const changed = !!kept && (found.current_version !== kept.detail.current_version || found.updated_at !== kept.detail.updated_at)
+    if (!kept || changed || JSON.stringify(found) !== JSON.stringify(detail.value)) detail.value = found
+    if (!kept || changed) slots.value = emptySlots(found.content.tiles.map((tile) => tile.id))
+    if (changed) forgetComments()
     // the audit and the count of who reads it, once per opening; never in the way of reading
     api.opened(id).catch(() => {})
     // the Share button: an administrator, or MANAGE on the folder, with the feature on
-    canShare.value = false
     if (!host) useShareLinks().of('dashboard', id).then((i) => { canShare.value = i.can_create }, () => {})
-    // the Share button: an administrator, or MANAGE on the folder, with the feature on
-    canShare.value = false
-    if (!host) useShareLinks().of('dashboard', id).then((i) => { canShare.value = i.can_create }, () => {})
+    let params: ReportParameter[] = []
     if (found.parameters) {
-      const params = await api.parameters(id)
-      if (dashboardId.value !== id) return
-      parameters.value = params
+      params = await asked
+      if (left || dashboardId.value !== id) return
       // the choices that follow a value given in the link (only the lists: that answer has the
       // link's values as its defaults)
       const given = valuesInQuery(route.query)
       const named = Object.fromEntries(Object.entries(given).filter(([k]) => params.some((p) => p.name === k)))
       if (Object.keys(named).length && params.length > 1) {
-        try { parameters.value = withChoices(params, await api.parameters(id, named)) } catch { /* the first answer holds */ }
+        try { params = withChoices(params, await api.parameters(id, named)) } catch { /* the first answer holds */ }
       }
     }
-    formFromUrl()
+    // another value chosen while this was on its way: that reading is the one that counts
+    if (overtaken()) return
+    const touched = JSON.stringify(toParams(form.value)) !== JSON.stringify(toParams(chosen.value))
+    if (!kept || JSON.stringify(params) !== JSON.stringify(parameters.value)) parameters.value = params
+    if (!touched) formFromUrl()
     clicks.value = clicksInQuery(route.query, markModelTiles(found.content.tiles, found.content.datasets))
     // an old link: what it says of a tile gone or switched off leaves the address as well
     const inAddress = route.query as Record<string, unknown>
     const clean = { ...Object.fromEntries(Object.entries(inAddress).filter(([k]) => !k.startsWith('click.'))), ...clicksQuery(clicks.value) }
     if (queryKey(clean) !== queryKey(inAddress)) router.replace({ path: here, query: clean as Record<string, string> })
+    // a default that moved since (a date of today): the numbers of before answer another question
+    const moved = !!kept && JSON.stringify(toParams(chosen.value)) !== kept.values
+    if (moved) slots.value = emptySlots(tileIds.value)
+    showTiles(!kept || changed || moved)
   } catch (e: any) {
-    if ((e?.response?.status ?? e?.statusCode) === 404) notFound.value = true
-    else loadError.value = errMessage(e)
-    return
+    if (left || dashboardId.value !== id) return
+    if ((e?.response?.status ?? e?.statusCode) === 404) gone()
+    else if (!kept) loadError.value = errMessage(e)
+    else if (!overtaken()) {
+      // what was on screen stays, and says it could not be read again
+      const at = ++seq
+      slots.value = tookFailure(beginAsking(slots.value, tileIds.value, at, false), at, errMessage(e), { keep: true })
+      refreshFailedAt.value = new Date().toISOString()
+    }
   } finally {
     if (dashboardId.value === id) loading.value = false
   }
-  showTiles(true)
+}
+// gone, or no longer for this person: nothing of it stays
+function gone() {
+  stopRefreshing()
+  if (dashboardId.value != null) dropScreens('dashboard', dashboardId.value)
+  detail.value = null
+  notFound.value = true
 }
 
 // the tiles need every required value: without one, the form asks for it first
@@ -293,7 +363,9 @@ watch(() => route.fullPath, () => {
     load()
     return
   }
-  if (!detail.value) return
+  // still loading: load() reads the address at its end, and this one is it
+  if (!detail.value || loading.value) return
+  turn++
   const paramsBefore = JSON.stringify(toParams(chosen.value))
   const clicksBefore = clicks.value
   formFromUrl()
@@ -332,6 +404,8 @@ const asking = ref(0) // requests for the whole dashboard on their way
 const refreshFailedAt = ref<string | null>(null)
 const reading = computed(() => readingData(slots.value, tiles.value))
 const oldest = computed(() => oldestRead(reading.value))
+// numbers of the last time the page was open, still being read again
+const catching = computed(() => Object.values(reading.value).some((s) => s.before))
 const troubled = computed(() => Object.values(reading.value).filter((s) => s.trouble).length)
 // a new question on its way: the form's button says so; the same numbers read again do not stop it
 const applying = computed(() => Object.values(slots.value).some((s) => s.waiting === 'new'))
@@ -353,6 +427,7 @@ async function ask(ids: string[] | null, how: { changed: boolean; refresh?: bool
   const id = dashboardId.value
   if (id == null) return false
   const mine = ++seq
+  const key = keyHere()
   const asked = ids ?? tileIds.value
   slots.value = beginAsking(slots.value, asked, mine, how.changed, how.still)
   for (const [other, request] of inFlight) {
@@ -381,15 +456,14 @@ async function ask(ids: string[] | null, how: { changed: boolean; refresh?: bool
       refreshFailedAt.value = null
       problem.value = ''
     }
+    remember(key)
     return true
   } catch (e: any) {
     if (isAbort(e) || dashboardId.value !== id) return false
     const status = e?.response?.status ?? e?.statusCode
     const detailOf = e?.data?.detail
-    if (status === 404) { // gone, or no longer for this person: nothing of it stays
-      stopRefreshing()
-      detail.value = null
-      notFound.value = true
+    if (status === 404) {
+      gone()
       return false
     }
     if (how.changed && status === 400 && typeof detailOf?.parameter === 'string') {
@@ -422,7 +496,11 @@ async function askAll(how: { changed: boolean; refresh?: boolean }) {
 const commentSlots = shallowRef<CommentSlots>({})
 const comments = createComments({
   slots: () => commentSlots.value,
-  setSlots: (s) => { commentSlots.value = s },
+  setSlots: (s) => {
+    commentSlots.value = s
+    // a text that came after its numbers belongs to the screen kept with them
+    if (onShow && onShow.slots === slots.value) onShow.comments = s
+  },
   hidden: () => document.hidden,
   call: (tile, moment, signal) => api.comment(dashboardId.value!, { tile, moment, params: toParams(chosen.value), clicks: clickSends(clicks.value) }, signal),
   failed: () => t('dashboard.commentUnavailable'),
@@ -641,8 +719,9 @@ onBeforeUnmount(() => {
             <FolderTree :size="13" aria-hidden="true" /> {{ folderPath }}
           </NuxtLink>
           <div class="actions">
-            <span v-if="oldest" class="when" :title="$t('dashboard.dataFromTitle')">
-              <Clock :size="13" aria-hidden="true" /> {{ $t('dashboard.dataFrom', { time: timeOf(oldest) }) }}
+            <span v-if="oldest" class="when" :class="{ catching }" :title="$t('dashboard.dataFromTitle')">
+              <Clock :size="13" aria-hidden="true" />
+              {{ catching ? $t('recall.numbers', { time: clockOf(oldest, locale) }) : $t('dashboard.dataFrom', { time: timeOf(oldest) }) }}
             </span>
             <span v-if="everyLabel && !wall" class="every">{{ everyLabel }}</span>
             <template v-if="!wall">
@@ -675,6 +754,7 @@ onBeforeUnmount(() => {
               <Minimize :size="14" aria-hidden="true" />
             </button>
           </div>
+          <Transition name="thread"><span v-if="catching" class="catch-thread" aria-hidden="true"><i /></span></Transition>
         </header>
         <span class="sr-only" role="status" aria-live="polite">{{ announce }}</span>
         <p v-if="detail.description && !wall" class="description">{{ detail.description }}</p>
@@ -771,7 +851,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .dv { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0; }
+.head { position: relative; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0; }
 /* the size of every page's title (main.css, PAGE HEAD): this head is the viewer's own, with the same title */
 .head h1 { display: flex; align-items: center; gap: 9px; margin: 0; font-size: 19px; font-weight: 700; min-width: 0; color: var(--text); }
 .head h1 svg { flex-shrink: 0; color: var(--accent); }
@@ -782,6 +862,14 @@ onBeforeUnmount(() => {
 .actions button { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .when, .every { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .every::before { content: "·"; margin-right: 3px; }
+.when.catching { color: var(--text); }
+/* reading again behind what is shown: a thread under the header, in the gap, so nothing moves */
+.catch-thread { position: absolute; left: 0; right: 0; bottom: -6px; height: 2px; border-radius: 1px; overflow: hidden; pointer-events: none; background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.catch-thread i { position: absolute; inset: 0 auto 0 0; width: 30%; border-radius: inherit; background: linear-gradient(90deg, transparent, var(--accent) 60%, var(--accent)); animation: catch-run 1.05s var(--ease-in-out, ease-in-out) infinite; }
+@keyframes catch-run { from { transform: translateX(-100%); } to { transform: translateX(335%); } }
+.thread-leave-active { transition: opacity 0.3s ease 0.05s; }
+.thread-leave-to { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .catch-thread i { animation: none; width: 100%; opacity: 0.5; } }
 .description { margin: -4px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.5; max-width: 110ch; }
 .notice {
   margin: 0; padding: 6px 10px; display: flex; align-items: center; gap: 8px; font-size: 12.5px; line-height: 1.4; color: var(--text);

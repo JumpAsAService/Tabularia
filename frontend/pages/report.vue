@@ -14,11 +14,14 @@
 //   view is not in the address; «Reset view» drops it, and the downloads take it (they
 //   are the report as shown).
 //
+// - Opened again in the same tab, it shows the pages it showed last (composables/screenCache.ts), with
+//   their time, and renders them again behind: the same pages stay as they are, others dissolve in.
+//
 // /report?id=N
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  ChevronDown, ChevronUp, Download, FileChartColumn, FileSpreadsheet, History, Link, ListRestart, LoaderCircle,
+  ChevronDown, ChevronUp, Clock, Download, FileChartColumn, FileSpreadsheet, History, Link, ListRestart, LoaderCircle,
   MoveHorizontal, PencilRuler, Share2, RefreshCw, RotateCcw, TriangleAlert, X, ZoomIn, ZoomOut,
 } from 'lucide-vue-next'
 import { errMessage } from '~/composables/useApi'
@@ -33,6 +36,7 @@ import {
   type ReportScreen, type ReportState, type ReportVersion,
 } from '~/composables/useReports'
 import { dashboardQuery, formOfQuery, valuesInQuery } from '~/composables/useDashboards'
+import { clockOf, dropScreens, keepScreen, keptScreen, screenKey } from '~/composables/screenCache'
 import ReportPages from '~/components/report/ReportPages.vue'
 import ReportParamsBar from '~/components/report/ReportParamsBar.vue'
 import ReportApiDialog from '~/components/report/ReportApiDialog.vue'
@@ -42,7 +46,7 @@ import ShareDialog from '~/components/share/ShareDialog.vue'
 import { useViewerHost } from '~/composables/viewerHost'
 import { useShareLinks } from '~/composables/shareLinks'
 
-const { t, te } = useI18n()
+const { t, te, locale } = useI18n()
 const { confirmAction } = useConfirm()
 const fmtx = useFormat()
 const toast = useToast()
@@ -121,6 +125,53 @@ function onForm(values: Record<string, ReportFormValue>) {
 }
 
 // ── loading ──────────────────────────────────────────────────────────────────
+// what the screen showed, for the next time it opens (never a share link's: its visitors are anybody)
+interface Screen {
+  detail: ReportDetail
+  parameters: ReportParameter[]
+  values: string
+  screen: ReportScreen
+  warnings: string[]
+  applied: ReportParams
+  view: ReportState
+  canShare: boolean
+  read: string
+}
+// pages are drawings of any size: a very long report is not held on to
+const KEPT_PAGES_CHARS = 4_000_000
+/** the time of the pages shown from the last visit, while they are rendered again */
+const from = ref('')
+/** why those pages could not be rendered again */
+const outdated = ref<{ time: string; message: string } | null>(null)
+let turn = 0 // moves when the address does: a load still on its way then leaves the screen alone
+const keyHere = () => (!host && reportId.value != null && route.path === here ? screenKey('report', reportId.value, route.query) : '')
+function remember(key: string) {
+  if (!key || !detail.value || screen.value.pages.reduce((n, p) => n + p.length, 0) > KEPT_PAGES_CHARS) return
+  keepScreen(key, {
+    detail: detail.value, parameters: parameters.value, values: JSON.stringify(applied.value), screen: screen.value,
+    warnings: warnings.value, applied: applied.value, view: viewState.value, canShare: canShare.value, read: new Date().toISOString(),
+  } satisfies Screen)
+}
+function recall(kept: Screen) {
+  detail.value = kept.detail
+  parameters.value = kept.parameters
+  formFromUrl()
+  screen.value = kept.screen
+  warnings.value = kept.warnings
+  applied.value = kept.applied
+  viewState.value = kept.view
+  canShare.value = kept.canShare
+  from.value = clockOf(kept.read, locale.value)
+  announce.value = t('recall.pages', { time: from.value })
+}
+// gone, or no longer for this person: nothing of it stays
+function gone() {
+  if (reportId.value != null) dropScreens('report', reportId.value)
+  detail.value = null
+  dropPages()
+  notFound.value = true
+}
+
 async function load() {
   const id = host ? host.objectId : Number(route.query.id) || null
   reportId.value = id
@@ -134,39 +185,64 @@ async function load() {
   versions.value = null
   notFound.value = false
   loadError.value = ''
+  from.value = ''
+  outdated.value = null
+  canShare.value = false
   if (id == null) {
     notFound.value = true
     loading.value = false
     return
   }
-  loading.value = true
+  const kept = keyHere() ? keptScreen<Screen>(keyHere()) : undefined
+  if (kept) recall(kept)
+  loading.value = !kept
+  const mine = turn
+  const overtaken = () => left || reportId.value !== id || turn !== mine
+  let moved = false
   try {
     const [d, params] = await Promise.all([api.get(id), api.parameters(id)])
-    if (reportId.value !== id) return
-    detail.value = d
-    parameters.value = params
+    if (left || reportId.value !== id) return
+    // saved since it was last on screen: its pages may not be this definition's
+    const changed = !!kept && d.current_version !== kept.detail.current_version
+    if (!kept || changed || JSON.stringify(d) !== JSON.stringify(detail.value)) detail.value = d
     // the Reports tab counts who opens it (a person once a day); never in the way of reading
     api.opened(id).catch(() => {})
     // the Share button: an administrator, or MANAGE on the folder, with the feature on
-    canShare.value = false
     if (!host) useShareLinks().of('report', id).then((i) => { canShare.value = i.can_create }, () => {})
     // the choices that follow a value given in the link (only the lists: that answer has
     // the link's values as its defaults)
     const given = valuesInQuery(route.query)
     const known = Object.fromEntries(Object.entries(given).filter(([k]) => params.some((p) => p.name === k)))
+    let fresh = params
     if (Object.keys(known).length && params.length > 1) {
-      try { parameters.value = withChoices(params, await api.parameters(id, known)) } catch { /* the first answer holds */ }
+      try { fresh = withChoices(params, await api.parameters(id, known)) } catch { /* the first answer holds */ }
     }
-    formFromUrl()
+    // another value chosen while this was on its way: that render is the one that counts
+    if (overtaken()) return
+    const touched = JSON.stringify(toParams(form.value)) !== JSON.stringify(toParams(chosen.value))
+    if (!kept || JSON.stringify(fresh) !== JSON.stringify(parameters.value)) parameters.value = fresh
+    if (!touched) formFromUrl()
+    // a default that moved since (a date of today), or another definition: other pages altogether
+    moved = changed || (!!kept && JSON.stringify(toParams(chosen.value)) !== kept.values)
+    if (moved) { dropPages(); from.value = '' }
   } catch (e: any) {
+    if (left || reportId.value !== id) return
     const code = e?.response?.status ?? e?.statusCode
-    if (code === 404) notFound.value = true
-    else loadError.value = errMessage(e)
+    if (code === 404) gone()
+    else if (!kept) loadError.value = errMessage(e)
+    else if (!overtaken()) stayOld(errMessage(e))
     return
   } finally {
     if (reportId.value === id) loading.value = false
   }
   showPages()
+}
+// the pages of the last visit stay, said to be old, with why
+function stayOld(message: string) {
+  outdated.value = { time: from.value, message }
+  announce.value = ''
+  from.value = ''
+  busy.value = false
 }
 
 // the pages need every required value: without one, the form asks for it first
@@ -174,7 +250,7 @@ const waiting = ref(false)
 function showPages() {
   const missing = missingRequired(chosen.value)
   waiting.value = missing.length > 0
-  if (waiting.value) dropPages()
+  if (waiting.value) { from.value = ''; dropPages() }
   else renderScreen()
 }
 
@@ -200,7 +276,10 @@ watch(() => route.fullPath, () => {
     load()
     return
   }
-  if (!detail.value) return
+  // still loading: load() reads the address at its end, and this one is it
+  if (!detail.value || loading.value) return
+  turn++
+  from.value = '' // another question: the pages on screen are no longer «of before», they are going
   formFromUrl()
   fieldErrors.value = {}
   refreshChoices()
@@ -211,6 +290,7 @@ watch(() => route.fullPath, () => {
 const screen = ref<ReportScreen>({ pages: [], hotspots: [] })
 const warnings = ref<string[]>([])
 const busy = ref(false)
+const dissolve = ref(false) // the next pages fade in: they replace those of the last visit
 const applied = ref<ReportParams>({}) // the values of the pages on screen
 const viewState = ref<ReportState>({ items: {} })
 const announce = ref('')
@@ -243,6 +323,8 @@ function problemOf(e: any): Problem {
 async function renderScreen(after?: () => string) {
   if (reportId.value == null) return
   controller?.abort()
+  const key = keyHere()
+  outdated.value = null
   const mine = new AbortController()
   controller = mine
   busy.value = true
@@ -256,18 +338,33 @@ async function renderScreen(after?: () => string) {
     const outcome = await api.followRender(task_id, { signal: mine.signal })
     const next = await api.screenOf(outcome)
     if (controller !== mine) return
-    screen.value = next
+    // the same pages again (read again behind what was shown) stay as they are on screen
+    if (next.pages.length !== screen.value.pages.length || next.pages.some((p, i) => p !== screen.value.pages[i])) {
+      dissolve.value = !!from.value
+      screen.value = next
+    }
     // the same note twice says nothing more (a table on every page notes the same column)
     warnings.value = [...new Set(outcome.warnings)]
     applied.value = params
     fieldErrors.value = {}
     if (after) announce.value = after()
-  } catch (e) {
+    if (from.value) announce.value = ''
+    from.value = ''
+    remember(key)
+  } catch (e: any) {
     if (isAbort(e) || controller !== mine) return
+    const status = e?.response?.status ?? e?.statusCode
+    const p = problemOf(e)
+    // pages of the last visit, and a failure that says nothing against them: they stay, and say so
+    if (from.value && ![400, 401, 403, 404].includes(status) && ['engine', 'timeout', 'charts', 'other'].includes(p.kind)) {
+      stayOld(p.message)
+      return
+    }
+    from.value = ''
+    if (key && reportId.value != null) dropScreens('report', reportId.value)
     // the pages of the values before go: the downloads, the API link and «Page 1 of 4»
     // would be those of values no longer on screen
     dropPages()
-    const p = problemOf(e)
     problem.value = p
     if (p.parameter) fieldErrors.value = { ...fieldErrors.value, [p.parameter]: p.message }
   } finally {
@@ -443,7 +540,9 @@ onMounted(() => {
   if (!host) folderPaths.load()
   load()
 })
+let left = false // the page is gone: an answer on its way must not start a render
 onBeforeUnmount(() => {
+  left = true
   controller?.abort()
   if (choicesTimer) clearTimeout(choicesTimer)
   document.removeEventListener('keydown', onKey)
@@ -505,6 +604,7 @@ const notesOpen = ref(false)
               <PencilRuler :size="14" /> {{ $t('report.edit') }}
             </button>
           </div>
+          <Transition name="thread"><span v-if="from" class="catch-thread" aria-hidden="true"><i /></span></Transition>
         </div>
         <p v-if="detail?.description" class="desc muted" :title="detail.description">{{ detail.description }}</p>
 
@@ -548,8 +648,13 @@ const notesOpen = ref(false)
               <button v-if="warnings.length" type="button" class="mini notesbtn" :aria-expanded="notesOpen" aria-controls="rv-notes" @click="notesOpen = !notesOpen">
                 <TriangleAlert :size="12" /> {{ $t('report.notes', { n: warnings.length }, warnings.length) }}
               </button>
-              <span v-if="busy" class="status muted"><LoaderCircle :size="12" class="spin" /> {{ $t('report.rendering') }}</span>
-              <span class="sr-only" role="status" aria-live="polite">{{ busy ? $t('report.rendering') : announce }}</span>
+              <span v-if="from" class="status from"><Clock :size="12" aria-hidden="true" /> {{ $t('recall.pages', { time: from }) }}</span>
+              <span v-else-if="busy" class="status muted"><LoaderCircle :size="12" class="spin" /> {{ $t('report.rendering') }}</span>
+              <span v-else-if="outdated" class="status outdated" role="status" :title="outdated.message">
+                <TriangleAlert :size="12" aria-hidden="true" /> <span>{{ $t('recall.oldPages', { time: outdated.time }) }}</span>
+                <button type="button" class="mini" @click="renderScreen()">{{ $t('report.tryAgain') }}</button>
+              </span>
+              <span class="sr-only" role="status" aria-live="polite">{{ from ? announce : busy ? $t('report.rendering') : announce }}</span>
             </div>
 
             <div class="zoom">
@@ -592,7 +697,9 @@ const notesOpen = ref(false)
               :pages="screen.pages"
               :hotspots="screen.hotspots"
               :zoom="zoom"
-              :busy="busy || loading"
+              :busy="(busy && !from) || loading"
+              :dissolve="dissolve"
+              :at-once="!!from"
               :definition="detail?.content ?? null"
               :label="detail ? $t('report.pagesOf', { name: detail.name }) : ''"
               @hotspot="onHotspot"
@@ -669,7 +776,16 @@ const notesOpen = ref(false)
   display: flex; flex-direction: column; gap: 10px; min-height: 0;
   height: calc(100dvh - 52px - 44px); min-height: 460px;
 }
-.page-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.page-head { position: relative; display: flex; align-items: center; gap: 12px; min-width: 0; }
+.status.from { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.status.outdated { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; min-width: 0; color: var(--warning); white-space: nowrap; }
+/* rendering again behind what is shown: a thread under the header, in the gap, so nothing moves */
+.catch-thread { position: absolute; left: 0; right: 0; bottom: -6px; height: 2px; border-radius: 1px; overflow: hidden; pointer-events: none; background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.catch-thread i { position: absolute; inset: 0 auto 0 0; width: 30%; border-radius: inherit; background: linear-gradient(90deg, transparent, var(--accent) 60%, var(--accent)); animation: catch-run 1.05s var(--ease-in-out, ease-in-out) infinite; }
+@keyframes catch-run { from { transform: translateX(-100%); } to { transform: translateX(335%); } }
+.thread-leave-active { transition: opacity 0.3s ease 0.05s; }
+.thread-leave-to { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .catch-thread i { animation: none; width: 100%; opacity: 0.5; } }
 .page-head h1 { min-width: 0; flex: 0 1 auto; }
 .page-head h1 svg { flex-shrink: 0; color: var(--accent); }
 .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -20,6 +20,9 @@ export interface TileSlot {
   waiting: false | 'same' | 'new'
   /** why the numbers on screen are not fresh: they stay, and the tile says so */
   trouble: string | null
+  /** the numbers of the last time the dashboard was open (screenCache.ts): the tile says from when,
+   *  until its answer comes */
+  before?: true
 }
 export type TileSlots = Record<string, TileSlot>
 
@@ -27,6 +30,17 @@ export const hasNumbers = (slot: Pick<TileSlot, 'answer'>) => !!slot.answer && !
 
 export function emptySlots(ids: string[]): TileSlots {
   return Object.fromEntries(ids.map((id) => [id, { answer: null, asked: 0, waiting: false, trouble: null }]))
+}
+
+/** The tiles as they were left, to be asked again: nothing on its way, and the numbers said to be old. */
+export function recalledSlots(slots: TileSlots): TileSlots {
+  return Object.fromEntries(Object.entries(slots).map(([id, slot]) =>
+    [id, { ...slot, asked: 0, waiting: false, trouble: null, ...(hasNumbers(slot) ? { before: true as const } : {}) }]))
+}
+/** A read that failed: what stays on screen says why, and is no longer awaited. */
+function staying(slot: TileSlot, trouble: string): TileSlot {
+  const { before: _from, ...rest } = slot
+  return { ...rest, waiting: false, trouble }
 }
 
 /** Request `seq` asks for these tiles. `changed`: another question, which the numbers on screen
@@ -62,7 +76,7 @@ export function tookAnswer(slots: TileSlots, seq: number, tiles: Record<string, 
     if (!answer) {
       next[id] = { ...slot, waiting: false }
     } else if ('error' in answer && (opts.keep || opts.still?.includes(id)) && hasNumbers(slot) && KEPT_THROUGH.has(answer.code)) {
-      next[id] = { ...slot, waiting: false, trouble: answer.error }
+      next[id] = staying(slot, answer.error)
     } else {
       const read = 'error' in answer ? null : answer.computed_at
       next[id] = { answer: sameNumbers(slot.answer, answer) ? slot.answer : answer, read, asked: seq, waiting: false, trouble: null }
@@ -77,7 +91,7 @@ export function tookFailure(slots: TileSlots, seq: number, message: string, opts
   for (const [id, slot] of Object.entries(slots)) {
     if (slot.asked !== seq) continue
     next[id] = (opts.keep || opts.still?.includes(id)) && hasNumbers(slot)
-      ? { ...slot, waiting: false, trouble: message }
+      ? staying(slot, message)
       : { answer: { error: message, code: 'request' }, asked: seq, waiting: false, trouble: null }
   }
   return next

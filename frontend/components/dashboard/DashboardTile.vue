@@ -4,6 +4,8 @@
 // for a new question dim the old ones (they are not its answer); read again they stay as they
 // are, with their time. Motion only for that state, and not with reduced motion. An AI comment
 // (TileComment) has an answer of its own, which the numbers do not wait for.
+// Numbers of the last time the page was open say their time until the new ones come; those that
+// differ then dissolve in, the others stay still.
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Clock, EyeOff, LoaderCircle, Lock, RefreshCw, TriangleAlert } from 'lucide-vue-next'
@@ -17,6 +19,7 @@ import type { CommentSlot } from '~/composables/dashboardComments'
 import { tileStyleOf } from '~/composables/dashboardStyle'
 import { compactFigure } from '~/composables/kpiFit'
 import { tileStates, type TileSlot } from '~/composables/dashboardTiles'
+import { clockOf } from '~/composables/screenCache'
 import { useFormat } from '~/composables/useFormat'
 import type { TileNumbers } from '~/composables/useDashboards'
 
@@ -41,7 +44,7 @@ const emit = defineEmits<{
   (e: 'ask-comment'): void
 }>()
 
-const { t, te } = useI18n()
+const { t, te, locale } = useI18n()
 const fmtx = useFormat()
 const state = computed(() => tileStates(props.entry))
 const answer = computed(() => props.entry.answer)
@@ -90,6 +93,14 @@ const staleTime = computed(() => {
   const at = props.entry.read ?? numbers.value?.computed_at
   return at ? fmtx.dateTime(at, { seconds: true }) : ''
 })
+const from = computed(() => (props.entry.before && props.tile.dataset ? clockOf(props.entry.read ?? numbers.value?.computed_at, locale.value) : ''))
+const body = ref<HTMLElement | null>(null)
+watch(() => props.entry, (now, was) => {
+  // only what is new dissolves in: the same numbers are the same object, and stay as they are
+  if (was.before && !now.before && now.answer !== was.answer) {
+    body.value?.animate?.([{ opacity: 0.15 }, { opacity: 1 }], { duration: 260, easing: 'ease-out' })
+  }
+})
 const kpiChange = computed(() => (numbers.value?.change
   ? { ratio: numbers.value.change.ratio, text: '', shown: numbers.value.change.text }
   : null))
@@ -114,6 +125,11 @@ const chosenColumns = computed(() => clicksOfTile(props.clicks ?? [], props.tile
     <header v-if="headed" class="thead">
       <h2 :id="headingId" :title="title">{{ title }}</h2>
     </header>
+    <Transition name="from">
+      <p v-if="from" class="from" :class="{ headed }" :title="$t('recall.tileFrom', { time: from })">
+        <Clock :size="11" aria-hidden="true" /> <span aria-hidden="true">{{ from }}</span><span class="sr-only">{{ $t('recall.tileFrom', { time: from }) }}</span>
+      </p>
+    </Transition>
     <p v-if="showStale" class="stale" :class="{ over: !headed }" role="status" :title="$t('dashboard.staleTitle', { error: state.trouble! })">
       <Clock :size="11" aria-hidden="true" /> <span>{{ $t('dashboard.staleFrom', { time: staleTime }) }}</span>
     </p>
@@ -122,7 +138,7 @@ const chosenColumns = computed(() => clicksOfTile(props.clicks ?? [], props.tile
       <EyeOff :size="11" aria-hidden="true" /> <span>{{ $t('dashboard.noRowsVisible') }}</span>
     </p>
 
-    <div class="tbody">
+    <div ref="body" class="tbody">
       <!-- the first load: the shape of what is coming, in the place it will take -->
       <div v-if="!answer" class="skel" aria-hidden="true">
         <template v-if="kind === 'kpi'">
@@ -224,6 +240,15 @@ const chosenColumns = computed(() => clicksOfTile(props.clicks ?? [], props.tile
 .norows svg { flex-shrink: 0; }
 /* both in the corner of a card with no title: one under the other */
 .stale.over + .norows.over { top: 30px; }
+/* in the corner, over the card: it takes no room, so nothing moves when it goes */
+.from {
+  position: absolute; z-index: 3; top: 6px; right: 7px; margin: 0; display: flex; align-items: center; gap: 4px; padding: 1px 6px;
+  font-size: 10.5px; line-height: 15px; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--muted);
+  background: var(--panel-2); border: 1px solid var(--border-soft); border-radius: var(--radius-small);
+}
+.from.headed { top: 8px; }
+.from-leave-active { transition: opacity 0.22s ease; }
+.from-leave-to { opacity: 0; }
 .norows.over { position: absolute; top: 8px; right: 10px; margin: 0; z-index: 2; max-width: calc(100% - 20px); }
 .stale span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stale svg { flex-shrink: 0; }

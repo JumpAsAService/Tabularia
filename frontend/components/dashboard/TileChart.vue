@@ -47,6 +47,9 @@ onMounted(() => {
     resizing.observe(box.value)
   }
   if (near.value || !box.value) return
+  // in the window already: drawn now, not a frame after (a dashboard opened again is full at once)
+  const at = box.value.getBoundingClientRect()
+  if (at.top < window.innerHeight && at.bottom > 0 && at.width) { near.value = true; return }
   watching = new IntersectionObserver((entries) => {
     if (!entries.some((e) => e.isIntersecting)) return
     near.value = true
