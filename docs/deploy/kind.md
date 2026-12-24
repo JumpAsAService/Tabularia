@@ -635,8 +635,14 @@ CREATE NAMED COLLECTION tabularia_s3 AS
 ```
 
 The *named collection* keeps the bucket's keys inside ClickHouse, so they never travel
-in the queries Tabularia sends. Tabularia is better given a user of its own than the
-administrator; these grants are enough for it:
+in the queries Tabularia sends.
+
+The statement itself carries the keys, though, and ClickHouse writes the statements it runs in its own
+log (`system.query_log`, and the server's log file), where whoever may read them finds the keys. On a server
+of yours, declare the collection in its configuration instead, with the keys from the environment
+(`<named_collections>`, `from_env`); on a managed service, use keys that open this bucket only.
+
+Tabularia is better given a user of its own than the administrator; these grants are enough for it:
 
 ```sql
 GRANT CREATE TEMPORARY TABLE, S3 ON *.* TO `<clickhouse-user>`;

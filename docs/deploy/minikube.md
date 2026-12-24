@@ -404,6 +404,11 @@ The *named collection* keeps the bucket's keys inside ClickHouse, so they never 
 in the queries Tabularia sends. If the user Tabularia signs in with is not the
 administrator, also run `GRANT NAMED COLLECTION ON tabularia_s3 TO <clickhouse-user>;`.
 
+The statement itself carries the keys, though, and ClickHouse writes the statements it runs in its own
+log (`system.query_log`, and the server's log file), where whoever may read them finds the keys. On a server
+of yours, declare the collection in its configuration instead, with the keys from the environment
+(`<named_collections>`, `from_env`); on a managed service, use keys that open this bucket only.
+
 **2. In `my-values.yaml`**, remove the `# ` at the start of the `clickhouse:` block and of
 the `clickhousePassword` line, keeping the spaces after it so each line starts where its
 neighbours do. Fill in the host, the user, the password, and as `s3Endpoint` the same
