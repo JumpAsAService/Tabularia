@@ -1,49 +1,123 @@
-// Global toasts: transient success/error notifications that appear at the bottom right
-// and disappear by themselves. State shared through useState (one queue for the app);
-// the rendering is in components/ui/ToastHost.vue (app.vue).
+// Global toasts: notifications at the bottom right, on which one can act («Undo», «Open»).
+// State shared through useState (one queue for the app); the rendering, and what holds their
+// time still, is in components/ui/ToastHost.vue (app.vue).
+import { countdown, overflowing, pause, remaining, resume, type Countdown } from '~/composables/toastClock'
+
+export type ToastKind = 'success' | 'error' | 'warning' | 'info'
+
+export interface ToastAction { label: string; run: () => void }
+
+export interface ToastOptions {
+  /** a toast that speaks for a recurring situation: a new one with the same key replaces it */
+  key?: string
+  ttlMs?: number
+  action?: ToastAction
+  /** told once, when the toast goes: by its action, by hand, or by itself */
+  onClose?: (why: ToastEnd) => void
+}
+export type ToastEnd = 'action' | 'closed' | 'timeout'
 
 export interface Toast {
   id: number
-  kind: 'success' | 'error' | 'warning' | 'info'
+  kind: ToastKind
   message: string
-  // a toast that speaks for a recurring situation: a new one with the same key replaces it
-  // instead of piling up beside it
   key?: string
+  actionLabel?: string
+  /** how long it stays, in ms; 0 = until it is closed */
+  ttl: number
+  /** raised when it is replaced: its time starts again */
+  seq: number
 }
 
 let nextId = 1
+// functions and timers live beside the state, in the browser only: the state is serialized
+const extras = new Map<number, { run?: () => void; onClose?: (why: ToastEnd) => void }>()
+const clocks = new Map<number, Countdown>()
 const timers = new Map<number, ReturnType<typeof setTimeout>>()
+const holds = new Set<string>()
+const ends = new Map<number, (why: ToastEnd) => void>()
+
+/** What is left of a toast's time, in ms. */
+export const toastLeft = (id: number) => {
+  const c = clocks.get(id)
+  return c ? remaining(c, Date.now()) : 0
+}
 
 export function useToast() {
   const toasts = useState<Toast[]>('toasts', () => [])
+  const held = useState<boolean>('toasts-held', () => false)
 
-  function dismiss(id: number) {
-    toasts.value = toasts.value.filter((t) => t.id !== id)
+  function stop(id: number) {
     clearTimeout(timers.get(id))
     timers.delete(id)
   }
+  function run(id: number) {
+    stop(id)
+    const c = clocks.get(id)
+    if (!c || holds.size) return
+    const going = resume(c, Date.now())
+    clocks.set(id, going)
+    timers.set(id, setTimeout(() => ends.get(id)?.('timeout'), remaining(going, Date.now())))
+  }
 
-  function push(kind: Toast['kind'], message: string, ttlMs?: number, key?: string) {
+  function dismiss(id: number, why: ToastEnd = 'closed') {
+    const x = extras.get(id)
+    toasts.value = toasts.value.filter((t) => t.id !== id)
+    stop(id)
+    clocks.delete(id)
+    extras.delete(id)
+    ends.delete(id)
+    x?.onClose?.(why)
+  }
+
+  /** The toast's own action: done once, and the toast goes. */
+  function act(id: number) {
+    const fn = extras.get(id)?.run
+    dismiss(id, 'action')
+    fn?.()
+  }
+
+  /** Holds every toast's time still while there is a reason to (a pointer on them, the focus, a hidden tab). */
+  function hold(reason: string, on: boolean) {
+    if (on === holds.has(reason)) return
+    if (on) holds.add(reason)
+    else holds.delete(reason)
+    held.value = holds.size > 0
+    for (const [id, c] of clocks) {
+      if (holds.size) { stop(id); clocks.set(id, pause(c, Date.now())) } else run(id)
+    }
+  }
+
+  function show(kind: ToastKind, message: string, o: ToastOptions = {}): number {
+    // the same error twice is one error
+    const key = o.key ?? (kind === 'error' ? `error ${message}` : undefined)
     const same = key ? toasts.value.find((t) => t.key === key) : undefined
     const id = same?.id ?? nextId++
-    toasts.value = same
-      ? toasts.value.map((t) => (t.id === id ? { ...t, kind, message } : t))
-      : [...toasts.value, { id, kind, message, key }]
-    // the errors stay longer: they must be read, not glimpsed
-    const ttl = ttlMs ?? (kind === 'error' ? 6500 : kind === 'warning' ? 5000 : 3500)
-    if (import.meta.client) {
-      clearTimeout(timers.get(id))
-      timers.set(id, setTimeout(() => dismiss(id), ttl))
-    }
+    // an error stays until it is closed: it must be read, not glimpsed
+    const ttl = o.ttlMs ?? (kind === 'error' ? 0 : o.action ? 6000 : kind === 'warning' ? 5000 : 3500)
+    const toast: Toast = { id, kind, message, key, actionLabel: o.action?.label, ttl, seq: (same?.seq ?? 0) + 1 }
+    toasts.value = same ? toasts.value.map((t) => (t.id === id ? toast : t)) : [...toasts.value, toast]
+    if (!import.meta.client) return id
+    extras.set(id, { run: o.action?.run, onClose: o.onClose })
+    ends.set(id, (why) => dismiss(id, why))
+    stop(id)
+    if (ttl) { clocks.set(id, countdown(ttl)); run(id) } else clocks.delete(id)
+    const old = overflowing(toasts.value)
+    if (old) dismiss(old.id, 'timeout')
+    return id
   }
 
   return {
     toasts,
+    held,
+    show,
+    act,
+    hold,
     dismiss,
-    success: (message: string) => push('success', message),
-    error: (message: string) => push('error', message),
+    success: (message: string, o?: ToastOptions) => show('success', message, o),
+    error: (message: string, o?: ToastOptions) => show('error', message, o),
     // warnings: something to know, not to fix
-    warning: (message: string, key?: string) => push('warning', message, undefined, key),
-    info: (message: string) => push('info', message),
+    warning: (message: string, key?: string) => show('warning', message, { key }),
+    info: (message: string, o?: ToastOptions) => show('info', message, o),
   }
 }

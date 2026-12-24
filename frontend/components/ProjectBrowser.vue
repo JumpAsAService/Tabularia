@@ -876,7 +876,7 @@ async function moveRow(row: Row, target: number | null) {
       folderPaths.load(true) // the paths under this folder changed
     }
     const folder = projects.value.find((p) => p.id === target)?.name ?? `#${target}`
-    toast.success(t('projectBrowser.movedTo', { name: row.name, folder }))
+    toast.success(t('projectBrowser.movedTo', { name: row.name, folder }), { action: { label: t('toastLive.openFolder'), run: () => navigateTo(`/explore?folder=${target}`) } })
   } catch (e) {
     toast.error(errMessage(e))
   }

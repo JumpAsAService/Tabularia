@@ -111,6 +111,9 @@ async function setProductionEngine(f: FlowSummary, value: string, select?: HTMLS
   }
 }
 
+// what a toast about a run offers: it works from whatever page one has gone to
+const seeRuns = () => ({ label: t('toastLive.seeRuns'), run: () => { navigateTo('/runs') } })
+
 // runs the DAG at once with the production engine (as the scheduler would)
 const runningProd = ref<number | null>(null)
 // a flow never published runs nothing from here: the gateway answers 409 anyway
@@ -124,7 +127,7 @@ async function runProduction(f: FlowSummary) {
   runningProd.value = f.id
   try {
     const r = await flowsApi.runNow(f.id, 'production')
-    toast.success(t('flows.runProdStarted', { id: r.run_id }))
+    toast.success(t('flows.runProdStarted', { id: r.run_id }), { action: seeRuns() })
     items.value = items.value.map((x) => (x.id === f.id ? { ...x, last_run_status: 'PENDING' } : x))
     followed.set(r.run_id, f.id)
     follow(true)
@@ -165,8 +168,8 @@ function follow(fresh = false) {
       followed.delete(runId)
       const name = items.value.find((x) => x.id === flowId)?.name ?? ''
       items.value = items.value.map((x) => (x.id === flowId ? { ...x, last_run_status: run.status } : x))
-      if (run.status === 'SUCCESS') toast.success(t('flows.runProdDone', { name, id: runId }))
-      else toast.error(t('flows.runProdFailed', { name, id: runId, error: knownError(run.error, t) || run.error || run.status }))
+      if (run.status === 'SUCCESS') toast.success(t('flows.runProdDone', { name, id: runId }), { action: seeRuns() })
+      else toast.error(t('flows.runProdFailed', { name, id: runId, error: knownError(run.error, t) || run.error || run.status }), { action: seeRuns() })
       if (detail[flowId]) fetchDetail(flowId)
     }
     follow()
