@@ -2,7 +2,8 @@
 // A canvas edge with a removal affordance: a «×» in the middle, visible when the edge is
 // selected or under the pointer. The stroke is Vue Flow's (BaseEdge), so the `animated`
 // and `edge-seq` classes keep governing colour and dashes; the editor does the real
-// removal (inject).
+// removal (inject). Near its two ends a small grip says that each can be taken elsewhere:
+// it lies under Vue Flow's own (invisible) anchor, which is what the hand takes.
 import { computed, inject, ref, type Ref } from 'vue'
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, type Position } from '@vue-flow/core'
 import { X } from 'lucide-vue-next'
@@ -22,6 +23,7 @@ const props = defineProps<{
   markerEnd?: string
   style?: Record<string, any>
   selected?: boolean
+  updatable?: boolean | string
 }>()
 // two roots (stroke + label): the undeclared attributes have nowhere to fall
 defineOptions({ inheritAttrs: false })
@@ -45,6 +47,10 @@ const visible = computed(() => !!props.selected || hoveredEdge.value === props.i
 
 <template>
   <BaseEdge :id="id" :path="path[0]" :marker-end="markerEnd" :style="style" />
+  <template v-if="updatable">
+    <circle class="edge-grip of-source" :class="{ 'is-visible': visible }" :cx="sourceX + 9" :cy="sourceY" r="4" />
+    <circle class="edge-grip of-target" :class="{ 'is-visible': visible }" :cx="targetX - 9" :cy="targetY" r="4" />
+  </template>
   <EdgeLabelRenderer>
     <button
       class="edge-remove nodrag nopan"
@@ -84,7 +90,20 @@ const visible = computed(() => !!props.selected || hoveredEdge.value === props.i
 .edge-remove.is-selected { border-color: var(--accent); color: var(--text); }
 .edge-remove:hover { border-color: var(--danger); color: var(--danger); background: var(--panel-2); box-shadow: var(--shadow-1); }
 .edge-remove:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; opacity: 1; pointer-events: all; }
-@media (prefers-reduced-motion: reduce) {
-  .edge-remove { transition: none; }
+.edge-grip {
+  fill: var(--panel); stroke: var(--accent); stroke-width: 1.6; opacity: 0; pointer-events: none;
+  transform-box: fill-box; transform-origin: center;
+  transition: opacity var(--dur-2), scale var(--dur-2) var(--ease-out), fill var(--dur-2);
 }
+.edge-grip.is-visible { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .edge-remove, .edge-grip { transition: none; }
+}
+</style>
+<style>
+/* the anchor under the pointer is Vue Flow's: its grip answers */
+.vue-flow__edge.updating .vue-flow__edge-path { stroke: var(--accent); }
+.vue-flow__edge:has(.vue-flow__edgeupdater-source:hover) .edge-grip.of-source,
+.vue-flow__edge:has(.vue-flow__edgeupdater-target:hover) .edge-grip.of-target { scale: 1.5; fill: var(--accent); }
+.vue-flow__edgeupdater { cursor: grab; }
 </style>

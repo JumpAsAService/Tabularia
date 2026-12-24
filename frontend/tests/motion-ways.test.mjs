@@ -66,8 +66,8 @@ test('a flow found published wears no tick; the light of a connection is on the 
   const s = read('components/FlowEditor.vue')
   assert.equal(s.match(/justPublished\.value = true/g).length, 1)
   assert.ok(s.indexOf('justPublished.value = true') > s.indexOf('async function confirmPublish'))
-  const f = s.slice(s.indexOf('onConnect((conn'), s.indexOf('function autolinkRefreshToSource'))
-  assert.match(f, /waveAlong\(getEdges\.value\.filter\(\(e\) => e\.id === `e-\$\{conn\.source\}-\$\{handle\}-\$\{conn\.target\}`\)/)
+  const f = s.slice(s.indexOf('function linkNodes('), s.indexOf('function autolinkRefreshToSource'))
+  assert.match(f, /const id = `e-\$\{source\}-\$\{targetHandle \|\| 'left'\}-\$\{target\}`[\s\S]{0,1500}waveAlong\(getEdges\.value\.filter\(\(e\) => e\.id === id\)/)
 })
 
 test('the mark leaves only once the sign-in went well, before the page changes', () => {

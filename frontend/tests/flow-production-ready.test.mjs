@@ -139,7 +139,7 @@ test('a flow from Git is read-only in the editor', () => {
     assert.ok(at > 0, fn)
     assert.match(editor.slice(at, at + 400), /deniedToGit\(\)/, fn)
   }
-  assert.match(editor, /onConnect\(\(conn: Connection\) => \{\n  if \(deniedToGit\(\)\) return/)
+  assert.match(editor, /function linkNodes\([^\n]*LinkMade\) \{\n  if \(deniedToGit\(\)\) return/)
   assert.match(editor, /:read-only="observerOnly \|\| gitManaged"/)
   assert.match(editor, /flowEditor\.gitSaveHint/)
   assert.match(editor, /flowEditor\.gitManagedBranch/)

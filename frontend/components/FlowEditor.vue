@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, watch, nextTick, onBeforeUnmount, onMounted, onUnmounted, provide, shallowRef, toRaw, defineAsyncComponent } from 'vue'
 import { VueFlow, useVueFlow } from '@vue-flow/core'
-import type { Node, Connection } from '@vue-flow/core'
+import type { Node } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Controls, ControlButton } from '@vue-flow/controls'
 import { MiniMap } from '@vue-flow/minimap'
@@ -25,6 +25,8 @@ import { useAppInfo } from '~/composables/useAppInfo'
 import type { NodeStats } from '~/composables/useNodeStats'
 // explicit import: in the container new components are not scanned
 import FlowEdge from '~/components/edges/FlowEdge.vue'
+import LinkThread from '~/components/edges/LinkThread.vue'
+import LinkPicker from '~/components/ui/LinkPicker.vue'
 import ScriptNode from '~/components/nodes/ScriptNode.vue'
 import ContainerNode from '~/components/nodes/ContainerNode.vue'
 import ModelNode from '~/components/nodes/ModelNode.vue'
@@ -64,6 +66,8 @@ import { motionPress } from '~/composables/lastPress'
 import { reducedMotion, useNodeSlide } from '~/composables/useNodeSlide'
 import { planStep, chainNeighbour, upstreamEdgeIds, flowEndIds, openingViewport, FLOW_STEP_X, type ChainNode, type ChainEdge, type StepOptions, type Walk } from '~/composables/flowChain'
 import { createFlowHistory } from '~/composables/useFlowHistory'
+import { linkReplaces, isSequenceHandle } from '~/composables/flowLinks'
+import { useFlowLink, type LinkDrop, type LinkMade } from '~/composables/useFlowLink'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { opensAnotherFlow } from '~/composables/editorAddress'
 import Modal from '~/components/ui/Modal.vue'
@@ -106,6 +110,7 @@ const route = useRoute()
 const router = useRouter()
 const bucket = useRuntimeConfig().public.bucket as string
 
+const flowStore = useVueFlow()
 const {
   getNodes,
   getEdges,
@@ -117,7 +122,6 @@ const {
   removeEdges,
   updateNodeData,
   findNode,
-  onConnect,
   onNodeClick,
   onPaneClick,
   onPaneContextMenu,
@@ -147,7 +151,7 @@ const {
   elementsSelectable,
   onNodeDragStart,
   onNodesInitialized,
-} = useVueFlow()
+} = flowStore
 
 // A node someone adds arrives (`.node-new` in main.css: a short fade and growth, once); a
 // flow that loads is set whole with setNodes and stands there at once. The class is not
@@ -1476,44 +1480,107 @@ function removeEdgeById(id: string) {
 }
 provide('flowEdgeRemove', removeEdgeById)
 
-onConnect((conn: Connection) => {
+// ── Linking two steps by hand ─────────────────────────────────────────────
+// The gesture (what may be linked, the lights, the magnet, the thread) is composables/useFlowLink.ts
+// and components/edges/LinkThread.vue; here is what it comes to.
+const canvasEl = ref<HTMLElement | null>(null)
+const link = useFlowLink(flowStore, canvasEl, { begin: () => history.flush(), link: linkNodes, step: openMenuOnThread })
+
+/** An edge drawn, or one whose end was taken elsewhere (`moving`): one change, one step of the history. */
+function linkNodes({ source, target, sourceHandle, targetHandle, moving }: LinkMade) {
   if (deniedToGit()) return
-  const seqSource = (conn.sourceHandle as string) === 'seq-out'
-  const seqTarget = (conn.targetHandle as string) === 'seq-in'
-  // the SEQUENCE edges connect only seq-out (right) → seq-in (left): a source/data entry has
-  // no sequence socket, so no mixing with the data
-  if (seqSource !== seqTarget) {
-    setStatus(t('flowEditor.seqConnectError'), 'error')
-    return
-  }
-  const handle = (conn.targetHandle as string) || 'left'
-  // data: one edge per (target, handle). Sequence: several predecessors are valid
-  // (fan-in), only an identical duplicate edge is removed.
-  const dup = getEdges.value.filter((e) =>
-    seqTarget
-      ? e.source === conn.source && e.target === conn.target && (e.targetHandle as string) === 'seq-in'
-      : e.target === conn.target && ((e.targetHandle as string) || 'left') === handle,
-  )
-  if (dup.length) removeEdges(dup.map((e) => e.id))
-  addEdges({
-    id: `e-${conn.source}-${handle}-${conn.target}`,
-    source: conn.source!,
-    target: conn.target!,
-    sourceHandle: conn.sourceHandle ?? undefined,
-    targetHandle: conn.targetHandle ?? undefined,
-    class: seqTarget ? 'edge-seq' : undefined,
+  const seq = isSequenceHandle(targetHandle)
+  const old = getEdges.value.find((e) => e.id === moving)
+  const id = `e-${source}-${targetHandle || 'left'}-${target}`
+  // data: one edge per input. Sequence: several predecessors are valid, only a twin is removed
+  const gone = new Set([...linkReplaces(chainEdges(), { source, target, targetHandle }), ...(old ? [old.id] : [])])
+  if (gone.size) removeEdges([...gone])
+  addEdges({ id, source, target, sourceHandle: sourceHandle ?? undefined, targetHandle: targetHandle ?? undefined, class: seq ? 'edge-seq' : undefined })
+  // the two are joined: the input takes the thread, and a light goes along the new edge once it is drawn
+  requestAnimationFrame(() => {
+    waveAlong(getEdges.value.filter((e) => e.id === id), 'var(--accent)', [source])
+    beat(target, targetHandle)
   })
-  // the two are joined: a light goes along the new edge, once it is drawn
-  requestAnimationFrame(() => waveAlong(getEdges.value.filter((e) => e.id === `e-${conn.source}-${handle}-${conn.target}`), 'var(--accent)', [conn.source!]))
-  if (!seqTarget) {
-    // only the DATA edges change the columns downstream; the sequence does not
-    invalidateColumns()
-    invalidateStats(conn.target!)
-    refreshForNode(conn.target!)
-  } else {
-    autolinkRefreshToSource(conn.source!, conn.target!)
+  if (seq) return autolinkRefreshToSource(source, target)
+  // only the DATA edges change the columns downstream; the sequence does not
+  invalidateColumns()
+  invalidateStats(target)
+  if (old && old.target !== target) invalidateStats(old.target)
+  // what is on screen after it is the node that was linked: its settings, its rows, the canvas' selection
+  if (selectedId.value !== target) {
+    selectedId.value = target
+    selectOnCanvas(target)
   }
-})
+  refreshForNode(target)
+}
+/** The handle that has just taken an edge, once. */
+function beat(nodeId: string, handle: string | null) {
+  if (reducedMotion()) return
+  link.handleEl(nodeId, handle, 'target')?.animate(
+    [{ scale: 1.75, boxShadow: '0 0 0 4px color-mix(in srgb, var(--accent) 45%, transparent)' }, { scale: 1, boxShadow: '0 0 0 9px transparent' }],
+    { duration: 260, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' },
+  )
+}
+
+// A thread let go on the empty canvas: the menu of steps opens there, with the thread still held, and
+// the step chosen is born at its end, linked already.
+let threadDrop: LinkDrop | null = null
+function openMenuOnThread(drop: LinkDrop): boolean {
+  if (loadBlocked.value || !shortcutItems.value.length || !canvasEl.value || deniedToGit()) return false
+  setQuickActions(null)
+  threadDrop = drop
+  quickMenu.value?.show(drop.screen, canvasBounds())
+  return true
+}
+// about half a node's height: its handle comes to stand where the thread ends
+const NODE_HALF = 34
+const NODE_WIDE = 176
+function addStepOnThread(opType: string, { from, at }: LinkDrop) {
+  const near = findNode(from.node)
+  if (!near) return link.done()
+  const box = near.parentNode ? findNode(near.parentNode) : undefined
+  const forward = from.type === 'source'
+  const place = { x: at.x - (forward ? 0 : NODE_WIDE) - (box?.position.x ?? 0), y: at.y - NODE_HALF - (box?.position.y ?? 0) }
+  // let go nearly in line with the step it comes from: in line
+  if (Math.abs(place.y - near.position.y) < 20) place.y = near.position.y
+  if (box) { // a step of a loop stands in its box, under its title
+    place.x = Math.max(8, Math.min(place.x, box.dimensions.width - NODE_WIDE - 8))
+    place.y = Math.max(44, Math.min(place.y, box.dimensions.height - 2 * NODE_HALF - 8))
+  }
+  let id: string | null
+  if (forward) id = addStep(near.id, opType, defaultParams(opType), { branch: true, at: place })
+  else {
+    // pulled out of an input: the step is one more before it, reading what the input read
+    const read = getEdges.value.find((e) => e.target === near.id && (e.targetHandle || 'left') === (from.handle || 'left'))
+    if (read) id = addStep(read.source, opType, defaultParams(opType), { edgeId: read.id, at: place })
+    else {
+      history.flush()
+      id = `op-${++opCounter}`
+      addNodes({ id, type: 'operation', position: place, ...(box ? { parentNode: box.id, extent: 'parent' as const } : {}), data: { opType, params: defaultParams(opType) } })
+      addEdges({ id: `e-${id}-${from.handle || 'left'}-${near.id}`, source: id, target: near.id, sourceHandle: 'out', targetHandle: from.handle ?? undefined })
+      invalidateStats(near.id, true)
+      selectedId.value = id
+      refreshForNode(id)
+      nextTick(() => selectOnCanvas(id!))
+    }
+  }
+  if (!id) return link.back()
+  link.landed(id, () => beat(forward ? id! : near.id, forward ? 'left' : from.handle))
+}
+
+// The same from the keyboard («c»): the steps the selected one may be linked to, in a list; the one
+// the list is on is lit on the canvas, with its thread drawn.
+const linkPicker = ref<InstanceType<typeof LinkPicker> | null>(null)
+function openLinkPicker() {
+  const id = selectedId.value
+  if (!id || !findNode(id) || opening.value !== 'ready' || gitManaged.value) { if (id) deniedToGit(); return }
+  if (!linkPicker.value?.show(id)) setStatus(t('flowLink.nowhere', { name: nodeName(id) }), 'info')
+}
+/** Which words name a node's two inputs (`flowLink.input`). */
+const inputKind = (id: string) => {
+  const n = findNode(id)
+  return n?.type === 'foreach' ? 'foreach' : n?.data?.opType === 'union' ? 'union' : 'join'
+}
 
 // Connecting «Refresh datasource → Source» sets the source's datasource on the Refresh
 // (only when it is a DATABASE datasource, the only refreshable ones), so the edge really
@@ -1841,7 +1908,6 @@ function addOperation() {
 // click was; on a node, it selects that node first. A choice creates the operation AT the
 // click, linked from the selected node as «+» links it. The choices are the person's
 // (GET/PUT /users/me/flow-shortcuts), the defaults until they choose.
-const canvasEl = ref<HTMLElement | null>(null)
 const quickMenu = ref<InstanceType<typeof FlowQuickMenu> | null>(null)
 const savedShortcuts = ref<string[] | null>(null)
 const shortcutsOpen = ref(false)
@@ -1881,6 +1947,7 @@ function openQuickMenu(ev: MouseEvent, onNode?: string) {
   quickParent = beside ?? selectedId.value
   quickBeside = !!beside
   setQuickActions(beside)
+  threadDrop = null
   quickMenu.value?.show({ x: ev.clientX, y: ev.clientY }, canvasBounds())
 }
 // Without a pointer on the canvas (the Menu key, Shift+F10, «+ Operation») the menu opens
@@ -1898,6 +1965,7 @@ function openQuickMenuBeside(parentId: string | null, keyboard = false) {
   quickParent = parent?.id ?? null
   quickBeside = !!parent
   setQuickActions(parent?.id)
+  threadDrop = null
   quickMenu.value?.show({ x: p.left + x + quickAt.x * zoom, y: p.top + y + quickAt.y * zoom }, canvasBounds(), keyboard)
 }
 function openQuickMenuFromKeyboard() {
@@ -1962,6 +2030,8 @@ function onQuickAction(id: ModelActionId) {
 }
 
 function onQuickMenuClose(reason: string) {
+  threadDrop = null
+  link.back() // nothing was chosen for it: the thread goes back
   if (reason === 'escape') canvasEl.value?.focus()
 }
 
@@ -1980,6 +2050,9 @@ function containerAt(position: { x: number; y: number }) {
 // A choice of the menu: a step for the node the menu was opened for, by the chain's rule
 // (`branch`: Shift was held); a free node at the click when there is no such node.
 function addOperationAt(opType: string, branch = false) {
+  const drop = threadDrop
+  threadDrop = null
+  if (drop) return addStepOnThread(opType, drop)
   if (!quickAt) return
   const position = quickAt
   const parent = quickParent ? findNode(quickParent) : undefined
@@ -2043,6 +2116,7 @@ useKeyGroups(() => {
     [`${k.chord(k.alt, '←')} · ${k.chord(k.alt, '→')}`, t('canvasKeys.walk')],
     [`${k.chord(k.alt, '↑')} · ${k.chord(k.alt, '↓')}`, t('canvasKeys.branches')],
     [k.chord(k.shift, '← ↑ → ↓'), t('canvasKeys.move')],
+    ['c', t('flowLink.key')],
     [k.ways({ pc: ['Del'], any: [k.backspace] }), t('canvasKeys.remove')],
     [['C', 'X', 'V'].map((c) => k.chord(k.mod, c)).join(' · '), t('canvasKeys.clipboard')],
     [k.chord(k.mod, 'D'), t('canvasKeys.duplicate')],
@@ -2517,6 +2591,12 @@ function onKeydown(e: KeyboardEvent) {
   if (e.key === 'm' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !inGrid && !e.defaultPrevented) {
     e.preventDefault()
     openQuickMenuFromKeyboard()
+    return
+  }
+  // «c» links the selected node to another, chosen in a list
+  if (e.key === 'c' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.repeat && !inGrid && !e.defaultPrevented && selectedId.value) {
+    e.preventDefault()
+    openLinkPicker()
     return
   }
   if ((e.ctrlKey || e.metaKey) && !e.altKey) {
@@ -4167,13 +4247,19 @@ async function pollTask(id: string) {
         :nodes="initialNodes"
         :default-viewport="kept?.view"
         :nodes-draggable="!held"
-        :nodes-connectable="!held"
+        :nodes-connectable="!held && !gitManaged"
+        :connection-radius="0"
+        :edges-updatable="nodesConnectable && !held && !gitManaged && !observerOnly"
+        :edge-updater-radius="9"
         :min-zoom="0.2"
         :delete-key-code="null"
       >
         <template #edge-default="props">
           <FlowEdge v-bind="props" />
         </template>
+        <!-- the thread being pulled is ours, not Vue Flow's own line -->
+        <template #connection-line />
+        <template #zoom-pane><LinkThread :link="link" :name="nodeName" :kind="inputKind" /></template>
         <template #node-source="props">
           <SourceNode :id="props.id" :data="props.data" />
         </template>
@@ -4264,6 +4350,7 @@ async function pollTask(id: string) {
           :aria-label="$t('flowEditor.miniMapLabel')"
         />
       </VueFlow>
+      <LinkPicker ref="linkPicker" :link="link" :flow="flowStore" :name="nodeFullName" :kind="inputKind" @pick="linkNodes" @reveal="(id: string) => revealNode(id, true)" @close="focusNodeOf(canvasEl, $event)" />
     </div>
 
     <div class="panel" data-tour="editor-panel" :class="{ tabbed: aiReady }">
@@ -4591,7 +4678,7 @@ async function pollTask(id: string) {
         <ChartPanel v-else :columns="preview?.columns ?? []" :query="chartQuery" />
       </div>
     </div>
-    <FlowQuickMenu ref="quickMenu" :items="shortcutItems" :actions="quickActions" @pick="addOperationAt" @action="onQuickAction" @customize="shortcutsOpen = true" @close="onQuickMenuClose" />
+    <FlowQuickMenu ref="quickMenu" :items="shortcutItems" :actions="quickActions" @pick="addOperationAt" @action="onQuickAction" @customize="onQuickMenuClose(''); shortcutsOpen = true" @close="onQuickMenuClose" />
     <FlowShortcutsDialog
       :open="shortcutsOpen"
       :available="operations"

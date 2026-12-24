@@ -203,7 +203,7 @@ test('the editor: nothing is changed, saved, run or computed on a copy not confi
   assert.match(editor, /function deniedToGit\(\): boolean \{\n  if \(opening\.value !== 'ready'\)/) // add, delete, link, paste
   assert.match(editor, /function patchSelected[^\n]+\n  if \(!selectedId\.value \|\| opening\.value !== 'ready'\) return/)
   assert.match(editor, /if \(opening\.value !== 'ready' && deniedToGit\(\)\) return \/\/ never what an old copy says/)
-  assert.match(editor, /:nodes-draggable="!held"\n\s*:nodes-connectable="!held"/)
+  assert.match(editor, /:nodes-draggable="!held"\n\s*:nodes-connectable="!held && /)
   assert.match(editor, /:inert="held"/)
   assert.match(editor, /CLICK_SETTLE_MS\)\), settledIn, versionSettled\(\)\]\)/)
 })
