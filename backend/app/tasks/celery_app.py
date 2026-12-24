@@ -18,7 +18,8 @@ settings = settings_from_env()
 # a worker or beat (not the engine's API, which is how the values arrive) waits for the
 # gateway's values when Valkey has none yet, rather than freezing the environment's
 if os.path.basename(sys.argv[0]).startswith("celery") and {"worker", "beat"} & set(sys.argv[1:]):
-    panel_settings.wait_at_first_start()
+    if not panel_settings.wait_at_first_start():
+        panel_settings.restart_on_late_values()
 # what is read only when a process starts, with the panel's values of that moment
 # (memory and recycling of the children, the beat's intervals): core/panel_settings.py
 start_values = panel_settings.at_start(settings)

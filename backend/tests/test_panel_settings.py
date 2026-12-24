@@ -11,7 +11,10 @@ ClickHouse and BigQuery engines made once).
 import io
 import json
 import os
+import signal
 import sqlite3
+import threading
+from types import SimpleNamespace
 
 import pyarrow.parquet as pq
 import pytest
@@ -405,6 +408,49 @@ def test_no_values_is_written_and_a_starting_worker_waits_for_them(isolated_pane
     isolated_panel_settings.delete(panel_settings.KEY)
     monkeypatch.setattr(panel_settings.time, "sleep", lambda s: None)
     assert panel_settings.wait_at_first_start(maximum=0) is False
+
+
+@pytest.mark.parametrize("component, late, stops", [
+    ("", {"clickhouse_external.host": "ch.example.com"}, True),
+    ("engine", {"clickhouse_external.host": "ch.example.com"}, True),
+    ("engine", {"celery.max_tasks_per_child": 7}, False),  # the workers read it, the API does not
+    ("", {"api.min_interval_seconds": 5}, False),  # applied live
+    ("", {}, False)])
+def test_a_process_started_before_the_gateway_starts_again_when_its_values_come(isolated_panel_settings, monkeypatch,
+                                                                                component, late, stops):
+    """A machine turned on again: the engine and the workers came up first and kept the environment's ClickHouse."""
+    signals, waits = [], []
+    monkeypatch.setattr(panel_settings.os, "kill", lambda pid, sig: signals.append((pid, sig)))
+    stop = threading.Event()
+
+    def nothing_yet(seconds):
+        waits.append(seconds)
+        isolated_panel_settings.set(panel_settings.KEY, json.dumps(late))
+    monkeypatch.setattr(stop, "wait", nothing_yet)
+    assert panel_settings.start_values() == {}
+    panel_settings._wait_for_late_values(component, stop)
+    assert len(waits) == 1
+    assert signals == ([(os.getpid(), signal.SIGTERM)] if stops else [])
+
+
+def test_the_supervisor_of_a_reloaded_process_stops_with_it(isolated_panel_settings, monkeypatch):
+    """`uvicorn --reload` (the development Compose) does not start again a child that ends by itself."""
+    signals = []
+    monkeypatch.setattr(panel_settings.os, "kill", lambda pid, sig: signals.append((pid, sig)))
+    monkeypatch.setattr(panel_settings.multiprocessing, "parent_process", lambda: SimpleNamespace(pid=4321))
+    assert panel_settings.start_values() == {}
+    isolated_panel_settings.set(panel_settings.KEY, json.dumps({"clickhouse_external.host": "ch.example.com"}))
+    panel_settings._wait_for_late_values("engine", threading.Event())
+    assert signals == [(4321, signal.SIGTERM)]
+
+
+def test_a_process_that_had_the_values_never_stops_for_a_later_change(isolated_panel_settings, monkeypatch):
+    """That one is the administrator's to roll out, from the panel's banner."""
+    monkeypatch.setattr(panel_settings.os, "kill", lambda *_: pytest.fail("the process stopped"))
+    panel_settings.write({})
+    assert panel_settings.start_values() == {}
+    panel_settings.write({"clickhouse_external.host": "ch.example.com"})
+    panel_settings._wait_for_late_values("", threading.Event())
 
 
 def test_a_resized_pool_keeps_the_memory_the_panel_set(isolated_panel_settings):

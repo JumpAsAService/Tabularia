@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import os
+import threading
 
 # Connection secrets are encrypted with SECURITY__FERNET_KEY: a random key when none is
 # set, so the suite runs on a fresh clone (and in CI) without configuring anything.
@@ -35,6 +36,8 @@ def isolated_panel_settings(monkeypatch):
 
     fake = FakeRedis()
     monkeypatch.setattr(panel_settings, "_client", lambda: fake)
+    # an application started by a test must not end the tests' own process
+    monkeypatch.setattr(panel_settings, "restart_on_late_values", lambda component="": threading.Event())
     panel_settings.forget()
     yield fake
     panel_settings.forget()

@@ -549,8 +549,10 @@ which runs the restart and answers nobody from outside, to evict them.
 A worker or the scheduler that starts while Valkey holds no values yet (a new cluster, a
 Valkey restarted without persistence) waits up to 45 seconds for the gateway to send them
 before it fixes its start values; past that it starts with the environment's and says so
-in its log. The engine API cannot wait (the values come through it): one started on an
-empty Valkey keeps the environment's threads and preview wait until it restarts.
+in its log. The engine API cannot wait: the values come through it. When they arrive after a
+process has started without them, and change something it reads at its start, the process
+stops in an orderly way, once, and Kubernetes or Compose starts it again with them. So a
+machine turned off and on again comes back to the ClickHouse server the panel shows.
 
 **With `settingsRollout.enabled: false`**, or **on Docker Compose**, the banner names what
 to restart (`docker compose restart worker documents-worker preview-worker maintenance-worker`, or the Deployments by label)

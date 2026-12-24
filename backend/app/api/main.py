@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.upload_limit import UploadLimit
 from prometheus_fastapi_instrumentator import Instrumentator
+from app.core import panel_settings
 from app.core.config import get_settings
 from app.observability.metrics import register_app_metrics
 from app.api.routes.healthcheck import router as healthcheck_router
@@ -53,7 +54,9 @@ async def lifespan(app: FastAPI):
     from app.engine import polars_budget
 
     polars_budget.apply()
+    late = panel_settings.restart_on_late_values("engine")
     yield
+    late.set()
 
 
 app = FastAPI(

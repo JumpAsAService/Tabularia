@@ -36,8 +36,10 @@ from __future__ import annotations
 import json
 import logging
 import math
+import multiprocessing
 import os
 import re
+import signal
 import threading
 import time
 from dataclasses import dataclass
@@ -440,6 +442,7 @@ _values: dict[str, Any] = {}  # the last read and valid, live ones and rollout o
 # the rollout ones as they were at this process's first reading: frozen until it starts
 # again (None = not read yet)
 _start: Optional[dict[str, Any]] = None
+_unanswered = False  # the first reading found no values from the gateway, not even «none»
 _version = 0  # grows at every change: the key of the cached copies
 _result: tuple[Any, int, Any] | None = None  # (base, version, settings)
 # (the object's id, version) → (the object, its copy): the object stays here so that
@@ -462,14 +465,20 @@ def _client():
     return _redis
 
 
-def read_raw() -> dict:
+def _read() -> tuple[bool, Any]:
+    """Whether the gateway has sent its values, and what is there."""
     raw = _client().get(KEY)
-    return json.loads(raw) if raw else {}
+    return bool(raw), json.loads(raw) if raw else {}
 
 
-def _pin_start(values: dict[str, Any]) -> None:
-    global _start
+def read_raw() -> dict:
+    return _read()[1]
+
+
+def _pin_start(values: dict[str, Any], answered: bool = False) -> None:
+    global _start, _unanswered
     if _start is None:
+        _unanswered = not answered
         _start = {k: v for k, v in values.items() if _has_rollout(k)}
         if _start:
             logger.info("panel settings read when this process starts: %s", _loggable(_start))
@@ -485,7 +494,7 @@ def _current() -> dict[str, Any]:
             return _values
         _read_at = now
         try:
-            raw_values = read_raw()
+            answered, raw_values = _read()
         except Exception as e:  # noqa: BLE001 — Valkey down: the last values stay
             logger.warning("panel settings: Valkey does not answer, the last ones read stay (%s)", e)
             _pin_start(_values)
@@ -500,7 +509,7 @@ def _current() -> dict[str, Any]:
             _pin_start(_values)
             return _values
         good, errors = validate(raw_values, settings_from_env())
-        _pin_start(good)
+        _pin_start(good, answered=answered)
         if good != _values:
             if errors:
                 logger.warning("panel settings: discarded as invalid: %s", errors)
@@ -541,6 +550,44 @@ def wait_at_first_start(maximum: float = WAIT_AT_START) -> bool:
                            "environment's for the settings read at start", int(maximum))
             return False
         time.sleep(2)
+
+
+LATE_CHECK_EVERY = 5.0  # seconds
+
+
+def _started_without(component: str) -> bool:
+    """Whether what the gateway has sent now changes something `component` reads when it starts ("": any of them)."""
+    forget(start_too=False)
+    late = [k for k, v in _current().items() if _has_rollout(k) and (_start or {}).get(k) != v]
+    return any(not component or k.startswith(SERVER_PREFIX) or component in BY_KEY[k].rollout for k in late)
+
+
+def _wait_for_late_values(component: str, stop: threading.Event) -> None:
+    _current()
+    while _unanswered and not stop.is_set():
+        try:
+            arrived = _read()[0]
+        except Exception:  # noqa: BLE001 — Valkey not up yet
+            arrived = False
+        if arrived:
+            if _started_without(component):
+                logger.warning("panel settings: the gateway's values came after this process had started without "
+                               "them: it stops, to start again with them")
+                # the orderly stop: a worker finishes what it is running. Under `uvicorn --reload` (or its
+                # --workers) this is a child, which nobody would start again: its supervisor stops, with it
+                supervisor = multiprocessing.parent_process()
+                os.kill(supervisor.pid if supervisor else os.getpid(), signal.SIGTERM)
+            return
+        stop.wait(LATE_CHECK_EVERY)
+
+
+def restart_on_late_values(component: str = "") -> threading.Event:
+    """When a whole machine starts again the gateway may come up last. A process that could not wait for its values
+    would keep the environment's ClickHouse for its whole life, another server than the panel shows: it ends itself
+    once instead, and the restart policy (Kubernetes, Compose) brings it back with the right one."""
+    stop = threading.Event()
+    threading.Thread(target=_wait_for_late_values, args=(component, stop), name="late-panel-settings", daemon=True).start()
+    return stop
 
 
 def at_start(base: Any) -> Any:
@@ -606,12 +653,13 @@ def overlapping(obj: Any, section: str) -> Any:
 def forget(start_too: bool = True) -> None:
     """Read again at the next request (tests, and `get_settings.cache_clear()`).
     `start_too=False` after a change: what this process started with stays."""
-    global _read_at, _values, _result, _version, _start
+    global _read_at, _values, _result, _version, _start, _unanswered
     with _lock:
         _read_at = float("-inf")
         _values = {}
         if start_too:
             _start = None
+            _unanswered = False
         _result = None
         _version += 1
         _copies.clear()
