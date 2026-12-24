@@ -2,6 +2,7 @@
 import { computed, inject } from 'vue'
 import { DatabaseZap, RefreshCw, X } from 'lucide-vue-next'
 import { Handle, Position } from '@vue-flow/core'
+import NodeWork from '~/components/nodes/NodeWork.vue'
 import { useI18n } from 'vue-i18n'
 import { opMeta } from '~/composables/useOpIcons'
 import { opSummary } from '~/composables/opSummary'
@@ -79,6 +80,7 @@ const summary = computed(() => opSummary(props.data?.opType ?? '', props.data?.p
     <NodeTick :on="ticked.has(id)" />
     <span v-if="failed !== undefined" class="node-tick node-cross" :title="failed" role="img" :aria-label="$t('operationNode.failedHere')"><X :size="11" :stroke-width="3" /></span>
 
+    <NodeWork :id="id" />
     <Handle id="out" type="source" :position="Position.Right" />
   </div>
 </template>

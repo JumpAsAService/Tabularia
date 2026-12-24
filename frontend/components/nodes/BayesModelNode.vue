@@ -6,6 +6,7 @@
 import { computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Handle, Position } from '@vue-flow/core'
+import NodeWork from '~/components/nodes/NodeWork.vue'
 import { Sigma } from 'lucide-vue-next'
 import ImportMissing from '~/components/nodes/ImportMissing.vue'
 import { modelOff } from '~/composables/modelCatalog'
@@ -64,6 +65,7 @@ const summary = computed(() => {
     <div class="node-body muted" :class="{ bad: unavailable }">{{ summary }}</div>
     <div v-if="reason" class="node-body why">{{ reason }}</div>
     <ImportMissing :missing="data.importMissing" compact />
+    <NodeWork :id="id" />
     <Handle id="out" type="source" :position="Position.Right" class="h-right-top" />
     <Handle id="seq-out" type="source" :position="Position.Right" class="handle-seq h-right-bottom" />
   </div>

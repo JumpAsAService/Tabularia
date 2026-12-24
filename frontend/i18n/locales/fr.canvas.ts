@@ -16,4 +16,8 @@ export default {
     seenAtWhy: 'Lignes calculées lors d’une visite précédente, à partir des mêmes données et des mêmes étapes.',
     seenAgain: 'Recalculer les lignes',
   },
+  nodeWork: {
+    cancel: 'Annuler le calcul (Échap)',
+    failed: 'L’aperçu de ce nœud a échoué',
+  },
 }

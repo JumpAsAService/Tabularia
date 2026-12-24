@@ -4,6 +4,7 @@
 import { computed, inject } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Handle, Position } from '@vue-flow/core'
+import NodeWork from '~/components/nodes/NodeWork.vue'
 import { useNodeStats } from '~/composables/useNodeStats'
 import { Database, HardDriveDownload, CloudUpload, Mail, RefreshCw, Server } from 'lucide-vue-next'
 import NodeTick from '~/components/nodes/NodeTick.vue'
@@ -95,6 +96,7 @@ const summary = computed(() => {
     </div>
     <span v-if="stats?.noCache" class="node-mark-nocache" :title="stats.noCache" role="img" :aria-label="stats.noCache"><RefreshCw :size="9" /></span>
     <NodeTick :on="ticked.has(id)" />
+    <NodeWork :id="id" />
     <!-- SEQUENCE output towards the next control/output node -->
     <Handle id="seq-out" type="source" :position="Position.Right" class="handle-seq" />
   </div>

@@ -16,4 +16,8 @@ export default {
     seenAtWhy: 'Rows computed in an earlier visit, from the same data and the same steps.',
     seenAgain: 'Compute the rows again',
   },
+  nodeWork: {
+    cancel: 'Stop computing (Esc)',
+    failed: 'The preview of this node failed',
+  },
 }

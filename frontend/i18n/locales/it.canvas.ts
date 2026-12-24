@@ -16,4 +16,8 @@ export default {
     seenAtWhy: 'Righe calcolate in una visita precedente, dagli stessi dati e dagli stessi passi.',
     seenAgain: 'Ricalcola le righe',
   },
+  nodeWork: {
+    cancel: 'Annulla il calcolo (Esc)',
+    failed: 'L’anteprima di questo nodo non è riuscita',
+  },
 }

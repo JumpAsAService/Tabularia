@@ -6,6 +6,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Handle, Position } from '@vue-flow/core'
+import NodeWork from '~/components/nodes/NodeWork.vue'
 import { Container } from 'lucide-vue-next'
 import ImportMissing from '~/components/nodes/ImportMissing.vue'
 import { useRegistriesEditor } from '~/composables/useRegistries'
@@ -36,6 +37,7 @@ const registryName = computed(() => registry.value?.name ?? props.data?.registry
     </div>
     <div class="node-body muted"><code>{{ summary }}</code></div>
     <ImportMissing :missing="data.importMissing" compact />
+    <NodeWork :id="id" />
     <Handle id="out" type="source" :position="Position.Right" class="h-right-top" />
     <Handle id="seq-out" type="source" :position="Position.Right" class="handle-seq h-right-bottom" />
   </div>

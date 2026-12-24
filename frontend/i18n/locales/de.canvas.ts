@@ -16,4 +16,8 @@ export default {
     seenAtWhy: 'Zeilen aus einem früheren Besuch, berechnet aus denselben Daten und denselben Schritten.',
     seenAgain: 'Zeilen neu berechnen',
   },
+  nodeWork: {
+    cancel: 'Berechnung abbrechen (Esc)',
+    failed: 'Die Vorschau dieses Knotens ist fehlgeschlagen',
+  },
 }

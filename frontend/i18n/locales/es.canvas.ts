@@ -16,4 +16,8 @@ export default {
     seenAtWhy: 'Filas calculadas en una visita anterior, con los mismos datos y los mismos pasos.',
     seenAgain: 'Volver a calcular las filas',
   },
+  nodeWork: {
+    cancel: 'Cancelar el cálculo (Esc)',
+    failed: 'La vista previa de este nodo ha fallado',
+  },
 }

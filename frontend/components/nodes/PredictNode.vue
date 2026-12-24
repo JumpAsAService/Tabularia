@@ -5,6 +5,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Handle, Position } from '@vue-flow/core'
+import NodeWork from '~/components/nodes/NodeWork.vue'
 import { Sparkles } from 'lucide-vue-next'
 import { modelShownGroups } from '~/composables/modelCatalog'
 import { useModelGroups } from '~/composables/useModelGroups'
@@ -39,6 +40,7 @@ const summary = computed(() => {
     </div>
     <div class="node-body muted">{{ summary }}</div>
     <div v-if="reason" class="node-body why">{{ reason }}</div>
+    <NodeWork :id="id" />
     <Handle id="out" type="source" :position="Position.Right" class="h-right-top" />
     <Handle id="seq-out" type="source" :position="Position.Right" class="handle-seq h-right-bottom" />
   </div>

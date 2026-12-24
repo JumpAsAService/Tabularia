@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Handle, Position } from '@vue-flow/core'
+import NodeWork from '~/components/nodes/NodeWork.vue'
 import { FileText, FlaskConical, Filter, FileSpreadsheet } from 'lucide-vue-next'
 import ImportMissing from '~/components/nodes/ImportMissing.vue'
 import { useI18n } from 'vue-i18n'
@@ -40,6 +41,7 @@ const contract = computed(() => (props.data?.datasourceId != null ? contracts?.v
       <span v-else class="muted">{{ $t('sourceNode.noData') }}</span>
     </div>
     <ImportMissing :missing="data.importMissing" compact />
+    <NodeWork :id="id" />
     <Handle type="source" :position="Position.Right" />
   </div>
 </template>

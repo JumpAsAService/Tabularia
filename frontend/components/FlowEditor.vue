@@ -45,6 +45,7 @@ import { editorMemory, forgetEditorMemory, previewFresh as fresh, takeFlow, type
 import { createFlowOpening, passingError } from '~/composables/flowOpening'
 import { boxStyle } from '~/composables/flowBox'
 import { flowSeenInLists, whenIdle } from '~/composables/flowAhead'
+import { createNodeWork, NODE_WORK_KEY } from '~/composables/nodeWork'
 import { lastSeen, readSeen } from '~/composables/lastSeen'
 import CanvasGhost from '~/components/ui/CanvasGhost.vue'
 import { Recent, previewKey, columnChanges, consumedColumns, nodeRowsPhrase, rowsPhrase, suggestSample, type RowCount } from '~/composables/previewGrid'
@@ -2828,6 +2829,17 @@ function beginCompute(nodeId: string) {
   if (!preview.value) previewLoading.value = true
   previewError.value = ''
 }
+// The node being computed says so itself, where it was clicked (components/nodes/NodeWork.vue). As its rows come
+// the sign closes; over another node, an error or a Cancel it just goes.
+const nodeWork = createNodeWork()
+provide(NODE_WORK_KEY, nodeWork.at)
+watch([computingNodeId, computeStartedAt], ([now, since], [was]) => {
+  if (was && was !== now) nodeWork.end(was, !now && previewNodeId.value === was && !!preview.value)
+  if (was && !now && previewNodeId.value === was && previewError.value) nodeWork.fail(was, previewError.value, previewBody(was).key)
+  if (now) nodeWork.start(now, since, cancelPreview)
+})
+// a step changed, or one before it, is not the one that failed any more
+watch(currentSnap, () => nodeWork.keep((id, of) => !!findNode(id) && previewBody(id).key === of))
 /** Nothing on screen: the node shown went away. */
 function clearPreview() {
   endCompute()
@@ -4660,6 +4672,8 @@ async function pollTask(id: string) {
 @keyframes flow-links-in { from { opacity: 0; } }
 /* a copy whose version is being checked: its notes and its boxes keep their size and words, as the rest */
 .canvas.held :deep(.vue-flow__resize-control), .canvas.held :deep(.comment-text) { pointer-events: none; }
+/* the click is answered at the first frame: a node chosen has its border whole at once (one left lets it go) */
+.canvas :deep(.vue-flow__node.selected .node:not(:has(> .node-work))) { transition-duration: 0s; }
 /* the right panel with the assistant beside the node settings */
 .panel.tabbed { display: flex; flex-direction: column; min-height: 0; }
 .panel.tabbed > .nodepanel, .panel.tabbed > .fa { flex: 1; min-height: 0; height: auto; }

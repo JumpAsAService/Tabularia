@@ -3,6 +3,7 @@
 // parentNode). Inputs on the left: top = data, bottom = driver (a row = an iteration,
 // the columns are the {{column}} placeholders).
 import { Handle, Position } from '@vue-flow/core'
+import NodeWork from '~/components/nodes/NodeWork.vue'
 import { NodeResizer } from '@vue-flow/node-resizer'
 import { computed, inject } from 'vue'
 import { Repeat, X } from 'lucide-vue-next'
@@ -34,6 +35,7 @@ const failed = computed(() => failures.get(props.id))
 
     <span v-if="failed !== undefined" class="node-tick node-cross" :title="failed" role="img" :aria-label="$t('operationNode.failedHere')"><X :size="11" :stroke-width="3" /></span>
 
+    <NodeWork :id="id" />
     <Handle id="out" type="source" :position="Position.Right" />
   </div>
 </template>
