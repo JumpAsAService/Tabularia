@@ -1,2 +1,23 @@
 export default {
+  fileDrop: {
+    files: '1 file | {n} file',
+    let: 'lascia per caricarlo | lascia per caricarli',
+    hint: 'Trascina un file dal computer sul canvas, o caricalo dalla barra in alto.',
+    replaces: 'Prende il posto di «{name}»',
+    fills: 'Va in questa sorgente',
+    notData: 'Qui vanno file di dati: CSV, TSV, JSON, Excel o Parquet',
+    refused: '{names} non è un file di dati: vanno bene CSV, TSV, JSON, Excel e Parquet | {names} non sono file di dati: vanno bene CSV, TSV, JSON, Excel e Parquet',
+    folder: '«{name}» è una cartella: trascina i file che contiene',
+    tooMany: 'Sono troppi in una volta: al massimo {n} file',
+    waiting: '{size}, in attesa',
+    sent: '{share}% di {size}',
+    reading: 'Leggo i dati…',
+    stop: 'Annulla',
+    stopOf: 'Annulla il caricamento di «{name}»',
+    stopped: 'Caricamento di «{name}» annullato',
+    again: 'Riprova',
+    away: 'Togli',
+    awayOf: 'Togli «{name}»',
+    cut: 'la connessione si è interrotta prima della fine',
+  },
 }

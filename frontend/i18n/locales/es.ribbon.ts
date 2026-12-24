@@ -1,2 +1,23 @@
 export default {
+  fileDrop: {
+    files: '1 archivo | {n} archivos',
+    let: 'suelta para cargarlo | suelta para cargarlos',
+    hint: 'Arrastra un archivo del ordenador al lienzo, o cárgalo desde la barra de arriba.',
+    replaces: 'Ocupa el lugar de «{name}»',
+    fills: 'Va en este origen',
+    notData: 'Aquí van archivos de datos: CSV, TSV, JSON, Excel o Parquet',
+    refused: '{names} no es un archivo de datos: valen CSV, TSV, JSON, Excel y Parquet | {names} no son archivos de datos: valen CSV, TSV, JSON, Excel y Parquet',
+    folder: '«{name}» es una carpeta: arrastra los archivos que contiene',
+    tooMany: 'Son demasiados a la vez: {n} archivos como máximo',
+    waiting: '{size}, en espera',
+    sent: '{share} % de {size}',
+    reading: 'Leyendo los datos…',
+    stop: 'Cancelar',
+    stopOf: 'Cancelar la subida de «{name}»',
+    stopped: 'Subida de «{name}» cancelada',
+    again: 'Reintentar',
+    away: 'Quitar',
+    awayOf: 'Quitar «{name}»',
+    cut: 'la conexión se cortó antes de terminar',
+  },
 }

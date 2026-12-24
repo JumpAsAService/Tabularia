@@ -1,2 +1,23 @@
 export default {
+  fileDrop: {
+    files: '1 file | {n} files',
+    let: 'let go to load it | let go to load them',
+    hint: 'Drag a file from your computer onto the canvas, or upload it from the bar above.',
+    replaces: 'Takes the place of “{name}”',
+    fills: 'Goes into this source',
+    notData: 'Data files go here: CSV, TSV, JSON, Excel or Parquet',
+    refused: '{names} is not a data file: CSV, TSV, JSON, Excel and Parquet are | {names} are not data files: CSV, TSV, JSON, Excel and Parquet are',
+    folder: '“{name}” is a folder: drag the files inside it',
+    tooMany: 'Too many at once: {n} files at most',
+    waiting: '{size}, waiting',
+    sent: '{share}% of {size}',
+    reading: 'Reading the data…',
+    stop: 'Cancel',
+    stopOf: 'Cancel the upload of “{name}”',
+    stopped: 'Upload of “{name}” cancelled',
+    again: 'Try again',
+    away: 'Remove',
+    awayOf: 'Remove “{name}”',
+    cut: 'the connection was lost before the end',
+  },
 }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Handle, Position } from '@vue-flow/core'
 import NodeWork from '~/components/nodes/NodeWork.vue'
+import NodeFile from '~/components/nodes/NodeFile.vue'
 import { FileText, FlaskConical, Filter, FileSpreadsheet } from 'lucide-vue-next'
 import ImportMissing from '~/components/nodes/ImportMissing.vue'
 import { useI18n } from 'vue-i18n'
@@ -26,7 +27,7 @@ const contract = computed(() => (props.data?.datasourceId != null ? contracts?.v
          source reads its data -->
     <Handle id="seq-in" type="target" :position="Position.Left" class="handle-seq" />
     <div class="node-title"><FileText :size="13" /> {{ $t('sourceNode.title') }}</div>
-    <div class="node-body">
+    <div class="node-body"><NodeFile :id="id">
       <template v-if="data.parquetKey">
         <div class="srcname">{{ data.filename }} <ContractBadge :contract="contract" :size="12" /></div>
         <div v-if="data.sheet" class="sheet"><FileSpreadsheet :size="11" /> {{ data.sheet }}</div>
@@ -39,7 +40,7 @@ const contract = computed(() => (props.data?.datasourceId != null ? contracts?.v
         </div>
       </template>
       <span v-else class="muted">{{ $t('sourceNode.noData') }}</span>
-    </div>
+    </NodeFile></div>
     <ImportMissing :missing="data.importMissing" compact />
     <NodeWork :id="id" />
     <Handle type="source" :position="Position.Right" />

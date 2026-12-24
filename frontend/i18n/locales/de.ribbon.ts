@@ -1,2 +1,23 @@
 export default {
+  fileDrop: {
+    files: '1 Datei | {n} Dateien',
+    let: 'loslassen zum Laden | loslassen zum Laden',
+    hint: 'Ziehen Sie eine Datei vom Computer auf die Arbeitsfläche oder laden Sie sie über die Leiste oben hoch.',
+    replaces: 'Ersetzt „{name}“',
+    fills: 'Kommt in diese Quelle',
+    notData: 'Hierher gehören Datendateien: CSV, TSV, JSON, Excel oder Parquet',
+    refused: '{names} ist keine Datendatei: möglich sind CSV, TSV, JSON, Excel und Parquet | {names} sind keine Datendateien: möglich sind CSV, TSV, JSON, Excel und Parquet',
+    folder: '„{name}“ ist ein Ordner: Ziehen Sie die Dateien darin herüber',
+    tooMany: 'Zu viele auf einmal: höchstens {n} Dateien',
+    waiting: '{size}, wartet',
+    sent: '{share} % von {size}',
+    reading: 'Daten werden gelesen…',
+    stop: 'Abbrechen',
+    stopOf: 'Hochladen von „{name}“ abbrechen',
+    stopped: 'Hochladen von „{name}“ abgebrochen',
+    again: 'Erneut versuchen',
+    away: 'Entfernen',
+    awayOf: '„{name}“ entfernen',
+    cut: 'die Verbindung brach vor dem Ende ab',
+  },
 }

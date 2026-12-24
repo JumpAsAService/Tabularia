@@ -16,6 +16,15 @@ export default {
     seenAtWhy: 'Zeilen aus einem früheren Besuch, berechnet aus denselben Daten und denselben Schritten.',
     seenAgain: 'Zeilen neu berechnen',
   },
+  flowFiles: {
+    savedWithout: 'Ohne „{names}“ gespeichert: Die Datei ist nicht angekommen. Versuchen Sie es am Knoten erneut oder entfernen Sie sie dort, dann speichern Sie noch einmal. | Ohne „{names}“ gespeichert: Die Dateien sind nicht angekommen. Versuchen Sie es an den Knoten erneut oder entfernen Sie sie dort, dann speichern Sie noch einmal.',
+    savedBefore: 'Ohne „{names}“ gespeichert, die Datei ist noch unterwegs: Speichern Sie noch einmal, sobald sie da ist. | Ohne „{names}“ gespeichert, die Dateien sind noch unterwegs: Speichern Sie noch einmal, sobald sie da sind.',
+    leaveRefused: '„{names}“ ist nicht angekommen: Der Flow wird ohne diese Quelle gespeichert. | „{names}“ sind nicht angekommen: Der Flow wird ohne diese Quellen gespeichert.',
+    leaveComing: '„{names}“ ist noch unterwegs: „Speichern und verlassen“ wartet darauf. | „{names}“ sind noch unterwegs: „Speichern und verlassen“ wartet darauf.',
+    leaveSave: 'Den Rest speichern und verlassen',
+    leaveWaiting: 'Warten auf die Datei… | Warten auf die Dateien…',
+    tooLong: 'Das Lesen dauert schon über eine Stunde: Hier wird nicht länger gewartet.',
+  },
   nodeWork: {
     cancel: 'Berechnung abbrechen (Esc)',
     failed: 'Die Vorschau dieses Knotens ist fehlgeschlagen',

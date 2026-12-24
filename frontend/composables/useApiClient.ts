@@ -2,6 +2,7 @@
 // handles the 401 (→ /login). Used by every authenticated call (data + control plane).
 import { LOCALE_COOKIE } from '~/plugins/i18n'
 import { changesLists, forgetSeen } from '~/composables/lastSeen'
+import { sendForm } from '~/composables/sendForm'
 
 export function useApiClient() {
   const base = useRuntimeConfig().public.apiBase as string
@@ -20,11 +21,13 @@ export function useApiClient() {
     return language.value ?? null
   }
 
+  /** `sent`: who sends a file is told how much of it has left (composables/sendForm.ts). */
   async function apiFetch<T>(path: string, opts: Record<string, any> = {}): Promise<T> {
     const headers: Record<string, string> = { ...CSRF_HEADERS, ...(opts.headers || {}) }
     const l = currentLanguage()
     if (l && !headers['Accept-Language']) headers['Accept-Language'] = l
     try {
+      if (opts.sent) return await sendForm<T>(`${base}${path}`, { ...opts, headers })
       return await $fetch<T>(`${base}${path}`, { ...opts, headers, credentials: 'include' })
     } catch (e: any) {
       const code = e?.response?.status ?? e?.statusCode

@@ -16,6 +16,15 @@ export default {
     seenAtWhy: 'Lignes calculées lors d’une visite précédente, à partir des mêmes données et des mêmes étapes.',
     seenAgain: 'Recalculer les lignes',
   },
+  flowFiles: {
+    savedWithout: 'Enregistré sans « {names} » : le fichier n’est pas arrivé. Réessayez ou retirez-le sur son nœud, puis enregistrez à nouveau. | Enregistré sans « {names} » : les fichiers ne sont pas arrivés. Réessayez ou retirez-les sur leurs nœuds, puis enregistrez à nouveau.',
+    savedBefore: 'Enregistré sans « {names} », encore en route : enregistrez à nouveau quand il sera là. | Enregistré sans « {names} », encore en route : enregistrez à nouveau quand ils seront là.',
+    leaveRefused: '« {names} » n’est pas arrivé : le flux est enregistré sans sa source. | « {names} » ne sont pas arrivés : le flux est enregistré sans leurs sources.',
+    leaveComing: '« {names} » est encore en route : « Enregistrer et quitter » l’attend. | « {names} » sont encore en route : « Enregistrer et quitter » les attend.',
+    leaveSave: 'Enregistrer le reste et quitter',
+    leaveWaiting: 'Attente du fichier… | Attente des fichiers…',
+    tooLong: 'La lecture dure depuis plus d’une heure : ici, on ne l’attend plus.',
+  },
   nodeWork: {
     cancel: 'Annuler le calcul (Échap)',
     failed: 'L’aperçu de ce nœud a échoué',

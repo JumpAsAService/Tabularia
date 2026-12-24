@@ -16,6 +16,15 @@ export default {
     seenAtWhy: 'Rows computed in an earlier visit, from the same data and the same steps.',
     seenAgain: 'Compute the rows again',
   },
+  flowFiles: {
+    savedWithout: 'Saved without “{names}”: the file did not arrive. Try again or remove it on its node, then save again. | Saved without “{names}”: the files did not arrive. Try again or remove them on their nodes, then save again.',
+    savedBefore: 'Saved without “{names}”, which is still on its way: save again once it is here. | Saved without “{names}”, which are still on their way: save again once they are here.',
+    leaveRefused: '“{names}” did not arrive: the flow is saved without its source. | “{names}” did not arrive: the flow is saved without their sources.',
+    leaveComing: '“{names}” is still on its way: “Save and leave” waits for it. | “{names}” are still on their way: “Save and leave” waits for them.',
+    leaveSave: 'Save the rest and leave',
+    leaveWaiting: 'Waiting for the file… | Waiting for the files…',
+    tooLong: 'Reading it has taken over an hour: nothing waits for it here any more.',
+  },
   nodeWork: {
     cancel: 'Stop computing (Esc)',
     failed: 'The preview of this node failed',

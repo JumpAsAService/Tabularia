@@ -65,7 +65,7 @@ import { edgeCacheClass, edgeCacheKey, withEdgeCacheClass } from '~/composables/
 import { buildFlow, playWave, runWave } from '~/composables/flowWave'
 import { byHand, motionPress } from '~/composables/lastPress'
 import { reducedMotion, useNodeSlide } from '~/composables/useNodeSlide'
-import { planStep, chainNeighbour, upstreamEdgeIds, flowEndIds, openingViewport, FLOW_STEP_X, type ChainNode, type ChainEdge, type StepOptions, type Walk } from '~/composables/flowChain'
+import { planStep, chainNeighbour, upstreamEdgeIds, readsFrom, flowEndIds, openingViewport, FLOW_STEP_X, type ChainNode, type ChainEdge, type StepOptions, type Walk } from '~/composables/flowChain'
 import { createFlowHistory } from '~/composables/useFlowHistory'
 import { linkReplaces, isSequenceHandle } from '~/composables/flowLinks'
 import { useFlowLink, type LinkDrop, type LinkMade } from '~/composables/useFlowLink'
@@ -73,6 +73,11 @@ import { spliceOut, spliceSides } from '~/composables/flowSplice'
 import { spliceKind, useFlowSplice } from '~/composables/useFlowSplice'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { opensAnotherFlow } from '~/composables/editorAddress'
+import { createFileLoads, FILE_LOADS_KEY } from '~/composables/fileLoads'
+import { useFileDrop } from '~/composables/useFileDrop'
+import { FILE_NODE } from '~/composables/fileDrop'
+import { columnsCome } from '~/composables/columnsCome'
+import FileGhost from '~/components/ui/FileGhost.vue'
 import Modal from '~/components/ui/Modal.vue'
 import FlowQuickMenu from '~/components/ui/FlowQuickMenu.vue'
 import FlowShortcutsDialog from '~/components/ui/FlowShortcutsDialog.vue'
@@ -395,6 +400,17 @@ provide('nodeTicked', tickedNodes)
 // until the step itself changes
 const failedNodes = reactive(new Map<string, string>())
 provide('nodeFailed', failedNodes)
+// The files on their way into a source (composables/fileLoads.ts), said on the source itself. One made for a
+// file is part of the flow (what is saved, the history) from when the file is there
+const fileLoads = createFileLoads({
+  remove: (id) => {
+    removeNodes(id, true)
+    if (selectedId.value === id) selectedId.value = null
+  },
+})
+provide(FILE_LOADS_KEY, fileLoads.at)
+watch(() => (fileLoads.at.size ? getNodes.value.map((n) => n.id).join() : ''), () => fileLoads.keep((id) => !!findNode(id)))
+onBeforeUnmount(() => fileLoads.dispose())
 let cacheAsked = ''
 let cacheTimer: number | undefined
 let cacheLateTimer: number | undefined
@@ -605,7 +621,7 @@ async function runScriptNode(nodeId: string, check?: 'prior_predictive') {
   // a change after a short quiet, and «Run» must not run the flow saved before it
   history.flush()
   if (dirty.value || flowId.value === null) await saveFlow()
-  if (dirty.value || flowId.value === null) { // not saved: saveFlow said why
+  if (edited.value || flowId.value === null) { // not saved: saveFlow said why
     delete scriptTrials[nodeId]
     return
   }
@@ -692,7 +708,7 @@ const chainEdges = () => getEdges.value as unknown as ChainEdge[]
 // serializes ONLY what is needed to rebuild the canvas (no internal Vue Flow state)
 function serializeCanvas(): string {
   return JSON.stringify({
-    nodes: getNodes.value.map((n) => ({
+    nodes: getNodes.value.filter((n) => !fileLoads.unborn.has(n.id)).map((n) => ({
       id: n.id,
       type: n.type,
       position: settledPosition(n),
@@ -701,7 +717,7 @@ function serializeCanvas(): string {
       ...(n.parentNode ? { parentNode: n.parentNode } : {}),
       ...((style) => style && { style })(boxStyle(n)),
     })),
-    edges: getEdges.value.map((e) => ({
+    edges: getEdges.value.filter((e) => !fileLoads.unborn.has(e.source) && !fileLoads.unborn.has(e.target)).map((e) => ({
       id: e.id,
       source: e.source,
       target: e.target,
@@ -928,11 +944,22 @@ const newFlowHasWork = computed(() =>
   flowId.value === null &&
   (getEdges.value.length > 0 ||
     getNodes.value.some((n) => n.type !== 'source' || n.data?.datasourceId != null || !!n.data?.parquetKey)))
-const dirty = computed(() =>
+/** The flow, as it would be saved now, is not the one saved. */
+const edited = computed(() =>
   !observerOnly.value && !gitManaged.value &&
   (newFlowHasWork.value ||
     (savedSnap.value !== null &&
       (currentSnap.value !== savedSnap.value || flowName.value.trim() !== savedName.value))))
+// a file that is not there is no part of it yet: a save leaves it out, and says so
+const filesOut = computed(() => fileLoads.missing())
+const dirty = computed(() => edited.value || fileLoads.unborn.size > 0 || filesOut.value.coming.length > 0)
+/** What a save has left out, in words; '' when it holds all there is on the canvas. */
+function leftOut(): string {
+  const { coming, refused } = filesOut.value
+  if (refused.length) return t('flowFiles.savedWithout', { names: someNames(refused) }, refused.length)
+  return coming.length ? t('flowFiles.savedBefore', { names: someNames(coming) }, coming.length) : ''
+}
+const someNames = (names: string[]) => names.slice(0, 3).join(', ') + (names.length > 3 ? ` +${names.length - 3}` : '')
 
 const history = createFlowHistory({
   serialize: serializeCanvas,
@@ -972,7 +999,10 @@ function restoreSnapshot(snapshot: string) {
   columnsSeq++
   previewSlots.cancel('preview')
   previewSlots.cancel('cols')
-  applyDefinition(JSON.parse(snapshot), true)
+  const def = JSON.parse(snapshot)
+  // the sources whose file is still coming: no step knows them yet, they stay
+  for (const { id, type, position, data } of getNodes.value) if (fileLoads.unborn.has(id)) def.nodes.push({ id, type, position, data })
+  applyDefinition(def, true)
   for (const k of Object.keys(nodeColumns)) delete nodeColumns[k]
   invalidateStats()
   if (selectedId.value && !findNode(selectedId.value)) selectedId.value = null
@@ -986,6 +1016,7 @@ function restoreSnapshot(snapshot: string) {
 }
 
 function undo() {
+  if (fileLoads.unborn.size && serializeCanvas() === filesLetGoOn) return fileLoads.forgetUnborn() // nothing done since: it is they that are called off
   if (history.undo()) setStatus(t('flowEditor.undone'), 'info')
 }
 function redo() {
@@ -1063,8 +1094,14 @@ async function saveFlowNow(): Promise<boolean> {
     }
     savedSnap.value = currentSnap.value = definition
     savedName.value = flowName.value.trim()
-    tellSaved()
-    setStatus(t('flowEditor.flowSaved', { name: flowName.value.trim() }), 'ok')
+    const without = leftOut()
+    if (without) {
+      setStatus(without, 'info')
+      toast.warning(without, 'flow-files')
+    } else {
+      tellSaved()
+      setStatus(t('flowEditor.flowSaved', { name: flowName.value.trim() }), 'ok')
+    }
     loadScriptOutputs() // a saved change of code makes the scripts' outputs stale
     return true
   } catch (e) {
@@ -1191,14 +1228,27 @@ function askToLeave(): Promise<boolean> {
   return new Promise((resolve) => { decideLeaving = resolve })
 }
 function answerLeaving(leave: boolean) {
-  leaveOpen.value = false
+  leaveOpen.value = leaveWaits.value = false
   if (leave) leaveConfirmed = true
   decideLeaving?.(leave)
   decideLeaving = null
 }
+// «Save and leave» with files on their way waits for them, in its window; one that is refused meanwhile
+// is said there, and leaving without it is asked again
+const leaveWaits = ref(false)
 async function saveAndLeave() {
-  await saveFlow()
-  answerLeaving(!dirty.value) // when the save did not succeed one stays, with the message in sight
+  if (filesOut.value.coming.length) {
+    leaveWaits.value = true
+    await new Promise<void>((done) => {
+      const stop = watch([() => filesOut.value.coming.length, leaveWaits], ([coming, waits]) => { if (!coming || !waits) { stop(); done() } })
+    })
+    if (!leaveWaits.value || editorGone) return // closed meanwhile
+    leaveWaits.value = false
+    if (filesOut.value.refused.length) return
+  }
+  history.flush()
+  if (edited.value) await saveFlow()
+  answerLeaving(!edited.value) // when the save did not succeed one stays, with the message in sight
 }
 // a sign-out the account wanted (for inactivity) does not ask about the changes: the
 // session is closed already, and the dialog would hang on a save answering 401. A
@@ -1838,45 +1888,99 @@ function targetSourceId(): string {
   return sel?.type === 'source' ? sel.id : (firstSource.value?.id ?? SOURCE_ID)
 }
 
-async function onUpload(file: File) {
+// «Upload file»: into the source selected (or the first one), and the others chosen with it under it
+async function onUpload([file, ...others]: File[]) {
   if (deniedToObserver()) return
   if (deniedToGit()) return
-  const sid = targetSourceId()
-  await loadFile(sid, file, undefined, (res) => {
-    // a workbook with several sheets: which ones, while the first one converts
-    if ((res.sheets?.length ?? 0) > 1) {
-      sheetChoice.value = { file, sid, sheets: res.sheets!, hidden: res.hidden_sheets ?? [], read: res.sheet ?? res.sheets![0] }
-    }
-  })
+  const sid = findNode(targetSourceId())?.id ?? addSource()
+  selectedId.value = sid
+  nextTick(() => selectOnCanvas(sid))
+  await new Promise<void>((left) => { void bringFile(sid, file!, left).finally(left) })
+  const at = findNode(sid)?.position
+  if (others.length && at) await fileDrag.take(others, fileDrag.under(at, others.length), fitIfOut)
+}
+/** A file into a source; `left`: the next one may go. */
+const bringFile = (sid: string, file: File, left: () => void) => loadFile(sid, file, undefined, (res) => {
+  left()
+  // a workbook with several sheets: which ones, while the first one converts (two workbooks: one after the other)
+  if ((res.sheets?.length ?? 0) > 1) {
+    const choice = { file, sid, sheets: res.sheets!, hidden: res.hidden_sheets ?? [], read: res.sheet ?? res.sheets![0] }
+    if (sheetChoice.value) sheetsNext.push(choice)
+    else sheetChoice.value = choice
+  }
+})
+
+// ── Files carried from the desktop onto the canvas (composables/useFileDrop.ts) ──
+let filesLetGoOn = '' // the flow as it was then
+const fileDrag = useFileDrop(canvasEl, flowStore, {
+  why: () => (observerOnly.value ? t('flowEditor.readOnlyNodes') : gitManaged.value ? t('flowEditor.gitReadOnly')
+    : opening.value !== 'ready' || loadBlocked.value ? loadBlocked.value || t('flowOpening.wait') : ''),
+  say: (message) => setStatus(message, 'error'),
+  source: (at, file) => {
+    fitView_ = false // the node goes where it was let go
+    filesLetGoOn = serializeCanvas()
+    const id = addSource(at)
+    fileLoads.wait(id, file)
+    return id
+  },
+  slide: slideNodes,
+  show: (ids) => {
+    selectedId.value = ids[0]!
+    nextTick(() => {
+      selectOnCanvas(ids[0]!)
+      if (ids.length > 1) fitIfOut(ids)
+    })
+  },
+  waits: (id) => fileLoads.unborn.has(id),
+  send: bringFile,
+  light: lightDrop,
+})
+/** A column of new sources longer than what is seen: the whole canvas in view. */
+function fitIfOut(ids: string[]) {
+  const last = findNode(ids.at(-1)!)
+  const { y, zoom } = getViewport()
+  if (last && (settledPosition(last).y + FILE_NODE.height) * zoom + y > paneSize.value.height - 8) setTimeout(() => fitReadable(300), 200)
 }
 
 // ── Sheets of a workbook ─────────────────────────────────────────────────
-const sheetChoice = ref<{ file: File; sid: string; sheets: string[]; hidden: string[]; read: string } | null>(null)
+interface SheetChoice { file: File; sid: string; sheets: string[]; hidden: string[]; read: string }
+const sheetChoice = ref<SheetChoice | null>(null)
+const sheetsNext: SheetChoice[] = []
 
 // every sheet ticked is a source, read from the same file again; the sheet already
 // read stays on its source when it is ticked, or that source takes the first one
 async function importSheets(names: string[]) {
   const c = sheetChoice.value
-  sheetChoice.value = null
+  sheetChoice.value = sheetsNext.shift() ?? null
   if (!c || !names.length) return
   const rest = names.filter((n) => n !== c.read)
   if (!names.includes(c.read) && findNode(c.sid)) await loadFile(c.sid, c.file, rest.shift())
-  for (const name of rest) {
-    const id = addSource()
-    // a sheet that cannot be read (empty, say) leaves no empty source behind: the status says why
-    if (!(await loadFile(id, c.file, name))) removeNodes(id, true)
-  }
+  const at = findNode(c.sid)?.position
+  const places = at ? fileDrag.under(at, rest.length) : []
+  const ids = rest.map((name, i) => {
+    const id = addSource(places[i])
+    if (id) fileLoads.wait(id, { name: `${c.file.name} · ${name}`, size: c.file.size })
+    return id
+  })
   // the new sources stand below the others: the whole canvas in view
-  if (rest.length) nextTick(() => fitReadable(300))
+  if (ids.length) nextTick(() => fitIfOut(ids))
+  for (const [i, id] of ids.entries()) {
+    // a sheet that cannot be read (empty, say) leaves no empty source behind: the status says why
+    if (fileLoads.unborn.has(id) && !(await loadFile(id, c.file, rest[i]))) fileLoads.forget(id)
+  }
 }
 
 // uploads a file into a source (a workbook: `sheet`, or the first visible one);
 // `uploaded` sees the answer before a big file's conversion is waited for
 async function loadFile(sid: string, file: File, sheet?: string, uploaded?: (res: IngestResult) => void): Promise<boolean> {
   busy.value = true
-  setStatus(t('flowEditor.uploading', { name: sheet ? `${file.name} · ${sheet}` : file.name }), 'busy')
+  const name = sheet ? `${file.name} · ${sheet}` : file.name
+  setStatus(t('flowEditor.uploading', { name }), 'busy')
+  const born = fileLoads.unborn.has(sid)
+  const going = fileLoads.send(sid, { name, size: file.size }, () => { void loadFile(sid, file, sheet, uploaded) })
   try {
-    const res = await api.uploadFile(file, undefined, sheet)
+    const res = await api.uploadFile(file, undefined, sheet, going)
+    invalidateStats(sid, true) // what follows a source that had other data
     updateNodeData(sid, {
       datasetId: res.dataset_id,
       datasourceId: null, // the upload detaches the datasource chosen earlier, if any
@@ -1887,27 +1991,68 @@ async function loadFile(sid: string, file: File, sheet?: string, uploaded?: (res
       rows: res.dataset?.rows ?? null,
       columns: res.dataset?.columns ?? [],
     })
-    selectedId.value = sid
+    fileLoads.taken(sid)
+    if (born && emptyStart.value) removeNodes(SOURCE_ID, true)
     uploaded?.(res)
 
     if (res.status === 'ready') {
       // small file: conversion done synchronously already
       nodeColumns[sid] = res.dataset?.columns ?? []
-      setStatus(t('flowEditor.ready', { rows: res.dataset?.rows }, res.dataset?.rows ?? 2), 'ok')
-      await refreshForNode(sid)
+      setStatus(t('flowEditor.ready', { rows: res.dataset?.rows }, res.dataset?.rows ?? 2), 'ok', true) // its node says so
+      await openFile(sid)
     } else {
       // big file: async conversion on Celery → wait for it to complete
       setStatus(t('flowEditor.convertingTask', { id: res.task_id }), 'busy')
+      // the rows on screen are of the file before: not under this one's name
+      const at = lookedAt(sid)
+      if (at) {
+        clearPreview()
+        void refreshForNode(at)
+      }
       await pollConversion(sid, res.task_id!, res.parquet_key)
     }
     return true
   } catch (e) {
-    setStatus(t('flowEditor.uploadFailed', { error: errMessage(e) }), 'error')
+    if (isSuperseded(e)) { // stopped by the person, or its node is gone
+      setStatus(t('fileDrop.stopped', { name }), 'info')
+      return false
+    }
+    const why = (e as { cut?: boolean }).cut ? t('fileDrop.cut') : errMessage(e)
+    fileLoads.fail(sid, why.replace(`${file.name}: `, ''))
+    setStatus(t('flowEditor.uploadFailed', { error: why }), 'error', !(sheet && born)) // its node says so, if it stays
     return false
   } finally {
-    busy.value = false
+    busy.value = fileLoads.busy()
   }
 }
+/** The node whose rows one is looking at, when it is this source or reads from it. */
+function lookedAt(sid: string): string | null {
+  const at = selectedId.value ?? previewNodeId.value
+  return at && findNode(at) && readsFrom(chainNodes(), chainEdges(), at, sid) ? at : null
+}
+/** The file is there: its node says so, and the table opens if it is what one is looking at. */
+async function openFile(sid: string) {
+  fileLoads.done(sid)
+  // a step linked to it while it was on its way had nothing to show either
+  const at = lookedAt(sid)
+  if (!at) return
+  const opened = refreshForNode(at)
+  if (at === sid) nextTick(() => columnsCome(document.querySelector('.viewbody .datagrid')))
+  await opened
+}
+/** The server had it, and no table came of it. */
+function fileFailed(sid: string, why: string) {
+  fileLoads.fail(sid, why)
+  if (!lookedAt(sid) || preview.value) return
+  previewLoading.value = false
+  previewError.value = why
+}
+/** The empty source a new flow starts from, which nothing reads yet: it gives its place to one that comes with a file. */
+const emptyStart = computed(() => {
+  const n = findNode(SOURCE_ID)
+  return n?.type === 'source' && n.data?.datasourceId == null && !n.data?.parquetKey && !n.data?.importMissing && !fileLoads.at.has(SOURCE_ID)
+    && !getEdges.value.some((e) => e.source === SOURCE_ID || e.target === SOURCE_ID)
+})
 
 const AN_HOUR = 3_600_000 // the task_time_limit the backend comes with
 
@@ -1930,29 +2075,33 @@ async function pollConversion(sid: string, taskId: string, parquetKey: string) {
       history.quietly(() => updateNodeData(sid, { rows: info.rows ?? null, columns: info.columns ?? [] }))
       nodeColumns[sid] = info.columns ?? []
       setStatus(t('flowEditor.ready', { rows: info.rows }, info.rows ?? 2), 'ok')
-      await refreshForNode(sid)
+      await openFile(sid)
       return
     }
     if (st.status === 'FAILURE') {
+      fileFailed(sid, st.error ?? '')
       setStatus(t('flowEditor.conversionFailed', { error: st.error }), 'error')
       return
     }
     setStatus(t('flowEditor.convertingStatus', { status: st.status }), 'busy')
   }
+  // nobody waits any longer: the node gives the ways out, and what waited for it opens again
+  if (editorGone || findNode(sid)?.data?.parquetKey !== parquetKey) return
+  fileFailed(sid, t('flowFiles.tooLong'))
   setStatus(t('flowEditor.conversionTimeout'), 'error')
 }
 
-function addSource(): string {
+function addSource(at?: { x: number; y: number }): string {
   if (deniedToObserver()) return ''
   if (deniedToGit()) return ''
   const id = `src-${++sourceCounter}`
   addNodes({
     id,
     type: 'source',
-    position: { x: 60, y: 140 + sourceCounter * 150 },
+    position: at ?? { x: 60, y: 140 + sourceCounter * 150 },
     data: { bucket, datasetId: null, parquetKey: null, filename: null, rows: null, columns: [] },
   })
-  selectedId.value = id
+  if (!at) selectedId.value = id // with a place it is for a file: who brings it says which one is looked at
   return id
 }
 
@@ -2387,6 +2536,7 @@ const stepInHand = computed(() => {
   return kind.startsWith('op:') ? kind !== 'op:foreach' : !observerOnly.value && !!modelStepOf(kind)
 })
 function onCanvasDragOver(ev: DragEvent) {
+  if (fileDrag.over(ev)) return
   ev.preventDefault()
   if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move'
   canvasEl.value?.classList.add('dropping')
@@ -2412,6 +2562,7 @@ function onCanvasDragLeave(ev: DragEvent) {
 }
 
 function onCanvasDrop(ev: DragEvent) {
+  if (fileDrag.drop(ev)) return
   const before = new Set(getNodes.value.map((n) => n.id))
   dropOnCanvas(ev)
   // the node the drop made, selected: it takes the focus (focusNewNode)
@@ -2858,6 +3009,7 @@ async function ensureColumns(nodeId: string): Promise<ColumnInfo[]> {
     if (expected) nodeColumns[nodeId] = expected.columns
     return expected?.columns ?? []
   }
+  if (fileLoads.converting(sourceNode.id)) return [] // asked again once the file is read
   const res = await apiPreview({
     bucket: sourceNode.data.bucket ?? bucket,
     input_key: sourceNode.data.parquetKey,
@@ -3057,7 +3209,7 @@ function nodeName(id: string | null): string {
 /** The request a node's preview is, or null when the node has no data to read. */
 function previewBody(nodeId: string) {
   const chain = resolveChain(getNodes.value, getEdges.value, nodeId, scriptSources.value)
-  if (!chain.sourceNode?.data?.parquetKey) return { chain, body: null }
+  if (!chain.sourceNode?.data?.parquetKey || fileLoads.converting(chain.sourceNode.id)) return { chain, body: null }
   const body = {
     bucket: chain.sourceNode.data.bucket ?? bucket,
     input_key: chain.sourceNode.data.parquetKey as string,
@@ -3475,7 +3627,7 @@ async function runPreview(nodeId: string) {
     preview.value = null
     previewNodeId.value = nodeId
     inputShownFor.value = null
-    previewLoading.value = false
+    previewLoading.value = !!sourceNode && fileLoads.converting(sourceNode.id) // its rows are on their way (openFile)
     // what a script writes exists only during a run: the editor cannot preview it
     previewError.value = ''
     previewNote.value = afterScript ? t(`${stepTexts(afterScript)}.previewAfterRun`) : ''
@@ -4367,7 +4519,7 @@ async function pollTask(id: string) {
       :read-only="observerOnly"
       @upload="onUpload"
       @add-op="addOperation"
-      @add-source="addSource"
+      @add-source="addSource()"
       @run="run"
       @save="saveFlow"
       @logout="leave"
@@ -4409,7 +4561,7 @@ async function pollTask(id: string) {
     </div>
 
     <div
-      ref="canvasEl" class="canvas" :class="[arriving, { held }]" data-tour="editor-canvas" tabindex="-1"
+      ref="canvasEl" class="canvas" :class="[arriving, { held }, emptyStart && { 'file-over': fileDrag.hand.value?.over === 'floor', 'file-coming': fileLoads.unborn.size }]" data-tour="editor-canvas" tabindex="-1"
       @drop="onCanvasDrop" @dragover="onCanvasDragOver" @dragleave="onCanvasDragLeave"
       @contextmenu="onCanvasContextMenu" @keydown.capture="onCanvasKeys"
     >
@@ -4538,6 +4690,7 @@ async function pollTask(id: string) {
           :aria-label="$t('flowEditor.miniMapLabel')"
         />
       </VueFlow>
+      <FileGhost :drag="fileDrag" />
       <LinkPicker ref="linkPicker" :link="link" :flow="flowStore" :name="nodeFullName" :kind="inputKind" @pick="linkNodes" @reveal="(id: string) => revealNode(id, true)" @close="focusNodeOf(canvasEl, $event)" />
     </div>
 
@@ -4620,7 +4773,7 @@ async function pollTask(id: string) {
       :hidden="sheetChoice?.hidden ?? []"
       :read="sheetChoice?.read ?? ''"
       @choose="importSheets"
-      @close="sheetChoice = null"
+      @close="sheetChoice = sheetsNext.shift() ?? null"
     />
 
     <RunDialog
@@ -4921,10 +5074,15 @@ async function pollTask(id: string) {
     </Modal>
     <Modal :open="leaveOpen" :title="$t('flowEditor.leaveTitle')" :width="440" @close="answerLeaving(false)">
       <p class="leave-body">{{ $t('flowEditor.leaveBody', { name: flowName.trim() || '—' }) }}</p>
+      <p v-if="filesOut.refused.length" class="leave-files" role="status" data-testid="leave-files">{{ $t('flowFiles.leaveRefused', { names: someNames(filesOut.refused) }, filesOut.refused.length) }}</p>
+      <p v-if="filesOut.coming.length" class="leave-files" data-testid="leave-files">{{ $t('flowFiles.leaveComing', { names: someNames(filesOut.coming) }, filesOut.coming.length) }}</p>
       <template #footer>
         <button @click="answerLeaving(false)">{{ $t('flowEditor.leaveStay') }}</button>
         <button class="danger" @click="answerLeaving(true)">{{ $t('flowEditor.leaveDiscard') }}</button>
-        <button class="primary" @click="saveAndLeave">{{ $t('flowEditor.leaveSave') }}</button>
+        <button class="primary" :disabled="leaveWaits || saving" @click="saveAndLeave">
+          <template v-if="leaveWaits"><LoaderCircle :size="14" class="spin" aria-hidden="true" /> {{ $t('flowFiles.leaveWaiting', {}, filesOut.coming.length || 1) }}</template>
+          <template v-else>{{ $t(filesOut.refused.length && !filesOut.coming.length ? 'flowFiles.leaveSave' : 'flowEditor.leaveSave') }}</template>
+        </button>
       </template>
     </Modal>
   </div>
@@ -5073,4 +5231,5 @@ async function pollTask(id: string) {
 
 /* the «unsaved changes» dialog's text */
 .leave-body { margin: 0; line-height: 1.5; }
+.leave-files { margin: 10px 0 0; padding-left: 10px; border-left: 2px solid var(--warning); line-height: 1.5; overflow-wrap: anywhere; }
 </style>

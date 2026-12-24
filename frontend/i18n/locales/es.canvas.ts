@@ -16,6 +16,15 @@ export default {
     seenAtWhy: 'Filas calculadas en una visita anterior, con los mismos datos y los mismos pasos.',
     seenAgain: 'Volver a calcular las filas',
   },
+  flowFiles: {
+    savedWithout: 'Guardado sin «{names}»: el archivo no ha llegado. Reinténtalo o quítalo en su nodo y guarda de nuevo. | Guardado sin «{names}»: los archivos no han llegado. Reinténtalo o quítalos en sus nodos y guarda de nuevo.',
+    savedBefore: 'Guardado sin «{names}», que aún está llegando: guarda de nuevo cuando esté. | Guardado sin «{names}», que aún están llegando: guarda de nuevo cuando estén.',
+    leaveRefused: '«{names}» no ha llegado: el flujo se guarda sin su origen. | «{names}» no han llegado: el flujo se guarda sin sus orígenes.',
+    leaveComing: '«{names}» aún está llegando: «Guardar y salir» lo espera. | «{names}» aún están llegando: «Guardar y salir» los espera.',
+    leaveSave: 'Guardar el resto y salir',
+    leaveWaiting: 'Esperando el archivo… | Esperando los archivos…',
+    tooLong: 'La lectura dura ya más de una hora: aquí no se espera más.',
+  },
   nodeWork: {
     cancel: 'Cancelar el cálculo (Esc)',
     failed: 'La vista previa de este nodo ha fallado',

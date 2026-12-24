@@ -16,6 +16,15 @@ export default {
     seenAtWhy: 'Righe calcolate in una visita precedente, dagli stessi dati e dagli stessi passi.',
     seenAgain: 'Ricalcola le righe',
   },
+  flowFiles: {
+    savedWithout: 'Salvato senza «{names}»: il file non è arrivato. Riprova o toglilo dal suo nodo, poi salva di nuovo. | Salvato senza «{names}»: i file non sono arrivati. Riprova o toglili dai loro nodi, poi salva di nuovo.',
+    savedBefore: 'Salvato senza «{names}», che sta ancora arrivando: quando c’è, salva di nuovo. | Salvato senza «{names}», che stanno ancora arrivando: quando ci sono, salva di nuovo.',
+    leaveRefused: '«{names}» non è arrivato: il flusso si salva senza la sua sorgente. | «{names}» non sono arrivati: il flusso si salva senza le loro sorgenti.',
+    leaveComing: '«{names}» sta ancora arrivando: «Salva ed esci» lo aspetta. | «{names}» stanno ancora arrivando: «Salva ed esci» li aspetta.',
+    leaveSave: 'Salva il resto ed esci',
+    leaveWaiting: 'Aspetto il file… | Aspetto i file…',
+    tooLong: 'La lettura dura da oltre un’ora: qui non si aspetta più.',
+  },
   nodeWork: {
     cancel: 'Annulla il calcolo (Esc)',
     failed: 'L’anteprima di questo nodo non è riuscita',

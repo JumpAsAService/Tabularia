@@ -223,6 +223,13 @@ export function upstreamEdgeIds(nodes: ChainNode[], edges: ChainEdge[], id: stri
   return found
 }
 
+/** Whether the rows of `id` come from `source`, near or far (or it is that one). */
+export function readsFrom(nodes: ChainNode[], edges: ChainEdge[], id: string, source: string): boolean {
+  if (id === source) return true
+  const up = upstreamEdgeIds(nodes, edges, id)
+  return edges.some((e) => e.source === source && up.has(e.id))
+}
+
 /** Where a flow ends: its Output nodes, or without any the nodes nothing reads. */
 export function flowEndIds(nodes: ChainNode[], edges: ChainEdge[]): string[] {
   const top = nodes.filter((n) => !n.parentNode && n.type !== 'comment')

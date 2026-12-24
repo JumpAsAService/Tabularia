@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { planStep, chainNeighbour, upstreamEdgeIds, flowEndIds, openingViewport, easeOutExpo, FLOW_STEP_X } from '../composables/flowChain.ts'
+import { planStep, chainNeighbour, upstreamEdgeIds, readsFrom, flowEndIds, openingViewport, easeOutExpo, FLOW_STEP_X } from '../composables/flowChain.ts'
 
 const node = (id, x, y, more = {}) => ({ id, type: 'operation', position: { x, y }, ...more })
 const edge = (source, target, targetHandle = 'left', more = {}) => ({ id: `e-${source}-${targetHandle}-${target}`, source, target, targetHandle, ...more })
@@ -211,4 +211,12 @@ test('the easing ends where it must', () => {
   assert.equal(easeOutExpo(0), 0)
   assert.equal(easeOutExpo(1), 1)
   assert.ok(easeOutExpo(0.3) > 0.8) // most of the way early, as --ease-out
+})
+
+test('a step reads from a source when any road goes back to it, near or far', () => {
+  const nodes = [...CHAIN, node('src-2', 60, 300, { type: 'source' }), node('c', 290, 300)]
+  const edges = [...CHAIN_EDGES, edge('src-2', 'c')]
+  for (const id of ['source', 'a', 'b', 'out']) assert.equal(readsFrom(nodes, edges, id, 'source'), true, id)
+  for (const id of ['src-2', 'c']) assert.equal(readsFrom(nodes, edges, id, 'source'), false, id)
+  assert.equal(readsFrom(nodes, [...edges, edge('c', 'b', 'right')], 'out', 'src-2'), true, 'into the other input of a join')
 })

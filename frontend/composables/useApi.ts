@@ -226,14 +226,14 @@ export function useApi() {
       return await apiFetch<string[]>('/tasks/operations')
     },
 
-    async uploadFile(file: File, dtypeOverrides?: Record<string, string>, sheet?: string): Promise<IngestResult> {
+    async uploadFile(file: File, dtypeOverrides?: Record<string, string>, sheet?: string, opts: { sent?: (share: number) => void; signal?: AbortSignal } = {}): Promise<IngestResult> {
       const fd = new FormData()
       fd.append('file', file)
       if (sheet) fd.append('sheet', sheet) // a workbook: this sheet (none = the first visible one)
       if (dtypeOverrides && Object.keys(dtypeOverrides).length) {
         fd.append('dtype_overrides', JSON.stringify(dtypeOverrides))
       }
-      return await apiFetch<IngestResult>('/files', { method: 'POST', body: fd })
+      return await apiFetch<IngestResult>('/files', { method: 'POST', body: fd, ...opts })
     },
 
     async preview(body: {

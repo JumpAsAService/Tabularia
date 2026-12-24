@@ -6,6 +6,7 @@ import FlowCheck from '~/components/ui/FlowCheck.vue'
 import RunBeacon from '~/components/ui/RunBeacon.vue'
 import type { FlowCheck as Check } from '~/composables/flowOpening'
 import { computed, ref } from 'vue'
+import { DATA_FILE_ACCEPT } from '~/composables/fileDrop'
 import { useI18n } from 'vue-i18n'
 import { keyNames, platformIsMac } from '~/composables/appKeys'
 import {
@@ -94,7 +95,7 @@ const publishLabel = computed(() =>
   publishState.value === 'published' ? t('flowPublish.statePublished', { n: props.publishedVersion })
     : publishState.value === 'changes' ? t('flowPublish.stateChanges') : t('flowPublish.stateNever'))
 const emit = defineEmits<{
-  (e: 'upload', file: File): void
+  (e: 'upload', files: File[]): void
   (e: 'add-op'): void
   (e: 'add-source'): void
   (e: 'run'): void
@@ -111,8 +112,8 @@ const emit = defineEmits<{
 const fileInput = ref<HTMLInputElement | null>(null)
 function onFile(ev: Event) {
   const input = ev.target as HTMLInputElement
-  const file = input.files?.[0]
-  if (file) emit('upload', file)
+  const files = Array.from(input.files ?? [])
+  if (files.length) emit('upload', files)
   input.value = '' // allows reloading the same file
 }
 
@@ -188,7 +189,8 @@ const statusIcon = computed(() => {
         type="file"
         tabindex="-1"
         aria-hidden="true"
-        accept=".csv,.tsv,.txt,.json,.ndjson,.jsonl,.xlsx,.xls,.parquet"
+        multiple
+        :accept="DATA_FILE_ACCEPT"
         @change="onFile"
       />
     </template>
