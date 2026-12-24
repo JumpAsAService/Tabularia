@@ -1950,7 +1950,7 @@ const peekRunning = ref(false)
 async function runFromPeek(item: PeekItem) {
   peekRunning.value = true
   try {
-    const run = await flowsApi.runNow(item.id, 'production')
+    const run = await flowsApi.runNow(item.id, 'production', false, item.name)
     toast.success(t('flows.runProdStarted', { id: run.run_id }), { action: { label: t('toastLive.seeRuns'), run: () => { navigateTo('/runs') } } })
   } catch (e) {
     toast.error(t('optimistic.notRun', { name: item.name, why: errMessage(e) }))
