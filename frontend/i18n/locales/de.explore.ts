@@ -14,6 +14,8 @@ export default {
     undoLast: 'Letztes rückgängig',
     failed: '„{name}“ wurde nicht gelöscht: {why}',
     restored: '„{name}“ wird nicht gelöscht',
+    undoAll: 'Alle rückgängig',
+    restoredAll: '{n} Objekt wird nicht gelöscht | {n} Objekte werden nicht gelöscht',
   },
   optimistic: {
     pinnedMark: 'Auf Ihrer Startseite',

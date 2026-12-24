@@ -14,6 +14,8 @@ export default {
     undoLast: 'Annuler le dernier',
     failed: '« {name} » n’a pas été supprimé : {why}',
     restored: '« {name} » ne sera pas supprimé',
+    undoAll: 'Tout annuler',
+    restoredAll: '{n} objet ne sera pas supprimé | {n} objets ne seront pas supprimés',
   },
   optimistic: {
     pinnedMark: 'Sur votre page d’accueil',

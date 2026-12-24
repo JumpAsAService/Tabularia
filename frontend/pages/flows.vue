@@ -4,7 +4,7 @@
 // version history with promotion.
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { isDeleting, usePendingDelete } from '~/composables/pendingDelete'
-import { alwaysAsks } from '~/composables/deleteRules'
+import { ASK_AFTER_MS, alwaysAsks } from '~/composables/deleteRules'
 import { dependentsOf } from '~/composables/exploreList'
 import { NEWS_MS, tint } from '~/composables/tint'
 import { shakeNo } from '~/composables/optimistic'
@@ -330,7 +330,14 @@ async function deleteLaterRow(f: FlowSummary) {
     kind: 'flow',
     id: f.id,
     name: f.name,
-    back: () => nextTick(() => { const el = rowOf(f.id); if (el) { tint(el, NEWS_MS); el.querySelector<HTMLElement>('.flow-head')?.focus() } }),
+    // refused: the row shakes where it returns, and the focus stays where the person now is
+    back: (refused) => nextTick(() => {
+      const el = rowOf(f.id)
+      if (!el) return
+      tint(el, NEWS_MS)
+      if (refused) shakeNo(el)
+      else el.querySelector<HTMLElement>('.flow-head')?.focus()
+    }),
     done: () => { load({ quiet: true }) }, // the total and the page's window
   })
   if (held && next) nextTick(() => rowOf(next.id)?.querySelector<HTMLElement>('.flow-head')?.focus())
@@ -341,6 +348,7 @@ function onRowKey(e: KeyboardEvent, f: FlowSummary) {
   if (!(e.key === 'Delete' || (e.key === 'Backspace' && (e.ctrlKey || e.metaKey))) || f.git_managed || f.locked_reason) return
   if ((e.target as HTMLElement).closest('input, textarea, select')) return
   e.preventDefault()
+  if (e.repeat) return // a key held down would empty the list, one row after the other
   deleteFlow(f)
 }
 
@@ -348,7 +356,8 @@ async function deleteFlow(f: FlowSummary) {
   if (doomed.value.has(f.id)) return
   if (!alwaysAsks({ kind: 'flow', raw: f })) {
     doomed.value.add(f.id)
-    const used = await usedBy(f.id)
+    // a slow answer does not leave the key unanswered: it asks, as before
+    const used = await Promise.race([usedBy(f.id), new Promise<boolean>((done) => setTimeout(done, ASK_AFTER_MS, true))])
     if (!used) await deleteLaterRow(f)
     doomed.value.delete(f.id)
     if (!used) return

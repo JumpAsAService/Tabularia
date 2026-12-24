@@ -17,3 +17,35 @@ export function alwaysAsks({ kind, raw }: DeleteFacts): boolean {
   if (kind === 'bayes') return !!raw?.uses
   return false
 }
+
+// ── Who has to wait for the deletions, and what calls one off ──
+
+/** What a write takes for itself that an object waiting to be deleted may still hold: a name
+ *  (that one's deletion is sent first), or one the server picks or reads (all of them are). */
+export function nameTaken(method: string | undefined, path: string, body: unknown): string | true | null {
+  const m = (method ?? 'GET').toUpperCase()
+  if (m !== 'POST' && m !== 'PUT' && m !== 'PATCH') return null
+  if (/\/(duplicate|import|restore)(\?|$)/.test(path)) return true
+  const name = typeof FormData !== 'undefined' && body instanceof FormData ? body.get('name') : (body as { name?: unknown } | null)?.name
+  return typeof name === 'string' && name.trim() ? name.trim() : null
+}
+
+/** Filled by composables/pendingDelete.ts, awaited by the API layer before such a write. */
+export const waitingDeletes: { send?: (name: string | true) => Promise<unknown> } = {}
+
+const PAGES: Record<string, [string, string][]> = {
+  flow: [['/editor', 'flow']], group: [['/flow-group', 'id']], view: [['/viewer', 'view']], script: [['/script', 'id']],
+  sql: [['/sql-script', 'id']], bayes: [['/bayes-model', 'id']], notebook: [['/notebook', 'id']],
+  report: [['/report', 'id'], ['/report-design', 'id']], dashboard: [['/dashboard', 'id'], ['/dashboard-design', 'id']],
+  dataapi: [['/data-api', 'id']], stream: [['/stream-consumer', 'id']],
+}
+
+/** Whether the address is the page of that object: going there calls its deletion off. */
+export function opensObject(address: string, kind: string, id: number): boolean {
+  const url = new URL(address, 'http://here')
+  if (kind === 'semantic') return url.pathname === `/semantic-models/${id}` || url.pathname.startsWith(`/semantic-models/${id}/`)
+  return (PAGES[kind] ?? []).some(([path, param]) => url.pathname === path && url.searchParams.get(param) === String(id))
+}
+
+/** How long a Delete waits to know who uses the object before it asks, without knowing yet. */
+export const ASK_AFTER_MS = 800

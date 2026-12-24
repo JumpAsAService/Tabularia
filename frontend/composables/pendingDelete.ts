@@ -7,6 +7,8 @@ import { useI18n } from 'vue-i18n'
 import { errMessage } from '~/composables/useApi'
 import { useApiClient } from '~/composables/useApiClient'
 import { createDeleteQueue, type Deletion } from '~/composables/deleteQueue'
+import { opensObject, waitingDeletes } from '~/composables/deleteRules'
+import { refusedStatus } from '~/composables/optimistic'
 import { useToast } from '~/composables/useToast'
 
 export const UNDO_MS = 6000
@@ -41,6 +43,7 @@ const queue = createDeleteQueue({
   hide: (key) => hidden.add(key),
   show: (key) => hidden.delete(key),
   settled: (key) => { setTimeout(() => hidden.delete(key), GONE_MS) },
+  gone: (e) => refusedStatus(e) === 404,
   refused: (d, e) => { kit.toast.error(kit.t('pendingDelete.failed', { name: d.name, why: kit.why(e) })) },
   notice: (waiting) => {
     listen(waiting.length > 0)
@@ -55,6 +58,7 @@ const queue = createDeleteQueue({
       key: NOTICE,
       ttlMs: UNDO_MS,
       action: { label: kit.t(many ? 'pendingDelete.undoLast' : 'pendingDelete.undo'), run: undoDelete, keep: true, keys: 'mod+z' },
+      also: many ? { label: kit.t('pendingDelete.undoAll'), run: undoAll, keep: true } : undefined,
       // closed by hand, or its time is over
       onClose: () => { noticeId = 0; queue.flush() },
     })
@@ -65,6 +69,18 @@ function undoDelete() {
   const d = queue.undo()
   if (d) kit.toast.say(kit.t('pendingDelete.restored', { name: d.name }))
 }
+
+function undoAll() {
+  const back = queue.takeBack()
+  if (back.length) kit.toast.say(kit.t('pendingDelete.restoredAll', { n: back.length }, back.length))
+}
+
+/** An object opened while it waits (the palette, a link, the home page) is not deleted under
+ *  the hands of who opened it. */
+function opened(address: string) {
+  for (const d of queue.takeBack((x) => opensObject(address, x.kind!, x.id!))) kit.toast.info(kit.t('pendingDelete.restored', { name: d.name }))
+}
+let watched = false
 
 const onHidden = () => { if (document.visibilityState === 'hidden') queue.flush(true) }
 const onPageHide = () => { queue.flush(true) }
@@ -92,14 +108,20 @@ export function usePendingDelete() {
   const { t } = useI18n()
   const { apiFetch } = useApiClient()
   const mine: Kit = { toast, t: t as Kit['t'], apiFetch, why: (e) => errMessage(e) }
+  if (!watched && import.meta.client) {
+    watched = true
+    useRouter().afterEach((to) => { if (queue.waiting().length) opened(to.fullPath) })
+  }
 
   /** Takes the object off the lists and deletes it once the time to take it back is over. */
-  function deleteLater(d: { kind: string; id: number; name: string; back?: () => void; done?: () => void }) {
+  function deleteLater(d: { kind: string; id: number; name: string; back?: (refused?: boolean) => void; done?: () => void }) {
     kit = mine
     madeAt = window.location.pathname
     const path = `/${PATHS[d.kind]}/${d.id}`
     const item: Deletion = {
       key: `${d.kind}-${d.id}`,
+      kind: d.kind,
+      id: d.id,
       name: d.name,
       send: (leaving) => mine.apiFetch(path, { method: 'DELETE', keepalive: leaving }),
       back: d.back,
@@ -113,9 +135,16 @@ export function usePendingDelete() {
 
 /** A name about to be taken again: the object that still holds it is deleted now. */
 export const flushDeletesNamed = (name: string) => queue.flush(false, (d) => d.name === name.trim())
+// no write takes a name, or a place, that a deletion not yet sent still holds
+waitingDeletes.send = (name) => queue.flush(false, name === true ? undefined : (d) => d.name === name)
+
+/** Something came back from the trash: what was deleted a moment ago is listed again. */
+export function showDeleted() {
+  for (const key of [...hidden]) if (!queue.has(key)) hidden.delete(key)
+}
 /** Before signing out: everything waiting is sent while the session still holds. */
 export const flushPendingDeletes = () => queue.flush(true)
-/** Something restored from the trash, or another person in the tab. */
+/** Another person in the tab. */
 export function resetPendingDeletes() {
   queue.drop()
   hidden.clear()

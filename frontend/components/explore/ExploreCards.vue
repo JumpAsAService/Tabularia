@@ -33,6 +33,8 @@ const props = defineProps<{
   detailKey: string | null
   /** the card looked at in the quick look */
   peekedKey: string | null
+  /** the cards whose uses are being asked before they are deleted */
+  doomed: Set<string>
   expandedFlowId: number | null
   userId: number | null
   facts: (r: R) => RowFacts
@@ -127,6 +129,7 @@ const isMore = (r: R) => props.menuKey === key(r)
             fresh: freshKey === key(r),
             pinned: detailKey === key(r),
             peeked: peekedKey === key(r),
+            doomed: doomed.has(key(r)),
             editing: renaming === key(r) || moving === key(r),
             wide: r.kind === 'flow' && expandedFlowId === r.id,
           }"
@@ -247,6 +250,8 @@ const isMore = (r: R) => props.menuKey === key(r)
 </template>
 
 <style scoped>
+/* the key has been heard: the card dims while its uses are asked */
+.card.doomed { opacity: 0.45; transition: opacity var(--dur-2) ease-out; }
 .explore-cards { display: flex; flex-direction: column; gap: 18px; padding: 6px 4px 8px; }
 .cgroup { min-width: 0; }
 .chead-title {

@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createDeleteQueue } from '../composables/deleteQueue.ts'
-import { alwaysAsks } from '../composables/deleteRules.ts'
+import { alwaysAsks, nameTaken, opensObject } from '../composables/deleteRules.ts'
 
 function harness() {
   const hidden = new Set(), said = [], refused = [], settled = []
@@ -12,7 +12,7 @@ function harness() {
   })
   const sent = []
   const item = (key, name = key, fail = false) => ({
-    key, name, back: () => sent.push(['back', key]),
+    key, name, back: (refused) => sent.push(refused ? ['refused', key] : ['back', key]),
     send: (leaving) => { sent.push(['send', key, leaving]); return fail ? Promise.reject(new Error('in use')) : Promise.resolve() },
   })
   return { q, hidden, said, refused, settled, sent, item }
@@ -50,7 +50,7 @@ test('a refusal brings the object back and says why', async () => {
   await q.flush()
   assert.equal(hidden.size, 0)
   assert.deepEqual(refused, [['flow-3', 'in use']])
-  assert.deepEqual(sent.at(-1), ['back', 'flow-3'])
+  assert.deepEqual(sent.at(-1), ['refused', 'flow-3']) // told apart from «Undo»: the focus stays
 })
 
 test('a name about to be taken again is deleted now; another person drops the rest', async () => {
@@ -81,4 +81,64 @@ test('the wiring: hidden rows, the hidden tab, the sign-out', () => {
   assert.match(pending, /keepalive: leaving/)
   assert.match(read('components/ProjectBrowser.vue'), /out\.filter\(\(r\) => !isDeleting\(/)
   assert.match(read('composables/useAuth.ts'), /await flushPendingDeletes\(\)[\s\S]*auth\/logout/)
+})
+
+test('all of them come back at once, the last deleted first; one opened elsewhere by itself', async () => {
+  const { q, hidden, sent, item } = harness()
+  q.add(item('flow-1'))
+  q.add(item('flow-2'))
+  q.add(item('flow-3'))
+  assert.deepEqual(q.takeBack((d) => d.key === 'flow-2').map((d) => d.key), ['flow-2'])
+  assert.deepEqual(q.takeBack().map((d) => d.key), ['flow-3', 'flow-1'])
+  assert.equal(hidden.size, 0)
+  await q.flush()
+  assert.deepEqual(sent, [['back', 'flow-2'], ['back', 'flow-3'], ['back', 'flow-1']])
+})
+
+test('one already deleted by someone else stays gone, without an error', async () => {
+  const hidden = new Set(), refused = [], done = []
+  const q = createDeleteQueue({
+    hide: (k) => hidden.add(k), show: (k) => hidden.delete(k), settled: () => {}, notice: () => {},
+    refused: (d) => refused.push(d.key), gone: (e) => e.status === 404,
+  })
+  q.add({ key: 'flow-1', name: 'a', send: () => Promise.reject({ status: 404 }), done: () => done.push('flow-1') })
+  await q.flush()
+  assert.deepEqual([refused, done, [...hidden]], [[], ['flow-1'], ['flow-1']])
+})
+
+test('a write that takes a name, or lets the server pick one, sends the deletions first', () => {
+  assert.equal(nameTaken('PATCH', '/flows/3', { name: ' Sales ' }), 'Sales')
+  assert.equal(nameTaken('POST', '/projects/1/flows', { name: 'Sales', definition: '{}' }), 'Sales')
+  assert.equal(nameTaken('POST', '/flows/3/duplicate'), true)
+  assert.equal(nameTaken('POST', '/projects/1/flows/import', {}), true)
+  assert.equal(nameTaken('POST', '/trash/9/restore', {}), true)
+  assert.equal(nameTaken('POST', '/flows/3/run-now?mode=production'), null)
+  assert.equal(nameTaken('PATCH', '/flows/3', { project_id: 2 }), null)
+  assert.equal(nameTaken('DELETE', '/flows/3'), null)
+  assert.equal(nameTaken(undefined, '/flows', { name: 'x' }), null)
+})
+
+test('going to an object\'s page calls its deletion off, and no other\'s', () => {
+  assert.ok(opensObject('/editor?flow=4', 'flow', 4))
+  assert.ok(opensObject('/editor?engine=duckdb&flow=4', 'flow', 4))
+  assert.ok(!opensObject('/editor?flow=42', 'flow', 4))
+  assert.ok(opensObject('/dashboard-design?id=7', 'dashboard', 7))
+  assert.ok(opensObject('/semantic-models/5', 'semantic', 5))
+  assert.ok(!opensObject('/explore?folder=4', 'flow', 4))
+})
+
+test('what the review found stays fixed', () => {
+  const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
+  const browser = read('components/ProjectBrowser.vue')
+  // a key held down does not empty a list
+  assert.match(browser, /if \(e\.repeat\) return[^\n]*\n\s*removeRow\(row\)/)
+  assert.match(read('pages/flows.vue'), /if \(e\.repeat\) return[^\n]*\n\s*deleteFlow\(f\)/)
+  // the server cannot move a folder back to the top: no «Undo» that says it did
+  assert.match(browser, /if \(target === from \|\| target == null\) return/)
+  assert.match(browser, /action: dragged && from != null/)
+  assert.match(browser, /a\.row\.kind === 'folder'[^\n]*await flushPendingDeletes\(\)\n\s*await deleteRow/)
+  assert.match(read('composables/useAuth.ts'), /resetToasts\(\)/)
+  assert.match(read('components/trash/TrashList.vue'), /showDeleted\(\)/)
+  assert.match(read('components/ui/ToastHost.vue'), /matches\(':focus-visible'\)\) return/)
+  assert.match(read('composables/useApiClient.ts'), /await waitingDeletes\.send!\(taken\)/)
 })

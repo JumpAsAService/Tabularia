@@ -5,11 +5,13 @@
 export interface Deletion {
   /** `kind-id`: what the lists leave out while it waits */
   key: string
+  kind?: string
+  id?: number
   name: string
   /** the request itself; `leaving`: the page may be gone before the answer */
   send: (leaving: boolean) => Promise<unknown>
-  /** the object is back on the list: taken back, or refused by the server */
-  back?: () => void
+  /** the object is back on the list: taken back, or `refused` by the server */
+  back?: (refused?: boolean) => void
   /** the server has deleted it */
   done?: () => void
 }
@@ -22,6 +24,8 @@ export interface QueueHooks {
   /** what is waiting changed: say it, or take the notice away when nothing is */
   notice: (waiting: readonly Deletion[]) => void
   refused: (d: Deletion, error: unknown) => void
+  /** the refusal only says the object is not there any more: someone else deleted it */
+  gone?: (error: unknown) => boolean
 }
 
 export function createDeleteQueue(h: QueueHooks) {
@@ -34,10 +38,15 @@ export function createDeleteQueue(h: QueueHooks) {
       h.settled(d.key)
       d.done?.()
     } catch (e) {
+      if (h.gone?.(e)) { h.settled(d.key); d.done?.(); return }
       h.show(d.key)
-      d.back?.()
+      d.back?.(true)
       h.refused(d, e)
     }
+  }
+  function putBack(d: Deletion) {
+    h.show(d.key)
+    d.back?.()
   }
 
   return {
@@ -54,10 +63,18 @@ export function createDeleteQueue(h: QueueHooks) {
       const d = waiting[waiting.length - 1]
       if (!d) return null
       waiting = waiting.slice(0, -1)
-      h.show(d.key)
-      d.back?.()
+      putBack(d)
       h.notice(waiting)
       return d
+    },
+    /** Takes back the ones `which` picks, or all of them; the last deleted comes back first. */
+    takeBack(which: (d: Deletion) => boolean = () => true): Deletion[] {
+      const back = waiting.filter(which).reverse()
+      if (!back.length) return back
+      waiting = waiting.filter((d) => !back.includes(d))
+      for (const d of back) putBack(d)
+      h.notice(waiting)
+      return back
     },
     /** Sends what is waiting, or those `only` picks; resolves once the server has answered for all. */
     flush(leaving = false, only: (d: Deletion) => boolean = () => true): Promise<unknown> {

@@ -3,6 +3,7 @@
 import { LOCALE_COOKIE } from '~/plugins/i18n'
 import { changesLists, forgetSeen } from '~/composables/lastSeen'
 import { sendForm } from '~/composables/sendForm'
+import { nameTaken, waitingDeletes } from '~/composables/deleteRules'
 
 export function useApiClient() {
   const base = useRuntimeConfig().public.apiBase as string
@@ -26,6 +27,9 @@ export function useApiClient() {
     const headers: Record<string, string> = { ...CSRF_HEADERS, ...(opts.headers || {}) }
     const l = currentLanguage()
     if (l && !headers['Accept-Language']) headers['Accept-Language'] = l
+    // what waits to be deleted and holds the name about to be taken goes first (pendingDelete.ts)
+    const taken = waitingDeletes.send ? nameTaken(opts.method, path, opts.body) : null
+    if (taken !== null) await waitingDeletes.send!(taken)
     try {
       if (opts.sent) return await sendForm<T>(`${base}${path}`, { ...opts, headers })
       return await $fetch<T>(`${base}${path}`, { ...opts, headers, credentials: 'include' })

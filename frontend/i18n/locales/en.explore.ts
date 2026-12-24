@@ -14,6 +14,8 @@ export default {
     undoLast: 'Undo the last',
     failed: '“{name}” was not deleted: {why}',
     restored: '“{name}” will not be deleted',
+    undoAll: 'Undo all',
+    restoredAll: '{n} object will not be deleted | {n} objects will not be deleted',
   },
   optimistic: {
     pinnedMark: 'On your home page',

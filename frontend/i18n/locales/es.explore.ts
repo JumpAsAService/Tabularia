@@ -14,6 +14,8 @@ export default {
     undoLast: 'Deshacer el último',
     failed: '«{name}» no se ha eliminado: {why}',
     restored: '«{name}» no se eliminará',
+    undoAll: 'Deshacer todo',
+    restoredAll: '{n} objeto no se eliminará | {n} objetos no se eliminarán',
   },
   optimistic: {
     pinnedMark: 'En tu página de inicio',

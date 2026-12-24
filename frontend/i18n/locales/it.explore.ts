@@ -14,6 +14,8 @@ export default {
     undoLast: 'Annulla l’ultimo',
     failed: '«{name}» non è stato eliminato: {why}',
     restored: '«{name}» non verrà eliminato',
+    undoAll: 'Annulla tutti',
+    restoredAll: '{n} oggetto non verrà eliminato | {n} oggetti non verranno eliminati',
   },
   optimistic: {
     pinnedMark: 'Nella tua home',

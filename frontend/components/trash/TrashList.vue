@@ -6,6 +6,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { LoaderCircle, RotateCcw, Trash2 } from 'lucide-vue-next'
 import { errMessage } from '~/composables/useApi'
+import { showDeleted } from '~/composables/pendingDelete'
 import { useFormat } from '~/composables/useFormat'
 import { useFolderPaths } from '~/composables/useFolderPaths'
 import { useSemanticPreview } from '~/composables/useSemanticPreview'
@@ -78,6 +79,7 @@ async function restore(item: TrashItem, name?: string): Promise<boolean> {
   busy.value = item.id
   try {
     const back = await api.restore(item.id, name)
+    showDeleted() // it has the id of what may have been deleted a moment ago
     toast.success(t('trash.restored', { name: back.name }))
     if (back.missing?.length) toast.warning(t('trash.stillMissing', { name: back.name, names: back.missing.map((m) => `«${m.name}»`).join(', ') }))
     if (back.kind === 'folder') paths.load(true)

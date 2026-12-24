@@ -101,8 +101,8 @@ import SemanticImportDialog from '~/components/semantic/SemanticImportDialog.vue
 import { useSemanticPreview } from '~/composables/useSemanticPreview'
 import { slideBoard, spotsOf } from '~/composables/boardSlide'
 import { lastSeen, readAhead, readSeen } from '~/composables/lastSeen'
-import { flushDeletesNamed, flushPendingDeletes, isDeleting, resetPendingDeletes, usePendingDelete } from '~/composables/pendingDelete'
-import { alwaysAsks } from '~/composables/deleteRules'
+import { flushDeletesNamed, flushPendingDeletes, isDeleting, usePendingDelete } from '~/composables/pendingDelete'
+import { ASK_AFTER_MS, alwaysAsks } from '~/composables/deleteRules'
 import { optimistic, refusedStatus, shakeNo, withChanges } from '~/composables/optimistic'
 import { tint } from '~/composables/tint'
 import { moveRows } from '~/composables/rowsSlide'
@@ -871,7 +871,10 @@ async function moveRow(row: Row, target: number | null, dragged = false) {
   rowMotion()
   if (expandedFlowId.value === row.id && row.kind === 'flow') expandedFlowId.value = null
   const job = optimistic(key, { leftFolder: currentId.value }, {
-    send: () => store.api.update(row.id, row.kind === 'folder' ? { parent_id: target } : { project_id: target }),
+    send: async () => {
+      await flushDeletesNamed(row.name) // one of that name may be waiting to go from where this one goes
+      await store.api.update(row.id, row.kind === 'folder' ? { parent_id: target } : { project_id: target })
+    },
     done: () => {
       if (row.kind !== 'folder') store.list.value = store.list.value.filter((x: Kept) => x.id !== row.id)
       else {
@@ -904,7 +907,12 @@ async function bringRow(row: Row, target: number | null, dragged: boolean) {
   }
   markFresh(key)
   put(target, true)
-  const sent = await optimistic(key, {}, { send: () => store.api.update(row.id, row.kind === 'folder' ? { parent_id: target } : { project_id: target }) })
+  const sent = await optimistic(key, {}, {
+    send: async () => {
+      await flushDeletesNamed(row.name)
+      await store.api.update(row.id, row.kind === 'folder' ? { parent_id: target } : { project_id: target })
+    },
+  })
   if (sent.ok) {
     if (row.kind === 'folder') folderPaths.load(true)
     else if (currentId.value === target) loadFolder(target, { quiet: true })
@@ -993,10 +1001,7 @@ async function commitRename(row: Row, byBlur = false) {
   const folder = currentId.value
   rowMotion()
   const job = optimistic(key, { name }, {
-    send: async () => {
-      await flushDeletesNamed(name)
-      await store.api.update(row.id, { name })
-    },
+    send: () => store.api.update(row.id, { name }),
     done: () => {
       const named = store.list.value.map((x: Kept) => (x.id === row.id ? { ...x, name } : x))
       store.list.value = row.kind === 'folder' ? named : named.sort(byName)
@@ -1361,9 +1366,10 @@ async function removeRow(row: Row, after?: () => void) {
   let deps: Deps | null = null
   if (!alwaysAsks(row)) {
     doomed.value.add(key)
-    deps = await depsOf(row)
+    // a slow answer does not leave the key unanswered: the question opens, and names who uses it later
+    deps = await Promise.race([depsOf(row), new Promise<null>((done) => setTimeout(done, ASK_AFTER_MS, null))])
     doomed.value.delete(key)
-    const used = deps === 'failed' || (typeof deps === 'object' && Object.values(deps).some((n) => n))
+    const used = deps === null || deps === 'failed' || (typeof deps === 'object' && Object.values(deps).some((n) => n))
     if (!used) {
       leaveList(row)
       after?.()
@@ -1396,7 +1402,13 @@ function leaveList(row: Row) {
     id: row.id,
     name: row.name,
     // back where it was, lit for a moment (if that folder is still the one on screen)
-    back: () => { if (currentId.value === folder) { rowMotion(); markFresh(key); nextTick(() => activate(key)) } },
+    // refused by the server: it shakes where it returns, and the focus stays where the person now is
+    back: (refused) => {
+      if (currentId.value !== folder) return
+      rowMotion()
+      markFresh(key)
+      nextTick(() => (refused ? shakeNo(rowEl(key)) : activate(key)))
+    },
     done: () => { trashVersion.value++ },
   })
   if (held && next) nextTick(() => activate(rowKey(next)))
@@ -1424,8 +1436,6 @@ const depsUsed = computed(() => {
 // something came back from the trash into this folder (or a folder came back): the tree and the
 // open folder's lists are read again
 async function trashRestored() {
-  await flushPendingDeletes()
-  resetPendingDeletes() // what comes back has the same id as what was just deleted
   await loadProjects()
   await loadFolder(currentId.value, { quiet: true })
 }
@@ -1435,6 +1445,8 @@ async function confirmDelete() {
   if (!a || a.busy) return
   a.busy = true
   try {
+    // the server still sees inside it what is waiting to be deleted, and would refuse
+    if (a.row.kind === 'folder' || a.row.kind === 'connection' || a.row.kind === 'datasource') await flushPendingDeletes()
     await deleteRow(a.row)
     trashVersion.value++
     delAsk.value = null
@@ -1884,6 +1896,7 @@ function onKey(e: KeyboardEvent) {
       // the row's own «Delete»: the same dialog, which asks first
       if (!row || !rowActions(rowFacts(row)).some((a) => a.id === 'delete')) return
       e.preventDefault()
+      if (e.repeat) return // a key held down would empty the folder, one row after the other
       removeRow(row)
       return
     case 'history':
@@ -2421,6 +2434,7 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
         :duplicating="duplicating"
         :detail-key="detailKey"
         :peeked-key="peek.key.value"
+        :doomed="doomed"
         @peek="(r: CardRow, detail: number) => { activeKey = `${r.kind}-${r.id}`; peek.toggle(`${r.kind}-${r.id}`, detail === 0) }"
         :expanded-flow-id="expandedFlowId"
         :user-id="user?.id ?? null"
