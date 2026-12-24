@@ -1,2 +1,20 @@
 export default {
+  gridSort: {
+    asc: "Order by {name}, ascending",
+    desc: "Order by {name}, descending",
+    clear: "Back to the order the rows came in",
+    partial: "Only part of the rows is here: putting them in order would mislead.",
+    partialShort: "ordering needs the whole table",
+    saidAsc: "In order of {name}, ascending",
+    saidDesc: "In order of {name}, descending",
+    saidNone: "The rows are back in the order they came in",
+    asking: "Putting every row in order…",
+    askingN: "Putting all {n} rows in order…",
+    refused: "The rows were not put in order of {name}.",
+    refusedClear: "The rows did not go back to the order they came in.",
+    by: "by {name}, ascending",
+    byDesc: "by {name}, descending",
+    key: "Order the rows by this column: ascending, descending, as they came",
+    hint: "s orders the rows by the active column.",
+  },
 }

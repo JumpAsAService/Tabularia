@@ -15,6 +15,8 @@ const props = withDefaults(defineProps<{
   profile?: boolean
   // the surface arranges its columns by hand (the Viewer): the keys that move and remove one
   arrange?: boolean
+  // the header puts the rows in order: the key that does it
+  order?: boolean
   // another surface's keys in place of the grid's, group by group, what the panel calls
   // them and what the button is called
   groups?: KeyGroup[]
@@ -26,7 +28,7 @@ const props = withDefaults(defineProps<{
   fixed?: boolean
   // no button: a page with no bar of its own, where only «?» opens the list
   bare?: boolean
-}>(), { profile: false, arrange: false, wide: false, fixed: false, bare: false })
+}>(), { profile: false, arrange: false, order: false, wide: false, fixed: false, bare: false })
 const { t } = useI18n()
 const open = ref(false)
 const panel = ref<HTMLElement | null>(null)
@@ -49,6 +51,7 @@ const keys = computed(() => {
   if (props.profile) {
     list.push([k.enter, t('gridKeys.enter')], ['← →', t('gridKeys.profileArrows')], ['Esc', t('gridKeys.escape')])
   }
+  if (props.order) list.push(['s', t('gridSort.key')])
   if (props.arrange) {
     list.push(
       [`${k.chord(k.shift, '←')} · ${k.chord(k.shift, '→')}`, t('gridKeys.moveColumn')],

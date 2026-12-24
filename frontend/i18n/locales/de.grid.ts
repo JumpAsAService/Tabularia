@@ -1,2 +1,20 @@
 export default {
+  gridSort: {
+    asc: "Nach {name} sortieren, aufsteigend",
+    desc: "Nach {name} sortieren, absteigend",
+    clear: "Zurück zur ursprünglichen Reihenfolge",
+    partial: "Hier steht nur ein Teil der Zeilen: ihn zu sortieren wäre irreführend.",
+    partialShort: "zum Sortieren braucht es die ganze Tabelle",
+    saidAsc: "Nach {name} sortiert, aufsteigend",
+    saidDesc: "Nach {name} sortiert, absteigend",
+    saidNone: "Die Zeilen stehen wieder in ihrer ursprünglichen Reihenfolge",
+    asking: "Alle Zeilen werden sortiert…",
+    askingN: "Alle {n} Zeilen werden sortiert…",
+    refused: "Die Zeilen wurden nicht nach {name} sortiert.",
+    refusedClear: "Die Zeilen sind nicht in ihre ursprüngliche Reihenfolge zurückgekehrt.",
+    by: "nach {name}, aufsteigend",
+    byDesc: "nach {name}, absteigend",
+    key: "Zeilen nach dieser Spalte sortieren: aufsteigend, absteigend, wie ursprünglich",
+    hint: "s sortiert die Zeilen nach der aktiven Spalte.",
+  },
 }

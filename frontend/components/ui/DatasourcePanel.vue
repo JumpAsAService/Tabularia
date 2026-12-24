@@ -106,7 +106,7 @@ const describe = (name: string) => props.ds?.column_descriptions?.[name] ?? prop
         <section class="dsp-sec">
           <h3>{{ $t('projectBrowser.dsFirstRows', { n: ROWS }) }}</h3>
           <div class="dsp-grid">
-            <DataGrid :result="result" :loading="loading" :error="error" :note="!ds.key ? $t('projectBrowser.importingLabel') : undefined" />
+            <DataGrid :result="result" :loading="loading" :error="error" sortable="whole" :note="!ds.key ? $t('projectBrowser.importingLabel') : undefined" />
           </div>
         </section>
       </aside>

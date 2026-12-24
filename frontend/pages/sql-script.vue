@@ -627,6 +627,7 @@ watch(() => route.query.id, (id) => {
             :result="result"
             :loading="running"
             :error="runError"
+            sortable="whole"
           />
           <p v-else class="muted small">{{ $t('sqlScript.noResult') }}</p>
         </div>

@@ -1,2 +1,20 @@
 export default {
+  gridSort: {
+    asc: "Trier par {name}, ordre croissant",
+    desc: "Trier par {name}, ordre décroissant",
+    clear: "Revenir à l'ordre de départ",
+    partial: "Seule une partie des lignes est ici : les trier serait trompeur.",
+    partialShort: "le tri demande la table entière",
+    saidAsc: "Trié par {name}, ordre croissant",
+    saidDesc: "Trié par {name}, ordre décroissant",
+    saidNone: "Les lignes ont retrouvé leur ordre de départ",
+    asking: "Tri de toutes les lignes…",
+    askingN: "Tri des {n} lignes…",
+    refused: "Les lignes n'ont pas été triées par {name}.",
+    refusedClear: "Les lignes n'ont pas retrouvé leur ordre de départ.",
+    by: "par {name}, croissant",
+    byDesc: "par {name}, décroissant",
+    key: "Trier les lignes selon cette colonne : croissant, décroissant, ordre de départ",
+    hint: "s trie les lignes selon la colonne active.",
+  },
 }

@@ -43,6 +43,7 @@ import {
   shownColumns, specOfShelves, tableMode, viewerFields,
   type Measure, type RowsState, type ShelfArea, type ShelfFrom, type Shelves, type ViewerField,
 } from '~/composables/viewerColumns'
+import { gridSortAsks, gridSortStep, type GridSort } from '~/composables/gridOrder'
 import { keyNames, platformIsMac } from '~/composables/appKeys'
 import { useKeyGroups } from '~/composables/useKeyHelp'
 
@@ -188,6 +189,13 @@ const loading = ref(false)
 const replacing = ref(false)
 const error = ref('')
 const ROW_LIMIT = 500
+// The order given from the table's header. A table that has all its rows is ordered in the browser
+// (the grid does it); one cut at ROW_LIMIT is asked again to the engine, which orders every row.
+// It is of the table on screen only: a saved view keeps none, since a report or a dashboard
+// reading the view would not know it.
+const tableSort = ref<GridSort | null>(null)
+let heldSort: GridSort | null = null // the order the rows on screen were asked in
+const ordering = ref(false) // the engine is putting them in another
 
 const colNames = computed(() => fieldNames.value)
 // the filters come before the computed fields: they read the datasource's own columns
@@ -247,6 +255,7 @@ function dropRows() {
   tableCols.value = []
   rowCount.value = { state: 'none' }
   countedKey = null
+  heldSort = null
 }
 async function onPickDatasource(id: number | null) {
   if (settleTimer) { clearTimeout(settleTimer); settleTimer = null }
@@ -258,6 +267,7 @@ async function onPickDatasource(id: number | null) {
   stopProfile()
   dropRows()
   resultTypes.value = {}
+  tableSort.value = null
   // the three areas empty: nothing is asked until a field is put on one
   setShelves({ rows: [], cols: [], measures: [] })
 }
@@ -293,7 +303,7 @@ async function apply() {
   if (aggOps.value.length) return await applyAgg(aggOps.value)
   if (mode.value !== 'detail') {
     // nothing to show: what was on screen goes, and nothing is asked
-    applySeq++; previewSlots.cancel('table'); stopProfile(); dropRows(); loading.value = false
+    applySeq++; previewSlots.cancel('table'); stopProfile(); dropRows(); loading.value = false; tableSort.value = null
     if (typeless.value.length) void learnTypesOnly(selectedDs.value, baseOps.value, [...typeless.value], engine.value)
     return
   }
@@ -327,7 +337,10 @@ function columnsChanged() {
   }
   // back from an aggregated table: its rows are not these
   if (pivotShown.value) { stopProfile(); dropRows() }
+  keepSort(chosen.value)
   if (!rowsPlan(rowsState(), 'columns').columns) {
+    // the column that gave the order has left: the rows as they come, asked when they are not all here
+    if (heldKey.value !== null && chosen.value.length && gridSortAsks(truncated.value, tableSort.value, heldSort)) { void fetchRows('sort'); return }
     // every shown column is on screen: at most the profile of one put back
     if (heldKey.value !== null && chosen.value.length) void profileShown(applySeq)
     return
@@ -341,16 +354,36 @@ function columnsChanged() {
   else settleTimer = setTimeout(() => { settleTimer = null; void fetchRows('columns') }, wait)
 }
 
+/** The order goes with its column: gone from the table, nothing would say why the rows are so. */
+function keepSort(columns: string[]) {
+  if (tableSort.value && !columns.includes(tableSort.value.column)) tableSort.value = null
+}
+/** The header's order (the grid has already turned its arrow, and ordered the rows it has whole). */
+function onSort(next: GridSort | null) {
+  tableSort.value = next
+  if (!gridSortAsks(truncated.value, next, heldSort)) {
+    // back to the order the rows on screen have, before the one asked in between has come: it is not wanted
+    if (ordering.value) { applySeq++; previewSlots.stop('table'); loading.value = false; ordering.value = false }
+    return
+  }
+  if (pivotShown.value) void applyAgg(aggOps.value, 'sort')
+  else void fetchRows('sort')
+}
+const orderingText = computed(() => (rowCount.value.state === 'done' && !rowCount.value.over
+  ? t('gridSort.askingN', { n: fmtx.count(rowCount.value.rows) }) : t('gridSort.asking')))
+const sortPhrase = computed(() => (tableSort.value ? t(tableSort.value.desc ? 'gridSort.byDesc' : 'gridSort.by', { name: tableSort.value.column }) : ''))
+
 /** The rows of the chosen columns: one request, a `select` at the end of the chain so that
  *  the engine reads those columns only (and the filters' and computed fields' own). */
-async function fetchRows(why: 'columns' | 'apply') {
+async function fetchRows(why: 'columns' | 'apply' | 'sort') {
   const ds = selectedDs.value
   if (!ds) return
   if (settleTimer) { clearTimeout(settleTimer); settleTimer = null }
   const key = baseKey.value
   const ops0 = baseOps.value
   const eng = engine.value
-  const plan = rowsPlan(rowsState(), why)
+  const sort = tableSort.value
+  const plan = rowsPlan(rowsState(), why === 'columns' ? 'columns' : 'apply')
   if (!plan.columns || plan.onlyTypes) {
     // an empty table: the rows of other filters are not kept for the next field
     if (why === 'apply') { applySeq++; previewSlots.cancel('table'); stopProfile(); dropRows() }
@@ -360,7 +393,9 @@ async function fetchRows(why: 'columns' | 'apply') {
   }
   const seq = ++applySeq
   lastAskAt = performance.now()
-  const sameRows = heldKey.value === key && !plan.replaces
+  // another order of the same rows: their count and their profile hold
+  const reorders = why === 'sort' && heldKey.value === key
+  const sameRows = heldKey.value === key && (!plan.replaces || reorders)
   if (!sameRows) {
     if (previewSlots.busy('count')) previewSlots.stop('count')
     stopProfile()
@@ -369,10 +404,10 @@ async function fetchRows(why: 'columns' | 'apply') {
     if (rowCount.value.state === 'counting') rowCount.value = { state: 'none' }
     countError.value = ''
   }
-  loading.value = true; replacing.value = plan.replaces; error.value = ''
+  loading.value = true; replacing.value = plan.replaces && !reorders; ordering.value = reorders; error.value = ''
   try {
     const res = await previewSlots.preview({
-      bucket: ds.bucket, input_key: ds.key, operations: [...ops0, selectStep(plan.columns)], engine: eng,
+      bucket: ds.bucket, input_key: ds.key, operations: [...ops0, ...gridSortStep(sort), selectStep(plan.columns)], engine: eng,
       limit: ROW_LIMIT, no_cache: true, sort_keys: ds.sort_keys,
     }, 'table')
     if (seq !== applySeq) return
@@ -381,13 +416,14 @@ async function fetchRows(why: 'columns' | 'apply') {
     rows.value = res.rows
     held.value = res.columns.map((c) => c.name)
     heldKey.value = key
+    heldSort = sort
     truncated.value = !!res.truncated
     viewOps = { ds, ops: ops0, key, engine: eng }
     if (!res.truncated) {
       rowCount.value = { state: 'done', rows: res.rows.length, over: false }
       countedKey = key
       void profileShown(seq)
-    } else if (countNeeded(countedKey, key, why) || rowCount.value.state !== 'done') {
+    } else if (countNeeded(countedKey, key, why === 'apply' ? 'apply' : 'columns') || rowCount.value.state !== 'done') {
       // the real count, after the rows and apart from them: once per filters, not per column
       void countRows(ds, ops0, seq, key, eng)
     } else {
@@ -399,10 +435,12 @@ async function fetchRows(why: 'columns' | 'apply') {
     if (isSuperseded(e) || seq !== applySeq) return
     error.value = errMessage(e)
     if (why === 'apply') { stopProfile(); dropRows() }
+    // an order the engine could not make: the rows are the ones they were, and the arrow says so
+    else if (why === 'sort') tableSort.value = heldSort
     // a column that could not be added leaves: the table keeps the ones it had
     else if (mode.value === 'detail') chosen.value = chosen.value.filter((c) => held.value.includes(c))
   } finally {
-    if (applySeq === seq) { loading.value = false; replacing.value = false }
+    if (applySeq === seq) { loading.value = false; replacing.value = false; ordering.value = false }
   }
 }
 
@@ -421,29 +459,36 @@ async function learnTypesOnly(ds: DatasourceInfo, ops0: Operation[], columns: st
 
 /** An aggregated table (a group by, totals, a cross table): one request, the engine
  *  aggregates and the browser gets the result's first rows. */
-async function applyAgg(steps: Operation[]) {
+async function applyAgg(steps: Operation[], why: 'apply' | 'sort' = 'apply') {
   const ds = selectedDs.value
   if (!ds) return
   if (settleTimer) { clearTimeout(settleTimer); settleTimer = null }
   const seq = ++applySeq
   lastAskAt = performance.now()
   const eng = engine.value
+  const sort = tableSort.value
   const ops = [...baseOps.value, ...steps]
   const key = `pivot\u0001${baseKeyOf(ds, eng, ops)}`
-  if (previewSlots.busy('count')) previewSlots.stop('count')
-  stopProfile()
-  if (rowCount.value.state === 'counting') rowCount.value = { state: 'none' }
-  countError.value = ''
-  loading.value = true; replacing.value = true; error.value = ''
+  if (why === 'apply') {
+    if (previewSlots.busy('count')) previewSlots.stop('count')
+    stopProfile()
+    if (rowCount.value.state === 'counting') rowCount.value = { state: 'none' }
+    countError.value = ''
+  }
+  loading.value = true; replacing.value = why === 'apply'; ordering.value = why === 'sort'; error.value = ''
   if (typeless.value.length) void learnTypesOnly(ds, baseOps.value, [...typeless.value], eng)
   try {
-    const res = await previewSlots.preview({ bucket: ds.bucket, input_key: ds.key, operations: ops, engine: eng, limit: ROW_LIMIT, no_cache: true, sort_keys: ds.sort_keys }, 'table')
+    const res = await previewSlots.preview({ bucket: ds.bucket, input_key: ds.key, operations: [...ops, ...gridSortStep(sort, true)], engine: eng, limit: ROW_LIMIT, no_cache: true, sort_keys: ds.sort_keys }, 'table')
     if (seq !== applySeq) return
+    const counted = rowCount.value
     dropRows()
+    heldSort = sort
     rows.value = res.rows
     truncated.value = !!res.truncated
     tableCols.value = res.columns
     pivotShown.value = true
+    keepSort(res.columns.map((c) => c.name))
+    if (why === 'sort' && counted.state === 'done') { rowCount.value = counted; return }
     viewOps = { ds, ops, key, engine: eng }
     // no profile by itself: on an aggregate it would be the aggregation computed a second
     // time; it is asked when a column is opened (`profileWhole`)
@@ -451,9 +496,11 @@ async function applyAgg(steps: Operation[]) {
     else rowCount.value = { state: 'done', rows: res.rows.length, over: false }
   } catch (e) {
     if (isSuperseded(e) || seq !== applySeq) return
-    error.value = errMessage(e); stopProfile(); dropRows()
+    error.value = errMessage(e)
+    if (why === 'sort') tableSort.value = heldSort
+    else { stopProfile(); dropRows() }
   } finally {
-    if (applySeq === seq) { loading.value = false; replacing.value = false }
+    if (applySeq === seq) { loading.value = false; replacing.value = false; ordering.value = false }
   }
 }
 
@@ -863,8 +910,10 @@ useKeyGroups(() => (selectedDs.value ? [{
 // fields) when the table shows none.
 const exporting = ref('')
 function exportOps(): Operation[] {
-  if (aggOps.value.length) return [...baseOps.value, ...aggOps.value]
-  return mode.value === 'detail' ? [...baseOps.value, selectStep(chosen.value)] : [...baseOps.value]
+  // in the order it is read in
+  const order = gridSortStep(tableSort.value, true)
+  if (aggOps.value.length) return [...baseOps.value, ...aggOps.value, ...order]
+  return mode.value === 'detail' ? [...baseOps.value, ...order, selectStep(chosen.value)] : [...baseOps.value]
 }
 const exportTitle = (format: string) => {
   if (aggOps.value.length) return t('viewer.exportPivotTitle', { format })
@@ -891,7 +940,8 @@ async function exportView(format: 'csv' | 'xlsx') {
 // — the prefix shared with the previous row is left empty (e.g. the region shows once,
 // then only the provinces). No subtotal.
 const displayRows = computed<Record<string, any>[]>(() => {
-  if (!outline.value || !pivotShown.value) return rows.value
+  // in another order the row before says nothing of this one: every value written
+  if (!outline.value || !pivotShown.value || tableSort.value) return rows.value
   const idx = chosen.value
   if (idx.length < 2) return rows.value // with one dimension only there is nothing to compress
   const out: Record<string, any>[] = []
@@ -1241,12 +1291,12 @@ onMounted(async () => {
         <button role="tab" :class="{ active: view === 'table' }" :aria-selected="view === 'table'" @click="view = 'table'" @dragover="springTab($event, 'table')" @dragleave="springStop" @drop="springStop"><Table2 :size="14" aria-hidden="true" /> {{ $t('viewer.tableTab') }}</button>
         <button role="tab" :class="{ active: view === 'chart' }" :aria-selected="view === 'chart'" @click="view = 'chart'" @dragover="springTab($event, 'chart')" @dragleave="springStop" @drop="springStop"><PieChart :size="14" aria-hidden="true" /> {{ $t('viewer.chartTab') }}</button>
         <button class="primary apply" :disabled="!selectedDs || loading" @click="apply"><Play :size="14" /> {{ $t('viewer.applyButton') }}</button>
-        <span v-if="loading" class="muted">{{ $t('dataGrid.computing') }}</span>
+        <span v-if="loading" class="muted">{{ ordering ? orderingText : $t('dataGrid.computing') }}</span>
         <!-- an error with a table on screen (an export): here; without one, in the table's place -->
         <span v-else-if="error && applied" class="err" role="alert" :title="error">{{ error }}</span>
         <span id="vw-summary" class="rmeta muted">
           <template v-if="applied">
-            {{ summaryRows }}<template v-if="rowCount.state === 'counting'"> · {{ $t('dataGrid.counting') }}</template><template
+            {{ summaryRows }}{{ sortPhrase && !ordering ? ` ${sortPhrase}` : '' }}<template v-if="rowCount.state === 'counting'"> · {{ $t('dataGrid.counting') }}</template><template
               v-else-if="rowCount.state === 'failed'"> · <span :title="rowCount.slow ? $t('dataGrid.countSlowTitle') : countError || undefined">{{ rowCount.slow ? $t('dataGrid.countSlow') : $t('dataGrid.countFailed') }}</span><button
                 type="button"
                 class="vw-retry"
@@ -1258,7 +1308,7 @@ onMounted(async () => {
           </template>
         </span>
         <span class="sr-only" role="status" aria-live="polite">{{ liveText }}</span>
-        <GridKeys v-if="view === 'table' && applied" profile :arrange="mode === 'detail'" />
+        <GridKeys v-if="view === 'table' && applied" profile order :arrange="mode === 'detail'" />
         <div class="expbtns">
           <button :disabled="!!exporting" :title="exportTitle('CSV')" @click="exportView('csv')">
             <Download :size="13" /> {{ exporting === 'csv' ? '…' : 'CSV' }}
@@ -1312,6 +1362,9 @@ onMounted(async () => {
             :pending-columns="firstCols"
             :waiting="waitingCols"
             :arrange="mode === 'detail' && !pivotShown"
+            sortable="asked"
+            :sorted="tableSort"
+            :ordering="ordering"
             :error="applied ? '' : error"
             :summary="summaryRows"
             summary-id="vw-summary"
@@ -1328,6 +1381,7 @@ onMounted(async () => {
             @place="addField"
             @shift="shiftField"
             @remove="removeField"
+            @sort="onSort"
           />
         </div>
       </div>

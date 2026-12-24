@@ -13,7 +13,7 @@
 // Ctrl+C copies its exact value; the headers are its first row.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft, ArrowRight, Ban, Check, CircleAlert, Filter, MousePointerClick, PaintBucket, X } from 'lucide-vue-next'
+import { ArrowLeft, ArrowRight, ArrowUp, Ban, Check, CircleAlert, Filter, MousePointerClick, PaintBucket, X } from 'lucide-vue-next'
 import CopyMark from '~/components/ui/CopyMark.vue'
 import type { ColumnStats, HistogramResult, PreviewResult, ProfileResult, TopValuesResult } from '~/composables/useApi'
 import { readableNumber } from '~/composables/readableNumber'
@@ -24,6 +24,8 @@ import { usePopover } from '~/composables/usePopover'
 import { isSuperseded } from '~/composables/usePreviewSlots'
 import { draggedField, endFieldDrag, fieldDragOf, fieldDragOutside, startFieldDrag } from '~/composables/fieldDrag'
 import { insertionSlot, sameSlot } from '~/composables/viewerColumns'
+import { gridCanOrder, gridNextSort, gridOrderOf, gridOrderShifts, gridSameSort, type GridSort } from '~/composables/gridOrder'
+import { orderMidway, slideOrder } from '~/composables/orderSlide'
 import {
   ariaRowCount, columnDetail, exactText, gridColumnFormatters, histogramBins, histogramEdges, histogramHeights,
   isIntegerDtype, isNumericDtype, moveCell, nullBarWidth, profileBasisText, profileStep, shareText, shortDtype, toTsv, visibleWindow,
@@ -82,16 +84,25 @@ const props = withDefaults(defineProps<{
   arrange?: boolean
   // the columns whose values are on their way: named in their place, their cells waiting
   waiting?: string[] | null
+  // the header orders the rows (its arrow, `s`): `whole`, here and only a table that has all its
+  // rows (a part of one says why not); `asked`, the surface holds the order (`sorted`, `sort`) and
+  // asks the engine for it when the table is a part, `ordering` while it does
+  sortable?: 'whole' | 'asked' | null
+  sorted?: GridSort | null
+  ordering?: boolean
 }>(), {
   summary: undefined, summaryId: undefined, changes: null, count: null, empty: undefined, noRows: undefined, label: undefined,
   pendingColumns: null, profile: null, profileState: 'none', profileError: undefined, profileRetry: undefined,
   columnDetail: undefined, profileWhole: undefined, valueActions: null, arrange: false, waiting: null,
+  sortable: null, sorted: null, ordering: false,
 })
 const emit = defineEmits<{
   // a field (or a column of the table) dropped at slot `at`: before the column that is there now
   (e: 'place', name: string, at: number): void
   (e: 'shift', name: string, delta: number): void
   (e: 'remove', name: string): void
+  // the order asked from the header, null for the rows as they came (`sortable: 'asked'`)
+  (e: 'sort', sort: GridSort | null): void
 }>()
 export type DetailAsk = { kind: 'top' } | { kind: 'histogram'; lo: number; hi: number; bins: number }
 
@@ -111,11 +122,26 @@ const pending = computed(() => {
 // the rows on screen are being replaced by rows of columns not known: the header dims too
 const staleHead = computed(() => !!props.stale && !!props.result && !props.pendingColumns?.length)
 const cols = computed<GridColumn[]>(() => (pending.value ? props.pendingColumns! : props.result?.columns ?? []))
-const rows = computed<Record<string, unknown>[]>(() => (pending.value ? [] : props.result?.rows ?? []))
+const rowsAsCome = computed<Record<string, unknown>[]>(() => (pending.value ? [] : props.result?.rows ?? []))
 const isNum = (dtype: string) => isNumericDtype(dtype)
 
-// one formatter per column, built once per result
-const formatters = computed(() => (props.raw || props.readable ? null : gridColumnFormatters(cols.value, rows.value, locale.value)))
+// ── the order given from the header ────────────────────────────────────────────
+// A table with all its rows is put in order here, at once; a part of one is never ordered here
+// (the largest of the rows on screen are not the largest there are): the engine does it, where
+// the surface can ask, and elsewhere the arrow says why not. Everything below reads `rows`, the
+// rows as shown: the active cell, the copies and the tooltips follow the order by themselves.
+const ownSort = ref<GridSort | null>(null)
+const sorted = computed(() => (props.sortable === 'asked' ? props.sorted : ownSort.value))
+const partial = computed(() => !!props.result?.truncated)
+const order = computed<number[] | null>(() => {
+  const by = sorted.value
+  const col = by && !partial.value && !pending.value ? cols.value.find((c) => c.name === by.column) : undefined
+  return by && col ? gridOrderOf(rowsAsCome.value, by, col.dtype) : null
+})
+const rows = computed<Record<string, unknown>[]>(() => (order.value ? order.value.map((i) => rowsAsCome.value[i]) : rowsAsCome.value))
+
+// one formatter per column, built once per result (not per order: the decimals stay the same)
+const formatters = computed(() => (props.raw || props.readable ? null : gridColumnFormatters(cols.value, rowsAsCome.value, locale.value)))
 function text(v: unknown, name: string, dtype: string): string {
   if (v === null || v === undefined) return '∅'
   if (props.readable && typeof v === 'number') return readableNumber(v, dtype)
@@ -139,9 +165,10 @@ type Cell = { text: string; tip: string | undefined; cls: string; wait?: boolean
 const cappedCols = ref<boolean[]>([])
 let cellMemo = new Map<number, Cell[]>()
 const waitingSet = computed(() => new Set(props.waiting ?? []))
-watch([() => props.result, formatters, () => props.readable, cappedCols, pending, waitingSet], () => { cellMemo = new Map() })
+watch([() => props.result, order, formatters, () => props.readable, cappedCols, pending, waitingSet], () => { cellMemo = new Map() })
 function cellsFor(i: number): Cell[] {
   void props.result // re-read when the result changes
+  void order.value // and when its rows change places
   void cappedCols.value // and when the columns that take a tooltip do
   let cells = cellMemo.get(i)
   if (cells) return cells
@@ -329,6 +356,13 @@ function onGridKey(e: KeyboardEvent) {
       removeColumn(active.value.c)
       return
     }
+  }
+  // s: the active cell's column puts the rows in order
+  if (props.sortable && !mod && !e.shiftKey && e.key.toLowerCase() === 's') {
+    e.preventDefault()
+    e.stopPropagation()
+    if (!e.repeat) void askOrder(active.value.c)
+    return
   }
   // the page's shortcuts (save, undo) but the grid's own: Ctrl/⌘ with Home, End, ↑ and ↓
   if (mod && !['Home', 'End', 'ArrowUp', 'ArrowDown'].includes(e.key)) return
@@ -523,15 +557,130 @@ function onHeadClick(j: number) {
   else void copyName(c.name)
 }
 
+// ── the header's order: the arrow beside a name (or anywhere on the header but its name) ──
+const canOrder = (c: GridColumn) => !!props.sortable && !pending.value && gridCanOrder(c.dtype)
+// a part of a table, on a surface that cannot ask the engine for the rest in order
+const orderRefused = computed(() => props.sortable === 'whole' && partial.value)
+const refusedSaid = ref(false) // asked all the same: the summary line says why
+const orderSaid = ref('')
+function sayOrder(text: string) {
+  orderSaid.value = ''
+  nextTick(() => { orderSaid.value = text })
+}
+// (while the engine is still at it the rows are in no order yet, whatever the arrow says it was asked)
+const sortWay = (c: GridColumn): 'ascending' | 'descending' | 'none' | undefined =>
+  !canOrder(c) ? undefined : props.ordering || sorted.value?.column !== c.name ? 'none' : sorted.value.desc ? 'descending' : 'ascending'
+/** What the arrow does next, in words. */
+function sortTitle(c: GridColumn): string {
+  if (orderRefused.value) return t('gridSort.partial')
+  const next = gridNextSort(sorted.value, c.name)
+  return next ? t(next.desc ? 'gridSort.desc' : 'gridSort.asc', { name: c.name }) : t('gridSort.clear')
+}
+// where the table was before it was put in order: taking the order off goes back there
+let placeWas: { top: number; r: number } | null = null
+// the rows asked to the engine: in which order, where the table goes when they come, the column to
+// point at, and what is said then
+let arrival: { top: number; r: number; column: string; sort: GridSort | null; said: string } | null = null
+/**
+ * The rows in the order of column `j`: the one a click asks next, or `to`. Smallest or largest,
+ * the answer is at the top, and the table goes there; without an order it goes back where it was.
+ */
+async function askOrder(j: number, to?: GridSort | null) {
+  const c = cols.value[j]
+  const box = scroller.value
+  if (!c || !box || !canOrder(c)) return
+  if (orderRefused.value) { refusedSaid.value = true; sayOrder(t('gridSort.partial')); return }
+  const next = to === undefined ? gridNextSort(sorted.value, c.name) : to
+  const slides = byHand()
+  const was = { rows: rowsAsCome.value, order: order.value, top: box.scrollTop, mid: slides ? orderMidway(box) : undefined }
+  if (next && !sorted.value) placeWas = { top: was.top, r: active.value.r }
+  const goes = next ? { top: 0, r: Math.min(active.value.r, 0) } : placeWas ?? { top: was.top, r: active.value.r }
+  if (!next) placeWas = null
+  if (props.sortable === 'asked') emit('sort', next)
+  else ownSort.value = next
+  const focused = box.contains(document.activeElement)
+  const said = next ? t(next.desc ? 'gridSort.saidDesc' : 'gridSort.saidAsc', { name: c.name }) : t('gridSort.saidNone')
+  // the engine's to do: a part of the table, or rows that were asked in the order now taken off
+  const asked = { ...goes, column: next ? c.name : '', sort: next, said }
+  const part = partial.value
+  if (part) arrival = asked
+  else goTop(goes)
+  await nextTick()
+  if (rowsAsCome.value !== was.rows) return // they were at hand
+  if (part || props.ordering) {
+    arrival = asked
+    sayOrder(t('gridSort.asking')) // and that they are in order when they are
+    return
+  }
+  sayOrder(said)
+  if (focused) cellEl(active.value)?.focus({ preventScroll: true })
+  if (!slides) return
+  const from = Math.max(win.value.start, Math.floor(box.scrollTop / rowH.value))
+  const rowsNow = gridOrderShifts({
+    was: was.order, now: order.value, from, to: Math.min(win.value.end, from + Math.ceil(box.clientHeight / rowH.value) + 1),
+    rowH: rowH.value, view: box.clientHeight - headH.value, topWas: was.top, topNow: box.scrollTop, mid: was.mid,
+  })
+  slideOrder(box, rowsNow)
+  if (next) tintColumns(box, names.value, [c.name])
+}
+/** Before the rows are drawn: the browser paints once, with the new ones in their place. */
+function goTop(place: { top: number; r: number }) {
+  if (scroller.value) scroller.value.scrollTop = place.top
+  scrollTop.value = place.top
+  if (active.value.r >= 0) active.value = { r: Math.max(0, place.r), c: active.value.c }
+}
+function onHeadCell(e: MouseEvent, j: number) {
+  const c = cols.value[j]
+  if (!c || !canOrder(c) || (e.target as HTMLElement).closest('.cn, .cx')) return
+  active.value = { r: -1, c: j }
+  headButton(j)?.focus({ preventScroll: true }) // the name is the header's place in the keyboard's way
+  void askOrder(j)
+}
+/** From the column's profile: that order, or none when it is the one in use. */
+function orderFromPop(desc: boolean) {
+  const c = popColumn.value
+  if (!c) return
+  const j = popCol.value
+  popOpen.value = false
+  void askOrder(j, sorted.value?.column === c.name && sorted.value.desc === desc ? null : { column: c.name, desc })
+}
+watch(() => props.result, async () => {
+  refusedSaid.value = false
+  ownSort.value = null // another answer is shown as it came
+  const focused = !!scroller.value?.contains(document.activeElement)
+  // the same rows, of a column that left while they were asked in another order: not the arrival
+  if (arrival && !gridSameSort(arrival.sort, props.sorted)) arrival = null
+  if (!arrival) {
+    placeWas = null
+    await nextTick()
+    // the focus was on a row that is not there any more: it stays in the table
+    if (focused && document.activeElement === document.body) (cellEl(active.value) ?? headButton(active.value.c))?.focus({ preventScroll: true })
+    return
+  }
+  const { column, said } = arrival
+  goTop(arrival)
+  sayOrder(said)
+  arrival = null
+  await nextTick()
+  if (focused && active.value.r >= 0) cellEl(active.value)?.focus({ preventScroll: true })
+  if (column && scroller.value && names.value.includes(column) && byHand()) tintColumns(scroller.value, names.value, [column])
+})
+// the engine said no: the rows on screen are the ones they were, and so is their place
+watch(() => props.ordering, (on) => { if (!on) arrival = null }, { flush: 'post' })
+watch(() => props.sorted, (now) => { if (arrival && !gridSameSort(arrival.sort, now)) arrival = null })
+
 // ── the column under the pointer, tinted like the row (its <col>, one class) ──────
 const hoverCol = ref(-1)
 function onOver(e: MouseEvent) {
   const cell = (e.target as HTMLElement).closest?.('td, th') as HTMLTableCellElement | null
   hoverCol.value = cell ? cell.cellIndex : -1
   // a value wider than its cell without a tooltip of its own gets one, the first time it is pointed at
-  if (cell?.tagName === 'TD' && cell.dataset.c !== undefined && !cell.title && cell.scrollWidth > cell.clientWidth) {
-    const c = cols.value[Number(cell.dataset.c)]
-    if (c) cell.title = exactText(rows.value[Number(cell.dataset.r)]?.[c.name])
+  if (cell?.tagName === 'TD' && cell.dataset.c !== undefined) {
+    const at = Number(cell.dataset.c)
+    const c = cols.value[at]
+    if (!c || cellsFor(Number(cell.dataset.r))[at]?.tip) return
+    // read again each time: the cell is a place, another row may have come into it
+    cell.title = cell.scrollWidth > cell.clientWidth ? exactText(rows.value[Number(cell.dataset.r)]?.[c.name]) : ''
   }
 }
 
@@ -943,11 +1092,11 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
 <template>
   <div
     class="datagrid"
-    :class="{ 'dg-stale': stale && !!result && !pending, 'dg-stale-head': staleHead, 'dg-profiled': profiling, 'dg-kbd': kbd }"
+    :class="{ 'dg-stale': stale && !!result && !pending, 'dg-stale-head': staleHead, 'dg-profiled': profiling, 'dg-kbd': kbd, 'dg-ordering': ordering && !!result }"
     tabindex="-1"
     role="region"
     :aria-label="label ?? $t('dataGrid.regionLabel')"
-    :aria-busy="stale || loading ? 'true' : undefined"
+    :aria-busy="stale || loading || ordering ? 'true' : undefined"
   >
     <div v-if="loading && !result && !pending" class="dg-skeleton">
       <!-- the summary's line only where the grid says its own: the surfaces with a tab bar
@@ -983,11 +1132,12 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
     </div>
     <template v-else>
       <div v-if="note" class="pad dg-note">{{ note }}</div>
-      <div v-if="ownSummary" :id="ownSummaryId" class="dg-summary">{{ ownSummary }}</div>
+      <div v-if="ownSummary" :id="ownSummaryId" class="dg-summary">{{ ownSummary }}<template v-if="refusedSaid"> · {{ $t('gridSort.partialShort') }}</template></div>
       <div ref="frameEl" class="dg-frame" :class="{ 'dg-sx': scrolledX, 'dg-arrange': arrange }">
         <div
           ref="scroller"
           class="dg-scroll"
+          :aria-live="sortable ? 'off' : undefined"
           @scroll.passive="onScroll"
           @copy="onCopy"
           @mouseover="onOver"
@@ -1011,7 +1161,7 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
           >
             <colgroup>
               <col :style="{ width: `${rnWidth}px` }" />
-              <col v-for="(c, j) in cols" :key="c.name" :style="{ width: `${widths[j]}px` }" :class="{ hc: j + 1 === hoverCol }" />
+              <col v-for="(c, j) in cols" :key="c.name" :style="{ width: `${widths[j]}px` }" :class="{ hc: j + 1 === hoverCol, 'dg-by': sortable && sorted?.column === c.name }" />
             </colgroup>
             <thead>
               <tr role="row" aria-rowindex="1">
@@ -1021,10 +1171,12 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
                   :key="c.name"
                   role="columnheader"
                   :aria-colindex="j + 2"
-                  :class="{ num: isNum(c.dtype), marked: !!markOf(c.name), 'dg-lift': arrange && draggedField?.from === 'table' && draggedField.name === c.name }"
+                  :class="{ num: isNum(c.dtype), marked: !!markOf(c.name), 'dg-lift': arrange && draggedField?.from === 'table' && draggedField.name === c.name, 'dg-can': canOrder(c) }"
+                  :aria-sort="sortWay(c)"
                   :title="headTitle(c)"
+                  @click="onHeadCell($event, j)"
                 >
-                  <button
+                  <div class="hn"><button
                     type="button"
                     class="cn"
                     :class="{ 'dg-act': active.r < 0 && active.c === j }"
@@ -1041,6 +1193,17 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
                     <span class="cn-text">{{ c.name }}</span>
                     <Check v-if="copied === c.name" :size="11" class="cn-done" aria-hidden="true" />
                   </button>
+                  <!-- the pointer's way of ordering, in the place the copy's tick takes for a moment (the keyboard has s) -->
+                  <button
+                    v-if="canOrder(c) && copied !== c.name"
+                    type="button"
+                    class="so"
+                    :class="{ on: sorted?.column === c.name, desc: sorted?.column === c.name && sorted.desc, off: orderRefused }"
+                    tabindex="-1"
+                    :aria-label="sortTitle(c)"
+                    :aria-disabled="orderRefused || undefined"
+                    :title="sortTitle(c)"
+                  ><ArrowUp :size="12" :stroke-width="2.4" aria-hidden="true" /></button></div>
                   <!-- the pointer's way of removing a column (the keyboard has Del, a touch the profile's button) -->
                   <button
                     v-if="arrange && !pending"
@@ -1098,9 +1261,12 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
           </table>
           <p v-if="!rows.length && !pending" class="dg-norows muted">{{ noRows ?? $t('dataGrid.noRows') }}</p>
         </div>
+        <!-- the engine is putting every row in order: the ones here are of the order before -->
+        <span v-if="ordering && result" class="dg-run" :style="{ top: `${headH - 1}px` }" aria-hidden="true"><span /></span>
         <!-- where a dragged field would land: a line between two names, the table's height -->
         <span v-if="dropAt" class="dg-insert" :style="{ transform: `translateX(${dropAt.x - 1}px)` }" aria-hidden="true" />
-        <span :id="hintId" class="sr-only">{{ profiling ? $t('dataGrid.keysHintProfile') : $t('dataGrid.keysHint') }}<template v-if="arrange"> {{ $t('dataGrid.keysHintArrange') }}</template></span>
+        <span :id="hintId" class="sr-only">{{ profiling ? $t('dataGrid.keysHintProfile') : $t('dataGrid.keysHint') }}<template v-if="sortable && !orderRefused"> {{ $t('gridSort.hint') }}</template><template v-if="arrange"> {{ $t('dataGrid.keysHintArrange') }}</template></span>
+        <span v-if="sortable" class="sr-only" role="status" aria-live="polite">{{ orderSaid }}</span>
       </div>
     </template>
 
@@ -1119,6 +1285,15 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
         <div class="dg-pop-head">
           <p :id="`${uid}-pop-t`" class="dg-pop-name">{{ popColumn.name }}</p>
           <span class="dg-pop-type">{{ shortDtype(popColumn.dtype) }}</span>
+          <span v-if="canOrder(popColumn) && !orderRefused" class="dg-pop-order">
+            <button
+              v-for="desc in [false, true]" :key="String(desc)" type="button" class="dg-pop-act"
+              :aria-pressed="sorted?.column === popColumn.name && sorted.desc === desc"
+              :aria-label="$t(desc ? 'gridSort.desc' : 'gridSort.asc', { name: popColumn.name })"
+              :title="$t(desc ? 'gridSort.desc' : 'gridSort.asc', { name: popColumn.name })"
+              @click="orderFromPop(desc)"
+            ><ArrowUp :size="13" :style="desc ? { transform: 'rotate(180deg)' } : undefined" aria-hidden="true" /></button>
+          </span>
         </div>
         <span class="sr-only" aria-live="polite">{{ popSaid }}</span>
         <div :id="`${uid}-pop-d`">
@@ -1256,6 +1431,8 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
 .dg-table tbody tr.even:nth-child(n) { background: var(--row-even); }
 .dg-table tbody tr[aria-rowindex]:nth-child(n):hover { background: var(--row-hover); }
 .dg-table tr.spacer td { padding: 0; border: 0; }
+/* rows on their way to another place (composables/orderSlide.ts) are opaque */
+.dg-scroll[data-moving] .dg-table tbody tr[aria-rowindex]:nth-child(n) { background-color: var(--dg-bg); }
 /* the active cell, from the keyboard: its ring drawn from the grid's own state, since
    Chromium gives no :focus-visible after Ctrl+Home or Ctrl+End */
 .dg-table td[data-c]:focus { outline: none; }
@@ -1304,6 +1481,46 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
 .dg-table th .cn:focus-visible,
 .dg-kbd .dg-scroll:focus-within .dg-table th .cn.dg-act:focus { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
 .cn-text { overflow: hidden; text-overflow: ellipsis; }
+/* the name and, beside it, the arrow that orders the rows: under the pointer it shows what a
+   press would do, in the accent it says what was done; a number's is before its name, which
+   stays over the figures */
+.dg-table th .hn { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.dg-table th.num .hn { flex-direction: row-reverse; }
+.dg-table th .hn .cn { flex: 0 1 auto; min-width: 0; margin-left: 0; }
+.dg-table th.dg-can { cursor: pointer; }
+.dg-table th .so {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 16px; margin: 0; padding: 0;
+  border: 0; border-radius: 3px; background: none; box-shadow: none; color: var(--muted); cursor: pointer;
+  opacity: 0; transform: translateY(3px);
+  transition: opacity var(--dur-1) ease-out, transform var(--dur-2) var(--ease-out), color var(--dur-2) ease-out;
+}
+.dg-table th.num .so { justify-content: flex-start; }
+.dg-table th .so svg { transition: transform var(--dur-2) var(--ease-out); }
+.dg-table th .so.desc svg { transform: rotate(180deg); }
+.dg-table th .so.on, .dg-table th .so.on:hover { opacity: 1; transform: none; color: var(--accent-hi, var(--accent)); background: none; box-shadow: none; }
+.dg-table th .so:active { transform: none; }
+.dg-table th .so.off { cursor: not-allowed; }
+.dg-table col.dg-by { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+.dg-table col.dg-by.hc { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+@media (hover: hover) and (pointer: fine) {
+  .dg-table th.dg-can:hover .so { opacity: 0.6; transform: none; }
+  .dg-table th.dg-can:hover:not(:has(.cn:hover, .cx:hover)) .so:not(.off) { opacity: 1; color: var(--accent-hi, var(--accent)); }
+  .dg-table th.dg-can .so:hover { background: none; box-shadow: none; }
+  .dg-table th.dg-can:hover .so.off { opacity: 0.35; }
+}
+@media (hover: none) { .dg-table th .so { opacity: 0.5; transform: none; } .dg-table th .so.off { opacity: 0.25; } }
+.dg-kbd .dg-table th .so, .dg-kbd .dg-table th .so svg { transition: none; }
+/* the engine puts every row in order: the ones on screen are of the order before, and stay
+   readable; a quick answer (two tenths of a second) shows nothing of this */
+.dg-ordering .dg-table tbody { opacity: 0.7; transition-delay: 0.2s; }
+.dg-run { position: absolute; left: 0; right: 0; height: 2px; z-index: 4; overflow: hidden; pointer-events: none; animation: dg-run-in var(--dur-2) ease-out 0.2s backwards; }
+.dg-run > span { display: block; width: 32%; height: 100%; border-radius: 1px; background: linear-gradient(90deg, transparent, var(--accent), transparent); animation: dg-run 1.1s cubic-bezier(0.45, 0, 0.55, 1) infinite; }
+@keyframes dg-run-in { from { opacity: 0; } }
+@keyframes dg-run { from { transform: translateX(-100%); } to { transform: translateX(313%); } }
+@media (prefers-reduced-motion: reduce) {
+  .dg-table th .so, .dg-table th .so svg { transition: none; }
+  .dg-run > span { width: 100%; animation: none; opacity: 0.6; }
+}
 /* columns arranged by hand: the name is grabbed and dragged (a click still opens its profile),
    the column being dragged dims in its place, the × removes it */
 .dg-arrange .dg-table th .cn[draggable="true"] { cursor: grab; }
@@ -1319,6 +1536,8 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
 @media (hover: hover) and (pointer: fine) {
   .dg-table th:hover .cx { display: inline-flex; }
 }
+/* with the arrow the name is what a press is aimed at: the × goes on the line of the type */
+.dg-table th.dg-can .cx { top: auto; bottom: 8px; }
 /* where a dragged field lands: a 2px line in the accent, between two names, down the table */
 .dg-insert {
   position: absolute; top: 0; bottom: 0; left: 0; width: 2px; z-index: 4; pointer-events: none;
@@ -1381,6 +1600,8 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
 .dg-pop:focus { outline: none; }
 .dg-pop-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .dg-pop-name { margin: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dg-pop-order { flex: none; align-self: center; margin: -3px 0 -3px auto; display: inline-flex; gap: 2px; }
+.dg-pop-order .dg-pop-act[aria-pressed="true"] { color: var(--accent-hi, var(--accent)); border-color: var(--accent); background: var(--tint-accent); }
 .dg-pop-type { flex: none; font: 400 11px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); }
 /* which rows: under the name, before any figure */
 .dg-pop-basis { margin: 2px 0 8px; color: var(--muted); font-size: 11.5px; }

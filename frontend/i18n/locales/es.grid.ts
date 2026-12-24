@@ -1,2 +1,20 @@
 export default {
+  gridSort: {
+    asc: "Ordenar por {name}, ascendente",
+    desc: "Ordenar por {name}, descendente",
+    clear: "Volver al orden de partida",
+    partial: "Aquí solo hay una parte de las filas: ordenarlas sería engañoso.",
+    partialShort: "para ordenar hace falta la tabla entera",
+    saidAsc: "Ordenadas por {name}, ascendente",
+    saidDesc: "Ordenadas por {name}, descendente",
+    saidNone: "Las filas han vuelto a su orden de partida",
+    asking: "Ordenando todas las filas…",
+    askingN: "Ordenando las {n} filas…",
+    refused: "Las filas no se han ordenado por {name}.",
+    refusedClear: "Las filas no han vuelto a su orden de partida.",
+    by: "por {name}, ascendente",
+    byDesc: "por {name}, descendente",
+    key: "Ordenar las filas por esta columna: ascendente, descendente, como estaban",
+    hint: "s ordena las filas por la columna activa.",
+  },
 }

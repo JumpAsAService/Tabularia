@@ -1,2 +1,20 @@
 export default {
+  gridSort: {
+    asc: "Ordina per {name}, crescente",
+    desc: "Ordina per {name}, decrescente",
+    clear: "Torna all'ordine di partenza",
+    partial: "Qui c'è solo una parte delle righe: metterle in ordine ingannerebbe.",
+    partialShort: "per ordinare serve la tabella intera",
+    saidAsc: "In ordine di {name}, crescente",
+    saidDesc: "In ordine di {name}, decrescente",
+    saidNone: "Le righe sono tornate nell'ordine di partenza",
+    asking: "Metto in ordine tutte le righe…",
+    askingN: "Metto in ordine tutte le {n} righe…",
+    refused: "Le righe non sono state ordinate per {name}.",
+    refusedClear: "Le righe non sono tornate nell'ordine di partenza.",
+    by: "per {name}, crescente",
+    byDesc: "per {name}, decrescente",
+    key: "Ordina le righe per questa colonna: crescente, decrescente, com'erano",
+    hint: "s ordina le righe per la colonna attiva.",
+  },
 }
