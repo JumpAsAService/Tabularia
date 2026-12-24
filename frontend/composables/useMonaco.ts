@@ -43,6 +43,24 @@ export function loadMonaco(): Promise<MonacoApi> {
   return loading
 }
 
+/** Starts the download ahead of the editor: by the time it is asked for, it is here. */
+export function warmMonaco(): void {
+  if (import.meta.client) loadMonaco().catch(() => {})
+}
+
+/** `warmMonaco` when the browser has nothing better to do, and not for whoever asked to save
+ * data. Gives the way to call it off (the page left before). */
+export function warmMonacoIdle(also?: () => unknown): () => void {
+  if (!import.meta.client || (navigator as { connection?: { saveData?: boolean } }).connection?.saveData) return () => {}
+  const run = () => { warmMonaco(); also?.() }
+  if (window.requestIdleCallback) {
+    const id = window.requestIdleCallback(run, { timeout: 2500 })
+    return () => window.cancelIdleCallback(id)
+  }
+  const id = setTimeout(run, 600) // Safari
+  return () => clearTimeout(id)
+}
+
 export function languageOf(path: string): string {
   const ext = path.split('.').pop()?.toLowerCase() ?? ''
   return ({ py: 'python', r: 'r', sql: 'sql', yaml: 'yaml', yml: 'yaml', md: 'markdown', sh: 'shell' } as Record<string, string>)[ext]

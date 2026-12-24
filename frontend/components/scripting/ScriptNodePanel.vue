@@ -14,12 +14,14 @@ import { useFormat } from '~/composables/useFormat'
 import { starterFiles } from '~/composables/scriptTemplates'
 import { savedScriptVariables, useSavedScripts, type SavedScript, type SavedScriptDetail } from '~/composables/useSavedScripts'
 import { useFolderPaths } from '~/composables/useFolderPaths'
+import { warmMonacoIdle } from '~/composables/useMonaco'
 import Select from '~/components/ui/Select.vue'
 import { commitFocusedField } from '~/composables/commitFocusedField'
 import { vDraft } from '~/composables/draftField'
 
 // Monaco weighs a few MB: loaded when the editor opens, not with the page
-const ScriptEditor = defineAsyncComponent(() => import('~/components/scripting/ScriptEditor.vue'))
+const loadScriptEditor = () => import('~/components/scripting/ScriptEditor.vue')
+const ScriptEditor = defineAsyncComponent(loadScriptEditor)
 
 const props = defineProps<{
   node: Node
@@ -80,10 +82,14 @@ const files = computed<{ path: string; content: string }[]>(() => (byRef.value ?
 const editorOpen = ref(false)
 
 // the variables and packages may have changed since the editor page opened
-async function openEditor() {
-  await scripting.load(true)
+function openEditor() {
+  scripting.load(true) // variables and packages may have changed since: read behind the editor
   editorOpen.value = true
 }
+// a Script node's panel is open: its code is likely next
+let calmOff = () => {}
+onMounted(() => { calmOff = warmMonacoIdle(loadScriptEditor) })
+onBeforeUnmount(() => calmOff())
 
 const options = computed(() => environments.value.map((e) => ({
   value: e.id,

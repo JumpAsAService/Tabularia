@@ -4,13 +4,15 @@
 // names as the SQL writes them) and of their columns, and Ctrl/Cmd+Enter to run — the
 // selection when there is one, else everything.
 // Monaco is loaded the first time an editor opens, never with the page.
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type * as Monaco from 'monaco-editor'
 import { loadMonaco, type MonacoApi } from '~/composables/useMonaco'
 import { useTheme } from '~/composables/useTheme'
 import type { SqlTable } from '~/composables/useSqlScripts'
 import { errorLine } from '~/composables/runFeedback'
+import { ghostRun, ghostSelectedText, handOverGhost, takeGhost, type GhostState } from '~/composables/codeGhost'
+import CodeGhost from '~/components/ui/CodeGhost.vue'
 
 const props = defineProps<{ modelValue: string; tables: SqlTable[]; readOnly?: boolean }>()
 const emit = defineEmits<{ (e: 'update:modelValue', v: string): void; (e: 'run', sql: string): void }>()
@@ -20,16 +22,19 @@ const { theme } = useTheme()
 const host = ref<HTMLElement | null>(null)
 const loading = ref(true)
 const loadError = ref('')
+const ghost = ref<{ state: () => GhostState | undefined; restore: (was?: GhostState) => void } | null>(null)
 let monaco: MonacoApi | null = null
 let editor: Monaco.editor.IStandaloneCodeEditor | null = null
 const disposables: Monaco.IDisposable[] = []
 
 /** What «Run» runs: the selected text, or the whole SQL. */
 function runText(): string {
-  const sel = editor?.getSelection()
-  const model = editor?.getModel()
+  // no editor yet: what is selected in the code that stands for it
+  if (!editor) return ghostSelectedText(props.modelValue, ghost.value?.state()?.selection) || props.modelValue
+  const sel = editor.getSelection()
+  const model = editor.getModel()
   if (sel && model && !sel.isEmpty()) return model.getValueInRange(sel)
-  return editor?.getValue() ?? props.modelValue
+  return editor.getValue()
 }
 
 /** Writes `text` where the cursor is (the catalog's clicks). */
@@ -78,6 +83,12 @@ function markError(message: string) {
   lit?.clear()
   failed = editor.createDecorationsCollection(marks(line, line, 'sql-wrong'))
   editor.revealLineInCenterIfOutsideViewport(line)
+}
+
+// Ctrl/Cmd+Enter runs already, before the editor is there
+function onGhostKey(e: KeyboardEvent) {
+  const sql = ghostRun(e, props.modelValue, ghost.value?.state()?.selection)
+  if (sql !== null) emit('run', sql)
 }
 
 defineExpose({ runText, insert, flash, markError, focus: () => editor?.focus() })
@@ -145,11 +156,14 @@ function registerCompletions(m: MonacoApi) {
 }
 
 onMounted(async () => {
+  // from the code shown while this component travelled
+  ghost.value?.restore(takeGhost())
   try {
     const m = await loadMonaco()
     monaco = m
-    loading.value = false
     if (!host.value) return
+    // read before the editor is made: it takes the page's selection for itself
+    const picked = ghost.value?.state()?.selection
     editor = m.editor.create(host.value, {
       value: props.modelValue,
       language: 'sql',
@@ -172,6 +186,12 @@ onMounted(async () => {
     }))
     editor.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.Enter, () => emit('run', runText()))
     registerCompletions(m)
+    // the editor draws itself on the next frame: the ghost stays until then
+    await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+    const was = ghost.value?.state()
+    loading.value = false
+    await nextTick()
+    if (editor && was) handOverGhost(editor, { ...was, selection: was.selection ?? picked ?? null })
   } catch {
     loading.value = false
     loadError.value = t('sqlScript.editorFailed')
@@ -195,14 +215,21 @@ onBeforeUnmount(() => {
 <template>
   <div class="sqled">
     <p v-if="loadError" class="err" role="alert">{{ loadError }}</p>
-    <p v-else-if="loading" class="muted small">{{ $t('sqlScript.editorLoading') }}</p>
-    <div ref="host" class="host" :class="{ hidden: loading || loadError }" />
+    <div class="box">
+      <div ref="host" class="host" :class="{ hidden: loading || loadError }" />
+      <CodeGhost
+        v-if="loading" ref="ghost" class="over" :text="modelValue" :label="$t('sqlScript.editorLabel')" wrap framed
+        @keydown="onGhostKey"
+      />
+    </div>
   </div>
 </template>
 
 <style scoped>
 .sqled { position: relative; height: 100%; min-height: 0; display: flex; flex-direction: column; }
-.host { flex: 1; min-height: 0; border: 1px solid var(--border-soft); border-radius: var(--radius-control); overflow: hidden; }
+.box { position: relative; flex: 1; min-height: 0; }
+.over { position: absolute; inset: 0; }
+.host { height: 100%; box-sizing: border-box; border: 1px solid var(--border-soft); border-radius: var(--radius-control); overflow: hidden; }
 .host.hidden { visibility: hidden; }
 .host :deep(.sql-ran) { background: color-mix(in srgb, var(--accent) 26%, transparent); animation: sql-ran 0.45s ease-out forwards; }
 .host :deep(.sql-ran-bar) { width: 3px !important; margin-left: 3px; background: var(--accent); animation: sql-ran 0.45s ease-out forwards; }
@@ -210,5 +237,4 @@ onBeforeUnmount(() => {
 .host :deep(.sql-wrong-bar) { width: 3px !important; margin-left: 3px; background: var(--danger); }
 @keyframes sql-ran { 35% { opacity: 1; } to { opacity: 0; } }
 .err { color: var(--danger); margin: 0; }
-.small { font-size: 12px; }
 </style>

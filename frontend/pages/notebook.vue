@@ -29,11 +29,14 @@ import {
 import Select from '~/components/ui/Select.vue'
 import CopyMark from '~/components/ui/CopyMark.vue'
 import { useSaved } from '~/composables/useSaved'
+import { warmMonacoIdle } from '~/composables/useMonaco'
 
 definePageMeta({ layout: 'shell' })
 
 // Monaco weighs a few MB: loaded when the editor opens, not with the page
-const ScriptEditor = defineAsyncComponent(() => import('~/components/scripting/ScriptEditor.vue'))
+const loadScriptEditor = () => import('~/components/scripting/ScriptEditor.vue')
+const ScriptEditor = defineAsyncComponent(loadScriptEditor)
+let calmOff = () => {} // the editor fetched while the page is calm
 
 // the one file of a notebook, in the code editor
 const FILE = 'notebook.py'
@@ -264,8 +267,8 @@ const editorOpen = ref(false)
 // the version looked at in the editor, read-only; null = the source being edited
 const viewing = ref<{ version: number; source: string } | null>(null)
 
-async function openEditor() {
-  await scripting.load(true) // variables and packages may have changed since
+function openEditor() {
+  scripting.load(true) // variables and packages may have changed since: read behind the editor
   viewing.value = null
   editorOpen.value = true
 }
@@ -352,8 +355,10 @@ onMounted(() => {
   window.addEventListener('beforeunload', onBeforeUnload)
   folderPaths.load()
   load()
+  calmOff = warmMonacoIdle(loadScriptEditor)
 })
 onUnmounted(() => {
+  calmOff()
   document.removeEventListener('keydown', onKey)
   document.removeEventListener('visibilitychange', onVisible)
   window.removeEventListener('beforeunload', onBeforeUnload)

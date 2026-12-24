@@ -10,7 +10,7 @@
 // group's cell.
 //
 // /sql-script?id=N opens a script; /sql-script?project=P starts a new one in folder P.
-import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, h, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import {
@@ -36,11 +36,37 @@ import RunClock from '~/components/ui/RunClock.vue'
 import RunLine from '~/components/ui/RunLine.vue'
 import CopyMark from '~/components/ui/CopyMark.vue'
 import { useSaved } from '~/composables/useSaved'
+import CodeGhost from '~/components/ui/CodeGhost.vue'
+import { carryGhost, ghostRun, ghostSelectedText, type GhostState } from '~/composables/codeGhost'
+import { warmMonaco } from '~/composables/useMonaco'
 
 definePageMeta({ layout: 'shell' })
 
 // Monaco weighs a few MB: loaded with the editor, not with the page
-const SqlEditor = defineAsyncComponent(() => import('~/components/sql/SqlEditor.vue'))
+const SqlEditor = defineAsyncComponent({
+  loader: () => import('~/components/sql/SqlEditor.vue'),
+  // the SQL reads already while the editor's own code travels, and runs as it will: what is
+  // done with it goes on in the editor's own ghost
+  loadingComponent: {
+    inheritAttrs: false,
+    setup(_: unknown, { attrs, expose }: { attrs: Record<string, unknown>; expose: (api: object) => void }) {
+      const ghost = ref<{ state: () => GhostState | undefined } | null>(null)
+      const text = () => String(attrs.modelValue ?? '')
+      const selection = () => ghost.value?.state()?.selection
+      expose({ runText: () => ghostSelectedText(text(), selection()) || text(), insert() {}, flash() {}, markError() {}, focus() {} })
+      onBeforeUnmount(() => carryGhost(ghost.value?.state()))
+      return () => h(CodeGhost, {
+        ref: ghost, text: text(), label: t('sqlScript.editorLabel'), wrap: true, framed: true,
+        onKeydown: (e: KeyboardEvent) => {
+          const sql = ghostRun(e, text(), selection())
+          if (sql !== null) (attrs.onRun as (sql: string) => void)(sql)
+        },
+      })
+    },
+  },
+  delay: 0,
+  suspensible: false, // or the page's Suspense would show neither
+})
 
 const { t, locale } = useI18n()
 const { confirmAction } = useConfirm()
@@ -203,7 +229,7 @@ const resultWhen = computed(() => new Date(resultAt.value).toLocaleTimeString(lo
 let controller: AbortController | null = null
 
 async function run(text?: string) {
-  const query = (text ?? editorRef.value?.runText() ?? sql.value).trim()
+  const query = (text ?? editorRef.value?.runText() ?? editorText.value).trim()
   if (!query || cannotRun.value) return
   controller?.abort()
   controller = new AbortController()
@@ -240,7 +266,7 @@ async function run(text?: string) {
 const { followExport } = useApi()
 const exporting = ref<'' | 'csv' | 'xlsx'>('')
 async function exportResult(format: 'csv' | 'xlsx') {
-  const query = (editorRef.value?.runText() ?? sql.value).trim()
+  const query = (editorRef.value?.runText() ?? editorText.value).trim()
   if (!query || cannotRun.value || exporting.value) return
   exporting.value = format
   try {
@@ -528,6 +554,7 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
   e.returnValue = ''
 }
 onMounted(() => {
+  warmMonaco() // beside the script's own loading, not after it
   document.addEventListener('keydown', onKey)
   window.addEventListener('beforeunload', onBeforeUnload)
   folderPaths.load()

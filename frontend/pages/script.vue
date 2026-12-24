@@ -32,11 +32,14 @@ import RunClock from '~/components/ui/RunClock.vue'
 import RunLine from '~/components/ui/RunLine.vue'
 import { runClockSince } from '~/composables/runFeedback'
 import { useSaved } from '~/composables/useSaved'
+import { warmMonacoIdle } from '~/composables/useMonaco'
 
 definePageMeta({ layout: 'shell' })
 
 // Monaco weighs a few MB: loaded when the editor opens, not with the page
-const ScriptEditor = defineAsyncComponent(() => import('~/components/scripting/ScriptEditor.vue'))
+const loadScriptEditor = () => import('~/components/scripting/ScriptEditor.vue')
+const ScriptEditor = defineAsyncComponent(loadScriptEditor)
+let calmOff = () => {} // the editor fetched while the page is calm
 
 const { t } = useI18n()
 const { confirmAction } = useConfirm()
@@ -188,8 +191,8 @@ const editorOpen = ref(false)
 // the version looked at in the editor, read-only; null = the code being edited
 const viewing = ref<{ version: number; files: ScriptFile[]; entrypoint: string } | null>(null)
 
-async function openEditor() {
-  await scripting.load(true) // variables and packages may have changed since
+function openEditor() {
+  scripting.load(true) // variables and packages may have changed since: read behind the editor
   viewing.value = null
   editorOpen.value = true
 }
@@ -488,9 +491,11 @@ onMounted(() => {
   folderPaths.load()
   load()
   loadPickers()
+  calmOff = warmMonacoIdle(loadScriptEditor)
 })
 onUnmounted(() => {
   pageGone = true
+  calmOff()
   document.removeEventListener('keydown', onKey)
   window.removeEventListener('beforeunload', onBeforeUnload)
 })

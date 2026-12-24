@@ -254,8 +254,9 @@ export function useScriptingEditor() {
     if (editorLoading && !force) return editorLoading
     editorLoading = apiFetch<EditorScripting>('/scripting')
       .then((s) => (editorState.value = s))
-      // a failure is not kept: the next load asks again (a gateway restarting)
-      .catch(() => { editorLoading = null; return (editorState.value = null) })
+      // a failure is not kept: the next load asks again (a gateway restarting). What was read
+      // before stays: an editor open on it would close under the hands of who is writing
+      .catch(() => { editorLoading = null; return editorState.value })
     return editorLoading
   }
   function completions(environmentId: number, version: number | null): Promise<Record<string, string[]>> {

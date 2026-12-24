@@ -23,6 +23,8 @@ import { useFormat } from '~/composables/useFormat'
 import { runError } from '~/composables/scriptDiagnostics'
 import { useTheme } from '~/composables/useTheme'
 import { languageOf, loadMonaco, type MonacoApi } from '~/composables/useMonaco'
+import { handOverGhost, type GhostState } from '~/composables/codeGhost'
+import CodeGhost from '~/components/ui/CodeGhost.vue'
 import { suggest, variableReference, type CompletionContext } from '~/composables/scriptCompletions'
 import { useAi, type AiStatus, type ScriptProposal } from '~/composables/useAi'
 import ScriptAssistant, { type ScriptFileChange, type ScriptInputColumns } from '~/components/scripting/ScriptAssistant.vue'
@@ -65,6 +67,8 @@ const current = ref(entry.value || local.value[0]?.path || '')
 const loading = ref(true)
 const loadError = ref('')
 const completions = ref<Record<string, string[]>>({})
+const ghost = ref<{ state: () => GhostState | undefined } | null>(null)
+const ghostText = computed(() => local.value.find((f) => f.path === current.value)?.content ?? '')
 
 const host = ref<HTMLElement | null>(null)
 const monaco = shallowRef<MonacoApi | null>(null)
@@ -206,8 +210,10 @@ const logOpen = ref(!!failed.value)
 
 function show(path: string) {
   const file = local.value.find((f) => f.path === path)
-  if (!file || !editor.value) return
+  if (!file) return
+  // chosen before the editor is there: the code shown is that file's, and it opens on it
   current.value = path
+  if (!editor.value) return
   editor.value.setModel(modelFor(file))
   editor.value.updateOptions({ tabSize: language.value === 'r' ? 2 : 4 })
   editor.value.focus()
@@ -413,12 +419,15 @@ function registerCompletions(m: MonacoApi) {
   disposables.push(m.languages.registerCompletionItemProvider(language.value, provider))
 }
 
+// the suggestions of the environment's modules come when they come: the code does not wait
+watch(() => `${props.environment.id}:${props.environment.version}`, async () => {
+  completions.value = await scripting.completions(props.environment.id, props.environment.version)
+}, { immediate: true })
+
 onMounted(async () => {
   try {
-    const [m, comp] = await Promise.all([loadMonaco(), scripting.completions(props.environment.id, props.environment.version)])
+    const m = await loadMonaco()
     monaco.value = m
-    completions.value = comp
-    loading.value = false
     await nextTick()
     if (!host.value) return
     editor.value = m.editor.create(host.value, {
@@ -435,8 +444,17 @@ onMounted(async () => {
     })
     registerCompletions(m)
     // every file at once: the list marks the problems of the modules not opened yet
+    const picked = ghost.value?.state() // before the editor takes the page's selection for itself
     for (const f of local.value) modelFor(f)
     if (current.value) show(current.value)
+    // the editor draws itself on the next frame: the ghost stays until then
+    await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+    const was = ghost.value?.state()
+    loading.value = false
+    await nextTick()
+    if (!editor.value) return
+    editor.value.focus() // show() asked while the editor was still hidden
+    if (was) handOverGhost(editor.value, { ...was, selection: was.selection ?? picked?.selection ?? null })
   } catch (e) {
     loading.value = false
     loadError.value = t('scripting.editor.loadFailed')
@@ -528,9 +546,12 @@ onBeforeUnmount(() => {
       <!-- the code, and the last run's log under it -->
       <div class="middle">
         <div class="code" data-own-escape>
-          <div v-if="loading" class="state"><LoaderCircle :size="16" class="spin" /> {{ $t('scripting.editor.loading') }}</div>
-          <div v-else-if="loadError" class="state error">{{ loadError }}</div>
+          <div v-if="loadError" class="state error">{{ loadError }}</div>
           <div v-else-if="!local.length" class="state muted">{{ $t('scripting.editor.noFiles') }}</div>
+          <CodeGhost
+            v-else-if="loading" ref="ghost" class="ghost" :text="ghostText" :label="current"
+            :tab-size="language === 'r' ? 2 : 4"
+          />
           <div ref="host" class="monaco" :class="{ hidden: loading || !!loadError || !local.length }" />
         </div>
         <details v-if="!single" class="last" :open="logOpen" @toggle="logOpen = ($event.target as HTMLDetailsElement).open">
@@ -640,7 +661,8 @@ ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: col
 .problems { margin-left: auto; flex: none; font-size: 10.5px; min-width: 16px; padding: 0 5px; border-radius: 999px; text-align: center;
   color: var(--warning); border: 1px solid color-mix(in srgb, var(--warning) 50%, var(--border)); }
 .problems.errors { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 50%, var(--border)); }
-.monaco { position: absolute; inset: 0; }
+.monaco, .ghost { position: absolute; inset: 0; }
+.ghost { z-index: 1; }
 .monaco.hidden { visibility: hidden; }
 .state { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 13px; z-index: 1; }
 .vars .var, .mods .mod { width: 100%; display: flex; align-items: center; justify-content: flex-start; gap: 6px; flex-wrap: wrap; border: 0; background: none; padding: 4px 6px;
