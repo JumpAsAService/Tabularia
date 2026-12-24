@@ -85,16 +85,18 @@ const ALONE = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'AltGraph'
  * was pressed (null: it was not); the answer says whether «g» still waits (`pending`).
  * Symbols are read from `key`, never from the physical key: «?» is Shift+' on an Italian
  * keyboard, «.» is shifted on a French one. Nothing with Ctrl, ⌘ or Alt: those are the
- * browser's and the system's.
+ * browser's and the system's. `patience`: how long «g» waits, longer once the bar shows the
+ * letters (composables/goLetters.ts).
  */
 export function appKey(
-  k: KeyFacts, pendingSince: number | null, now: number, sections: readonly NavSection[],
+  k: KeyFacts, pendingSince: number | null, now: number, sections: readonly NavSection[], patience = SEQUENCE_MS,
 ): AppKeyAct & { pending: boolean } {
-  const waiting = pendingSince !== null && now - pendingSince <= SEQUENCE_MS
+  const waiting = pendingSince !== null && now - pendingSince <= patience
   // a modifier going down by itself is not the letter
   if (ALONE.has(k.key)) return { act: null, pending: waiting }
   if (k.ctrlKey || k.metaKey || k.altKey) return { act: null, pending: false }
   if (waiting) {
+    if (k.repeat && k.key === 'g') return { act: 'swallow', pending: true } // «g» held down: still waiting
     const place = sections.find((s) => s.key === k.key)
     if (place) return { act: 'goto', to: place.to, pending: false }
     // a character that leads nowhere is dropped, so that «g n» never reaches the page as

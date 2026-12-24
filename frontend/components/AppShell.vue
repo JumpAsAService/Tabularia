@@ -4,6 +4,7 @@ import SessionsDialog from '~/components/ui/SessionsDialog.vue'
 import ApiTokensDialog from '~/components/ui/ApiTokensDialog.vue'
 import PasswordDialog from '~/components/ui/PasswordDialog.vue'
 import GridKeys from '~/components/ui/GridKeys.vue'
+import GoLetters from '~/components/ui/GoLetters.vue'
 import AgentPill from '~/components/agent/AgentPill.vue'
 import { useKeyHelp } from '~/composables/useKeyHelp'
 import { useAppInfo } from '~/composables/useAppInfo'
@@ -166,6 +167,9 @@ const items = computed<(NavLink | NavMenu)[]>(() => {
   return out.map((i) => ('menu' in i && i.links.length === 1 ? i.links[0] : i))
 })
 const isMenu = (i: NavLink | NavMenu): i is NavMenu => 'menu' in i
+// the letters «g» waits for, shown over the bar after a pause
+const letterOf = (l: NavLink) => ({ key: l.keys.slice(-1), label: l.label })
+const letters = computed(() => items.value.map((i) => (isMenu(i) ? { places: i.links.map(letterOf) } : letterOf(i))))
 
 // one menu open at a time, its panel on the body
 const openMenu = ref<NavMenu['menu'] | null>(null)
@@ -308,6 +312,8 @@ onMounted(async () => {
           </div>
         </Teleport>
       </nav>
+
+      <GoLetters :items="letters" :home="{ key: 'h', label: t('nav.home') }" :row="bar" />
 
       <span class="spacer" />
       <!-- the Assistant still at work, or just done, while one is on another page -->

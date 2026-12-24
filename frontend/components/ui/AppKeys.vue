@@ -1,17 +1,18 @@
 <script setup lang="ts">
 // The keys of every page of the app (composables/appKeys.ts holds the rules): «g» then a
-// letter goes to a place of the top bar, «,» and «.» walk the page's row of sub-tabs, «/»
-// leads to the search, «?» lists the keys (Ctrl/⌘+K is the palette's own: CommandPalette.vue).
-// One listener for the whole app, mounted once (app.vue). Never while typing, never with a
-// modifier, never with a dialog or a menu open, and not on the public pages (sign-in, a shared
-// link). Each key does what the click does (the same navigation, the tab's own click): nothing
-// more is asked of the gateway.
+// letter goes to a place of the top bar (after a pause the bar shows the letters: GoLetters.vue),
+// «,» and «.» walk the page's row of sub-tabs, «/» leads to the search, «?» lists the keys
+// (Ctrl/⌘+K is the palette's own: CommandPalette.vue). One listener for the whole app, mounted
+// once (app.vue). Never while typing, never with a modifier, never with a dialog or a menu open,
+// and not on the public pages (sign-in, a shared link). Each key does what the click does (the
+// same navigation, the tab's own click): nothing more is asked of the gateway.
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Keyboard } from 'lucide-vue-next'
 import GridKeys from '~/components/ui/GridKeys.vue'
 import { PUBLIC_PAGE, appKey, keysAreTyping, stepTab } from '~/composables/appKeys'
 import { useCommands } from '~/composables/commands'
+import { goLetters } from '~/composables/goLetters'
 import { useKeyHelp } from '~/composables/useKeyHelp'
 import { usePalette } from '~/composables/usePalette'
 
@@ -25,8 +26,6 @@ useCommands(() => [{ id: 'keys', group: 'do', title: t('palette.keys'), icon: Ke
 
 // the pages anyone reaches without an account have no keys: nothing of the app is there
 const isPublic = computed(() => PUBLIC_PAGE.test(route.path))
-
-let pendingSince: number | null = null
 
 function shownEl(sel: string): HTMLElement | null {
   for (const el of document.querySelectorAll<HTMLElement>(sel)) {
@@ -61,7 +60,7 @@ function onKey(e: KeyboardEvent) {
   const active = document.activeElement as HTMLElement | null
   // the list itself is open and has the focus: «?» closes it, every other key is its own
   if (active?.closest?.('.gk-pop')) {
-    pendingSince = null
+    goLetters.end()
     if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
       take(e)
       showKeys()
@@ -71,12 +70,17 @@ function onKey(e: KeyboardEvent) {
   // the guided tour's card is a dialog too, but not one that takes the keys: the app's own go on
   // working under it (the tour teaches them)
   if (typing(e) || shownEl('[role="dialog"]:not([data-tour-card]), [role="menu"], .sel-panel, .menu-pop, .topbar .menu')) {
-    pendingSince = null
+    goLetters.end()
     return
   }
   const now = Date.now()
-  const k = appKey(e, pendingSince, now, help.sections.value)
-  pendingSince = k.act === 'pending' ? now : k.pending ? pendingSince : null
+  const inSight = goLetters.shown.value
+  const k = appKey(e, goLetters.since(), now, help.sections.value, goLetters.patience())
+  if (k.act === 'pending') goLetters.start(now)
+  else if (k.act === 'goto') goLetters.choose(e.key)
+  else if (!k.pending) goLetters.end()
+  // Esc with the letters in sight takes them away, and that is all it does
+  if (inSight && e.key === 'Escape') { take(e); return }
   switch (k.act) {
     case 'pending':
     case 'swallow':
