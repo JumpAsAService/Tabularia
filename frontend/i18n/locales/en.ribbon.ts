@@ -20,4 +20,9 @@ export default {
     awayOf: 'Remove “{name}”',
     cut: 'the connection was lost before the end',
   },
+  chainStrip: {
+    name: 'Steps of the chain',
+    comes: 'Go to “{name}”, which comes in here',
+    leaves: 'Go to “{name}”, which starts from here',
+  },
 }

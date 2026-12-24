@@ -20,4 +20,9 @@ export default {
     awayOf: '„{name}“ entfernen',
     cut: 'die Verbindung brach vor dem Ende ab',
   },
+  chainStrip: {
+    name: 'Schritte der Kette',
+    comes: 'Zu „{name}“ wechseln, das hier einfließt',
+    leaves: 'Zu „{name}“ wechseln, das hier abzweigt',
+  },
 }

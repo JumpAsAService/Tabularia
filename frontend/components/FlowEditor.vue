@@ -81,6 +81,9 @@ import { useFileDrop } from '~/composables/useFileDrop'
 import { FILE_NODE } from '~/composables/fileDrop'
 import { columnsCome } from '~/composables/columnsCome'
 import FileGhost from '~/components/ui/FileGhost.vue'
+import ChainStrip from '~/components/ChainStrip.vue'
+import { chainAlong, nearestFirst } from '~/composables/chainStrip'
+import { createPreviewAhead } from '~/composables/previewAhead'
 import Modal from '~/components/ui/Modal.vue'
 import FlowQuickMenu from '~/components/ui/FlowQuickMenu.vue'
 import FlowShortcutsDialog from '~/components/ui/FlowShortcutsDialog.vue'
@@ -134,6 +137,8 @@ const {
   updateNodeData,
   findNode,
   onNodeClick,
+  onNodeMouseEnter,
+  onNodeMouseLeave,
   onPaneClick,
   onPaneContextMenu,
   onNodeContextMenu,
@@ -686,7 +691,7 @@ onUnmounted(() => {
   columnsSeq++
   previewSlots.cancelAll()
 })
-const apiPreview = (body: Parameters<typeof api.preview>[0], slot?: 'preview' | 'cols' | 'chart' | `values:${string}`) =>
+const apiPreview = (body: Parameters<typeof api.preview>[0], slot?: 'preview' | 'ahead' | 'cols' | 'chart' | `values:${string}`) =>
   previewSlots.preview({ ...body, engine: flowEngine.value }, slot)
 const apiTransform = (body: Parameters<typeof api.transform>[0]) =>
   dataApi.transform({ ...body, engine: flowEngine.value })
@@ -1833,7 +1838,7 @@ watch(() => (getSelectedNodes.value.length === 1 ? getSelectedNodes.value[0]!.id
 // above and below (composables/flowChain.ts). The node reached is selected as a click
 // selects it, takes the focus, and is brought into view.
 const WALKS: Record<string, Walk> = { ArrowLeft: 'upstream', ArrowRight: 'downstream', ArrowUp: 'above', ArrowDown: 'below' }
-function walkGraph(way: Walk) {
+function walkGraph(way: Walk, passing = false) {
   const focused = (document.activeElement as HTMLElement | null)?.closest?.('.vue-flow__node') as HTMLElement | null
   const from = focused?.dataset.id ?? selectedId.value
   // nowhere yet: the walk starts at the flow's first source
@@ -1841,7 +1846,7 @@ function walkGraph(way: Walk) {
   if (!to) return
   if (selectedId.value !== to) {
     selectedId.value = to
-    refreshForNode(to)
+    refreshForNode(to, passing)
   }
   selectOnCanvas(to)
   nextTick(() => {
@@ -1875,7 +1880,7 @@ function onCanvasKeys(e: KeyboardEvent) {
   if (e.altKey && !e.ctrlKey && !e.metaKey) {
     e.preventDefault() // Alt+← is the browser's «back»
     e.stopPropagation()
-    walkGraph(way)
+    walkGraph(way, e.repeat)
   } else if (!e.shiftKey && el.closest('.vue-flow__node, .vue-flow__nodesselection-rect')) {
     e.preventDefault()
     e.stopPropagation()
@@ -2921,7 +2926,7 @@ function onKeydown(e: KeyboardEvent) {
   // canvas itself `onCanvasKeys` took the key already)
   if (e.altKey && !e.ctrlKey && !e.metaKey && WALKS[e.key] && !inGrid && !e.defaultPrevented) {
     e.preventDefault()
-    walkGraph(WALKS[e.key]!)
+    walkGraph(WALKS[e.key]!, e.repeat)
     return
   }
   // «m» opens the menu of steps beside the selected node, as Shift+F10 and the Menu key do:
@@ -3066,6 +3071,11 @@ async function expectedColumns(nodeId: string): Promise<ExpectedColumns | null> 
 }
 
 const CLICK_SETTLE_MS = 180
+/** Its rows are one read away: a copy in the server's step cache, a source's file as it is, or an Output (its input's). */
+function oneRead(nodeId: string): boolean {
+  const id = findNode(nodeId)?.type === 'output' ? leftOf(nodeId) ?? nodeId : nodeId
+  return cachedNodes.has(id) || (findNode(id)?.type === 'source' && previewBody(id).body?.operations.length === 0)
+}
 let columnsNodeId: string | null = null // whose fields the panel shows
 function leftOf(nodeId: string): string | undefined {
   const inc = buildIncoming(getEdges.value)
@@ -3080,7 +3090,9 @@ function knownColumns(id: string | undefined): ColumnInfo[] | null {
   return nodeColumns[n.id] ?? null
 }
 let columnsSeq = 0 // as previewSeq: only the last resolution turns the skeleton off
-async function refreshForNode(nodeId: string) {
+/** `passing`: on the way to another node (an arrow held down, a finger along the strip of steps). */
+async function refreshForNode(nodeId: string, passing = false) {
+  ahead.stop(nodeId)
   const inc = buildIncoming(getEdges.value)
   const node = findNode(nodeId)
   columnsLoading.value = true
@@ -3097,12 +3109,14 @@ async function refreshForNode(nodeId: string) {
   // A step seen already in this page shows at once: no wait, no request. Otherwise the
   // rows on screen are dimmed NOW and the summary names this node, then whoever goes
   // through the nodes one after another gets a moment before anything starts: if
-  // another click arrives meanwhile this one does not even start.
-  const shown = showFromMemory(nodeId)
+  // another click arrives meanwhile this one does not even start. Not for rows that are one
+  // read away: there is nothing to spare the server, and the pause was felt at every click.
+  const shown = showFromMemory(nodeId, passing)
   if (!shown) {
     beginCompute(nodeId)
     // nor before what it is computed from is known: the flow's version, the sources' files
-    await Promise.all([new Promise((r) => setTimeout(r, CLICK_SETTLE_MS)), settledIn, versionSettled()])
+    const now = !passing && oneRead(nodeId)
+    await Promise.all([now || new Promise((r) => setTimeout(r, CLICK_SETTLE_MS)), settledIn, versionSettled()])
     if (colSeq !== columnsSeq) return
     // The rows first, then the input columns when they are not known already: side by side
     // they computed the same upstream chain twice at once (measured on kind: a worker at
@@ -3114,6 +3128,9 @@ async function refreshForNode(nodeId: string) {
       else await runPreview(nodeId)
       if (colSeq !== columnsSeq) return
     }
+  } else if (passing) {
+    await new Promise((r) => setTimeout(r, CLICK_SETTLE_MS))
+    if (colSeq !== columnsSeq) return
   }
 
   // input columns (the left parent's output); the FIRST node of a foreach body has no
@@ -3283,7 +3300,7 @@ function endCompute() {
 onUnmounted(() => { clearInterval(clockTimer); clearTimeout(computingWordTimer); stopCount(); stopProfile() })
 
 /** A node's preview this page has seen already: on screen at once, with its count. */
-function showFromMemory(nodeId: string): boolean {
+function showFromMemory(nodeId: string, passing = false): boolean {
   const { chain, body, key } = previewBody(nodeId)
   const hit = body && key ? fresh(previewMemo.get(key)) : undefined
   if (!body || !key || !hit) return false
@@ -3293,7 +3310,7 @@ function showFromMemory(nodeId: string): boolean {
   previewSeenAt.value = hit.at < openedAt ? hit.at : null
   // the line over the rows is this node's: not the hint left by a step not set yet
   previewNote.value = scriptNote(chain.afterScript)
-  showPreview(nodeId, hit.res, key, body, 0)
+  showPreview(nodeId, hit.res, key, body, 0, passing)
   previewLoading.value = false
   return true
 }
@@ -3354,7 +3371,7 @@ function showInputInstead(nodeId: string) {
   previewNote.value = t('flowEditor.inputOfStep')
 }
 
-function showPreview(nodeId: string, res: PreviewResult, key: string, body: NonNullable<ReturnType<typeof previewBody>['body']>, ms: number) {
+function showPreview(nodeId: string, res: PreviewResult, key: string, body: NonNullable<ReturnType<typeof previewBody>['body']>, ms: number, passing = false) {
   stopCount()
   stopProfile()
   cancelledNodeId.value = null
@@ -3374,9 +3391,12 @@ function showPreview(nodeId: string, res: PreviewResult, key: string, body: NonN
     cacheState: res.cache_state ?? null, cacheCap: res.cache_cap_rows ?? null,
     count: rowCount.value,
   }
-  if (res.truncated && !counted) void startCount(nodeId, key, body)
-  else queueProfile(key, body, res.columns)
+  const count = () => { if (res.truncated && !counted) void startCount(nodeId, key, body); else queueProfile(key, body, res.columns) }
+  if (passing) passingTimer = setTimeout(count, PROFILE_SETTLE_MS) // nobody counts what is only gone past
+  else count()
+  ahead.start()
 }
+let passingTimer: ReturnType<typeof setTimeout> | undefined
 
 // The real count comes after the rows, apart, and is dropped as soon as the person looks
 // elsewhere: a click on another node stops it on the server too (it would take a worker
@@ -3412,6 +3432,7 @@ function countRetry() {
 }
 function stopCount() {
   countSeq++
+  clearTimeout(passingTimer)
   if (previewSlots.busy('count')) previewSlots.stop('count')
   if (rowCount.value.state === 'counting') rowCount.value = { state: 'none' }
 }
@@ -3657,8 +3678,11 @@ async function runPreview(nodeId: string) {
   const t0 = performance.now()
   const skeleton = previewLoading.value // the skeleton is up: it stays its minimum, no flash
   try {
-    const res = await apiPreview(body, 'preview')
+    const early = ahead.coming(nodeId)
+    if (early) previewSlots.cancel('preview')
+    const res = await (early?.catch(() => apiPreview(body, 'preview')) ?? apiPreview(body, 'preview'))
     previewMemo.set(key, { at: Date.now(), res })
+    memoSeen.value++
     cacheCheckAfterPreview()
     if (seq === previewSeq) {
       if (skeleton) await skeletonPad(t0)
@@ -3689,6 +3713,45 @@ async function runPreview(nodeId: string) {
     if (seq === previewSeq) previewLoading.value = false
   }
 }
+
+// ── The steps around the one on screen, ready before one goes there ──────────────────
+const memoSeen = ref(0) // the page's memory has changed (it is not reactive by itself)
+const inMemory = (id: string) => { const { key } = previewBody(id); return !!key && !!fresh(previewMemo.peek(key)) }
+const ahead = createPreviewAhead<PreviewResult>({
+  near: () => {
+    const at = previewNodeId.value
+    if (!at) return []
+    const line = chainAlong(chainNodes(), chainEdges(), at)
+    const beside = line.find((s) => s.id === at)
+    return [...new Set([...(beside?.after ?? []), ...(beside?.before ?? []), ...nearestFirst(line.map((s) => s.id), at)])]
+  },
+  lacks: (id) => cachedNodes.has(id) && !inMemory(id),
+  keyOf: (id) => previewBody(id).key,
+  ask: async (id) => {
+    const { body, key } = previewBody(id)
+    const res = await apiPreview(body!, 'ahead')
+    previewMemo.set(key!, { at: Date.now(), res })
+    memoSeen.value++
+    nodeColumns[id] = res.columns
+    return res
+  },
+  drop: () => previewSlots.cancel('ahead'),
+  free: () => opening.value === 'ready' && !editorGone && !computingNodeId.value && !busy.value && !inHand.value && !followedRuns.value
+    && !['preview', 'cols', 'count', 'profile', 'top'].some((slot) => previewSlots.busy(slot)),
+})
+watch(() => [...cachedNodes].join(), () => ahead.start())
+onNodeMouseEnter(({ node }) => ahead.over(node.id))
+onNodeMouseLeave(() => ahead.over(null))
+onUnmounted(() => ahead.stop())
+/** Along the strip of steps over the table: the node lights up on the canvas, and comes into view. */
+function goAlong(id: string, passing: boolean, still: boolean) {
+  if (selectedId.value === id) return
+  selectedId.value = id
+  refreshForNode(id, passing)
+  selectOnCanvas(id)
+  nextTick(() => revealNode(id, still))
+}
+const stepReady = (id: string) => memoSeen.value >= 0 && inMemory(id)
 
 // ── What the tab bar says about the rows on screen ─────────────────────────────────
 const seenAtText = computed(() => (previewSeenAt.value ? new Date(previewSeenAt.value).toLocaleTimeString(fmt.locale.value, { hour: '2-digit', minute: '2-digit' }) : ''))
@@ -4079,6 +4142,7 @@ const runOutputs = computed(() => outputNodes().map(describeOutput))
 // while a run of this flow started here is being followed. Nothing under reduced motion
 // (main.css).
 const followedRuns = ref(0) // runs of this flow the editor is polling
+watch([currentSnap, flowEngine, () => followedRuns.value > 0], () => { ahead.changed(); ahead.start() }) // the steps ahead: of the flow as it is now
 const NO_EDGES = new Set<string>()
 const workingEdges = computed<Set<string>>(() => {
   const running = followedRuns.value > 0
@@ -4974,6 +5038,7 @@ async function pollTask(id: string) {
           </button>
         </div>
       </div>
+      <ChainStrip v-if="viewTab !== 'tests'" :flow="flowStore" :at="selectedId" :name="nodeFullName" :ready="stepReady" @go="goAlong" />
       <div class="viewbody">
         <DataGrid
           v-if="viewTab === 'table'"

@@ -432,6 +432,8 @@ export class Recent<V> {
     if (v !== undefined) { this.map.delete(key); this.map.set(key, v) }
     return v
   }
+  /** What is there, without counting as a use. */
+  peek(key: string): V | undefined { return this.map.get(key) }
   set(key: string, v: V): void {
     this.map.delete(key)
     this.map.set(key, v)

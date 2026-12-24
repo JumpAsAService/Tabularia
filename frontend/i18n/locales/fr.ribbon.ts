@@ -20,4 +20,9 @@ export default {
     awayOf: 'Retirer « {name} »',
     cut: 'la connexion a été coupée avant la fin',
   },
+  chainStrip: {
+    name: 'Étapes de la chaîne',
+    comes: 'Passer à « {name} », qui entre ici',
+    leaves: 'Passer à « {name} », qui part d’ici',
+  },
 }
