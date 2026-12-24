@@ -279,8 +279,8 @@ runs the deploy; the product changes are in `CHANGELOG.md`.
      writer holds a row group in memory outside DuckDB's limit, some 20 bytes a cell, so up to about
      200 MB.
    - **Images:** the usual five change; `tabularia-stream` is still not published.
-   **New in the next release:** revision 0059, which only widens a column of the assistant's drafts.
-   - **The workers' queue becomes three:** read «From 1.5.x to the next release» below before
+   **New in 1.5.5:** revision 0059 (chart 2.12.0), which only widens a column of the assistant's drafts.
+   - **The workers' queue becomes three:** read «From 1.5.4 to 1.5.5» below before
      upgrading with a compose file or manifests of your own.
    - **Polars 2.2** (from 1.41), for the installations that allow the engine; DuckDB stays the default.
      No new variable: a sort, a join or an aggregation larger than the memory now spills in the
@@ -330,14 +330,14 @@ guide's step 13, «Run it again», does the same.
 build that starts while the old orchestrator is still running fails with *Forbidden*
 (its service account no longer creates builds): **Build again** once the upgrade is done.
 
-**From 1.5.x to the next release:** the workers' queue `celery` becomes three: `runs`,
+**From 1.5.4 (or an earlier 1.5) to 1.5.5:** the workers' queue `celery` becomes three: `runs`,
 `documents` and `maintenance`. The chart and the compose of `infrastructure/` have the two new
 workers; **a compose file or manifests of your own must be changed before the upgrade**: the
 run worker listens to `-Q runs,celery`, and two workers are added, `-Q documents` (with
 `REPORTS__CHART_URL` and the chart service) and `-Q maintenance` (one copy, one process).
 Without them no run starts, no report or export is made and nothing is cleaned up. The order
 does not matter: what is queued waits for its worker, and what the old release had left in
-`celery` is still executed. Going back to 1.5.x, let the queues empty first: its workers do not
+`celery` is still executed. Going back to 1.5.4, let the queues empty first: its workers do not
 read the new ones.
 
 **From 1.2.0 to 1.2.1:** the migration step, then the engine API and the workers, then
@@ -391,7 +391,7 @@ below, gateway first, is for an upgrade from 1.0.x.
    every tile shows numbers, a click on a bar filters the others, **PDF** downloads
    what is on the screen. Open **Analysis → Reports** and a report («Margin review»): its pages
    show with their charts (a report with charts that fails saying the chart service
-   does not answer means the documents workers' `chart-renderer` sidecar (the run workers' up to 1.5), or the Compose
+   does not answer means the documents workers' `chart-renderer` sidecar (the run workers' up to 1.5.4), or the Compose
    service, is not running), and PDF and Excel download. Where an AI model is enabled, add an AI
    comment to a copy of a dashboard and **Try it**: a text marked as written by AI, or a
    line saying why there is none. Where scripting is on, open a notebook's app: it opens
@@ -405,6 +405,9 @@ below, gateway first, is for an upgrade from 1.0.x.
 8. **From 1.5.4.** The settings menu says 1.5.4. Open a flow: the editor says «Published».
    **Administration → Git** opens, off. **New** offers no «Semantic model» while the preview is off;
    switched on in **Administration → Settings** and the page reloaded, it does.
+9. **From 1.5.5.** The settings menu says 1.5.5. Three kinds of worker run beside the previews' one:
+   run a flow (the run workers) and download a report as PDF (the documents workers). One that stays
+   waiting has no worker on its queue: see «From 1.5.4 to 1.5.5» above.
 
 ## Known limits to tell users
 

@@ -8,6 +8,14 @@ exposes at `/system/info` and in the app's settings menu.
 Development on `main` for the next release. 1.5 is the current line; the long-term support
 line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 
+## 1.5.5 «Augustus» — 2026-12-24
+
+Reports and exports on workers of their own, several external ClickHouse servers, Polars 2.2 that
+spills to disk, and an interface that shows where things go. One small migration (0059); the chart
+is 2.12.0. **Upgrading with a compose file or manifests of your own: change the workers' queues
+first**, or nothing is executed ([release checklist](docs/deploy/release-checklist.md)). The
+consumers' image of a stream is still not published.
+
 - **The semantic models are called a work in progress**, no longer a preview: still switched off
   by default, they may change in ways that are not compatible, so build no production work on them
   yet. Only the words change (Administration → Settings, the page of a model switched off, the
@@ -63,6 +71,9 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   cannot be removed while something uses it. Nothing moves to another server by itself, and with one server nothing
   changes. One small migration, 0059: the assistant's drafts take a server's name
   ([guide](docs/engine-settings.md#other-clickhouse-servers)).
+- **Test connection of a ClickHouse server says what to do when the server cannot read the storage**: typically
+  a storage of your own network and a ClickHouse in the cloud, which need a storage both can reach or `push`
+  ([the ClickHouse connection](docs/engine-settings.md#the-clickhouse-connection)).
 - **Polars 2.2: a sort, a join or an aggregation larger than the memory spills to disk** instead of having the
   worker killed. Each process keeps to its share of the memory and of the temporary disk, as DuckDB does, and a
   query that needs more disk says so. DuckDB stays the default engine. Flows on Polars give the same results, with
@@ -89,6 +100,17 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 - The flows of the sample data run again: since 1.5.4 only a published flow runs, and the sample ones
   were left as drafts, so on a new installation their views, dashboard and reports were missing. Filling
   the samples again repairs an installation of 1.5.4.
+- After a restart of the whole machine, or of a cluster whose Valkey keeps nothing, the engine and the workers
+  could come up before the gateway and stay on the environment's ClickHouse server instead of the one set in
+  Administration → Settings, without the servers added there. They now start again by themselves, once, when the
+  panel's values arrive.
+- The files of a semantic model's aggregates are removed from the storage when a refresh replaces them: the
+  engine refused to delete them, so they stayed there and the clean-up tried again every minute. Those left by
+  1.5.4 go at the first clean-up.
+- **The dbt export with the AI options refuses what the plain one refuses.** With descriptions or translations
+  written by the AI, the table of a semantic model with row rules was exported with every row in its files, and an
+  Output after a statistical model gave the model's input as its result. Both are refused now, in the five
+  languages; a model no exported Output reads is left out with a note.
 
 ## 1.5.4 «Augustus» — 2026-12-17
 
