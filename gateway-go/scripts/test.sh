@@ -36,8 +36,11 @@ docker exec "$name" psql -q -U test -d postgres -c 'CREATE DATABASE test_templat
 
 # The engine's report fixtures sit beside the module, where the tests that check the gateway reads the
 # engine's rows (the models' MLflow logging, the shared parameter cases) look for them: ../../../backend.
+# So does the Python gateway's source, for the tests that hold the Go code to it (the last migration's
+# number, the notebooks' module, the dbt export): ../../../gateway.
 docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/tmp -e GOCACHE=/tmp/gocache \
     -e TEST_DATABASE_URL="$dsn" -v "$here":/src -v "$repo/backend/tests/fixtures:/backend/tests/fixtures:ro" \
+    -v "$repo/gateway/app:/gateway/app:ro" \
     -v tabularia-gomod:/go/pkg/mod -w /src "$go_image" \
     sh -c 'test -z "$(gofmt -l .)" || { gofmt -l .; echo "gofmt: the files above"; exit 1; }; go vet ./... && go test -count=1 ./... &&
         cd dataapi && go vet ./... && go test -count=1 ./... &&
