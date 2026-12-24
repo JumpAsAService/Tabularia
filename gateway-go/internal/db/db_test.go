@@ -6,12 +6,29 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// A migration without its number here would leave the gateway warning at every start, and
+// accepting a database that has not had it.
+func TestSchemaRevisionIsTheLastMigration(t *testing.T) {
+	files, err := filepath.Glob("../../../gateway/app/db/migrations/versions/[0-9]*.py")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no migrations found: %v", err)
+	}
+	last := "" // Glob sorts, and the names start with four digits
+	for _, f := range files {
+		last, _, _ = strings.Cut(filepath.Base(f), "_")
+	}
+	if last != SchemaRevision {
+		t.Errorf("the last migration is %s, SchemaRevision is %s", last, SchemaRevision)
+	}
+}
 
 // From 1.4.2 a gateway runs on a database a later patch has migrated (its migrations only add),
 // so that a rollback between patches of the LTS line works; it still refuses an older one.
