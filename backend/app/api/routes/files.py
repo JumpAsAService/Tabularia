@@ -377,7 +377,8 @@ def delete_object(bucket: str, key: str, with_parts: bool = False):
     one object goes: the list an append left behind shares its parts with the list after it
     (docs/specs/incremental-parts-lifecycle.md).
     """
-    allowed = ("datasets/", "out/", "raw/")
+    # semantic/: the aggregates of the semantic models, replaced at every refresh
+    allowed = ("datasets/", "out/", "raw/", "semantic/")
     if not key.startswith(allowed):
         raise HTTPException(422, f"key outside the managed prefixes {allowed}")
     _plain_key(key)

@@ -73,6 +73,20 @@ def test_delete_refuses_climbing_keys(storage):
         assert e.value.status_code == 422
 
 
+def test_the_aggregates_of_a_semantic_model_are_deleted_and_nothing_outside_the_managed_data(monkeypatch):
+    """A refresh leaves the files it replaces to the gateway's clean-up: refused here, they stayed for good."""
+    s = Storage({(OWN, "semantic/2/a-0.parquet"): b"data", (OWN, "tmp/x.parquet"): b"data"})
+    s.delete_object = lambda bucket, key: s.objects.pop((bucket, key), None)
+    import app.utils
+
+    monkeypatch.setattr(app.utils, "get_storage_service", lambda: s)
+    files.delete_object(OWN, "semantic/2/a-0.parquet")
+    with pytest.raises(HTTPException) as e:
+        files.delete_object(OWN, "tmp/x.parquet")
+    assert e.value.status_code == 422
+    assert set(s.objects) == {(OWN, "tmp/x.parquet")}
+
+
 def test_a_missing_source_is_a_404(storage):
     with pytest.raises(HTTPException) as e:
         files.copy_object(OWN, "datasets/7/gone.parquet", "datasets/8/b.parquet")
