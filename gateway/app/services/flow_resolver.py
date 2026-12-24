@@ -20,7 +20,8 @@ from typing import Any, Callable, Iterable, Optional
 # (bucket, key) of a datasource's current snapshot, or None when missing
 DsResolver = Callable[[int], Optional[tuple[str, str]]]
 # the nodes that run outside Tabularia's engine and hand their output to the nodes after them
-STEP_NODE_TYPES = ("script", "container")
+MODEL_NODE_TYPES = ("model", "model_predict", "bayes_model")
+STEP_NODE_TYPES = ("script", "container", *MODEL_NODE_TYPES)
 
 
 class FlowResolveError(ValueError):
@@ -550,8 +551,8 @@ _DEFAULT_PRIORITY = {"refresh": 0, "script": 1, "container": 1, "output": 1, "ru
 
 
 def _scripts_upstream(node_id: str, nodes: dict[str, dict], edges: list[dict]) -> set[str]:
-    """The Script and Container nodes a node reads data from, however far up: it runs
-    after them."""
+    """The Script, Container and model nodes a node reads data from, however far up: it
+    runs after them."""
     into: dict[str, list[str]] = {}
     for e in edges:
         if not _is_seq_edge(e):

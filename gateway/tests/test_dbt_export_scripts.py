@@ -86,3 +86,43 @@ def test_a_container_no_exported_output_reads_is_left_out_with_a_note(session, s
     flow = make_flow(session, name="Copy and train", project_id=scene.folder.id, definition=json.dumps(definition))
     payload = d.build_export_payload(session, flow, "data-prep", "duckdb")
     assert any("Container node «Forecast» (an image)" in n for n in payload["notes"])
+
+
+# ── the model nodes: a statistical model is not dbt either ───────────────────
+@pytest.mark.parametrize("kind", ["model", "model_predict", "bayes_model"])
+def test_an_output_after_a_model_refuses_the_export(session, scene, kind):
+    """It used to be walked through as if it were not there: the project gave the model's input as its result."""
+    model = {"id": "m", "type": kind, "data": {"label": "Elasticity"}}
+    definition = {"nodes": [_src_node("src", scene.orders.id), model, _output("o", scene, "Coefficients")],
+                  "edges": [_edge("src", "m"), _edge("m", "o")]}
+    flow = make_flow(session, name="Pricing", project_id=scene.folder.id, definition=json.dumps(definition))
+    with pytest.raises(d.DbtExportError) as e:
+        d.build_export_payload(session, flow, "data-prep", "duckdb")
+    assert e.value.code == "model_not_exportable"
+    assert e.value.params == {"flow": "Pricing", "output": "Coefficients", "model": "Elasticity"}
+
+
+def test_a_model_no_exported_output_reads_is_left_out_with_a_note(session, scene):
+    model = {"id": "m", "type": "model", "data": {"label": "Elasticity"}}
+    definition = {"nodes": [_src_node("src", scene.orders.id), _output("o", scene, "Orders copy"), model], "edges": [_edge("src", "o")]}
+    flow = make_flow(session, name="Copy and fit", project_id=scene.folder.id, definition=json.dumps(definition))
+    payload = d.build_export_payload(session, flow, "data-prep", "duckdb")
+    assert any("model node «Elasticity» (a statistical model)" in n for n in payload["notes"])
+
+
+# ── the table of a semantic model with row rules ─────────────────────────────
+@pytest.mark.parametrize("rules", [[{"attribute": "Customer"}], []])
+def test_the_table_of_a_model_with_row_rules_is_never_exported(session, scene, rules):
+    """The Go gateway refuses it; an export with the AI options is made here, and its files would hold every row."""
+    from tests.test_semantic_model_guards import _model
+
+    wide = make_datasource(session, name="Wide", project_id=scene.folder.id, key="datasets/77/v1.parquet", columns="[]", rows=3)
+    _model(session, scene.folder, wide, {"row_rules": rules})
+    definition = {"nodes": [_src_node("s", wide.id), _output("o", scene, "Copy")], "edges": [_edge("s", "o")]}
+    flow = make_flow(session, name="Copy", project_id=scene.folder.id, definition=json.dumps(definition))
+    if not rules:
+        assert d.build_export_payload(session, flow, "data-prep", "duckdb")["seeds"]
+        return
+    with pytest.raises(d.DbtExportError) as e:
+        d.build_export_payload(session, flow, "data-prep", "duckdb")
+    assert e.value.code == "source_protected" and e.value.params == {"source": "Wide"}

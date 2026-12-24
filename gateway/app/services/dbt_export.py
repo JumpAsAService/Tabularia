@@ -36,7 +36,7 @@ from app.core.config import get_settings
 from app.core.engine_client import get_engine_client
 from app.models import Connection, Datasource, Flow, FlowVersion, Project, User
 from app.services import contracts as contract_service
-from app.services import db_tls
+from app.services import db_tls, protected
 from app.services.flow_resolver import FlowResolveError, resolve_output_chains
 
 logger = logging.getLogger(__name__)
@@ -317,6 +317,13 @@ class _Project:
         if key in self.references:
             return self.references[key]
         ds = self.session.exec(select(Datasource).where(Datasource.key == key)).first()
+        # the table of a model with row rules: this service has nobody to ask for «*», and an export
+        # writes the rows into files
+        held = protected.protected_name_of_key(self.session, key)
+        if held is not None:
+            name = ds.name if ds is not None else held
+            raise DbtExportError(f"the datasource «{name}» is the table of a semantic model whose rows depend on who looks: it is not exported",
+                                 "source_protected", source=name)
         if ds is not None and ds.kind == "database" and ds.source_type in ("sharepoint", "sftp", "api", "s3", "gsheets"):
             # files (Excel on SharePoint, a folder on an SFTP server or in a bucket), an
             # HTTP API or a Google Sheets tab: for dbt there is no database to read them from → seed
@@ -540,11 +547,11 @@ class _Project:
         self._write_models(flow, [u for u in outputs if (flow.id, (u["node"] or {}).get("id")) in self._waiting])
 
     def _without_script(self, flow: Flow, definition: dict, only_nodes: list[str] | None) -> None:
-        """Python, R and images are not dbt: an Output that reads what a Script or a
-        Container node writes, however far down, refuses the export, saying which. One
+        """Python, R, images and models are not dbt: an Output that reads what a Script, a
+        Container or a model node writes, however far down, refuses the export, saying which. One
         no exported Output reads from (a step that runs something elsewhere) is left
         out, with a note."""
-        from app.services.flow_resolver import STEP_NODE_TYPES, _scripts_upstream
+        from app.services.flow_resolver import MODEL_NODE_TYPES, STEP_NODE_TYPES, _scripts_upstream
 
         nodes = {n["id"]: n for n in definition.get("nodes") or [] if isinstance(n, dict) and "id" in n}
         scripts = {i for i, n in nodes.items() if n.get("type") in STEP_NODE_TYPES}
@@ -566,6 +573,10 @@ class _Project:
                     raise DbtExportError(f"the output «{name}» of the flow «{flow.name}» reads what the Container node "
                                          f"«{label}» writes: an image runs on Tabularia's cluster, not in dbt",
                                          "container_not_exportable", flow=flow.name, output=name, container=label)
+                if script.get("type") in MODEL_NODE_TYPES:
+                    raise DbtExportError(f"the output «{name}» of the flow «{flow.name}» reads what the model node "
+                                         f"«{label}» writes: a statistical model runs on Tabularia's cluster, not in dbt",
+                                         "model_not_exportable", flow=flow.name, output=name, model=label)
                 raise DbtExportError(f"the output «{name}» of the flow «{flow.name}» reads what the Script node "
                                      f"«{label}» writes: Python or R runs on Tabularia's cluster, not in dbt",
                                      "script_not_exportable", flow=flow.name, output=name, script=label)
@@ -573,8 +584,11 @@ class _Project:
         if only_nodes is None:
             for i in sorted(scripts - feeding):
                 label = str((nodes[i].get("data") or {}).get("label") or i)
-                what = "Container node" if nodes[i].get("type") == "container" else "Script node"
-                runs = "an image" if nodes[i].get("type") == "container" else "Python or R"
+                what, runs = "Script node", "Python or R"
+                if nodes[i].get("type") == "container":
+                    what, runs = "Container node", "an image"
+                elif nodes[i].get("type") in MODEL_NODE_TYPES:
+                    what, runs = "model node", "a statistical model"
                 self.note.append(f"The flow «{flow.name}» also runs the {what} «{label}» ({runs}): it is not "
                                  "part of this dbt project, and Tabularia keeps running it with the flow.")
 

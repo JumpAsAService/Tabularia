@@ -73,6 +73,13 @@ MESSAGES: dict[str, dict[str, str]] = {
         "es": "La conexión «{connection}» es {db_type}, y ningún destino dbt la lee: dbt-duckdb conecta PostgreSQL, MySQL y MariaDB, ClickHouse lee esas, y dbt no tiene un adaptador nativo para {db_type}. Copia los datos en una tabla PostgreSQL o MySQL y haz que el flujo los lea de allí.",
         "fr": "La connexion «{connection}» est {db_type}, qu'aucune cible dbt ne lit : dbt-duckdb attache PostgreSQL, MySQL et MariaDB, ClickHouse lit ceux-là, et dbt n'a pas d'adaptateur natif pour {db_type}. Copiez les données dans une table PostgreSQL ou MySQL et faites-les lire au flux depuis celle-ci.",
     },
+    "source_protected": {
+        "en": "The datasource «{source}» is the table of a semantic model whose rows depend on who looks: it is not exported. Leave it out of the flow, or export a flow that reads the model's own sources.",
+        "it": "La datasource «{source}» è la tabella di un modello semantico le cui righe dipendono da chi guarda: non si esporta. Toglila dal flusso, o esporta un flusso che legge le sorgenti del modello.",
+        "de": "Die Datenquelle «{source}» ist die Tabelle eines semantischen Modells, dessen Zeilen davon abhängen, wer sie ansieht: Sie wird nicht exportiert. Nehmen Sie sie aus dem Flow, oder exportieren Sie einen Flow, der die Quellen des Modells liest.",
+        "es": "El datasource «{source}» es la tabla de un modelo semántico cuyas filas dependen de quién mira: no se exporta. Quítalo del flujo, o exporta un flujo que lea las fuentes del modelo.",
+        "fr": "La source de données «{source}» est la table d'un modèle sémantique dont les lignes dépendent de qui regarde : elle n'est pas exportée. Retirez-la du flux, ou exportez un flux qui lit les sources du modèle.",
+    },
     "upstream_missing": {
         "en": "The source «{source}» is the output of a flow that no longer exists.",
         "it": "La sorgente «{source}» è l'uscita di un flusso che non esiste più.",
@@ -149,6 +156,13 @@ MESSAGES: dict[str, dict[str, str]] = {
         "de": "Die Ausgabe «{output}» des Flows «{flow}» liest, was der Skript-Knoten «{script}» schreibt: Python- oder R-Code läuft im Cluster von Tabularia, nicht in dbt, und lässt sich daher nicht exportieren. Exportieren Sie die Ausgaben vor dem Skript, oder schreiben Sie seine Logik mit sql-Knoten.",
         "es": "La salida «{output}» del flujo «{flow}» lee lo que escribe el nodo Script «{script}»: el código Python o R se ejecuta en el clúster de Tabularia, no en dbt, así que no se puede exportar. Exporta las salidas anteriores al script, o escribe su lógica con nodos sql.",
         "fr": "La sortie «{output}» du flux «{flow}» lit ce qu'écrit le nœud Script «{script}» : le code Python ou R s'exécute sur le cluster de Tabularia, pas dans dbt, il ne peut donc pas être exporté. Exportez les sorties avant le script, ou écrivez sa logique avec des nœuds sql.",
+    },
+    "model_not_exportable": {
+        "en": "The output «{output}» of the flow «{flow}» reads what the model node «{model}» writes: a statistical model runs on Tabularia's cluster, not in dbt, so it cannot be exported. Export the outputs before the model.",
+        "it": "L'output «{output}» del flusso «{flow}» legge quello che scrive il nodo modello «{model}»: un modello statistico gira sul cluster di Tabularia, non in dbt, quindi non si può esportare. Esporta gli output prima del modello.",
+        "de": "Die Ausgabe «{output}» des Flows «{flow}» liest, was der Modell-Knoten «{model}» schreibt: ein statistisches Modell läuft im Cluster von Tabularia, nicht in dbt, und lässt sich daher nicht exportieren. Exportieren Sie die Ausgaben vor dem Modell.",
+        "es": "La salida «{output}» del flujo «{flow}» lee lo que escribe el nodo de modelo «{model}»: un modelo estadístico se ejecuta en el clúster de Tabularia, no en dbt, así que no se puede exportar. Exporta las salidas anteriores al modelo.",
+        "fr": "La sortie «{output}» du flux «{flow}» lit ce qu'écrit le nœud de modèle «{model}» : un modèle statistique s'exécute sur le cluster de Tabularia, pas dans dbt, il ne peut donc pas être exporté. Exportez les sorties avant le modèle.",
     },
     "container_not_exportable": {
         "en": "The output «{output}» of the flow «{flow}» reads what the Container node «{container}» writes: an image runs on Tabularia's cluster, not in dbt, so it cannot be exported. Export the outputs before the container, or write its logic with sql nodes.",

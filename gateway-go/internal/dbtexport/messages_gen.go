@@ -67,6 +67,13 @@ var messages = map[string]map[string]string{
 		"es": "La conexión «{connection}» es {db_type}, y ningún destino dbt la lee: dbt-duckdb conecta PostgreSQL, MySQL y MariaDB, ClickHouse lee esas, y dbt no tiene un adaptador nativo para {db_type}. Copia los datos en una tabla PostgreSQL o MySQL y haz que el flujo los lea de allí.",
 		"fr": "La connexion «{connection}» est {db_type}, qu'aucune cible dbt ne lit : dbt-duckdb attache PostgreSQL, MySQL et MariaDB, ClickHouse lit ceux-là, et dbt n'a pas d'adaptateur natif pour {db_type}. Copiez les données dans une table PostgreSQL ou MySQL et faites-les lire au flux depuis celle-ci.",
 	},
+	"source_protected": {
+		"en": "The datasource «{source}» is the table of a semantic model whose rows depend on who looks: it is not exported. Leave it out of the flow, or export a flow that reads the model's own sources.",
+		"it": "La datasource «{source}» è la tabella di un modello semantico le cui righe dipendono da chi guarda: non si esporta. Toglila dal flusso, o esporta un flusso che legge le sorgenti del modello.",
+		"de": "Die Datenquelle «{source}» ist die Tabelle eines semantischen Modells, dessen Zeilen davon abhängen, wer sie ansieht: Sie wird nicht exportiert. Nehmen Sie sie aus dem Flow, oder exportieren Sie einen Flow, der die Quellen des Modells liest.",
+		"es": "El datasource «{source}» es la tabla de un modelo semántico cuyas filas dependen de quién mira: no se exporta. Quítalo del flujo, o exporta un flujo que lea las fuentes del modelo.",
+		"fr": "La source de données «{source}» est la table d'un modèle sémantique dont les lignes dépendent de qui regarde : elle n'est pas exportée. Retirez-la du flux, ou exportez un flux qui lit les sources du modèle.",
+	},
 	"upstream_missing": {
 		"en": "The source «{source}» is the output of a flow that no longer exists.",
 		"it": "La sorgente «{source}» è l'uscita di un flusso che non esiste più.",
