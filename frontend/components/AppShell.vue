@@ -6,6 +6,7 @@ import PasswordDialog from '~/components/ui/PasswordDialog.vue'
 import GridKeys from '~/components/ui/GridKeys.vue'
 import GoLetters from '~/components/ui/GoLetters.vue'
 import RunBeacon from '~/components/ui/RunBeacon.vue'
+import BarMenu, { type BarMenuLink as NavLink } from '~/components/ui/BarMenu.vue'
 import { useKeyHelp } from '~/composables/useKeyHelp'
 import { useAppInfo } from '~/composables/useAppInfo'
 import { useScriptingEditor } from '~/composables/useScripting'
@@ -94,7 +95,8 @@ function closeMenu() {
   menuOpen.value = false
 }
 const settingsPanel = ref<HTMLElement | null>(null)
-usePopover(menuOpen, settingsPanel, closeMenu)
+const gear = ref<HTMLElement | null>(null)
+usePopover(menuOpen, settingsPanel, closeMenu, { opener: () => gear.value })
 // «Your sessions»: where one is connected, and closing the others
 const sessionsOpen = ref(false)
 // «API tokens»: the credentials of one's own scripts (when the installation allows them)
@@ -131,7 +133,6 @@ const keyHelp = useKeyHelp()
 const appKeysBtn = ref<InstanceType<typeof GridKeys> | null>(null)
 keyHelp.host(() => appKeysBtn.value?.toggle())
 
-type NavLink = { to: string; label: string; icon: Component; keys: string }
 type NavMenu = { menu: 'analysis' | 'scripting' | 'admin'; label: string; icon: Component; links: NavLink[] }
 
 // The places are one table (composables/appKeys.ts, NAV_SECTIONS), shared with the keys
@@ -171,23 +172,11 @@ const isMenu = (i: NavLink | NavMenu): i is NavMenu => 'menu' in i
 const letterOf = (l: NavLink) => ({ key: l.keys.slice(-1), label: l.label })
 const letters = computed(() => items.value.map((i) => (isMenu(i) ? { places: i.links.map(letterOf) } : letterOf(i))))
 
-// one menu open at a time, its panel on the body
-const openMenu = ref<NavMenu['menu'] | null>(null)
-const openLinks = computed(() => items.value.find((i): i is NavMenu => isMenu(i) && i.menu === openMenu.value)?.links ?? [])
-const menuBtns: Partial<Record<NavMenu['menu'], HTMLElement>> = {}
-const menuStyle = ref<Record<string, string>>({})
-
-/**
- * The menu is on the body: its position must be computed from the button, which may
- * have moved because the bar scrolls.
- */
-function placeMenu() {
-  const r = openMenu.value ? menuBtns[openMenu.value]?.getBoundingClientRect() : undefined
-  if (!r) return
-  // anchored to the button's left, but never off screen on the right
-  const left = Math.min(r.left, window.innerWidth - 226)
-  menuStyle.value = { left: `${Math.max(8, left)}px`, top: `${r.bottom + 6}px` }
-}
+// one menu open at a time, in one panel (components/ui/BarMenu.vue)
+const menus = computed(() => items.value.filter(isMenu))
+const openMenu = ref<string | null>(null)
+const barMenu = ref<InstanceType<typeof BarMenu> | null>(null)
+const menuBtns: Record<string, HTMLElement> = {}
 
 /**
  * The vertical wheel scrolls the bar horizontally: without it, with a mouse the hidden
@@ -200,32 +189,6 @@ function navWheel(ev: WheelEvent) {
   ev.preventDefault()
 }
 
-const navMenu = ref<HTMLElement | null>(null)
-function toggleNavMenu(which: NavMenu['menu']) {
-  openMenu.value = openMenu.value === which ? null : which
-  if (openMenu.value) nextTick(() => { placeMenu(); menuItem(0) })
-}
-function closeNavMenu(refocus = false) {
-  const which = openMenu.value
-  openMenu.value = null
-  if (refocus && which) menuBtns[which]?.focus()
-}
-// a real menu (role=menu): the arrows go through the items, Esc closes and goes back to
-// the button
-function menuItem(i: number) {
-  const links = [...(navMenu.value?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])]
-  if (links.length) links[(i + links.length) % links.length].focus()
-}
-function onMenuKey(e: KeyboardEvent) {
-  const links = [...(navMenu.value?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])]
-  const here = links.indexOf(document.activeElement as HTMLElement)
-  if (e.key === 'ArrowDown') { e.preventDefault(); menuItem(here + 1) }
-  else if (e.key === 'ArrowUp') { e.preventDefault(); menuItem(here - 1) }
-  else if (e.key === 'Home') { e.preventDefault(); menuItem(0) }
-  else if (e.key === 'End') { e.preventDefault(); menuItem(-1) }
-  else if (e.key === 'Escape') { e.preventDefault(); closeNavMenu(true) }
-  else if (e.key === 'Tab') closeNavMenu()
-}
 // the place one is in, or the one a click is already leading to: the bar answers at once
 const here = computed(() => pageGoing.value ?? route.path)
 // the item stays lit while in any of its pages
@@ -250,7 +213,7 @@ watch(hereItem, async (now, was) => {
 
 // what is open in the bar belongs to the page it was opened from: the browser's Back closes it
 watch(() => route.path, () => {
-  closeNavMenu()
+  openMenu.value = null
   closeMenu()
   sessionsOpen.value = tokensOpen.value = passwordOpen.value = false
 })
@@ -278,7 +241,8 @@ onMounted(async () => {
               :class="{ on: inMenu(i) || openMenu === i.menu }"
               aria-haspopup="menu"
               :aria-expanded="openMenu === i.menu"
-              @click="toggleNavMenu(i.menu)"
+              @click="barMenu?.toggle(i.menu)"
+              @keydown.down.prevent="openMenu = i.menu"
             >
               <component :is="i.icon" :size="14" /> {{ i.label }}
               <ChevronDown :size="13" class="caret" :class="{ up: openMenu === i.menu }" />
@@ -289,28 +253,7 @@ onMounted(async () => {
           </NuxtLink>
         </template>
 
-        <!-- teleported to the body: the navigation SCROLLS, and a container with overflow clips
-             the positioned children — the menu ended up cut and seemed to open upwards. The same
-             solution as Select.vue, which teleports its panel for the same reason. -->
-        <Teleport v-if="openMenu" to="body">
-          <div class="menu-backdrop" @click="closeNavMenu()" />
-          <div ref="navMenu" class="menu navmenu" role="menu" :style="menuStyle" @keydown="onMenuKey" @pointerdown.capture="pointBar">
-            <NuxtLink
-              v-for="l in openLinks"
-              :key="l.to"
-              v-intent="() => readPage(l.to)"
-              :to="l.to"
-              class="menu-item"
-              :class="{ on: here === l.to }"
-              role="menuitem"
-              :aria-keyshortcuts="l.keys"
-              @click="closeNavMenu()"
-            >
-              <component :is="l.icon" :size="14" /> {{ l.label }}
-              <span class="mkeys" aria-hidden="true"><kbd v-for="k in l.keys.split(' ')" :key="k">{{ k }}</kbd></span>
-            </NuxtLink>
-          </div>
-        </Teleport>
+        <BarMenu ref="barMenu" v-model="openMenu" :menus="menus" :button="(menu) => menuBtns[menu]" :row="bar" :here="here" @ahead="readPage" />
       </nav>
 
       <GoLetters :items="letters" :home="{ key: 'h', label: t('nav.home') }" :row="bar" />
@@ -334,6 +277,7 @@ onMounted(async () => {
       <!-- settings: gear → full user name, theme, logout -->
       <div class="settings" data-tour="settings">
         <button
+          ref="gear"
           class="gear"
           :class="{ on: menuOpen }"
           :title="t('settings.title')"
@@ -344,7 +288,6 @@ onMounted(async () => {
           <Settings :size="16" />
         </button>
 
-        <div v-if="menuOpen" class="menu-backdrop" @click="closeMenu" />
         <Transition name="pop" :css="!menuByKey">
           <div v-if="menuOpen" ref="settingsPanel" class="menu">
             <div v-if="user" class="menu-user">
@@ -566,8 +509,6 @@ onMounted(async () => {
 .appkeys { margin-inline: -10px; }
 .gear { padding: 6px 8px; color: var(--muted); }
 .gear:hover, .gear.on { color: var(--text); border-color: var(--accent); }
-/* invisible backdrop: click outside → closes (no global listeners) */
-.menu-backdrop { position: fixed; inset: 0; z-index: 200; }
 .menu {
   position: absolute;
   right: 0;
@@ -645,8 +586,6 @@ onMounted(async () => {
    width it pushed the page to scroll horizontally. The navigation scrolls inside its own
    bar instead of widening the document; the hamburger menu would be a redesign, not an
    adaptation. */
-/* the Analysis and Administration menus reuse the settings panel: the same surface, the
-   same radius, the same shadow — only where it hooks changes */
 .menuwrap { position: relative; display: inline-flex; height: 100%; flex: none; }
 /* a menu's button reads as the links beside it: without this it took the app's button
    (a chip with a fill, borders and a shadow on hover), a box in the middle of the bar */
@@ -661,13 +600,6 @@ onMounted(async () => {
 .menuwrap .navlink:not(.on) { border-bottom-color: transparent; border-top-color: transparent; }
 .menuwrap .caret { opacity: 0.7; transition: transform var(--dur-2) ease; }
 .menuwrap .caret.up { transform: rotate(180deg); }
-.navmenu {
-  position: fixed;
-  right: auto;
-  top: auto;
-  min-width: 210px;
-  padding: 4px;
-}
 .menu-item {
   display: flex;
   align-items: center;
@@ -680,14 +612,6 @@ onMounted(async () => {
 }
 .menu-item:hover { background: var(--panel-2); }
 .menu-item.on { background: var(--tint-accent); color: var(--accent-hi); }
-/* the keys that lead to the place, at the item's right (as the list of keys writes them) */
-.mkeys { margin-left: auto; padding-left: 14px; display: inline-flex; gap: 3px; }
-.mkeys kbd {
-  min-width: 17px; padding: 0 4px; font: 500 10.5px/16px ui-monospace, SFMono-Regular, Menlo, monospace; text-align: center;
-  color: var(--muted); background: var(--panel-2); border: 1px solid var(--border); border-radius: 4px;
-}
-.menu-item.on .mkeys kbd { color: var(--accent-hi); border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); }
-
 /* The navigation takes precedence: first the spaces shrink, then the brand's name leaves
    only the mark (it stays for the screen readers). The search and the memory indicator
    shrink by themselves. Measured: with nine admin items, at 1440px Connections, Runs and

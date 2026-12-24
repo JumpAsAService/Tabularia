@@ -15,12 +15,16 @@ export interface PopoverOptions {
   // where the focus goes back at closing, when it is not whoever opened it (a panel that
   // moved to another column with the arrows)
   returnTo?: () => HTMLElement | null | undefined
+  // the button that opens it, when a click gives it no focus (Safari): a press on it is its own
+  opener?: () => HTMLElement | null | undefined
 }
 
 export function usePopover(isOpen: Ref<boolean>, panel: Ref<HTMLElement | null>, close: () => void, opts: PopoverOptions = {}) {
   let origin: HTMLElement | null = null
+  let onOpener = false // the press going on is on the button: it closes the panel by itself, with its click
 
   function onKey(e: KeyboardEvent) {
+    onOpener = false
     if (e.key !== 'Escape') return
     // a Select open inside the panel closes by itself, first
     if ((e.target as HTMLElement | null)?.closest?.('[aria-expanded="true"]')) return
@@ -34,7 +38,7 @@ export function usePopover(isOpen: Ref<boolean>, panel: Ref<HTMLElement | null>,
     const where = e.relatedTarget as Node | null
     // no new target: the window lost the focus, or a click landed where nothing takes it
     // (that one is the pointer's: onPointerDown)
-    if (!where || inside(where)) return
+    if (!where || inside(where) || onOpener) return
     origin = null // the focus went elsewhere on purpose: it is not brought back
     close()
   }
@@ -45,7 +49,8 @@ export function usePopover(isOpen: Ref<boolean>, panel: Ref<HTMLElement | null>,
     // the opener, when one had the focus: opened by a click that gives no focus (a button in
     // Safari, a script's click) the page itself would be «the opener» and nothing would close
     const opener = origin && origin !== document.body && origin !== document.documentElement ? origin : null
-    if (inside(el) || (opener && el && opener.contains(el))) return
+    onOpener = !!el && !!(opener?.contains(el) || opts.opener?.()?.contains(el))
+    if (onOpener || inside(el)) return
     origin = null
     close()
   }
@@ -54,6 +59,7 @@ export function usePopover(isOpen: Ref<boolean>, panel: Ref<HTMLElement | null>,
     if (typeof document === 'undefined') return
     if (ora) {
       origin = document.activeElement as HTMLElement | null
+      onOpener = false
       document.addEventListener('keydown', onKey)
       document.addEventListener('pointerdown', onPointerDown, true)
       await nextTick()
