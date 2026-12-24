@@ -12,9 +12,9 @@
 // It is an ARIA grid with one active cell (one tab stop): the arrows, Home and End, Page Up
 // and Page Down move it (composables/previewGrid.ts, moveCell), past the rows drawn too;
 // Ctrl+C copies its exact value; the headers are its first row.
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft, ArrowRight, ArrowUp, Ban, Check, CircleAlert, Filter, MousePointerClick, PaintBucket, Search, X } from 'lucide-vue-next'
+import { ArrowLeft, ArrowRight, ArrowUp, Ban, ChartColumn, Check, CircleAlert, Filter, MousePointerClick, PaintBucket, Search, X } from 'lucide-vue-next'
 import CopyMark from '~/components/ui/CopyMark.vue'
 import type { ColumnStats, HistogramResult, PreviewResult, ProfileResult, TopValuesResult } from '~/composables/useApi'
 import { readableNumber } from '~/composables/readableNumber'
@@ -23,6 +23,10 @@ import { columnLefts, slideColumns, tintColumns } from '~/composables/columnsSli
 import { columnSlots, columnStarts, leftToAim, leftToReveal, sameSlots, visibleColumns, type ColumnSlot, type ColumnSpan } from '~/composables/gridColumns'
 import { glideLeft } from '~/composables/gridGlide'
 import ColumnFinder from '~/components/ui/ColumnFinder.vue'
+import ColumnSketch from '~/components/ui/ColumnSketch.vue'
+import { barRows, columnSketch, rangeRows, sketchOfHistogram, sketchOfTop, type Sketch, type SketchEnd, type SketchRange } from '~/composables/columnSketch'
+import { useGridSketch } from '~/composables/useGridSketch'
+import { headRoomMotion } from '~/composables/headRoom'
 import { byHand } from '~/composables/lastPress'
 import { usePopover } from '~/composables/usePopover'
 import { isSuperseded } from '~/composables/usePreviewSlots'
@@ -31,7 +35,7 @@ import { insertionSlot, sameSlot } from '~/composables/viewerColumns'
 import { gridCanOrder, gridNextSort, gridOrderOf, gridOrderShifts, gridSameSort, type GridSort } from '~/composables/gridOrder'
 import { orderMidway, slideOrder } from '~/composables/orderSlide'
 import {
-  ariaRowCount, columnDetail, exactText, gridColumnFormatters, histogramBins, histogramEdges, histogramHeights,
+  ariaRowCount, columnDetail, exactText, gridColumnFormatters, groupsThousands, histogramBins, histogramEdges, histogramHeights,
   isIntegerDtype, isNumericDtype, moveCell, nullBarWidth, profileBasisText, profileStep, shareText, shortDtype, toTsv, visibleWindow,
   type CellPos, type ColumnChanges, type ColumnMark, type GridColumn, type RowCount,
 } from '~/composables/previewGrid'
@@ -80,8 +84,9 @@ const props = withDefaults(defineProps<{
   profileWhole?: () => void
   // what a value of the profile can do: keep only its rows or leave them out (the editor
   // adds a Filter step, the Viewer a filter), and the nulls be filled (the editor)
-  // (`columns`: the only columns they apply to, all when left out)
-  valueActions?: { filter: (column: string, value: unknown, exclude: boolean) => void; fillNulls?: (column: string) => void; columns?: string[] } | null
+  // (`columns`: the only columns they apply to, all when left out); `range`, a stretch of a
+  // column's shape kept; `takes`, whether a value can be asked for (any, when left out)
+  valueActions?: { filter: (column: string, value: unknown, exclude: boolean) => void; range?: (column: string, r: SketchRange) => void; fillNulls?: (column: string) => void; columns?: string[]; takes?: (value: unknown) => boolean } | null
   // the surface arranges its columns by hand (the Viewer): a name can be dragged along the
   // header or out of the table, a field dropped between two names, a column moved with
   // Shift+← → and removed with Del; the surface does it (`place`, `shift`, `remove`)
@@ -391,6 +396,13 @@ function onGridKey(e: KeyboardEvent) {
     e.preventDefault()
     e.stopPropagation()
     if (!e.repeat) void askOrder(active.value.c)
+    return
+  }
+  // p: the shape of every column, under its name
+  if (canSketch.value && !mod && !e.shiftKey && e.key.toLowerCase() === 'p') {
+    e.preventDefault()
+    e.stopPropagation()
+    if (!e.repeat) toggleSketch()
     return
   }
   // /: a column by its name (the browser's own search finds none of the columns out of view)
@@ -1257,12 +1269,136 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
   if (kind === 'fill') a.fillNulls?.(c.name)
   else a.filter(c.name, value, kind === 'exclude')
 }
+
+// ── the columns' shapes, under their names (composables/columnSketch.ts) ─────────
+// Made of the rows the table has, with no query: only the columns drawn, only with the switch on.
+// Of a part of the rows they are hollow, and the header says of how many; a column that has been
+// opened has the engine's figures of every row, and its shape is full.
+const { on: sketchAsked, toggle: toggleSketch } = useGridSketch()
+// (a handful of rows in a chat, or in an answer, has no shape to show: only where there is a bar)
+const canSketch = computed(() => !props.readable && (props.summary === undefined ? rowsAsCome.value.length >= 8 : !!props.result || pending.value))
+const sketched = ref(sketchAsked.value && canSketch.value) // the header has the room for them
+const rising = ref(false) // asked by hand a moment ago: they come up one after the other
+// a table with room for a few rows (the editor's panel on a laptop) gives less of it to the shapes
+const sketchLow = computed(() => viewport.value < 230)
+const sketchRoom = () => (sketchLow.value ? 38 : 52) // .dg-room: their row, and the line that says of which rows
+watch(sketchLow, () => { if (sketched.value) void nextTick(measure) })
+const headRoom = headRoomMotion()
+let riseTimer: ReturnType<typeof setTimeout> | undefined
+watch([sketchAsked, canSketch], async ([asked, can], [askedWas, canWas]) => {
+  const on = asked && can
+  const box = scroller.value
+  const slides = asked !== askedWas && can && !!canWas && !!box && byHand()
+  if (on === sketched.value && !slides) { headRoom.still(); return } // a key in the middle of a closing: it stays
+  popOpen.value = false // anchored to a header that moves
+  finderOpen.value = false
+  clearTimeout(riseTimer)
+  rising.value = on && slides
+  if (on) {
+    sketched.value = true
+    await nextTick()
+    measure()
+    if (!slides || !sketchAsked.value) return
+    headRoom.go(box!, sketchRoom(), true)
+    riseTimer = setTimeout(() => { rising.value = false }, 900)
+  } else if (slides) {
+    headRoom.go(box!, sketchRoom(), false, () => { sketched.value = false; void nextTick(measure) })
+  } else {
+    headRoom.still()
+    sketched.value = false
+    void nextTick(measure)
+  }
+})
+// (theirs as long as the rows are these: a column moved leaves every shape where it is)
+const shapes = computed(() => {
+  void rowsAsCome.value
+  return new Map<string, Sketch>()
+})
+const shapeKey = (c: GridColumn) => `${c.name}\u0001${c.dtype}`
+// thousands of rows (a SQL script's result) are read when the page has nothing else to do
+const SHAPE_NOW = 2000
+const shapeTick = ref(0)
+const shapesAsked = new Set<string>()
+let idle = 0
+const hasIdle = typeof window !== 'undefined' && 'requestIdleCallback' in window // Safari has none
+function readShapes() {
+  idle = 0
+  const until = performance.now() + 10
+  for (const name of shapesAsked) {
+    shapesAsked.delete(name)
+    const c = cols.value.find((x) => x.name === name)
+    if (c) shapes.value.set(shapeKey(c), columnSketch(rowsAsCome.value, name, c.dtype))
+    if (performance.now() > until) break
+  }
+  shapeTick.value++
+  if (shapesAsked.size) askShapes()
+}
+function askShapes() {
+  if (!idle) idle = hasIdle ? window.requestIdleCallback(readShapes, { timeout: 400 }) : window.setTimeout(readShapes, 40)
+}
+onBeforeUnmount(() => {
+  headRoom.still()
+  clearTimeout(riseTimer)
+  if (idle) (hasIdle ? window.cancelIdleCallback : window.clearTimeout)(idle)
+})
+// the opened columns' own, of every row: asked by who opens them, never for a shape
+const wholeShapes = shallowRef(new Map<string, Sketch>())
+watch(rowsAsCome, () => { if (wholeShapes.value.size) wholeShapes.value = new Map() })
+watch(detail, (d) => {
+  const st = d ? props.profile?.columns?.[d.col] : undefined
+  const c = d ? cols.value.find((x) => x.name === d.col) : undefined
+  if (d?.state !== 'done' || !st || !c || !partial.value || props.profile?.sampled) return
+  const shape = d.kind === 'histogram'
+    ? sketchOfHistogram(d.res as HistogramResult, st.nulls, isIntegerDtype(c.dtype))
+    : sketchOfTop((d.res as TopValuesResult).values, { nulls: st.nulls, of: st.of, distinct: st.distinct ?? 0 })
+  wholeShapes.value = new Map(wholeShapes.value).set(c.name, shape)
+})
+/** The shape of a column drawn, null while it is not known: its values are coming, or many. */
+function shapeOf(c: GridColumn): Sketch | null {
+  if (pending.value || waitingSet.value.has(c.name)) return null
+  const whole = wholeShapes.value.get(c.name)
+  if (whole) return whole
+  const known = shapes.value.get(shapeKey(c))
+  if (known) return known
+  if (rowsAsCome.value.length <= SHAPE_NOW) {
+    const s = columnSketch(rowsAsCome.value, c.name, c.dtype)
+    shapes.value.set(shapeKey(c), s)
+    return s
+  }
+  void shapeTick.value
+  shapesAsked.add(c.name)
+  askShapes()
+  return null
+}
+const shapeWidth = (j: number) => (widths.value[j] ?? 0) - PAD
+const shapePartial = (c: GridColumn) => partial.value && !wholeShapes.value.has(c.name)
+const shapePicks = (c: GridColumn) => !!props.valueActions && !pending.value && !props.stale && (!props.valueActions.columns || props.valueActions.columns.includes(c.name))
+const valueTakes = (v: unknown) => !props.valueActions?.takes || props.valueActions.takes(v)
+/** What a shape asks, done: the keys go on from the table, where nothing had the focus before it. */
+function fromShape(ask: () => void) {
+  ask()
+  void nextTick(() => { if (document.activeElement === document.body) cellEl(active.value)?.focus({ preventScroll: true }) })
+}
+/** The end of a bar: a round figure, with no decimals added to it (a date's is its own, see dateEnds). */
+function shapeEnd(v: SketchEnd, c: GridColumn): string {
+  return typeof v === 'number' ? v.toLocaleString(locale.value, { maximumFractionDigits: 12, useGrouping: groupsThousands(c.name) }) : v
+}
+function shapeKeeps(c: GridColumn, r: SketchRange, a: number, b: number): number {
+  const whole = wholeShapes.value.get(c.name)
+  return whole?.kind === 'bars' ? barRows(whole, a, b) : rangeRows(rowsAsCome.value, c.name, r)
+}
+const shapeBasis = computed(() => {
+  const n = rowsAsCome.value.length
+  if (!partial.value) return t('gridSketch.whole', { n: fmtCount(n) }, n)
+  return props.count?.state === 'done' && !props.count.over
+    ? t('gridSketch.firstOf', { n: fmtCount(n), total: fmtCount(props.count.rows) }) : t('gridSketch.first', { n: fmtCount(n) })
+})
 </script>
 
 <template>
   <div
     class="datagrid"
-    :class="{ 'dg-stale': stale && !!result && !pending, 'dg-stale-head': staleHead, 'dg-profiled': profiling, 'dg-kbd': kbd, 'dg-ordering': ordering && !!result, 'dg-soft': soft }"
+    :class="{ 'dg-stale': stale && !!result && !pending, 'dg-stale-head': staleHead, 'dg-profiled': profiling, 'dg-kbd': kbd, 'dg-ordering': ordering && !!result, 'dg-soft': soft, 'dg-sketched': sketched, 'dg-low': sketchLow }"
     tabindex="-1"
     role="region"
     :aria-label="label ?? $t('dataGrid.regionLabel')"
@@ -1302,7 +1438,11 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
     </div>
     <template v-else>
       <div v-if="note" class="pad dg-note">{{ note }}</div>
-      <div v-if="ownSummary" :id="ownSummaryId" class="dg-summary">{{ ownSummary }}<template v-if="refusedSaid"> · {{ $t('gridSort.partialShort') }}</template></div>
+      <div v-if="ownSummary" :id="ownSummaryId" class="dg-summary">{{ ownSummary }}<template v-if="refusedSaid"> · {{ $t('gridSort.partialShort') }}</template>
+        <button
+          v-if="canSketch" type="button" class="dg-shapes" :aria-pressed="sketchAsked"
+          :title="`${$t(sketchAsked ? 'gridSketch.hide' : 'gridSketch.show')} (p)`" @click="toggleSketch()"
+        ><ChartColumn :size="13" aria-hidden="true" /> {{ $t('gridSketch.button') }}</button></div>
       <div ref="frameEl" class="dg-frame" :class="{ 'dg-sx': scrolledX, 'dg-arrange': arrange }">
         <div
           ref="scroller"
@@ -1324,7 +1464,9 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
         >
           <div class="dg-sheet" :style="{ width: `${tableWidth}px` }">
           <span ref="bandEl" class="dg-band" aria-hidden="true" />
-          <span class="dg-rail" aria-hidden="true"><span ref="lineEl" :style="{ top: `${headH - 2}px` }" /></span>
+          <span class="dg-rail" aria-hidden="true"><span ref="lineEl" class="dg-line" :style="{ top: `${headH - 2}px` }" />
+            <!-- of which rows the shapes are: always there with them, whatever is scrolled -->
+            <span v-if="sketched && !pending" class="dg-basis" :class="{ partial, rising, off: !sketchAsked }" :style="{ left: `${rnWidth + 9}px`, marginTop: `${headH - 20}px`, maxWidth: `${viewW - rnWidth - 24}px` }">{{ shapeBasis }}</span></span>
           <table
             class="data dg-table"
             role="grid"
@@ -1355,7 +1497,7 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
                     @click="finderOpen ? (finderOpen = false) : openFinder($event.detail === 0)"
                   ><Search :size="13" aria-hidden="true" /></button>
                 </th>
-                <template v-for="{ key, j, c } in heads" :key="key">
+                <template v-for="({ key, j, c }, k) in heads" :key="key">
                 <th v-if="!c" class="dg-gap" aria-hidden="true" />
                 <th
                   v-else
@@ -1421,6 +1563,15 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
                     <!-- said once, with the column, and only when there are nulls -->
                     <span v-if="nullBar(c.name) === 'on'" class="sr-only">, {{ nullsLine(stats(c.name)!) }}</span>
                   </template>
+                  <div v-if="sketched" class="dg-room">
+                    <ColumnSketch
+                      v-if="widths[j]"
+                      :col="c" :sketch="shapeOf(c)" :width="shapeWidth(j)" :num="isNum(c.dtype)" :partial="shapePartial(c)" :low="sketchLow" :rise="rising ? k : null"
+                      :picks="shapePicks(c)" :ranges="shapePicks(c) && !!valueActions?.range" :waiting="stale"
+                      :end-text="shapeEnd" :value-text="shown" :takes="valueTakes" :keeps="shapeKeeps"
+                      @range="(r) => fromShape(() => valueActions?.range?.(c.name, r))" @pick="(v) => fromShape(() => valueActions?.filter(c.name, v, false))"
+                    />
+                  </div>
                 </th>
                 </template>
               </tr>
@@ -1456,7 +1607,7 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
         <span v-if="(ordering || (soft && stale && !pending)) && result" class="dg-run" :style="{ top: `${headH - 1}px` }" aria-hidden="true"><span /></span>
         <!-- where a dragged field would land: a line between two names, the table's height -->
         <span v-if="dropAt" class="dg-insert" :style="{ transform: `translateX(${dropAt.x - 1}px)` }" aria-hidden="true" />
-        <span :id="hintId" class="sr-only">{{ profiling ? $t('dataGrid.keysHintProfile') : $t('dataGrid.keysHint') }}<template v-if="sortable && !orderRefused"> {{ $t('gridSort.hint') }}</template><template v-if="canSeek"> {{ $t('gridFind.hint') }}</template><template v-if="arrange"> {{ $t('dataGrid.keysHintArrange') }}</template></span>
+        <span :id="hintId" class="sr-only">{{ profiling ? $t('dataGrid.keysHintProfile') : $t('dataGrid.keysHint') }}<template v-if="sortable && !orderRefused"> {{ $t('gridSort.hint') }}</template><template v-if="canSeek"> {{ $t('gridFind.hint') }}</template><template v-if="canSketch"> {{ $t('gridSketch.hint') }}</template><template v-if="arrange"> {{ $t('dataGrid.keysHintArrange') }}</template></span>
         <span v-if="sortable" class="sr-only" role="status" aria-live="polite">{{ orderSaid }}</span>
       </div>
     </template>
@@ -1548,7 +1699,7 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
               <li v-for="(v, k) in popTop?.values ?? []" :key="k" :style="{ '--share': barOf(v.count, sampleRows) }">
                 <span class="dg-pop-v">{{ shown(v.value, popColumn) }}</span>
                 <span class="dg-pop-n" :title="fmtCount(v.count)">{{ pctOf(v.count, sampleRows) }}</span>
-                <span v-if="popActs" class="dg-pop-acts">
+                <span v-if="popActs && valueTakes(v.value)" class="dg-pop-acts">
                   <button type="button" class="dg-pop-act" :aria-label="$t('dataGrid.profileKeepValue', { v: shown(v.value, popColumn) })" :title="$t('dataGrid.profileKeepTitle')" @click="act('keep', v.value)"><Filter :size="12" aria-hidden="true" /></button>
                   <button type="button" class="dg-pop-act" :aria-label="$t('dataGrid.profileExcludeValue', { v: shown(v.value, popColumn) })" :title="$t('dataGrid.profileExcludeTitle')" @click="act('exclude', v.value)"><Ban :size="12" aria-hidden="true" /></button>
                 </span>
@@ -1614,7 +1765,7 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
    cannot */
 .dg-table tbody, .dg-table thead th > * { transition: opacity var(--dur-2) ease-out; }
 .dg-stale .dg-table tbody { opacity: 0.42; }
-.dg-stale-head .dg-table thead th > * { opacity: 0.42; }
+.dg-stale-head .dg-table thead th > *, .dg-stale:not(.dg-soft) .dg-table .dg-room { opacity: 0.42; }
 .dg-soft.dg-stale .dg-table tbody { opacity: 0.65; transition-delay: 0.2s; }
 .dg-soft.dg-stale-head .dg-table thead th > * { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .dg-table tbody, .dg-table thead th > * { transition: none; } .dg-soft.dg-stale .dg-table tbody { transition: opacity 0s linear 0.2s; } }
@@ -1622,7 +1773,7 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
 .dg-table { table-layout: fixed; }
 /* the table and, behind it, the band of the column under the pointer: a pixel wide, stretched */
 .dg-sheet { position: relative; isolation: isolate; }
-.dg-band, .dg-rail > span {
+.dg-band, .dg-line {
   position: absolute; left: 0; width: 1px; transform-origin: 0 0; opacity: 0; pointer-events: none;
   transition: transform 90ms var(--ease-out), opacity var(--dur-tint) ease-out;
 }
@@ -1630,10 +1781,10 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
 .dg-band[data-on] { opacity: 1; }
 .dg-band[data-found] { background: var(--tint-accent); }
 /* and a line under its name, on the header's own rule */
-.dg-rail { position: sticky; display: block; top: 0; height: 0; z-index: 3; }
-.dg-rail > span { height: 2px; background: var(--accent); }
-.dg-rail > span[data-on] { opacity: 0.45; }
-.dg-rail > span[data-found] { opacity: 1; }
+.dg-rail { position: sticky; display: flow-root; top: 0; height: 0; z-index: 3; }
+.dg-line { height: 2px; background: var(--accent); }
+.dg-line[data-on] { opacity: 0.45; }
+.dg-line[data-found] { opacity: 1; }
 /* the columns out of view: one cell as wide as they are, with nothing in it */
 .dg-table .dg-gap { padding: 0; }
 .dg-table td.dg-gap { user-select: none; }
@@ -1680,13 +1831,13 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
 .dg-table thead th.rn { z-index: 4; background: var(--panel-2); box-shadow: inset 0 -1px 0 var(--border), inset -1px 0 0 var(--border); }
 .dg-sx .dg-table thead th.rn { box-shadow: inset 0 -1px 0 var(--border), inset -1px 0 0 var(--border), var(--shadow-pin); }
 /* the lens over the row numbers */
-.dg-table thead th.rn { padding: 0; vertical-align: middle; text-align: center; }
+.dg-table thead th.rn { padding: 11px 0 0; vertical-align: top; text-align: center; } /* on the line of the names, however tall the header */
 .dg-seek {
   display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin: 0; padding: 0;
   border: 0; border-radius: var(--radius-small); background: none; box-shadow: none; color: var(--muted); cursor: pointer;
 }
 .dg-seek:hover, .dg-seek[aria-expanded="true"] { color: var(--accent-hi, var(--accent)); background: var(--tint-accent); box-shadow: none; }
-@media (prefers-reduced-motion: reduce) { .dg-table .rn { transition: none; } .dg-band, .dg-rail > span { transition: opacity var(--dur-tint) ease-out; } }
+@media (prefers-reduced-motion: reduce) { .dg-table .rn { transition: none; } .dg-band, .dg-line { transition: opacity var(--dur-tint) ease-out; } }
 
 /* the header: the name (a button: the profile, or a copy of the name) over the short type,
    the step's mark and the share of nulls */
@@ -1758,6 +1909,8 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
 }
 /* with the arrow the name is what a press is aimed at: the × goes on the line of the type */
 .dg-table th.dg-can .cx { top: auto; bottom: 8px; }
+.dg-sketched .dg-table th.dg-can .cx { bottom: 60px; } /* under it, the shapes */
+.dg-low.dg-sketched .dg-table th.dg-can .cx { bottom: 46px; }
 /* where a dragged field lands: a 2px line in the accent, between two names, down the table */
 .dg-insert {
   position: absolute; top: 0; bottom: 0; left: 0; width: 2px; z-index: 4; pointer-events: none;
@@ -1790,6 +1943,26 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
   animation: sk-shimmer 1.1s infinite;
 }
 @media (prefers-reduced-motion: reduce) { .dg-table th .nb.wait::after { animation: none; display: none; } }
+
+/* the columns' shapes (components/ui/ColumnSketch.vue): a row of the header under the names, and in
+   its last line, still while the columns scroll, which rows they are of */
+.dg-room { display: flow-root; height: 52px; }
+.dg-low .dg-room { height: 38px; }
+.dg-basis {
+  position: sticky; display: block; width: max-content; height: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: 400 10.5px/14px "IBM Plex Sans", system-ui, sans-serif; color: var(--muted); font-variant-numeric: tabular-nums;
+  background: var(--panel-2); transition: opacity 90ms ease-out;
+}
+.dg-basis.partial { color: var(--text); font-weight: 600; }
+.dg-basis.off { opacity: 0; }
+.dg-basis.rising { animation: dg-run-in 180ms ease-out 140ms backwards; }
+.dg-summary { display: flex; align-items: center; gap: 0 4px; min-height: 32px; }
+.dg-shapes {
+  display: inline-flex; align-items: center; gap: 5px; height: 24px; margin: -4px 0 -4px auto; padding: 0 8px; flex: none;
+  border: 1px solid transparent; border-radius: var(--radius-small); background: none; box-shadow: none; color: var(--muted); font-size: 12px;
+}
+.dg-shapes:hover { color: var(--text); background: var(--panel-2); border-color: var(--border); box-shadow: none; }
+.dg-shapes[aria-pressed="true"] { color: var(--accent-hi, var(--accent)); background: var(--tint-accent); border-color: transparent; }
 
 .dg-skrow td { border-color: transparent; }
 .dg-skrow td.num .sk { margin-left: auto; display: block; }

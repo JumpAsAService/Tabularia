@@ -54,6 +54,7 @@ import { createNodeWork, NODE_WORK_KEY } from '~/composables/nodeWork'
 import { lastSeen, readSeen } from '~/composables/lastSeen'
 import CanvasGhost from '~/components/ui/CanvasGhost.vue'
 import { Recent, previewKey, columnChanges, consumedColumns, nodeRowsPhrase, rowsPhrase, suggestSample, type RowCount } from '~/composables/previewGrid'
+import { rangeStep, type SketchRange } from '~/composables/columnSketch'
 import { opSubject } from '~/composables/opSummary'
 import { statIsOp, statIsUnset } from '~/composables/statTests'
 import {
@@ -3535,8 +3536,8 @@ function addStepAfter(parentId: string, opType: string, params: Record<string, a
 const valueActions = computed(() => {
   const id = previewNodeId.value
   // the rows of a step's input, shown while the step is not set: they are not the place to
-  // start another step from
-  if (!id || loadBlocked.value || inputShownFor.value || previewIsExpected.value) return null
+  // start another step from; a flow kept in Git takes no step here at all
+  if (!id || loadBlocked.value || inputShownFor.value || previewIsExpected.value || gitManaged.value) return null
   return {
     filter: (column: string, value: unknown, exclude: boolean) => {
       const params = value === null || value === undefined
@@ -3544,6 +3545,8 @@ const valueActions = computed(() => {
         : { column, operator: exclude ? 'ne' : 'eq', value }
       addStepAfter(id, 'filter', params)
     },
+    // a stretch of a column's shape, dragged under its name
+    range: (column: string, r: SketchRange) => addStepAfter(id, 'filter', rangeStep(column, r)),
     fillNulls: (column: string) => addStepAfter(id, 'fill_null', { columns: { [column]: null } }),
   }
 })

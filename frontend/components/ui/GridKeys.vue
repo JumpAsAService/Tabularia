@@ -6,10 +6,11 @@
 // component. While a grid's button is on screen, its keys are in that list too.
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Keyboard } from 'lucide-vue-next'
+import { ChartColumn, Keyboard } from 'lucide-vue-next'
 import { usePopover } from '~/composables/usePopover'
 import { keyNames, platformIsMac } from '~/composables/appKeys'
 import { useKeyGroups, type KeyGroup } from '~/composables/useKeyHelp'
+import { useGridSketch } from '~/composables/useGridSketch'
 
 const props = withDefaults(defineProps<{
   profile?: boolean
@@ -30,6 +31,8 @@ const props = withDefaults(defineProps<{
   bare?: boolean
 }>(), { profile: false, arrange: false, order: false, wide: false, fixed: false, bare: false })
 const { t } = useI18n()
+// the bar above a grid with its columns' profile: beside its keys, the switch of their shapes
+const { on: sketchOn, toggle: toggleSketch } = useGridSketch()
 const open = ref(false)
 const panel = ref<HTMLElement | null>(null)
 const btn = ref<HTMLButtonElement | null>(null)
@@ -53,6 +56,7 @@ const keys = computed(() => {
   }
   if (props.order) list.push(['s', t('gridSort.key')])
   list.push(['/', t('gridFind.key')])
+  if (props.profile) list.push(['p', t('gridSketch.key')])
   if (props.arrange) {
     list.push(
       [`${k.chord(k.shift, '←')} · ${k.chord(k.shift, '→')}`, t('gridKeys.moveColumn')],
@@ -84,6 +88,10 @@ defineExpose({
 
 <template>
   <span class="gk" :class="{ bare }">
+    <button
+      v-if="profile && !groups" type="button" class="gk-btn gk-shapes" :aria-pressed="sketchOn"
+      :title="`${$t(sketchOn ? 'gridSketch.hide' : 'gridSketch.show')} (p)`" @click="toggleSketch()"
+    ><ChartColumn :size="14" aria-hidden="true" /> <span class="gk-word">{{ $t('gridSketch.button') }}</span></button>
     <button
       v-if="!bare"
       ref="btn"
@@ -121,6 +129,12 @@ defineExpose({
   border: 1px solid transparent; border-radius: var(--radius-small); background: none; box-shadow: none; color: var(--muted);
 }
 .gk-btn:hover, .gk-btn[aria-expanded="true"] { color: var(--text); background: var(--panel-2); border-color: var(--border); box-shadow: none; }
+/* on, it is one of the things that are on */
+.gk-shapes { gap: 5px; width: auto; margin-right: 2px; padding: 0 8px; font-size: 12px; }
+/* in a narrow bar (the Viewer's, the editor's) the word is for who does not see the icon */
+@container vwbar (max-width: 900px) { .gk-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .gk-shapes { gap: 0; padding: 0 5px; } }
+@container pvbar (max-width: 780px) { .gk-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .gk-shapes { gap: 0; padding: 0 5px; } }
+.gk-shapes[aria-pressed="true"] { color: var(--accent-hi, var(--accent)); background: var(--tint-accent); }
 .gk-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .gk-pop {
   position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: 300px;

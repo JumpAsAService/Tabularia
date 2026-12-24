@@ -26,6 +26,7 @@ import {
 } from 'lucide-vue-next'
 import { useApi, errMessage, type Operation, type ColumnInfo, type PreviewResult, type ProfileResult, type TopValuesResult, type HistogramResult } from '~/composables/useApi'
 import DataGrid, { type DetailAsk } from '~/components/ui/DataGrid.vue'
+import { rangeFilter, type SketchRange } from '~/composables/columnSketch'
 import GridKeys from '~/components/ui/GridKeys.vue'
 import { rowsPhrase, shortDtype, type RowCount } from '~/composables/previewGrid'
 import { usePreviewSlots, isSuperseded } from '~/composables/usePreviewSlots'
@@ -1112,12 +1113,24 @@ const valueActions = computed(() => {
   if (!applied.value || pivotShown.value) return null
   return {
     columns: filterCols.value,
+    // a filter without its value waits for it: the empty text cannot be asked for here
+    takes: (value: unknown) => value !== '',
     filter: (column: string, value: unknown, exclude: boolean) => {
-      if (value === null || value === undefined) {
-        filters.value.push({ column, operator: exclude ? 'is_not_null' : 'is_null', value: '', value2: '' })
-      } else {
-        filters.value.push({ column, operator: exclude ? 'ne' : 'eq', value: String(value), value2: '' })
+      const none = value === null || value === undefined
+      const operator = none ? (exclude ? 'is_not_null' : 'is_null') : exclude ? 'ne' : 'eq'
+      const text = none ? '' : String(value)
+      // pressed again, it is the same filter and not a second one
+      if (!filters.value.some((f) => f.column === column && f.operator === operator && f.value === text)) {
+        filters.value.push({ column, operator, value: text, value2: '' })
       }
+      applyNow()
+    },
+    // a stretch of a column's shape kept (dragged under its name): in place of the one before it
+    range: (column: string, r: SketchRange) => {
+      const was = filters.value.find((f) => f.column === column && ['between', 'ge', 'le'].includes(f.operator))
+      const now = rangeFilter(r, was)
+      if (was) Object.assign(was, now)
+      else filters.value.push({ column, ...now })
       applyNow()
     },
   }
