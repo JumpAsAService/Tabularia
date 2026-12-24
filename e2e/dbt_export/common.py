@@ -384,12 +384,14 @@ _FIELD = re.compile(r'(?:"((?:[^"]|"")*)"|([^,"\r\n]*))(,|\r\n|\n|\r|$)')
 def read_csv(text: str) -> list[list]:
     """The rows of a CSV as Tabularia writes it (Polars): a quoted empty field `""` is the empty
     text, an empty field is NULL. csv.reader gives '' for both, and Python 3.12's QUOTE_NOTNULL
-    does not tell them apart when reading either."""
+    does not tell them apart when reading either. The `'` the export puts before a text a spreadsheet
+    would take for a formula (engine: neutralize_formulas) is not in the data: taken off."""
     rows, row, pos = [], [], 0
     while pos < len(text):
         m = _FIELD.match(text, pos)
         quoted, bare, end = m.group(1), m.group(2), m.group(3)
-        row.append(quoted.replace('""', '"') if quoted is not None else (bare or None))
+        value = quoted.replace('""', '"') if quoted is not None else (bare or None)
+        row.append(value[1:] if value and re.match(r"'[=+\-@\t\r]", value) else value)
         pos = m.end()
         if end != ",":
             rows.append(row)
