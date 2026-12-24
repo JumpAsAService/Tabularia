@@ -45,4 +45,11 @@ export default {
       foreach: { left: 'Daten der Schleife', right: 'Zeilen, die sie steuern' },
     },
   },
+  flowSplice: {
+    key: 'Knoten entfernen und seine Nachbarn verbinden',
+    remove: 'Entfernen und neu verbinden',
+    done: '„{name}“ entfernt: „{to}“ liest jetzt „{from}“',
+    doneMany: '„{name}“ entfernt: Die {n} Schritte dahinter lesen jetzt „{from}“',
+    undo: 'Rückgängig',
+  },
 }

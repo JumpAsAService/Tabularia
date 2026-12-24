@@ -45,4 +45,11 @@ export default {
       foreach: { left: 'the loop’s data', right: 'rows that drive it' },
     },
   },
+  flowSplice: {
+    key: 'Remove the node and reconnect its neighbours',
+    remove: 'Remove and reconnect',
+    done: '“{name}” removed: “{to}” now reads “{from}”',
+    doneMany: '“{name}” removed: the {n} steps that read it now read “{from}”',
+    undo: 'Undo',
+  },
 }

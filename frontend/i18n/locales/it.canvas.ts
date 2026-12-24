@@ -45,4 +45,11 @@ export default {
       foreach: { left: 'dati del ciclo', right: 'righe che lo guidano' },
     },
   },
+  flowSplice: {
+    key: 'Togli il nodo e ricollega i suoi vicini',
+    remove: 'Togli e ricollega',
+    done: '«{name}» tolto: «{to}» ora legge «{from}»',
+    doneMany: '«{name}» tolto: i {n} passi che lo leggevano ora leggono «{from}»',
+    undo: 'Annulla',
+  },
 }

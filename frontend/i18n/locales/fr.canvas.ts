@@ -45,4 +45,11 @@ export default {
       foreach: { left: 'données de la boucle', right: 'lignes qui la pilotent' },
     },
   },
+  flowSplice: {
+    key: 'Retirer le nœud et relier ses voisins',
+    remove: 'Retirer et relier',
+    done: '« {name} » retiré : « {to} » lit maintenant « {from} »',
+    doneMany: '« {name} » retiré : les {n} étapes qui le lisaient lisent maintenant « {from} »',
+    undo: 'Annuler',
+  },
 }

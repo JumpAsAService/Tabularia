@@ -9,6 +9,7 @@ import { statHintKey, statIsOp, statNameKey, statPalette } from '~/composables/s
 import { MODEL_COLOR, bayesUsable, modelGroupKey, modelPalette, modelShownGroups, predictAvailable } from '~/composables/modelCatalog'
 import { modelIconOf } from '~/composables/modelIcons'
 import { useModelGroups } from '~/composables/useModelGroups'
+import { spliceKind } from '~/composables/useFlowSplice'
 
 const { t } = useI18n()
 // a statistics item chosen without dragging (Enter or Space on it): the editor adds the
@@ -113,12 +114,14 @@ const noResults = computed(
 
 function onDragStart(ev: DragEvent, kind: string) {
   ev.dataTransfer?.setData('application/tabularia', kind)
+  spliceKind.value = kind // what is dragged cannot be read back before it is let go
   if (ev.dataTransfer) ev.dataTransfer.effectAllowed = 'move'
 }
+function onDragEnd() { spliceKind.value = null }
 </script>
 
 <template>
-  <aside class="opsidebar">
+  <aside class="opsidebar" @dragend="onDragEnd">
     <div class="searchbar">
       <Search :size="14" class="search-icon" />
       <input v-model="query" type="text" class="search-input" :placeholder="$t('opSidebar.searchPlaceholder')" :aria-label="$t('opSidebar.searchPlaceholder')" />

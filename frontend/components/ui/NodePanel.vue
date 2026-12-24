@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, inject, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Node } from '@vue-flow/core'
-import { FileText, Settings, Link2, Trash2, Download, FileSpreadsheet, Repeat, Database, HardDriveDownload, RefreshCw, PlayCircle, StickyNote, FlaskConical, Filter, Plus, X, Rows3 } from 'lucide-vue-next'
+import { FileText, Settings, Link2, Trash2, Download, FileSpreadsheet, Repeat, Database, HardDriveDownload, RefreshCw, PlayCircle, StickyNote, FlaskConical, Filter, FoldHorizontal, Plus, X, Rows3 } from 'lucide-vue-next'
 import { byHand } from '~/composables/lastPress'
 import type { ColumnInfo } from '~/composables/useApi'
 import type { DatasourceInfo } from '~/composables/useDatasources'
@@ -44,6 +44,8 @@ const props = defineProps<{
   flowDirty?: boolean
   // the selected node has a data edge going out (a Script node must then write its output)
   hasDataOut?: boolean
+  // it stands between two steps that can be joined without it
+  canJoin?: boolean
   // an observer: the Script and Container panels show their code and settings read-only
   readOnly?: boolean
 }>()
@@ -55,6 +57,7 @@ const nodeStats = useNodeStats(() => props.node?.id ?? '', inject, t)
 const emit = defineEmits<{
   (e: 'update', patch: Record<string, any>): void
   (e: 'delete'): void
+  (e: 'join'): void // taken out, and its neighbours reconnected
   (e: 'export', format: 'csv' | 'xlsx'): void
   (e: 'preview'): void // preview on command (SQL node)
   (e: 'email-test'): void // dry run: sends the attachment to oneself
@@ -328,7 +331,7 @@ watch(() => props.node?.id, (id) => {
           </div>
         </div>
       </template>
-      <p v-else class="muted">{{ $t('nodePanel.sourceEmptyHint') }}</p>
+      <p v-else class="muted">{{ $t('fileDrop.hint') }}</p>
 
       <!-- UPSTREAM filters: conditions applied right after reading the source, ALWAYS
            (development and production), before the sample -->
@@ -998,6 +1001,7 @@ watch(() => props.node?.id, (id) => {
     <template v-else>
       <div class="row">
         <h3><Settings :size="15" /> {{ $t('nodePanel.operationTitle') }}</h3>
+        <button v-if="canJoin" class="del join" :title="$t('flowSplice.remove')" :aria-label="$t('flowSplice.remove')" data-testid="node-join" @click="emit('join')"><FoldHorizontal :size="14" /></button>
         <button class="del" :title="$t('nodePanel.deleteNodeTitle')" @click="emit('delete')"><Trash2 :size="14" /></button>
       </div>
 
@@ -1084,6 +1088,7 @@ h3 { margin: 0; display: inline-flex; align-items: center; gap: 6px; }
 label { font-size: 12px; color: var(--muted); }
 .row { display: flex; align-items: center; justify-content: space-between; }
 .del { padding: 2px 8px; }
+.join { margin: 0 6px 0 auto; }
 .mono { font-family: ui-monospace, monospace; font-size: 11px; word-break: break-all; }
 .exportbar { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-soft); }
 .dspick { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-soft); display: flex; flex-direction: column; gap: 5px; }

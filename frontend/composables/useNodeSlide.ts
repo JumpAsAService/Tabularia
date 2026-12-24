@@ -13,26 +13,59 @@ export const SLIDE_MS = 180
 export const VIEW_SLIDE_MS = 300
 export const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
+interface Move { id: string; x: number; y: number }
+
 export function useNodeSlide(findNode: (id: string) => GraphNode | undefined) {
   const slideTo = new Map<string, { x: number; y: number }>()
+  // where the nodes that have only stepped aside are at home (`stepAside`): what is saved has them there
+  const home = new Map<string, { x: number; y: number }>()
   let slideFrame = 0
   let follow: ((k: number) => void) | null = null
   function settledPosition(n: { id: string; position: { x: number; y: number } }): { x: number; y: number } {
     // read in any case: whoever watches the saved form keeps watching this node's position
     const { x, y } = n.position
-    const to = slideTo.get(n.id)
+    const to = home.get(n.id) ?? slideTo.get(n.id)
     return to ? { x: to.x, y: to.y } : { x, y }
   }
+  /**
+   * Nodes make room for a step that is still in the hand, over the place it would take: they are seen
+   * there, and in what is saved (and in the history) they have not moved. With other nodes, or none,
+   * the ones that were aside go back; `slideNodes` ends it, and what it does not move goes back too.
+   */
+  function stepAside(moves: Move[]) {
+    if (reducedMotion() || (!moves.length && !home.size)) return
+    const back = backHome(moves)
+    for (const m of moves) {
+      const n = findNode(m.id)
+      if (n && !home.has(m.id)) home.set(m.id, settledPosition(n))
+    }
+    slide([...moves, ...back])
+  }
+  /** The ones aside that `moves` leaves out: on their way home, and no longer held there. */
+  function backHome(moves: Move[]): Move[] {
+    const stay = new Set(moves.map((m) => m.id))
+    const back = [...home].filter(([id]) => !stay.has(id)).map(([id, p]) => ({ id, ...p }))
+    for (const { id } of back) home.delete(id)
+    return back
+  }
   /** `along` moves the view by the same share of the way as the nodes, so that none leaves it on the way. */
-  function slideNodes(moves: { id: string; x: number; y: number }[], along: ((k: number) => void) | null = null) {
+  function slideNodes(moves: Move[], along: ((k: number) => void) | null = null) {
+    const back = backHome(moves)
+    home.clear()
+    slide([...moves, ...back], along)
+  }
+  function slide(moves: Move[], along: ((k: number) => void) | null = null) {
+    // one still on its way goes on from where it is seen, never from where it was going
+    const seen = moves.map((m) => ({ ...findNode(m.id)?.position }))
     finishSlide()
+    moves.forEach((m, i) => { const n = findNode(m.id); if (n && seen[i]!.x !== undefined) n.position = { x: seen[i]!.x!, y: seen[i]!.y! } })
     const from = new Map<string, { x: number; y: number }>()
     for (const m of moves) {
       const n = findNode(m.id)
       if (!n) continue
       if (reducedMotion()) n.position = { x: m.x, y: m.y }
       else {
-        from.set(m.id, { ...n.position })
+        from.set(m.id, { x: n.position.x, y: n.position.y })
         slideTo.set(m.id, { x: m.x, y: m.y })
       }
     }
@@ -78,8 +111,9 @@ export function useNodeSlide(findNode: (id: string) => GraphNode | undefined) {
   function dropSlide() {
     cancelAnimationFrame(slideFrame)
     slideTo.clear()
+    home.clear()
     follow = null
   }
   onUnmounted(dropSlide)
-  return { slideTo, settledPosition, slideNodes, finishSlide, dropSlide }
+  return { slideTo, settledPosition, slideNodes, stepAside, finishSlide, dropSlide }
 }

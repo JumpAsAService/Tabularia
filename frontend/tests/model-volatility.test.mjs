@@ -354,7 +354,7 @@ test('the editor opens the action from the node\'s menu, on the same input, as a
   const ring = read('../components/ui/FlowQuickMenu.vue')
   // the ring gets the node's actions after the steps, and says `action` for one
   assert.match(editor, /<FlowQuickMenu ref="quickMenu" :items="shortcutItems" :actions="quickActions" @pick="addOperationAt" @action="onQuickAction"/)
-  assert.match(ring, /\(e: 'action', id: ModelActionId\): void/)
+  assert.match(ring, /\(e: 'action', id: NodeAction\): void/)
   assert.match(ring, /if \(entry\.action\) emit\('action', entry\.action\)/)
   // the actions are those of the node the menu was opened on: a right click on it, the keyboard's menu on the selected one
   assert.match(editor, /setQuickActions\(beside\)/)

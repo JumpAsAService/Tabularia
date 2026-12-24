@@ -45,4 +45,11 @@ export default {
       foreach: { left: 'datos del bucle', right: 'filas que lo guían' },
     },
   },
+  flowSplice: {
+    key: 'Quitar el nodo y reconectar sus vecinos',
+    remove: 'Quitar y reconectar',
+    done: '«{name}» quitado: «{to}» ahora lee «{from}»',
+    doneMany: '«{name}» quitado: los {n} pasos que lo leían ahora leen «{from}»',
+    undo: 'Deshacer',
+  },
 }

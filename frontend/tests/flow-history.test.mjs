@@ -68,3 +68,32 @@ test('the flow editor tells the history that a person acts (a key, a click) insi
   assert.match(src, /addEventListener\('pointerdown', adoptSettled, true\)/)
   assert.match(src, /removeEventListener\('keydown', adoptSettled, true\)/)
 })
+
+test('a node held in the hand is one step however long it rests on the way, and nothing is undone under the hand', () => {
+  const { h, state, tick, change } = rig()
+  h.touch(); tick()
+  change('typed') // still hot as the node is taken
+  h.hold()
+  change('on the way'); tick()
+  change('let go')
+  assert.equal(h.undo(), false)
+  assert.equal(state.v, 'let go')
+  h.release(); tick()
+  h.undo()
+  assert.equal(state.v, 'typed')
+  h.undo()
+  assert.equal(state.v, 'a')
+  h.release() // twice, or with nothing held: nothing
+})
+
+test('a change of the server under the hand: the drag so far is a step, the change is not', () => {
+  const { h, state, tick, change } = rig()
+  h.touch(); tick()
+  h.hold()
+  change('moved')
+  h.quietly(() => { state.v = 'moved, new key' }); tick()
+  assert.equal(h.current(), 'moved, new key')
+  h.undo()
+  assert.equal(state.v, 'a')
+  assert.equal(h.canUndo(), false)
+})

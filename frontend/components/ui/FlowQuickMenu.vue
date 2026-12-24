@@ -6,7 +6,7 @@
 // moves inwards to stay inside the canvas.
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { SlidersHorizontal } from 'lucide-vue-next'
+import { FoldHorizontal, SlidersHorizontal } from 'lucide-vue-next'
 import { opMeta } from '~/composables/useOpIcons'
 import { MODEL_ACTIONS, type ModelActionId } from '~/composables/modelIcons'
 import {
@@ -14,13 +14,15 @@ import {
   type QuickMenuBox,
 } from '~/composables/flowShortcuts'
 
-// `actions`: what the node the menu is opened on can do besides a step after it («Simulate risk from this model»): they come
-// after the steps on the ring, and a choice of one is `action`, not `pick`
-const props = defineProps<{ items: string[]; actions?: ModelActionId[] }>()
+// `actions`: what the node the menu is opened on can do besides a step after it («Simulate risk from this model», «Remove and
+// reconnect»): they come after the steps on the ring, and a choice of one is `action`, not `pick`
+type NodeAction = ModelActionId | 'join'
+const ACTIONS = { ...MODEL_ACTIONS, join: { icon: FoldHorizontal, label: 'flowSplice.remove', color: 'var(--danger)' } }
+const props = defineProps<{ items: string[]; actions?: NodeAction[] }>()
 const emit = defineEmits<{
   // `branch`: Shift was held — the step starts a branch instead of going into the chain
   (e: 'pick', op: string, branch: boolean): void
-  (e: 'action', id: ModelActionId): void
+  (e: 'action', id: NodeAction): void
   (e: 'customize'): void
   (e: 'close', reason: 'escape' | 'outside' | 'other'): void
 }>()
@@ -51,8 +53,8 @@ let quietFocus = false
 
 // the ring: the steps, then the node's actions
 const entries = computed(() => [
-  ...props.items.map((op) => ({ op, action: null as ModelActionId | null, meta: opMeta(op) })),
-  ...(props.actions ?? []).map((id) => ({ op: `action:${id}`, action: id as ModelActionId | null, meta: MODEL_ACTIONS[id] })),
+  ...props.items.map((op) => ({ op, action: null as NodeAction | null, meta: opMeta(op) })),
+  ...(props.actions ?? []).map((id) => ({ op: `action:${id}`, action: id as NodeAction | null, meta: ACTIONS[id] })),
 ])
 const ring = computed(() => entries.value.map((e, i) => {
   const at = radialItemOffset(i, entries.value.length)

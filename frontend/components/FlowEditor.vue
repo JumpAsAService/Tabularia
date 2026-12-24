@@ -26,6 +26,7 @@ import type { NodeStats } from '~/composables/useNodeStats'
 // explicit import: in the container new components are not scanned
 import FlowEdge from '~/components/edges/FlowEdge.vue'
 import LinkThread from '~/components/edges/LinkThread.vue'
+import SpliceThread from '~/components/edges/SpliceThread.vue'
 import LinkPicker from '~/components/ui/LinkPicker.vue'
 import ScriptNode from '~/components/nodes/ScriptNode.vue'
 import ContainerNode from '~/components/nodes/ContainerNode.vue'
@@ -62,12 +63,14 @@ import { usePopover } from '~/composables/usePopover'
 import { computeAutoLayout } from '~/composables/useFlowLayout'
 import { edgeCacheClass, edgeCacheKey, withEdgeCacheClass } from '~/composables/edgeCache'
 import { buildFlow, playWave, runWave } from '~/composables/flowWave'
-import { motionPress } from '~/composables/lastPress'
+import { byHand, motionPress } from '~/composables/lastPress'
 import { reducedMotion, useNodeSlide } from '~/composables/useNodeSlide'
 import { planStep, chainNeighbour, upstreamEdgeIds, flowEndIds, openingViewport, FLOW_STEP_X, type ChainNode, type ChainEdge, type StepOptions, type Walk } from '~/composables/flowChain'
 import { createFlowHistory } from '~/composables/useFlowHistory'
 import { linkReplaces, isSequenceHandle } from '~/composables/flowLinks'
 import { useFlowLink, type LinkDrop, type LinkMade } from '~/composables/useFlowLink'
+import { spliceOut, spliceSides } from '~/composables/flowSplice'
+import { spliceKind, useFlowSplice } from '~/composables/useFlowSplice'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { opensAnotherFlow } from '~/composables/editorAddress'
 import Modal from '~/components/ui/Modal.vue'
@@ -150,6 +153,10 @@ const {
   nodesConnectable,
   elementsSelectable,
   onNodeDragStart,
+  onNodeDrag,
+  onNodeDragStop,
+  onSelectionDragStart,
+  onSelectionDragStop,
   onNodesInitialized,
 } = flowStore
 
@@ -671,12 +678,12 @@ const projectsList = ref<{ id: number; name: string }[]>(lastSeen('projects') ??
 // ── Nodes that make room (a step inserted in a chain), or are put in order (autoLayout) ──
 // What follows an inserted step moves one step on (composables/useNodeSlide.ts). The saved form
 // (and so the history: ONE step) holds where the nodes are going from the start.
-const { slideTo, settledPosition, slideNodes, finishSlide, dropSlide } = useNodeSlide(findNode)
+const { settledPosition, slideNodes, stepAside, finishSlide, dropSlide } = useNodeSlide(findNode)
 onNodeDragStart(finishSlide)
 /** The canvas as the chain's rules read it (composables/flowChain.ts). */
 function chainNodes(): ChainNode[] {
   return getNodes.value.map((n) => ({
-    id: n.id, type: n.type, position: slideTo.get(n.id) ?? n.position, parentNode: n.parentNode,
+    id: n.id, type: n.type, position: settledPosition(n), parentNode: n.parentNode,
     width: n.dimensions?.width || undefined, height: n.dimensions?.height || undefined,
   }))
 }
@@ -942,7 +949,9 @@ const history = createFlowHistory({
     }
   },
 })
-watch(serializeCanvas, () => history.touch())
+// under the hand that drags a node it changes with every pointer event and no step may close: it is not even written
+const inHand = ref(false)
+watch(() => inHand.value || serializeCanvas(), () => history.touch())
 // a settled change of the flow (or of its engine) may change which nodes are cached
 watch([currentSnap, flowEngine], () => scheduleCacheStatus())
 // a key or a click of the person inside the settle window after an undo is a step of its own (see adoptSettled)
@@ -1582,6 +1591,159 @@ const inputKind = (id: string) => {
   return n?.type === 'foreach' ? 'foreach' : n?.data?.opType === 'union' ? 'union' : 'join'
 }
 
+// ── A step taken over a link goes into it ─────────────────────────────────
+// The links that open and the nodes that make room are composables/useFlowSplice.ts; here is what it
+// comes to. A drag is ONE step of the history with what it made: nothing is recorded under the hand.
+const splice = useFlowSplice(flowStore, canvasEl, {
+  plan: (edgeId, id, at) => {
+    const edge = getEdges.value.find((e) => e.id === edgeId)
+    return edge ? planStep(chainNodes(), chainEdges(), edge.source, id ?? ' ', { edgeId, at: id ? { ...findNode(id)!.position } : inSpaceOf(edge.source, at), snap: true }) : null
+  },
+  aside: (plan) => {
+    const box = plan?.resize && findNode(plan.resize.id)
+    if (!plan || !box) return stepAside(plan?.moves ?? [])
+    // a loop widens once the step is in: until then they move as far as its border
+    const over = plan.resize!.width - box.dimensions.width - 12
+    stepAside(plan.moves.filter((m) => findNode(m.id)?.parentNode === box.id && m.x - over > findNode(m.id)!.position.x).map((m) => ({ ...m, x: m.x - over })))
+  },
+})
+/** A point of the canvas in the coordinates of the loop a node is in, if it is in one. */
+function inSpaceOf(nodeId: string, { x, y }: { x: number; y: number }) {
+  const box = findNode(findNode(nodeId)?.parentNode ?? '')?.position
+  return { x: x - (box?.x ?? 0), y: y - (box?.y ?? 0) }
+}
+const boxOf = (n: { computedPosition: { x: number; y: number }; dimensions: { width: number; height: number } }) =>
+  ({ x: n.computedPosition.x, y: n.computedPosition.y, width: n.dimensions.width, height: n.dimensions.height })
+onNodeDragStart(({ node, nodes }) => {
+  takeInHand()
+  if (nodes.length === 1 && !gitManaged.value) splice.take(node.id, boxOf(node))
+})
+onNodeDrag(({ node }) => {
+  const { width, height } = node.dimensions
+  const outer = node.parentNode ? findNode(node.parentNode)?.computedPosition : undefined
+  splice.over({ x: node.position.x + (outer?.x ?? 0), y: node.position.y + (outer?.y ?? 0), width, height })
+})
+onNodeDragStop(({ node }) => {
+  const edge = splice.drop()
+  if (edge) spliceInto(node.id, edge)
+  outOfHand()
+})
+onSelectionDragStart(takeInHand)
+onSelectionDragStop(outOfHand)
+function takeInHand() {
+  history.hold()
+  inHand.value = true
+  // a drag whose end is never told (its node went away) must not leave the history closed
+  const let_ = () => setTimeout(() => { if (splice.taken()) splice.cancel(); outOfHand() }, 60)
+  for (const up of ['pointerup', 'pointercancel']) window.addEventListener(up, let_, { capture: true, once: true })
+}
+function outOfHand() {
+  inHand.value = false
+  history.release()
+}
+/** The step let go on a link goes in there: before it what was before, after it what was after. */
+function spliceInto(id: string, edgeId: string) {
+  const edge = getEdges.value.find((e) => e.id === edgeId)
+  const node = findNode(id)
+  const plan = edge && node && !deniedToGit() ? planStep(chainNodes(), chainEdges(), edge.source, id, { edgeId, at: { ...node.position }, snap: true }) : null
+  if (!plan?.inserted) return stepAside([])
+  removeEdges(plan.removeEdgeIds)
+  addEdges(plan.addEdges.map((e) => ({ ...e, sourceHandle: e.sourceHandle ?? 'out', targetHandle: e.targetHandle ?? undefined })))
+  widen(plan.resize)
+  slideNodes([...plan.moves, { id, ...plan.position }])
+  invalidateColumns()
+  invalidateStats(id)
+  selectedId.value = id
+  selectOnCanvas(id)
+  refreshForNode(id)
+  stillHand()
+  const made = new Set(plan.addEdges.map((e) => e.id))
+  requestAnimationFrame(() => {
+    waveAlong(getEdges.value.filter((e) => made.has(e.id)), 'var(--accent)', [edge!.source, id])
+    beat(id, 'left')
+  })
+}
+
+// «Remove and reconnect»: the step goes, and the steps that read it read what it read. A command of its
+// own (the node's menu, its panel, Shift+Delete): Delete goes on taking a step away with its links.
+const canJoin = computed(() => !gitManaged.value && !!selectedId.value && !!spliceSides(findNode(selectedId.value), chainEdges()))
+let joined: { toast: number; before: string | null; snap: string | null } | null = null
+/** False when the step does not stand between two others. */
+function takeOut(id: string): boolean {
+  if (deniedToGit()) return false
+  finishSlide()
+  const plan = spliceOut(chainNodes(), chainEdges(), id)
+  if (!plan) return false
+  const said = { name: nodeName(id), from: nodeName(plan.from), to: nodeName(plan.to[0]!), n: plan.to.length }
+  const seen = byHand() && !document.hidden
+  history.flush()
+  if (seen) leaveShape(id)
+  deleteNodes([id])
+  // the flow is whole again from the first frame; what moves comes after
+  addEdges(plan.addEdges.map((e) => ({ ...e, sourceHandle: e.sourceHandle ?? undefined, targetHandle: e.targetHandle ?? undefined })))
+  slideNodes(plan.moves)
+  if (!seen) finishSlide()
+  requestAnimationFrame(() => plan.addEdges.forEach((e) => showMade(e.id, seen)))
+  const next = plan.to[0]!
+  selectedId.value = next
+  refreshForNode(next)
+  nextTick(() => { selectOnCanvas(next); focusNodeOf(canvasEl.value, next) })
+  joined = {
+    before: history.current(), snap: null,
+    toast: toast.success(t(plan.to.length > 1 ? 'flowSplice.doneMany' : 'flowSplice.done', said), { key: 'flow-splice', action: { label: t('flowSplice.undo'), keys: 'mod+z', run: undo } }),
+  }
+  return true
+}
+// its «Undo» is the history's: with anything done since it would take that back instead, so it goes
+watch(currentSnap, (now) => {
+  if (!joined) return
+  if (joined.snap === null) { if (now !== joined.before) joined.snap = now; return }
+  toast.dismiss(joined.toast)
+  joined = null
+})
+/** What is seen of a node that is no longer there: it draws back a little and fades. */
+function leaveShape(id: string) {
+  const el = canvasEl.value?.querySelector<HTMLElement>(`.vue-flow__node[data-id="${CSS.escape(id)}"]`)
+  if (!el?.parentElement) return
+  const shape = el.cloneNode(true) as HTMLElement
+  shape.removeAttribute('data-id')
+  shape.removeAttribute('id')
+  shape.removeAttribute('tabindex')
+  shape.className = 'splice-gone'
+  shape.setAttribute('aria-hidden', 'true')
+  el.parentElement.append(shape)
+  shape.firstElementChild?.animate([{}, { opacity: 0, transform: 'scale(0.85)' }], { duration: 140, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', fill: 'forwards' })
+  setTimeout(() => shape.remove(), 140)
+}
+/** The link that joins what is left: in the accent for a moment, drawn from its beginning. */
+function showMade(id: string, drawn: boolean) {
+  const el = canvasEl.value?.querySelector<HTMLElement>(`.vue-flow__edge[data-id="${CSS.escape(id)}"]`)
+  const path = el?.querySelector<SVGPathElement>('.vue-flow__edge-path')
+  if (!el || !path) return
+  el.dataset.splice = 'made'
+  setTimeout(() => { if (el.dataset.splice === 'made') delete el.dataset.splice }, 1200)
+  if (!drawn) return
+  const long = path.getTotalLength()
+  path.animate([{ strokeDasharray: `0 ${long}` }, { strokeDasharray: `${long} 0` }], { duration: 260, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' })
+}
+/** The step has gone to its place from under the hand, and one of its links has come there: until the hand moves, that is not
+ *  pointed at (its «×» would be lit under a pointer that asked for nothing). */
+function stillHand() {
+  const from = { x: 0, y: 0, known: false }
+  canvasEl.value?.classList.add('splice-still')
+  const moved = (e: PointerEvent) => {
+    if (!from.known) return void Object.assign(from, { x: e.clientX, y: e.clientY, known: true })
+    if (Math.hypot(e.clientX - from.x, e.clientY - from.y) < 6) return
+    canvasEl.value?.classList.remove('splice-still')
+    window.removeEventListener('pointermove', moved, true)
+  }
+  window.addEventListener('pointermove', moved, true)
+}
+function widen(to: { id: string; width: number } | undefined) {
+  const box = to && findNode(to.id)
+  if (box) box.style = { ...(box.style as object), width: `${to.width}px` }
+}
+
 // Connecting «Refresh datasource → Source» sets the source's datasource on the Refresh
 // (only when it is a DATABASE datasource, the only refreshable ones), so the edge really
 // means "update THIS source's datasource".
@@ -1820,10 +1982,7 @@ function addStep(parentId: string, opType: string, params: Record<string, any>, 
   })
   if (plan.removeEdgeIds.length) removeEdges(plan.removeEdgeIds)
   addEdges(plan.addEdges.map((e) => ({ ...e, sourceHandle: e.sourceHandle ?? undefined, targetHandle: e.targetHandle ?? undefined })))
-  if (plan.resize) {
-    const box = findNode(plan.resize.id)
-    if (box) box.style = { ...(box.style as object), width: `${plan.resize.width}px` }
-  }
+  widen(plan.resize)
   slideNodes(plan.moves)
   if (plan.inserted) {
     // what follows reads the new step from now on: its columns and counts no longer hold.
@@ -1919,11 +2078,11 @@ let quickAt: { x: number; y: number } | null = null // the click, in flow coordi
 let quickParent: string | null = null
 let quickBeside = false
 // what the node the menu is opened on can do besides a step after it (an ARIMA or a GARCH node: «Simulate risk from this model»), and which node
-const quickActions = ref<ModelActionId[]>([])
+const quickActions = ref<(ModelActionId | 'join')[]>([])
 let quickActionNode: string | null = null
 function setQuickActions(nodeId: string | null | undefined) {
   const node = nodeId ? findNode(nodeId) : undefined
-  quickActions.value = node ? modelActionsOf(node) : []
+  quickActions.value = node ? [...modelActionsOf(node), ...(!gitManaged.value && spliceSides(node, chainEdges()) ? ['join' as const] : [])] : []
   quickActionNode = quickActions.value.length ? node!.id : null
 }
 // node types whose data output an operation can read (the «out» handle)
@@ -2012,7 +2171,8 @@ function onCanvasContextMenu(ev: MouseEvent) {
 
 /** A choice of the node's own actions on the ring. «Simulate risk from this model» drops a Risk simulation node on the same input as
  *  the ARIMA or GARCH node, a branch of its own, with the options of the model copied (`modelRiskFrom`). */
-function onQuickAction(id: ModelActionId) {
+function onQuickAction(id: ModelActionId | 'join') {
+  if (id === 'join') return void (quickActionNode && takeOut(quickActionNode))
   const source = quickActionNode ? findNode(quickActionNode) : undefined
   if (id !== 'simulate_risk' || !source || loadBlocked.value || deniedToObserver()) return
   const made = modelRiskFrom(source.data)
@@ -2118,6 +2278,7 @@ useKeyGroups(() => {
     [k.chord(k.shift, '← ↑ → ↓'), t('canvasKeys.move')],
     ['c', t('flowLink.key')],
     [k.ways({ pc: ['Del'], any: [k.backspace] }), t('canvasKeys.remove')],
+    [k.ways({ pc: [k.chord(k.shift, 'Del')], any: [k.chord(k.shift, k.backspace)] }), t('flowSplice.key')],
     [['C', 'X', 'V'].map((c) => k.chord(k.mod, c)).join(' · '), t('canvasKeys.clipboard')],
     [k.chord(k.mod, 'D'), t('canvasKeys.duplicate')],
     [k.chord(k.mod, 'Z'), t('canvasKeys.undo')],
@@ -2219,15 +2380,31 @@ function lightDrop(el: Element | null) {
   dropLit = el
   dropLit?.classList.add('drop-into')
 }
+/** What the palette is dragging would go into a link (a Source, a loop, a note would not). */
+const stepInHand = computed(() => {
+  const kind = spliceKind.value
+  if (!kind || gitManaged.value) return false
+  return kind.startsWith('op:') ? kind !== 'op:foreach' : !observerOnly.value && !!modelStepOf(kind)
+})
 function onCanvasDragOver(ev: DragEvent) {
   ev.preventDefault()
   if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move'
   canvasEl.value?.classList.add('dropping')
-  lightDrop(ev.dataTransfer?.types.includes('application/tabularia') ? dropTarget(ev)?.el ?? null : null)
+  const over = ev.dataTransfer?.types.includes('application/tabularia') ? dropTarget(ev) : null
+  // a step that would go into a link opens it (composables/useFlowSplice.ts); the others only light what they are over
+  const step = stepInHand.value
+  if (step && !splice.taken()) splice.take(null)
+  if (step) {
+    const at = screenToFlowCoordinate({ x: ev.clientX, y: ev.clientY })
+    splice.over(over?.node ? null : { x: at.x - DROP_REACH, y: at.y - DROP_REACH, width: 2 * DROP_REACH, height: 2 * DROP_REACH })
+  }
+  lightDrop(step && !over?.node ? null : over?.el ?? null)
 }
+const DROP_REACH = 22 // how near the pointer a link is taken, dragging from the palette
 function endDropHint() {
   canvasEl.value?.classList.remove('dropping')
   lightDrop(null)
+  splice.cancel()
 }
 function onCanvasDragLeave(ev: DragEvent) {
   // leaving the canvas, not passing from one of its elements to another
@@ -2242,8 +2419,13 @@ function onCanvasDrop(ev: DragEvent) {
   if (made && !before.has(made) && findNode(made)) focusNewNode(made)
 }
 function dropOnCanvas(ev: DragEvent) {
-  const over = dropTarget(ev)
+  const link_ = splice.drop() // the link that opened, wherever it has gone since
+  const over = link_ ? { edge: link_ } : dropTarget(ev)
   endDropHint()
+  putOnCanvas(ev, over)
+  stepAside([]) // what made room for a step that did not go in there
+}
+function putOnCanvas(ev: DragEvent, over: { edge?: string; node?: string } | null) {
   const kind = ev.dataTransfer?.getData('application/tabularia')
   if (!kind || loadBlocked.value) return // a flow that cannot be opened takes nothing under its notice
   if (deniedToGit()) return
@@ -2639,6 +2821,8 @@ function onKeydown(e: KeyboardEvent) {
   const gone = removedByDeleteKey(getSelectedNodes.value.map((n) => n.id), getSelectedEdges.value, selectedId.value)
   if (!gone.nodes.length && !gone.edges.length) return
   e.preventDefault()
+  // with Shift the neighbours are joined again; a step at an end of the flow has none to join, and just goes
+  if (e.shiftKey && !gone.edges.length && gone.nodes.length === 1 && (e.repeat || takeOut(gone.nodes[0]!))) return
   gone.edges.forEach((id) => removeEdgeById(id))
   deleteNodes(gone.nodes)
 }
@@ -4259,7 +4443,11 @@ async function pollTask(id: string) {
         </template>
         <!-- the thread being pulled is ours, not Vue Flow's own line -->
         <template #connection-line />
-        <template #zoom-pane><LinkThread :link="link" :name="nodeName" :kind="inputKind" /></template>
+        <template #zoom-pane>
+          <SpliceThread :open="splice.open.value" />
+          <LinkThread :link="link" :name="nodeName" :kind="inputKind" />
+          <RunSteps :run="runSteps" />
+        </template>
         <template #node-source="props">
           <SourceNode :id="props.id" :data="props.data" />
         </template>
@@ -4412,11 +4600,13 @@ async function pollTask(id: string) {
         :script-trials="scriptTrials"
         :flow-dirty="dirty"
         :has-data-out="selectedHasDataOut"
+        :can-join="canJoin"
         :read-only="observerOnly || gitManaged"
         @script-run="runScriptNode"
         @script-check="(id: string) => runScriptNode(id, 'prior_predictive')"
         @update="patchSelected"
         @delete="deleteSelected"
+        @join="selectedId && takeOut(selectedId)"
         @export="exportSelected"
         @preview="previewSelected"
         @email-test="emailTestSelected"

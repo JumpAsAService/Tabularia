@@ -48,7 +48,7 @@ const inputOf = (e: LinkEdge) => e.targetHandle || 'left'
  * reads what enters the box, and the box gives what comes out of its body: so each node has two
  * sides, and a step of the body is not «before» the step beside it just because both are in there.
  */
-export function linkCircle(nodes: LinkNode[], edges: LinkEdge[], id: string, before: boolean): Set<string> {
+export function linkCircle(nodes: { id: string; parentNode?: string }[], edges: LinkEdge[], id: string, before: boolean): Set<string> {
   const parent = new Map(nodes.filter((n) => n.parentNode).map((n) => [n.id, n.parentNode!]))
   const body = new Map<string, string[]>()
   for (const [child, box] of parent) body.set(box, [...(body.get(box) ?? []), child])

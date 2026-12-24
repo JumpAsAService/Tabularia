@@ -45,8 +45,11 @@ export function createFlowHistory(opts: FlowHistoryOptions) {
   let present: string | null = null
   let settling = true
   let timer: unknown = null
+  let held = false // something is in the person's hand: no step closes until it is let go
+  let late = false
 
   function arm() {
+    if (held) { late = true; return }
     if (timer !== null) cancel(timer)
     timer = schedule(settle, settleMs)
   }
@@ -67,6 +70,13 @@ export function createFlowHistory(opts: FlowHistoryOptions) {
     opts.onChange?.()
   }
 
+  function release() {
+    if (!held) return
+    held = false
+    if (late) arm()
+    late = false
+  }
+
   /** Closes the pending step at once, if any. */
   function flush() {
     if (timer === null) return
@@ -75,6 +85,7 @@ export function createFlowHistory(opts: FlowHistoryOptions) {
   }
 
   function step(from: string[], to: string[]): boolean {
+    if (held) return false
     flush() // a change still «hot» is a step of its own: it must be closed before moving
     const target = from.pop()
     if (target === undefined || present === null) return false
@@ -103,12 +114,19 @@ export function createFlowHistory(opts: FlowHistoryOptions) {
     },
     /** Runs a change that does NOT come from the user: it does not become a step. */
     quietly(change: () => void) {
+      release() // a node in the hand: what it did so far is a step, as it is for the rest
       flush() // what the user was doing stays a step of theirs
       change()
       settling = true
       arm()
     },
     flush,
+    /** Something is taken in hand (a node dragged): however long it rests on the way, it is one step, closed after `release`. */
+    hold() {
+      flush()
+      held = true
+    },
+    release,
     /**
      * A person acts (a key, a click) while the state is still settling after an undo or a redo: what is on the canvas
      * now is adopted at once, so that what they do next is a step of its own. A step the person is typing stays open.
