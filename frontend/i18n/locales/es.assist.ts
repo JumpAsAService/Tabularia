@@ -14,4 +14,12 @@ export default {
     failed: 'La respuesta no ha llegado',
     open: 'Abrir la conversación',
   },
+  // a run that answers the click (SQL and Python scripts)
+  runNow: {
+    queued: '«{name}» está en cola',
+    running: 'En ejecución',
+    oldFailed: 'Resultado antiguo: es de la ejecución de las {when}, no de esta',
+    oldStopped: 'Has dejado de esperar la respuesta. Resultado antiguo, de las {when}',
+    show: 'Mostrar esta ejecución',
+  },
 }

@@ -14,4 +14,12 @@ export default {
     failed: 'La risposta non è arrivata',
     open: 'Apri la conversazione',
   },
+  // a run that answers the click (SQL and Python scripts)
+  runNow: {
+    queued: '«{name}» è in coda',
+    running: 'In esecuzione',
+    oldFailed: 'Risultato vecchio: è dell’esecuzione delle {when}, non di questa',
+    oldStopped: 'Hai smesso di aspettare la risposta. Risultato vecchio, delle {when}',
+    show: 'Mostra questa esecuzione',
+  },
 }

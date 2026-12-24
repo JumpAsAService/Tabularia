@@ -14,4 +14,12 @@ export default {
     failed: 'Die Antwort ist ausgeblieben',
     open: 'Unterhaltung öffnen',
   },
+  // a run that answers the click (SQL and Python scripts)
+  runNow: {
+    queued: '«{name}» wartet in der Warteschlange',
+    running: 'Wird ausgeführt',
+    oldFailed: 'Altes Ergebnis: es stammt aus der Ausführung von {when}, nicht aus dieser',
+    oldStopped: 'Sie warten nicht mehr auf die Antwort. Altes Ergebnis von {when}',
+    show: 'Diese Ausführung anzeigen',
+  },
 }

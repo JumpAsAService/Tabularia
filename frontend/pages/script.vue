@@ -28,6 +28,9 @@ import { useDatasources, type DatasourceInfo } from '~/composables/useDatasource
 import { useProjects, type Project } from '~/composables/useProjects'
 import Select from '~/components/ui/Select.vue'
 import CopyMark from '~/components/ui/CopyMark.vue'
+import RunClock from '~/components/ui/RunClock.vue'
+import RunLine from '~/components/ui/RunLine.vue'
+import { runClockSince } from '~/composables/runFeedback'
 import { useSaved } from '~/composables/useSaved'
 
 definePageMeta({ layout: 'shell' })
@@ -110,8 +113,12 @@ async function load() {
     const [d] = await Promise.all([scriptsApi.get(scriptId.value), scripting.load(true)])
     apply(d)
     await Promise.all([loadVersions(), loadRuns()])
-    const live = runs.value.find((r) => r.status === 'PENDING' || r.status === 'STARTED')
-    if (live) follow(live.run_id)
+    const running = runs.value.find(isLive)
+    if (running) {
+      asked = Date.now()
+      watched.value = running.run_id
+      follow(running.run_id)
+    }
   } catch (e) {
     loadError.value = errMessage(e)
   } finally {
@@ -295,7 +302,29 @@ const selectedRunId = ref<number | null>(null)
 const finished = ref<ScriptRun['run_id'] | null>(null)
 const selectedRun = computed(() => runs.value.find((r) => r.run_id === selectedRunId.value) ?? null)
 const launching = ref(false)
-const live = computed(() => runs.value.some((r) => r.status === 'PENDING' || r.status === 'STARTED'))
+const isLive = (r: ScriptRun) => r.status === 'PENDING' || r.status === 'STARTED'
+const live = computed(() => runs.value.some(isLive))
+// the run launched or followed on this visit: its state stands by the Run button
+const watched = ref<number | null>(null)
+const watchedRun = computed(() => runs.value.find((r) => r.run_id === watched.value) ?? null)
+const liveRun = computed(() => runs.value.find(isLive) ?? null)
+let asked = 0 // when the live run was asked for, or first seen
+const liveSince = computed(() => (liveRun.value ? runClockSince(liveRun.value.started_at, asked, Date.now()) : 0))
+// the row drawn before the server answered keeps its element when the run gets its own id
+const rowKeys = new Map<number, number>()
+const runsCard = ref<HTMLElement | null>(null)
+const runButton = ref<HTMLElement | null>(null)
+const lineFailed = computed(() => (watched.value == null ? refusedRun.value : watchedRun.value?.status === 'FAILURE'))
+const refusedRun = ref(false) // the server refused the last launch
+/** The button says no, where it was pressed. */
+function shakeRun() {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  runButton.value?.animate([0, -6, 5, -3, 2, 0].map((x) => ({ transform: `translateX(${x}px)` })), { duration: 300, easing: 'ease-out' })
+}
+function showRun() {
+  selectedRunId.value = watched.value
+  runsCard.value?.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+}
 const preview = ref<OutputPreview | null>(null)
 const previewLoading = ref(false)
 let following: number | null = null
@@ -318,13 +347,35 @@ async function runNow() {
     return
   }
   launching.value = true
+  // the row is there with the click, «in queue»; the run's own takes its place
+  const script = scriptId.value
+  const before = selectedRunId.value
+  refusedRun.value = false
+  asked = Date.now()
+  const queued: ScriptRun = {
+    run_id: -asked, status: 'PENDING', trigger_type: 'manual', started_at: null, finished_at: null, error: null,
+    launched_by: null, script_run_id: null, script_version: detail.value?.current_version ?? null, attempts: null,
+    exit_code: null, log: '', log_expired: false, rows: null, output: false, columns: [], datasource_id: null,
+  }
+  runs.value = [queued, ...runs.value]
+  selectedRunId.value = watched.value = queued.run_id
   try {
-    const { run_id } = await scriptsApi.run(scriptId.value)
-    await loadRuns()
-    selectedRunId.value = run_id
-    toast.success(t('scripts.runQueued', { name: name.value }))
+    const { run_id } = await scriptsApi.run(script)
+    if (scriptId.value !== script) return
+    rowKeys.set(run_id, queued.run_id)
+    runs.value = runs.value.map((r) => (r.run_id === queued.run_id ? { ...r, run_id } : r))
+    if (selectedRunId.value === queued.run_id) selectedRunId.value = run_id
+    watched.value = run_id
+    toast.success(t('runNow.queued', { name: name.value }))
     follow(run_id)
   } catch (e) {
+    if (scriptId.value === script) {
+      runs.value = runs.value.filter((r) => r.run_id !== queued.run_id)
+      selectedRunId.value = before
+      watched.value = null
+      refusedRun.value = true
+      shakeRun()
+    }
     toast.error(errMessage(e))
   } finally {
     launching.value = false
@@ -451,7 +502,8 @@ watch(() => route.query.id, (id) => {
   scriptId.value = next
   following = null
   runs.value = []
-  selectedRunId.value = null
+  selectedRunId.value = watched.value = null
+  rowKeys.clear()
   load()
 })
 
@@ -484,6 +536,19 @@ const unavailable = computed(() => {
       </h1>
       <span v-if="folderPath" class="where muted">{{ $t('scripts.inFolder', { path: folderPath }) }}</span>
       <div class="head-actions">
+        <button
+          v-if="watchedRun"
+          type="button"
+          class="run-chip"
+          :class="watchedRun.status.toLowerCase()"
+          :title="$t('runNow.show')"
+          @click="showRun"
+        >
+          <component :is="runIcon(watchedRun.status)" :size="13" :class="{ spin: watchedRun.status === 'STARTED' }" />
+          <span v-news="watchedRun.status" class="chip-state">{{ statusLabel(watchedRun.status) }}</span>
+          <RunClock v-if="isLive(watchedRun)" :key="watchedRun.status" :since="liveSince" :delay="watchedRun.status === 'PENDING' ? 250 : 0" />
+          <span v-else-if="duration(watchedRun)">{{ duration(watchedRun) }}</span>
+        </button>
         <span v-if="detail" class="tag">v{{ detail.current_version }}</span>
         <span v-if="dirty && canEdit && detail" class="tag unsaved">{{ $t('scripts.unsaved') }}</span>
         <button
@@ -498,8 +563,11 @@ const unavailable = computed(() => {
         </button>
         <button
           v-if="detail?.runnable"
+          ref="runButton"
           type="button"
-          :disabled="launching || live || !!unavailable"
+          class="run"
+          :disabled="!!unavailable"
+          :aria-disabled="launching || live || undefined"
           :title="dirty ? $t('scripts.saveBeforeRun') : $t('scripts.runTitle')"
           @click="runNow"
         >
@@ -649,7 +717,8 @@ const unavailable = computed(() => {
           </label>
         </div>
 
-        <div v-if="scriptId != null" class="card runs">
+        <div v-if="scriptId != null" ref="runsCard" class="card runs">
+          <RunLine :on="live" :failed="lineFailed" />
           <h2><Play :size="15" /> {{ $t('scripts.runs') }}</h2>
           <p v-if="detail?.next_run_at && detail.run_schedule" class="muted small next">
             <CalendarClock :size="13" /> {{ $t('flowGroups.nextRun', { when: fmtx.dateTime(detail.next_run_at) }) }}
@@ -657,10 +726,10 @@ const unavailable = computed(() => {
           <p v-if="!runs.length" class="muted small">{{ $t('scripts.noRuns') }}</p>
           <div v-else class="runs-body">
             <ol v-rows="{ fresh: true }" class="run-list">
-              <li v-for="r in runs" :key="r.run_id" :data-key="r.run_id">
+              <li v-for="r in runs" :key="rowKeys.get(r.run_id) ?? r.run_id" :data-key="rowKeys.get(r.run_id) ?? r.run_id">
                 <button type="button" :class="['run-item', r.status.toLowerCase(), { on: r.run_id === selectedRunId }]" @click="selectedRunId = r.run_id">
                   <component :is="runIcon(r.status)" :size="13" :class="{ spin: r.status === 'STARTED' }" />
-                  <span class="rwhen">{{ r.started_at ? fmtx.dateTime(r.started_at) : '' }}</span>
+                  <span class="rwhen">{{ r.started_at ? fmtx.dateTime(r.started_at) : statusLabel(r.status) }}</span>
                   <span class="muted small">{{ r.script_version ? `v${r.script_version}` : '' }}</span>
                 </button>
               </li>
@@ -670,6 +739,7 @@ const unavailable = computed(() => {
                 <strong :key="selectedRun.run_id" v-news="selectedRun.status" :class="['rstatus', selectedRun.status.toLowerCase()]"><CopyMark v-if="finished === selectedRun.run_id" done :size="12" /> {{ statusLabel(selectedRun.status) }}</strong>
                 <span>{{ selectedRun.trigger_type === 'schedule' ? $t('scripts.triggerSchedule') : $t('scripts.triggerManual') }}<template v-if="selectedRun.launched_by"> · {{ selectedRun.launched_by }}</template></span>
                 <span v-if="duration(selectedRun)">{{ duration(selectedRun) }}</span>
+                <RunClock v-else-if="selectedRun.run_id === liveRun?.run_id" :key="selectedRun.status" :since="liveSince" />
                 <span v-if="(selectedRun.attempts ?? 0) > 1">{{ $t('scripts.attempts', { n: selectedRun.attempts }) }}</span>
                 <span v-if="selectedRun.exit_code != null && selectedRun.status === 'FAILURE'">{{ $t('scripts.exitCode', { n: selectedRun.exit_code }) }}</span>
                 <NuxtLink v-if="selectedRun.datasource_id" :to="`/datasources?q=${encodeURIComponent(content.output.name)}&ds=${selectedRun.datasource_id}`">{{ $t('scripts.published') }}</NuxtLink>
@@ -766,6 +836,13 @@ const unavailable = computed(() => {
 .warn { margin: 0; display: flex; gap: 6px; align-items: flex-start; font-size: 12.5px; color: var(--warning); }
 .work { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
 .main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.runs { position: relative; }
+.run-chip { font-size: 12px; border-radius: 999px; padding: 3px 11px; }
+.chip-state::first-letter { text-transform: uppercase; }
+.run-chip.success svg { color: var(--accent-2); }
+.run-chip.failure { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); }
+/* busy, not disabled: the focus stays on it (runNow itself refuses a second click) */
+.head-actions .run[aria-disabled='true'] { opacity: 0.55; cursor: default; }
 .card { border: 1px solid var(--border-soft); border-radius: var(--radius); padding: 12px 14px; background: var(--panel); display: flex; flex-direction: column; gap: 10px; }
 .card h2 { margin: 0; font-size: 13.5px; display: inline-flex; align-items: center; gap: 7px; }
 .field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--muted); }

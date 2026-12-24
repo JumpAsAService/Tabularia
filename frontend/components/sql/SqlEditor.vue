@@ -10,6 +10,7 @@ import type * as Monaco from 'monaco-editor'
 import { loadMonaco, type MonacoApi } from '~/composables/useMonaco'
 import { useTheme } from '~/composables/useTheme'
 import type { SqlTable } from '~/composables/useSqlScripts'
+import { errorLine } from '~/composables/runFeedback'
 
 const props = defineProps<{ modelValue: string; tables: SqlTable[]; readOnly?: boolean }>()
 const emit = defineEmits<{ (e: 'update:modelValue', v: string): void; (e: 'run', sql: string): void }>()
@@ -40,7 +41,46 @@ function insert(text: string) {
   editor.focus()
 }
 
-defineExpose({ runText, insert, focus: () => editor?.focus() })
+// ── the run, seen in the SQL ──
+// the lines sent light up; the line an error names stays marked until the SQL changes
+let lit: Monaco.editor.IEditorDecorationsCollection | null = null
+let failed: Monaco.editor.IEditorDecorationsCollection | null = null
+let sent: { text: string; line: number; version: number } | null = null
+let litTimer: ReturnType<typeof setTimeout> | undefined
+
+function marks(from: number, to: number, kind: string): Monaco.editor.IModelDeltaDecoration[] {
+  return [{ range: new monaco!.Range(from, 1, to, 1), options: { isWholeLine: true, className: kind, linesDecorationsClassName: `${kind}-bar` } }]
+}
+
+/** Lights the lines «Run» sends (the selection, or everything). */
+function flash() {
+  const model = editor?.getModel()
+  const sel = editor?.getSelection()
+  if (!editor || !model || !sel) return
+  const some = !sel.isEmpty()
+  const from = some ? sel.startLineNumber : 1
+  const to = !some ? model.getLineCount()
+    : sel.endColumn === 1 && sel.endLineNumber > from ? sel.endLineNumber - 1 : sel.endLineNumber
+  sent = { text: runText(), line: from, version: model.getVersionId() }
+  failed?.clear()
+  lit?.clear()
+  lit = editor.createDecorationsCollection(marks(from, to, 'sql-ran'))
+  clearTimeout(litTimer)
+  litTimer = setTimeout(() => lit?.clear(), 450)
+}
+
+/** Marks the line the error of the last run names, if the SQL is still the one sent. */
+function markError(message: string) {
+  const model = editor?.getModel()
+  if (!editor || !model || !sent || model.getVersionId() !== sent.version) return
+  const line = errorLine(message, sent.text, sent.line)
+  if (line == null) return
+  lit?.clear()
+  failed = editor.createDecorationsCollection(marks(line, line, 'sql-wrong'))
+  editor.revealLineInCenterIfOutsideViewport(line)
+}
+
+defineExpose({ runText, insert, flash, markError, focus: () => editor?.focus() })
 
 // the qualified name being typed at the cursor: parts bare or quoted, joined by dots, the
 // last one possibly open
@@ -128,6 +168,7 @@ onMounted(async () => {
     disposables.push(editor.onDidChangeModelContent(() => {
       const v = editor!.getValue()
       if (v !== props.modelValue) emit('update:modelValue', v)
+      failed?.clear()
     }))
     editor.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.Enter, () => emit('run', runText()))
     registerCompletions(m)
@@ -145,6 +186,7 @@ watch(() => props.readOnly, (ro) => editor?.updateOptions({ readOnly: !!ro }))
 watch(theme, (th) => monaco?.editor.setTheme(th === 'light' ? 'vs' : 'vs-dark'))
 
 onBeforeUnmount(() => {
+  clearTimeout(litTimer)
   for (const d of disposables) d.dispose()
   editor?.dispose()
 })
@@ -162,6 +204,11 @@ onBeforeUnmount(() => {
 .sqled { position: relative; height: 100%; min-height: 0; display: flex; flex-direction: column; }
 .host { flex: 1; min-height: 0; border: 1px solid var(--border-soft); border-radius: var(--radius-control); overflow: hidden; }
 .host.hidden { visibility: hidden; }
+.host :deep(.sql-ran) { background: color-mix(in srgb, var(--accent) 26%, transparent); animation: sql-ran 0.45s ease-out forwards; }
+.host :deep(.sql-ran-bar) { width: 3px !important; margin-left: 3px; background: var(--accent); animation: sql-ran 0.45s ease-out forwards; }
+.host :deep(.sql-wrong) { background: color-mix(in srgb, var(--danger) 17%, transparent); }
+.host :deep(.sql-wrong-bar) { width: 3px !important; margin-left: 3px; background: var(--danger); }
+@keyframes sql-ran { 35% { opacity: 1; } to { opacity: 0; } }
 .err { color: var(--danger); margin: 0; }
 .small { font-size: 12px; }
 </style>

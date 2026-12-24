@@ -14,4 +14,12 @@ export default {
     failed: 'The answer did not come',
     open: 'Open the conversation',
   },
+  // a run that answers the click (SQL and Python scripts)
+  runNow: {
+    queued: '“{name}” is queued',
+    running: 'Running',
+    oldFailed: 'Old result: this is from the run at {when}, not from this one',
+    oldStopped: 'You stopped waiting for the answer. Old result, from the run at {when}',
+    show: 'Show this run',
+  },
 }

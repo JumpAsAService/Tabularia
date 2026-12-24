@@ -15,7 +15,7 @@ import { useI18n } from 'vue-i18n'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import {
   CalendarClock, ChevronRight, CircleCheck, CircleX, Database, DatabaseSearch, Download, FileSpreadsheet, History,
-  LoaderCircle, Play, RefreshCw, RotateCcw, Save, Search, Square, Table2, X,
+  LoaderCircle, Play, RefreshCw, RotateCcw, Save, Search, Square, Table2, TriangleAlert, X,
 } from 'lucide-vue-next'
 import { DB_TYPES, useConnections, type ConnectionInfo } from '~/composables/useConnections'
 import { errMessage, useApi } from '~/composables/useApi'
@@ -32,6 +32,8 @@ import {
 import Select from '~/components/ui/Select.vue'
 import ScheduleDialog from '~/components/ui/ScheduleDialog.vue'
 import DataGrid from '~/components/ui/DataGrid.vue'
+import RunClock from '~/components/ui/RunClock.vue'
+import RunLine from '~/components/ui/RunLine.vue'
 import CopyMark from '~/components/ui/CopyMark.vue'
 import { useSaved } from '~/composables/useSaved'
 
@@ -40,7 +42,7 @@ definePageMeta({ layout: 'shell' })
 // Monaco weighs a few MB: loaded with the editor, not with the page
 const SqlEditor = defineAsyncComponent(() => import('~/components/sql/SqlEditor.vue'))
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const { confirmAction } = useConfirm()
 const fmtx = useFormat()
 const toast = useToast()
@@ -128,10 +130,12 @@ function apply(d: SqlScriptDetail) {
 }
 
 async function load() {
+  stop() // a run of the script left behind: its answer is not this one's
   loadError.value = ''
   viewing.value = null
   result.value = null
   runError.value = ''
+  outdated.value = ''
   if (scriptId.value == null) {
     detail.value = null
     sql.value = `${t('sqlScript.starter')}\nSELECT *\nFROM `
@@ -182,10 +186,20 @@ async function save() {
 }
 
 // ── running ──────────────────────────────────────────────────────────────────
-const editorRef = ref<{ runText: () => string; insert: (s: string) => void; focus: () => void } | null>(null)
+const editorRef = ref<{
+  runText: () => string; insert: (s: string) => void; focus: () => void
+  flash: () => void; markError: (message: string) => void
+} | null>(null)
 const running = ref(false)
 const result = ref<SqlRunResult | null>(null)
 const runError = ref('')
+// the rows on screen are not of the last run asked: it failed, or was not waited for
+const outdated = ref<'' | 'failed' | 'stopped'>('')
+// the last run was stopped: its line does not close as one that arrived
+const halted = ref(false)
+const runSince = ref(0)
+const resultAt = ref(0)
+const resultWhen = computed(() => new Date(resultAt.value).toLocaleTimeString(locale.value))
 let controller: AbortController | null = null
 
 async function run(text?: string) {
@@ -195,16 +209,24 @@ async function run(text?: string) {
   controller = new AbortController()
   const mine = controller
   running.value = true
+  halted.value = false
+  runSince.value = Date.now()
   runError.value = ''
+  editorRef.value?.flash()
   try {
-    result.value = await api.run({
+    const answer = await api.run({
       sql: query, script_id: scriptId.value, connection_id: connectionId.value,
       engine: connectionId.value == null ? engine.value ?? fallbackEngine.value : null,
     }, mine.signal)
+    if (mine.signal.aborted) return
+    result.value = answer
+    resultAt.value = Date.now()
+    outdated.value = ''
   } catch (e: any) {
     if (e?.name === 'AbortError' || mine.signal.aborted) return
-    result.value = null
+    outdated.value = result.value ? 'failed' : ''
     runError.value = errMessage(e)
+    editorRef.value?.markError(runError.value)
   } finally {
     if (controller === mine) {
       running.value = false
@@ -235,6 +257,8 @@ async function exportResult(format: 'csv' | 'xlsx') {
 }
 
 function stop() {
+  halted.value = running.value
+  if (running.value && result.value) outdated.value = 'stopped'
   controller?.abort()
   controller = null
   running.value = false
@@ -567,11 +591,14 @@ watch(() => route.query.id, (id) => {
           :aria-label="$t('sqlScript.engine')"
           @update:model-value="(v: string | null) => (engine = v)"
         />
-        <button v-if="running" type="button" @click="stop">
-          <Square :size="13" /> {{ $t('sqlScript.stop') }}
-        </button>
-        <button v-else type="button" :disabled="loading || !editorText.trim() || cannotRun" :title="$t('sqlScript.runTitle')" @click="run()">
-          <Play :size="14" /> {{ $t('sqlScript.run') }}
+        <button
+          type="button"
+          :disabled="!running && (loading || !editorText.trim() || cannotRun)"
+          :title="running ? undefined : $t('sqlScript.runTitle')"
+          @click="running ? stop() : run()"
+        >
+          <template v-if="running"><Square :size="13" /> {{ $t('sqlScript.stop') }}</template>
+          <template v-else><Play :size="14" /> {{ $t('sqlScript.run') }}</template>
         </button>
         <button v-if="canEdit" class="primary" :disabled="saving || loading || !!viewing || (!dirty && scriptId != null)" @click="save">
           <LoaderCircle v-if="saving" :size="14" class="spin" />
@@ -610,9 +637,13 @@ watch(() => route.query.id, (id) => {
         </div>
         <p class="muted small keys">{{ $t('sqlScript.keys') }}</p>
 
-        <div class="card result" aria-live="polite">
+        <div class="card result" :class="{ old: !!result && !running && !!outdated }" aria-live="polite">
+          <RunLine :on="running" :failed="!!runError" :stopped="halted" />
           <h2><Table2 :size="15" /> {{ $t('sqlScript.result') }}
-            <span v-if="resultLine && !running && !runError" class="muted small rline"><CopyMark done :size="13" class="rok" />{{ resultLine }}</span>
+            <span v-if="running" class="muted small rline">
+              <RunClock :key="runSince" :since="runSince" /><span class="sr-only">{{ $t('runNow.running') }}</span>
+            </span>
+            <span v-else-if="resultLine && !outdated && !runError" class="muted small rline arrived"><CopyMark done :size="13" class="rok" />{{ resultLine }}</span>
             <span v-if="result && !runError" class="exports">
               <button type="button" class="mini" :disabled="running || !!exporting || cannotRun" :title="$t('sqlScript.exportCsvTitle')" @click="exportResult('csv')">
                 <LoaderCircle v-if="exporting === 'csv'" :size="12" class="spin" /><Download v-else :size="12" /> CSV
@@ -622,11 +653,16 @@ watch(() => route.query.id, (id) => {
               </button>
             </span>
           </h2>
+          <template v-if="result && !running && outdated">
+            <p v-if="runError" class="refused" role="alert"><CircleX :size="15" aria-hidden="true" /><span>{{ runError }}</span></p>
+            <p class="oldnote"><TriangleAlert :size="13" aria-hidden="true" />{{ $t(outdated === 'failed' ? 'runNow.oldFailed' : 'runNow.oldStopped', { when: resultWhen }) }} · {{ resultLine }}</p>
+          </template>
           <DataGrid
             v-if="running || result || runError"
             :result="result"
             :loading="running"
-            :error="runError"
+            :stale="running && !!result"
+            :error="result ? '' : runError"
             sortable="whole"
           />
           <p v-else class="muted small">{{ $t('sqlScript.noResult') }}</p>
@@ -839,7 +875,22 @@ watch(() => route.query.id, (id) => {
 .keys { margin: -4px 0 0; }
 .rline { font-weight: 400; display: inline-flex; align-items: center; gap: 5px; }
 .rok { flex: none; color: var(--accent-2); }
-.result { min-height: 120px; }
+.result { min-height: 120px; position: relative; }
+.arrived { animation: arrived 0.18s ease-out; }
+@keyframes arrived { from { opacity: 0; } }
+.old :deep(.dg-table tbody) { opacity: 0.5; }
+.oldnote { margin: -4px 0; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--warning); }
+.oldnote svg { flex: none; }
+.refused {
+  margin: 0; display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+}
+.refused svg { flex: none; margin-top: 2px; color: var(--danger); }
+@media (prefers-reduced-motion: no-preference) {
+  .refused, .result :deep(.dg-error) { animation: refused 0.3s ease-out; }
+}
+@keyframes refused { 20% { transform: translateX(-6px); } 45% { transform: translateX(5px); } 70% { transform: translateX(-3px); } 85% { transform: translateX(2px); } }
 .result :deep(.datagrid) { max-height: 52vh; overflow: auto; }
 .note { margin: 0; padding: 8px 10px; border-radius: var(--radius-control); background: var(--bg-soft); border: 1px solid var(--border); }
 .viewing { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: var(--radius-control); font-size: 12.5px;

@@ -14,4 +14,12 @@ export default {
     failed: 'La réponse n’est pas arrivée',
     open: 'Ouvrir la conversation',
   },
+  // a run that answers the click (SQL and Python scripts)
+  runNow: {
+    queued: '« {name} » est en file d’attente',
+    running: 'Exécution en cours',
+    oldFailed: 'Ancien résultat : il date de l’exécution de {when}, pas de celle-ci',
+    oldStopped: 'Vous n’attendez plus la réponse. Ancien résultat, de {when}',
+    show: 'Afficher cette exécution',
+  },
 }
