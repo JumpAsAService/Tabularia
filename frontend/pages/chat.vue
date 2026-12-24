@@ -8,7 +8,10 @@
 // with a card of choices, and before changing anything it proposes a plan, shown as a
 // card that only the person's «Confirm» applies. Every tool call is a step, with its retries
 // grouped under it.
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+//
+// The conversation and the answer being written belong to the tab (composables/useChatSession.ts):
+// leaving this page does not cut them, coming back finds them where they were.
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRefs, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   Sparkles, Send, Square, Plus, Database, Search, Check, FileText,
@@ -18,9 +21,12 @@ import { errMessage, useApi } from '~/composables/useApi'
 import MiniChart from '~/components/ui/MiniChart.vue'
 import AiDisclosure from '~/components/ui/AiDisclosure.vue'
 import { useAiDisclosure } from '~/composables/useAiDisclosure'
-import { aiModelLabel, aiModelName, aiModelOptions, aiProviderOf, aiProviders, useAi, type AgentQuestion, type AiChatSummary, type AiChatTotal, type AiStatus, type AiToolCall, type AiToolResult, type AiUsage } from '~/composables/useAi'
+import { aiModelLabel, aiModelName, aiModelOptions, aiProviderOf, aiProviders, useAi, type AgentQuestion, type AiStatus } from '~/composables/useAi'
 import { argsOf, type AgentStep } from '~/composables/useAgentSteps'
-import type { AgentPlan } from '~/composables/useAgentPlans'
+import { awaitsPerson, lastBotTurn, openSaved, pendingPlans, phaseWords, planSeen, savedTurns, type BotTurn, type ChatTurn } from '~/composables/chatSession'
+import { resetChatSession, useChatSession } from '~/composables/useChatSession'
+import { seenRef } from '~/composables/lastSeen'
+import { useAgentPlans, type AgentPlan } from '~/composables/useAgentPlans'
 import { useDatasources, type DatasourceInfo } from '~/composables/useDatasources'
 import { useToast } from '~/composables/useToast'
 import { useProjects } from '~/composables/useProjects'
@@ -56,58 +62,24 @@ const ai = useAi()
 const dsApi = useDatasources()
 const projectsApi = useProjects()
 const api = useApi()
+const agentPlans = useAgentPlans()
 // the queries' engine is CHOSEN, among those available and allowed by the
 // administrator: the user's favourite is only the starting value
 const { defaultEngine } = usePreferredEngine()
-const engines = ref<EngineOpt[]>([])
-const engine = ref('')
+// the catalog as last seen: coming back, the rail is there at once and is read again behind
+const engines = seenRef<EngineOpt[]>(() => 'chat:engines', [])
 const { locale } = useLocale()
 
 type Step = AgentStep
-type Turn =
-  | { role: 'user'; text: string; fresh?: boolean }
-  | {
-      role: 'assistant'; text: string; steps: Step[]; streaming: boolean; error?: string; usage?: AiUsage; phase?: Phase
-      phaseOn?: string; seq?: number; model?: string
-      // the questions that ended the turn, and the answers given (null: none — see AgentQuestionCard)
-      questions?: AgentQuestion[]; answers?: (string | null)[] | null
-      // the plan the turn proposed or changed, as it is now
-      plan?: AgentPlan
-    }
-// (a question just asked carries `fresh`: it comes in as a bubble, once)
-type BotTurn = Extract<Turn, { role: 'assistant' }>
-
-// What the assistant is doing at this instant. It is NOT decoration: every phase matches
-// a real event of the stream, so the indicator tells the truth as the rest of the page
-// does («every step can be inspected»).
-type Phase = 'thinking' | 'catalog' | 'fields' | 'query' | 'building' | 'planning' | 'writing'
-function phaseOf(tool: string): Phase {
-  if (tool === 'describe_datasource') return 'fields'
-  if (tool === 'query_datasource') return 'query'
-  if (tool.startsWith('flow_')) return 'building'
-  if (tool.startsWith('plan_') || tool === 'cancel_plan') return 'planning'
-  return 'catalog'
-}
-
-const status = ref<AiStatus | null>(null)
+const session = useChatSession()
+// kept by the tab, not by the page (the history is on the SERVER: here the open conversation's id is enough)
+const { turns, chatId, chatTotal, draft, focus, busy, changeHint, goneModel, model, engine, status, chats, opening, loads } = toRefs(session.state.value)
 const statusError = ref('')
-const model = ref('')
-const datasources = ref<DatasourceInfo[]>([])
-const folders = ref<Record<number, string>>({})
+const datasources = seenRef<DatasourceInfo[]>(() => 'chat:datasources', [])
+const folders = seenRef<Record<number, string>>(() => 'chat:folders', {})
 const filter = ref('')
-const focus = ref<number[]>([])
-const turns = ref<Turn[]>([])
-// the history is on the SERVER: here the open conversation's id is enough
-const chatId = ref<number | null>(null)
-const chats = ref<AiChatSummary[]>([])
 const chatsOpen = ref(false)
 const chatFilter = ref('')
-const chatTotal = ref<AiChatTotal | null>(null)
-const draft = ref('')
-const busy = ref(false)
-// «Change» on a plan: the field says what to write
-const changeHint = ref(false)
-let abort: AbortController | null = null
 const scroller = ref<HTMLElement | null>(null)
 const input = ref<HTMLTextAreaElement | null>(null)
 const chatSearch = ref<HTMLInputElement | null>(null)
@@ -138,8 +110,6 @@ const awaitingConsent = computed(() =>
   accepted.value !== true && !!status.value?.enabled && !!status.value.models.length)
 const modelOptions = computed(() => aiModelOptions(status.value))
 const sentTo = computed(() => aiProviderOf(status.value, model.value))
-// a conversation opened whose model can no longer be chosen: the next question goes to another one
-const goneModel = ref('')
 const engineOptions = computed(() => engines.value.filter((e) => e.available).map((e) => ({ value: e.id, label: e.label || e.id })))
 const shown = computed(() => {
   const q = filter.value.trim().toLowerCase()
@@ -156,11 +126,25 @@ const examples = computed(() => [t('chat.example1'),
   ...(noHistory.value ? [] : [t('chat.example4')])])
 
 onMounted(async () => {
+  session.state.value.watching = true
+  session.state.value.outcome = ''
+  // back to a conversation: where one was reading, and the field as it was left, at once
+  if (turns.value.length) {
+    restore(session.state.value.place ?? { top: 0, stuck: true })
+    requestAnimationFrame(() => restore(session.state.value.place ?? { top: 0, stuck: true }))
+  }
+  grow()
+  input.value?.focus({ preventScroll: true })
+  // a plan confirmed or cancelled elsewhere (its own page, another tab) no longer waits
+  const still = session.same()
+  for (const id of pendingPlans(turns.value)) {
+    agentPlans.get(id).then((plan) => { if (still()) planSeen(session.state.value, plan) }, () => {})
+  }
   // side by side: the state, the engines, the catalog and the chats do not wait for each other
   await Promise.allSettled([
     ai.status().then((st) => {
       status.value = st
-      model.value = st.default_model ?? st.models[0] ?? ''
+      if (!st.models.includes(model.value)) model.value = st.default_model ?? st.models[0] ?? ''
     }, (e) => { statusError.value = errMessage(e) }).then(() => {
       // after the state: the dialog's text depends on it
       readConsent(metadataOnly.value, aiProviders(status.value))
@@ -168,7 +152,7 @@ onMounted(async () => {
     // a FRESH catalog (not the session's cached one): the engines' policy may have changed
     api.engines().then((e) => {
       engines.value = e
-      engine.value = defaultEngine(engines.value)
+      if (!e.some((x) => x.available && x.id === engine.value)) engine.value = defaultEngine(engines.value)
     }), // without a catalog the backend decides
     Promise.all([dsApi.list(), projectsApi.list()]).then(([list, projects]) => {
       datasources.value = list.sort((a, b) => a.name.localeCompare(b.name))
@@ -176,22 +160,17 @@ onMounted(async () => {
     }), // the catalog is a help: the chat works without it too
     refreshChats(),
   ])
-  input.value?.focus()
+  // the first time the field was still closed: it takes the focus now, unless one went elsewhere
+  if (document.activeElement === document.body) input.value?.focus()
 })
-onBeforeUnmount(() => abort?.abort())
+onBeforeUnmount(() => {
+  session.state.value.watching = false
+  session.state.value.place = place()
+})
 
 /** The phase's label: a true sentence, not background noise. */
 function activityLabel(turn: BotTurn): string {
-  const on = turn.phaseOn
-  switch (turn.phase) {
-    case 'catalog': return t('chat.actCatalog')
-    case 'fields': return on ? t('chat.actFieldsOn', { name: on }) : t('chat.actFields')
-    case 'query': return on ? t('chat.actQueryOn', { name: on }) : t('chat.actQuery')
-    case 'building': return t('chat.actBuilding')
-    case 'planning': return t('chat.actPlanning')
-    case 'writing': return t('chat.actWriting')
-    default: return t('chat.actThinking')
-  }
+  return t(...phaseWords(turn))
 }
 
 function toggleFocus(id: number) {
@@ -219,22 +198,16 @@ const planShownAt = computed(() => {
   turns.value.forEach((turn, i) => { if (turn.role === 'assistant' && turn.plan) at.set(turn.plan.id, i) })
   return at
 })
-function onPlanUpdate(plan: AgentPlan) {
-  for (const turn of turns.value) if (turn.role === 'assistant' && turn.plan?.id === plan.id) turn.plan = plan
-}
+const onPlanUpdate = (plan: AgentPlan) => planSeen(session.state.value, plan)
 function onPlanChange() {
   changeHint.value = true
   input.value?.focus()
 }
 
 // the view follows the answer only for who is at its end; who scrolled up gets the way back
-const { away, news, follow, stick } = useStickToBottom(scroller)
+const { away, news, follow, stick, place, restore } = useStickToBottom(scroller)
 /** Below, something waits for the person: a question not answered, a plan to confirm. */
-const waiting = computed(() => {
-  const turn = turns.value[lastBot.value]
-  if (turn?.role !== 'assistant' || turn.streaming) return false
-  return !!(turn.questions?.length && !turn.answers?.some((a) => a != null)) || turn.plan?.status === 'pending'
-})
+const waiting = computed(() => awaitsPerson(lastBotTurn(turns.value)))
 function jumpToEnd() {
   stick()
   // the button goes away: the keyboard goes on from the field
@@ -249,92 +222,41 @@ function onEndKey(e: KeyboardEvent) {
 onMounted(() => window.addEventListener('keydown', onEndKey))
 onBeforeUnmount(() => window.removeEventListener('keydown', onEndKey))
 
+// every piece of the answer, wherever the question was asked from
+watch(() => session.state.value.tick, follow)
+watch(() => session.state.value.recheck, () => {
+  ai.status().then((s) => { status.value = s; readConsent(metadataOnly.value, aiProviders(s)) }).catch(() => {})
+})
+watch(busy, (now) => {
+  if (now) return
+  // the title of a conversation just born, and its cost, in the list
+  void refreshChats()
+  // a card of questions takes the focus itself
+  if (!lastBotTurn(turns.value)?.questions?.length) input.value?.focus()
+}, { flush: 'post' })
+
 async function send(text?: string) {
   const message = (text ?? draft.value).trim()
-  if (!message || busy.value || !ready.value) return
+  if (!message || busy.value || opening.value !== null || !ready.value) return
   draft.value = ''
-  changeHint.value = false
-  goneModel.value = ''
-  turns.value.push({ role: 'user', text: message, fresh: true })
-  const reply: Turn = { role: 'assistant', text: '', steps: [], streaming: true, phase: 'thinking', model: model.value }
-  turns.value.push(reply)
-  const live = turns.value[turns.value.length - 1] as BotTurn
-  busy.value = true
-  abort = new AbortController()
-  stick()
-  try {
-    await ai.chat(
+  opened.value = false
+  const done = session.ask(message, {
+    chat: (handlers, signal) => ai.chat(
       { message, model: model.value, chat_id: chatId.value, engine: engine.value || null, locale: locale.value, focus: focus.value },
-      {
-        onText: (delta) => { live.text += delta; live.phase = 'writing'; follow() },
-        onToolCall: (call: AiToolCall) => {
-          // a sentence, then a tool, then more text: what follows is a new paragraph
-          if (live.text && !live.text.endsWith('\n\n')) live.text += '\n\n'
-          live.steps.push({ id: call.id, name: call.name, title: call.title, args: call.args ?? {}, state: 'running', startedAt: Date.now() })
-          live.phase = phaseOf(call.name)
-          const parentId = dsName((call.args as any)?.datasource_id)
-          live.phaseOn = parentId.startsWith('#') ? undefined : parentId
-          follow()
-        },
-        onToolResult: (res: AiToolResult) => {
-          const step = live.steps.find((s) => s.id === res.id) ?? live.steps[live.steps.length - 1]
-          if (!step) return
-          step.state = res.ok ? 'ok' : 'error'
-          step.error = res.error ?? res.warning
-          step.count = res.count
-          step.table = res.table
-          step.chart = res.chart
-          step.node = res.node
-          step.subject = res.subject
-          step.planId = res.plan_id
-          step.durationMs = res.duration_ms
-          live.phase = 'thinking'  // tool finished: back to reasoning
-          follow()
-        },
-        onDone: (done) => {
-          chatId.value = done.chat_id
-          chatTotal.value = done.chat_total
-          live.usage = done.usage
-          if (done.seq !== null) live.seq = done.seq
-          if (done.questions?.length) live.questions = done.questions
-          if (done.plan) live.plan = done.plan
-          if (done.truncated) live.error = t('aiCompliance.truncated')
-          void refreshChats()
-        },
-        onError: (msg, code, extra) => {
-          live.error = msg
-          // the model declined: what it wrote before that is not an answer
-          if (extra?.discard) live.text = ''
-          // the mode came on during this turn: the page says so from now on, and its dialog asks again
-          if (code === 'metadata_only') ai.status().then((s) => { status.value = s; readConsent(metadataOnly.value, aiProviders(s)) }).catch(() => {})
-          // a turn stopped halfway may have opened the conversation and proposed a plan already
-          if (extra?.chat_id) chatId.value = extra.chat_id
-          if (extra?.plan) live.plan = extra.plan
-        },
-      },
-      abort.signal,
-    )
-  } catch (e: any) {
-    if (e?.name !== 'AbortError') live.error = errMessage(e)
-  } finally {
-    live.streaming = false
-    live.steps.forEach((s) => { if (s.state === 'running') s.state = 'error' })
-    busy.value = false
-    abort = null
-    follow()
-    // a card of questions takes the focus itself
-    if (!live.questions?.length) input.value?.focus()
-  }
+      handlers,
+      signal,
+    ),
+    dsName,
+    errorText: errMessage,
+    truncated: () => t('aiCompliance.truncated'),
+  })
+  stick()
+  await done
 }
 
-function stop() { abort?.abort() }
+const stop = () => session.stop()
 function reset() {
-  abort?.abort()
-  turns.value = []
-  chatId.value = null
-  chatTotal.value = null
-  changeHint.value = false
-  goneModel.value = ''
+  resetChatSession(false)
   input.value?.focus()
 }
 
@@ -350,37 +272,47 @@ function toggleChats() {
 // ── saved conversations ───────────────────────────────────────────────────
 async function refreshChats() {
   if (noHistory.value) return   // there is no history to ask for
-  try { chats.value = await ai.chats() } catch { /* the list is not essential */ }
+  const still = session.same()
+  try {
+    const list = await ai.chats()
+    if (still()) chats.value = list
+  } catch { /* the list is not essential */ }
 }
 
-/** Reopens a conversation: the questions asked already are not paid again. */
+// a conversation fetched fades in where its shape was: a class, after the shape
+const opened = ref(false)
+// whichever page asked for it, the one on screen shows it from its end
+watch(loads, (n, before) => {
+  if (n <= before) return
+  opened.value = true
+  stick()
+  input.value?.focus()
+})
+
+/** Reopens a conversation: the questions asked already are not paid again. The one being
+ *  fetched is the session's (its row lights, its shape holds the place, on any visit). */
 async function openChat(id: number) {
-  if (busy.value) return
+  if (busy.value || opening.value !== null) return
+  chatsOpen.value = false
+  const s = session.state.value
+  const still = session.same()
   try {
-    const d = await ai.openChat(id)
-    turns.value = d.messages.flatMap((saved) => ([
-      { role: 'user', text: saved.question } as Turn,
-      {
-        role: 'assistant', text: saved.answer, streaming: false, usage: saved.usage, seq: saved.seq, model: saved.model_id,
-        steps: saved.steps.map((p, i): Step => ({
-          id: p.id ?? `${saved.seq}-${i}`, name: p.name, title: p.title, args: argsOf(p.args),
-          state: p.ok === false ? 'error' : 'ok', error: p.error, table: p.table, chart: p.chart, node: p.node, count: p.count,
-          subject: p.subject, planId: p.plan_id, durationMs: p.duration_ms,
-        })),
-        questions: saved.questions, answers: saved.answers, plan: saved.plan,
-        error: saved.unfinished ? t('aiCompliance.unfinished') : undefined,
-      } as Turn,
-    ]))
-    chatId.value = d.id
-    changeHint.value = false
-    chatTotal.value = { turns: d.turns, input_tokens: d.input_tokens, output_tokens: d.output_tokens, cost_usd: d.cost_usd }
-    goneModel.value = ''
-    if (d.model_id && (status.value?.models ?? []).includes(d.model_id)) model.value = d.model_id
-    else if (d.model_id) goneModel.value = aiModelName(d.model_id)
-    if (d.engine) engine.value = d.engine
-    chatsOpen.value = false
-    stick()
+    await openSaved(s, id, {
+      fetch: () => ai.openChat(id),
+      alive: still,
+      apply: (d) => {
+        s.turns = savedTurns(d, argsOf, t('aiCompliance.unfinished'))
+        s.chatId = d.id
+        s.changeHint = false
+        s.chatTotal = { turns: d.turns, input_tokens: d.input_tokens, output_tokens: d.output_tokens, cost_usd: d.cost_usd }
+        s.goneModel = ''
+        if (d.model_id && (s.status?.models ?? []).includes(d.model_id)) s.model = d.model_id
+        else if (d.model_id) s.goneModel = aiModelName(d.model_id)
+        if (d.engine) s.engine = d.engine
+      },
+    })
   } catch (e: any) {
+    chatsOpen.value = true
     toast.error(errMessage(e))
   }
 }
@@ -488,13 +420,13 @@ function onKey(e: KeyboardEvent) {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send() }
 }
 // the field grows with the text, up to a cap
-watch(draft, async () => {
-  await nextTick()
+function grow() {
   const el = input.value
   if (!el) return
   el.style.height = 'auto'
   el.style.height = `${Math.min(el.scrollHeight, 160)}px`
-})
+}
+watch(draft, grow, { flush: 'post' })
 </script>
 
 <template>
@@ -572,7 +504,7 @@ watch(draft, async () => {
         <p v-if="!chats.length" class="muted small">{{ $t('chat.historyEmpty') }}</p>
         <p v-else-if="!chatsFiltered.length" class="muted small">{{ $t('chat.searchNoResults', { q: chatFilter }) }}</p>
         <ul v-else v-rows>
-          <li v-for="c in chatsFiltered" :key="c.id" :class="{ sel: c.id === chatId }">
+          <li v-for="c in chatsFiltered" :key="c.id" :class="{ sel: c.id === (opening ?? chatId) }">
             <button
               type="button"
               class="pick"
@@ -596,7 +528,7 @@ watch(draft, async () => {
         </ul>
       </div></ExpandBody>
 
-      <div ref="scroller" class="stream" aria-live="polite">
+      <div ref="scroller" class="stream" :class="{ opened }" aria-live="polite">
         <!-- states in which one cannot chat: explained, with the remedy -->
         <div v-if="statusError" class="notice err"><CircleAlert :size="15" /> {{ statusError }}</div>
         <div v-else-if="status && !status.enabled" class="notice">
@@ -612,7 +544,7 @@ watch(draft, async () => {
           </div>
         </div>
 
-        <div v-else-if="!turns.length" class="empty">
+        <div v-else-if="!turns.length && opening === null" class="empty">
           <h2>{{ $t('chat.emptyTitle') }}</h2>
           <p class="muted">{{ metadataOnly ? $t('chat.metadataEmptyBody') : $t('chat.emptyBody') }}</p>
           <div class="examples">
@@ -622,7 +554,14 @@ watch(draft, async () => {
           </div>
         </div>
 
-        <template v-for="(turn, ti) in turns" :key="ti">
+        <div v-if="opening !== null" class="ghost-turns" role="status" :aria-label="$t('chatLive.opening')">
+          <span class="sk ghost-q" />
+          <span class="sk" style="width: 46%" />
+          <span class="sk" style="width: 72%" />
+          <span class="sk ghost-table" />
+          <span class="sk" style="width: 58%" />
+        </div>
+        <template v-for="(turn, ti) in (opening === null ? turns : [])" :key="`${chatId}-${ti}`">
           <div v-if="turn.role === 'user'" class="msg user" :class="{ fresh: turn.fresh }" @animationend="turn.fresh = false">
             <AiSpeaker who="you" />
             <p>{{ turn.text }}</p>
@@ -769,6 +708,11 @@ watch(draft, async () => {
   .msg.user.fresh { animation: ask 0.22s var(--ease-out); }
 }
 @keyframes ask { from { opacity: 0; transform: translateY(12px); } }
+.ghost-turns { display: flex; flex-direction: column; gap: 10px; padding-top: 18px; }
+.ghost-turns .ghost-q { align-self: flex-end; width: 34%; height: 34px; margin-bottom: 8px; border-radius: 12px 12px 3px 12px; }
+.ghost-turns .ghost-table { width: 100%; height: 132px; border-radius: var(--radius); }
+.stream.opened > .msg { animation: opened 0.15s ease-out; }
+@keyframes opened { from { opacity: 0; } }
 .evidence { margin: 6px 0 2px 19px; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--panel); }
 .evidence-head { display: flex; justify-content: space-between; gap: 10px; padding: 6px 10px; font-size: 12px; font-weight: 500; border-bottom: 1px solid var(--border-soft); }
 .evidence :deep(.datagrid) { max-height: 260px; overflow: auto; }

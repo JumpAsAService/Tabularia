@@ -4,6 +4,7 @@ import SessionsDialog from '~/components/ui/SessionsDialog.vue'
 import ApiTokensDialog from '~/components/ui/ApiTokensDialog.vue'
 import PasswordDialog from '~/components/ui/PasswordDialog.vue'
 import GridKeys from '~/components/ui/GridKeys.vue'
+import AgentPill from '~/components/agent/AgentPill.vue'
 import { useKeyHelp } from '~/composables/useKeyHelp'
 import { useAppInfo } from '~/composables/useAppInfo'
 import { useScriptingEditor } from '~/composables/useScripting'
@@ -315,6 +316,8 @@ onMounted(async () => {
       </nav>
 
       <span class="spacer" />
+      <!-- the Assistant still at work, or just done, while one is on another page -->
+      <AgentPill />
       <GlobalSearch />
       <MemoryGauge />
       <!-- every key of the app and of this page; «?» opens it too -->

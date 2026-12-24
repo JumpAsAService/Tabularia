@@ -77,6 +77,7 @@ export function syncLocale(me: Me | null, code?: string) {
 function forgetPerUserCaches() {
   forgetSeen() // composables/lastSeen.ts
   resetPendingDeletes()
+  resetChatSession() // the Assistant's conversation, and the answer being written
   resetScriptingEditor()
   resetModelGroups()
   resetRegistriesEditor()

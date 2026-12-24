@@ -13,6 +13,8 @@ import { errMessage } from '~/composables/useApi'
 import { useFormat } from '~/composables/useFormat'
 import { useToast } from '~/composables/useToast'
 import { useAgentPlans, type AgentPlan } from '~/composables/useAgentPlans'
+import { planSeen } from '~/composables/chatSession'
+import { useChatSession } from '~/composables/useChatSession'
 // explicit import: in the container new components are not scanned
 import AgentPlanActions from '~/components/agent/AgentPlanActions.vue'
 
@@ -23,6 +25,7 @@ const route = useRoute()
 const api = useAgentPlans()
 const fmt = useFormat()
 const toast = useToast()
+const chat = useChatSession()
 
 const planId = computed(() => Number(route.query.id) || null)
 const plan = ref<AgentPlan | null>(null)
@@ -55,6 +58,8 @@ async function load() {
 
 onMounted(load)
 watch(planId, load)
+// the Assistant's card of this plan, and what the bar says of it, follow what is seen here
+watch(plan, (p) => { if (p) planSeen(chat.state.value, p) })
 
 const statusLabel = computed(() => (plan.value ? t(`agentPlan.status.${plan.value.status}`) : ''))
 const statusHelp = computed(() => {
