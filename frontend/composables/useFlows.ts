@@ -286,9 +286,10 @@ export function useFlows() {
     // runs the orchestration at once (refresh → output → runflow) in the background. mode
     // 'production' = with the production engine, as the scheduler would
     // draft: runs the saved DRAFT (the editor's Run) instead of the published version
-    runNow: (id: number, mode: 'development' | 'production' = 'development', draft = false) =>
-      apiFetch<{ status: string; flow_id: number; run_id: number }>(`/flows/${id}/run-now?mode=${mode}${draft ? '&draft=1' : ''}`, {
+    // name: what the bar calls it from the click on, without waiting for the runs' list
+    runNow: (id: number, mode: 'development' | 'production' = 'development', draft = false, name?: string) =>
+      trackRun({ kind: 'flow', id, name, published: !draft }, apiFetch<{ status: string; flow_id: number; run_id: number }>(`/flows/${id}/run-now?mode=${mode}${draft ? '&draft=1' : ''}`, {
         method: 'POST',
-      }),
+      })),
   }
 }

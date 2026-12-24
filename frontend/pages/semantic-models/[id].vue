@@ -511,6 +511,7 @@ async function follow(runId: number) {
       if (isFinalFailure(e)) { following = null; return }
       continue
     }
+    if (pageGone) return // how it ends is told where one is now (RunsHost.vue)
     const w = runs.value.find((x) => x.run_id === runId)
     if (!w || w.status === 'SUCCESS' || w.status === 'FAILURE') {
       following = null

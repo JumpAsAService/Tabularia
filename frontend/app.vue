@@ -5,6 +5,7 @@ import AppKeys from '~/components/ui/AppKeys.vue'
 import TourHost from '~/components/tour/TourHost.vue'
 import ConfirmHost from '~/components/ui/ConfirmHost.vue'
 import CommandPalette from '~/components/ui/CommandPalette.vue'
+import RunsHost from '~/components/ui/RunsHost.vue'
 import { pageKeyOf } from '~/composables/pageAgain'
 
 // the pages anyone reaches without an account have no keys and no palette: nothing of the app is there
@@ -27,6 +28,8 @@ const signedPage = computed(() => !PUBLIC_PAGE.test(route.path))
     <IdleWarning />
     <!-- Ctrl/⌘+K: everything one can go to and do, from any page -->
     <CommandPalette v-if="signedPage" />
+    <!-- the runs started from this tab, followed from page to page: their end is told where one is -->
+    <RunsHost v-if="signedPage" />
   </ClientOnly>
   <!-- the keys of every page: «g» and a letter, «,» «.», «/», «?» -->
   <AppKeys />

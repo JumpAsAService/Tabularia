@@ -420,6 +420,7 @@ async function follow(runId: number) {
     delay = nextPause(delay, since, 5000)
     if (pageGone || following !== runId || scriptId.value == null) return
     try { writes.value = await api.runs(scriptId.value, 5) } catch { continue }
+    if (pageGone) return // how it ends is told where one is now (RunsHost.vue)
     const w = writes.value.find((x) => x.run_id === runId)
     if (!w || w.status === 'SUCCESS' || w.status === 'FAILURE') {
       following = null

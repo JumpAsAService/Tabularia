@@ -129,10 +129,10 @@ export function useSavedScripts() {
     version: (id: number, version: number) => apiFetch<ScriptContent>(`/scripts/${id}/versions/${version}`),
     restore: (id: number, version: number) =>
       apiFetch<SavedScriptDetail>(`/scripts/${id}/versions/${version}/restore`, { method: 'POST' }),
-    run: (id: number) => apiFetch<{ run_id: number }>(`/scripts/${id}/run`, { method: 'POST' }),
+    run: (id: number) => trackRun({ kind: 'script', id }, apiFetch<{ run_id: number }>(`/scripts/${id}/run`, { method: 'POST' })),
     setSchedule: (id: number, cron: string) =>
       apiFetch<SavedScriptDetail>(`/scripts/${id}/schedule`, { method: 'PUT', body: { cron } }),
-    runs: (id: number) => apiFetch<ScriptRun[]>(`/scripts/${id}/runs`),
+    runs: (id: number) => readRuns({ kind: 'script', id }, apiFetch<ScriptRun[]>(`/scripts/${id}/runs`)),
     preview: (id: number, runId: number) => apiFetch<OutputPreview>(`/scripts/${id}/runs/${runId}/preview?limit=100`),
   }
 }

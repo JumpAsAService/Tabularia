@@ -180,6 +180,8 @@ export interface GsheetsDatasourceDraft {
 
 export function useDatasources() {
   const { apiFetch } = useApiClient()
+  // one of these is born importing: its first import is followed as any other run
+  const creating = (made: Promise<DatasourceInfo>) => trackRun({ kind: 'import', id: null, created: true }, made)
 
   return {
     // all those in the visible projects (for the sources' picker)
@@ -195,36 +197,36 @@ export function useDatasources() {
     // datasource from a database: creates the item and launches the first ingest
     // datasource from Excel on SharePoint: several files of the glob = one table
     createSharePoint: (projectId: number, body: SharePointDatasourceDraft) =>
-      apiFetch<DatasourceInfo>(`/projects/${projectId}/datasources/sharepoint`, { method: 'POST', body }),
+      creating(apiFetch<DatasourceInfo>(`/projects/${projectId}/datasources/sharepoint`, { method: 'POST', body })),
     // datasource from an HTTP API: the call is made at each refresh
     createApi: (projectId: number, body: ApiDatasourceDraft) =>
-      apiFetch<DatasourceInfo>(`/projects/${projectId}/datasources/api`, { method: 'POST', body }),
+      creating(apiFetch<DatasourceInfo>(`/projects/${projectId}/datasources/api`, { method: 'POST', body })),
     // datasource from a tab of a Google Sheets spreadsheet
     createGsheets: (projectId: number, body: GsheetsDatasourceDraft) =>
-      apiFetch<DatasourceInfo>(`/projects/${projectId}/datasources/gsheets`, { method: 'POST', body }),
+      creating(apiFetch<DatasourceInfo>(`/projects/${projectId}/datasources/gsheets`, { method: 'POST', body })),
     // datasource from an SFTP folder: the matching files stacked into one table
     createSftp: (projectId: number, body: SftpDatasourceDraft) =>
-      apiFetch<DatasourceInfo>(`/projects/${projectId}/datasources/sftp`, { method: 'POST', body }),
+      creating(apiFetch<DatasourceInfo>(`/projects/${projectId}/datasources/sftp`, { method: 'POST', body })),
     // datasource from a folder of a bucket: the matching objects stacked into one table
     createS3: (projectId: number, body: S3DatasourceDraft) =>
-      apiFetch<DatasourceInfo>(`/projects/${projectId}/datasources/s3`, { method: 'POST', body }),
+      creating(apiFetch<DatasourceInfo>(`/projects/${projectId}/datasources/s3`, { method: 'POST', body })),
     createDb: (projectId: number, body: DbDatasourceDraft) =>
-      apiFetch<DatasourceInfo>(`/projects/${projectId}/datasources/database`, {
+      creating(apiFetch<DatasourceInfo>(`/projects/${projectId}/datasources/database`, {
         method: 'POST',
         body,
-      }),
+      })),
 
     // runs the source again and replaces the snapshot (returns the run to poll); `whole` is the
     // sync of a datasource in append mode: everything is read again, one file replaces the parts
-    refresh: (id: number, whole = false) =>
-      apiFetch<RunInfo>(`/datasources/${id}/refresh${whole ? '?whole=true' : ''}`, { method: 'POST' }),
+    refresh: (id: number, whole = false, name?: string) =>
+      trackRun({ kind: 'import', id, name }, apiFetch<RunInfo>(`/datasources/${id}/refresh${whole ? '?whole=true' : ''}`, { method: 'POST' })),
 
     // sets/disables the scheduled refresh (5-field cron; '' = disable)
     setSchedule: (id: number, cron: string) =>
       apiFetch<DatasourceInfo>(`/datasources/${id}/schedule`, { method: 'PUT', body: { cron } }),
 
     // ingest history (the GET reconciles the states)
-    listRuns: (id: number) => apiFetch<RunInfo[]>(`/datasources/${id}/runs`),
+    listRuns: (id: number) => readRuns({ kind: 'import', id }, apiFetch<RunInfo[]>(`/datasources/${id}/runs`)),
 
     update: (
       id: number,

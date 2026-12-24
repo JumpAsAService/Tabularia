@@ -1,5 +1,6 @@
 // The flows' runs (run history) through the gateway. Launching requires the RUN
 // capability on the flow's project; for the history VIEW is enough.
+// `trackRun` and `readRuns` here and in the other APIs: the ring in the bar (composables/runsInFlight.ts).
 import type { Page } from '~/composables/useApi'
 
 // where a run not finished stands (only for those; see useRunProgress)
@@ -141,17 +142,17 @@ export function useRuns() {
 
   return {
     launch: (flowId: number, body: RunBody) =>
-      apiFetch<RunInfo>(`/flows/${flowId}/runs`, { method: 'POST', body }),
+      trackRun({ kind: 'flow', id: flowId }, apiFetch<RunInfo>(`/flows/${flowId}/runs`, { method: 'POST', body })),
 
     // dry run: the same body, but the server sets the RECIPIENT (the signed-in user) and
     // publish/destination are dropped. Sending oneself the attachment is the only way to see
     // really what the intended people will receive.
     emailTest: (flowId: number, body: RunBody) =>
-      apiFetch<RunInfo>(`/flows/${flowId}/email-test`, { method: 'POST', body }),
+      trackRun({ kind: 'flow', id: flowId }, apiFetch<RunInfo>(`/flows/${flowId}/email-test`, { method: 'POST', body })),
 
     listByFlow: (flowId: number) => apiFetch<RunInfo[]>(`/flows/${flowId}/runs`),
 
-    get: (id: number) => apiFetch<RunInfo>(`/runs/${id}`),
+    get: (id: number) => readRuns({ run: id }, apiFetch<RunInfo>(`/runs/${id}`)),
 
     // GLOBAL PAGINATED search of the runs (in the readable projects): a filter by state and a
     // text search on the reason, over the whole dataset

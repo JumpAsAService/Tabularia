@@ -729,7 +729,7 @@ async function pollIngest(dsId: number, token: number) {
 
 async function refreshDatasource(ds: DatasourceInfo) {
   try {
-    const run = await dsApi.refresh(ds.id)
+    const run = await dsApi.refresh(ds.id, false, ds.name)
     ingestRuns.value = { ...ingestRuns.value, [ds.id]: run }
     pollIngest(ds.id, ingestToken)
   } catch (e) {

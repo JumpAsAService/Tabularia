@@ -74,6 +74,8 @@ const ahead = () => readAhead('explore recent', () => apiFetch<{ items: unknown[
   .gs { width: auto; }
   .wide { display: none; }
   .narrow { display: block; }
+  /* a ring that comes into the bar (components/ui/RunBeacon.vue) has the place of the keys: nothing else moves */
+  .topbar:has(.runbeacon.busy, .runbeacon .pill) .gs kbd { display: none; }
 }
 @media (max-width: 760px) {
   .gs { width: 34px; padding: 0; justify-content: center; cursor: pointer; }

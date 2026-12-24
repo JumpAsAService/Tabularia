@@ -139,7 +139,7 @@ async function runProduction(f: FlowSummary) {
   runningProd.value.add(f.id)
   setStatus(f.id, 'PENDING')
   try {
-    const r = await flowsApi.runNow(f.id, 'production')
+    const r = await flowsApi.runNow(f.id, 'production', false, f.name)
     toast.success(t('flows.runProdStarted', { id: r.run_id }), { action: seeRuns() })
     setStatus(f.id, 'PENDING') // the list may have been read again meanwhile
     followed.set(r.run_id, f.id)
@@ -179,6 +179,7 @@ function follow(fresh = false) {
       } catch {
         continue // the next tick
       }
+      if (pageGone) return // left while it was asked: how it ends is told where one is now (RunsHost.vue)
       if (run.status !== 'SUCCESS' && run.status !== 'FAILURE') continue
       followed.delete(runId)
       const name = items.value.find((x) => x.id === flowId)?.name ?? ''

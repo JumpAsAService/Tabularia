@@ -306,7 +306,7 @@ watch(items, (list) => {
 // `whole`: the sync of an incremental datasource, which reads the whole source again
 async function refresh(d: DatasourceInfo, whole = false) {
   try {
-    const run = await dsApi.refresh(d.id, whole)
+    const run = await dsApi.refresh(d.id, whole, d.name)
     ingestRuns.value = { ...ingestRuns.value, [d.id]: run }
     watched.add(d.id)
     announcement.value = t('datasources.announceStarted', { name: d.name })

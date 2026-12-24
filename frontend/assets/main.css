@@ -807,7 +807,9 @@ optgroup { font-style: normal; color: var(--muted); }
 /* «Expand» of the preview (FlowEditor, gridGrows): the height itself moves, so the canvas gives way
    to the data instead of being covered; only then, never under the hand that drags the handle */
 .app.grid-grows { transition: grid-template-rows var(--dur-3) var(--ease-out); }
-.app > .toolbar { grid-area: toolbar; }
+/* over what is under it: its blur makes a layer of its own, and what hangs from the bar (the runs, a
+   help) would open behind the canvas and the panel */
+.app > .toolbar { grid-area: toolbar; position: relative; z-index: 40; }
 .app > .sidebar { grid-area: sidebar; }
 .app > .canvas  { grid-area: canvas; min-width: 0; }
 .app > .panel   { grid-area: panel; }

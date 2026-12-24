@@ -269,8 +269,8 @@ export function useScriptingEditor() {
   // the editor's «Run» of a Script node of the saved flow; follow the run with GET /runs/{id}
   // `check`: a Bayesian model node's prior predictive check, a trial of its own (the same route, {"check": "prior_predictive"})
   const runNode = (flowId: number, nodeId: string, check?: 'prior_predictive') =>
-    apiFetch<{ run_id: number }>(`/scripting/flows/${flowId}/nodes/${encodeURIComponent(nodeId)}/run`,
-      { method: 'POST', ...(check ? { body: { check } } : {}) })
+    trackRun({ kind: 'flow', id: flowId }, apiFetch<{ run_id: number }>(`/scripting/flows/${flowId}/nodes/${encodeURIComponent(nodeId)}/run`,
+      { method: 'POST', ...(check ? { body: { check } } : {}) }))
   const outputs = (flowId: number) => apiFetch<ScriptOutputs>(`/scripting/flows/${flowId}/outputs`)
   // files: the paths of the node's files, the modules its code may import
   const lint = (environmentId: number, path: string, content: string, files: string[]) =>

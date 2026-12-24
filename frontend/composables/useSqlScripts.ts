@@ -141,8 +141,8 @@ export function useSqlScripts() {
     export: (body: { sql: string; format: 'csv' | 'xlsx'; engine?: string | null; script_id?: number | null; connection_id?: number | null }) =>
       apiFetch<{ task_id: string; filename: string }>('/sql-scripts/export', { method: 'POST', body }),
     // writing the datasource from the saved version, its writes, its schedule
-    refresh: (id: number) => apiFetch<SqlScriptRun>(`/sql-scripts/${id}/refresh`, { method: 'POST' }),
-    runs: (id: number, limit = 10) => apiFetch<SqlScriptRun[]>(`/sql-scripts/${id}/runs`, { query: { limit } }),
+    refresh: (id: number) => trackRun({ kind: 'sql', id }, apiFetch<SqlScriptRun>(`/sql-scripts/${id}/refresh`, { method: 'POST' })),
+    runs: (id: number, limit = 10) => readRuns({ kind: 'sql', id }, apiFetch<SqlScriptRun[]>(`/sql-scripts/${id}/runs`, { query: { limit } })),
     setSchedule: (id: number, cron: string) =>
       apiFetch<SqlScriptDetail>(`/sql-scripts/${id}/schedule`, { method: 'PUT', body: { cron } }),
   }

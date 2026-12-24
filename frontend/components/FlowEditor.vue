@@ -17,6 +17,7 @@ import { removedByDeleteKey, focusNodeOf, focusOnCanvas } from '~/composables/no
 import { createLooks } from '~/composables/waits'
 import { knownError } from '~/composables/knownErrors'
 import { failedNodeId } from '~/composables/failedStep'
+import { failureLed } from '~/composables/runsInFlight'
 import { useAuth } from '~/composables/useAuth'
 import { usePreviewSlots, isSuperseded } from '~/composables/usePreviewSlots'
 import { useFlowPresence } from '~/composables/useFlowPresence'
@@ -1328,7 +1329,7 @@ onMounted(async () => {
     const known = flowSeenInLists(flowId.value, window.history.state?.back)
     if (known) adoptHead(known)
   }
-  void openFlow().then(refreshIfMoved)
+  void openFlow().then(() => { refreshIfMoved(); pointAtFailure() })
   // side by side, one round trip instead of five in a row: the app's settings (the
   // automatic development sample must be known BEFORE the first preview), the operations,
   // the projects' list (the toolbar's selector AND the run dialog), the catalog, who is here
@@ -3698,6 +3699,24 @@ function fail(ends: string[], error: string | null | undefined) {
   const token = pollToken
   setTimeout(() => { if (token === pollToken) mark() }, going.at(id))
 }
+/** Opened from «Go to the failed node», said on another page: that step is marked, chosen and in view. */
+function pointAtFailure() {
+  const led = failureLed.value
+  if (!led || led.flow !== flowId.value || opening.value !== 'ready') return
+  failureLed.value = null
+  const id = failedNodeId(getNodes.value, getEdges.value, outputNodes().map((n) => n.id), led.error)
+  // the published version failed, and the canvas has gone past it: the step in that place is shown, and not
+  // said to be broken; what happened is said either way, since the notice that led here has gone
+  const past = led.published && hasUnpublished.value
+  setStatus(t(past ? 'runsLive.failedPast' : id ? 'runsLive.failedHere' : 'runsLive.failedNowhere', { error: knownError(led.error, t) }), 'error', !!id && !past)
+  if (!id) return
+  if (!past) failedNodes.set(id, led.error)
+  selectedId.value = id
+  refreshForNode(id)
+  nextTick(() => selectOnCanvas(id))
+  setTimeout(() => { if (!editorGone) revealNode(id) }, 750) // once the flow has its place
+}
+watch(failureLed, pointAtFailure)
 onNodeDragStart(() => wave?.stop())
 /** Follows a run to its end: the edges move meanwhile. */
 async function following<T>(poll: () => Promise<T>): Promise<T> {
@@ -3806,7 +3825,7 @@ async function executeOrchestration() {
   pollToken++
   failedNodes.clear()
   try {
-    const { run_id } = await flowsApi.runNow(flowId.value!, 'development', runsDraft(!observerOnly.value, hasUnpublished.value, gitManaged.value))
+    const { run_id } = await flowsApi.runNow(flowId.value!, 'development', runsDraft(!observerOnly.value, hasUnpublished.value, gitManaged.value), flowName.value)
     setStatus(t('flowEditor.orchestrationStarted'), 'busy')
     void following(() => pollOrchestration(run_id))
   } catch (e) {

@@ -383,7 +383,7 @@ async function copyLink(to: string) {
 async function runFlow(h: SearchHit) {
   if (!(await confirmAction(t('palette.runAsk', { name: h.name })))) return
   try {
-    const run = await flows.runNow(h.id, 'production')
+    const run = await flows.runNow(h.id, 'production', false, h.name)
     toast.success(t('palette.runStarted', { name: h.name, id: run.run_id }))
   } catch (e) {
     const why = errMessage(e) // never published, not allowed: the gateway says which

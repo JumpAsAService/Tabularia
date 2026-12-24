@@ -403,8 +403,8 @@ export function useSemanticModels() {
     check: (id: number, body: SemanticCheckAsk, signal?: AbortSignal) =>
       apiFetch<SemanticChecked>(`/semantic-models/${id}/check`, { method: 'POST', body, signal }),
     /** writes the published version's wide table now (RUN); the run is followed with `runs` */
-    run: (id: number) => apiFetch<SemanticRun>(`/semantic-models/${id}/run`, { method: 'POST' }),
-    runs: (id: number, limit = 10) => apiFetch<SemanticRun[]>(`/semantic-models/${id}/runs`, { query: { limit } }),
+    run: (id: number) => trackRun({ kind: 'model', id }, apiFetch<SemanticRun>(`/semantic-models/${id}/run`, { method: 'POST' })),
+    runs: (id: number, limit = 10) => readRuns({ kind: 'model', id }, apiFetch<SemanticRun[]>(`/semantic-models/${id}/runs`, { query: { limit } })),
     setSchedule: (id: number, cron: string) =>
       apiFetch<SemanticModelDetail>(`/semantic-models/${id}/schedule`, { method: 'PUT', body: { cron } }),
     /** puts that version's model into the draft; what is published stays as it was */

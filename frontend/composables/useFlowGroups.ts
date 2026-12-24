@@ -178,12 +178,12 @@ export function useFlowGroups() {
     duplicate: (id: number) => apiFetch<FlowGroupDetail>(`/flow-groups/${id}/duplicate`, { method: 'POST' }),
 
     runNow: (id: number) =>
-      apiFetch<{ status: string; flow_group_id: number; run_id: number }>(`/flow-groups/${id}/run-now`, { method: 'POST' }),
+      trackRun({ kind: 'group', id }, apiFetch<{ status: string; flow_group_id: number; run_id: number }>(`/flow-groups/${id}/run-now`, { method: 'POST' })),
 
     /** empty cron = not scheduled */
     setSchedule: (id: number, cron: string) =>
       apiFetch<FlowGroupDetail>(`/flow-groups/${id}/schedule`, { method: 'PUT', body: { cron } }),
 
-    runs: (id: number) => apiFetch<FlowGroupRun[]>(`/flow-groups/${id}/runs`),
+    runs: (id: number) => readRuns({ kind: 'group', id }, apiFetch<FlowGroupRun[]>(`/flow-groups/${id}/runs`)),
   }
 }

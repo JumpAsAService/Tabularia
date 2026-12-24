@@ -5,7 +5,7 @@ import ApiTokensDialog from '~/components/ui/ApiTokensDialog.vue'
 import PasswordDialog from '~/components/ui/PasswordDialog.vue'
 import GridKeys from '~/components/ui/GridKeys.vue'
 import GoLetters from '~/components/ui/GoLetters.vue'
-import AgentPill from '~/components/agent/AgentPill.vue'
+import RunBeacon from '~/components/ui/RunBeacon.vue'
 import { useKeyHelp } from '~/composables/useKeyHelp'
 import { useAppInfo } from '~/composables/useAppInfo'
 import { useScriptingEditor } from '~/composables/useScripting'
@@ -316,8 +316,8 @@ onMounted(async () => {
       <GoLetters :items="letters" :home="{ key: 'h', label: t('nav.home') }" :row="bar" />
 
       <span class="spacer" />
-      <!-- the Assistant still at work, or just done, while one is on another page -->
-      <AgentPill />
+      <!-- the runs started from here, and the Assistant, still at work or just done while one is on another page -->
+      <RunBeacon assistant />
       <GlobalSearch />
       <MemoryGauge />
       <!-- every key of the app and of this page; «?» opens it too -->

@@ -394,6 +394,7 @@ async function follow(runId: number) {
     delay = nextPause(delay, since, 5000)
     if (pageGone || following !== runId) return
     await loadRuns()
+    if (pageGone) return // how it ends is told where one is now (RunsHost.vue)
     const r = runs.value.find((x) => x.run_id === runId)
     if (!r || r.status === 'SUCCESS' || r.status === 'FAILURE') {
       following = null

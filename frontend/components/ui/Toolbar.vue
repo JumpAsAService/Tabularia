@@ -3,6 +3,7 @@ import BrandMark from '~/components/ui/BrandMark.vue'
 import CopyMark from '~/components/ui/CopyMark.vue'
 import HelpMark from '~/components/ui/HelpMark.vue'
 import FlowCheck from '~/components/ui/FlowCheck.vue'
+import RunBeacon from '~/components/ui/RunBeacon.vue'
 import type { FlowCheck as Check } from '~/composables/flowOpening'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -208,6 +209,7 @@ const statusIcon = computed(() => {
 
     <!-- navigation: INSIDE the bar, so it never covers the run's state -->
     <span class="sep" />
+    <RunBeacon />
     <MemoryGauge compact />
     <span class="sep" />
     <NuxtLink :to="projectId ? `/explore?folder=${projectId}` : '/explore'" class="navbtn"><ArrowLeft :size="13" /> {{ $t('nav.explore') }}</NuxtLink>
