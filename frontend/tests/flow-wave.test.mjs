@@ -76,8 +76,8 @@ test('the wave plays only for who is looking and wants motion; the tick is there
   assert.match(f, /setTimeout\(\(\) => tick\(\[id\]\)/)
   assert.match(f, /onNodeDragStart\(\(\) => wave\?\.stop\(\)\)/) // a copy of an edge would stay where the edge was
   assert.match(editor, /if \(added\.length && canvasEl\.value && !reducedMotion\(\)\)/)
-  const lineage = read('pages/lineage.vue')
-  assert.match(lineage, /if \(path && n !== before && canvas\.value && !window\.matchMedia\('\(prefers-reduced-motion: reduce\)'\)\.matches\)/)
+  const lineage = read('components/LineageMap.vue') // the map of pages/lineage.vue
+  assert.match(lineage, /if \(path && n !== before && root\.value && !window\.matchMedia\('\(prefers-reduced-motion: reduce\)'\)\.matches\)/)
   assert.match(lineage, /@node-drag-start="wave\?\.stop\(\)"/)
   assert.doesNotMatch(lineage, /animated:/) // DESIGN.md «Motion»: nothing moves for ever
 })

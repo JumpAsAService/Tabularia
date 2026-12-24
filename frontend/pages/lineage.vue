@@ -4,36 +4,29 @@
 // nothing loads until the user searches an object and applies it, or asks for the
 // whole graph: with many objects the whole graph is the heavy case, not the start.
 // The graph shows upstream (where the data comes from) and downstream (who breaks if I
-// touch it). It is rendered with Vue Flow (client-only), a layered layout.
-import { ref, computed, watch, nextTick } from 'vue'
-import { VueFlow, useVueFlow, Handle, Position } from '@vue-flow/core'
-import type { Node, Edge } from '@vue-flow/core'
-import { Background } from '@vue-flow/background'
-import { Controls } from '@vue-flow/controls'
+// touch it). The whole graph is read once and cut in the browser (composables/lineageGraph.ts),
+// and drawn as a map (components/LineageMap.vue).
+import { ref, shallowRef, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import {
   Share2, Workflow, Database, Plug, CloudUpload, HardDriveDownload, Search,
   AlertTriangle, Clock, ExternalLink, X, Crosshair, Server, FileCode2, DatabaseSearch, NotebookPen, Rows3,
-  Container as ContainerIcon, Mail, Braces, RadioReceiver, Cuboid,
+  Container as ContainerIcon, Mail, Braces, RadioReceiver, Cuboid, RefreshCw, ArrowLeft,
 } from 'lucide-vue-next'
-import { useApi, errMessage, type LineageGraph, type LineageNode, type LineageEdge } from '~/composables/useApi'
+import { useApi, errMessage, type LineageGraph, type LineageNode } from '~/composables/useApi'
 import { useSearch, type SearchHit } from '~/composables/useSearch'
 import { useFolderPaths } from '~/composables/useFolderPaths'
 import { useI18n } from 'vue-i18n'
 import { useFormat } from '~/composables/useFormat'
-import { playWave, spreadFrom } from '~/composables/flowWave'
+import { useLineageReading } from '~/composables/lineageReading'
+import { lineageSubgraph, lineageImpact, LINEAGE_LOCAL_MAX, type LineageView } from '~/composables/lineageGraph'
 
 definePageMeta({ layout: 'shell', fluid: true })
 
 const api = useApi()
 const searchApi = useSearch()
 const folderPaths = useFolderPaths()
-const { fitView, findNode, findEdge } = useVueFlow()
 const { t } = useI18n()
 const fmtx = useFormat()
-
-const graph = ref<LineageGraph>({ nodes: [], edges: [] })
-const loading = ref(false)
-const error = ref('')
 
 // selection: central object + walking parameters
 type CenterType = 'flow' | 'datasource' | 'connection' | 'script' | 'sql' | 'notebook' | 'group' | 'dataapi' | 'semantic'
@@ -131,6 +124,8 @@ function apply() {
   if (!chosen.value) return
   showingAll.value = false
   selected.value = null
+  trail.value = []
+  restore.value = null
   centerType.value = chosen.value.type
   centerId.value = chosen.value.id
 }
@@ -157,43 +152,6 @@ function neighbors(dir: 'up' | 'down'): LineageNode[] {
 const upstream = computed(() => neighbors('up'))
 const downstream = computed(() => neighbors('down'))
 
-// ── layered layout (longest path from the roots) ────────────────────────────────
-// distance between the levels (horizontal) and between the nodes of one level
-// (vertical). COL_W a bit more than the node's width (180px) → close columns.
-const COL_W = 210
-const ROW_H = 80
-function layout(nodes: LineageNode[], edges: LineageEdge[]): Map<string, { x: number; y: number }> {
-  const layer = new Map<string, number>()
-  nodes.forEach((n) => layer.set(n.id, 0))
-  const outs = new Map<string, string[]>()
-  edges.forEach((e) => outs.set(e.source, [...(outs.get(e.source) ?? []), e.target]))
-  // longest-path relaxation, limited iterations (robust to orchestrate cycles)
-  for (let i = 0; i < nodes.length; i++) {
-    let changed = false
-    for (const e of edges) {
-      const s = layer.get(e.source) ?? 0
-      if ((layer.get(e.target) ?? 0) < s + 1) {
-        layer.set(e.target, s + 1)
-        changed = true
-      }
-    }
-    if (!changed) break
-  }
-  // groups by level and stacks vertically
-  const byLayer = new Map<number, string[]>()
-  nodes.forEach((n) => {
-    const l = layer.get(n.id) ?? 0
-    byLayer.set(l, [...(byLayer.get(l) ?? []), n.id])
-  })
-  const pos = new Map<string, { x: number; y: number }>()
-  for (const [l, ids] of byLayer) {
-    ids.forEach((id, i) => {
-      pos.set(id, { x: l * COL_W, y: i * ROW_H - ((ids.length - 1) * ROW_H) / 2 })
-    })
-  }
-  return pos
-}
-
 // ── nodes/edges really shown (after the kind filters) ──────────────
 const shownNodes = computed(() => graph.value.nodes.filter((n) => enabledTypes.value.has(n.type)))
 const shownEdges = computed(() => {
@@ -206,113 +164,144 @@ const problems = computed(() => {
   const stale = shownNodes.value.filter((n) => n.meta?.stale).length
   const restricted = shownNodes.value.filter((n) => n.restricted).length
   const neverRun = shownNodes.value.filter((n) => n.meta?.never_run).length
-  return { stale, restricted, neverRun, total: stale + restricted }
+  const failed = shownNodes.value.filter((n) => n.meta?.last_run_status === 'FAILURE').length
+  return { stale, restricted, neverRun, failed, total: stale + restricted + failed }
 })
+/** The graph as drawn, after the kind filters, and the view it is for. */
+const shown = computed(() => ({
+  graph: { nodes: shownNodes.value, edges: shownEdges.value },
+  key: `${source.value.key}|${[...enabledTypes.value].sort().join()}`,
+  view: restore.value,
+  refit: refit.value,
+}))
+/** The view to land on again (the way back to the whole graph), and a count of «show it all again». */
+const restore = shallowRef<LineageView | null>(null)
+const refit = ref(0)
+const folderName = (folder: number) => folderPaths.pathOf(folder)?.split(' › ').pop()
 
-// ── translating graph → Vue Flow nodes/edges ───────────────────────────────────
-const rfNodes = computed<Node[]>(() => {
-  const pos = layout(shownNodes.value, shownEdges.value)
-  return shownNodes.value.map((n) => ({
-    id: n.id,
-    type: 'default',
-    position: pos.get(n.id) ?? { x: 0, y: 0 },
-    data: { node: n },
-    class: [
-      'ln-node',
-      `ln-${n.type}`,
-      n.restricted ? 'ln-restricted' : '',
-      n.id === centerNodeId.value ? 'ln-center' : '',
-    ].join(' '),
-    sourcePosition: 'right' as any,
-    targetPosition: 'left' as any,
-  }))
+
+// ── the graph (composables/lineageReading.ts) ──
+// What is shown answers at once, from the last reading; how old it is, is said on the canvas.
+const { full, source, asked, remote, behind, reading, error: readError, readAt, readAgain, readIfOld, recall } = useLineageReading({
+  read: (cut) => api.lineage(cut),
+  message: errMessage,
+  centerType, centerId, center: centerNodeId, direction, depth, showingAll,
 })
-const rfEdges = computed<Edge[]>(() =>
-  shownEdges.value.map((e, i) => {
-    const m = EDGE_META.value[e.kind]
-    return {
-      id: `e${i}`,
-      source: e.source,
-      target: e.target,
-      label: m?.label ?? e.kind,
-      style: { stroke: m?.color ?? '#8b93a7', strokeWidth: 1.8, strokeDasharray: m?.dashed ? '5 5' : undefined },
-      // the label is TEXT: the edge's colour mixed with the theme's text as much as AA needs
-      labelStyle: { fill: `color-mix(in srgb, ${m?.color ?? '#8b93a7'} var(--enc-text-mix), var(--text))`, fontSize: 10, fontWeight: 600 },
-      labelBgStyle: { fill: 'var(--panel)', fillOpacity: 0.85 },
-    } as Edge
-  }),
-)
+const graph = computed(() => source.value.graph)
+const loading = computed(() => asked.value && reading.value && !graph.value.nodes.length)
+const error = computed(() => {
+  if (!asked.value || loading.value) return ''
+  if ((!graph.value.nodes.length || behind.value) && readError.value) return readError.value
+  // picked from the search, and not in the graph even read again
+  if (full.value && centerNodeId.value && !remote.value && !graph.value.nodes.length) return t('lineageMap.notFound')
+  return ''
+})
+const onVisible = () => { if (!document.hidden) readIfOld() }
+onMounted(() => {
+  recall()
+  document.addEventListener('visibilitychange', onVisible)
+})
+onBeforeUnmount(() => document.removeEventListener('visibilitychange', onVisible))
 
-// ── loading ──────────────────────────────────────────────────────────────
-async function load() {
-  if (!centerNodeId.value && !showingAll.value) {
-    graph.value = { nodes: [], edges: [] }  // nothing asked for yet
-    return
-  }
-  loading.value = true
-  error.value = ''
-  try {
-    if (centerType.value && centerId.value != null) {
-      graph.value = await api.lineage({
-        type: centerType.value, id: centerId.value, direction: direction.value, depth: depth.value,
-      })
-    } else {
-      graph.value = await api.lineage()
-    }
-    await nextTick()
-    setTimeout(() => fitView({ padding: 0.2 }), 50)
-  } catch (e) {
-    error.value = errMessage(e)
-    graph.value = { nodes: [], edges: [] }
-  } finally {
-    loading.value = false
-  }
-}
-
+// ── moving the centre, and going back ──
+const map = ref<{ viewNow: () => LineageView; focusNode: (id: string) => boolean } | null>(null)
+const readButton = ref<HTMLButtonElement | null>(null)
+/** A step back: an object, or (type null) the whole graph as it was looked at. */
+type Step = { type: CenterType; id: number; label: string } | { type: null; view?: LineageView }
+const trail = ref<Step[]>([])
+const stepName = (s: Step) => (s.type ? s.label : t('lineage.wholeGraph'))
 function pick(n: LineageNode) {
   const prefix = n.id.split(':')[0]
   const type = (Object.keys(NODE_PREFIX) as CenterType[]).find((k) => NODE_PREFIX[k] === prefix)
-  if (!type) return
+  if (!type || n.id === centerNodeId.value) return
+  const from: Step | null = centerType.value && centerId.value != null
+    ? { type: centerType.value, id: centerId.value, label: centerLabel.value ?? '' }
+    : showingAll.value ? { type: null, view: map.value?.viewNow() } : null
+  if (from) trail.value = [...trail.value.slice(-19), from]
+  restore.value = null
   showingAll.value = false
   centerType.value = type
   centerId.value = Number(n.id.split(':')[1])
 }
+async function goBack(e: MouseEvent) {
+  const last = trail.value.pop()
+  if (!last) return
+  selected.value = null
+  restore.value = last.type ? null : last.view ?? null
+  showingAll.value = !last.type
+  centerType.value = last.type
+  centerId.value = last.type ? last.id : null
+  // from the keyboard, when the button leaves with the last step, the focus goes to the centre
+  if (e.detail || trail.value.length) return
+  await nextTick()
+  await nextTick()
+  if (!centerNodeId.value || !map.value?.focusNode(centerNodeId.value)) readButton.value?.focus()
+}
 function showAll() {
+  const again = showingAll.value
   centerType.value = null
   centerId.value = null
   selected.value = null
+  trail.value = []
+  restore.value = null
   showingAll.value = true
-  load()
+  if (again) {
+    refit.value++
+    readAgain()
+  }
 }
 
-// click on a node → opens the detail panel (recentring is an action there)
-function onNodeClick(ev: any) {
-  const n: LineageNode | undefined = ev?.node?.data?.node
-  if (n) selected.value = n
+// ── the panel ──
+const detail = ref<HTMLElement | null>(null)
+let openedAt = 0
+async function onSelect(n: LineageNode, byKey: boolean) {
+  selected.value = n
+  openedAt = byKey ? 0 : performance.now()
+  if (!byKey) return
+  await nextTick()
+  detail.value?.focus({ preventScroll: true })
+}
+function closeDetail() {
+  const id = selected.value?.id
+  const inside = detail.value?.contains(document.activeElement)
+  selected.value = null
+  if (inside && id) map.value?.focusNode(id)
+}
+/** A slow double click: the panel is there by the second one, which still means the node under it. */
+function onPanelClick(e: MouseEvent) {
+  if (e.detail < 2 || !selected.value || performance.now() - openedAt > 600) return
+  e.stopPropagation()
+  onRecenter(selected.value)
 }
 
-// The chosen node's path: what it comes from and what follows from it stay as they are, the rest
-// steps back. The path is lit outwards from the node, one step at a time, once (composables/flowWave.ts).
-// Written on what Vue Flow holds, not in `rfNodes`: made again, they would lose where a node was dragged.
-const canvas = ref<HTMLElement | null>(null)
-let wave: ReturnType<typeof playWave> | undefined
-watch([selected, rfNodes, rfEdges], async ([n], [before]) => {
-  wave?.stop()
-  await nextTick() // Vue Flow has the graph as it is now
-  const edges = rfEdges.value.map(({ id, source, target }) => ({ id, source, target }))
-  const path = n && shownNodes.value.some((x) => x.id === n.id) ? spreadFrom(edges, n.id) : null
-  const mark = (el: { class?: unknown } | undefined, off: boolean) => {
-    if (el) el.class = `${String(el.class ?? '').replace(' ln-off', '')}${off ? ' ln-off' : ''}`
-  }
-  for (const { id } of rfNodes.value) mark(findNode(id), !!path && !path.nodes.has(id))
-  for (const { id } of edges) mark(findEdge(id), !!path && !path.edges.has(id))
-  if (path && n !== before && canvas.value && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    wave = playWave(canvas.value, path, 'var(--accent)')
-  }
-}, { flush: 'post' })
+// what a screen reader is told when the view or its reading changes
+const said = ref('')
+const viewSaid = computed(() => {
+  if (!asked.value || behind.value || !graph.value.nodes.length) return ''
+  const n = shownNodes.value.length
+  return centerNodeId.value
+    ? t('lineageMap.saidCentre', { name: centerLabel.value ?? '', n }, n)
+    : t('lineageMap.saidAll', { n }, n)
+})
+watch(viewSaid, (text) => { if (text) said.value = text })
+const readText = computed(() => (!readAt.value
+  ? t('lineageMap.refresh')
+  : t(readError.value ? 'lineageMap.failed' : 'lineageMap.readAt', { time: fmtx.dateTime(readAt.value) })))
+async function onReadAgain() {
+  if (reading.value) return
+  said.value = ''
+  await readAgain()
+  said.value = readError.value ? `${readText.value}. ${readError.value}` : readText.value
+}
 
 // the panel's actions: recentre on the node, or open it in its tool
 function recenterOn(n: LineageNode) {
+  pick(n)
+}
+// a double click on the map does the same, and leaves the map clear
+function onRecenter(n: LineageNode) {
+  if (!canRecenter(n)) return
+  selected.value = null
   pick(n)
 }
 function openNode(n: LineageNode) {
@@ -344,50 +333,35 @@ function restrictedLabel(n: LineageNode) {
 }
 
 // blast radius: everything DOWNSTREAM of the node along the data's flow
-// (read/publish/write), not limited to the current view: the node's downstream graph
-// (8 hops, the most the gateway gives) is asked for when its panel opens
-const DATA_KINDS = new Set(['read', 'publish', 'write'])
-const impactGraph = ref<LineageGraph | null>(null)
-watch(selected, async (n) => {
+// (read/publish/write), not limited to the current view: cut from the whole graph (8 hops, the
+// most the gateway gives), or asked for when the graph is too big to be kept here
+const impactGraph = shallowRef<LineageGraph | null>(null)
+watch([selected, full], async ([n]) => {
   impactGraph.value = null
   const prefix = n?.id.split(':')[0]
   const type = (Object.keys(NODE_PREFIX) as CenterType[]).find((k) => NODE_PREFIX[k] === prefix)
   if (!n || n.restricted || !type) return
+  if (full.value && full.value.nodes.length <= LINEAGE_LOCAL_MAX) {
+    impactGraph.value = lineageSubgraph(full.value, n.id, 'downstream', 8)
+    return
+  }
   try {
     const g = await api.lineage({ type, id: Number(n.id.split(':')[1]), direction: 'downstream', depth: 8 })
     if (selected.value?.id === n.id) impactGraph.value = g
   } catch { /* the panel shows no impact */ }
 })
-function impactOf(n: LineageNode, full: LineageGraph) {
-  const down = new Map<string, string[]>()
-  for (const e of full.edges) {
-    if (DATA_KINDS.has(e.kind)) down.set(e.source, [...(down.get(e.source) ?? []), e.target])
-  }
-  const seen = new Set<string>()
-  const queue = [...(down.get(n.id) ?? [])]
-  while (queue.length) {
-    const id = queue.shift()!
-    if (seen.has(id)) continue
-    seen.add(id)
-    for (const nx of down.get(id) ?? []) if (!seen.has(nx)) queue.push(nx)
-  }
-  const byType = (t: string) =>
-    full.nodes.filter((x) => seen.has(x.id) && x.type === t).length
-  return {
-    flows: byType('flow'),
-    datasources: byType('datasource'),
-    sinks: byType('db_sink') + byType('s3_sink') + byType('sftp_sink') + byType('email_sink'),
-    total: seen.size,
-  }
-}
-const impact = computed(() => (selected.value && impactGraph.value ? impactOf(selected.value, impactGraph.value) : null))
+const impact = computed(() => (selected.value && impactGraph.value ? lineageImpact(selected.value.id, impactGraph.value) : null))
 
-watch([centerType, centerId, direction, depth], load)
-
+// a new reading: what is open in the panel is read from it
+watch(full, (g) => {
+  if (selected.value && g) selected.value = g.nodes.find((n) => n.id === selected.value!.id) ?? null
+})
 
 const centerLabel = computed(() =>
-  graph.value.nodes.find((n) => n.id === centerNodeId.value)?.label ?? null,
+  (graph.value.nodes.find((n) => n.id === centerNodeId.value) ?? full.value?.nodes.find((n) => n.id === centerNodeId.value))?.label ?? null,
 )
+const RUN_WORDS: Record<string, string> = { SUCCESS: 'lineageMap.runOk', FAILURE: 'lineageMap.runFailed', PENDING: 'lineageMap.runGoing', STARTED: 'lineageMap.runGoing' }
+const runWord = (status: string) => (RUN_WORDS[status] ? t(RUN_WORDS[status]!) : status)
 function nodeIcon(t: string) {
   return NODE_META.value[t]?.icon ?? Database
 }
@@ -443,7 +417,7 @@ function nodeIcon(t: string) {
           <input v-model.number="depth" type="range" min="1" max="8" class="ln-range" />
         </div>
 
-        <div v-if="centerNodeId" class="ln-block">
+        <div v-if="centerNodeId && !behind" class="ln-block">
           <label class="ln-label">{{ $t('lineage.upstream') }} <span class="muted">({{ upstream.length }})</span></label>
           <div class="ln-neigh">
             <span v-for="n in upstream" :key="n.id" class="ln-chip" :class="`c-${n.type}`">
@@ -461,8 +435,9 @@ function nodeIcon(t: string) {
         </div>
 
         <!-- health / problems in the graph shown -->
-        <div v-if="problems.total || problems.neverRun" class="ln-block ln-problems">
+        <div v-if="!behind && (problems.total || problems.neverRun)" class="ln-block ln-problems">
           <label class="ln-label"><AlertTriangle :size="12" /> {{ $t('lineage.health') }}</label>
+          <span v-if="problems.failed" class="ln-prob restr"><AlertTriangle :size="12" /> {{ $t('lineageMap.failedRuns', { n: problems.failed }, problems.failed) }}</span>
           <span v-if="problems.stale" class="ln-prob stale"><Clock :size="12" /> {{ $t('lineage.staleItems', { n: problems.stale }) }}</span>
           <span v-if="problems.neverRun" class="ln-prob never"><AlertTriangle :size="12" /> {{ $t('lineage.neverRunItems', { n: problems.neverRun }) }}</span>
           <span v-if="problems.restricted" class="ln-prob restr"><AlertTriangle :size="12" /> {{ $t('lineage.unresolvedRefs', { n: problems.restricted }) }}</span>
@@ -497,46 +472,41 @@ function nodeIcon(t: string) {
       </aside>
 
       <!-- canvas -->
-      <div ref="canvas" class="ln-canvas">
-        <div v-if="error" class="ln-msg err">{{ error }}</div>
-        <div v-else-if="loading" class="ln-msg muted">{{ $t('lineage.computingGraph') }}</div>
+      <div class="ln-canvas" :class="{ behind }">
+        <div v-if="error" class="ln-msg err" role="alert">{{ error }}</div>
+        <div v-else-if="loading || (behind && reading)" class="ln-msg muted" :class="{ late: behind }">{{ $t('lineage.computingGraph') }}</div>
         <div v-else-if="!centerNodeId && !showingAll" class="ln-msg muted">{{ $t('lineage.pickHint') }}</div>
-        <div v-else-if="!graph.nodes.length" class="ln-msg muted">{{ $t('lineage.noElements') }}</div>
-        <ClientOnly>
-          <VueFlow
-            :nodes="rfNodes"
-            :edges="rfEdges"
-            :nodes-draggable="true"
-            :nodes-connectable="false"
-            :elements-selectable="true"
-            fit-view-on-init
-            :min-zoom="0.2"
-            @node-click="onNodeClick"
-            @node-drag-start="wave?.stop()"
-            @pane-click="selected = null"
-          >
-            <template #node-default="{ data }">
-              <Handle type="target" :position="Position.Left" />
-              <div class="ln-inner">
-                <component :is="nodeIcon(data.node.type)" :size="14" class="ln-ic" />
-                <div class="ln-txt">
-                  <span class="ln-name">{{ data.node.label }}</span>
-                  <span class="ln-meta">{{ NODE_META[data.node.type]?.label }}<template v-if="data.node.kind"> · {{ data.node.kind }}</template></span>
-                </div>
-                <span v-if="data.node.meta?.stale" class="ln-badge stale" :title="data.node.meta?.stale_reason === 'upstream' ? $t('lineage.staleInherited') : $t('lineage.staleDataNewer')"><Clock :size="11" /></span>
-                <span v-else-if="data.node.meta?.never_run" class="ln-badge never" :title="$t('lineage.neverRun')"><AlertTriangle :size="11" /></span>
-                <span v-else-if="data.node.restricted" class="ln-badge restr" :title="$t('lineage.unresolvedRefTitle')"><AlertTriangle :size="11" /></span>
-              </div>
-              <Handle type="source" :position="Position.Right" />
-            </template>
-            <Background pattern-color="var(--edge)" :gap="18" />
-            <Controls />
-          </VueFlow>
-        </ClientOnly>
+        <div v-else-if="!graph.nodes.length && !reading" class="ln-msg muted">{{ $t('lineage.noElements') }}</div>
+        <LineageMap
+          ref="map"
+          :shown="shown"
+          :center-id="centerNodeId"
+          :selected="selected"
+          :node-meta="NODE_META"
+          :edge-meta="EDGE_META"
+          :folder-name="folderName"
+          @select="onSelect"
+          @deselect="selected = null"
+          @recenter="onRecenter"
+        />
+
+        <div v-if="asked && (readAt || behind)" class="ln-bar" :class="{ beside: selected }">
+          <Transition name="ln-back">
+            <button v-if="trail.length" class="ln-back" :title="$t('lineageMap.back', { name: stepName(trail[trail.length - 1]) })" :aria-label="$t('lineageMap.back', { name: stepName(trail[trail.length - 1]) })" @click="goBack">
+              <ArrowLeft :size="13" /> <span>{{ stepName(trail[trail.length - 1]) }}</span>
+            </button>
+          </Transition>
+          <!-- aria-disabled, not disabled: a disabled button drops the focus -->
+          <button ref="readButton" class="ln-read" :class="{ failed: readError }" :aria-disabled="reading" :title="readError ? `${readText} · ${readError}` : `${readText} · ${$t('lineageMap.refresh')}`" :aria-label="`${readText} · ${$t('lineageMap.refresh')}`" @click="onReadAgain">
+            <span>{{ readText }}</span>
+            <RefreshCw :size="12" :class="{ 'ln-spin': reading }" />
+          </button>
+        </div>
+        <p class="ln-said" role="status">{{ said }}</p>
 
         <!-- the selected node's detail panel -->
-        <div v-if="selected" class="ln-detail">
-          <button class="ln-detail-x" :title="$t('lineage.close')" :aria-label="$t('lineage.close')" @click="selected = null"><X :size="14" /></button>
+        <div v-if="selected" ref="detail" class="ln-detail" role="region" tabindex="-1" :aria-label="selected.label" @click.capture="onPanelClick" @keydown.esc="closeDetail">
+          <button class="ln-detail-x" :title="$t('lineage.close')" :aria-label="$t('lineage.close')" @click="closeDetail"><X :size="14" /></button>
           <div class="ln-detail-head">
             <component :is="nodeIcon(selected.type)" :size="16" :style="{ color: NODE_META[selected.type]?.color }" />
             <div>
@@ -556,7 +526,7 @@ function nodeIcon(t: string) {
           <dl class="ln-detail-meta">
             <template v-if="selected.type === 'flow'">
               <dt>{{ $t('lineage.engine') }}</dt><dd>{{ selected.meta?.engine ?? '—' }}</dd>
-              <dt>{{ $t('lineage.lastRun') }}</dt><dd>{{ selected.meta?.last_run_status ?? $t('lineage.never') }} · {{ fmtDate(selected.meta?.last_run_at) }}</dd>
+              <dt>{{ $t('lineage.lastRun') }}</dt><dd>{{ selected.meta?.last_run_status ? runWord(selected.meta.last_run_status) : $t('lineage.never') }} · {{ fmtDate(selected.meta?.last_run_at) }}</dd>
               <dt>{{ $t('lineage.scheduled') }}</dt><dd>{{ selected.meta?.scheduled ? $t('lineage.yes') : $t('lineage.no') }}</dd>
             </template>
             <template v-else-if="selected.type === 'datasource'">
@@ -646,7 +616,7 @@ function nodeIcon(t: string) {
 .page-head { display: flex; align-items: baseline; gap: 12px; }
 .sub { font-size: 12.5px; }
 
-.ln-body { display: flex; gap: 12px; flex: 1; min-height: 0; }
+.ln-body { display: flex; gap: 12px; flex: 1; min-height: 460px; }
 .ln-side {
   width: 290px;
   flex-shrink: 0;
@@ -654,6 +624,8 @@ function nodeIcon(t: string) {
   flex-direction: column;
   gap: 12px;
   overflow-y: auto;
+  /* the column scrolls inside itself: however long its lists, the map keeps the window's height */
+  contain: size;
 }
 .ln-block {
   background: var(--panel);
@@ -735,15 +707,6 @@ function nodeIcon(t: string) {
 .ln-prob.never { color: var(--muted); }
 .ln-prob.restr { color: var(--danger); }
 
-/* health badges on the graph's nodes */
-:deep(.ln-badge) {
-  flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
-  width: 18px; height: 18px; border-radius: 5px;
-}
-:deep(.ln-badge.stale) { color: color-mix(in srgb, #d97706 var(--enc-text-mix), var(--text)); background: rgba(217, 119, 6, 0.14); }
-:deep(.ln-badge.never) { color: var(--muted); background: var(--panel-2); }
-:deep(.ln-badge.restr) { color: var(--danger); background: rgba(255, 107, 107, 0.14); }
-
 /* detail panel */
 .ln-detail {
   position: absolute; top: 12px; right: 12px; z-index: 8;
@@ -781,45 +744,39 @@ function nodeIcon(t: string) {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   overflow: hidden;
+  container-type: inline-size;
 }
 .ln-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 5; pointer-events: none; }
 .ln-msg.err { color: var(--danger); }
 
-/* graph nodes */
-:deep(.ln-node) {
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--muted);
-  border-radius: 9px;
-  padding: 0;
-  width: 180px;
-  box-shadow: var(--shadow-1);
-  /* Vue Flow's default theme sets a dark text colour on the 'default' nodes: we force it to
-     the theme's text, otherwise it is unreadable on a dark background */
-  color: var(--text);
+/* over the map: the way back, and how old what one sees is */
+.ln-bar { position: absolute; top: 12px; left: 12px; z-index: 6; display: flex; gap: 6px; max-width: calc(100% - 24px); }
+.ln-bar.beside { max-width: calc(100% - 300px); }
+.ln-bar button { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; padding: 4px 10px; border-radius: 999px; box-shadow: var(--shadow-1); min-width: 34px; white-space: nowrap; }
+.ln-bar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ln-bar svg { flex-shrink: 0; }
+.ln-back span { max-width: 200px; }
+.ln-read { color: var(--muted); }
+.ln-read[aria-disabled='true'] { cursor: default; }
+.ln-read.failed { color: var(--danger); border-color: var(--danger); }
+/* a narrow map: the icons alone, their words in the title and for a screen reader */
+@container (max-width: 520px) {
+  .ln-bar span { display: none; }
 }
-:deep(.ln-node.ln-center) { box-shadow: 0 0 0 2px var(--accent), var(--shadow-2); }
-:deep(.ln-node.ln-restricted) { border-style: dashed; opacity: 0.65; }
-/* not on the chosen node's path: it steps back, and comes forward again under the pointer */
-:deep(.ln-node), :deep(.vue-flow__edge) { transition: opacity var(--dur-3) ease-out; }
-:deep(.ln-node.ln-off:not(:hover)) { opacity: 0.35; }
-:deep(.vue-flow__edge.ln-off) { opacity: 0.18; }
-:deep(.ln-flow) { border-left-color: #4f8cff; }
-:deep(.ln-datasource) { border-left-color: #6ee7b7; }
-:deep(.ln-connection) { border-left-color: #a78bfa; }
-:deep(.ln-script) { border-left-color: #34d399; }
-:deep(.ln-db_sink) { border-left-color: #fbbf24; }
-:deep(.ln-s3_sink) { border-left-color: #38bdf8; }
-:deep(.ln-sftp_sink) { border-left-color: #f472b6; }
-:deep(.ln-sql_script) { border-left-color: #2dd4bf; }
-:deep(.ln-notebook) { border-left-color: #fb923c; }
-:deep(.ln-flow_group) { border-left-color: #818cf8; }
-:deep(.ln-semantic_model) { border-left-color: #8b5cf6; }
-:deep(.ln-container) { border-left-color: #94a3b8; }
-:deep(.ln-email_sink) { border-left-color: #f87171; }
-.ln-inner { display: flex; align-items: center; gap: 8px; padding: 8px 10px; }
-.ln-ic { flex-shrink: 0; color: var(--muted); }
-.ln-txt { display: flex; flex-direction: column; min-width: 0; }
-.ln-name { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ln-meta { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.02em; }
+.ln-said { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
+/* not what was asked for: it steps back, after a moment so a quick answer does not blink */
+.ln-canvas :deep(.ln-map) { transition: opacity var(--dur-2) ease-out; }
+.ln-canvas.behind :deep(.ln-map) { opacity: 0.3; transition-delay: 150ms; }
+.ln-msg.late { animation: ln-late var(--dur-2) ease-out 150ms backwards; }
+@keyframes ln-late { from { opacity: 0; } }
+.ln-spin { animation: ln-spin 900ms linear infinite; }
+@keyframes ln-spin { to { transform: rotate(360deg); } }
+.ln-back-enter-active { transition: opacity var(--dur-2) ease-out, transform var(--dur-2) var(--ease-out); }
+.ln-back-leave-active { transition: opacity 100ms ease-out; }
+.ln-back-enter-from { opacity: 0; transform: translateX(8px); }
+.ln-back-leave-to { opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .ln-spin { animation: none; }
+  .ln-back-enter-from { transform: none; }
+}
 </style>
