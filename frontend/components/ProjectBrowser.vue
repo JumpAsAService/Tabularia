@@ -888,8 +888,11 @@ async function moveRow(row: Row, target: number | null, dragged = false) {
   // where it went, if that folder is on screen
   nextTick(() => { const into = rowEl(`folder-${target}`); if (into) tint(into, 600) })
   const sent = await job
-  if (sent.ok) movedSay(row, target, dragged)
-  else refuseRow(key, t('optimistic.notMoved', { name: row.name, why: errMessage(sent.error) }))
+  if (sent.ok) {
+    // opened while the server was answering: what was read for it then did not have the row
+    if (currentId.value === target) loadFolder(target, { quiet: !loading.value })
+    movedSay(row, target, dragged)
+  } else refuseRow(key, t('optimistic.notMoved', { name: row.name, why: errMessage(sent.error) }))
 }
 
 /** The row appears in the folder on screen at once, and leaves again if the server says no. */
@@ -1019,9 +1022,10 @@ async function commitRename(row: Row, byBlur = false) {
   }
   refusedNames.set(key, name)
   refuseRow(key, t('optimistic.notRenamed', { name: row.name, to: name, why: errMessage(sent.error) }))
-  // only if nothing else has been started meanwhile
-  const busy = !!document.activeElement?.closest('input, textarea, select, [aria-modal="true"]')
-  if (refusedStatus(sent.error) === 409 && currentId.value === folder && !renaming.value && !busy) openRename(key, name)
+  // only if the person is still there: the field takes the focus, and the next keys with it
+  const on = document.activeElement
+  const still = !on || on === document.body || !!rowEl(key)?.contains(on)
+  if (refusedStatus(sent.error) === 409 && currentId.value === folder && !renaming.value && still) openRename(key, name)
 }
 
 // a copy in the same folder, «name (i)», as a file manager makes one; a datasource's
