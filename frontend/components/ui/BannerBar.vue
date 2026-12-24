@@ -2,12 +2,14 @@
 // Warning banners decided by the administrator, at the top of the Explore and visible to
 // EVERYONE. They cannot be closed on purpose: if an admin put one up it must stay in sight
 // until they take it down.
-import { ref, onMounted } from 'vue'
+import { onMounted } from 'vue'
 import { Info, TriangleAlert, CircleAlert } from 'lucide-vue-next'
 import { useBanners, type Banner } from '~/composables/useBanners'
+import { seenRef } from '~/composables/lastSeen'
 
 const api = useBanners()
-const banners = ref<Banner[]>([])
+// there at once on the way back: arriving late, it pushes the page down under the pointer
+const banners = seenRef<Banner[]>(() => 'banners', [])
 
 const ICONS: Record<string, any> = { info: Info, warning: TriangleAlert, danger: CircleAlert }
 const LABELS: Record<string, string> = {

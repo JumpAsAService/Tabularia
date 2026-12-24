@@ -5,10 +5,11 @@
 // again (a datasource's last refresh). One widget's failure stays in that widget.
 import { nextTick, ref, watch } from 'vue'
 import { useHomeBeat } from '~/composables/homeBeat'
+import { seenRef } from '~/composables/lastSeen'
 import type { RowsWay } from '~/composables/rowsSlide'
 
-const props = defineProps<{ load: () => Promise<unknown[]>; watchKey?: string; emptyText: string; failedText: string }>()
-const rows = ref<unknown[] | null>(null)
+const props = defineProps<{ load: () => Promise<unknown[]>; /** the widget's name: what it last showed is there at once */ seen: string; watchKey?: string; emptyText: string; failedText: string }>()
+const rows = seenRef<unknown[] | null>(() => `home ${props.seen} ${props.watchKey ?? ''}`, null)
 const failed = ref(false)
 /** other rows because the person asked for others are not news */
 const way = ref<RowsWay>(0)

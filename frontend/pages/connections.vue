@@ -33,8 +33,8 @@ const trashDays = useTrashDays()
 const withTrashNote = (ask: string) => (trashDays.value > 0 ? `${ask} ${t('trash.deleteNote', { n: trashDays.value }, trashDays.value)}` : ask)
 
 // server-side search (name/host/database, over the whole dataset) + pagination
-const { q, items, total, offset, pageSize, loading, busy, way, error, load, next, prev } =
-  usePagedList<ConnectionInfo>((p) => connApi.listPaged(p), { initialQuery: String(useRoute().query.q ?? '') })
+const { q, items, total, offset, pageSize, loading, busy, way, error, load, next, prev, ahead } =
+  usePagedList<ConnectionInfo>((p) => connApi.listPaged(p), { seen: () => 'connections', initialQuery: String(useRoute().query.q ?? '') })
 // coming from the global search (?conn=<id>): the row is highlighted and in view
 const target = Number(useRoute().query.conn) || null
 watch(items, (list) => {
@@ -145,7 +145,7 @@ async function remove(c: ConnectionInfo) {
     </tbody>
   </table>
 
-  <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" />
+  <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" @ahead="ahead" />
 
   <ConnectionDialog
     :open="!!editing"

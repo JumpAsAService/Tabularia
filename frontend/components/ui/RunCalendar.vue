@@ -16,6 +16,7 @@ import { ChevronLeft } from 'lucide-vue-next'
 import { useRuns, type ActivityBucket, type RunActivity } from '~/composables/useRuns'
 import { errMessage } from '~/composables/useApi'
 import { skeletonPad } from '~/composables/useSkeleton'
+import { lastSeen, readSeen } from '~/composables/lastSeen'
 import { useChartTheme, withAlpha } from '~/composables/useChartTheme'
 
 const { t } = useI18n()
@@ -49,17 +50,25 @@ const dailyByKey = computed(
   () => new Map<string, ActivityBucket>((daily.value?.buckets ?? []).map((b) => [b.key, b])),
 )
 
+let asked = 0
 async function fetchDaily() {
-  loading.value = true
+  const days = rangeDays.value
+  const mine = ++asked
+  const key = `runs calendar ${days}`
+  // the span last seen at once; another one draws over the chart that is there, which never leaves
+  daily.value = lastSeen<RunActivity>(key) ?? daily.value
+  loading.value = !daily.value
   const t0 = performance.now()
   try {
-    daily.value = await runsApi.activity({ days: rangeDays.value })
+    const answer = await readSeen(key, () => runsApi.activity({ days }))
+    if (mine !== asked) return
+    daily.value = answer
     error.value = ''
   } catch (e) {
-    error.value = errMessage(e)
+    if (mine === asked) error.value = errMessage(e)
   } finally {
-    await skeletonPad(t0)
-    loading.value = false
+    if (loading.value) await skeletonPad(t0)
+    if (mine === asked) loading.value = false
   }
 }
 

@@ -17,7 +17,7 @@ const timeOf = (at: string | null) => (at ? fmt.dateTime(at) : '')
 
 <template>
   <HomeList
-    v-slot="{ rows }" :load="load" :watch-key="JSON.stringify(options)"
+    v-slot="{ rows }" seen="next-runs" :load="load" :watch-key="JSON.stringify(options)"
     :empty-text="$t('home.nextRuns.empty', { n: options.hours ?? 24 })" :failed-text="$t('home.nextRuns.failed')"
   >
     <li v-for="r in (rows as NextRun[])" :key="`${r.kind}-${r.id}`" :data-key="`${r.kind}-${r.id}-${r.at}`">

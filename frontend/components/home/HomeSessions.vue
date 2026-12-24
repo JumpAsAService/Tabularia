@@ -17,7 +17,7 @@ async function load(): Promise<ActiveSession[]> {
 </script>
 
 <template>
-  <HomeList v-slot="{ rows }" :load="load" :empty-text="$t('home.sessions.empty')" :failed-text="$t('home.sessions.failed')">
+  <HomeList v-slot="{ rows }" seen="sessions" :load="load" :empty-text="$t('home.sessions.empty')" :failed-text="$t('home.sessions.failed')">
     <li v-for="s in (rows as ActiveSession[])" :key="s.user_id" :data-key="`${s.user_id}-${s.online}`" class="who">
       <span class="dot" :class="{ on: s.online }" aria-hidden="true" />
       <span class="name">{{ s.full_name || s.email }}</span>

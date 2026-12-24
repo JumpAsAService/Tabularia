@@ -43,8 +43,9 @@ const VIEWS = computed<{ value: View; label: string }[]>(() => [
 ])
 const expanded = ref<number | null>(null)
 
-const { q, items, total, offset, pageSize, loading, busy, way, error, load, next, prev } = usePagedList<RunInfo>(
+const { q, items, total, offset, pageSize, loading, busy, way, error, load, next, prev, ahead } = usePagedList<RunInfo>(
   (p) => runsApi.search({ ...p, status: status.value || undefined }),
+  { seen: () => ['runs', status.value].filter(Boolean).join(' ') },
 )
 // the state is an extra filter: on change it goes back to the first page and reloads
 watch(status, () => {
@@ -217,7 +218,7 @@ const STATUSES = computed<{ value: 'FAILURE' | 'SUCCESS' | ''; label: string }[]
     </div>
   </div>
 
-  <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" />
+  <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" @ahead="ahead" />
   </template>
 </template>
 

@@ -74,6 +74,7 @@ export function syncLocale(me: Me | null, code?: string) {
 // tab, the registries of the Container nodes, the pins of the home page, the folder tree, what
 // was copied in the editors, the guided tour's sample folder): dropped when the person changes
 function forgetPerUserCaches() {
+  forgetSeen() // composables/lastSeen.ts
   resetScriptingEditor()
   resetModelGroups()
   resetRegistriesEditor()

@@ -690,7 +690,10 @@ optgroup { font-style: normal; color: var(--muted); }
   background: var(--panel-2);
   border-radius: 4px;
   height: 12px;
+  /* only a wait one notices shows a skeleton (SKELETON_AFTER_MS, composables/useSkeleton.ts) */
+  animation: sk-wait 200ms linear;
 }
+@keyframes sk-wait { from, 60% { opacity: 0; } }
 .sk::after {
   content: "";
   position: absolute;

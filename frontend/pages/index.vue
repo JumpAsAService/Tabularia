@@ -33,6 +33,7 @@ import HomeSessions from '~/components/home/HomeSessions.vue'
 import HomeShortcuts from '~/components/home/HomeShortcuts.vue'
 import { GRID_GAP_PX, GRID_ROW_PX, MEDIUM_FROM_PX, WIDE_FROM_PX, cellsOf, columnsOf, gridWidth, placeTiles, type GridBox, type GridWidth } from '~/composables/dashboardGrid'
 import { slideBoard, spotsOf } from '~/composables/boardSlide'
+import { lastSeen, readSeen } from '~/composables/lastSeen'
 import {
   HOME_TYPES, added, bodyOf, greetingKey, homeHistory, knownWidgets, moved, removed, resized, tilesOf, withOptions,
   type HomeAnswer, type HomeWidget,
@@ -89,10 +90,19 @@ function take(a: HomeAnswer) {
   available.value = a.available.filter((x) => (HOME_TYPES as readonly string[]).includes(x))
   isDefault.value = a.is_default
 }
+// the page as it was last seen, at once; what the gateway answers takes its place, unless the
+// person has begun to arrange it meanwhile
+const known = lastSeen<HomeAnswer>('home')
+if (known) {
+  take(known)
+  state.value = 'ready'
+}
 async function load() {
-  state.value = 'loading'
+  if (state.value !== 'ready') state.value = 'loading'
   try {
-    take(await apiFetch<HomeAnswer>('/home'))
+    const answer = await readSeen('home', () => apiFetch<HomeAnswer>('/home'))
+    if (editing.value) return
+    take(answer)
     state.value = 'ready'
   } catch {
     state.value = 'failed'

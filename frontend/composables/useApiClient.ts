@@ -1,6 +1,7 @@
 // A $fetch wrapper that sends the session's cookie (with the anti-CSRF header) and
 // handles the 401 (→ /login). Used by every authenticated call (data + control plane).
 import { LOCALE_COOKIE } from '~/plugins/i18n'
+import { changesLists, forgetSeen } from '~/composables/lastSeen'
 
 export function useApiClient() {
   const base = useRuntimeConfig().public.apiBase as string
@@ -33,6 +34,9 @@ export function useApiClient() {
         if (import.meta.client) navigateTo('/login')
       }
       throw e
+    } finally {
+      // something may have changed, even when the answer is an error: no page opens on what it was
+      if (changesLists(opts.method, path)) forgetSeen()
     }
   }
 

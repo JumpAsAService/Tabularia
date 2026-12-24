@@ -70,8 +70,8 @@ const fmtx = useFormat()
 const { user: me } = useAuth()
 const canExportDbt = computed(() => !!me.value?.is_superuser)
 
-const { q, items, total, offset, pageSize, loading, busy, way, error, load, next, prev } =
-  usePagedList<FlowSummary>((p) => flowsApi.listPaged(p))
+const { q, items, total, offset, pageSize, loading, busy, way, error, load, next, prev, ahead } =
+  usePagedList<FlowSummary>((p) => flowsApi.listPaged(p), { seen: () => 'flows' })
 
 // engines available for the "New flow" picker (the flow is pinned to the chosen engine).
 // DuckDB shows as "coming" until its engine is ready.
@@ -494,7 +494,7 @@ async function saveSchedule(cron: string, productionEngine?: string, notify?: { 
     </div>
   </div>
 
-  <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" />
+  <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" @ahead="ahead" />
 
   <ScheduleDialog
     :open="!!scheduleFor"

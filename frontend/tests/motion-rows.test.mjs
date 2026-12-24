@@ -75,7 +75,7 @@ test('the pointer counts for as long as a drag takes; a key ends it', () => {
 
 test('a list stays on the page while its next rows are on their way: the skeleton is for an empty one', () => {
   const s = read('composables/usePagedList.ts')
-  assert.match(s, /loading\.value = !items\.value\.length/)
+  assert.match(s, /loading\.value = !again && !items\.value\.length/)
   assert.match(s, /turn = motionPress\(\) \? 1 : null/)
   assert.match(s, /turn = motionPress\(\) \? -1 : null/)
   for (const page of ['runs', 'flows', 'datasources', 'dashboards', 'reports', 'connections']) {

@@ -4,6 +4,7 @@
 import { ref } from 'vue'
 import { CheckCircle2, CircleSlash, XCircle } from 'lucide-vue-next'
 import { useHomeBeat } from '~/composables/homeBeat'
+import { seenRef } from '~/composables/lastSeen'
 import { bytesText, durationText } from '~/composables/homeLayout'
 import { useBackups, type BackupState } from '~/composables/useBackups'
 import { useFormat } from '~/composables/useFormat'
@@ -11,7 +12,7 @@ import { useFormat } from '~/composables/useFormat'
 defineProps<{ options: Record<string, any> }>()
 const api = useBackups()
 const fmt = useFormat()
-const b = ref<BackupState | null>(null)
+const b = seenRef<BackupState | null>(() => 'home backups', null)
 const failed = ref(false)
 async function read() {
   try { b.value = await api.get(); failed.value = false } catch { failed.value = true }

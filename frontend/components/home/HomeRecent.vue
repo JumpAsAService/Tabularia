@@ -26,7 +26,7 @@ async function load(): Promise<RecentItem[]> {
 
 <template>
   <HomeList
-    v-slot="{ rows }" :load="load" :watch-key="JSON.stringify(options)"
+    v-slot="{ rows }" seen="recent" :load="load" :watch-key="JSON.stringify(options)"
     :empty-text="$t('home.recent.empty')" :failed-text="$t('home.recent.failed')"
   >
     <li v-for="it in (rows as RecentItem[])" :key="`${it.kind}-${it.id}`" :data-key="`${it.kind}-${it.id}-${it.at}`">

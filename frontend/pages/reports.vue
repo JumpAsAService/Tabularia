@@ -35,9 +35,9 @@ const sortOptions = computed(() => [
   { value: 'updated', label: t('reportsTab.sortUpdated') },
 ])
 
-const { q, items, total, offset, pageSize, loading, busy, way, error, load, next, prev } = usePagedList<ReportRow>(
+const { q, items, total, offset, pageSize, loading, busy, way, error, load, next, prev, ahead } = usePagedList<ReportRow>(
   (p) => api.listPaged({ ...p, sort: sort.value }),
-  { pageSize: PAGE_SIZE, initialQuery: String(route.query.q ?? ''), initialOffset: offsetOf(route.query) },
+  { seen: () => `reports ${sort.value}`, pageSize: PAGE_SIZE, initialQuery: String(route.query.q ?? ''), initialOffset: offsetOf(route.query) },
 )
 watch(sort, () => {
   offset.value = 0
@@ -180,7 +180,7 @@ function openTokens() {
     </tbody>
   </table>
 
-  <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" />
+  <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" @ahead="ahead" />
 
   <ReportApiDialog
     v-if="apiFor"

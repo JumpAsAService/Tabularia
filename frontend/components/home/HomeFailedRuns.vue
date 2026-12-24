@@ -24,7 +24,7 @@ async function load(): Promise<RunInfo[]> {
 
 <template>
   <HomeList
-    v-slot="{ rows }" :load="load" :watch-key="JSON.stringify(options)"
+    v-slot="{ rows }" seen="failed-runs" :load="load" :watch-key="JSON.stringify(options)"
     :empty-text="$t('home.failed.empty', { n: options.days ?? 7 })" :failed-text="$t('home.failed.failed')"
   >
     <li v-for="r in (rows as RunInfo[])" :key="r.id" :data-key="r.id">

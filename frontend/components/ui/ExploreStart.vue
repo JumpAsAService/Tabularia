@@ -4,6 +4,7 @@
 // Runs search, failures only). Two rows per section at most, then «Show all»; the band can
 // be folded, and stays as each person left it (in this browser).
 import { computed, onMounted, ref, watch } from 'vue'
+import { seenRef } from '~/composables/lastSeen'
 import { ChevronDown, ChevronUp, XCircle, Workflow, Rows3, Database, Bookmark, FileCode2, DatabaseSearch, NotebookPen, FileChartColumn, LayoutDashboard, Folder, Braces, Sigma, Cuboid } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import { knownError } from '~/composables/knownErrors'
@@ -44,8 +45,8 @@ function toggle() {
   try { localStorage.setItem(storeKey.value, folded.value ? 'folded' : 'open') } catch { /* storage denied: it holds for this visit */ }
 }
 
-const recent = ref<RecentItem[] | null>(null)
-const failed = ref<RunInfo[] | null>(null)
+const recent = seenRef<RecentItem[] | null>(() => 'explore recent', null)
+const failed = seenRef<RunInfo[] | null>(() => 'explore failed', null)
 const recentAll = ref(false)
 const recentError = ref(false)
 const failedError = ref(false)

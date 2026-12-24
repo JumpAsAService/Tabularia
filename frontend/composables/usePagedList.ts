@@ -6,20 +6,32 @@ import { onMounted, ref, watch, type Ref } from 'vue'
 import { errMessage, type Page } from '~/composables/useApi'
 import { motionPress } from '~/composables/lastPress'
 import { skeletonPad } from '~/composables/useSkeleton'
+import { lastSeen, readAhead, readSeen } from '~/composables/lastSeen'
 import type { RowsWay } from '~/composables/rowsSlide'
+
+/** Where a page of a list is remembered; the first page with no search is what a link to it opens. */
+export const seenKey = (list: string, q = '', offset = 0, limit = 50) => `list ${list} ${offset}+${limit} ${q.trim()}`
 
 export function usePagedList<T>(
   fetcher: (p: { q?: string; limit: number; offset: number }) => Promise<Page<T>>,
-  opts: { pageSize?: number; initialQuery?: string; initialOffset?: number } = {},
+  opts: {
+    pageSize?: number
+    initialQuery?: string
+    initialOffset?: number
+    /** the list's name, with the filters of its page: what was last seen of it shows at once (composables/lastSeen.ts) */
+    seen?: () => string
+  } = {},
 ) {
   const pageSize = opts.pageSize ?? 50
   const q = ref(opts.initialQuery ?? '') // e.g. coming from the global search
   const offset = ref(opts.initialOffset ?? 0)
-  const total = ref(0)
-  const items = ref<T[]>([]) as Ref<T[]>
+  const keyAt = (at: number) => seenKey(opts.seen!(), q.value, at, pageSize)
+  const known = opts.seen && lastSeen<Page<T>>(keyAt(offset.value))
+  const total = ref(known?.total ?? 0)
+  const items = ref<T[]>(known?.items ?? []) as Ref<T[]>
   // the skeleton is for a list that is not there yet; one that is stays under the eye until the
   // answer takes its place (`busy`), and `v-rows` moves what changed
-  const loading = ref(true)
+  const loading = ref(!known)
   const busy = ref(false)
   const error = ref('')
   // how the rows on screen got there (composables/rowsSlide.ts), told with the rows themselves
@@ -33,17 +45,26 @@ export function usePagedList<T>(
   // not replace what was asked after it
   let latest = 0
   let latestLoud = 0
-  async function load(opts: { quiet?: boolean } = {}) {
-    const quiet = opts.quiet === true
+  async function load(how: { quiet?: boolean } = {}) {
+    const quiet = how.quiet === true
     const mine = ++latest
     if (!quiet) {
       latestLoud = mine
-      busy.value = true
-      loading.value = !items.value.length
+      // seen before (this page of the list, this search): there at once, and read again behind
+      const again = opts.seen && lastSeen<Page<T>>(keyAt(offset.value))
+      if (again) {
+        way.value = turn
+        turn = 0
+        items.value = again.items
+        total.value = again.total
+      }
+      busy.value = !again
+      loading.value = !again && !items.value.length
     }
     const t0 = performance.now()
     try {
-      const r = await fetcher({ q: q.value.trim() || undefined, limit: pageSize, offset: offset.value })
+      const ask = askAt(offset.value)
+      const r = await (opts.seen ? readSeen(keyAt(offset.value), ask) : ask())
       if (mine !== latest) return
       way.value = turn
       turn = 0
@@ -64,6 +85,16 @@ export function usePagedList<T>(
     }
   }
 
+  const askAt = (at: number) => {
+    const p = { q: q.value.trim() || undefined, limit: pageSize, offset: at }
+    return () => fetcher(p)
+  }
+  /** The pointer is on «next» or «previous»: that page is read before the press. */
+  function ahead(step: 1 | -1) {
+    const at = offset.value + step * pageSize
+    if (opts.seen && at >= 0 && at < total.value) readAhead(keyAt(at), askAt(at))
+  }
+
   // typing: resets to the first page and reloads, with a small pause
   let deb: ReturnType<typeof setTimeout> | null = null
   watch(q, () => {
@@ -72,7 +103,7 @@ export function usePagedList<T>(
       offset.value = 0
       turn = 0
       load()
-    }, 350)
+    }, 180)
   })
 
   function next() {
@@ -91,5 +122,5 @@ export function usePagedList<T>(
   }
 
   onMounted(() => load())
-  return { q, items, total, offset, pageSize, loading, busy, way, error, load, next, prev }
+  return { q, items, total, offset, pageSize, loading, busy, way, error, load, next, prev, ahead }
 }

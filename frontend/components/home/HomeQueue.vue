@@ -3,11 +3,12 @@
 // workers answer (the Queue page's own overview), read at the Home's beat.
 import { computed, ref } from 'vue'
 import { useHomeBeat } from '~/composables/homeBeat'
+import { seenRef } from '~/composables/lastSeen'
 import { useQueue, type QueueOverview } from '~/composables/useQueue'
 
 defineProps<{ options: Record<string, any> }>()
 const api = useQueue()
-const q = ref<QueueOverview | null>(null)
+const q = seenRef<QueueOverview | null>(() => 'home queue', null)
 const failed = ref(false)
 async function read() {
   try { q.value = await api.overview(); failed.value = false } catch { failed.value = true }

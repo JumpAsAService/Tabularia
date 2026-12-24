@@ -37,9 +37,9 @@ const sortOptions = computed(() => [
   { value: 'updated', label: t('dashboardsTab.sortUpdated') },
 ])
 
-const { q, items, total, offset, pageSize, loading, busy, way, error, load, next, prev } = usePagedList<DashboardRow>(
+const { q, items, total, offset, pageSize, loading, busy, way, error, load, next, prev, ahead } = usePagedList<DashboardRow>(
   (p) => api.listPaged({ ...p, sort: sort.value }),
-  { pageSize: PAGE_SIZE, initialQuery: String(route.query.q ?? ''), initialOffset: offsetOf(route.query) },
+  { seen: () => `dashboards ${sort.value}`, pageSize: PAGE_SIZE, initialQuery: String(route.query.q ?? ''), initialOffset: offsetOf(route.query) },
 )
 watch(sort, () => {
   offset.value = 0
@@ -200,7 +200,7 @@ function openRow(ev: MouseEvent, r: DashboardRow) {
     </tbody>
   </table>
 
-  <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" />
+  <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" @ahead="ahead" />
 
   <Modal :open="newOpen" :title="$t('dashboardsTab.newTitle')" :width="460" @close="newOpen = false">
     <form id="new-dashboard" class="newform" @submit.prevent="createNew">

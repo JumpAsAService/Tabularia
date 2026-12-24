@@ -8,6 +8,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { durationText, median, runBars, type FlowRunBar } from '~/composables/homeLayout'
 import { useHomeBeat } from '~/composables/homeBeat'
+import { seenRef } from '~/composables/lastSeen'
 import { useFormat } from '~/composables/useFormat'
 import { useFolderPaths } from '~/composables/useFolderPaths'
 
@@ -18,7 +19,7 @@ const fmt = useFormat()
 const { apiFetch } = useApiClient()
 const { pathOf } = useFolderPaths()
 
-const flows = ref<FlowRuns[] | null>(null)
+const flows = seenRef<FlowRuns[] | null>(() => `home flow-runs ${JSON.stringify(props.options)}`, null)
 const failed = ref(false)
 async function read() {
   try {

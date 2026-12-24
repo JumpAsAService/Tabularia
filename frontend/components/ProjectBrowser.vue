@@ -100,6 +100,7 @@ import FlowImportDialog from '~/components/FlowImportDialog.vue'
 import SemanticImportDialog from '~/components/semantic/SemanticImportDialog.vue'
 import { useSemanticPreview } from '~/composables/useSemanticPreview'
 import { slideBoard, spotsOf } from '~/composables/boardSlide'
+import { lastSeen, readAhead, readSeen } from '~/composables/lastSeen'
 import { moveRows } from '~/composables/rowsSlide'
 import { motionPress } from '~/composables/lastPress'
 import { listState, rowActions, primaryAction, keyCommand, stepRow, dependentsOf, lineageType, DEPENDENT_TYPES, type DependentType, type RowAction, type RowFacts } from '~/composables/exploreList'
@@ -170,7 +171,8 @@ const fmtx = useFormat()
 const folderPaths = useFolderPaths()
 const route = useRoute()
 
-const projects = ref<Project[]>([])
+const knownTree = lastSeen<Project[]>('projects') // the tree as it was last seen, read again at the mount
+const projects = ref<Project[]>(knownTree ?? [])
 // from the address at once: the first frame already shows the linked folder's path, not the top level
 const currentId = ref<number | null>(folderOfRoute())
 const error = ref('')
@@ -198,7 +200,7 @@ const users = ref<UserOut[]>([])
 const loading = ref(false)
 // the folder tree has answered once (or failed): before, the top level is not empty, it is
 // still loading
-const treeLoaded = ref(false)
+const treeLoaded = ref(!!knownTree)
 
 const isSuper = computed(() => !!user.value?.is_superuser)
 const current = computed(() => projects.value.find((p) => p.id === currentId.value) ?? null)
@@ -470,7 +472,7 @@ const segments = computed(() =>
 async function loadProjects() {
   error.value = ''
   try {
-    projects.value = await api.list()
+    projects.value = await readSeen('projects', () => api.list())
   } catch (e) {
     error.value = errMessage(e)
   } finally {
@@ -486,8 +488,95 @@ type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown }
 const settle = <T,>(p: Promise<T>): Promise<Settled<T>> =>
   p.then((value) => ({ ok: true as const, value }), (error) => ({ ok: false as const, error }))
 
-async function loadFolder(id: number | null) {
+// all at once: each list is independent, and a refusal empties only its own
+const readFolder = (id: number) => Promise.all([
+  settle(flowsApi.listByProject(id)),
+  settle(dsApi.listByProject(id)),
+  settle(groupsApi.listByProject(id)),
+  settle(viewsApi.listByProject(id)),
+  // only the scripts this person may see; none without scripting
+  settle(scriptsApi.listByProject(id)),
+  settle(sqlApi.listByProject(id)),
+  // only the models this person may see; none when the group is closed to them
+  settle(bayesApi.listByProject(id)),
+  // the semantic models of the folder: whoever may view it sees them all
+  settle(semanticApi.listByProject(id)),
+  settle(notebooksApi.listByProject(id)),
+  settle(reportsApi.listByProject(id)),
+  settle(dashboardsApi.listByProject(id)),
+  // none where the installation has no data APIs
+  settle(dataApisApi.listByProject(id)),
+  // the consumers of a stream: listed everywhere (made as drafts where there is no Kubernetes)
+  settle(streamsApi.listByProject(id)),
+  // connections require CONNECT: the refusal is information, not an error
+  settle(connApi.listByProject(id)),
+  // if the permissions can be read, we have MANAGE
+  settle(api.permissions(id)),
+])
+type FolderAnswers = Awaited<ReturnType<typeof readFolder>>
+const folderKey = (id: number) => `folder ${id}`
+/** The pointer rests on a folder: its content is read before the click. */
+function folderAhead(row: HTMLElement) {
+  const id = Number(row.dataset.key?.match(/^folder-(\d+)$/)?.[1])
+  if (id) readAhead(folderKey(id), () => readFolder(id))
+}
+
+function showFolder([fl, ds, gr, sv, sc, sq, by, sem, nb, rp, db, da, sm, cn, pm]: FolderAnswers) {
+  const list = <T,>(a: Settled<T[]>) => (a.ok ? a.value : [])
+  if (!fl.ok) error.value = errMessage(fl.error)
+  flows.value = list(fl)
+  dsList.value = list(ds)
+  flowGroups.value = list(gr)
+  savedViews.value = list(sv)
+  scripts.value = list(sc)
+  sqlScripts.value = list(sq)
+  bayesModels.value = list(by)
+  semanticModels.value = list(sem)
+  notebooks.value = list(nb)
+  reports.value = list(rp)
+  dashboards.value = list(db)
+  dataApis.value = list(da)
+  streamConsumers.value = list(sm)
+  connections.value = list(cn)
+  canConnect.value = cn.ok
+  permissions.value = list(pm)
+  canManage.value = pm.ok
+}
+/** Imports going on: the server says `refreshing` for one started from another page, by another
+ *  user or by the scheduler too. */
+function followIngests() {
+  for (const d of dsList.value) if (d.kind === 'database' && (d.rows == null || d.refreshing)) pollIngest(d.id, ingestToken)
+}
+
+/** `quiet`: the folder on screen read again by itself (back on this tab, after a restore): nothing
+ *  leaves the page meanwhile, an open history stays open, and only what changed moves. */
+async function loadFolder(id: number | null, { quiet = false } = {}) {
   const mine = ++folderLoad
+  ingestToken++ // stops the previous polls
+  if (quiet && id != null) {
+    const answers = await readSeen(folderKey(id), () => readFolder(id))
+    if (mine !== folderLoad) return
+    rowMotion()
+    showFolder(answers)
+    followIngests()
+    return
+  }
+  expandedFlowId.value = null
+  ingestRuns.value = {}
+  // a folder opened before is there at once, and read again behind
+  const known = id == null ? undefined : lastSeen<FolderAnswers>(folderKey(id))
+  if (known?.[0].ok) {
+    const was = state.value
+    showFolder(known)
+    loading.value = false
+    if (was !== 'loading') nextTick(comeIn)
+    const answers = await readSeen(folderKey(id!), () => readFolder(id!))
+    if (mine !== folderLoad) return
+    showFolder(answers)
+    followIngests()
+    loadGrantees(answers[14].ok, mine)
+    return
+  }
   flows.value = []
   flowGroups.value = []
   dsList.value = []
@@ -505,83 +594,32 @@ async function loadFolder(id: number | null) {
   permissions.value = []
   canManage.value = false
   canConnect.value = false
-  expandedFlowId.value = null
-  ingestToken++ // stops the previous folder's polls
-  ingestRuns.value = {}
   if (id == null) {
     loading.value = false
     return
   }
 
   loading.value = true
-  // all at once: each list is independent, and a refusal empties only its own
-  const [fl, ds, gr, sv, sc, sq, by, sem, nb, rp, db, da, sm, cn, pm] = await Promise.all([
-    settle(flowsApi.listByProject(id)),
-    settle(dsApi.listByProject(id)),
-    settle(groupsApi.listByProject(id)),
-    settle(viewsApi.listByProject(id)),
-    // only the scripts this person may see; none without scripting
-    settle(scriptsApi.listByProject(id)),
-    settle(sqlApi.listByProject(id)),
-    // only the models this person may see; none when the group is closed to them
-    settle(bayesApi.listByProject(id)),
-    // the semantic models of the folder: whoever may view it sees them all
-    settle(semanticApi.listByProject(id)),
-    settle(notebooksApi.listByProject(id)),
-    settle(reportsApi.listByProject(id)),
-    settle(dashboardsApi.listByProject(id)),
-    // none where the installation has no data APIs
-    settle(dataApisApi.listByProject(id)),
-    // the consumers of a stream: listed everywhere (made as drafts where there is no Kubernetes)
-    settle(streamsApi.listByProject(id)),
-    // connections require CONNECT: the refusal is information, not an error
-    settle(connApi.listByProject(id)),
-    // if the permissions can be read, we have MANAGE
-    settle(api.permissions(id)),
-  ])
+  const answers = await readSeen(folderKey(id), () => readFolder(id))
   if (mine !== folderLoad) return
-  if (fl.ok) flows.value = fl.value
-  else error.value = errMessage(fl.error)
-  if (ds.ok) {
-    dsList.value = ds.value
-    for (const d of dsList.value) {
-      // the server says `refreshing`: it holds for a refresh started from another page, by
-      // another user or by the scheduler too
-      if (d.kind === 'database' && (d.rows == null || d.refreshing)) pollIngest(d.id, ingestToken)
-    }
-  }
-  if (gr.ok) flowGroups.value = gr.value
-  if (sv.ok) savedViews.value = sv.value
-  if (sc.ok) scripts.value = sc.value
-  if (sq.ok) sqlScripts.value = sq.value
-  if (by.ok) bayesModels.value = by.value
-  if (sem.ok) semanticModels.value = sem.value
-  if (nb.ok) notebooks.value = nb.value
-  if (rp.ok) reports.value = rp.value
-  if (db.ok) dashboards.value = db.value
-  if (da.ok) dataApis.value = da.value
-  if (sm.ok) streamConsumers.value = sm.value
-  if (cn.ok) {
-    connections.value = cn.value
-    canConnect.value = true
-  }
-  if (pm.ok) {
-    permissions.value = pm.value
-    canManage.value = true
-  }
+  showFolder(answers)
+  followIngests()
   loading.value = false
-  // who may be granted the folder: only for the permissions panel, after the folder shows
-  if (pm.ok) {
-    try {
-      const [gs, us] = await Promise.all([
-        groups.value.length ? groups.value : api.groups(),
-        isSuper.value && !users.value.length ? api.users() : users.value,
-      ])
-      if (mine !== folderLoad) return
-      groups.value = gs
-      users.value = us
-    } catch { /* the lists of the grant dialog: it shows what it has */ }
-  }
+  loadGrantees(answers[14].ok, mine)
+}
+
+/** Who may be granted the folder: only for the permissions panel, after the folder shows. */
+async function loadGrantees(manages: boolean, mine: number) {
+  if (!manages) return
+  try {
+    const [gs, us] = await Promise.all([
+      groups.value.length ? groups.value : api.groups(),
+      isSuper.value && !users.value.length ? api.users() : users.value,
+    ])
+    if (mine !== folderLoad) return
+    groups.value = gs
+    users.value = us
+  } catch { /* the lists of the grant dialog: it shows what it has */ }
 }
 
 onMounted(async () => {
@@ -598,7 +636,7 @@ onMounted(async () => {
 function onVisible() {
   if (document.visibilityState !== 'visible') return
   loadProjects()
-  loadFolder(currentId.value)
+  loadFolder(currentId.value, { quiet: true })
 }
 onMounted(() => document.addEventListener('visibilitychange', onVisible))
 onUnmounted(() => {
@@ -1274,7 +1312,7 @@ const depsUsed = computed(() => {
 // open folder's lists are read again
 async function trashRestored() {
   await loadProjects()
-  await loadFolder(currentId.value)
+  await loadFolder(currentId.value, { quiet: true })
 }
 
 async function confirmDelete() {
@@ -2159,7 +2197,7 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
 
     <!-- the folder's content: one sheet, rounded as the list tables of the other pages, with a ground of its
          own whatever the page behind it is -->
-    <section ref="sheet" class="sheet" data-tour="explore-sheet" data-fin="box" :aria-label="current?.name ?? $t('projectBrowser.rootCrumb')">
+    <section ref="sheet" v-intent="{ items: '[data-key]', run: folderAhead }" class="sheet" data-tour="explore-sheet" data-fin="box" :aria-label="current?.name ?? $t('projectBrowser.rootCrumb')">
       <!-- kind filter: the numbers say what is inside, before looking. The sheet's heading -->
       <div v-if="state !== 'loading' && segments.length > 1" v-roving.main.slide class="segs" data-tour="explore-filter" data-fin="head" role="radiogroup" :aria-label="$t('exploreKeys.kindFilter')">
         <button class="seg" role="radio" :aria-checked="kindFilter === null" :class="{ on: kindFilter === null }" @click="kindFilter = null">

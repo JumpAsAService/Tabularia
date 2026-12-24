@@ -37,8 +37,8 @@ const withTrashNote = (ask: string) => (trashDays.value > 0 ? `${ask} ${t('trash
 const fmtx = useFormat()
 
 // server-side search (name/description, over the whole dataset) + pagination
-const { q, items, total, offset, pageSize, loading, busy, way, error, load, next, prev } =
-  usePagedList<DatasourceInfo>((p) => dsApi.listPaged(p), { initialQuery: String(useRoute().query.q ?? '') })
+const { q, items, total, offset, pageSize, loading, busy, way, error, load, next, prev, ahead } =
+  usePagedList<DatasourceInfo>((p) => dsApi.listPaged(p), { seen: () => 'datasources', initialQuery: String(useRoute().query.q ?? '') })
 
 // Coming from the global search (?ds=<id>): the row opens and comes into view, once.
 const target = Number(useRoute().query.ds) || null
@@ -586,7 +586,7 @@ async function saveSchedule(cron: string) {
     </div>
   </div>
 
-  <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" />
+  <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" @ahead="ahead" />
 
   <ContractDialog :open="contractFor !== null" :datasource="contractFor" @close="contractFor = null" @changed="load()" />
   <ScheduleDialog

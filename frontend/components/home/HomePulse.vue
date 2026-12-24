@@ -3,8 +3,8 @@
 // how many failed (the Runs page's calendar, today's cell), what is running now, what is due in
 // the next 24 hours. One line, read as a sentence; it is the same for every layout, so the page
 // says something even with no widget on it.
-import { ref } from 'vue'
 import { useHomeBeat } from '~/composables/homeBeat'
+import { seenRef } from '~/composables/lastSeen'
 import { innermostRuns } from '~/composables/homeLayout'
 import { useFormat } from '~/composables/useFormat'
 import { useRuns } from '~/composables/useRuns'
@@ -12,7 +12,7 @@ import { useRuns } from '~/composables/useRuns'
 const runsApi = useRuns()
 const { apiFetch } = useApiClient()
 const fmt = useFormat()
-const n = ref<{ today: number; failed: number; running: number; due: number } | null>(null)
+const n = seenRef<{ today: number; failed: number; running: number; due: number } | null>(() => 'home pulse', null)
 async function read() {
   const now = new Date()
   const key = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`

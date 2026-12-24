@@ -12,6 +12,7 @@ import { useModelGroups } from '~/composables/useModelGroups'
 import { useTour } from '~/composables/useTour'
 import { pointBar, slideBar } from '~/composables/slideMark'
 import { pageGoing } from '~/composables/pageGoing'
+import { usePagesAhead } from '~/composables/pagesAhead'
 import { arriveBrand } from '~/composables/brandFlight'
 // The app's shell: navbar with brand, sections and user. One for all the pages that have it
 // (layouts/shell.vue): it stays while they change under it; the editor stays full screen.
@@ -64,6 +65,7 @@ const { locale, setLocale, locales } = useLocale()
 // the guided tour, over the Sample folder: its entry in the menu is there only when the person has the folder
 const tour = useTour()
 const route = useRoute()
+const readPage = usePagesAhead() // the pointer rests on a link: its page is read before the click
 
 const isSuper = computed(() => !!user.value?.is_superuser)
 // engine options for the selector (only the available ones)
@@ -263,7 +265,7 @@ onMounted(async () => {
 <template>
   <div v-label-fields class="app-shell">
     <header class="topbar" data-tour="topbar">
-      <NuxtLink to="/" class="brand" :title="$t('nav.home')" aria-keyshortcuts="g h">
+      <NuxtLink v-intent="() => readPage('/')" to="/" class="brand" :title="$t('nav.home')" aria-keyshortcuts="g h">
         <BrandMark :size="28" /> <span class="brand-name">Tabularia</span>
       </NuxtLink>
 
@@ -283,7 +285,7 @@ onMounted(async () => {
               <ChevronDown :size="13" class="caret" :class="{ up: openMenu === i.menu }" />
             </button>
           </div>
-          <NuxtLink v-else :to="i.to" class="navlink" :class="{ on: here === i.to }" :aria-keyshortcuts="i.keys">
+          <NuxtLink v-else v-intent="() => readPage(i.to)" :to="i.to" class="navlink" :class="{ on: here === i.to }" :aria-keyshortcuts="i.keys">
             <component :is="i.icon" :size="14" /> {{ i.label }}
           </NuxtLink>
         </template>
@@ -297,6 +299,7 @@ onMounted(async () => {
             <NuxtLink
               v-for="l in openLinks"
               :key="l.to"
+              v-intent="() => readPage(l.to)"
               :to="l.to"
               class="menu-item"
               :class="{ on: here === l.to }"

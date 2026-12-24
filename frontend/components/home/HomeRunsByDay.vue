@@ -7,6 +7,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { dayColumns } from '~/composables/homeLayout'
 import { useHomeBeat } from '~/composables/homeBeat'
+import { seenRef } from '~/composables/lastSeen'
 import { useFormat } from '~/composables/useFormat'
 import { useRuns, type RunActivity } from '~/composables/useRuns'
 
@@ -15,7 +16,7 @@ const { t } = useI18n()
 const fmt = useFormat()
 const runsApi = useRuns()
 const days = computed(() => Number(props.options.days) || 30)
-const activity = ref<RunActivity | null>(null)
+const activity = seenRef<RunActivity | null>(() => `home runs-by-day ${days.value}`, null)
 const failed = ref(false)
 async function read() {
   try { activity.value = await runsApi.activity({ days: days.value }); failed.value = false } catch { failed.value = true }

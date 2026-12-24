@@ -54,9 +54,11 @@ test('a page change shows at once: the bar while the code arrives, the code fetc
 
 test('a page asks the server once, side by side, not one request after another', () => {
   const explore = read('components/ProjectBrowser.vue')
-  const load = explore.slice(explore.indexOf('async function loadFolder('), explore.indexOf('onMounted(async () => {\n  currentId.value = folderOfRoute()'))
-  assert.equal((load.match(/await /g) ?? []).length, 2) // the lists at once, then the grant dialog's
-  assert.match(load, /if \(mine !== folderLoad\) return/) // a folder no longer open gets nothing
+  assert.match(explore, /const readFolder = \(id: number\) => Promise\.all\(\[/) // the lists at once
+  const load = explore.slice(explore.indexOf('async function loadFolder('), explore.indexOf('/** Who may be granted the folder'))
+  // one reading a way (again by itself, opened before, never opened), and a folder no longer open gets nothing
+  assert.equal((load.match(/await /g) ?? []).length, 3)
+  assert.equal((load.match(/await readSeen\([^\n]*\n\s*if \(mine !== folderLoad\) return/g) ?? []).length, 3)
   const admin = read('components/AdminPanel.vue')
   const all = admin.slice(admin.indexOf('async function loadAll('), admin.indexOf('onMounted(loadAll)'))
   assert.equal((all.match(/await /g) ?? []).length, 2)
