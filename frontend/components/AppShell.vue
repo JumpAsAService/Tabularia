@@ -20,32 +20,21 @@ import { arriveBrand } from '~/composables/brandFlight'
 import { computed, onMounted, ref, nextTick, watch, type Component } from 'vue'
 import { usePopover } from '~/composables/usePopover'
 import { useI18n } from 'vue-i18n'
+import { SECTION_ICONS } from '~/composables/sectionIcons'
+import { useCommands } from '~/composables/commands'
+import { usePalette } from '~/composables/usePalette'
 import {
   LogOut,
-  FolderTree,
-  Workflow,
-  Database,
-  Plug,
   Shield,
-  Activity,
-  History,
-  Cpu,
-  PieChart,
-  Share2,
   ScrollText,
   Settings,
-  Gauge, Sparkles,
   ChevronDown,
   MonitorSmartphone,
   KeyRound,
   LockKeyhole,
   Terminal,
-  Server,
-  FileChartColumn,
-  LayoutDashboard,
   ChartNoAxesCombined,
   Code2,
-  Dices,
   Compass,
 } from 'lucide-vue-next'
 
@@ -114,6 +103,17 @@ const tokensOpen = ref(false)
 const passwordOpen = ref(false)
 const canChangePassword = computed(() => !!user.value && !(user.value.is_observer && !user.value.is_superuser))
 
+// what the settings menu offers, in the palette too: here and not everywhere, since signing out from
+// a full-screen page (the editor) would lose what is not saved there without asking
+useCommands(() => [
+  { id: 'sessions', group: 'do', title: t('settings.sessions'), icon: MonitorSmartphone, words: t('palette.wordsSessions'), run: () => { sessionsOpen.value = true } },
+  ...(tour.menuVisible.value ? [{ id: 'tour', group: 'do' as const, title: tour.resumable.value ? t('tour.resume') : t('tour.menu'), icon: Compass, words: t('palette.wordsTour'), run: () => tour.start() }] : []),
+  ...(canChangePassword.value ? [{ id: 'password', group: 'do' as const, title: t('settings.changePassword'), icon: LockKeyhole, words: t('palette.wordsPassword'), run: () => { passwordOpen.value = true } }] : []),
+  ...(user.value?.personal_tokens ? [{ id: 'tokens', group: 'do' as const, title: t('settings.apiTokens'), icon: KeyRound, words: t('palette.wordsTokens'), run: () => { tokensOpen.value = true } }] : []),
+  { id: 'sign-out', group: 'do', title: t('settings.signOut'), icon: LogOut, words: t('palette.wordsLeave'), run: () => logout() },
+])
+watch(usePalette().isOpen, (open) => { if (open) tour.ensureSample() }) // as the settings menu does
+
 // the Scripting tab (pages/scripting.vue): shown when there is something to show in it; the
 // Bayesian models (pages/bayes-models.vue) when the group `bayes` is this person's to use
 const scriptingEditor = useScriptingEditor()
@@ -135,12 +135,6 @@ type NavMenu = { menu: 'analysis' | 'scripting' | 'admin'; label: string; icon: 
 
 // The places are one table (composables/appKeys.ts, NAV_SECTIONS), shared with the keys
 // that lead to them: «g» then a place's letter goes only where this bar has a link.
-const ICONS: Record<string, Component> = {
-  explore: FolderTree, flows: Workflow, datasources: Database, lineage: Share2,
-  viewer: PieChart, reports: FileChartColumn, dashboards: LayoutDashboard,
-  assistant: Sparkles, connections: Plug, scripting: Terminal, bayes: Dices, runs: History,
-  admin: Shield, queue: Cpu, monitoring: Activity, performance: Gauge, cluster: Server, audit: ScrollText,
-}
 /* Analysis: the places where data is read rather than prepared, the Viewer, the Reports
    and the Dashboards tabs. The bar had no room for one more item (measured on Chrome and Firefox: at
    1440px only the English bar fitted, with 44px to spare, and the item takes 83 to 98px
@@ -160,7 +154,7 @@ const items = computed<(NavLink | NavMenu)[]>(() => {
   const out: (NavLink | NavMenu)[] = []
   for (const s of keyHelp.sections.value) {
     if (s.bar === false) continue // the home page: the brand leads there, the bar has no room for one more item
-    const link: NavLink = { to: s.to, label: t(s.label), icon: ICONS[s.id], keys: `g ${s.key}` }
+    const link: NavLink = { to: s.to, label: t(s.label), icon: SECTION_ICONS[s.id]!, keys: `g ${s.key}` }
     if (!s.menu) { out.push(link); continue }
     const which = s.menu
     let menu = out.find((i): i is NavMenu => 'menu' in i && i.menu === which)

@@ -13,7 +13,7 @@
 // them, an empty state.
 import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { onBeforeRouteLeave } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import {
   CalendarClock, CircleAlert, CircleCheck, CircleX, Copy, Cuboid, FileJson, LoaderCircle, RefreshCw, RotateCcw, Save, Send, ShieldCheck, Trash2, TriangleAlert, X,
 } from 'lucide-vue-next'
@@ -874,7 +874,9 @@ onUnmounted(() => {
   window.removeEventListener('beforeunload', onBeforeUnload)
 })
 onBeforeUnmount(() => { controller?.abort(); if (askTimer) clearTimeout(askTimer) })
-onBeforeRouteLeave(async () => !dirty.value || await confirmAction(t('sqlScript.leaveConfirm'), 'leave'))
+const mayLeave = async () => !dirty.value || await confirmAction(t('sqlScript.leaveConfirm'), 'leave')
+onBeforeRouteLeave(mayLeave)
+onBeforeRouteUpdate(async (to, from) => to.path === from.path || await mayLeave()) // another model, from the search or a link
 
 const modelProblems = computed(() => problems.value.filter((p) => !p.path || /^(model|format|mode|materialized|facts)/.test(p.path) || !/\[\d+\]/.test(p.path)))
 const saveHint = computed(() => `${t('semanticModels.save')} (${keys.chord(keys.mod, 'S')})`)

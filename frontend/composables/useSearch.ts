@@ -9,6 +9,8 @@
 // kind: they are the numbers to put in the kind selector, which would otherwise change at
 // every click.
 
+import { usePalette } from '~/composables/usePalette'
+
 export type SearchKind = 'folder' | 'flow' | 'group' | 'datasource' | 'view' | 'script' | 'sql' | 'bayes_model' | 'semantic_model' | 'notebook' | 'report' | 'dashboard' | 'dataapi' | 'connection'
 
 export interface SearchHit {
@@ -32,15 +34,12 @@ export interface SearchResults {
   counts: Partial<Record<SearchKind, number>>
 }
 
-/** Where a result leads when it is opened. The folders stay in the Explore. */
-/** The window event that hands a question to the top bar's search (detail: `{ q }`). */
-export const GLOBAL_SEARCH_EVENT = 'tabularia:global-search'
-
-/** Asks the top bar's search, across all the folders, for `q`. */
+/** Asks the palette, across all the folders, for `q` (a page hands its own question over). */
 export function searchEverywhere(q: string): void {
-  if (typeof window !== 'undefined' && q.trim()) window.dispatchEvent(new CustomEvent(GLOBAL_SEARCH_EVENT, { detail: { q: q.trim() } }))
+  if (q.trim()) usePalette().open({ q: q.trim() })
 }
 
+/** Where a result leads when it is opened. The folders stay in the Explore. */
 export function searchHitTarget(hit: SearchHit): string {
   switch (hit.kind) {
     case 'flow': return `/editor?flow=${hit.id}`

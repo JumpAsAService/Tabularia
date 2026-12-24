@@ -53,6 +53,9 @@ export function visibleSections(can: { scripting: boolean; observe: boolean; bay
   return NAV_SECTIONS.filter((s) => !s.needs || !!can[s.needs])
 }
 
+/** The pages anyone reaches without an account: no key of the app and no palette there. */
+export const PUBLIC_PAGE = /^\/(login|auth|share)(\/|$)/
+
 // ── A key outside the text fields ────────────────────────────────────────────
 
 /** How long «g» waits for its letter (ms). */
@@ -72,7 +75,7 @@ export type AppKeyAct =
   | { act: 'swallow' }                 // «g» then a character that is no place: nobody takes it
   | { act: 'tab'; dir: 1 | -1 }        // «,» «.»: the page's row of sub-tabs
   | { act: 'help' }                    // «?»
-  | { act: 'search' }                  // «/»
+  | { act: 'search' }                  // «/»: the page's own search, or the palette
   | { act: null }
 
 const ALONE = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'AltGraph', 'Dead'])

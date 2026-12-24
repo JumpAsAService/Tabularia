@@ -1,23 +1,30 @@
 <script setup lang="ts">
 // The keys of every page of the app (composables/appKeys.ts holds the rules): «g» then a
 // letter goes to a place of the top bar, «,» and «.» walk the page's row of sub-tabs, «/»
-// leads to the search, «?» lists the keys. One listener for the whole app, mounted once
-// (app.vue). Never while typing, never with a modifier, never with a dialog or a menu
-// open, and not on the public pages (sign-in, a shared link). Each key does what the click
-// does (the same navigation, the tab's own click): nothing more is asked of the gateway.
+// leads to the search, «?» lists the keys (Ctrl/⌘+K is the palette's own: CommandPalette.vue).
+// One listener for the whole app, mounted once (app.vue). Never while typing, never with a
+// modifier, never with a dialog or a menu open, and not on the public pages (sign-in, a shared
+// link). Each key does what the click does (the same navigation, the tab's own click): nothing
+// more is asked of the gateway.
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { Keyboard } from 'lucide-vue-next'
 import GridKeys from '~/components/ui/GridKeys.vue'
-import { appKey, keysAreTyping, stepTab } from '~/composables/appKeys'
+import { PUBLIC_PAGE, appKey, keysAreTyping, stepTab } from '~/composables/appKeys'
+import { useCommands } from '~/composables/commands'
 import { useKeyHelp } from '~/composables/useKeyHelp'
+import { usePalette } from '~/composables/usePalette'
 
 const { t } = useI18n()
 const route = useRoute()
 const help = useKeyHelp()
 const own = ref<InstanceType<typeof GridKeys> | null>(null)
+const palette = usePalette()
+const showKeys = () => { if (!help.toggle()) own.value?.toggle() }
+useCommands(() => [{ id: 'keys', group: 'do', title: t('palette.keys'), icon: Keyboard, words: t('palette.wordsKeys'), keys: ['?'], idle: true, run: showKeys }])
 
 // the pages anyone reaches without an account have no keys: nothing of the app is there
-const isPublic = computed(() => /^\/(login|auth|share)(\/|$)/.test(route.path))
+const isPublic = computed(() => PUBLIC_PAGE.test(route.path))
 
 let pendingSince: number | null = null
 
@@ -57,7 +64,7 @@ function onKey(e: KeyboardEvent) {
     pendingSince = null
     if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
       take(e)
-      if (!help.toggle()) own.value?.toggle()
+      showKeys()
     }
     return
   }
@@ -93,15 +100,15 @@ function onKey(e: KeyboardEvent) {
     }
     case 'help':
       take(e)
-      if (!help.toggle()) own.value?.toggle()
+      showKeys()
       return
     case 'search': {
       // a page with its own filter under «/» (Explore) answers by itself
       if (shownEl('[aria-keyshortcuts~="/"]')) return
       // the page's own box: in its head, or wherever the page marks it (the Viewer's fields)
-      const box = shownEl('.page-head .searchbox input') ?? shownEl('[data-page-search]') ?? shownEl('.topbar .gs input')
-      if (!box) return
+      const box = shownEl('.page-head .searchbox input') ?? shownEl('[data-page-search]')
       take(e)
+      if (!box) { palette.open(); return } // none here: everywhere
       box.focus()
       ;(box as HTMLInputElement).select?.()
       return

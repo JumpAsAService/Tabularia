@@ -59,11 +59,13 @@ export function useTheme() {
   // by the first component calling useTheme did it: it died with it, and every page has its
   // own bar. After a page change the selector changed the value but not the attribute, and
   // a reload was needed (2026-10-12).
-  function setTheme(t: Theme) {
-    if (!VALID.has(t) || t === theme.value) return
+  // `also`: what goes with the change, unseen in the new colours (the palette it was chosen in)
+  function setTheme(t: Theme, also?: () => void) {
+    if (!VALID.has(t) || t === theme.value) { also?.(); return }
     wipe(() => {
       theme.value = t
       apply(t)
+      also?.()
     })
   }
   function toggle() {

@@ -304,10 +304,12 @@ def check_no_italian():
     ff.js("document.querySelector('.newflow .menu-backdrop').click(); return 1")
     # the global search: «N rows», not «N righe»
     ds = next(d for d in api("GET", "/datasources", token=admin)[1] if d.get("rows"))
-    ff.js(f"""const i = document.querySelector('.gs input'); i.focus(); i.value = {json.dumps(ds['name'])};
+    ff.js("document.querySelector('.topbar .gs').click(); return 1")
+    ff.wait_for("!!document.querySelector('.pal-input')", 10)
+    ff.js(f"""const i = document.querySelector('.pal-input'); i.value = {json.dumps(ds['name'])};
       i.dispatchEvent(new Event('input', {{bubbles: true}})); return 1""")
-    ff.wait_for("!!document.querySelector('.gs .hdetail')", 10)
-    details = ff.js("return [...document.querySelectorAll('.gs .hdetail')].map(d => d.innerText.trim())")
+    ff.wait_for("!!document.querySelector('.pal [data-key^=o-datasource] .pal-side.detail')", 10)
+    details = ff.js("return [...document.querySelectorAll('.pal [data-key^=o-datasource] .pal-side.detail')].map(d => d.innerText.trim())")
     ok("a datasource found by the search says its rows in English", any(d.endswith("rows") or d.endswith("row") for d in details)
        and not any(italian_in(d) for d in details), details)
     # French follows the interface

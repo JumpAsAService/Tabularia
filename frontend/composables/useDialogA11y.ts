@@ -28,6 +28,12 @@ export function useDialogA11y(
   card: Ref<HTMLElement | null>,
   isOpen: () => boolean,
   close: () => void,
+  opts: {
+    // where the focus lands at opening, when it is not the card: a dialog that is a field to write in
+    focus?: () => HTMLElement | null | undefined
+    // false: at closing the focus is not brought back (the page is changing under it)
+    comesBack?: () => boolean
+  } = {},
 ) {
   // whoever had the focus before the opening: it goes back there at closing
   let origin: HTMLElement | null = null
@@ -37,9 +43,10 @@ export function useDialogA11y(
 
   function focusables(): HTMLElement[] {
     if (!card.value) return []
-    // offsetParent null = hidden element (v-if/v-show upstream)
+    // offsetParent null = hidden element (v-if/v-show upstream); a control out of the Tab order
+    // (a tab of a row walked with the arrows) is no end of the cycle
     return Array.from(card.value.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
-      (el) => el.offsetParent !== null,
+      (el) => el.offsetParent !== null && el.tabIndex >= 0,
     )
   }
 
@@ -95,11 +102,11 @@ export function useDialogA11y(
       await nextTick()
       // on the card, not on the first field: the opening announces the dialog instead of
       // throwing the user into an input
-      card.value?.focus()
+      ;(opts.focus?.() ?? card.value)?.focus()
     } else {
       openDialogs.delete(self)
       document.removeEventListener('keydown', onKey, true)
-      self.returnTo()?.focus?.()
+      if (opts.comesBack?.() ?? true) self.returnTo()?.focus?.()
       origin = null
       fallback = null
     }

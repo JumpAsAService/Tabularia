@@ -47,7 +47,7 @@ test('one bar for every page: a page asks for the shell, and none wraps itself i
   const pages = walk('pages')
   for (const p of pages) assert.doesNotMatch(read(p), /<AppShell/, p)
   assert.equal(pages.filter((p) => /definePageMeta\(\{ layout: 'shell'/.test(read(p))).length, 27)
-  assert.match(read('app.vue'), /<NuxtLayout><NuxtPage \/><\/NuxtLayout>/)
+  assert.match(read('app.vue'), /<NuxtLayout><NuxtPage :page-key="pageKeyOf" \/><\/NuxtLayout>/)
   // the bar answers the click: the place one is going to, not only the one on screen
   assert.match(read('components/AppShell.vue'), /const here = computed\(\(\) => pageGoing\.value \?\? route\.path\)/)
   // and what keeps it holds no navigation back

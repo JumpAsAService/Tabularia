@@ -51,6 +51,7 @@ export function useKeyHelp() {
     const everywhere: KeyGroup = {
       title: t('appKeys.groupEverywhere'),
       keys: [
+        [names.chord(names.mod, 'K'), t('palette.key')],
         [t('appKeys.gThenLetter'), t('appKeys.goTo')],
         [', · .', t('appKeys.subTabs')],
         [names.mac ? '← →' : '← → · Home · End', t('appKeys.tabRow')],
