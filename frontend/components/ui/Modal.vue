@@ -17,7 +17,7 @@ useDialogA11y(card, () => props.open, () => emit('close'))
 
 <template>
   <Teleport to="body">
-    <Transition name="dlg" appear :duration="{ enter: 180, leave: 120 }">
+    <Transition name="dlg" appear :duration="{ enter: 210, leave: 120 }">
     <div v-if="open" class="modal-backdrop" @mousedown.self="emit('close')">
       <div
         ref="card"

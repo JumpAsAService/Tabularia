@@ -466,7 +466,7 @@ function confirm() {
 
 <template>
   <Teleport to="body">
-    <Transition name="dlg" appear :duration="{ enter: 180, leave: 120 }">
+    <Transition name="dlg" appear :duration="{ enter: 210, leave: 120 }">
     <div v-if="open" class="dd-backdrop" @mousedown.self="emit('cancel')">
       <div
         ref="card"

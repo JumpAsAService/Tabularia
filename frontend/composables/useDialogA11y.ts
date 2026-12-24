@@ -7,8 +7,9 @@
 //
 // Here: initial focus on the card (so the screen reader announces the title), Esc caught
 // at document level, Tab confined inside the dialog, and the focus given back to whoever
-// opened it at closing.
+// opened it at closing. And the way it comes in, from the button pressed: composables/dialogRise.ts.
 import { nextTick, onBeforeUnmount, watch, type Ref } from 'vue'
+import { useDialogRise } from '~/composables/dialogRise'
 
 const FOCUSABLE = [
   'a[href]',
@@ -40,6 +41,8 @@ export function useDialogA11y(
   // where the dialog that held `origine` sends its own focus back, if `origine` is gone by then
   let fallback: HTMLElement | null = null
   const self = { card, returnTo: () => (origin?.isConnected ? origin : fallback) }
+
+  useDialogRise(card, isOpen)
 
   function focusables(): HTMLElement[] {
     if (!card.value) return []

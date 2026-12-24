@@ -10,6 +10,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { CircleHelp, TriangleAlert } from 'lucide-vue-next'
 import { useConfirm } from '~/composables/useConfirm'
+import { useDialogRise } from '~/composables/dialogRise'
 
 const { queue, answer } = useConfirm()
 const q = computed(() => queue.value[0] ?? null)
@@ -17,6 +18,7 @@ const q = computed(() => queue.value[0] ?? null)
 const card = ref<HTMLElement | null>(null)
 const cancelBtn = ref<HTMLButtonElement | null>(null)
 const okBtn = ref<HTMLButtonElement | null>(null)
+useDialogRise(card, () => !!q.value)
 const uid = Math.random().toString(36).slice(2, 9)
 const titleId = `confirm-title-${uid}`
 const textId = `confirm-text-${uid}`
@@ -84,7 +86,7 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <Transition name="dlg" appear :duration="{ enter: 180, leave: 120 }">
+    <Transition name="dlg" appear :duration="{ enter: 210, leave: 120 }">
       <div v-if="q" :key="q.id" class="confirm-backdrop" @mousedown.self="answer(false)">
         <div
           ref="card"

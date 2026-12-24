@@ -712,8 +712,9 @@ optgroup { font-style: normal; color: var(--muted); }
 /* ── Overlays: how they arrive and leave ─────────────────────────────── */
 /* CSS transitions (interruptible), transform and opacity only. Leaving is quicker
    than arriving and never catches a click. Under reduced motion: opacity alone. */
-/* dialogs, <Transition name="dlg" appear :duration="{ enter: 180, leave: 120 }"> on the
-   veil: the veil fades in, the card grows from 97% at the centre; leaving, all fades */
+/* dialogs, <Transition name="dlg" appear :duration="{ enter: 210, leave: 120 }"> on the
+   veil: the veil fades in, the card grows from 97% at the centre; leaving, all fades. Asked for
+   by a press, it comes from that side and goes back to it (data-rise, composables/dialogRise.ts) */
 .dlg-enter-active { transition: opacity 160ms ease-out; }
 .dlg-leave-active { transition: opacity 120ms ease-out; pointer-events: none; }
 .dlg-enter-from, .dlg-leave-to { opacity: 0; }
@@ -730,6 +731,10 @@ optgroup { font-style: normal; color: var(--muted); }
 @media (prefers-reduced-motion: no-preference) {
   .dlg-enter-active > * { transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out); transform-origin: center; }
   .dlg-enter-from > * { opacity: 0; transform: scale(0.97); }
+  .dlg-enter-active[data-rise] { transition-duration: 60ms; } /* seen while it still has way to go */
+  .dlg-enter-active[data-rise] > * { transition: transform 210ms cubic-bezier(0.22, 0.61, 0.36, 1); }
+  .dlg-leave-active[data-rise] > * { transition: transform 120ms ease-out; }
+  .dlg-enter-from[data-rise] > *, .dlg-leave-to[data-rise] > * { opacity: 1; transform: translate(var(--rise-x), var(--rise-y)) scale(0.92); }
   .drawer-enter-active { transition: transform var(--dur-3) var(--ease-out); }
   .drawer-leave-active { transition: transform 160ms ease-out; }
   .drawer-enter-from, .drawer-leave-to { transform: translateX(100%); }
