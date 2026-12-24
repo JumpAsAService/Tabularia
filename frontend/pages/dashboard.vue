@@ -5,7 +5,8 @@
 //
 // - The parameters' values live in the address (`?id=4&region=North`), as a report's: only those
 //   that differ from the defaults, `{none}` an optional one emptied; a link opens the same
-//   dashboard, Back goes back to the values before.
+//   dashboard, Back goes back to the values before. A value chosen in a list, a yes or no and a date
+//   apply by themselves (composables/reportAutoApply.ts), unless the dashboard is slow to read.
 // - A click on a tile filters the others on its dataset (composables/dashboardClicks.ts): it is in
 //   the address too, `&click.by_area=Nord-Est`, so that a link holds it and Back undoes it. Only the
 //   tiles of that dataset are asked again, and the tile clicked keeps its bars. What the server found
@@ -56,6 +57,8 @@ import AppShell from '~/components/AppShell.vue'
 import ShareDialog from '~/components/share/ShareDialog.vue'
 import { useViewerHost } from '~/composables/viewerHost'
 import { useShareLinks } from '~/composables/shareLinks'
+import { SLOW_DASHBOARD_MS, applyAfter, createAutoApply, formAfter, valuesToApply, type ParamControl } from '~/composables/reportAutoApply'
+import { pageGoing } from '~/composables/pageGoing'
 
 const { t, locale } = useI18n()
 const route = useRoute()
@@ -101,8 +104,9 @@ const queryKey = (q: Record<string, unknown>) =>
   JSON.stringify(Object.keys(q).sort().map((k) => [k, Array.isArray(q[k]) ? q[k] : [q[k]]]))
 
 function formFromUrl() {
-  form.value = formOfQuery(parameters.value, valuesInQuery(route.query))
-  chosen.value = { ...form.value }
+  const next = formOfQuery(parameters.value, valuesInQuery(route.query))
+  form.value = formAfter(form.value, chosen.value, next)
+  chosen.value = { ...next }
 }
 function missingRequired(values = form.value): string[] {
   const params = toParams(values)
@@ -137,8 +141,56 @@ function onForm(values: Record<string, ReportFormValue>) {
   choicesTimer = setTimeout(refreshChoices, 400)
 }
 
-// «Apply»: the values go in the address (Back returns to these), then the tiles
+// values that apply by themselves: not on a share link, whose visitors are anybody, and not where a
+// read is slow enough that each choice on the way would be paid for
+const slow = ref(false)
+const byItself = computed(() => !host && !slow.value)
+const pending = ref<string[]>([])
+const sent = ref<string[]>([]) // those applied, until their numbers are here
+const dirty = computed(() => JSON.stringify(toParams(form.value)) !== JSON.stringify(toParams(chosen.value)))
+const auto = createAutoApply({
+  ready: async () => {
+    if (!followsValues.value) return
+    if (choicesTimer) clearTimeout(choicesTimer)
+    await refreshChoices()
+  },
+  apply: (amend, names) => {
+    // on the way to another page: a step of history pushed now would call the click off
+    if (pageGoing.value || route.path !== here) return false
+    const values = whatListsHold(valuesToApply(chosen.value, form.value, names), parameters.value)
+    // a required value still missing: nothing to ask yet, and the focus stays where it is
+    if (JSON.stringify(toParams(values)) === JSON.stringify(toParams(chosen.value)) || missingRequired(values).length) return false
+    sent.value = names
+    unsaid = true
+    announce.value = ''
+    const replace = amend && queryKey(route.query as Record<string, unknown>) === written
+    const q = queryOf(values)
+    written = queryKey(q)
+    return go(q, values, replace)
+  },
+  pending: (names) => { pending.value = names },
+})
+// the address the last value applied by itself wrote: only that step of the history is amended
+let written = ''
+function commit(name: string, control: ParamControl, value: ReportFormValue) {
+  const wait = byItself.value ? applyAfter(control, value) : null
+  if (wait !== null) auto.commit(name, wait)
+  else auto.hold(name)
+}
+// a read nobody pressed a button for: its end is said
+let unsaid = false
+const queryOf = (values: Record<string, ReportFormValue>) =>
+  addressOf({ ...dashboardQuery(dashboardId.value!, parameters.value, values), ...clicksQuery(clicks.value) })
+// the values go in the address (Back returns to these), then the tiles
+function go(q: Record<string, any>, values: Record<string, ReportFormValue>, replace: boolean): boolean | Promise<unknown> {
+  if (queryKey(q) !== queryKey(route.query as Record<string, unknown>)) return router[replace ? 'replace' : 'push']({ path: here, query: q })
+  chosen.value = { ...values }
+  askAll({ changed: false })
+  return true
+}
+// «Apply», the whole form
 function apply() {
+  auto.cancel()
   const missing = missingRequired()
   if (missing.length) {
     fieldErrors.value = Object.fromEntries(missing.map((n) => [n, t('report.needsValue')]))
@@ -146,11 +198,8 @@ function apply() {
     return
   }
   if (dashboardId.value == null) return
-  const q = addressOf({ ...dashboardQuery(dashboardId.value, parameters.value, form.value), ...clicksQuery(clicks.value) })
-  if (queryKey(q) === queryKey(route.query as Record<string, unknown>)) {
-    chosen.value = { ...form.value }
-    askAll({ changed: false })
-  } else router.push({ path: here, query: q })
+  written = ''
+  go(queryOf(form.value), form.value, false)
 }
 
 // ── what a click chose: the address holds it ─────────────────────────────────
@@ -243,6 +292,7 @@ function recall(kept: Screen) {
   commentSlots.value = kept.comments
   canShare.value = kept.canShare
   announce.value = t('recall.numbers', { time: clockOf(oldestRead(readingData(kept.slots, tiles.value)), locale.value) })
+  unsaid = true
 }
 
 async function load() {
@@ -253,8 +303,15 @@ async function load() {
   stopRefreshing()
   forgetComments()
   onShow = null
+  auto.cancel()
+  slow.value = false
+  sent.value = []
+  written = ''
+  unsaid = false
   detail.value = null
   parameters.value = []
+  form.value = {}
+  chosen.value = {}
   clicks.value = []
   saidOf.clear()
   slots.value = {}
@@ -277,6 +334,7 @@ async function load() {
   const mine = turn
   const overtaken = () => left || dashboardId.value !== id || turn !== mine
   try {
+    const openedAt = route.fullPath
     // both at once: the form is not a round trip behind the grid
     const asked = api.parameters(id)
     asked.catch(() => { /* awaited below, when the dashboard has parameters */ })
@@ -305,9 +363,10 @@ async function load() {
     }
     // another value chosen while this was on its way: that reading is the one that counts
     if (overtaken()) return
-    const touched = JSON.stringify(toParams(form.value)) !== JSON.stringify(toParams(chosen.value))
     if (!kept || JSON.stringify(params) !== JSON.stringify(parameters.value)) parameters.value = params
-    if (!touched) formFromUrl()
+    formFromUrl()
+    // the address moved while this was loading: the lists that follow a value are those of its values
+    if (route.fullPath !== openedAt) refreshChoices()
     clicks.value = clicksInQuery(route.query, markModelTiles(found.content.tiles, found.content.datasets))
     // an old link: what it says of a tile gone or switched off leaves the address as well
     const inAddress = route.query as Record<string, unknown>
@@ -337,6 +396,7 @@ function gone() {
   if (dashboardId.value != null) dropScreens('dashboard', dashboardId.value)
   detail.value = null
   notFound.value = true
+  announce.value = ''
 }
 
 // the tiles need every required value: without one, the form asks for it first
@@ -368,6 +428,7 @@ watch(() => route.fullPath, () => {
   turn++
   const paramsBefore = JSON.stringify(toParams(chosen.value))
   const clicksBefore = clicks.value
+  if (queryKey(route.query as Record<string, unknown>) !== written) written = ''
   formFromUrl()
   fieldErrors.value = {}
   const clicksNow = clicksInQuery(route.query, tiles.value)
@@ -409,10 +470,19 @@ const catching = computed(() => Object.values(reading.value).some((s) => s.befor
 const troubled = computed(() => Object.values(reading.value).filter((s) => s.trouble).length)
 // a new question on its way: the form's button says so; the same numbers read again do not stop it
 const applying = computed(() => Object.values(slots.value).some((s) => s.waiting === 'new'))
+// a value chosen and not yet asked for: the numbers on screen are already not its answer
+const awaiting = computed(() => !!pending.value.length && dirty.value)
+const running = computed(() => (applying.value ? [...pending.value, ...sent.value] : pending.value))
 let seq = 0
 const inFlight = new Map<number, { ids: string[]; controller: AbortController }>()
 
 const isAbort = (e: any) => e?.name === 'AbortError' || e?.cause?.name === 'AbortError'
+
+function answeredByItself(answered: boolean) {
+  sent.value = []
+  if (unsaid) announce.value = answered ? t('dashboard.updated') : ''
+  unsaid = false
+}
 
 function stopAsking() {
   for (const { controller } of inFlight.values()) controller.abort()
@@ -439,6 +509,7 @@ async function ask(ids: string[] | null, how: { changed: boolean; refresh?: bool
   const controller = new AbortController()
   inFlight.set(mine, { ids: asked, controller })
   if (!ids) asking.value++
+  const started = Date.now()
   try {
     const answer = await api.data(id, {
       params: toParams(chosen.value),
@@ -449,12 +520,14 @@ async function ask(ids: string[] | null, how: { changed: boolean; refresh?: bool
       refresh: !!how.refresh,
     }, controller.signal)
     if (controller.signal.aborted || dashboardId.value !== id) return false
+    if (!ids && Date.now() - started > SLOW_DASHBOARD_MS && Object.values(answer.tiles).some((a) => !('error' in a) && !a.cached)) slow.value = true
     slots.value = tookAnswer(slots.value, mine, answer.tiles, { keep: !how.changed, still: how.still })
     pages.value = pagesAfter(pages.value, slots.value, mine, answer.tiles)
     settle(Object.fromEntries(Object.entries(answer.tiles).filter(([tile]) => slots.value[tile]?.asked === mine)))
     if (!ids) {
       refreshFailedAt.value = null
       problem.value = ''
+      answeredByItself(true)
     }
     remember(key)
     return true
@@ -473,6 +546,7 @@ async function ask(ids: string[] | null, how: { changed: boolean; refresh?: bool
       slots.value = emptySlots(tileIds.value)
       return false
     }
+    if (!ids) answeredByItself(false)
     slots.value = tookFailure(slots.value, mine, errMessage(e), { keep: !how.changed, still: how.still })
     if (!ids && !how.changed) refreshFailedAt.value = new Date().toISOString()
     return false
@@ -684,6 +758,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   left = true
+  auto.cancel()
   stopAsking()
   stopRefreshing()
   comments.stop()
@@ -786,8 +861,14 @@ onBeforeUnmount(() => {
           :errors="fieldErrors"
           :busy="applying"
           :submit-label="$t('dashboard.apply')"
+          :running="running"
+          :quiet="byItself && !dirty"
+          :note="host ? undefined : $t('autoApply.slowDashboard')"
+          :slow="slow"
           @update:model-value="onForm"
-          @submit="apply"
+          @commit="commit"
+          @hold="auto.hold"
+          @submit="apply()"
         />
 
         <DashboardClicks
@@ -824,6 +905,7 @@ onBeforeUnmount(() => {
           :slots="slots"
           :ctx="ctx"
           :said-above="!!refreshFailedAt"
+          :awaiting="awaiting"
           :clicks="clicks"
           :comments="commentSlots"
           @pick="pick"

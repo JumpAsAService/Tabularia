@@ -6,4 +6,10 @@ export default {
     pages: 'Pages from {time}, updating',
     oldPages: 'Pages from {time}, not updated',
   },
+  // the parameters that answer by themselves (composables/reportAutoApply.ts)
+  autoApply: {
+    slowDashboard: 'Slow to read here: press Apply',
+    slowReport: 'Slow to render here: press View report',
+    reportUpdated: 'Report updated',
+  },
 }

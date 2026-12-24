@@ -12,7 +12,7 @@ import type { ClickSide, ClickValue, TileClick } from '~/composables/dashboardCl
 import type { CommentSlots } from '~/composables/dashboardComments'
 import type { TileSlots } from '~/composables/dashboardTiles'
 
-const props = defineProps<{ tiles: Record<string, any>[]; slots: TileSlots; ctx: KindCtx; saidAbove?: boolean; clicks?: TileClick[]; comments?: CommentSlots }>()
+const props = defineProps<{ tiles: Record<string, any>[]; slots: TileSlots; ctx: KindCtx; saidAbove?: boolean; awaiting?: boolean; clicks?: TileClick[]; comments?: CommentSlots }>()
 const emit = defineEmits<{
   (e: 'retry', id: string): void
   (e: 'sort', id: string, column: number): void
@@ -52,6 +52,7 @@ const gridStyle = computed(() => ({
       :entry="slots[p.id]"
       :ctx="ctx"
       :said-above="saidAbove"
+      :awaiting="awaiting"
       :clicks="clicks"
       :comment="comments?.[p.id]"
       :style="{ gridColumn: `${p.x + 1} / span ${p.w}`, gridRow: `${p.y + 1} / span ${p.h}` }"

@@ -8,7 +8,8 @@
 //   name): a link opens the same report, and Back goes back to the values before. Only
 //   the values that differ from the defaults are written there, so a default such as
 //   «the last 30 days» keeps moving with the calendar; an optional parameter emptied is
-//   `region={none}`.
+//   `region={none}`. A value chosen in a list, a yes or no and a date apply by themselves
+//   (composables/reportAutoApply.ts), unless the report is slow to render.
 // - A click on the pages (a column's header, a group's row) changes the view on screen:
 //   the report is rendered again with that view and the scroll stays where it was. The
 //   view is not in the address; «Reset view» drops it, and the downloads take it (they
@@ -45,6 +46,8 @@ import AppShell from '~/components/AppShell.vue'
 import ShareDialog from '~/components/share/ShareDialog.vue'
 import { useViewerHost } from '~/composables/viewerHost'
 import { useShareLinks } from '~/composables/shareLinks'
+import { SLOW_REPORT_MS, applyAfter, createAutoApply, formAfter, valuesToApply, type ParamControl } from '~/composables/reportAutoApply'
+import { pageGoing } from '~/composables/pageGoing'
 
 const { t, te, locale } = useI18n()
 const { confirmAction } = useConfirm()
@@ -83,7 +86,7 @@ const chosen = ref<Record<string, ReportFormValue>>({})
 const fieldErrors = ref<Record<string, string>>({})
 function formFromUrl() {
   const next = formOfQuery(parameters.value, valuesInQuery(route.query))
-  form.value = next
+  form.value = formAfter(form.value, chosen.value, next)
   chosen.value = { ...next }
 }
 const toParams = (values: Record<string, ReportFormValue>) => paramsOfForm(parameters.value, values)
@@ -163,6 +166,7 @@ function recall(kept: Screen) {
   canShare.value = kept.canShare
   from.value = clockOf(kept.read, locale.value)
   announce.value = t('recall.pages', { time: from.value })
+  unsaid = true
 }
 // gone, or no longer for this person: nothing of it stays
 function gone() {
@@ -170,6 +174,7 @@ function gone() {
   detail.value = null
   dropPages()
   notFound.value = true
+  announce.value = ''
 }
 
 async function load() {
@@ -188,6 +193,13 @@ async function load() {
   from.value = ''
   outdated.value = null
   canShare.value = false
+  auto.cancel()
+  slow.value = false
+  sent.value = []
+  written = ''
+  unsaid = false
+  form.value = {}
+  chosen.value = {}
   if (id == null) {
     notFound.value = true
     loading.value = false
@@ -199,6 +211,7 @@ async function load() {
   const mine = turn
   const overtaken = () => left || reportId.value !== id || turn !== mine
   let moved = false
+  const openedAt = route.fullPath
   try {
     const [d, params] = await Promise.all([api.get(id), api.parameters(id)])
     if (left || reportId.value !== id) return
@@ -219,9 +232,10 @@ async function load() {
     }
     // another value chosen while this was on its way: that render is the one that counts
     if (overtaken()) return
-    const touched = JSON.stringify(toParams(form.value)) !== JSON.stringify(toParams(chosen.value))
     if (!kept || JSON.stringify(fresh) !== JSON.stringify(parameters.value)) parameters.value = fresh
-    if (!touched) formFromUrl()
+    formFromUrl()
+    // the address moved while this was loading: the lists that follow a value are those of its values
+    if (route.fullPath !== openedAt) refreshChoices()
     // a default that moved since (a date of today), or another definition: other pages altogether
     moved = changed || (!!kept && JSON.stringify(toParams(chosen.value)) !== kept.values)
     if (moved) { dropPages(); from.value = '' }
@@ -241,6 +255,8 @@ async function load() {
 function stayOld(message: string) {
   outdated.value = { time: from.value, message }
   announce.value = ''
+  unsaid = false
+  sent.value = []
   from.value = ''
   busy.value = false
 }
@@ -254,19 +270,65 @@ function showPages() {
   else renderScreen()
 }
 
-// «View report»: the values go in the address (Back returns to these), then the pages
+// values that apply by themselves: not on a share link, whose visitors are anybody, and not where a
+// render is slow enough that each choice on the way would be paid for
+const slow = ref(false)
+const byItself = computed(() => !host && !slow.value)
+const pending = ref<string[]>([])
+const sent = ref<string[]>([]) // those applied, until their pages are here
+const dirty = computed(() => JSON.stringify(toParams(form.value)) !== JSON.stringify(toParams(chosen.value)))
+const awaiting = computed(() => !!pending.value.length && dirty.value)
+const running = computed(() => (busy.value ? [...pending.value, ...sent.value] : pending.value))
+const auto = createAutoApply({
+  ready: async () => {
+    if (!followsValues.value) return
+    if (choicesTimer) clearTimeout(choicesTimer)
+    await refreshChoices()
+  },
+  apply: (amend, names) => {
+    // on the way to another page: a step of history pushed now would call the click off
+    if (pageGoing.value || route.path !== here) return false
+    const values = whatListsHold(valuesToApply(chosen.value, form.value, names), parameters.value)
+    // a required value still missing: nothing to render yet, and the focus stays where it is
+    if (JSON.stringify(toParams(values)) === JSON.stringify(toParams(chosen.value)) || missingRequired(values).length) return false
+    sent.value = names
+    unsaid = true
+    announce.value = ''
+    const replace = amend && queryKey(route.query as Record<string, unknown>) === written
+    const q = queryOf(values)
+    written = queryKey(q)
+    return go(q, values, replace)
+  },
+  pending: (names) => { pending.value = names },
+})
+// the address the last value applied by itself wrote: only that step of the history is amended
+let written = ''
+function commit(name: string, control: ParamControl, value: ReportFormValue) {
+  const wait = byItself.value ? applyAfter(control, value) : null
+  if (wait !== null) auto.commit(name, wait)
+  else auto.hold(name)
+}
+// a read nobody pressed a button for: its end is said
+let unsaid = false
+const queryOf = (values: Record<string, ReportFormValue>) => addressOf(dashboardQuery(reportId.value!, parameters.value, values))
+// the values go in the address (Back returns to these), then the pages
+function go(q: Record<string, any>, values: Record<string, ReportFormValue>, replace: boolean): boolean | Promise<unknown> {
+  if (queryKey(q) !== queryKey(route.query as Record<string, unknown>)) return router[replace ? 'replace' : 'push']({ path: here, query: q })
+  chosen.value = { ...values }
+  renderScreen()
+  return true
+}
+// «View report», the whole form
 function view() {
+  auto.cancel()
   const missing = missingRequired()
   if (missing.length) {
     fieldErrors.value = Object.fromEntries(missing.map((n) => [n, t('report.needsValue')]))
     document.getElementById(`rp-field-${missing[0]}`)?.focus()
     return
   }
-  const q = addressOf(dashboardQuery(reportId.value!, parameters.value, form.value))
-  if (queryKey(q) === queryKey(route.query as Record<string, unknown>)) {
-    chosen.value = { ...form.value }
-    renderScreen()
-  } else router.push({ path: here, query: q })
+  written = ''
+  go(queryOf(form.value), form.value, false)
 }
 
 watch(() => route.fullPath, () => {
@@ -283,6 +345,7 @@ watch(() => route.fullPath, () => {
   formFromUrl()
   fieldErrors.value = {}
   refreshChoices()
+  if (queryKey(route.query as Record<string, unknown>) !== written) written = ''
   showPages()
 })
 
@@ -331,6 +394,7 @@ async function renderScreen(after?: () => string) {
   problem.value = null
   waiting.value = false
   const params = toParams(chosen.value)
+  const started = Date.now()
   try {
     const { task_id } = await api.render(reportId.value, {
       format: 'svg', params, state: isPlainState(viewState.value) ? null : viewState.value,
@@ -338,6 +402,7 @@ async function renderScreen(after?: () => string) {
     const outcome = await api.followRender(task_id, { signal: mine.signal })
     const next = await api.screenOf(outcome)
     if (controller !== mine) return
+    if (Date.now() - started > SLOW_REPORT_MS) slow.value = true
     // the same pages again (read again behind what was shown) stay as they are on screen
     if (next.pages.length !== screen.value.pages.length || next.pages.some((p, i) => p !== screen.value.pages[i])) {
       dissolve.value = !!from.value
@@ -348,7 +413,9 @@ async function renderScreen(after?: () => string) {
     applied.value = params
     fieldErrors.value = {}
     if (after) announce.value = after()
-    if (from.value) announce.value = ''
+    else if (unsaid) announce.value = t('autoApply.reportUpdated')
+    unsaid = false
+    sent.value = []
     from.value = ''
     remember(key)
   } catch (e: any) {
@@ -361,6 +428,9 @@ async function renderScreen(after?: () => string) {
       return
     }
     from.value = ''
+    if (unsaid) announce.value = ''
+    unsaid = false
+    sent.value = []
     if (key && reportId.value != null) dropScreens('report', reportId.value)
     // the pages of the values before go: the downloads, the API link and «Page 1 of 4»
     // would be those of values no longer on screen
@@ -543,6 +613,7 @@ onMounted(() => {
 let left = false // the page is gone: an answer on its way must not start a render
 onBeforeUnmount(() => {
   left = true
+  auto.cancel()
   controller?.abort()
   if (choicesTimer) clearTimeout(choicesTimer)
   document.removeEventListener('keydown', onKey)
@@ -615,8 +686,14 @@ const notesOpen = ref(false)
           :model-value="form"
           :errors="fieldErrors"
           :busy="busy"
+          :running="running"
+          :quiet="byItself && !dirty"
+          :note="host ? undefined : $t('autoApply.slowReport')"
+          :slow="slow"
           @update:model-value="onForm"
-          @submit="view"
+          @commit="commit"
+          @hold="auto.hold"
+          @submit="view()"
         />
 
         <section class="frame" data-tour="report-frame" :aria-label="$t('report.pagesRegion')" :aria-busy="busy ? 'true' : 'false'">
@@ -697,7 +774,7 @@ const notesOpen = ref(false)
               :pages="screen.pages"
               :hotspots="screen.hotspots"
               :zoom="zoom"
-              :busy="(busy && !from) || loading"
+              :busy="(busy && !from) || loading || awaiting"
               :dissolve="dissolve"
               :at-once="!!from"
               :definition="detail?.content ?? null"

@@ -13,7 +13,8 @@ const props = defineProps<{
   invalid?: boolean
   describedby?: string
 }>()
-const emit = defineEmits<{ (e: 'update:modelValue', v: string[]): void }>()
+// `done`: the list was closed with other values than it opened with
+const emit = defineEmits<{ (e: 'update:modelValue', v: string[]): void; (e: 'done'): void }>()
 defineOptions({ inheritAttrs: false })
 
 const { t } = useI18n()
@@ -43,8 +44,10 @@ function close() {
   if (!open.value) return
   open.value = false
   document.removeEventListener('mousedown', onDown)
+  if (JSON.stringify(props.modelValue) !== openedWith) emit('done')
 }
-onBeforeUnmount(close)
+let openedWith = ''
+onBeforeUnmount(() => document.removeEventListener('mousedown', onDown))
 
 const chosen = computed(() => new Set(props.modelValue))
 const shown = computed(() => {
@@ -73,6 +76,7 @@ function none() {
 function flip() {
   if (open.value) return close()
   open.value = true
+  openedWith = JSON.stringify(props.modelValue)
   query.value = ''
   document.addEventListener('mousedown', onDown)
   nextTick(() => panel.value?.querySelector<HTMLElement>('input')?.focus())

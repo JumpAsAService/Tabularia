@@ -29,6 +29,8 @@ const props = defineProps<{
   ctx: KindCtx
   /** the page says it already: every tile is older, as the whole refresh failed */
   saidAbove?: boolean
+  /** another value is chosen and about to be asked for */
+  awaiting?: boolean
   clicks?: TileClick[]
   /** in the designer: the title as it is being written, which the numbers on screen are older than */
   drawing?: boolean
@@ -116,7 +118,7 @@ const chosenColumns = computed(() => clicksOfTile(props.clicks ?? [], props.tile
 <template>
   <section
     class="tile"
-    :class="[`t-${kind}`, { dim: state.dim }]"
+    :class="[`t-${kind}`, { dim: state.dim, awaiting: awaiting && !!tile.dataset && state.numbers }]"
     :aria-labelledby="headed ? headingId : undefined"
     :aria-label="headed ? undefined : title || $t(`dashboard.type_${kind}`)"
     :aria-busy="state.loading ? 'true' : 'false'"
@@ -224,6 +226,8 @@ const chosenColumns = computed(() => clicksOfTile(props.clicks ?? [], props.tile
   transition: opacity var(--dur-2) ease 0.15s;
 }
 .tile.dim { opacity: 0.45; }
+/* from the moment the value changes, not from the request: the old numbers never sit under a new value */
+.tile.awaiting { opacity: 0.45; transition-delay: 0s; }
 .t-kpi { justify-content: center; }
 .thead { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 6px; flex-shrink: 0; }
 .thead h2 { margin: 0; font-size: 12.5px; font-weight: 600; color: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }

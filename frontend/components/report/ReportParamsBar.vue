@@ -4,10 +4,12 @@
 // when it takes several), the required ones marked, and «View report». The values are
 // texts, as a link carries them: `''` (or `[]`) is an empty field, which is no value for
 // an optional parameter, whatever its default; a required one asks for a value. The owner
-// keeps them in the address (pages/report.vue).
+// keeps them in the address (pages/report.vue). A value that is complete says so
+// (`commit`): the owner may apply it with no button (composables/reportAutoApply.ts).
 import { useI18n } from 'vue-i18n'
 import { Eye, LoaderCircle, TriangleAlert } from 'lucide-vue-next'
 import type { ReportFormValue as FormValue, ReportParameter } from '~/composables/useReports'
+import type { ParamControl } from '~/composables/reportAutoApply'
 import Select from '~/components/ui/Select.vue'
 import ReportMultiSelect from '~/components/report/ReportMultiSelect.vue'
 
@@ -19,10 +21,20 @@ const props = defineProps<{
   busy?: boolean
   /** what the button says, where it is not a report that is shown */
   submitLabel?: string
+  /** the fields whose values are on their way: a thin line under each */
+  running?: string[]
+  /** values apply by themselves: the button steps back until something waits for it */
+  quiet?: boolean
+  /** why values here wait for the button: its room is held from the start, so nothing moves when `slow` says it */
+  note?: string
+  slow?: boolean
 }>()
 const emit = defineEmits<{
   (e: 'update:modelValue', v: Record<string, FormValue>): void
   (e: 'submit'): void
+  (e: 'commit', name: string, control: ParamControl, value: FormValue): void
+  /** a value is being written again: what waited to apply it must not */
+  (e: 'hold', name: string): void
 }>()
 
 const { t } = useI18n()
@@ -32,6 +44,39 @@ const msgId = (p: ReportParameter) => `rp-field-${p.name}-msg`
 
 function set(name: string, v: FormValue) {
   emit('update:modelValue', { ...props.modelValue, [name]: v })
+}
+function pick(p: ReportParameter, v: FormValue) {
+  set(p.name, v)
+  emit('commit', p.name, control(p), v)
+}
+// a date typed by hand reads as complete at every digit of its day and of its month: it applies at
+// Enter (the form's submit) or on leaving the field, and only the calendar's applies at once
+let typing = false // keys since the last pointer press: the change is theirs
+let unsent = '' // the field typed in and not yet given
+let half = false // a piece of the date is missing: not «no date», which the field then reads
+function dateKey(e: KeyboardEvent, name: string) {
+  if (['Tab', 'Shift', 'Escape', 'Control', 'Meta', 'Alt'].includes(e.key)) return
+  if (e.key === 'Enter') { unsent = ''; return }
+  typing = true
+  unsent = name
+  emit('hold', name)
+}
+function dateChange(e: Event, name: string) {
+  if (typing) return
+  unsent = ''
+  emit('commit', name, 'date', (e.target as HTMLInputElement).value)
+}
+function dateLeft(e: Event, name: string) {
+  typing = false
+  if (unsent !== name) return
+  unsent = ''
+  const input = e.target as HTMLInputElement
+  if (!half && !input.validity.badInput) emit('commit', name, 'date', input.value)
+}
+function typed(p: ReportParameter, input: HTMLInputElement) {
+  // read before the value is written back, which empties a date half erased
+  if (control(p) === 'date') half = input.validity.badInput
+  set(p.name, input.value)
 }
 const text = (name: string) => {
   const v = props.modelValue[name]
@@ -56,8 +101,7 @@ const booleanOptions = (p: ReportParameter) => [
   { value: 'true', label: t('report.yes') },
   { value: 'false', label: t('report.no') },
 ]
-type Control = 'multi' | 'choice' | 'boolean' | 'date' | 'number' | 'text'
-function control(p: ReportParameter): Control {
+function control(p: ReportParameter): ParamControl {
   if (p.choices && !p.choices_truncated) return p.multi ? 'multi' : 'choice'
   if (p.type === 'boolean' && !p.multi) return 'boolean'
   if (p.type === 'date' && !p.multi) return 'date'
@@ -75,6 +119,7 @@ const anyRequired = (ps: ReportParameter[]) => ps.some((p) => p.required)
 <template>
   <form class="pbar" novalidate @submit.prevent="emit('submit')">
     <div v-for="p in parameters" :key="p.name" class="pf" :class="{ invalid: !!errors?.[p.name] }">
+      <Transition name="run"><span v-if="running?.includes(p.name)" class="run" aria-hidden="true"><i /></span></Transition>
       <label class="pl" :for="fieldId(p)">
         <span class="pname" :title="p.label">{{ p.label }}</span>
         <span v-if="p.required" class="req" aria-hidden="true">*</span>
@@ -90,6 +135,7 @@ const anyRequired = (ps: ReportParameter[]) => ps.some((p) => p.required)
         :aria-label="p.label"
         :aria-required="p.required ? 'true' : undefined"
         @update:model-value="(v: string[]) => set(p.name, v)"
+        @done="emit('commit', p.name, 'multi', list(p.name))"
       />
       <Select
         v-else-if="control(p) === 'choice' || control(p) === 'boolean'"
@@ -101,7 +147,7 @@ const anyRequired = (ps: ReportParameter[]) => ps.some((p) => p.required)
         :aria-required="p.required ? 'true' : undefined"
         :aria-invalid="errors?.[p.name] ? 'true' : undefined"
         :aria-describedby="msgId(p)"
-        @update:model-value="(v: string) => set(p.name, v)"
+        @update:model-value="(v: string) => pick(p, v)"
       />
       <input
         v-else
@@ -116,7 +162,11 @@ const anyRequired = (ps: ReportParameter[]) => ps.some((p) => p.required)
         :aria-describedby="msgId(p)"
         autocomplete="off"
         spellcheck="false"
-        @input="set(p.name, ($event.target as HTMLInputElement).value)"
+        @input="typed(p, $event.target as HTMLInputElement)"
+        @keydown="control(p) === 'date' && dateKey($event, p.name)"
+        @pointerdown="typing = false"
+        @change="control(p) === 'date' && dateChange($event, p.name)"
+        @blur="control(p) === 'date' && dateLeft($event, p.name)"
       />
       <datalist v-if="p.choices_truncated" :id="`${fieldId(p)}-list`">
         <option v-for="c in choiceOptions(p)" :key="c.value" :value="c.value">{{ c.label }}</option>
@@ -131,10 +181,11 @@ const anyRequired = (ps: ReportParameter[]) => ps.some((p) => p.required)
       </p>
     </div>
     <div class="pact">
-      <button type="submit" class="primary" :disabled="busy">
+      <button type="submit" :class="{ primary: !quiet }" :disabled="busy">
         <LoaderCircle v-if="busy" :size="14" class="spin" /><Eye v-else :size="14" />
         {{ submitLabel ?? $t('report.viewReport') }}
       </button>
+      <p v-if="note" class="pmsg legend why" :class="{ unsaid: !slow }">{{ note }}</p>
       <p v-if="anyRequired(parameters)" class="pmsg legend"><span class="req" aria-hidden="true">*</span> {{ $t('report.requiredLegend') }}</p>
     </div>
   </form>
@@ -145,7 +196,7 @@ const anyRequired = (ps: ReportParameter[]) => ps.some((p) => p.required)
   display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 14px;
   padding: 10px 14px 4px; border: 1px solid var(--border-soft); border-radius: var(--radius); background: var(--panel);
 }
-.pf { display: flex; flex-direction: column; gap: 4px; flex: 0 1 210px; min-width: 150px; }
+.pf { position: relative; display: flex; flex-direction: column; gap: 4px; flex: 0 1 210px; min-width: 150px; }
 .pl { display: flex; align-items: baseline; gap: 3px; font-size: 12px; font-weight: 500; color: var(--muted); min-width: 0; }
 .pname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .req { color: var(--accent-hi); font-weight: 700; }
@@ -160,7 +211,17 @@ const anyRequired = (ps: ReportParameter[]) => ps.some((p) => p.required)
 .pmsg.warn svg { flex-shrink: 0; }
 /* the button sits on the fields' line, right after them: the label's height above it */
 .pact { display: flex; flex-direction: column; gap: 4px; padding-top: 20px; }
-.pact button { white-space: nowrap; flex-shrink: 0; }
+.pact button { white-space: nowrap; flex-shrink: 0; transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, opacity 0.18s ease; }
+.pact .why { max-width: 260px; }
+/* not said, but its room is: the grid below stays where it is when it is */
+.pact .why.unsaid { visibility: hidden; }
+/* under the field that changed, over the line of its message: it takes no room */
+.run { position: absolute; left: 0; right: 0; bottom: 16px; height: 2px; border-radius: 1px; overflow: hidden; pointer-events: none; background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.run i { position: absolute; inset: 0 auto 0 0; width: 40%; border-radius: inherit; background: var(--accent); animation: run-along 0.9s ease-in-out infinite; }
+@keyframes run-along { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
+.run-leave-active { transition: opacity 0.25s ease; }
+.run-leave-to { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .run i { animation: none; width: 100%; opacity: 0.6; } }
 /* a long reason (the server's) in four lines (a switched-off preview's sentence fits); all of it in the tooltip */
 .pmsg.warn { align-items: flex-start; }
 .pmsg.warn svg { margin-top: 2px; }
