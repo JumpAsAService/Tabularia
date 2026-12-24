@@ -26,4 +26,14 @@ export default {
     moveTo: 'Mover a «{folder}»',
     openFolder: 'Abrir «{folder}»',
   },
+  liveRuns: {
+    title: 'En curso',
+    justEnded: 'Recién terminadas',
+    running: 'Ejecutándose…',
+    queued: 'En cola',
+    stale: 'Sin actualizar: reintentando',
+    fresh: '{n} nueva | {n} nuevas',
+    done: '{name}: terminado',
+    failed: '{name}: ha fallado',
+  },
 }

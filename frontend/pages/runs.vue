@@ -6,6 +6,8 @@
 // reason on the same object are one row (composables/runGroups.ts), on the page already
 // loaded: nothing more is asked of the server.
 import { ref, watch, computed } from 'vue'
+import LiveBand from '~/components/runs/LiveBand.vue'
+import { useLiveRuns } from '~/composables/useLiveRuns'
 import { useI18n } from 'vue-i18n'
 import { knownError } from '~/composables/knownErrors'
 import { useFormat } from '~/composables/useFormat'
@@ -53,8 +55,47 @@ watch(status, () => {
   load()
 })
 
+// what is running now sits on top, and comes down here when it ends (composables/useLiveRuns.ts);
+// nothing moves under the pointer, under the focus or with a detail open
+const board = ref<HTMLElement | null>(null)
+const pointed = ref(false)
+const focused = ref(false)
+const toast = useToast()
+const { cards, going, shownItems, stale, counted, settle } = useLiveRuns({
+  board, items, total,
+  query: () => ({ status: status.value, q: q.value.trim() || undefined, offset: offset.value, limit: pageSize }),
+  on: () => view.value === 'runs' && !loading.value,
+  // an element taken off with the focus in it sends no «focusout» everywhere: it is looked up
+  held: () => pointed.value || (focused.value && !!board.value?.contains(document.activeElement)) || expanded.value !== null,
+  ended: (r) => toast.say(t(r.status === 'SUCCESS' ? 'liveRuns.done' : 'liveRuns.failed', { name: r.flow_name || r.sql_script_name || r.source_name || r.group_name || t('runs.runNumber', { id: r.id }) })),
+})
+// «3 new» pressed from the keyboard: the pill goes, and the focus goes to the first that came in
+async function letIn(byKey: boolean) {
+  const rows = () => [...(board.value?.querySelectorAll<HTMLElement>('[data-key]') ?? [])]
+  const had = new Set(rows().map((el) => el.dataset.key))
+  await settle(true)
+  if (!byKey) return
+  const el = rows().find((r) => !had.has(r.dataset.key)) ?? rows()[0]
+  const to = el?.querySelector<HTMLElement>('a[href], button') ?? el
+  if (to === el) el?.setAttribute('tabindex', '-1')
+  to?.focus()
+}
+const onFocusOut = (e: FocusEvent) => { if (!board.value?.contains(e.relatedTarget as Node | null)) focused.value = false }
+// only the keyboard holds the page by its focus: a clicked row keeps it, and the pointer says where one is
+const onFocusIn = (e: FocusEvent) => { focused.value = (e.target as HTMLElement).matches(':focus-visible') }
+watch([pointed, focused, expanded], () => { if (!pointed.value && !focused.value && expanded.value === null) settle() })
+const liveShown = computed(() => {
+  const want = q.value.trim().toLowerCase()
+  return want ? cards.value.filter((c) => `${c.run.flow_name ?? ''} ${c.run.sql_script_name ?? ''} ${c.run.source_name ?? ''} ${c.run.group_name ?? ''}`.toLowerCase().includes(want)) : cards.value
+})
+// how many are going on, on the browser's tab too
+useHead({ title: () => (going.value && view.value === 'runs' ? `(${going.value}) ${t('runs.title')} · Tabularia` : 'Tabularia') })
+
 // the run whose detail is open; a group is open while it is one of its runs
-const groups = computed(() => groupRuns(items.value))
+const groups = computed(() => groupRuns(shownItems.value))
+// a new failure of the same kind takes the head of a group: the group is told by its oldest, so
+// that an open detail stays where it is
+const groupKey = (g: { runs: RunInfo[] }) => g.runs[g.runs.length - 1]!.id
 const shown = (g: { runs: RunInfo[] }) => g.runs.find((r) => r.id === expanded.value) ?? null
 
 function toggle(g: { head: RunInfo; runs: RunInfo[] }) {
@@ -139,17 +180,21 @@ const STATUSES = computed<{ value: 'FAILURE' | 'SUCCESS' | ''; label: string }[]
 
   <StreamEventsView v-if="view === 'streams'" @total="streamTotal = $event" />
 
-  <template v-else>
+  <div v-else ref="board" class="live-board" @pointerenter="pointed = $event.pointerType === 'mouse'" @pointerleave="pointed = false" @focusin="onFocusIn" @focusout="onFocusOut">
+  <div class="fresh-slot" aria-live="polite">
+    <button v-if="counted" type="button" class="fresh" @click="letIn($event.detail === 0)">{{ $t('liveRuns.fresh', { n: counted }, counted) }}</button>
+  </div>
+  <LiveBand :cards="liveShown" :going="liveShown.filter((c) => !c.ended).length" :stale="stale" />
   <p v-if="error" class="err">{{ error }}</p>
   <SkeletonRows v-else-if="loading" :rows="5" />
-  <p v-else-if="!items.length" class="muted">
+  <p v-else-if="!shownItems.length && !liveShown.length" class="muted">
     {{ status === 'FAILURE'
       ? (q ? $t('runs.noRunsFailedSearch') : $t('runs.noRunsFailed'))
       : (q ? $t('runs.noRunsSearch') : $t('runs.noRunsAny')) }}
   </p>
 
   <div v-else v-rows="way" class="runs paged" :aria-busy="busy" data-tour="runs-list">
-    <div v-for="g in groups" :key="g.head.id" class="run" :class="{ open: !!shown(g) }">
+    <div v-for="g in groups" :key="groupKey(g)" class="run" :data-key="`run-${g.head.id}`" :class="{ open: !!shown(g) }">
       <button class="run-row" :aria-expanded="!!shown(g)" @click="toggle(g)">
         <ChevronRight :size="14" class="chev" :class="{ rot: !!shown(g) }" />
         <span class="stpill" :class="g.head.status.toLowerCase()">{{ te(`runs.pill_${g.head.status}`) ? t(`runs.pill_${g.head.status}`) : g.head.status }}</span>
@@ -180,7 +225,7 @@ const STATUSES = computed<{ value: 'FAILURE' | 'SUCCESS' | ''; label: string }[]
       </button>
       <ExpandBody>
       <div v-if="shown(g)" class="detail-fold">
-      <div v-for="r in [shown(g)!]" :key="g.head.id" class="detail">
+      <div v-for="r in [shown(g)!]" :key="groupKey(g)" class="detail">
         <!-- the runs of the group: which one the detail below is of -->
         <div v-if="g.runs.length > 1" class="same" role="group" :aria-label="$t('runs.sameFailure', { n: g.runs.length })">
           <span class="muted">{{ $t('runs.sameFailure', { n: g.runs.length }) }}</span>
@@ -219,7 +264,7 @@ const STATUSES = computed<{ value: 'FAILURE' | 'SUCCESS' | ''; label: string }[]
   </div>
 
   <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" @ahead="ahead" />
-  </template>
+  </div>
 </template>
 
 <style scoped>
@@ -241,6 +286,12 @@ const STATUSES = computed<{ value: 'FAILURE' | 'SUCCESS' | ''; label: string }[]
    the plain accent: white on #4f8cff, 3.22:1 at 13px on the dark theme. */
 .segmented button.on { background-image: linear-gradient(var(--tint-accent), var(--tint-accent)); color: var(--accent-hi); box-shadow: inset 0 0 0 1px var(--accent); }
 
+.live-board { position: relative; }
+/* «3 new»: floats over the list's head, so that it moves nothing */
+.fresh-slot { position: sticky; top: 64px; z-index: 5; height: 0; display: flex; justify-content: center; }
+.fresh { align-self: flex-start; transform: translateY(-6px); padding: 4px 14px; border-radius: 999px; border: 1px solid var(--accent); background: var(--panel); color: var(--accent-hi); font-size: 12.5px; font-weight: 600; box-shadow: var(--shadow-2); animation: fresh-in 180ms var(--ease-out); }
+@keyframes fresh-in { from { opacity: 0; transform: translateY(-12px); } }
+@media (prefers-reduced-motion: reduce) { .fresh { animation: none; } }
 .runs { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; }
 .run { border: 1px solid var(--border-soft); border-radius: var(--radius-control); background: var(--panel); overflow: hidden; }
 .run.open { border-color: var(--border); }

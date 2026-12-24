@@ -19,6 +19,7 @@ import {
 } from 'lucide-vue-next'
 import { errMessage, useApi } from '~/composables/useApi'
 import { FIRST_PAUSE_MS, nextPause } from '~/composables/waits'
+import { useLiveBeat } from '~/composables/liveRuns'
 import { publishMessageKey, versionNoteParts } from '~/composables/flowEditorRules'
 import { knownError } from '~/composables/knownErrors'
 import { skeletonPad } from '~/composables/useSkeleton'
@@ -190,20 +191,32 @@ function follow(fresh = false) {
   }, pause)
 }
 
-// flows already running when the page opened (a schedule, someone else): the list is
-// read again, quietly, until none of them is
-let listTimer: ReturnType<typeof setInterval> | undefined
-onMounted(() => {
-  listTimer = setInterval(() => {
-    const running = items.value.some((x) => (x.last_run_status === 'PENDING' || x.last_run_status === 'STARTED')
-      && ![...followed.values()].includes(x.id))
-    if (running && !busy.value) load({ quiet: true })
-  }, 10_000)
+// runs started elsewhere (a schedule, another person, another tab): at every beat the running
+// and queued ones are asked for, their flows turn, and when one is over the list is read again,
+// quietly (composables/liveRuns.ts)
+let turning = new Set<number>()
+useLiveBeat(async () => {
+  const [started, pending] = await Promise.all([runsApi.search({ status: 'STARTED', limit: 50 }), runsApi.search({ status: 'PENDING', limit: 50 })])
+  const now = new Map<number, FlowSummary['last_run_status']>()
+  for (const r of [...pending.items, ...started.items]) if (r.flow_id != null) now.set(r.flow_id, r.status === 'PENDING' ? 'PENDING' : 'STARTED')
+  for (const [id, status] of now) {
+    const f = items.value.find((x) => x.id === id)
+    if (f && f.last_run_status !== status) setStatus(id, status)
+  }
+  // over: the ones that turned, or that the list still shows turning, and are in neither answer
+  const over = items.value.some((x) => !now.has(x.id) && ![...followed.values()].includes(x.id) && !runningProd.value.has(x.id)
+    && (turning.has(x.id) || x.last_run_status === 'PENDING' || x.last_run_status === 'STARTED'))
+  turning = new Set(now.keys())
+  if (over && !busy.value) {
+    await load({ quiet: true })
+    for (const id of now.keys()) setStatus(id, now.get(id)!)
+  }
+  if (expanded.value !== null && (over || now.has(expanded.value))) void runsApi.listByFlow(expanded.value).then((r) => { const d = detail[expanded.value!]; if (d) d.runs = r }, () => {})
+  return now.size
 })
 onBeforeUnmount(() => {
   pageGone = true
   clearTimeout(followTimer)
-  clearInterval(listTimer)
 })
 // the extras side by side: none waits for another
 onMounted(() => Promise.allSettled([
