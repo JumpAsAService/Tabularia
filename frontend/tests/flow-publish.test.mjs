@@ -62,7 +62,7 @@ test('the lists mark the flows never published or with unpublished changes', () 
 
 test('Run and Schedule of a flow never published are disabled with the reason', () => {
   assert.match(flowsPage, /const neverPublished = \(f: FlowSummary\) => f\.published_version === null/)
-  assert.match(flowsPage, /:disabled="runningProd === f\.id \|\| neverPublished\(f\)"/)
+  assert.match(flowsPage, /:disabled="runningProd\.has\(f\.id\) \|\| neverPublished\(f\)"/)
   assert.match(flowsPage, /:disabled="neverPublished\(f\)"/)
   assert.equal((flowsPage.match(/flowPublish\.publishFirst/g) ?? []).length, 3) // two tooltips and the hidden text they point to
   // a 409 from the server still reaches the person

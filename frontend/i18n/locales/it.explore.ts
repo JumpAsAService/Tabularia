@@ -15,4 +15,11 @@ export default {
     failed: '«{name}» non è stato eliminato: {why}',
     restored: '«{name}» non verrà eliminato',
   },
+  optimistic: {
+    pinnedMark: 'Nella tua home',
+    notRenamed: '«{name}» non è diventato «{to}»: {why}',
+    notMoved: '«{name}» è rimasto qui: {why}',
+    notRun: '«{name}» non è partito: {why}',
+    notPinned: '«{name}»: la home non è cambiata. {why}',
+  },
 }

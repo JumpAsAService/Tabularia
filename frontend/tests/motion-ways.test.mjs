@@ -35,7 +35,11 @@ test('Explore’s rows are told by their key, and the ones under a deleted row g
 test('every kind of object that is moved or deleted in Explore closes its gap', () => {
   const s = read('components/ProjectBrowser.vue')
   const body = (name, next) => s.slice(s.indexOf(`async function ${name}(`), s.indexOf(next, s.indexOf(`async function ${name}(`)))
-  for (const [name, next] of [['moveRow', '// rename in place'], ['deleteRow', '\n}\n']]) {
+  // a move takes the row off before the server answers, and puts it back if it says no
+  const move = body('moveRow', '// rename in place')
+  assert.match(move, /rowMotion\(\)\n[\s\S]*optimistic\(key, \{ leftFolder: currentId\.value \}/)
+  assert.match(move, /refusing: rowMotion/)
+  for (const [name, next] of [['deleteRow', '\n}\n']]) {
     const b = body(name, next)
     const lists = b.match(/^ {6}\w+\.value = \w+\.value\.(filter|map)|^ {4}\w+\.value = \w+\.value\.filter/gm).length
     assert.equal(b.match(/rowMotion\(\)/g).length, lists, name)

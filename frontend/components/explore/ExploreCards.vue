@@ -10,7 +10,7 @@
 // card while the pointer rests on it or the keyboard is on it, and on a device with no hover it is in the
 // card's menu («Details»). The same words are the card's accessible description, so nothing is hover-only.
 import { computed, ref } from 'vue'
-import { GitBranch, FolderKey, Lock, LoaderCircle, Ellipsis, History, RefreshCw } from 'lucide-vue-next'
+import { GitBranch, FolderKey, Lock, LoaderCircle, Ellipsis, History, RefreshCw, Star } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import ConnIcon from '~/components/ui/ConnIcon.vue'
 import ContractBadge from '~/components/ui/ContractBadge.vue'
@@ -26,7 +26,6 @@ const props = defineProps<{
   freshKey: string | null
   /** the key of the card being renamed, moved, or whose menu is open */
   renaming: string | null
-  renameBusy: boolean
   moving: string | null
   menuKey: string | null
   duplicating: string | null
@@ -37,6 +36,9 @@ const props = defineProps<{
   facts: (r: R) => RowFacts
   openable: (r: R) => boolean
   refreshBusy: (r: R) => boolean
+  /** pinned to the home page, and the one just pinned (its star pops) */
+  pinned: (r: R) => boolean
+  justPinned: string | null
   personalLabel: (r: R) => string
 }>()
 const draft = defineModel<string>('draft', { default: '' })
@@ -49,7 +51,7 @@ const emit = defineEmits<{
   (e: 'more', ev: MouseEvent, r: R): void
   (e: 'history', ev: MouseEvent, r: R): void
   (e: 'refresh', r: R): void
-  (e: 'commitRename', r: R): void
+  (e: 'commitRename', r: R, byBlur?: boolean): void
   (e: 'cancelRename'): void
 }>()
 
@@ -137,10 +139,9 @@ const isMore = (r: R) => props.menuKey === key(r)
                 class="rename-input"
                 maxlength="200"
                 :aria-label="$t('projectBrowser.renameLabel', { name: r.name })"
-                :disabled="renameBusy"
                 @keydown.enter.prevent="emit('commitRename', r)"
                 @keydown.esc.prevent="emit('cancelRename')"
-                @blur="emit('commitRename', r)"
+                @blur="emit('commitRename', r, true)"
               />
             </span>
             <button v-else-if="r.kind === 'folder'" class="asname" :aria-describedby="details(r).length ? `cd-${key(r)}` : undefined" @click="emit('openFolder', r, $event.detail)">
@@ -165,6 +166,8 @@ const isMore = (r: R) => props.menuKey === key(r)
               <span class="cname" :title="r.name">{{ r.name }}</span>
               <Lock v-if="r.locked" :size="12" class="lock" :aria-label="$t('projectBrowser.lockedFlow')" />
             </span>
+
+            <Star v-if="pinned(r)" :size="12" class="pinstar" :class="{ pop: justPinned === key(r) }" role="img" :aria-label="$t('optimistic.pinnedMark')" />
 
             <div v-if="!r.locked && renaming !== key(r)" class="racts">
               <slot v-if="moving === key(r)" name="move" :row="r" />
@@ -392,4 +395,9 @@ button.mini { padding: 2px 8px; min-height: 24px; }
 }
 
 .cruns { margin-top: 2px; padding-top: 6px; border-top: 1px solid var(--border-soft); }
+/* pinned to the home page */
+.pinstar { flex: none; color: var(--op-rows, #f59e0b); fill: currentColor; }
+.pinstar.pop { animation: pin-pop 200ms var(--ease-out); }
+@keyframes pin-pop { from { transform: scale(1); opacity: 0.3; } 50% { transform: scale(1.45); opacity: 1; } to { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .pinstar.pop { animation: none; } }
 </style>

@@ -15,4 +15,11 @@ export default {
     failed: '« {name} » n’a pas été supprimé : {why}',
     restored: '« {name} » ne sera pas supprimé',
   },
+  optimistic: {
+    pinnedMark: 'Sur votre page d’accueil',
+    notRenamed: '« {name} » n’a pas été renommé en « {to} » : {why}',
+    notMoved: '« {name} » est resté ici : {why}',
+    notRun: '« {name} » n’a pas démarré : {why}',
+    notPinned: '« {name} » : la page d’accueil n’a pas changé. {why}',
+  },
 }

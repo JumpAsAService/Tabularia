@@ -7,6 +7,7 @@ import { isDeleting, usePendingDelete } from '~/composables/pendingDelete'
 import { alwaysAsks } from '~/composables/deleteRules'
 import { dependentsOf } from '~/composables/exploreList'
 import { NEWS_MS, tint } from '~/composables/tint'
+import { shakeNo } from '~/composables/optimistic'
 import { useTrashDays } from '~/composables/useTrash'
 import Modal from '~/components/ui/Modal.vue'
 import { usePopover } from '~/composables/usePopover'
@@ -119,7 +120,8 @@ async function setProductionEngine(f: FlowSummary, value: string, select?: HTMLS
 const seeRuns = () => ({ label: t('toastLive.seeRuns'), run: () => { navigateTo('/runs') } })
 
 // runs the DAG at once with the production engine (as the scheduler would)
-const runningProd = ref<number | null>(null)
+// the flows whose start is on its way: the row turns from the first frame
+const runningProd = ref(new Set<number>())
 // a flow never published runs nothing from here: the gateway answers 409 anyway
 const neverPublished = (f: FlowSummary) => f.published_version === null
 function publishMark(f: FlowSummary): 'never' | 'changes' | null {
@@ -127,18 +129,26 @@ function publishMark(f: FlowSummary): 'never' | 'changes' | null {
   return f.has_unpublished_changes ? 'changes' : null
 }
 
+const setStatus = (id: number, status: FlowSummary['last_run_status']) => {
+  items.value = items.value.map((x) => (x.id === id ? { ...x, last_run_status: status } : x))
+}
 async function runProduction(f: FlowSummary) {
-  runningProd.value = f.id
+  if (runningProd.value.has(f.id)) return
+  const before = f.last_run_status
+  runningProd.value.add(f.id)
+  setStatus(f.id, 'PENDING')
   try {
     const r = await flowsApi.runNow(f.id, 'production')
     toast.success(t('flows.runProdStarted', { id: r.run_id }), { action: seeRuns() })
-    items.value = items.value.map((x) => (x.id === f.id ? { ...x, last_run_status: 'PENDING' } : x))
+    setStatus(f.id, 'PENDING') // the list may have been read again meanwhile
     followed.set(r.run_id, f.id)
     follow(true)
   } catch (e) {
-    toast.error(errMessage(e))
+    setStatus(f.id, before)
+    toast.error(t('optimistic.notRun', { name: f.name, why: errMessage(e) }))
+    nextTick(() => shakeNo(rowOf(f.id)))
   } finally {
-    runningProd.value = null
+    runningProd.value.delete(f.id)
   }
 }
 
@@ -488,8 +498,8 @@ async function saveSchedule(cron: string, productionEngine?: string, notify?: { 
             <LoaderCircle v-if="exporting === f.id" :size="13" class="spin" />
             <Download v-else :size="13" />
           </button>
-          <button class="mini" :title="neverPublished(f) ? $t('flowPublish.publishFirst') : $t('flows.runProdTitle')" :aria-label="$t('flows.runProdTitle')" :aria-describedby="neverPublished(f) ? `why-${f.id}` : undefined" :disabled="runningProd === f.id || neverPublished(f)" @click="runProduction(f)">
-            <LoaderCircle v-if="runningProd === f.id" :size="13" class="spin" />
+          <button class="mini" :title="neverPublished(f) ? $t('flowPublish.publishFirst') : $t('flows.runProdTitle')" :aria-label="$t('flows.runProdTitle')" :aria-describedby="neverPublished(f) ? `why-${f.id}` : undefined" :disabled="runningProd.has(f.id) || neverPublished(f)" @click="runProduction(f)">
+            <LoaderCircle v-if="runningProd.has(f.id)" :size="13" class="spin" />
             <Play v-else :size="13" />
           </button>
           <button class="mini" :class="{ active: !!f.run_schedule }" :disabled="neverPublished(f)" :title="neverPublished(f) ? $t('flowPublish.publishFirst') : $t('flows.scheduleRunTitle')" :aria-label="$t('flows.scheduleRunTitle')" :aria-describedby="neverPublished(f) ? `why-${f.id}` : undefined" @click="scheduleFor = f"><CalendarClock :size="13" /></button>

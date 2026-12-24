@@ -6,6 +6,7 @@ export interface FavouriteItem { kind: string; id: number; name: string; project
 
 const items = ref<FavouriteItem[] | null>(null)
 let pending: Promise<void> | null = null
+let sending: Promise<unknown> = Promise.resolve()
 /** raised when the person changes: an answer still on its way is the one before's, and is dropped */
 let person = 0
 
@@ -28,12 +29,28 @@ export function useHomeFavourites() {
     return mine
   }
   const has = (kind: string, id: number) => !!items.value?.some((f) => f.kind === kind && f.id === id)
-  /** Pins what is not pinned, unpins what is; answers whether it is pinned now. */
-  async function toggle(kind: string, id: number): Promise<boolean> {
+  /** Pins what is not pinned, unpins what is, at once; answers whether it is pinned now. A refusal
+   *  puts it back and throws. */
+  async function toggle(kind: string, id: number, shown: { name?: string; project_id?: number } = {}): Promise<boolean> {
     const on = !has(kind, id)
     const who = person
-    const r = await apiFetch<{ items: FavouriteItem[] }>(`/home/favourites/${encodeURIComponent(kind)}/${id}`, { method: on ? 'PUT' : 'DELETE' })
-    if (who === person) take(r)
+    const set = (pinned: boolean) => {
+      if (!items.value) return // not read yet: the answer will say
+      const others = items.value.filter((f) => f.kind !== kind || f.id !== id)
+      items.value = pinned ? [...others, { kind, id, name: shown.name ?? '', project_id: shown.project_id ?? 0 }] : others
+    }
+    set(on)
+    const path = `/home/favourites/${encodeURIComponent(kind)}/${id}`
+    // one press after the other reaches the gateway in that order
+    const mine = sending.catch(() => {}).then(() => apiFetch<{ items: FavouriteItem[] }>(path, { method: on ? 'PUT' : 'DELETE' }))
+    sending = mine
+    try {
+      const r = await mine
+      if (who === person && mine === sending) take(r) // a later press knows better
+    } catch (e) {
+      if (who === person) set(!on)
+      throw e
+    }
     return on
   }
   return { items, load, has, toggle }

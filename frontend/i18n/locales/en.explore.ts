@@ -15,4 +15,11 @@ export default {
     failed: '“{name}” was not deleted: {why}',
     restored: '“{name}” will not be deleted',
   },
+  optimistic: {
+    pinnedMark: 'On your home page',
+    notRenamed: '“{name}” was not renamed to “{to}”: {why}',
+    notMoved: '“{name}” is still here: {why}',
+    notRun: '“{name}” did not start: {why}',
+    notPinned: '“{name}”: the home page was not changed. {why}',
+  },
 }

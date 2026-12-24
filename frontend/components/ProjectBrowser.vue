@@ -14,7 +14,7 @@
 //
 // The search here is LOCAL (it filters what is loaded already): instant and without
 // network. The one crossing the folders is `/search` (see useSearch.ts).
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { knownError } from '~/composables/knownErrors'
 import { useFormat } from '~/composables/useFormat'
@@ -103,6 +103,8 @@ import { slideBoard, spotsOf } from '~/composables/boardSlide'
 import { lastSeen, readAhead, readSeen } from '~/composables/lastSeen'
 import { flushDeletesNamed, flushPendingDeletes, isDeleting, resetPendingDeletes, usePendingDelete } from '~/composables/pendingDelete'
 import { alwaysAsks } from '~/composables/deleteRules'
+import { optimistic, refusedStatus, shakeNo, withChanges } from '~/composables/optimistic'
+import { tint } from '~/composables/tint'
 import { moveRows } from '~/composables/rowsSlide'
 import { motionPress } from '~/composables/lastPress'
 import { listState, rowActions, primaryAction, keyCommand, stepRow, dependentsOf, lineageType, DEPENDENT_TYPES, type DependentType, type RowAction, type RowFacts } from '~/composables/exploreList'
@@ -415,8 +417,9 @@ const rows = computed<Row[]>(() => {
       meta: `${c.db_type}${c.database ? ' · ' + c.database : ''}`, raw: c,
     })
   }
-  // those being deleted are left out of every answer, a fresh one or one seen before
-  return out.filter((r) => !isDeleting(`${r.kind}-${r.id}`))
+  // those being deleted are left out of every answer, a fresh one or one seen before; what is
+  // being renamed or moved already shows as it will be
+  return withChanges(out.filter((r) => !isDeleting(`${r.kind}-${r.id}`)), currentId.value)
 })
 
 // ── Local search + kind filter ────────────────────────────────────────
@@ -818,163 +821,136 @@ function endMove(row: Row) {
   })
 }
 
+// Where each kind is kept and how it is changed: a rename and a move are the same two things for
+// all of them (composables/optimistic.ts shows them before the server has answered).
+type Kept = { id: number; name: string }
+type Store = { api: { update: (id: number, body: any) => Promise<unknown> }; list: Ref<any[]> }
+const STORES: Record<Kind, Store> = {
+  folder: { api, list: projects },
+  flow: { api: flowsApi, list: flows },
+  group: { api: groupsApi, list: flowGroups },
+  datasource: { api: dsApi, list: dsList },
+  view: { api: viewsApi, list: savedViews },
+  script: { api: scriptsApi, list: scripts },
+  sql: { api: sqlApi, list: sqlScripts },
+  bayes: { api: bayesApi, list: bayesModels },
+  semantic: { api: semanticApi, list: semanticModels },
+  notebook: { api: notebooksApi, list: notebooks },
+  report: { api: reportsApi, list: reports },
+  dashboard: { api: dashboardsApi, list: dashboards },
+  dataapi: { api: dataApisApi, list: dataApis },
+  stream: { api: streamsApi, list: streamConsumers },
+  connection: { api: connApi, list: connections },
+}
+
+/** A refusal, said by a toast and shown on the row itself. */
+function refuseRow(key: string, message: string) {
+  toast.error(message)
+  nextTick(() => shakeNo(rowEl(key)))
+}
+
 async function moveRow(row: Row, target: number | null) {
   moving.value = null
   const from = row.kind === 'folder' ? row.raw.parent_id : row.raw.project_id
   if (!target || target === from) return
-  try {
-    if (row.kind === 'flow') {
-      await flowsApi.update(row.id, { project_id: target })
-      rowMotion()
-      flows.value = flows.value.filter((f) => f.id !== row.id)
-    } else if (row.kind === 'group') {
-      await groupsApi.update(row.id, { project_id: target })
-      rowMotion()
-      flowGroups.value = flowGroups.value.filter((g) => g.id !== row.id)
-    } else if (row.kind === 'datasource') {
-      await dsApi.update(row.id, { project_id: target })
-      rowMotion()
-      dsList.value = dsList.value.filter((d) => d.id !== row.id)
-    } else if (row.kind === 'view') {
-      await viewsApi.update(row.id, { project_id: target })
-      rowMotion()
-      savedViews.value = savedViews.value.filter((v) => v.id !== row.id)
-    } else if (row.kind === 'script') {
-      await scriptsApi.update(row.id, { project_id: target })
-      rowMotion()
-      scripts.value = scripts.value.filter((x) => x.id !== row.id)
-    } else if (row.kind === 'sql') {
-      await sqlApi.update(row.id, { project_id: target })
-      rowMotion()
-      sqlScripts.value = sqlScripts.value.filter((x) => x.id !== row.id)
-    } else if (row.kind === 'bayes') {
-      await bayesApi.update(row.id, { project_id: target })
-      rowMotion()
-      bayesModels.value = bayesModels.value.filter((x) => x.id !== row.id)
-    } else if (row.kind === 'semantic') {
-      await semanticApi.update(row.id, { project_id: target })
-      rowMotion()
-      semanticModels.value = semanticModels.value.filter((x) => x.id !== row.id)
-    } else if (row.kind === 'notebook') {
-      await notebooksApi.update(row.id, { project_id: target })
-      rowMotion()
-      notebooks.value = notebooks.value.filter((x) => x.id !== row.id)
-    } else if (row.kind === 'report') {
-      await reportsApi.update(row.id, { project_id: target })
-      rowMotion()
-      reports.value = reports.value.filter((x) => x.id !== row.id)
-    } else if (row.kind === 'dashboard') {
-      await dashboardsApi.update(row.id, { project_id: target })
-      rowMotion()
-      dashboards.value = dashboards.value.filter((x) => x.id !== row.id)
-    } else if (row.kind === 'dataapi') {
-      await dataApisApi.update(row.id, { project_id: target })
-      rowMotion()
-      dataApis.value = dataApis.value.filter((x) => x.id !== row.id)
-    } else if (row.kind === 'connection') {
-      await connApi.update(row.id, { project_id: target })
-      rowMotion()
-      connections.value = connections.value.filter((c) => c.id !== row.id)
-    } else {
-      await api.update(row.id, { parent_id: target })
-      rowMotion()
-      projects.value = projects.value.map((p) => (p.id === row.id ? { ...p, parent_id: target } : p))
-      folderPaths.load(true) // the paths under this folder changed
-    }
-    const folder = projects.value.find((p) => p.id === target)?.name ?? `#${target}`
-    toast.success(t('projectBrowser.movedTo', { name: row.name, folder }), { action: { label: t('toastLive.openFolder'), run: () => navigateTo(`/explore?folder=${target}`) } })
-  } catch (e) {
-    toast.error(errMessage(e))
-  }
+  const key = rowKey(row)
+  const store = STORES[row.kind]
+  const folder = projects.value.find((p) => p.id === target)?.name ?? `#${target}`
+  // the keyboard goes to the row that takes its place (the list of folders was a popup of this row's)
+  const list = navRows.value
+  const at = list.findIndex((r) => rowKey(r) === key)
+  const next = at < 0 ? undefined : list[at + 1] ?? list[at - 1]
+  const on = document.activeElement
+  const held = !on || on === document.body || !!on.closest('.sel-panel') || !!rowEl(key)?.contains(on)
+  rowMotion()
+  if (expandedFlowId.value === row.id && row.kind === 'flow') expandedFlowId.value = null
+  const job = optimistic(key, { leftFolder: currentId.value }, {
+    send: () => store.api.update(row.id, row.kind === 'folder' ? { parent_id: target } : { project_id: target }),
+    done: () => {
+      if (row.kind !== 'folder') store.list.value = store.list.value.filter((x: Kept) => x.id !== row.id)
+      else {
+        projects.value = projects.value.map((p) => (p.id === row.id ? { ...p, parent_id: target } : p))
+        folderPaths.load(true) // the paths under this folder changed
+      }
+    },
+    refusing: rowMotion,
+  })
+  if (held && next) nextTick(() => activate(rowKey(next)))
+  // where it went, if that folder is on screen
+  nextTick(() => { const into = rowEl(`folder-${target}`); if (into) tint(into, 600) })
+  const sent = await job
+  if (sent.ok) toast.success(t('projectBrowser.movedTo', { name: row.name, folder }), { action: { label: t('toastLive.openFolder'), run: () => navigateTo(`/explore?folder=${target}`) } })
+  else refuseRow(key, t('optimistic.notMoved', { name: row.name, why: errMessage(sent.error) }))
 }
 
 // rename in place, as a file manager does: Enter or leaving the field keeps the
-// name, Escape gives up; a refused name (taken, empty) keeps the field open
+// name, Escape gives up. The row takes the new name at once; a refused one (taken, not allowed)
+// goes back with a shake, and a name already taken reopens the field with what was typed
 const renaming = ref<string | null>(null)
 const renameDraft = ref('')
-const renameBusy = ref(false)
 const RENAMABLE = new Set<Kind>(['folder', 'flow', 'group', 'datasource', 'view', 'script', 'sql', 'bayes', 'semantic', 'notebook', 'report', 'dashboard', 'dataapi', 'stream'])
+const refusedNames = new Map<string, string>()
 
-function startRename(row: Row) {
-  renaming.value = rowKey(row)
-  renameDraft.value = row.name
+function openRename(key: string, draft: string) {
+  renaming.value = key
+  renameDraft.value = draft
   nextTick(() => {
     const input = document.querySelector<HTMLInputElement>('input.rename-input')
     input?.focus()
     input?.select()
   })
 }
+const startRename = (row: Row) => { refusedNames.delete(rowKey(row)); openRename(rowKey(row), row.name) }
 
-function cancelRename() {
-  if (!renameBusy.value) renaming.value = null
+/** The field is gone with the focus in it: back to the row, wherever it now stands. */
+function backToRow(key: string) {
+  nextTick(() => { if (!document.activeElement || document.activeElement === document.body) activate(key) })
 }
 
-async function commitRename(row: Row) {
-  if (renameBusy.value || renaming.value !== rowKey(row)) return
+function cancelRename() {
+  const key = renaming.value
+  renaming.value = null
+  if (key) backToRow(key)
+}
+
+async function commitRename(row: Row, byBlur = false) {
+  const key = rowKey(row)
+  if (renaming.value !== key) return
   const name = renameDraft.value.trim()
-  if (!name || name === row.name) {
-    renaming.value = null
+  renaming.value = null
+  // leaving a field that only holds the refused name again is giving it up
+  if (!name || name === row.name || (byBlur && refusedNames.get(key) === name)) {
+    if (!byBlur) backToRow(key)
     return
   }
-  renameBusy.value = true
-  await flushDeletesNamed(name)
-  const rename = <T extends { id: number; name: string }>(list: T[]) =>
-    list.map((x) => (x.id === row.id ? { ...x, name } : x)).sort(byName)
-  try {
-    if (row.kind === 'flow') {
-      await flowsApi.update(row.id, { name })
-      flows.value = rename(flows.value)
-    } else if (row.kind === 'group') {
-      await groupsApi.update(row.id, { name })
-      flowGroups.value = rename(flowGroups.value)
-    } else if (row.kind === 'datasource') {
-      await dsApi.update(row.id, { name })
-      dsList.value = rename(dsList.value)
-      // the views beside it name it in their row
-      savedViews.value = savedViews.value.map((v) => (v.datasource_id === row.id ? { ...v, datasource_name: name } : v))
-    } else if (row.kind === 'view') {
-      await viewsApi.update(row.id, { name })
-      savedViews.value = rename(savedViews.value)
-    } else if (row.kind === 'script') {
-      await scriptsApi.update(row.id, { name })
-      scripts.value = rename(scripts.value)
-    } else if (row.kind === 'sql') {
-      await sqlApi.update(row.id, { name })
-      sqlScripts.value = rename(sqlScripts.value)
-    } else if (row.kind === 'bayes') {
-      await bayesApi.update(row.id, { name })
-      bayesModels.value = rename(bayesModels.value)
-    } else if (row.kind === 'semantic') {
-      await semanticApi.update(row.id, { name })
-      semanticModels.value = rename(semanticModels.value)
-    } else if (row.kind === 'notebook') {
-      await notebooksApi.update(row.id, { name })
-      notebooks.value = rename(notebooks.value)
-    } else if (row.kind === 'report') {
-      await reportsApi.update(row.id, { name })
-      reports.value = rename(reports.value)
-    } else if (row.kind === 'dashboard') {
-      await dashboardsApi.update(row.id, { name })
-      dashboards.value = rename(dashboards.value)
-    } else if (row.kind === 'dataapi') {
-      await dataApisApi.update(row.id, { name })
-      dataApis.value = rename(dataApis.value)
-    } else if (row.kind === 'stream') {
-      await streamsApi.update(row.id, { name })
-      streamConsumers.value = rename(streamConsumers.value)
-    } else if (row.kind === 'folder') {
-      await api.update(row.id, { name })
-      projects.value = projects.value.map((p) => (p.id === row.id ? { ...p, name } : p))
-      folderPaths.load(true) // the paths under this folder changed
-    }
-    renaming.value = null
-    toast.success(t('projectBrowser.renamed', { name }))
-  } catch (e) {
-    toast.error(errMessage(e))
-    nextTick(() => document.querySelector<HTMLInputElement>('input.rename-input')?.focus())
-  } finally {
-    renameBusy.value = false
+  const store = STORES[row.kind]
+  const folder = currentId.value
+  rowMotion()
+  const job = optimistic(key, { name }, {
+    send: async () => {
+      await flushDeletesNamed(name)
+      await store.api.update(row.id, { name })
+    },
+    done: () => {
+      const named = store.list.value.map((x: Kept) => (x.id === row.id ? { ...x, name } : x))
+      store.list.value = row.kind === 'folder' ? named : named.sort(byName)
+      // the views beside a datasource name it in their row
+      if (row.kind === 'datasource') savedViews.value = savedViews.value.map((v) => (v.datasource_id === row.id ? { ...v, datasource_name: name } : v))
+      if (row.kind === 'folder') folderPaths.load(true) // the paths under this folder changed
+    },
+    refusing: rowMotion,
+  })
+  if (!byBlur) backToRow(key)
+  const sent = await job
+  if (sent.ok) {
+    toast.say(t('projectBrowser.renamed', { name }))
+    return
   }
+  refusedNames.set(key, name)
+  refuseRow(key, t('optimistic.notRenamed', { name: row.name, to: name, why: errMessage(sent.error) }))
+  // only if nothing else has been started meanwhile
+  const busy = !!document.activeElement?.closest('input, textarea, select, [aria-modal="true"]')
+  if (refusedStatus(sent.error) === 409 && currentId.value === folder && !renaming.value && !busy) openRename(key, name)
 }
 
 // a copy in the same folder, «name (i)», as a file manager makes one; a datasource's
@@ -1121,6 +1097,22 @@ const ACTION_ICON: Record<RowAction, any> = {
 // the objects pinned to the home page: the row's menu says «Add to» or «Remove from»
 const homeFavs = useHomeFavourites()
 onMounted(() => homeFavs.load())
+// the star beside the name answers the press; it pops only for a press, not as the list is drawn
+const justPinned = ref<string | null>(null)
+async function toggleFavourite(r: Row) {
+  const key = rowKey(r)
+  if (!homeFavs.has(r.kind, r.id)) {
+    justPinned.value = key
+    setTimeout(() => { if (justPinned.value === key) justPinned.value = null }, 400)
+  }
+  try {
+    const on = await homeFavs.toggle(r.kind, r.id, { name: r.name, project_id: r.raw.project_id })
+    toast.success(t(on ? 'home.pinned' : 'home.unpinned', { name: r.name }))
+  } catch (e) {
+    justPinned.value = null
+    refuseRow(key, t('optimistic.notPinned', { name: r.name, why: errMessage(e) }))
+  }
+}
 const ingestBusy = (r: Row) => r.kind === 'datasource' && !!ingestRuns.value[r.id] && !isTerminal(ingestRuns.value[r.id])
 
 const rowMenu = ref<{ key: string; row: Row; x: number; y: number; align: 'start' | 'end'; byKey: boolean } | null>(null)
@@ -1175,12 +1167,7 @@ function runAction(id: string, r: Row) {
     case 'refresh': refreshDatasource(r.raw); break
     case 'contract': contractFor.value = r.raw; break
     case 'editConnection': openConnDialog(r.raw); break
-    case 'favourite':
-      homeFavs.toggle(r.kind, r.id).then(
-        (on) => toast.success(t(on ? 'home.pinned' : 'home.unpinned', { name: r.name })),
-        (e) => toast.error(errMessage(e)),
-      )
-      break
+    case 'favourite': toggleFavourite(r); break
     case 'rename': startRename(r); break
     case 'duplicate': duplicateRow(r); break
     case 'exportJson': exportJsonOf(r); break
@@ -2313,6 +2300,8 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
       </button>
 
       <ExploreCards
+        :pinned="(r: Row) => homeFavs.has(r.kind, r.id)"
+        :just-pinned="justPinned"
         v-else-if="cards"
         ref="cardsEl"
         v-model:draft="renameDraft"
@@ -2321,7 +2310,6 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
         :active-key="activeKey"
         :fresh-key="freshKey"
         :renaming="renaming"
-        :rename-busy="renameBusy"
         :moving="moving"
         :menu-key="rowMenu?.key ?? null"
         :duplicating="duplicating"
@@ -2399,10 +2387,9 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
                     class="rename-input"
                     maxlength="200"
                     :aria-label="$t('projectBrowser.renameLabel', { name: r.name })"
-                    :disabled="renameBusy"
                     @keydown.enter.prevent="commitRename(r)"
                     @keydown.esc.prevent="cancelRename"
-                    @blur="commitRename(r)"
+                    @blur="commitRename(r, true)"
                   />
                 </span>
                 <button v-else-if="r.kind === 'folder'" class="asname" @click="openFolder(r.id, $event.detail === 0 ? 'first' : null)">
@@ -2426,6 +2413,7 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
                       :class="{ mine: r.raw.personal_of === user?.id }" :title="personalLabel(r.raw)">
                   {{ r.raw.personal_of === user?.id ? $t('projectBrowser.myFolderTag') : $t('projectBrowser.personalTag') }}
                 </span>
+                <Star v-if="homeFavs.has(r.kind, r.id)" :size="12" class="pinstar" :class="{ pop: justPinned === rowKey(r) }" role="img" :aria-label="$t('optimistic.pinnedMark')" />
                 <span v-if="r.kind === 'datasource' && r.raw.kind === 'database'" class="tag">db</span>
                 <span v-if="r.kind === 'flow' && r.raw.published_version === null" class="tag pub-tag" :title="$t('flowPublish.neverTitle')">{{ $t('flowPublish.neverShort') }}</span>
                 <span v-else-if="r.kind === 'flow' && r.raw.has_unpublished_changes" class="tag pub-tag changes" :title="$t('flowPublish.unpublishedTitle')">{{ $t('flowPublish.unpublishedShort') }}</span>
@@ -2973,6 +2961,11 @@ tr.k-semantic .kicon { color: var(--violet); }
 /* a row that goes (deleted, moved) slides a little towards where one reads on */
 .row-leave-active { transition: opacity 140ms ease-out, transform 140ms var(--ease-out); }
 .row-leave-to { transform: translateX(24px); }
+/* pinned to the home page */
+.pinstar { margin-left: 6px; vertical-align: -1px; color: var(--op-rows, #f59e0b); fill: currentColor; }
+.pinstar.pop { animation: pin-pop 200ms var(--ease-out); }
+@keyframes pin-pop { from { transform: scale(1); opacity: 0.3; } 50% { transform: scale(1.45); opacity: 1; } to { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .pinstar.pop { animation: none; } }
 table.rows tr.doomed > td { opacity: 0.45; transition: opacity var(--dur-2) ease-out; }
 @media (prefers-reduced-motion: reduce) { .row-leave-to { transform: none; } }
 table.rows tr.fresh td { animation: row-fresh 1.4s var(--ease-out); }
