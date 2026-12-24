@@ -12,23 +12,20 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { baseCompile } from '@intlify/message-compiler'
+import { register } from 'node:module'
 
-import enBase from '../i18n/locales/en.ts'
-import enGen from '../i18n/locales/en.gen.ts'
-import itBase from '../i18n/locales/it.ts'
-import itGen from '../i18n/locales/it.gen.ts'
-import deBase from '../i18n/locales/de.ts'
-import deGen from '../i18n/locales/de.gen.ts'
-import esBase from '../i18n/locales/es.ts'
-import esGen from '../i18n/locales/es.gen.ts'
-import frBase from '../i18n/locales/fr.ts'
-import frGen from '../i18n/locales/fr.gen.ts'
+register('./alias-hooks.mjs', import.meta.url)
 
 const FRONTEND = join(dirname(fileURLToPath(import.meta.url)), '..')
 const ROOT = join(FRONTEND, '..')
-// as i18n/index.ts merges them: base and generated catalogs side by side
-const CATALOGS = {
-  en: [enBase, enGen], it: [itBase, itGen], de: [deBase, deGen], es: [esBase, esGen], fr: [frBase, frGen],
+// the files of a language, and its catalog (i18n/catalogs) that puts them together
+const LANGS = ['en', 'it', 'fr', 'de', 'es']
+const filesOf = (lang) => readdirSync(join(FRONTEND, 'i18n/locales')).filter((f) => f.startsWith(`${lang}.`))
+const CATALOGS = {}
+const FILES = {}
+for (const lang of LANGS) {
+  CATALOGS[lang] = (await import(`../i18n/catalogs/${lang}.ts`)).default
+  FILES[lang] = await Promise.all(filesOf(lang).map(async (f) => (await import(`../i18n/locales/${f}`)).default))
 }
 
 function flatten (tree, prefix = '', out = {}) {
@@ -40,9 +37,7 @@ function flatten (tree, prefix = '', out = {}) {
   return out
 }
 
-const flat = Object.fromEntries(
-  Object.entries(CATALOGS).map(([lang, [base, gen]]) => [lang, flatten({ ...base, ...gen })]),
-)
+const flat = Object.fromEntries(Object.entries(CATALOGS).map(([lang, catalog]) => [lang, flatten(catalog)]))
 const en = flat.en
 const enKeys = Object.keys(en)
 
@@ -63,10 +58,19 @@ const CODE = ['components', 'pages', 'composables', 'plugins', 'middleware']
 const placeholders = (message) => [...message.matchAll(/\{\s*([A-Za-z_]\w*)\s*\}/g)].map((m) => m[1]).sort()
 const pluralForms = (message) => message.split(' | ').length
 
-test('the base and the generated catalog of a language never share a namespace (the merge would drop one)', () => {
-  for (const [lang, [base, gen]] of Object.entries(CATALOGS)) {
-    assert.deepEqual(Object.keys(base).filter((k) => k in gen), [], lang)
+test('the files of a language never share a namespace (the merge would drop one), and its catalog has them all', () => {
+  for (const lang of LANGS) {
+    const names = FILES[lang].flatMap((file) => Object.keys(file))
+    assert.deepEqual(names.filter((k, i) => names.indexOf(k) !== i), [], lang)
+    assert.deepEqual(Object.keys(CATALOGS[lang]).sort(), names.sort(), lang)
   }
+})
+
+test('a page loads the language in use and no other: nothing imports a catalog outright', () => {
+  const index = readFileSync(join(FRONTEND, 'i18n/index.ts'), 'utf8')
+  assert.doesNotMatch(index, /^import [^\n]*(?:locales|catalogs)/m)
+  for (const lang of LANGS) assert.ok(index.includes(`${lang}: () => import('./catalogs/${lang}')`), lang)
+  for (const { path, text } of CODE) assert.doesNotMatch(text, /from '[^']*i18n\/(?:locales|catalogs)/, path)
 })
 
 test('every language has the keys English has, and no others', () => {

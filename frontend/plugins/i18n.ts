@@ -2,7 +2,7 @@
 // renders in the right language already: no flash nor hydration mismatch. The language
 // change then happens through composables/useLocale.
 import { createI18n } from 'vue-i18n'
-import { messages, DEFAULT_LOCALE, isLocale } from '~/i18n'
+import { DEFAULT_LOCALE, isLocale, loadCatalog } from '~/i18n'
 
 export const LOCALE_COOKIE = 'tabularia-locale'
 
@@ -11,16 +11,20 @@ export const LOCALE_COOKIE = 'tabularia-locale'
 // request, and a module-level instance would mix the languages of two visitors.
 export let clientTranslate: ((key: string) => string) | null = null
 
-export default defineNuxtPlugin((nuxtApp) => {
+export default defineNuxtPlugin(async (nuxtApp) => {
   const saved = useCookie(LOCALE_COOKIE, { maxAge: 60 * 60 * 24 * 365, sameSite: 'lax' }).value
   const locale = isLocale(saved) ? saved : DEFAULT_LOCALE
+
+  const catalog = await loadCatalog(locale)
+  // the page the server renders names the catalog's file with its own scripts: it arrives beside
+  // them, not after them
+  nuxtApp.ssrContext?.modules?.add(`i18n/catalogs/${locale}.ts`)
 
   const i18n = createI18n({
     legacy: false, // Composition API
     globalInjection: true, // $t available in the templates
     locale,
-    fallbackLocale: DEFAULT_LOCALE,
-    messages,
+    messages: { [locale]: catalog },
   })
 
   nuxtApp.vueApp.use(i18n)

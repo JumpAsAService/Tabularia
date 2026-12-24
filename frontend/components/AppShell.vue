@@ -61,7 +61,7 @@ const { finish, sheen, drift, setFinish, setSheen, setDrift } = useFinish()
 // name and version from the gateway: it is the release really running, not the bundle's
 const { info: appInfo, load: loadAppInfo } = useAppInfo()
 const { preferredEngine, setPreferredEngine, engineCatalog, loadCatalog } = usePreferredEngine()
-const { locale, setLocale, locales } = useLocale()
+const { locale, setLocale, readLocales, locales } = useLocale()
 // the guided tour, over the Sample folder: its entry in the menu is there only when the person has the folder
 const tour = useTour()
 const route = useRoute()
@@ -97,7 +97,7 @@ const menuByKey = ref(false)
 function toggleMenu(ev?: MouseEvent) {
   if (!menuOpen.value) menuByKey.value = ev?.detail === 0
   menuOpen.value = !menuOpen.value
-  if (menuOpen.value) { loadCatalog(); tour.ensureSample() } // the engines' catalog and the sample folder (one light request, once): at the first opening
+  if (menuOpen.value) { loadCatalog(); tour.ensureSample(); readLocales() } // the engines' catalog, the sample folder (one light request, once) and the other languages: at the first opening
 }
 function closeMenu() {
   menuOpen.value = false

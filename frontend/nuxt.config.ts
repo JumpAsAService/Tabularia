@@ -51,6 +51,14 @@ export default defineNuxtConfig({
   // types know only a few of Nitro's options)
   nitro: { compressPublicAssets: { gzip: true, brotli: true } } as object,
 
+  // the page names every file it may import later for the browser to fetch when idle: the languages
+  // are the exception, only the one in use travels (i18n/index.ts)
+  hooks: {
+    'build:manifest'(manifest) {
+      for (const [source, file] of Object.entries(manifest)) if (source.includes('i18n/catalogs/')) file.prefetch = false
+    },
+  },
+
   vite: {
     // the code editor of the Script nodes: prepared with the other dependencies, so the
     // development server does not reload the page the first time an editor opens

@@ -15,7 +15,7 @@ import PrivacyNotice from '~/components/ui/PrivacyNotice.vue'
 const { login, ssoConfig, ssoLogin, setupNeeded, setupAdmin } = useAuth()
 const { rules } = usePasswordRules()
 const { t, te } = useI18n()
-const { locale, setLocale, locales } = useLocale()
+const { locale, setLocale, readLocales, locales } = useLocale()
 
 const email = ref('')
 const password = ref('')
@@ -121,7 +121,7 @@ async function onSubmit() {
          it, and nothing moves around the fields -->
     <div class="veil" aria-hidden="true" :style="{ '--qw': quiet.w + 'px', '--qh': quiet.h + 'px' }" />
 
-    <div class="lang">
+    <div v-intent="readLocales" class="lang">
       <Select
         :model-value="locale"
         :options="locales.map((l) => ({ value: l.code, label: l.label, flag: l.code }))"
