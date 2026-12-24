@@ -50,6 +50,8 @@ const stepName = (step: string) => te(`engineSettings.check.steps.${step}`) ? t(
         <CircleCheck v-if="st.ok" :size="13" /><CircleX v-else :size="13" />
         <strong>{{ stepName(st.step) }}</strong>
         <span v-if="st.detail" class="detail">{{ st.detail }}</span>
+        <!-- the usual mistake: a storage of one's own network and a ClickHouse in the cloud -->
+        <span v-if="!st.ok && st.step === 'storage'" class="remedy">{{ $t('engineSettings.check.storageHint') }}</span>
       </li>
     </ul>
   </div>
@@ -67,5 +69,6 @@ const stepName = (step: string) => te(`engineSettings.check.steps.${step}`) ? t(
 .steps li svg { flex: none; align-self: center; }
 .steps strong { color: var(--text); font-weight: 600; }
 .steps .detail { color: var(--muted); overflow-wrap: anywhere; min-width: 0; flex: 1 1 240px; }
+.steps .remedy { flex: 1 0 100%; padding-left: 19px; color: var(--text); line-height: 1.5; }
 .error { margin: 0; font-size: 12px; color: var(--danger); }
 </style>

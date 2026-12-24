@@ -4527,6 +4527,7 @@ export default {
       "running": "Testing…",
       "ok": "The connection works",
       "failed": "The connection does not work",
+      "storageHint": "The ClickHouse server must reach this storage by itself. If the storage is inside your network or your cluster (a local MinIO, for example) and ClickHouse is in the cloud, it cannot: use a storage both can reach, or the push transport.",
       "steps": {
         "server": "Signing in to the server",
         "database": "Working database",

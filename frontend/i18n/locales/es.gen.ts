@@ -4498,6 +4498,7 @@ export default {
       "running": "Probando…",
       "ok": "La conexión funciona",
       "failed": "La conexión no funciona",
+      "storageHint": "Es el servidor ClickHouse el que debe llegar a este almacenamiento. Si el almacenamiento está en tu red o en tu clúster (un MinIO local, por ejemplo) y ClickHouse está en la nube, no puede: usa un almacenamiento al que lleguen los dos, o el transporte push.",
       "steps": {
         "server": "Acceso al servidor",
         "database": "Base de datos de trabajo",

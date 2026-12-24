@@ -365,6 +365,10 @@ and **Back to the environment** returns to them.
   and reading a small file from the storage (transport `s3`) or creating and dropping a
   table (transport `push`). Each step says what failed with the server's own words; the
   test saves nothing and leaves nothing on the server or in the bucket.
+- **The transport follows where the two servers are.** With `s3` it is the ClickHouse server that
+  opens the files, so it must reach the storage by itself. A storage of your own network or cluster
+  (a local MinIO) and a ClickHouse in the cloud cannot work that way: use a storage both can
+  reach, or `push`, where the data goes through the worker. **Test connection** finds it before a flow does.
 - **The password** is write-only. It is encrypted in the gateway as soon as it arrives,
   with the key gateway and engine already share (`SECURITY__FERNET_KEY`), and it stays
   encrypted in the gateway's database and in Valkey; only the engine's processes decrypt

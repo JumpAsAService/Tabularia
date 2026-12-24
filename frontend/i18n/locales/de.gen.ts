@@ -4498,6 +4498,7 @@ export default {
       "running": "Test läuft…",
       "ok": "Die Verbindung funktioniert",
       "failed": "Die Verbindung funktioniert nicht",
+      "storageHint": "Der ClickHouse-Server muss diesen Speicher selbst erreichen. Liegt der Speicher in Ihrem Netz oder Cluster (zum Beispiel ein lokales MinIO) und ClickHouse in der Cloud, kann er das nicht: Verwenden Sie einen Speicher, den beide erreichen, oder den Transport push.",
       "steps": {
         "server": "Anmeldung am Server",
         "database": "Arbeitsdatenbank",
