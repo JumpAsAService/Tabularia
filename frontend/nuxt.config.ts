@@ -46,6 +46,11 @@ export default defineNuxtConfig({
     defaults: { nuxtLink: { prefetchOn: { visibility: true, interaction: true } } },
   },
 
+  // every script and stylesheet is also written compressed at build time, and served so to a browser
+  // that takes it: most installations have no proxy in front that would do it (`as object`: Nuxt's own
+  // types know only a few of Nitro's options)
+  nitro: { compressPublicAssets: { gzip: true, brotli: true } } as object,
+
   vite: {
     // the code editor of the Script nodes: prepared with the other dependencies, so the
     // development server does not reload the page the first time an editor opens
