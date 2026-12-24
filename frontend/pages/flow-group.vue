@@ -26,6 +26,7 @@ import { byHand } from '~/composables/lastPress'
 import { lightStep, stepsDone, STEP_LIGHT_MS } from '~/composables/stepLight'
 import NodeTick from '~/components/nodes/NodeTick.vue'
 import { knownError } from '~/composables/knownErrors'
+import { FIRST_PAUSE_MS, lookAfter, nextPause } from '~/composables/waits'
 import { useFormat } from '~/composables/useFormat'
 import { useFolderPaths } from '~/composables/useFolderPaths'
 import { useFlows, type FlowSummary } from '~/composables/useFlows'
@@ -517,8 +518,7 @@ onBeforeRouteUpdate(async (to) => (Number(to.query.id) || null) === groupId.valu
 watch(() => route.query.id, (id) => {
   const next = Number(id) || null
   if (next === groupId.value) return // a group just created took its address
-  if (pollTimer) clearTimeout(pollTimer)
-  pollTimer = null
+  callOffLook()
   watchedLive.clear()
   runs.value = []
   shownRunId.value = null
@@ -549,15 +549,18 @@ onUnmounted(() => {
   mounted = false
   window.removeEventListener('keydown', onKey)
   window.removeEventListener('beforeunload', beforeUnload)
-  if (pollTimer) clearTimeout(pollTimer)
-  pollTimer = null
+  callOffLook()
 })
 
 // ── runs ────────────────────────────────────────────────────────────────────
 const runs = ref<FlowGroupRun[]>([])
 const shownRunId = ref<number | null>(null) // null = the latest
 const historyOpen = ref(false)
-let pollTimer: ReturnType<typeof setTimeout> | null = null
+// the next look at a run going on: soon after it starts, then every 2.5 s, and at once on
+// coming back to the page (composables/waits.ts)
+let callOffLook = () => {}
+let pause = FIRST_PAUSE_MS
+let liveSince = 0
 let mounted = true
 const watchedLive = new Set<number>() // runs seen live here: their end gets a message
 
@@ -583,8 +586,7 @@ function tickSucceeded(before: FlowGroupRun | null) {
 async function loadRuns() {
   const id = groupId.value
   if (id == null || !mounted) return
-  if (pollTimer) clearTimeout(pollTimer)
-  pollTimer = null
+  callOffLook()
   try {
     const answer = await groupsApi.runs(id)
     // the page left, or shows another group, while the answer travelled: drop it
@@ -597,14 +599,20 @@ async function loadRuns() {
     /* transient: the next load tries again */
   }
   for (const run of runs.value) {
-    if (isLive(run)) watchedLive.add(run.id)
+    if (isLive(run)) {
+      if (!watchedLive.has(run.id)) { pause = FIRST_PAUSE_MS; liveSince = Date.now() }
+      watchedLive.add(run.id)
+    }
     else if (watchedLive.delete(run.id)) {
       if (run.status === 'SUCCESS') toast.success(t('flowGroups.runSucceeded', { name: name.value }))
       // the whole error is in the run bar: a message only says which step and why, in short
       else toast.error(t('flowGroups.runFailed', { name: name.value }) + (run.error ? `: ${short(run.error)}` : ''))
     }
   }
-  if (runs.value.some(isLive)) pollTimer = setTimeout(loadRuns, 2500)
+  callOffLook() // asked twice at once (Run while a look was on its way): one goes on
+  if (!runs.value.some(isLive)) return
+  callOffLook = lookAfter(pause, loadRuns)
+  pause = nextPause(pause, liveSince, 2500)
 }
 
 type ShownState = 'waiting' | 'running' | 'succeeded' | 'failed' | 'skipped' | 'interrupted' | 'notRun'

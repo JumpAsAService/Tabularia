@@ -14,7 +14,7 @@ import { useAi, type AiStatus } from '~/composables/useAi'
 import { useApi, errMessage } from '~/composables/useApi'
 import { useTicks } from '~/composables/useTicks'
 import { removedByDeleteKey, focusNodeOf, focusOnCanvas } from '~/composables/nodeKeys'
-import { FIRST_PAUSE_MS, nextPause } from '~/composables/waits'
+import { createLooks } from '~/composables/waits'
 import { knownError } from '~/composables/knownErrors'
 import { failedNodeId } from '~/composables/failedStep'
 import { useAuth } from '~/composables/useAuth'
@@ -603,11 +603,8 @@ async function runScriptNode(nodeId: string, check?: 'prior_predictive') {
     // a network hiccup or a gateway restarting does not end the trial: a few failed
     // reads in a row do, and then the run page still has the truth
     let misses = 0
-    let pause = FIRST_PAUSE_MS
-    const since = Date.now()
-    while (!editorGone) {
-      await new Promise((r) => setTimeout(r, pause))
-      pause = nextPause(pause, since, 2000)
+    const looks = createLooks({ cap: 2000 })
+    while (!editorGone && await looks.next()) {
       let run
       try {
         run = await runsApi.get(run_id)
@@ -1682,11 +1679,13 @@ async function loadFile(sid: string, file: File, sheet?: string, uploaded?: (res
   }
 }
 
+const AN_HOUR = 3_600_000 // the task_time_limit the backend comes with
+
 // Waits for a big file's async conversion, then fills the source.
 async function pollConversion(sid: string, taskId: string, parquetKey: string) {
-  for (let i = 0; i < 1800; i++) {
-    // ~2s * 1800 = up to ~1h (equal to the backend's task_time_limit)
-    await new Promise((r) => setTimeout(r, 2000))
+  const looks = createLooks({ cap: 2000, limit: AN_HOUR })
+  while (await looks.next()) {
+    if (editorGone) return // the page was left: the next visit finds the file in the catalog
     let st
     try {
       st = await api.taskStatus(taskId)
@@ -3822,9 +3821,8 @@ async function executeOrchestration() {
 async function pollOrchestration(runId: number) {
   const token = pollToken
   // soon at first, then every two seconds, for five minutes at most
-  const since = Date.now()
-  for (let pause = FIRST_PAUSE_MS; Date.now() < since + 300_000; pause = nextPause(pause, since, 2000)) {
-    await new Promise((r) => setTimeout(r, pause))
+  const looks = createLooks({ cap: 2000, limit: 300_000 })
+  while (await looks.next()) {
     if (token !== pollToken) return
     let run
     try {
@@ -4011,9 +4009,8 @@ onUnmounted(() => {
 async function pollRun(runId: number, label = '', nodeId = '') {
   const token = pollToken // captures the current cycle (bumped by executeRun*)
   const prefix = label ? `${label}: ` : ''
-  // ~1.5s * 2400 ≈ 1h, aligned with the engine's task_time_limit
-  for (let i = 0; i < 2400; i++) {
-    await new Promise((r) => setTimeout(r, 1500))
+  const looks = createLooks({ cap: 1500, limit: AN_HOUR })
+  while (await looks.next()) {
     if (token !== pollToken) return // page closed or new cycle of runs: stop
     let run
     try {
@@ -4051,8 +4048,8 @@ async function pollRun(runId: number, label = '', nodeId = '') {
 
 async function pollTask(id: string) {
   const token = pollToken
-  for (let i = 0; i < 120; i++) {
-    await new Promise((r) => setTimeout(r, 1000))
+  const looks = createLooks({ cap: 1000, limit: 120_000 })
+  while (await looks.next()) {
     if (token !== pollToken) return
     const st = await api.taskStatus(id)
     if (token !== pollToken) return
