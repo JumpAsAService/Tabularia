@@ -14,7 +14,7 @@
 // then only what the table shows is read (composables/viewerColumns.ts holds the rules; the
 // names and types come from the datasource's metadata, never from a query).
 import { DEFAULT_ENGINE_OPTION } from '~/composables/useEngine'
-import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
+import { ref, shallowRef, computed, watch, nextTick, onBeforeUnmount, toRaw } from 'vue'
 import { byHand } from '~/composables/lastPress'
 import { rowKey } from '~/composables/rowKeys'
 import { useI18n } from 'vue-i18n'
@@ -36,6 +36,9 @@ import { useProjects, type Project } from '~/composables/useProjects'
 import { useFolderPaths } from '~/composables/useFolderPaths'
 import ChartPanel from '~/components/ui/ChartPanel.vue'
 import FieldShelf, { type ShelfChip } from '~/components/viewer/FieldShelf.vue'
+import AskState from '~/components/viewer/AskState.vue'
+import KeptNotice from '~/components/viewer/KeptNotice.vue'
+import SeenAge from '~/components/viewer/SeenAge.vue'
 import { draggedField, endFieldDrag, fieldDragOf, fieldDragOutside, startFieldDrag, type FieldDragPayload } from '~/composables/fieldDrag'
 import {
   baseKeyOf, chartSlotOf, countNeeded, defaultFunc, fieldOffShelves, keepKnownShelves, MEASURE_FUNCS, measureAliases,
@@ -44,6 +47,12 @@ import {
   type Measure, type RowsState, type ShelfArea, type ShelfFrom, type Shelves, type ViewerField,
 } from '~/composables/viewerColumns'
 import { gridSortAsks, gridSortStep, type GridSort } from '~/composables/gridOrder'
+import {
+  liveBack, liveChanged, liveFailure, liveHalfWritten, liveKeep, liveNotNumber, liveServerWords, liveStop, liveWait,
+  type LiveFailure, type LiveKept, type LiveTyped,
+} from '~/composables/viewerLive'
+import { createViewerMemory } from '~/composables/viewerMemory'
+import { previewKey } from '~/composables/previewGrid'
 import { keyNames, platformIsMac } from '~/composables/appKeys'
 import { useKeyGroups } from '~/composables/useKeyHelp'
 
@@ -187,8 +196,33 @@ watch(view, (v) => { if (v === 'chart') chartSeen.value = true }, { immediate: t
 const loading = ref(false)
 // the rows on screen are of other filters: dimmed until the new ones come
 const replacing = ref(false)
-const error = ref('')
 const ROW_LIMIT = 500
+// What went wrong, in words. With a table on screen it stays, and what is said goes under it:
+// `refusal`, a change (of the filters, of the areas) that was not made and can be taken back;
+// `trouble`, an order or a refresh that did not come, with the way to ask it again; `error`, the
+// rest: a file, a view, the first rows.
+const error = ref('')
+interface Refusal { title: string; why: string; detail: string; kind: LiveFailure }
+interface Trouble { title: string; why: string; detail: string; retry: () => void }
+const refusal = shallowRef<Refusal | null>(null)
+const trouble = shallowRef<Trouble | null>(null)
+const undoable = computed(() => !!refusal.value) // refused: what was there before it can come back
+function allWell() {
+  error.value = ''
+  refusal.value = null
+  trouble.value = null
+  suspects.value = []
+}
+/** Why it did not come: said by the Viewer, unless it is the engine that refused what was asked. */
+function whyFailed(e: unknown, kind = liveFailure(e)): { why: string; detail: string } {
+  return kind === 'change' ? { why: '', detail: errMessage(e) } : { why: t(`viewerLive.failed.${kind}`), detail: liveServerWords(e) }
+}
+/** The same, in one line: where there is no table to keep. */
+function failedText(e: unknown): string {
+  const kind = liveFailure(e)
+  const { why, detail } = whyFailed(e, kind)
+  return kind === 'change' || kind === 'server' ? [why, detail].filter(Boolean).join(' ') : why
+}
 // The order given from the table's header. A table that has all its rows is ordered in the browser
 // (the grid does it); one cut at ROW_LIMIT is asked again to the engine, which orders every row.
 // It is of the table on screen only: a saved view keeps none, since a report or a dashboard
@@ -243,7 +277,17 @@ const baseOps = computed<Operation[]>(() => {
 async function chartQuery(ops: Operation[], limit?: number) {
   const ds = selectedDs.value
   if (!ds) return null
-  return await previewSlots.preview({ bucket: ds.bucket, input_key: ds.key, operations: [...baseOps.value, ...ops], engine: engine.value, limit, no_cache: true, sort_keys: ds.sort_keys }, 'chart')
+  chartBase.value = baseKey.value
+  const body = { bucket: ds.bucket, input_key: ds.key, operations: [...baseOps.value, ...ops], engine: engine.value, limit, no_cache: true, sort_keys: ds.sort_keys }
+  const key = `chart\u0001${previewKey({ ...body, input_key: ds.key ?? '' })}`
+  const seen = chartFromMemory ? memory.answer(key) : undefined
+  if (seen) {
+    previewSlots.cancel('chart')
+    return seen.result
+  }
+  const res = await timed(() => previewSlots.preview(body, 'chart'))
+  memory.keep(key, res)
+  return res
 }
 
 function dropRows() {
@@ -256,14 +300,25 @@ function dropRows() {
   rowCount.value = { state: 'none' }
   countedKey = null
   heldSort = null
+  shownBase.value = null
+  shownAgg.value = ''
+  seenAt.value = null
+  good = null
+  refusal.value = null
 }
 async function onPickDatasource(id: number | null) {
   if (settleTimer) { clearTimeout(settleTimer); settleTimer = null }
+  stopWaiting()
   applySeq++
   previewSlots.cancelAll()
   dsId.value = id
-  error.value = ''
+  allWell()
   loading.value = false
+  replacing.value = false
+  ordering.value = false
+  askedBase = null
+  lastAnswer.value = { engine: '', ms: 0 }
+  stoppedOn.value = null
   stopProfile()
   dropRows()
   resultTypes.value = {}
@@ -293,22 +348,310 @@ function learnTypes(columns: ColumnInfo[]) {
   computedTypes.value = made
 }
 
-/** «Apply»: the view computed again. An aggregated table, or the rows of the Rows' fields
- *  (nothing while the areas are empty, or Columns waits for its measure); the chart too,
- *  when it is the one on screen. */
-async function apply() {
+// ── the filters apply by themselves ──────────────────────────────────────────────
+// A change of the filters asks the rows again on its own, a moment after the hand stops; a
+// combination seen in the last minutes is shown at once, from the page's memory. What is on
+// screen never leaves for a request on its way, stopped or refused: until the new rows are here
+// the count and the files say they are of the filters before. On an engine billed by what it
+// reads, or after a slow answer, the changes wait for «Apply» (composables/viewerLive.ts).
+const memory = createViewerMemory()
+const shownBase = ref<string | null>(null) // what the rows on screen were computed on, aggregated or not
+const shownAgg = ref('') // and the steps of an aggregated table
+let askedBase: string | null = null // what was asked last: on screen, or on its way
+const seenAt = ref<number | null>(null) // the rows on screen come from the memory: when they were read
+const askedAt = ref(0)
+const lastAnswer = ref({ engine: '', ms: 0 })
+const stoppedOn = ref<string | null>(null) // the engine the person stopped: until the next «Apply»
+const manualWhy = computed(() => liveStop({
+  billed: billedByBytes.value, stopped: stoppedOn.value === engine.value,
+  lastMs: lastAnswer.value.engine === engine.value ? lastAnswer.value.ms : 0,
+}))
+// the rows on screen are of the filters, or of the areas, before
+const behind = computed(() => applied.value && (shownBase.value !== baseKey.value || (pivotShown.value && shownAgg.value !== aggKey())))
+const chartBase = ref<string | null>(null)
+const chartBehind = computed(() => chartBase.value !== null && chartBase.value !== baseKey.value)
+const behindHere = computed(() => (view.value === 'chart' ? chartBehind.value : behind.value))
+const somethingToShow = computed(() => aggOps.value.length > 0 || mode.value === 'detail')
+const heldBack = ref(false) // a change that waits for the person (half of an expression, of a number)
+const needsApply = computed(() => !!selectedDs.value && !loading.value && !undoable.value
+  && (view.value !== 'chart' && somethingToShow.value && !applied.value ? !error.value : behindHere.value && (!!manualWhy.value || heldBack.value)))
+// the table and its count are of before the change, and stay so until someone does something
+const ofBefore = computed(() => view.value === 'table' && behind.value && (needsApply.value || undoable.value))
+
+/** Runs a request of the rows, and keeps how long its answer took. */
+async function timed(ask: () => Promise<PreviewResult>): Promise<PreviewResult> {
+  const from = performance.now()
+  const eng = engine.value
+  const took = () => { lastAnswer.value = { engine: eng, ms: performance.now() - from } }
+  try {
+    const res = await ask()
+    took()
+    return res
+  } catch (e) {
+    if (((e as any)?.response?.status ?? (e as any)?.statusCode) === 504) took()
+    throw e
+  }
+}
+
+// what the view was made of when the rows on screen were asked: what «Undo the change» brings back
+interface Kept { engine: string; filters: LiveKept<FilterRow>; computed: LiveKept<CompRow>; shelves: Shelves }
+const keepNow = (): Kept => ({ engine: engine.value, filters: liveKeep(filters.value), computed: liveKeep(computedFields.value), shelves: shelves.value })
+let good: Kept | null = null
+// a filter still without its value, a column taken off: the rows are the same, and so they come back
+watch([filters, computedFields, shelves], () => {
+  if (good && shownBase.value === baseKey.value && tableIsRight()) good = keepNow()
+}, { deep: true })
+
+// What is being typed, noted before the field itself hears of it: the change it makes comes right
+// after. Nothing the page draws may change here: drawn again now, the field would get back the
+// value the filter still has, and lose the letter.
+let typed: { what: LiveTyped; text: string; at: number } | null = null
+function onTyping(e: Event) {
+  const input = e.target as HTMLInputElement
+  const what: LiveTyped = input.closest('.crow') ? 'expr' : !input.classList.contains('fv') ? null : input.type === 'text' ? 'text' : 'date'
+  typed = { what, text: input.value, at: performance.now() }
+}
+/** Enter: no more waiting (in an expression, which has lines, with Ctrl or ⌘). */
+function onCfgEnter(e: KeyboardEvent) {
+  const field = e.target as HTMLElement
+  if (e.isComposing || !field.matches('input.fv, .crow input, .crow textarea')) return
+  if (field.tagName === 'TEXTAREA') {
+    if (!e.ctrlKey && !e.metaKey) return
+    e.preventDefault()
+  }
+  applyNow()
+}
+let liveTimer: ReturnType<typeof setTimeout> | null = null
+function stopWaiting() {
+  if (liveTimer) { clearTimeout(liveTimer); liveTimer = null }
+  heldBack.value = false
+}
+onBeforeUnmount(stopWaiting)
+const HOLD_SAID_MS = 900 // a change that is not asked says so once the hand has stopped
+
+const aggKey = () => `pivot\u0001${baseKeyOf(selectedDs.value, engine.value, [...baseOps.value, ...aggOps.value])}`
+const rowsSeenKey = (key: string, sort: GridSort | null) => `${key}\u0001${JSON.stringify(sort)}`
+/** Is the table on screen what the view asks for now? */
+function tableIsRight(): boolean {
+  if (!somethingToShow.value) return askedBase === baseKey.value || !typeless.value.length
+  if (aggOps.value.length) return pivotShown.value && shownAgg.value === aggKey()
+  return heldKey.value === baseKey.value && chosen.value.every((c) => held.value.includes(c))
+}
+function tableWasSeen(): boolean {
+  if (aggOps.value.length) return !!memory.answer(rowsSeenKey(aggKey(), tableSort.value))
+  return mode.value === 'detail' && !!memory.answer(rowsSeenKey(baseKey.value, tableSort.value), chosen.value)
+}
+/** The filters (or the tab) changed: the rows follow, at once or in a moment. */
+function follow() {
+  const by = typed && performance.now() - typed.at < 60 ? typed : null
+  typed = null
+  stopWaiting()
+  if (suspects.value.length && refusedBase !== baseKey.value) suspects.value = []
   if (!selectedDs.value) return
+  if (view.value === 'chart') {
+    if (!chartBehind.value) return
+  } else {
+    if (askedBase === baseKey.value || (undoable.value && refusedBase === baseKey.value)) return // on its way, here, or refused
+    if (tableIsRight()) { standStill(); return }
+  }
+  const half = filters.value.some((f) => liveHalfWritten(f, isNum))
+  const wait = half ? null : view.value === 'table' && tableWasSeen() ? 0 : manualWhy.value ? null : liveWait(by?.what ?? null, by?.text)
+  if (wait === 0) void apply('live')
+  else liveTimer = setTimeout(() => { liveTimer = null; if (wait === null) heldBack.value = true; else void apply('live') }, wait ?? HOLD_SAID_MS)
+}
+watch([baseKey, view], follow)
+/** Enter in a filter, an expression left: no more waiting. */
+function applyNow(ifFree = false) {
+  if (!selectedDs.value || (ifFree && manualWhy.value)) return
+  if (view.value === 'chart' ? !chartBehind.value : askedBase === baseKey.value || tableIsRight()) return
+  if (!ifFree) stoppedOn.value = null
+  void apply('live')
+}
+/** The rows on screen are the right ones (a change taken back): what was asked meanwhile is not wanted. */
+function standStill() {
+  stopWaiting()
   if (settleTimer) { clearTimeout(settleTimer); settleTimer = null }
-  if (view.value === 'chart') void chartRef.value?.refresh()
-  if (aggOps.value.length) return await applyAgg(aggOps.value)
+  applySeq++
+  loading.value = false; replacing.value = false; ordering.value = false
+  allWell()
+  askedBase = baseKey.value
+  // an order asked in between is still wanted: its request takes the place of the one on its way
+  // (a stop sent with it could reach the server after it, and stop that one)
+  if (somethingToShow.value && gridSortAsks(truncated.value, tableSort.value, heldSort)) { onSort(tableSort.value); return }
+  for (const slot of ['table', 'types']) if (previewSlots.busy(slot)) previewSlots.stop(slot)
+  resumeFacts()
+}
+/** The columns whose values will not come leave the table. */
+function onlyHeld() {
+  if (chosen.value.some((c) => !held.value.includes(c))) chosen.value = chosen.value.filter((c) => held.value.includes(c))
+}
+/** «Cancel» while it computes: the rows stay the ones they were, and the next ones wait for «Apply». */
+function stopAsking() {
+  if (settleTimer) { clearTimeout(settleTimer); settleTimer = null }
+  const ofRows = !ordering.value && rereadSeq !== applySeq // an order, the datasource: the filters are not what is slow
+  applySeq++
+  for (const slot of ['table', 'types']) if (previewSlots.busy(slot)) previewSlots.stop(slot)
+  if (heldKey.value !== null && heldKey.value === baseKey.value) onlyHeld()
+  else if (ofRows) stoppedOn.value = engine.value
+  sortAsHeld()
+  loading.value = false; replacing.value = false; ordering.value = false
+  askedBase = tableIsRight() ? baseKey.value : null
+  say(t(applied.value ? 'viewerLive.saidStopped' : 'viewerLive.whyStopped'))
+  resumeFacts()
+  nextTick(() => applyBtn.value?.focus())
+}
+const applyBtn = ref<HTMLButtonElement | null>(null)
+const whyText = computed(() => {
+  if (!manualWhy.value) return ''
+  if (manualWhy.value === 'slow') return t('viewerLive.whySlow', { s: fmtx.number(lastAnswer.value.ms / 1000, 1) })
+  return t(manualWhy.value === 'billed' ? 'viewerLive.whyBilled' : 'viewerLive.whyStopped')
+})
+// what is said under the table: the last thing that went wrong first, the change that waits under it
+const notice = computed(() => {
+  const of = trouble.value
+  if (of) return { title: of.title, why: of.why, detail: of.detail, first: 'retry' as const }
+  if (error.value) return { title: '', why: '', detail: error.value }
+  // the way back first when it is the change that is wrong; try again first when it is not
+  const r = view.value === 'table' ? refusal.value : null
+  return r && { title: r.title, why: r.why, detail: r.detail, first: r.kind === 'change' || r.kind === 'memory' ? 'undo' as const : 'retry' as const, undo: true }
+})
+function noticeRetry() {
+  if (trouble.value) trouble.value.retry()
+  // the data are not where they were: the datasource first
+  else if (refusal.value?.kind === 'gone') void refreshData()
+  else void apply('hand')
+}
+function closeNotice() {
+  trouble.value = null
+  error.value = ''
+}
+// it had the focus and goes: the focus stays by the table
+watch(notice, (now) => {
+  if (now || !document.activeElement?.closest('.kn')) return
+  nextTick(() => {
+    if (document.activeElement === document.body) document.querySelector<HTMLElement>('.viewer .result [role="tab"][aria-selected="true"]')?.focus()
+  })
+})
+
+// a change the engine refused: which filter it is, and what is wrong with it when it can be told
+const suspects = shallowRef<FilterRow[]>([])
+let refusedBase: string | null = null
+const isSuspect = (f: FilterRow) => suspects.value.includes(toRaw(f))
+function refused(e: unknown) {
+  const kind = liveFailure(e)
+  askedBase = null // the same words written again are asked again
+  refusedBase = baseKey.value
+  error.value = ''
+  trouble.value = null
+  resumeFacts()
+  // no connection, no worker, no permission: the filters are not what is wrong
+  if (kind !== 'change') {
+    suspects.value = []
+    refusal.value = { kind, title: t('viewerLive.notApplied'), ...whyFailed(e, kind) }
+    return
+  }
+  const changed = good ? liveChanged(filters.value, good.filters) : []
+  suspects.value = changed.map((f) => toRaw(f))
+  const alone = changed.length === 1 && good && !liveChanged(computedFields.value, good.computed).length && good.engine === engine.value ? changed[0] : null
+  const wrong = alone && liveNotNumber(alone, isNum)
+  const title = !alone ? t('viewerLive.changeRefused')
+    : wrong ? t('viewerLive.notNumber', { name: alone.column, value: wrong }) : t('viewerLive.filterRefused', { name: alone.column })
+  refusal.value = { kind, title, ...whyFailed(e, kind) }
+}
+/** An order the engine did not make: the rows are the ones they were, and so is their arrow. */
+function orderFailed(e: unknown, sort: GridSort | null) {
+  error.value = ''
+  trouble.value = { title: sort ? t('gridSort.refused', { name: sort.column }) : t('gridSort.refusedClear'), ...whyFailed(e), retry: () => onSort(sort) }
+}
+/** «Undo the change»: the filters, the expressions and the areas the rows on screen were asked with. */
+function undoChange() {
+  if (!good) return
+  const was = suspects.value[0]
+  engine.value = good.engine
+  filters.value = liveBack(good.filters)
+  computedFields.value = liveBack(good.computed)
+  setShelves(good.shelves)
+  standStill()
+  say(t('viewerLive.saidUndone'))
+  const at = was ? filters.value.findIndex((f) => toRaw(f) === was) : -1
+  nextTick(() => {
+    const row = document.querySelectorAll<HTMLElement>('.viewer .frow')[at]
+    ;(row?.querySelector<HTMLElement>('input.fv') ?? document.querySelector<HTMLElement>('.viewer .vw-filters .add'))?.focus()
+  })
+}
+
+/** «Apply», «Refresh» (`hand`: the engine is always asked) and the changes that apply by
+ *  themselves (`live`: from the memory when it is there). The chart when it is the one on
+ *  screen; the table, by hand, with it. */
+async function apply(by: 'hand' | 'live' = 'hand') {
+  if (!selectedDs.value) return
+  stopWaiting()
+  if (by === 'hand') stoppedOn.value = null
+  if (view.value === 'chart') {
+    const chart_ = refreshChart(by === 'live')
+    if (by === 'live') return await chart_
+  }
+  await applyTable(by)
+}
+/** «Refresh»: the datasource first (a run may have written it again, with other columns: its rows
+ *  are in another file), then what is on screen. Without it, the same old rows would be «read now». */
+let rereadSeq = -1 // the request that reads the datasource again, while it is the last one
+async function refreshData() {
+  if (!selectedDs.value || loading.value) return
+  stopWaiting()
+  const seq = ++applySeq
+  rereadSeq = seq
+  loading.value = true; askedAt.value = performance.now()
+  const failed = (title: string, why: string, detail: string) => {
+    loading.value = false
+    if (applied.value) trouble.value = { title, why, detail, retry: () => void refreshData() }
+    else error.value = [title, why].filter(Boolean).join(' ')
+    resumeFacts()
+  }
+  let list: DatasourceInfo[]
+  try {
+    list = await dsApi.list()
+  } catch (e) {
+    if (seq !== applySeq) return
+    const { why, detail } = whyFailed(e)
+    failed(t('viewerLive.notRefreshed'), why, detail)
+    return
+  }
+  if (seq !== applySeq) return
+  const name = selectedDs.value?.name ?? ''
+  if (!list.some((d) => d.id === dsId.value && d.key)) { failed(t('viewerLive.sourceGone', { name }), '', ''); return }
+  datasources.value = list
+  // one request, this one: the filters did not change
+  askedBase = baseKey.value
+  if (view.value === 'chart') chartBase.value = baseKey.value
+  await nextTick()
+  if (seq === applySeq) await apply('hand')
+}
+let chartFromMemory = false
+async function refreshChart(fromMemory: boolean) {
+  if (!chartRef.value) return
+  chartBase.value = baseKey.value
+  chartFromMemory = fromMemory
+  try { await chartRef.value.refresh() } finally { chartFromMemory = false }
+}
+/** The table computed again: an aggregated one, or the rows of the Rows' fields (nothing while
+ *  the areas are empty, or Columns waits for its measure). */
+async function applyTable(by: 'hand' | 'live') {
+  if (!selectedDs.value) return
+  stopWaiting()
+  if (settleTimer) { clearTimeout(settleTimer); settleTimer = null }
+  const why = by === 'hand' ? 'apply' : 'live'
+  if (aggOps.value.length) return await applyAgg(aggOps.value, why)
   if (mode.value !== 'detail') {
     // nothing to show: what was on screen goes, and nothing is asked
     applySeq++; previewSlots.cancel('table'); stopProfile(); dropRows(); loading.value = false; tableSort.value = null
+    allWell()
+    askedBase = baseKey.value
     if (typeless.value.length) void learnTypesOnly(selectedDs.value, baseOps.value, [...typeless.value], engine.value)
     return
   }
   pivotShown.value = false
-  await fetchRows('apply')
+  await fetchRows(why)
 }
 
 // Columns added one after the other (a double click on a field, then on the next) do not ask
@@ -326,13 +669,13 @@ function columnsChanged() {
     // an aggregated table is asked whole at every change of its areas (the engine
     // aggregates); an empty one, or Columns still without a measure, asks nothing
     if (settleTimer) { clearTimeout(settleTimer); settleTimer = null }
-    if (!aggOps.value.length) { void apply(); return }
+    if (!aggOps.value.length) { void applyTable('live'); return }
     loading.value = true
     const now = performance.now()
     const wait = now - lastAskAt < BURST_MS ? SETTLE_MS : 0
     lastAskAt = now
-    if (!wait) void apply()
-    else settleTimer = setTimeout(() => { settleTimer = null; void apply() }, wait)
+    if (!wait) void applyTable('live')
+    else settleTimer = setTimeout(() => { settleTimer = null; void applyTable('live') }, wait)
     return
   }
   // back from an aggregated table: its rows are not these
@@ -340,7 +683,7 @@ function columnsChanged() {
   keepSort(chosen.value)
   if (!rowsPlan(rowsState(), 'columns').columns) {
     // the column that gave the order has left: the rows as they come, asked when they are not all here
-    if (heldKey.value !== null && chosen.value.length && gridSortAsks(truncated.value, tableSort.value, heldSort)) { void fetchRows('sort'); return }
+    if (heldKey.value !== null && chosen.value.length && gridSortAsks(truncated.value, tableSort.value, heldSort)) { onSort(tableSort.value); return }
     // every shown column is on screen: at most the profile of one put back
     if (heldKey.value !== null && chosen.value.length) void profileShown(applySeq)
     return
@@ -363,19 +706,86 @@ function onSort(next: GridSort | null) {
   tableSort.value = next
   if (!gridSortAsks(truncated.value, next, heldSort)) {
     // back to the order the rows on screen have, before the one asked in between has come: it is not wanted
-    if (ordering.value) { applySeq++; previewSlots.stop('table'); loading.value = false; ordering.value = false }
+    if (ordering.value) { applySeq++; previewSlots.stop('table'); loading.value = false; ordering.value = false; resumeFacts() }
     return
   }
-  if (pivotShown.value) void applyAgg(aggOps.value, 'sort')
+  // under a change that is not asked (refused, or waiting for «Apply») the rows are still theirs
+  if (behind.value && !replacing.value) void orderRowsBefore()
+  else if (pivotShown.value) void applyAgg(aggOps.value, 'sort')
   else void fetchRows('sort')
+}
+/** The rows on screen, which are of before a change, in another order: they are asked as they were,
+ *  and the change goes on waiting where it is. */
+async function orderRowsBefore() {
+  if (!viewOps) { sortAsHeld(); return }
+  const { ds, ops, key, engine: eng } = viewOps
+  const sort = tableSort.value
+  const columns = pivotShown.value ? null : [...held.value]
+  const seenKey = rowsSeenKey(key, sort)
+  const seq = ++applySeq
+  loading.value = true; ordering.value = true; askedAt.value = performance.now()
+  let came = false
+  try {
+    const seen = memory.answer(seenKey, columns)
+    const res = seen?.result ?? await previewSlots.preview({
+      bucket: ds.bucket, input_key: ds.key, operations: [...ops, ...gridSortStep(sort, !columns), ...(columns ? [selectStep(columns)] : [])],
+      engine: eng, limit: ROW_LIMIT, no_cache: true, sort_keys: ds.sort_keys,
+    }, 'table')
+    if (seq !== applySeq) return
+    if (!seen) memory.keep(seenKey, res)
+    rows.value = res.rows
+    truncated.value = !!res.truncated
+    heldSort = sort
+    seenAt.value = seen?.at ?? null
+    trouble.value = null
+    came = true
+  } catch (e) {
+    if (isSuperseded(e) || seq !== applySeq) return
+    orderFailed(e, sort)
+  } finally {
+    settled(seq, came)
+    if (seq === applySeq) resumeFacts()
+  }
+}
+/**
+ * A request of the rows is over, with them or without. The order pressed while it was on its way
+ * could not be in it: rows that came cut at a page are asked again in that order, never shown as
+ * if they were in it; and when nothing came the arrow goes back to the rows'.
+ */
+function settled(seq: number, came: boolean) {
+  if (seq !== applySeq) return
+  loading.value = false; replacing.value = false; ordering.value = false
+  if (!came) sortAsHeld()
+  else if (gridSortAsks(truncated.value, tableSort.value, heldSort)) onSort(tableSort.value)
+}
+/** The arrow of the rows on screen (an order the grid made by itself, of a table it has whole, stays). */
+function sortAsHeld() {
+  if (gridSortAsks(truncated.value, tableSort.value, heldSort)) tableSort.value = heldSort
 }
 const orderingText = computed(() => (rowCount.value.state === 'done' && !rowCount.value.over
   ? t('gridSort.askingN', { n: fmtx.count(rowCount.value.rows) }) : t('gridSort.asking')))
 const sortPhrase = computed(() => (tableSort.value ? t(tableSort.value.desc ? 'gridSort.byDesc' : 'gridSort.by', { name: tableSort.value.column }) : ''))
 
+/** The rows on screen are on their way out: what was still being computed about them stops, what
+ *  is known stays with them until the new ones are here. */
+function pauseFacts() {
+  if (profileTimer) { clearTimeout(profileTimer); profileTimer = null }
+  for (const slot of ['count', 'profile', 'top']) if (previewSlots.busy(slot)) previewSlots.stop(slot)
+  if (rowCount.value.state === 'counting') rowCount.value = { state: 'none' }
+  if (profileState.value === 'loading') profileState.value = profile.value ? 'done' : 'none'
+  countError.value = ''
+}
+/** They stay after all: the count and the profile go on from where they were. */
+function resumeFacts() {
+  if (!viewOps || !applied.value) return
+  // (one still counting was asked before what has just stopped: its answer is not waited for)
+  if (rowCount.value.state === 'none' || rowCount.value.state === 'counting') void countRows(viewOps.ds, viewOps.ops, applySeq, viewOps.key, viewOps.engine)
+  else if (!pivotShown.value) void profileShown(applySeq)
+}
+
 /** The rows of the chosen columns: one request, a `select` at the end of the chain so that
  *  the engine reads those columns only (and the filters' and computed fields' own). */
-async function fetchRows(why: 'columns' | 'apply' | 'sort') {
+async function fetchRows(why: 'columns' | 'apply' | 'live' | 'sort') {
   const ds = selectedDs.value
   if (!ds) return
   if (settleTimer) { clearTimeout(settleTimer); settleTimer = null }
@@ -386,31 +796,22 @@ async function fetchRows(why: 'columns' | 'apply' | 'sort') {
   const plan = rowsPlan(rowsState(), why === 'columns' ? 'columns' : 'apply')
   if (!plan.columns || plan.onlyTypes) {
     // an empty table: the rows of other filters are not kept for the next field
-    if (why === 'apply') { applySeq++; previewSlots.cancel('table'); stopProfile(); dropRows() }
+    if (why === 'apply' || why === 'live') { applySeq++; previewSlots.cancel('table'); stopProfile(); dropRows() }
     if (!previewSlots.busy('table')) loading.value = false
     if (plan.columns) void learnTypesOnly(ds, ops0, plan.columns, eng)
     return
   }
   const seq = ++applySeq
   lastAskAt = performance.now()
+  askedBase = key
+  const asked = keepNow()
+  const hadRows = applied.value
   // another order of the same rows: their count and their profile hold
   const reorders = why === 'sort' && heldKey.value === key
   const sameRows = heldKey.value === key && (!plan.replaces || reorders)
-  if (!sameRows) {
-    if (previewSlots.busy('count')) previewSlots.stop('count')
-    stopProfile()
-    // the rows on screen keep their «of N» while the new ones are computed (they are dimmed);
-    // a count of theirs still going is dropped
-    if (rowCount.value.state === 'counting') rowCount.value = { state: 'none' }
-    countError.value = ''
-  }
-  loading.value = true; replacing.value = plan.replaces && !reorders; ordering.value = reorders; error.value = ''
-  try {
-    const res = await previewSlots.preview({
-      bucket: ds.bucket, input_key: ds.key, operations: [...ops0, ...gridSortStep(sort), selectStep(plan.columns)], engine: eng,
-      limit: ROW_LIMIT, no_cache: true, sort_keys: ds.sort_keys,
-    }, 'table')
-    if (seq !== applySeq) return
+  if (!sameRows) pauseFacts()
+  const seenKey = rowsSeenKey(key, sort)
+  const show = (res: PreviewResult, at: number | null) => {
     learnTypes(res.columns)
     pivotShown.value = false
     rows.value = res.rows
@@ -418,29 +819,75 @@ async function fetchRows(why: 'columns' | 'apply' | 'sort') {
     heldKey.value = key
     heldSort = sort
     truncated.value = !!res.truncated
+    if (!sameRows) stopProfile()
     viewOps = { ds, ops: ops0, key, engine: eng }
+    shownBase.value = key
+    seenAt.value = at
+    good = asked
+    allWell()
+    const known = at === null ? undefined : memory.facts(key)
+    if (known?.profile && known.profiled && !sameRows) {
+      profile.value = known.profile; profiled = known.profiled; profiledKey = key; profileState.value = 'done'
+    }
     if (!res.truncated) {
       rowCount.value = { state: 'done', rows: res.rows.length, over: false }
       countedKey = key
-      void profileShown(seq)
-    } else if (countNeeded(countedKey, key, why === 'apply' ? 'apply' : 'columns') || rowCount.value.state !== 'done') {
+      profileSoon(seq, why)
+    } else if (known?.count) {
+      rowCount.value = { state: 'done', ...known.count }
+      countedKey = key
+      profileSoon(seq, why)
+    } else if (gridSortAsks(true, tableSort.value, sort)) {
+      rowCount.value = { state: 'none' } // asked again at once, in the order pressed meanwhile: counted then
+    } else if (countNeeded(countedKey, key, why === 'columns' || why === 'sort' ? 'columns' : 'apply') || rowCount.value.state !== 'done') {
       // the real count, after the rows and apart from them: once per filters, not per column
-      void countRows(ds, ops0, seq, key, eng)
+      void countRows(ds, ops0, seq, key, eng, why)
     } else {
-      void profileShown(seq)
+      profileSoon(seq, why)
     }
+  }
+  const seen = why === 'apply' ? undefined : memory.answer(seenKey, plan.columns)
+  if (seen) {
+    if (previewSlots.busy('table')) previewSlots.stop('table')
+    show(seen.result, seen.at)
+    settled(seq, true)
+    return
+  }
+  if (why === 'apply') memory.forget(key)
+  loading.value = true; replacing.value = plan.replaces && !reorders; ordering.value = reorders; askedAt.value = performance.now()
+  error.value = ''
+  let came = false
+  try {
+    const body = {
+      bucket: ds.bucket, input_key: ds.key, operations: [...ops0, ...gridSortStep(sort), selectStep(plan.columns)], engine: eng,
+      limit: ROW_LIMIT, no_cache: true, sort_keys: ds.sort_keys,
+    }
+    const res = await timed(() => previewSlots.preview(body, 'table'))
+    if (seq !== applySeq) return
+    memory.keep(seenKey, res)
+    show(res, null)
+    came = true
   } catch (e) {
     // rows overtaken by a newer request are not an error to show: the new one governs state
     // and spinner
     if (isSuperseded(e) || seq !== applySeq) return
-    error.value = errMessage(e)
-    if (why === 'apply') { stopProfile(); dropRows() }
-    // an order the engine could not make: the rows are the ones they were, and the arrow says so
-    else if (why === 'sort') tableSort.value = heldSort
-    // a column that could not be added leaves: the table keeps the ones it had
-    else if (mode.value === 'detail') chosen.value = chosen.value.filter((c) => held.value.includes(c))
+    if (reorders) {
+      orderFailed(e, sort)
+      if (mode.value === 'detail') onlyHeld()
+      resumeFacts()
+    }
+    // other filters, and rows on screen: they stay, and the change can be taken back
+    else if (hadRows && heldKey.value !== key) refused(e)
+    else {
+      error.value = failedText(e)
+      askedBase = null
+      // a column that could not be added leaves: the table keeps the ones it had
+      if (why === 'columns') { if (mode.value === 'detail') onlyHeld() }
+      else if (!hadRows) { stopProfile(); dropRows() }
+      else resumeFacts()
+    }
   } finally {
-    if (applySeq === seq) { loading.value = false; replacing.value = false; ordering.value = false }
+    settled(seq, came)
   }
 }
 
@@ -453,13 +900,13 @@ async function learnTypesOnly(ds: DatasourceInfo, ops0: Operation[], columns: st
     }, 'types')
     learnTypes(res.columns)
   } catch (e) {
-    if (!isSuperseded(e)) error.value = errMessage(e)
+    if (!isSuperseded(e)) error.value = failedText(e)
   }
 }
 
 /** An aggregated table (a group by, totals, a cross table): one request, the engine
  *  aggregates and the browser gets the result's first rows. */
-async function applyAgg(steps: Operation[], why: 'apply' | 'sort' = 'apply') {
+async function applyAgg(steps: Operation[], why: 'apply' | 'live' | 'sort') {
   const ds = selectedDs.value
   if (!ds) return
   if (settleTimer) { clearTimeout(settleTimer); settleTimer = null }
@@ -467,40 +914,66 @@ async function applyAgg(steps: Operation[], why: 'apply' | 'sort' = 'apply') {
   lastAskAt = performance.now()
   const eng = engine.value
   const sort = tableSort.value
+  const base = baseKey.value
   const ops = [...baseOps.value, ...steps]
   const key = `pivot\u0001${baseKeyOf(ds, eng, ops)}`
-  if (why === 'apply') {
-    if (previewSlots.busy('count')) previewSlots.stop('count')
-    stopProfile()
-    if (rowCount.value.state === 'counting') rowCount.value = { state: 'none' }
-    countError.value = ''
-  }
-  loading.value = true; replacing.value = why === 'apply'; ordering.value = why === 'sort'; error.value = ''
-  if (typeless.value.length) void learnTypesOnly(ds, baseOps.value, [...typeless.value], eng)
-  try {
-    const res = await previewSlots.preview({ bucket: ds.bucket, input_key: ds.key, operations: [...ops, ...gridSortStep(sort, true)], engine: eng, limit: ROW_LIMIT, no_cache: true, sort_keys: ds.sort_keys }, 'table')
-    if (seq !== applySeq) return
+  askedBase = base
+  const asked = keepNow()
+  const hadRows = applied.value
+  const reorders = why === 'sort' && shownAgg.value === key
+  if (!reorders) pauseFacts()
+  const seenKey = rowsSeenKey(key, sort)
+  const show = (res: PreviewResult, at: number | null) => {
     const counted = rowCount.value
     dropRows()
-    heldSort = sort
+    // (the order of a column this table does not have was no order)
+    heldSort = sort && res.columns.some((c) => c.name === sort.column) ? sort : null
     rows.value = res.rows
     truncated.value = !!res.truncated
     tableCols.value = res.columns
     pivotShown.value = true
+    shownBase.value = base
+    shownAgg.value = key
+    seenAt.value = at
+    good = asked
+    allWell()
     keepSort(res.columns.map((c) => c.name))
-    if (why === 'sort' && counted.state === 'done') { rowCount.value = counted; return }
+    if (reorders && counted.state === 'done') { rowCount.value = counted; return }
+    stopProfile()
     viewOps = { ds, ops, key, engine: eng }
+    const known = at === null ? undefined : memory.facts(key)
     // no profile by itself: on an aggregate it would be the aggregation computed a second
     // time; it is asked when a column is opened (`profileWhole`)
-    if (res.truncated) void countRows(ds, ops, seq, key, eng)
-    else rowCount.value = { state: 'done', rows: res.rows.length, over: false }
+    if (known?.profile && known.profiled) { profile.value = known.profile; profiled = known.profiled; profiledKey = key; profileState.value = 'done' }
+    if (!res.truncated) rowCount.value = { state: 'done', rows: res.rows.length, over: false }
+    else if (known?.count) rowCount.value = { state: 'done', ...known.count }
+    else if (!gridSortAsks(true, tableSort.value, heldSort)) void countRows(ds, ops, seq, key, eng)
+  }
+  const seen = why === 'apply' ? undefined : memory.answer(seenKey)
+  if (seen) {
+    if (previewSlots.busy('table')) previewSlots.stop('table')
+    show(seen.result, seen.at)
+    settled(seq, true)
+    return
+  }
+  if (why === 'apply') memory.forget(key)
+  loading.value = true; replacing.value = !reorders; ordering.value = reorders; askedAt.value = performance.now()
+  error.value = ''
+  let came = false
+  if (typeless.value.length) void learnTypesOnly(ds, baseOps.value, [...typeless.value], eng)
+  try {
+    const res = await timed(() => previewSlots.preview({ bucket: ds.bucket, input_key: ds.key, operations: [...ops, ...gridSortStep(sort, true)], engine: eng, limit: ROW_LIMIT, no_cache: true, sort_keys: ds.sort_keys }, 'table'))
+    if (seq !== applySeq) return
+    memory.keep(seenKey, res)
+    show(res, null)
+    came = true
   } catch (e) {
     if (isSuperseded(e) || seq !== applySeq) return
-    error.value = errMessage(e)
-    if (why === 'sort') tableSort.value = heldSort
-    else { stopProfile(); dropRows() }
+    if (reorders) { orderFailed(e, sort); resumeFacts() }
+    else if (hadRows) refused(e)
+    else { error.value = failedText(e); askedBase = null; stopProfile(); dropRows() }
   } finally {
-    if (applySeq === seq) { loading.value = false; replacing.value = false; ordering.value = false }
+    settled(seq, came)
   }
 }
 
@@ -511,13 +984,17 @@ const rowCount = ref<RowCount>({ state: 'none' })
 const countError = ref('') // why the rows were not counted
 let countedKey: string | null = null
 let countAsk: { ds: DatasourceInfo; ops: Operation[]; key: string; engine: string } | null = null
-async function countRows(ds: DatasourceInfo, ops: Operation[], seq: number, key: string, eng: string) {
+async function countRows(ds: DatasourceInfo, ops: Operation[], seq: number, key: string, eng: string, why = 'apply') {
   countAsk = { ds, ops, key, engine: eng }
   countError.value = ''
   rowCount.value = { state: 'counting' }
   try {
     const c = await previewSlots.count({ bucket: ds.bucket, input_key: ds.key, operations: ops, engine: eng, no_cache: true }, 'count')
-    if (seq === applySeq) { rowCount.value = { state: 'done', rows: c.rows, over: c.over }; countedKey = key }
+    if (seq === applySeq) {
+      rowCount.value = { state: 'done', rows: c.rows, over: c.over }
+      countedKey = key
+      memory.learn(key, { count: { rows: c.rows, over: c.over } })
+    }
   } catch (e) {
     if (seq !== applySeq || isSuperseded(e)) return
     const status = (e as any)?.response?.status ?? (e as any)?.statusCode
@@ -525,7 +1002,16 @@ async function countRows(ds: DatasourceInfo, ops: Operation[], seq: number, key:
     rowCount.value = { state: 'failed', slow: status === 504 }
   }
   // the columns' profile after the count, never beside it (an aggregate's when a column is opened)
-  if (seq === applySeq && !pivotShown.value) void profileShown(seq)
+  if (seq === applySeq && !pivotShown.value) profileSoon(seq, why)
+}
+// while filters are being written, the columns' profile waits for a pause longer than the hand's
+const PROFILE_REST_MS = 400
+let profileTimer: ReturnType<typeof setTimeout> | null = null
+onBeforeUnmount(() => { if (profileTimer) clearTimeout(profileTimer) })
+function profileSoon(seq: number, why: string) {
+  if (profileTimer) { clearTimeout(profileTimer); profileTimer = null }
+  if (why !== 'live') { void profileShown(seq); return }
+  profileTimer = setTimeout(() => { profileTimer = null; if (seq === applySeq) void profileShown(seq) }, PROFILE_REST_MS)
 }
 
 /** «Try again» on a count that failed. */
@@ -584,6 +1070,7 @@ async function profileShown(seq: number, whole = false) {
     profiled = before ? [...new Set([...profiled, ...names])] : names
     profiledKey = key
     profileState.value = 'done'
+    memory.learn(key, { profile: profile.value, profiled })
   } catch (e) {
     if (seq !== applySeq || isSuperseded(e) || (footerOnly && wholeFor === wholeSig())) return
     profileError.value = whyNot(e, 'profile')
@@ -631,7 +1118,7 @@ const valueActions = computed(() => {
       } else {
         filters.value.push({ column, operator: exclude ? 'ne' : 'eq', value: String(value), value2: '' })
       }
-      void apply()
+      applyNow()
     },
   }
 })
@@ -649,11 +1136,17 @@ const waitingCols = computed(() => (pivotShown.value || heldKey.value === null ?
 const firstCols = computed(() => (mode.value === 'detail' && !pivotShown.value && heldKey.value === null && loading.value ? shownCols.value : null))
 // nothing in the table and nothing coming: the invitation
 const tableEmpty = computed(() => !!selectedDs.value && (mode.value === 'empty' || mode.value === 'needs-measure'))
+/** The bar gives its line what room is left: cut, the whole of it is its tooltip. */
+function wholeSummary(e: MouseEvent) {
+  const el = e.currentTarget as HTMLElement
+  const all = (el.textContent ?? '').replace(/\s+/g, ' ').trim()
+  el.title = el.scrollWidth > el.clientWidth || el.innerText.replace(/\s+/g, ' ').trim() !== all ? all : ''
+}
 const summaryRows = computed(() => rowsPhrase(rows.value.length, truncated.value, rowCount.value, t, (n) => fmtx.count(n)))
 // one announcement an Apply, once the rows and their count have arrived (not one a change)
 const liveText = ref('')
 const settledSummary = computed(() => {
-  if (!applied.value || loading.value || rowCount.value.state === 'counting') return ''
+  if (!applied.value || loading.value || behind.value || rowCount.value.state === 'counting') return ''
   const parts = [summaryRows.value]
   if (rowCount.value.state === 'failed') parts.push(rowCount.value.slow ? t('dataGrid.countSlow') : t('dataGrid.countFailed'))
   parts.push(t('dataGrid.columns', { n: gridResult.value?.columns.length ?? 0 }, gridResult.value?.columns.length ?? 0))
@@ -916,6 +1409,7 @@ function exportOps(): Operation[] {
   return mode.value === 'detail' ? [...baseOps.value, ...order, selectStep(chosen.value)] : [...baseOps.value]
 }
 const exportTitle = (format: string) => {
+  if (behindHere.value) return t('viewerLive.exportWaits')
   if (aggOps.value.length) return t('viewer.exportPivotTitle', { format })
   return mode.value === 'detail'
     ? t('viewer.exportShownTitle', { format, n: chosen.value.length }, chosen.value.length)
@@ -923,14 +1417,14 @@ const exportTitle = (format: string) => {
 }
 async function exportView(format: 'csv' | 'xlsx') {
   const ds = selectedDs.value
-  if (!ds) return
+  if (!ds || behindHere.value) return
   exporting.value = format
   error.value = ''
   try {
     const filename = `${ds.name}_viewer.${format}`.toLowerCase().replace(/[^a-z0-9._-]+/g, '_')
     await api.exportData({ bucket: ds.bucket, input_key: ds.key, operations: exportOps(), format, filename, engine: engine.value })
   } catch (e) {
-    error.value = errMessage(e)
+    error.value = failedText(e)
   } finally {
     exporting.value = ''
   }
@@ -1033,7 +1527,7 @@ async function openSavedView(id: number | null) {
     applySpec(v.spec)
     await apply()
   } catch (e) {
-    error.value = errMessage(e)
+    error.value = liveFailure(e) === 'network' ? failedText(e) : errMessage(e)
   }
 }
 
@@ -1081,7 +1575,7 @@ async function saveView() {
 onMounted(async () => {
   // side by side: one round trip, not four in a row
   await Promise.allSettled([
-    dsApi.list().then((l) => { datasources.value = l }, (e) => { error.value = errMessage(e) }),
+    dsApi.list().then((l) => { datasources.value = l }, (e) => { error.value = liveFailure(e) === 'network' ? failedText(e) : errMessage(e) }),
     api.engines().then((e) => {
       engines.value = e
       // the favourite may not be available: applies the robust fallback
@@ -1238,7 +1732,7 @@ onMounted(async () => {
     </aside>
 
     <!-- panel of the on-the-fly transformations -->
-    <aside class="cfg">
+    <aside class="cfg" @input.capture="onTyping" @keydown.enter="onCfgEnter">
       <div
         v-rows="byHand() ? 0 : null"
         class="cfg-sec vw-filters"
@@ -1250,12 +1744,12 @@ onMounted(async () => {
         <div class="cfg-head"><Filter :size="13" /> {{ $t('viewer.filtersTitle') }} <button class="add" :aria-label="$t('viewer.addFilter')" :title="$t('viewer.addFilter')" @click="addFilter"><Plus :size="13" aria-hidden="true" /></button></div>
         <p v-if="draggedField" class="muted small">{{ $t('viewer.dropFilterHint') }}</p>
         <p v-else-if="!filters.length" class="muted small">{{ $t('viewer.noFilters') }}</p>
-        <div v-for="(f, i) in filters" :key="rowKey(f)" class="frow">
+        <div v-for="(f, i) in filters" :key="rowKey(f)" class="frow" :class="{ bad: isSuspect(f) }">
           <Select v-model="f.column" :options="filterCols" :placeholder="$t('viewer.columnPlaceholder')" class="fc" />
           <Select v-model="f.operator" :options="FILTER_OPS" class="fo" />
           <template v-if="f.operator === 'between'">
-            <input v-model="f.value" :type="temporalType(f.column)" class="fv" :placeholder="$t('viewer.fromPlaceholder')" />
-            <input v-model="f.value2" :type="temporalType(f.column)" class="fv" :placeholder="$t('viewer.toPlaceholder')" />
+            <input v-model="f.value" :type="temporalType(f.column)" class="fv" :placeholder="$t('viewer.fromPlaceholder')" :aria-invalid="isSuspect(f) || undefined" />
+            <input v-model="f.value2" :type="temporalType(f.column)" class="fv" :placeholder="$t('viewer.toPlaceholder')" :aria-invalid="isSuspect(f) || undefined" />
           </template>
           <input
             v-else-if="!NO_VALUE.has(f.operator)"
@@ -1263,20 +1757,23 @@ onMounted(async () => {
             :type="temporalType(f.column)"
             class="fv"
             :placeholder="$t('viewer.valuePlaceholder')"
+            :aria-invalid="isSuspect(f) || undefined"
           />
           <button class="rm" :aria-label="$t('viewer.removeFilter')" :title="$t('viewer.removeFilter')" @click="filters.splice(i, 1)"><X :size="13" aria-hidden="true" /></button>
         </div>
+        <!-- the filters that do not apply by themselves say why, where they are written -->
+        <p v-if="needsApply && manualWhy" class="muted small vw-why" role="status">{{ whyText }}</p>
       </div>
 
       <div v-rows="byHand() ? 0 : null" class="cfg-sec">
         <div class="cfg-head"><Sigma :size="13" /> {{ $t('viewer.computedFieldsTitle') }} <button class="add" :aria-label="$t('viewer.addComputed')" :title="$t('viewer.addComputed')" @click="addComputed"><Plus :size="13" aria-hidden="true" /></button></div>
         <p class="muted small">{{ $t('viewer.computedFieldsHint', { engine }) }}</p>
-        <div v-for="(c, i) in computedFields" :key="rowKey(c)" class="crow">
+        <div v-for="(c, i) in computedFields" :key="rowKey(c)" class="crow" @change="applyNow(true)">
           <div class="crow-top">
             <input v-model="c.name" type="text" class="cn" :placeholder="$t('viewer.fieldNamePlaceholder')" />
             <button class="rm" :aria-label="$t('viewer.removeComputed')" :title="$t('viewer.removeComputed')" @click="computedFields.splice(i, 1)"><X :size="13" aria-hidden="true" /></button>
           </div>
-          <textarea v-model="c.expr" class="ce" rows="2" :placeholder="$t('viewer.exprPlaceholder')" />
+          <textarea v-model="c.expr" class="ce" rows="2" :placeholder="$t('viewer.exprPlaceholder')" :title="manualWhy ? undefined : $t('viewerLive.exprWhen', { keys: kn.chord(kn.mod, kn.enter) })" />
         </div>
       </div>
 
@@ -1290,13 +1787,20 @@ onMounted(async () => {
       <div v-roving.main.slide data-fin="tabs" class="rtabs" role="tablist" :aria-label="$t('appKeys.viewTabs')">
         <button role="tab" :class="{ active: view === 'table' }" :aria-selected="view === 'table'" @click="view = 'table'" @dragover="springTab($event, 'table')" @dragleave="springStop" @drop="springStop"><Table2 :size="14" aria-hidden="true" /> {{ $t('viewer.tableTab') }}</button>
         <button role="tab" :class="{ active: view === 'chart' }" :aria-selected="view === 'chart'" @click="view = 'chart'" @dragover="springTab($event, 'chart')" @dragleave="springStop" @drop="springStop"><PieChart :size="14" aria-hidden="true" /> {{ $t('viewer.chartTab') }}</button>
-        <button class="primary apply" :disabled="!selectedDs || loading" @click="apply"><Play :size="14" /> {{ $t('viewer.applyButton') }}</button>
-        <span v-if="loading" class="muted">{{ ordering ? orderingText : $t('dataGrid.computing') }}</span>
-        <!-- an error with a table on screen (an export): here; without one, in the table's place -->
-        <span v-else-if="error && applied" class="err" role="alert" :title="error">{{ error }}</span>
-        <span id="vw-summary" class="rmeta muted">
-          <template v-if="applied">
-            {{ summaryRows }}{{ sortPhrase && !ordering ? ` ${sortPhrase}` : '' }}<template v-if="rowCount.state === 'counting'"> · {{ $t('dataGrid.counting') }}</template><template
+        <!-- the filters apply by themselves: the button reads the data again, and is «Apply» when
+             a change waits for it (both names keep their room: nothing beside it moves) -->
+        <button
+          ref="applyBtn" type="button" class="apply" :class="{ primary: needsApply }" :aria-disabled="loading || undefined"
+          :title="needsApply ? undefined : $t('viewerLive.refreshTitle')" @click="loading || (needsApply ? apply('hand') : refreshData())"
+        >
+          <span class="ap" :class="{ on: needsApply }" :aria-hidden="!needsApply"><Play :size="14" aria-hidden="true" /> {{ $t('viewer.applyButton') }}</span>
+          <span class="ap" :class="{ on: !needsApply }" :aria-hidden="needsApply"><RotateCw :size="13" aria-hidden="true" /> {{ $t('viewerLive.refresh') }}</span>
+        </button>
+        <AskState v-if="loading" :text="ordering ? orderingText : $t('dataGrid.computing')" :since="askedAt" @cancel="stopAsking" />
+        <SeenAge v-else-if="seenAt && applied && !ofBefore && !(view === 'chart' && behind)" :key="seenAt" :at="seenAt" />
+        <span id="vw-summary" class="rmeta muted" :class="{ 'of-before': behindHere && !ofBefore }" @mouseenter="wholeSummary">
+          <template v-if="applied && !(view === 'chart' && behind)">
+            {{ ofBefore ? `${$t('viewerLive.before')} ` : '' }}{{ summaryRows }}{{ sortPhrase && !ordering ? ` ${sortPhrase}` : '' }}<template v-if="rowCount.state === 'counting'"> · {{ $t('dataGrid.counting') }}</template><template
               v-else-if="rowCount.state === 'failed'"> · <span :title="rowCount.slow ? $t('dataGrid.countSlowTitle') : countError || undefined">{{ rowCount.slow ? $t('dataGrid.countSlow') : $t('dataGrid.countFailed') }}</span><button
                 type="button"
                 class="vw-retry"
@@ -1304,16 +1808,17 @@ onMounted(async () => {
                 :title="$t('dataGrid.countAgain')"
                 @click="countRetry"
               ><RotateCw :size="11" aria-hidden="true" /></button></template>
-            · {{ $t('dataGrid.columns', { n: gridResult?.columns.length ?? 0 }, gridResult?.columns.length ?? 0) }}
+            <span class="vw-ncols"> · {{ $t('dataGrid.columns', { n: gridResult?.columns.length ?? 0 }, gridResult?.columns.length ?? 0) }}</span>
           </template>
         </span>
         <span class="sr-only" role="status" aria-live="polite">{{ liveText }}</span>
         <GridKeys v-if="view === 'table' && applied" profile order :arrange="mode === 'detail'" />
-        <div class="expbtns">
-          <button :disabled="!!exporting" :title="exportTitle('CSV')" @click="exportView('csv')">
+        <span class="rtabs-turn" aria-hidden="true" />
+        <div class="expbtns" :class="{ 'of-before': behindHere }">
+          <button :disabled="!!exporting" :aria-disabled="behindHere || undefined" :title="exportTitle('CSV')" @click="exportView('csv')">
             <Download :size="13" /> {{ exporting === 'csv' ? '…' : 'CSV' }}
           </button>
-          <button :disabled="!!exporting" :title="exportTitle('Excel')" @click="exportView('xlsx')">
+          <button :disabled="!!exporting" :aria-disabled="behindHere || undefined" :title="exportTitle('Excel')" @click="exportView('xlsx')">
             <FileSpreadsheet :size="13" /> {{ exporting === 'xlsx' ? '…' : 'Excel' }}
           </button>
         </div>
@@ -1359,6 +1864,7 @@ onMounted(async () => {
             :result="gridResult"
             :loading="loading && !gridResult"
             :stale="loading && replacing && !!gridResult"
+            soft
             :pending-columns="firstCols"
             :waiting="waitingCols"
             :arrange="mode === 'detail' && !pivotShown"
@@ -1389,6 +1895,9 @@ onMounted(async () => {
       <div v-if="chartSeen" v-show="view === 'chart'" class="chartwrap">
         <ChartPanel ref="chartRef" :columns="chartCols" :query="chartQuery" :settings="chart" manual @update:settings="chart = $event" @placed="onChartPlaced" />
       </div>
+      <!-- what went wrong with a table on screen: under it, so that its rows stay where they are
+           (with none, the table's own place says it) -->
+      <KeptNotice v-if="notice && applied" v-bind="notice" :busy="loading" @undo="undoChange" @retry="noticeRetry" @close="closeNotice" />
     </section>
   </div>
  </div>
@@ -1558,6 +2067,7 @@ li.calc .fld-kind { color: var(--violet, var(--accent-hi)); }
 .lbl { display: block; font-size: 11px; color: var(--muted); margin: 6px 0 3px; }
 .full { width: 100%; margin-bottom: 2px; }
 .frow { display: flex; align-items: center; gap: 4px; margin-bottom: 6px; flex-wrap: wrap; }
+.frow.bad .fv { border-color: var(--danger); background: var(--tint-danger); }
 .crow { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
 .crow-top { display: flex; align-items: center; gap: 5px; }
 .fc { flex: 1 1 100%; min-width: 0; } .fo { width: 104px; flex-shrink: 0; } .fv { flex: 1; min-width: 0; }
@@ -1577,17 +2087,43 @@ li.calc .fld-kind { color: var(--violet, var(--accent-hi)); }
 .checkline { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text); margin-top: 8px; cursor: pointer; }
 
 .result { display: flex; flex-direction: column; min-height: 0; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--panel); }
-.rtabs { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+/* (as wide as the bar, not as the window: the fields and the filters beside it have a width of
+   their own. Over the table, for the list of keys that opens from it) */
+.rtabs { position: relative; z-index: 5; flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--border); container: vwbar / inline-size; }
+.rtabs-turn { display: none; }
 .rtabs button { padding: 5px 10px; }
 .rtabs button.active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
-.rtabs .apply { margin-left: 8px; }
+.rtabs .apply { margin-left: 8px; display: inline-grid; justify-items: center; }
+.rtabs .apply .ap { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: 6px; opacity: 0; visibility: hidden; transition: opacity var(--dur-1) ease-out; }
+.rtabs .apply .ap.on { opacity: 1; visibility: visible; }
+.vw-why { margin: 2px 0 0; line-height: 1.45; text-wrap: pretty; animation: vw-why var(--dur-2) ease-out; }
+@keyframes vw-why { from { opacity: 0; } }
+/* a count and a file of the filters before: dimmed once the wait is one (a quick answer shows nothing of it) */
+.rmeta, .expbtns { transition: opacity var(--dur-2) ease-out; }
+.rmeta.of-before, .expbtns.of-before { opacity: 0.55; transition-delay: 0.6s; }
+.expbtns button[aria-disabled="true"] { cursor: not-allowed; }
 .vw-retry { margin: 0 0 0 4px; padding: 0 2px; border: 0; background: none; box-shadow: none; color: inherit; vertical-align: -1px; cursor: pointer; }
 .vw-retry:hover { color: var(--text); background: none; box-shadow: none; }
 .vw-retry:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 3px; }
 .rtabs .err { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rmeta { margin-left: auto; font-size: 12px; font-variant-numeric: tabular-nums; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rmeta { flex: 1 1 0; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* what is being asked, and the way to stop it, before what is known: never a second line for it */
+.rtabs > .as { flex: 4 1 0; max-width: max-content; }
 .expbtns { display: flex; gap: 4px; }
 .expbtns button { padding: 5px 9px; }
+/* a narrower bar: the files keep their names without the icons, the columns are left to the table,
+   then the bar is of two lines, and what is on screen is said beside its files */
+@container vwbar (max-width: 900px) { .expbtns svg { display: none; } }
+@container vwbar (max-width: 780px) { .vw-ncols { display: none; } }
+@container vwbar (max-width: 700px) {
+  .rtabs-turn { display: block; order: 2; flex-basis: 100%; height: 0; margin-top: -9px; }
+  .rtabs .apply { margin-right: auto; }
+  .rmeta { order: 3; text-align: left; }
+  .rtabs > .as, .rtabs > .sa { order: 4; }
+  .rtabs .expbtns { order: 5; }
+  .rtabs .expbtns button { padding: 2px 9px; }
+  .vw-ncols { display: inline; }
+}
 .err { color: var(--danger); font-size: 12px; }
 .xt-main > .datagrid { flex: 1; min-height: 0; height: auto; }
 .chartwrap { flex: 1; min-height: 0; padding: 12px; }

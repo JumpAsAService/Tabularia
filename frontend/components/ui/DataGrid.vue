@@ -90,11 +90,14 @@ const props = withDefaults(defineProps<{
   sortable?: 'whole' | 'asked' | null
   sorted?: GridSort | null
   ordering?: boolean
+  // the surface asks again by itself, often: rows on their way out stay readable, and are only
+  // dimmed when the answer takes its time (the editor's say plainly that they are not the answer)
+  soft?: boolean
 }>(), {
   summary: undefined, summaryId: undefined, changes: null, count: null, empty: undefined, noRows: undefined, label: undefined,
   pendingColumns: null, profile: null, profileState: 'none', profileError: undefined, profileRetry: undefined,
   columnDetail: undefined, profileWhole: undefined, valueActions: null, arrange: false, waiting: null,
-  sortable: null, sorted: null, ordering: false,
+  sortable: null, sorted: null, ordering: false, soft: false,
 })
 const emit = defineEmits<{
   // a field (or a column of the table) dropped at slot `at`: before the column that is there now
@@ -208,9 +211,10 @@ function markLabel(m: ColumnMark): string {
 
 // ── the column profile ───────────────────────────────────────────────────────
 const profiling = computed(() => props.columnDetail !== undefined)
-// a profile speaks for the rows on screen only: none while they are being replaced
+// a profile speaks for the rows on screen only: none while they are being replaced (`soft`: the
+// rows stay the ones they were until the new ones come, and so does what is known of them)
 function stats(name: string): ColumnStats | undefined {
-  return props.stale || pending.value ? undefined : props.profile?.columns?.[name]
+  return (props.stale && !props.soft) || pending.value ? undefined : props.profile?.columns?.[name]
 }
 const fmtCount = (n: number) => n.toLocaleString(locale.value)
 function nullsLine(st: ColumnStats): string {
@@ -1092,7 +1096,7 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
 <template>
   <div
     class="datagrid"
-    :class="{ 'dg-stale': stale && !!result && !pending, 'dg-stale-head': staleHead, 'dg-profiled': profiling, 'dg-kbd': kbd, 'dg-ordering': ordering && !!result }"
+    :class="{ 'dg-stale': stale && !!result && !pending, 'dg-stale-head': staleHead, 'dg-profiled': profiling, 'dg-kbd': kbd, 'dg-ordering': ordering && !!result, 'dg-soft': soft }"
     tabindex="-1"
     role="region"
     :aria-label="label ?? $t('dataGrid.regionLabel')"
@@ -1261,8 +1265,8 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
           </table>
           <p v-if="!rows.length && !pending" class="dg-norows muted">{{ noRows ?? $t('dataGrid.noRows') }}</p>
         </div>
-        <!-- the engine is putting every row in order: the ones here are of the order before -->
-        <span v-if="ordering && result" class="dg-run" :style="{ top: `${headH - 1}px` }" aria-hidden="true"><span /></span>
+        <!-- the engine is at work: the rows here are of the order, or of the filters, before -->
+        <span v-if="(ordering || (soft && stale && !pending)) && result" class="dg-run" :style="{ top: `${headH - 1}px` }" aria-hidden="true"><span /></span>
         <!-- where a dragged field would land: a line between two names, the table's height -->
         <span v-if="dropAt" class="dg-insert" :style="{ transform: `translateX(${dropAt.x - 1}px)` }" aria-hidden="true" />
         <span :id="hintId" class="sr-only">{{ profiling ? $t('dataGrid.keysHintProfile') : $t('dataGrid.keysHint') }}<template v-if="sortable && !orderRefused"> {{ $t('gridSort.hint') }}</template><template v-if="arrange"> {{ $t('dataGrid.keysHintArrange') }}</template></span>
@@ -1420,7 +1424,9 @@ function act(kind: 'keep' | 'exclude' | 'fill', value?: unknown) {
 .dg-table tbody, .dg-table thead th > * { transition: opacity var(--dur-2) ease-out; }
 .dg-stale .dg-table tbody { opacity: 0.42; }
 .dg-stale-head .dg-table thead th > * { opacity: 0.42; }
-@media (prefers-reduced-motion: reduce) { .dg-table tbody, .dg-table thead th > * { transition: none; } }
+.dg-soft.dg-stale .dg-table tbody { opacity: 0.65; transition-delay: 0.2s; }
+.dg-soft.dg-stale-head .dg-table thead th > * { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .dg-table tbody, .dg-table thead th > * { transition: none; } .dg-soft.dg-stale .dg-table tbody { transition: opacity 0s linear 0.2s; } }
 
 .dg-table { table-layout: fixed; }
 .data th.num, .data td.num { text-align: right; }

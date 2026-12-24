@@ -108,5 +108,36 @@ test('the Viewer asks the order before the columns, and its files come out in it
   const v = read('pages/viewer.vue')
   assert.match(v, /\[\.\.\.ops0, \.\.\.gridSortStep\(sort\), selectStep\(plan\.columns\)\]/)
   assert.match(v, /\[\.\.\.baseOps\.value, \.\.\.order, selectStep\(chosen\.value\)\]/)
-  assert.match(v, /else if \(why === 'sort'\) tableSort\.value = heldSort/) // refused: the arrow as it was
+  // a refused order says so in words, and the arrow goes back to the rows'
+  assert.match(v, /if \(reorders\) \{\s*orderFailed\(e, sort\)/)
+  assert.match(v, /trouble\.value = \{ title: sort \? t\('gridSort\.refused'/)
+})
+
+// The page's own rule, played as the page plays it: rows on their way, a header pressed before they
+// are here. The rows that come were asked without it.
+test('an order pressed while other rows are on their way is asked when they are here, never pretended', () => {
+  const table = { truncated: false, sorted: null, held: null, asked: [] }
+  const ask = (sort) => { table.asked.push(sort); return (rows) => { table.truncated = rows > 500; table.held = sort; settled() } }
+  const press = (sort) => { table.sorted = sort; if (G.gridSortAsks(table.truncated, sort, table.held)) return ask(sort) }
+  let again = null
+  const settled = () => { if (G.gridSortAsks(table.truncated, table.sorted, table.held)) again = ask(table.sorted) }
+  const price = by('price')
+  const filtered = ask(null) // a filter taken off: more rows are coming
+  assert.equal(press(price), undefined, 'the table on screen is whole: ordered here')
+  filtered(899)
+  assert.deepEqual(table.asked, [null, price], 'the ones that came are a part, in no order: asked in it')
+  assert.notDeepEqual(table.held, table.sorted)
+  again(899)
+  assert.deepEqual(table.held, price)
+  assert.equal(table.asked.length, 2, 'and once')
+
+  const v = read('pages/viewer.vue')
+  // every way the rows come or do not come ends there, and the page has no other way out
+  assert.equal(v.match(/\bsettled\(seq, came\)/g).length, 3)
+  assert.equal(v.match(/show\(seen\.result, seen\.at\)\n\s*settled\(seq, true\)/g).length, 2)
+  assert.match(v, /if \(!came\) sortAsHeld\(\)\n\s*else if \(gridSortAsks\(truncated\.value, tableSort\.value, heldSort\)\) onSort\(tableSort\.value\)/)
+  // rows of before a change that is not asked: ordered as they were asked, not with the change
+  assert.match(v, /if \(behind\.value && !replacing\.value\) void orderRowsBefore\(\)/)
+  // and the grid says nothing of an order the rows do not have yet
+  assert.match(read('components/ui/DataGrid.vue'), /props\.ordering \|\| sorted\.value\?\.column !== c\.name \? 'none'/)
 })
