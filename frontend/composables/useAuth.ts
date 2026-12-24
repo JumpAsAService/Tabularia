@@ -1,6 +1,7 @@
 // Authentication state: the session sits in an HttpOnly cookie the gateway writes (the
 // JavaScript neither reads nor touches it) + the current user.
 import { flushPendingDeletes, resetPendingDeletes } from '~/composables/pendingDelete'
+import { resetToasts } from '~/composables/useToast'
 
 export interface Me {
   id: number
@@ -77,6 +78,7 @@ export function syncLocale(me: Me | null, code?: string) {
 function forgetPerUserCaches() {
   forgetSeen() // composables/lastSeen.ts
   resetPendingDeletes()
+  resetToasts() // what was said to one is not for the next to read
   resetChatSession() // the Assistant's conversation, and the answer being written
   resetRunsInFlight() // the runs the bar follows
   resetScriptingEditor()

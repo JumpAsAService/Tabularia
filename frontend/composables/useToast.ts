@@ -19,6 +19,8 @@ export interface ToastOptions {
   key?: string
   ttlMs?: number
   action?: ToastAction
+  /** a second thing to do, beside the first («Undo all») */
+  also?: ToastAction
   /** told once, when the toast goes: by its action, by hand, or by itself */
   onClose?: (why: ToastEnd) => void
 }
@@ -32,6 +34,7 @@ export interface Toast {
   actionLabel?: string
   actionKeys?: string
   actionKeeps?: boolean
+  alsoLabel?: string
   /** how long it stays, in ms; 0 = until it is closed */
   ttl: number
   /** raised when it is replaced: its time starts again */
@@ -40,11 +43,20 @@ export interface Toast {
 
 let nextId = 1
 // functions and timers live beside the state, in the browser only: the state is serialized
-const extras = new Map<number, { run?: () => void; onClose?: (why: ToastEnd) => void }>()
+const extras = new Map<number, { run?: () => void; also?: ToastAction; onClose?: (why: ToastEnd) => void }>()
 const clocks = new Map<number, Countdown>()
 const timers = new Map<number, ReturnType<typeof setTimeout>>()
 const holds = new Set<string>()
 const ends = new Map<number, (why: ToastEnd) => void>()
+
+let live: { toasts: Toast[]; said: string } | null = null
+
+/** Another person, or nobody: what was said to the one before goes, and nothing of it is run. */
+export function resetToasts() {
+  for (const t of timers.values()) clearTimeout(t)
+  for (const m of [timers, clocks, extras, ends]) m.clear()
+  if (live) { live.toasts = []; live.said = '' }
+}
 
 /** What is left of a toast's time, in ms. */
 export const toastLeft = (id: number) => {
@@ -80,9 +92,11 @@ export function useToast() {
   }
 
   /** The toast's own action: done once, and the toast goes (unless its owner keeps it). */
-  function act(id: number) {
-    const fn = extras.get(id)?.run
-    if (!toasts.value.find((t) => t.id === id)?.actionKeeps) dismiss(id, 'action')
+  function act(id: number, second = false) {
+    const x = extras.get(id)
+    const fn = second ? x?.also?.run : x?.run
+    const keeps = second ? x?.also?.keep : toasts.value.find((t) => t.id === id)?.actionKeeps
+    if (!keeps) dismiss(id, 'action')
     fn?.()
   }
 
@@ -107,10 +121,11 @@ export function useToast() {
     const toast: Toast = {
       id, kind, message, key, ttl, seq: (same?.seq ?? 0) + 1,
       actionLabel: o.action?.label, actionKeys: o.action?.keys, actionKeeps: o.action?.keep,
+      alsoLabel: o.also?.label,
     }
     toasts.value = same ? toasts.value.map((t) => (t.id === id ? toast : t)) : [...toasts.value, toast]
     if (!import.meta.client) return id
-    extras.set(id, { run: o.action?.run, onClose: o.onClose })
+    extras.set(id, { run: o.action?.run, also: o.also, onClose: o.onClose })
     ends.set(id, (why) => dismiss(id, why))
     stop(id)
     if (ttl) { clocks.set(id, countdown(ttl)); run(id) } else clocks.delete(id)
@@ -121,6 +136,7 @@ export function useToast() {
 
   // words for the screen reader alone, where what happened is already on the page
   const said = useState<string>('toasts-said', () => '')
+  if (import.meta.client) live = { get toasts() { return toasts.value }, set toasts(v) { toasts.value = v }, get said() { return said.value }, set said(v) { said.value = v } }
   const say = (message: string) => { said.value = message }
 
   return {

@@ -44,7 +44,13 @@ function leave() {
   clearTimeout(leaving)
   leaving = setTimeout(() => { over.value = false; hold('hover', false) }, 120)
 }
-function focusIn() { inside.value = true; hold('focus', true) }
+// only the keyboard's focus is someone reading: a button pressed with the mouse keeps a focus
+// of its own, and held every toast's time still until a click elsewhere
+function focusIn(e: FocusEvent) {
+  if (!(e.target as HTMLElement).matches(':focus-visible')) return
+  inside.value = true
+  hold('focus', true)
+}
 function focusOut(e: FocusEvent) {
   if (root.value?.contains(e.relatedTarget as Node | null)) return
   inside.value = false
@@ -64,25 +70,31 @@ function goBack() {
 function onKey(e: KeyboardEvent) {
   const reach = e.code === 'F8' || (e.code === 'KeyN' && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey)
   if (!reach || e.defaultPrevented || !toasts.value.length) return
-  if ((e.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable="true"]')) return
+  // F8 writes nothing, so it works from a field too; Alt+N on a Mac is a letter being typed
+  if (e.code !== 'F8' && (e.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable="true"]')) return
   e.preventDefault()
   if (root.value?.contains(document.activeElement)) { goBack(); return }
   cameFrom = document.activeElement as HTMLElement | null
   firstControl(toasts.value[toasts.value.length - 1].id)?.focus()
 }
-/** Closing (or acting on) a toast from inside it keeps the keyboard somewhere. */
-function leaveFocus(id: number) {
+/** Closing (or acting on) a toast from the keyboard keeps the keyboard somewhere; with the
+ *  mouse the focus is let go, or it would sit on a card that is leaving. */
+function leaveFocus(id: number, byKey: boolean) {
   if (!cardEls.get(id)?.contains(document.activeElement)) return
+  if (!byKey) { (document.activeElement as HTMLElement).blur(); return }
   const next = [...toasts.value].reverse().find((x) => x.id !== id)
   if (next) firstControl(next.id)?.focus()
   else goBack()
 }
-function close(id: number) { leaveFocus(id); dismiss(id) }
-function doIt(toast: Toast) {
-  if (!toast.actionKeeps) leaveFocus(toast.id)
-  act(toast.id)
+function close(id: number, byKey: boolean) { leaveFocus(id, byKey); dismiss(id) }
+function doIt(toast: Toast, byKey: boolean, second = false) {
+  if (!toast.actionKeeps || second) leaveFocus(toast.id, byKey)
+  act(toast.id, second)
   // the owner of a kept toast has taken it away: the keyboard goes back where it was
-  if (toast.actionKeeps && !toasts.value.some((x) => x.id === toast.id) && root.value?.contains(document.activeElement)) goBack()
+  if (toast.actionKeeps && !toasts.value.some((x) => x.id === toast.id) && root.value?.contains(document.activeElement)) {
+    if (byKey) goBack()
+    else (document.activeElement as HTMLElement).blur()
+  }
 }
 const chord = (keys: string) => keys.replace('mod+', mac.value ? '⌘' : 'Ctrl ').toUpperCase().replace('CTRL', 'Ctrl')
 
@@ -123,12 +135,12 @@ function up(e: PointerEvent, id: number) {
   // far enough, or a flick: it leaves from where the hand left it
   if (from.moved && e.type === 'pointerup' && (drag.x > 110 || (drag.x > 30 && fast > 0.5))) {
     cardEls.get(id)?.parentElement?.style.setProperty('--tx', '115%')
-    close(id)
+    close(id, false)
   }
 }
 function clicked(id: number) {
   if (from.moved) { from.moved = false; return } // the end of a drag, not a click
-  close(id)
+  close(id, false)
 }
 
 // ── reduced motion: the thread becomes a count of the seconds ──
@@ -205,7 +217,7 @@ function slotStyle(i: number, toast: Toast) {
             class="toast"
             :class="[toast.kind, { two: toast.alsoLabel }]"
             @click="clicked(toast.id)"
-            @keydown.esc.stop.prevent="close(toast.id)"
+            @keydown.esc.stop.prevent="close(toast.id, true)"
             @pointerdown="down($event, toast.id)"
             @pointermove="move($event, toast.id)"
             @pointerup="up($event, toast.id)"
@@ -213,13 +225,14 @@ function slotStyle(i: number, toast: Toast) {
           >
             <component :is="icons[toast.kind]" :size="16" class="ticon" aria-hidden="true" />
             <span class="tmsg">{{ toast.message }}</span>
-            <button v-if="toast.actionLabel" type="button" class="tact" :aria-keyshortcuts="toast.actionKeys ? 'Control+Z Meta+Z' : 'Alt+N F8'" :title="t('toastLive.reach')" @click.stop="doIt(toast)">
+            <button v-if="toast.actionLabel" type="button" class="tact" :aria-keyshortcuts="toast.actionKeys ? 'Control+Z Meta+Z' : 'Alt+N F8'" :title="t('toastLive.reach')" @click.stop="doIt(toast, $event.detail === 0)">
               {{ toast.actionLabel }}<kbd v-if="toast.actionKeys" class="tkbd" aria-hidden="true">{{ chord(toast.actionKeys) }}</kbd>
             </button>
+            <button v-if="toast.alsoLabel" type="button" class="tact" @click.stop="doIt(toast, $event.detail === 0, true)">{{ toast.alsoLabel }}</button>
             <span v-if="toast.actionLabel" class="sr-only">{{ t('toastLive.reach') }}</span>
             <span v-if="calm && toast.ttl" class="tsecs" aria-hidden="true">{{ t('toastLive.seconds', { n: left.get(toast.id) ?? 0 }) }}</span>
-            <button type="button" class="tx" :title="t('toastHost.dismiss')" :aria-label="t('toastHost.dismiss')" @click.stop="close(toast.id)"><X :size="13" /></button>
-            <span v-if="!calm && toast.ttl" :key="toast.seq" class="tbar" :style="{ animationDuration: `${toast.ttl}ms` }" aria-hidden="true" />
+            <button type="button" class="tx" :title="t('toastHost.dismiss')" :aria-label="t('toastHost.dismiss')" @click.stop="close(toast.id, $event.detail === 0)"><X :size="13" /></button>
+            <span v-if="!calm && toast.ttl" :key="`run ${toast.seq}`" class="tbar" :style="{ animationDuration: `${toast.ttl}ms` }" aria-hidden="true" />
           </div>
         </div>
       </TransitionGroup>
