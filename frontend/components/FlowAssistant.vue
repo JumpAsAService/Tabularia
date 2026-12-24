@@ -18,6 +18,8 @@ import DataGrid from '~/components/ui/DataGrid.vue'
 import MarkdownLite from '~/components/ui/MarkdownLite.vue'
 import Select from '~/components/ui/Select.vue'
 import AiSpeaker from '~/components/ui/AiSpeaker.vue'
+import JumpToBottom from '~/components/agent/JumpToBottom.vue'
+import { isEndKey, onWayBack, useStickToBottom } from '~/composables/useStickToBottom'
 
 const props = defineProps<{
   /** The tab is open: the disclosure and the conversation wait for it. */
@@ -98,11 +100,17 @@ watch(model, (m) => {
   }
 })
 
-function scrollDown() {
-  nextTick(() => {
-    const el = scroller.value
-    if (el) el.scrollTop = el.scrollHeight
-  })
+// the view follows the answer only for who is at its end (composables/useStickToBottom.ts)
+const { away, news, follow, stick } = useStickToBottom(scroller)
+function jumpToEnd() {
+  stick()
+  input.value?.focus({ preventScroll: true })
+}
+function onEndKey(e: KeyboardEvent) {
+  if (!away.value || !isEndKey(e)) return
+  e.preventDefault()
+  if (onWayBack(e)) jumpToEnd()
+  else stick()
 }
 
 // tool arguments come back from the saved history as text or as an object
@@ -135,7 +143,7 @@ async function loadLatest() {
       })),
       error: m.unfinished ? t('aiCompliance.unfinished') : undefined,
     }))
-    scrollDown()
+    stick()
   } catch {
     /* no earlier conversation to show: start fresh */
   }
@@ -169,7 +177,7 @@ async function send(text?: string) {
   draft.value = ''
   busy.value = true
   controller = new AbortController()
-  scrollDown()
+  stick()
   try {
     await ai.flowAssist(
       {
@@ -182,12 +190,12 @@ async function send(text?: string) {
           if (paragraphBreak && turn.text) turn.text += '\n\n'
           paragraphBreak = false
           turn.text += delta
-          scrollDown()
+          follow()
         },
         onToolCall: (call) => {
           paragraphBreak = true
           turn.steps.push({ id: call.id, name: call.name, args: call.args ?? {}, state: 'run' })
-          scrollDown()
+          follow()
         },
         onToolResult: (r) => {
           const step = turn.steps.find((s) => s.id === r.id)
@@ -223,7 +231,7 @@ async function send(text?: string) {
     busy.value = false
     controller = null
     for (const s of turn.steps) if (s.state === 'run') s.state = 'error' // interrupted
-    scrollDown()
+    follow()
     nextTick(() => input.value?.focus())
   }
 }
@@ -335,7 +343,7 @@ function stepLabel(s: Step): string {
 </script>
 
 <template>
-  <section class="fa" :aria-label="$t('flowAssistant.title')">
+  <section class="fa" :aria-label="$t('flowAssistant.title')" @keydown="onEndKey">
     <!-- the gate: the assistant is not used before the user has read who answers -->
     <AiDisclosure :open="active && accepted === false" :metadata-only="metadataOnly" :providers="aiProviders(status)" @accept="accept" />
     <header data-fin="head" class="fa-head">
@@ -426,6 +434,8 @@ function stepLabel(s: Step): string {
         </div>
       </template>
     </div>
+
+    <JumpToBottom :show="away" :news="news" @jump="jumpToEnd" />
 
     <form class="fa-composer" @submit.prevent="send()">
       <div class="fa-field">

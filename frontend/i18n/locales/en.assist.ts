@@ -1,2 +1,9 @@
+// The assistants' live conversation (following the answer, the work that goes on in the background).
 export default {
+  chatLive: {
+    jump: 'Go to the end',
+    jumpNews: 'Go to the end: there is more',
+    jumpWaiting: 'Go to the end: something is waiting for you',
+    endKey: 'End key',
+  },
 }

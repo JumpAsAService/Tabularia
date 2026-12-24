@@ -21,6 +21,8 @@ export interface AgentStep {
   subject?: string
   planId?: number
   durationMs?: number
+  // when the call was seen to start, on this browser: the seconds counted while it runs
+  startedAt?: number
 }
 
 /** A step as the page shows it: its last attempt, and the attempts that failed before it. */
@@ -44,6 +46,11 @@ export function groupSteps(steps: AgentStep[]): AgentStepGroup[] {
     }
   }
   return out
+}
+
+/** The whole seconds a running step has taken: nothing under the first one. */
+export function stepSeconds(startedAt: number | undefined, now: number): number {
+  return startedAt ? Math.max(0, Math.floor((now - startedAt) / 1000)) : 0
 }
 
 // tool arguments come back from a saved conversation as text or as an object

@@ -34,6 +34,8 @@ import Select from '~/components/ui/Select.vue'
 import AgentSteps from '~/components/agent/AgentSteps.vue'
 import AgentQuestionCard from '~/components/agent/AgentQuestionCard.vue'
 import AgentPlanCard from '~/components/agent/AgentPlanCard.vue'
+import JumpToBottom from '~/components/agent/JumpToBottom.vue'
+import { isEndKey, onWayBack, useStickToBottom } from '~/composables/useStickToBottom'
 
 definePageMeta({ layout: 'shell', fluid: true })
 
@@ -63,7 +65,7 @@ const { locale } = useLocale()
 
 type Step = AgentStep
 type Turn =
-  | { role: 'user'; text: string }
+  | { role: 'user'; text: string; fresh?: boolean }
   | {
       role: 'assistant'; text: string; steps: Step[]; streaming: boolean; error?: string; usage?: AiUsage; phase?: Phase
       phaseOn?: string; seq?: number; model?: string
@@ -72,6 +74,7 @@ type Turn =
       // the plan the turn proposed or changed, as it is now
       plan?: AgentPlan
     }
+// (a question just asked carries `fresh`: it comes in as a bubble, once)
 type BotTurn = Extract<Turn, { role: 'assistant' }>
 
 // What the assistant is doing at this instant. It is NOT decoration: every phase matches
@@ -224,11 +227,27 @@ function onPlanChange() {
   input.value?.focus()
 }
 
-async function scrollDown() {
-  await nextTick()
-  const el = scroller.value
-  if (el) el.scrollTop = el.scrollHeight
+// the view follows the answer only for who is at its end; who scrolled up gets the way back
+const { away, news, follow, stick } = useStickToBottom(scroller)
+/** Below, something waits for the person: a question not answered, a plan to confirm. */
+const waiting = computed(() => {
+  const turn = turns.value[lastBot.value]
+  if (turn?.role !== 'assistant' || turn.streaming) return false
+  return !!(turn.questions?.length && !turn.answers?.some((a) => a != null)) || turn.plan?.status === 'pending'
+})
+function jumpToEnd() {
+  stick()
+  // the button goes away: the keyboard goes on from the field
+  input.value?.focus({ preventScroll: true })
 }
+function onEndKey(e: KeyboardEvent) {
+  if (!away.value || e.defaultPrevented || !isEndKey(e)) return
+  e.preventDefault()
+  if (onWayBack(e)) jumpToEnd()
+  else stick()
+}
+onMounted(() => window.addEventListener('keydown', onEndKey))
+onBeforeUnmount(() => window.removeEventListener('keydown', onEndKey))
 
 async function send(text?: string) {
   const message = (text ?? draft.value).trim()
@@ -236,26 +255,26 @@ async function send(text?: string) {
   draft.value = ''
   changeHint.value = false
   goneModel.value = ''
-  turns.value.push({ role: 'user', text: message })
+  turns.value.push({ role: 'user', text: message, fresh: true })
   const reply: Turn = { role: 'assistant', text: '', steps: [], streaming: true, phase: 'thinking', model: model.value }
   turns.value.push(reply)
   const live = turns.value[turns.value.length - 1] as BotTurn
   busy.value = true
   abort = new AbortController()
-  scrollDown()
+  stick()
   try {
     await ai.chat(
       { message, model: model.value, chat_id: chatId.value, engine: engine.value || null, locale: locale.value, focus: focus.value },
       {
-        onText: (delta) => { live.text += delta; live.phase = 'writing'; scrollDown() },
+        onText: (delta) => { live.text += delta; live.phase = 'writing'; follow() },
         onToolCall: (call: AiToolCall) => {
           // a sentence, then a tool, then more text: what follows is a new paragraph
           if (live.text && !live.text.endsWith('\n\n')) live.text += '\n\n'
-          live.steps.push({ id: call.id, name: call.name, title: call.title, args: call.args ?? {}, state: 'running' })
+          live.steps.push({ id: call.id, name: call.name, title: call.title, args: call.args ?? {}, state: 'running', startedAt: Date.now() })
           live.phase = phaseOf(call.name)
           const parentId = dsName((call.args as any)?.datasource_id)
           live.phaseOn = parentId.startsWith('#') ? undefined : parentId
-          scrollDown()
+          follow()
         },
         onToolResult: (res: AiToolResult) => {
           const step = live.steps.find((s) => s.id === res.id) ?? live.steps[live.steps.length - 1]
@@ -270,7 +289,7 @@ async function send(text?: string) {
           step.planId = res.plan_id
           step.durationMs = res.duration_ms
           live.phase = 'thinking'  // tool finished: back to reasoning
-          scrollDown()
+          follow()
         },
         onDone: (done) => {
           chatId.value = done.chat_id
@@ -302,7 +321,7 @@ async function send(text?: string) {
     live.steps.forEach((s) => { if (s.state === 'running') s.state = 'error' })
     busy.value = false
     abort = null
-    scrollDown()
+    follow()
     // a card of questions takes the focus itself
     if (!live.questions?.length) input.value?.focus()
   }
@@ -360,7 +379,7 @@ async function openChat(id: number) {
     else if (d.model_id) goneModel.value = aiModelName(d.model_id)
     if (d.engine) engine.value = d.engine
     chatsOpen.value = false
-    scrollDown()
+    stick()
   } catch (e: any) {
     toast.error(errMessage(e))
   }
@@ -604,20 +623,20 @@ watch(draft, async () => {
         </div>
 
         <template v-for="(turn, ti) in turns" :key="ti">
-          <div v-if="turn.role === 'user'" class="msg user">
+          <div v-if="turn.role === 'user'" class="msg user" :class="{ fresh: turn.fresh }" @animationend="turn.fresh = false">
             <AiSpeaker who="you" />
             <p>{{ turn.text }}</p>
           </div>
           <article v-else class="msg bot" :aria-label="$t('aiCompliance.assistantLabel')">
             <AiSpeaker who="ai" :model="aiModelLabel(status, turn.model)" />
-            <AgentSteps v-if="turn.steps.length" :steps="turn.steps" :ds-name="dsName">
+            <AgentSteps v-if="turn.steps.length" :steps="turn.steps" :ds-name="dsName" :live="turn.streaming">
               <template #evidence="{ step: s }">
                 <div v-if="s.table" class="evidence">
                   <div class="evidence-head">
                     <span>{{ s.table.datasource }}</span>
                     <span class="muted num">{{ $t(s.table.truncated ? 'chat.rowsMore' : 'chat.rows', { n: nf.format(s.table.row_count) }) }}</span>
                   </div>
-                  <DataGrid :result="s.table" readable />
+                  <DataGrid :result="s.table" readable sortable="whole" />
                   <MiniChart v-if="s.chart" :spec="s.chart" :rows="s.table.rows" :name="s.table.datasource" />
                   <!-- the file holds the WHOLE result, not the rows shown: the server runs the saved query
                        again -->
@@ -665,6 +684,8 @@ watch(draft, async () => {
           </article>
         </template>
       </div>
+
+      <JumpToBottom :show="away" :news="news" :waiting="waiting" @jump="jumpToEnd" />
 
       <form class="composer" @submit.prevent="send()">
         <div class="field">
@@ -732,7 +753,7 @@ watch(draft, async () => {
 .talk { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .talk-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 24px 10px; }
 .talk-head h1 { display: inline-flex; align-items: center; gap: 8px; margin: 0; font-size: 19px; font-weight: 700; }
-.stream { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 24px 18px; scroll-behavior: smooth; }
+.stream { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 24px 18px; }
 .stream > * { max-width: 780px; margin-inline: auto; }
 .empty { padding-top: 8vh; }
 .empty h2 { margin: 0 0 6px; font-size: 16px; font-weight: 700; }
@@ -743,11 +764,14 @@ watch(draft, async () => {
 .msg { margin-top: 16px; }
 .msg.user { display: flex; flex-direction: column; align-items: flex-end; }
 .msg.user p { margin: 0; max-width: 78%; padding: 8px 12px; border-radius: 12px 12px 3px 12px; background: var(--panel-2); border: 1px solid var(--border-soft); font-size: 13.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* the question leaves the field and takes its place in the conversation */
+@media (prefers-reduced-motion: no-preference) {
+  .msg.user.fresh { animation: ask 0.22s var(--ease-out); }
+}
+@keyframes ask { from { opacity: 0; transform: translateY(12px); } }
 .evidence { margin: 6px 0 2px 19px; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--panel); }
 .evidence-head { display: flex; justify-content: space-between; gap: 10px; padding: 6px 10px; font-size: 12px; font-weight: 500; border-bottom: 1px solid var(--border-soft); }
 .evidence :deep(.datagrid) { max-height: 260px; overflow: auto; }
-
-@media (prefers-reduced-motion: reduce) { .stream { scroll-behavior: auto; } }
 
 .notice { display: flex; align-items: flex-start; gap: 9px; margin-top: 18px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); font-size: 13px; line-height: 1.45; }
 .notice p { margin: 3px 0 8px; }

@@ -24,6 +24,8 @@ import AiDisclosure from '~/components/ui/AiDisclosure.vue'
 import MarkdownLite from '~/components/ui/MarkdownLite.vue'
 import Select from '~/components/ui/Select.vue'
 import AiSpeaker from '~/components/ui/AiSpeaker.vue'
+import JumpToBottom from '~/components/agent/JumpToBottom.vue'
+import { isEndKey, onWayBack, useStickToBottom } from '~/composables/useStickToBottom'
 import ExpandBody from '~/components/ui/ExpandBody.vue'
 
 interface ScriptFile { path: string; content: string }
@@ -97,8 +99,17 @@ onMounted(() => {
 onBeforeUnmount(() => controller?.abort())
 watch(model, (m) => { try { if (m) localStorage.setItem(MODEL_KEY, m) } catch { /* a convenience */ } })
 
-function scrollDown() {
-  nextTick(() => { if (scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight })
+// the view follows the answer only for who is at its end (composables/useStickToBottom.ts)
+const { away, news, follow, stick } = useStickToBottom(scroller)
+function jumpToEnd() {
+  stick()
+  input.value?.focus({ preventScroll: true })
+}
+function onEndKey(e: KeyboardEvent) {
+  if (!away.value || !isEndKey(e)) return
+  e.preventDefault()
+  if (onWayBack(e)) jumpToEnd()
+  else stick()
 }
 
 const contentNow = (path: string): string | null => props.files.find((f) => f.path === path)?.content ?? null
@@ -147,7 +158,7 @@ async function send(text?: string, withError = false) {
   draft.value = ''
   busy.value = true
   controller = new AbortController()
-  scrollDown()
+  stick()
   const run = props.lastRun
   const sent = Object.fromEntries(props.files.map((f) => [f.path, f.content]))
   try {
@@ -163,7 +174,7 @@ async function send(text?: string, withError = false) {
           : {}),
       },
       {
-        onText: (d) => { turn.text += d; scrollDown() },
+        onText: (d) => { turn.text += d; follow() },
         onToolCall: () => {},
         onToolResult: () => {},
         onDone: (done: AiDone) => {
@@ -191,7 +202,7 @@ async function send(text?: string, withError = false) {
     turn.streaming = false
     busy.value = false
     controller = null
-    scrollDown()
+    follow()
     nextTick(() => input.value?.focus())
   }
 }
@@ -229,7 +240,7 @@ function onKey(e: KeyboardEvent) {
 </script>
 
 <template>
-  <section class="sa" :aria-label="$t('scriptAssistant.title')">
+  <section class="sa" :aria-label="$t('scriptAssistant.title')" @keydown="onEndKey">
     <AiDisclosure :open="accepted === false" :metadata-only="metadataOnly" :providers="aiProviders(status)" @accept="accept" />
     <header data-fin="head" class="sa-head">
       <h3><Sparkles :size="14" /> {{ $t('scriptAssistant.title') }}</h3>
@@ -305,6 +316,8 @@ function onKey(e: KeyboardEvent) {
         </div>
       </template>
     </div>
+
+    <JumpToBottom :show="away" :news="news" @jump="jumpToEnd" />
 
     <form class="sa-composer" @submit.prevent="send()">
       <div class="sa-field">

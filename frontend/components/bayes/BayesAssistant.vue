@@ -30,6 +30,8 @@ import AiDisclosure from '~/components/ui/AiDisclosure.vue'
 import MarkdownLite from '~/components/ui/MarkdownLite.vue'
 import Select from '~/components/ui/Select.vue'
 import AiSpeaker from '~/components/ui/AiSpeaker.vue'
+import JumpToBottom from '~/components/agent/JumpToBottom.vue'
+import { isEndKey, onWayBack, useStickToBottom } from '~/composables/useStickToBottom'
 
 /** The calls the tab makes of the gateway (the page hands in the store's client). */
 export interface BayesAssistClient {
@@ -131,8 +133,17 @@ onMounted(() => {
 onBeforeUnmount(() => { controller?.abort(); if (checkTimer) clearTimeout(checkTimer); checkSeq++ })
 watch(model, (m) => { try { if (m) localStorage.setItem(MODEL_KEY, m) } catch { /* a convenience */ } })
 
-function scrollDown () {
-  nextTick(() => { if (scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight })
+// the view follows the answer only for who is at its end (composables/useStickToBottom.ts)
+const { away, news, follow, stick } = useStickToBottom(scroller)
+function jumpToEnd () {
+  stick()
+  input.value?.focus({ preventScroll: true })
+}
+function onEndKey (e: KeyboardEvent) {
+  if (!away.value || !isEndKey(e)) return
+  e.preventDefault()
+  if (onWayBack(e)) jumpToEnd()
+  else stick()
 }
 
 // ---------------------------------------------------------------- reading a run
@@ -312,7 +323,7 @@ async function send (text?: string) {
   draft.value = ''
   busy.value = true
   controller = new AbortController()
-  scrollDown()
+  stick()
   const sel = props.selected
   const body = bayesAssistBody({
     message, model: model.value, chatId: chatId.value, doc: props.doc, findings: props.findings, say,
@@ -322,7 +333,7 @@ async function send (text?: string) {
   })
   try {
     await ai.bayesAssist(body, {
-      onText: (d) => { turn.text += d; scrollDown() },
+      onText: (d) => { turn.text += d; follow() },
       onToolCall: () => {},
       onToolResult: () => {},
       onDone: (done: AiDone) => {
@@ -344,7 +355,7 @@ async function send (text?: string) {
     turn.streaming = false
     busy.value = false
     controller = null
-    scrollDown()
+    follow()
     nextTick(() => input.value?.focus())
   }
 }
@@ -363,7 +374,7 @@ function onKey (e: KeyboardEvent) {
 </script>
 
 <template>
-  <section class="ba" :aria-label="t('bayesAssistant.title')">
+  <section class="ba" :aria-label="t('bayesAssistant.title')" @keydown="onEndKey">
     <AiDisclosure :open="accepted === false" :metadata-only="metadataOnly" :providers="aiProviders(status)" @accept="accept" />
     <header data-fin="head" class="ba-head">
       <h2><Sparkles :size="14" aria-hidden="true" /> {{ t('bayesAssistant.title') }}</h2>
@@ -488,6 +499,8 @@ function onKey (e: KeyboardEvent) {
         </div>
       </template>
     </div>
+
+    <JumpToBottom :show="away" :news="news" @jump="jumpToEnd" />
 
     <form class="ba-composer" @submit.prevent="send()">
       <div class="ba-field">

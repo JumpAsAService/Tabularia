@@ -91,7 +91,7 @@ test('every expander that is not a <details> uses it, one body each', () => {
   const sites = {
     'components/admin/AiPromptsSection.vue': 1, 'components/admin/ModelsSection.vue': 1,
     'components/admin/ServiceAccountsSection.vue': 1, 'components/admin/WebhooksSection.vue': 1,
-    'components/FlowAssistant.vue': 1, 'components/agent/AgentSteps.vue': 1,
+    'components/FlowAssistant.vue': 1, 'components/agent/AgentSteps.vue': 3,
     'components/ui/ConnectionDialog.vue': 1, 'components/ui/ExploreStart.vue': 1, 'components/ui/OpSidebar.vue': 2,
     'components/report/designer/RdSection.vue': 1, 'components/report/designer/RdPreview.vue': 1,
     'components/report/designer/RdTableProps.vue': 1, 'components/report/designer/RdSidebar.vue': 1,
