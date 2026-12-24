@@ -16,7 +16,7 @@ A quote in a native output's table name is refused with name_not_quotable (dbt-p
 model's table unescaped in its own SQL), by the plan before the download and by the download.
 Creates everything and removes it at the end. usage: python3 security.py"""
 import io, json, os, sys, time, zipfile
-from common import api as _api, run_flow, dbt, sign_in, export, ok, outcomes, connection_passwords, sample_postgres
+from common import api as _api, run_flow, sample_connection, dbt, sign_in, export, ok, outcomes, connection_passwords, sample_postgres
 import common
 
 CAP_VIEW = sys.argv[1] if len(sys.argv) > 1 else "view"
@@ -156,7 +156,7 @@ def main():
     ADMIN = common.TOK
     try:
         ds = {d["name"]: d for d in api("GET", "/datasources")[1]}
-        pg = next(c for c in api("GET", "/connections")[1] if c["db_type"] == "postgresql")
+        pg = sample_connection()
         st, priv = api("POST", "/projects", {"name": "zzsec privata"}); created["folders"].append(priv["id"])
         st, shared = api("POST", "/projects", {"name": "zzsec condivisa"}); created["folders"].append(shared["id"])
         ok("folders created", priv.get("id") and shared.get("id"), (priv, shared))

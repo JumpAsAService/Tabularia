@@ -12,7 +12,7 @@ ClickHouse target (the engine's ClickHouse) and federated DuckDB.
 usage: python3 folder_package.py [clickhouse|duckdb]"""
 import io, os, re, subprocess, sys, zipfile
 from environment import CH_HOST, CH_PORT, WORKDIR
-from common import api, compare, dbt, sign_in, outcomes, ok, connection_passwords, engine_clickhouse, remove_folder, clickhouse_settings
+from common import api, sample_connection, compare, dbt, sign_in, outcomes, ok, connection_passwords, engine_clickhouse, remove_folder, clickhouse_settings
 
 FLOW = "Margin by Category and Month"
 TARGETS = [a for a in sys.argv[1:] if not a.startswith("--")] or ["clickhouse", "duckdb"]
@@ -80,7 +80,7 @@ def copy(files, folder):
 sign_in()
 flow = next(f for f in api("GET", "/flows")[1] if f["name"] == FLOW)
 plan = api("GET", f"/flows/{flow['id']}/export/dbt/plan")[1]
-pg = next(c for c in api("GET", "/connections")[1] if c["db_type"] == "postgresql")
+pg = sample_connection()
 variables = connection_passwords()
 ds = {d["name"]: d for d in api("GET", "/datasources")[1]}
 output = plan["outputs"][0]

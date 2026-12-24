@@ -303,6 +303,11 @@ def kube_cleanup(owner=OWNER):
     kubectl("delete", "networkpolicy", "-A", "-l", f"e2e.tabularia.org/owner={owner}", "--ignore-not-found")
 
 
+def sample_connection(db_type="postgresql"):
+    """The connection of the sample data: the installation may have others of the same type, made before it."""
+    return next(c for c in api("GET", "/connections")[1] if c["db_type"] == db_type and c["name"].startswith("Sample"))
+
+
 def connection_passwords():
     # clickhouse target: dbt signs in to the engine's ClickHouse with a user of its own (here the throwaway engine's)
     variables = {"CLICKHOUSE_USER": env("CLICKHOUSE_EXTERNAL__USERNAME") or "", "CLICKHOUSE_PASSWORD": env("CLICKHOUSE_EXTERNAL__PASSWORD") or ""}

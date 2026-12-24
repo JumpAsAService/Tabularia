@@ -16,7 +16,7 @@ usage: python3 matrix.py [--engine clickhouse|duckdb|polars] [--only duckdb|nati
 import json, math, os, re, subprocess, sys, time
 
 from environment import CH_HOST, CH_PORT
-from common import (TZ_NAME, api, run_flow, sign_in, outcomes, export, read_csv, ok, connection_passwords,
+from common import (TZ_NAME, api, run_flow, sample_connection, sign_in, outcomes, export, read_csv, ok, connection_passwords,
                     sample_postgres, clean_clickhouse, run_dbt_image)
 
 PG_CONN = {}   # the sample Postgres connection in Tabularia: host, database, user (to read dbt's tables)
@@ -384,7 +384,7 @@ if __name__ == "__main__":
     only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
     prefix = sys.argv[sys.argv.index("--case") + 1] if "--case" in sys.argv else None
     sign_in()
-    pg = next(c for c in api("GET", "/connections")[1] if c["db_type"] == "postgresql")
+    pg = sample_connection()
     PG_ID = pg["id"]
     PG_CONN.update(host=pg["host"], database=pg["database"], username=pg["username"])
     st, folder_obj = api("POST", "/projects", {"name": "zzdbt matrice"})

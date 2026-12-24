@@ -6,11 +6,11 @@ on ClickHouse and gives the same data as Tabularia; exporting again does not cal
 AI again (same zip). Needs an enabled AI model: paid calls to the provider. usage: python3 ai_translation.py"""
 import hashlib, io, json, os, subprocess, sys, time, zipfile
 from environment import WORKDIR
-from common import run_flow, api, compare, dbt, sign_in, outcomes, ok, connection_passwords, clean_clickhouse, remove_folder
+from common import run_flow, sample_connection, api, compare, dbt, sign_in, outcomes, ok, connection_passwords, clean_clickhouse, remove_folder
 
 QUERY = "SELECT id, canale, stato FROM vendite.ordini WHERE canale SIMILAR TO 'G(DO|astronomia)' AND id < 400"
 sign_in()
-pg = next(c for c in api("GET", "/connections")[1] if c["db_type"] == "postgresql")
+pg = sample_connection()
 st, folder_obj = api("POST", "/projects", {"name": "zzai translation"})
 C = folder_obj["id"]
 try:

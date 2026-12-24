@@ -437,8 +437,8 @@ if __name__ == "__main__":
     sign_in()
     # the sample connections (the first of their type): other oracles may add connections of their own
     conns = sorted(api("GET", "/connections")[1], key=lambda c: c["id"])
-    pg = next(c for c in conns if c["db_type"] == "postgresql" and not c["name"].startswith("zz"))
-    ch = next(c for c in conns if c["db_type"] == "clickhouse" and not c["name"].startswith("zz"))
+    pg = next(c for c in conns if c["db_type"] == "postgresql" and c["name"].startswith("Sample"))
+    ch = next(c for c in conns if c["db_type"] == "clickhouse" and c["name"].startswith("Sample"))
     st, folder_obj = api("POST", "/projects", {"name": "zzc percorsi clickhouse"})
     folder_id = folder_obj["id"]
     try:
