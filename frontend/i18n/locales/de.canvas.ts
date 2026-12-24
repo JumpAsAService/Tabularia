@@ -62,4 +62,5 @@ export default {
     undo: 'Rückgängig',
   },
   flowGuides: { key: 'Beim Ziehen eines Knotens gehalten: Er bleibt genau dort, wohin man ihn zieht, ohne sich auszurichten', back: 'Beim Ziehen eines Knotens oder einer Verbindung: Alles ist wieder wie vorher' },
+  flowFollow: { going: 'Dieser Flow läuft gerade: Hier sehen Sie, wie weit er ist.' },
 }

@@ -62,4 +62,5 @@ export default {
     undo: 'Deshacer',
   },
   flowGuides: { key: 'Pulsada mientras se arrastra un nodo: va a donde se lleva, sin alinearse', back: 'Mientras se arrastra un nodo o un hilo: todo vuelve a como estaba' },
+  flowFollow: { going: 'Este flujo se está ejecutando: lo sigues desde aquí.' },
 }

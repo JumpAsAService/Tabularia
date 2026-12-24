@@ -264,6 +264,14 @@ test('what has ended does not go while it is being read; then its time begins ag
   assert.equal(many.f.runs.length, 6)
 })
 
+test('the ring holds what has ended while its list is open or the keyboard is on it', () => {
+  const source = read('components/ui/RunBeacon.vue')
+  assert.match(source, /watch\(\(\) => open\.value \|\| within\.value, \(on\) => runsInFlight\.hold\(on\)\)/)
+  // back on the ring with Esc, in a browser that does not count that focus as the keyboard's
+  assert.match(source, /usePopover\(open, tray, \(\) => \{ shut = true; open\.value = false \}/)
+  assert.match(source, /within\.value = shut \|\| .*':focus-visible'/)
+})
+
 test('a page left while it was asking says nothing: the end is told where one is, once', () => {
   // each page that follows a run in a loop looks whether it is still there after the answer too
   for (const [file, asked] of [['pages/flows.vue', 'run = await runsApi.get(runId)'], ['pages/script.vue', '    await loadRuns()\n    if (pageGone) return'], ['pages/sql-script.vue', 'await api.runs(scriptId.value, 5) } catch { continue }'], ['pages/semantic-models/[id].vue', 'try { runs.value = await api.runs(id, 5) } catch (e) {']]) {

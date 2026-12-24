@@ -17,7 +17,7 @@ import { removedByDeleteKey, focusNodeOf, focusOnCanvas } from '~/composables/no
 import { createLooks } from '~/composables/waits'
 import { knownError } from '~/composables/knownErrors'
 import { failedNodeId } from '~/composables/failedStep'
-import { failureLed } from '~/composables/runsInFlight'
+import { failureLed, liveRuns } from '~/composables/runsInFlight'
 import { useAuth } from '~/composables/useAuth'
 import { usePreviewSlots, isSuperseded } from '~/composables/usePreviewSlots'
 import { useFlowPresence } from '~/composables/useFlowPresence'
@@ -30,6 +30,8 @@ import SpliceThread from '~/components/edges/SpliceThread.vue'
 import FlowGuides from '~/components/edges/FlowGuides.vue'
 import LinkPicker from '~/components/ui/LinkPicker.vue'
 import ScriptNode from '~/components/nodes/ScriptNode.vue'
+import RunSteps from '~/components/ui/RunSteps.vue'
+import RunFollow from '~/components/ui/RunFollow.vue'
 import ContainerNode from '~/components/nodes/ContainerNode.vue'
 import ModelNode from '~/components/nodes/ModelNode.vue'
 import PredictNode from '~/components/nodes/PredictNode.vue'
@@ -63,6 +65,10 @@ import {
 import { profileOpen, profileStart } from '~/composables/profileAsk'
 import { usePopover } from '~/composables/usePopover'
 import { computeAutoLayout } from '~/composables/useFlowLayout'
+import { useRunSteps } from '~/composables/useRunSteps'
+import { nodeOfRun } from '~/composables/flowRunSteps'
+import { useCanvasCamera } from '~/composables/useCanvasCamera'
+import { viewOn } from '~/composables/canvasCamera'
 import { edgeCacheClass, edgeCacheKey, withEdgeCacheClass } from '~/composables/edgeCache'
 import { buildFlow, playWave, runWave } from '~/composables/flowWave'
 import { byHand, motionPress } from '~/composables/lastPress'
@@ -152,7 +158,6 @@ const {
   screenToFlowCoordinate,
   fitView,
   fitBounds,
-  setCenter,
   setViewport,
   getViewport,
   viewport,
@@ -1398,7 +1403,7 @@ onMounted(async () => {
     const known = flowSeenInLists(flowId.value, window.history.state?.back)
     if (known) adoptHead(known)
   }
-  void openFlow().then(() => { refreshIfMoved(); pointAtFailure() })
+  void openFlow().then(() => { refreshIfMoved(); pointAtFailure(); void takeUpRuns() })
   // side by side, one round trip instead of five in a row: the app's settings (the
   // automatic development sample must be known BEFORE the first preview), the operations,
   // the projects' list (the toolbar's selector AND the run dialog), the catalog, who is here
@@ -1639,6 +1644,7 @@ const linkPicker = ref<InstanceType<typeof LinkPicker> | null>(null)
 function openLinkPicker() {
   const id = selectedId.value
   if (!id || !findNode(id) || opening.value !== 'ready' || gitManaged.value) { if (id) deniedToGit(); return }
+  camera.stay()
   if (!linkPicker.value?.show(id)) setStatus(t('flowLink.nowhere', { name: nodeName(id) }), 'info')
 }
 /** Which words name a node's two inputs (`flowLink.input`). */
@@ -1884,7 +1890,7 @@ function onCanvasKeys(e: KeyboardEvent) {
   } else if (!e.shiftKey && el.closest('.vue-flow__node, .vue-flow__nodesselection-rect')) {
     e.preventDefault()
     e.stopPropagation()
-  }
+  } else if (e.shiftKey) camera.stay() // it moves a node: the view does not go
 }
 
 onPaneClick(() => {
@@ -2171,9 +2177,11 @@ function revealNode(id: string, instant = false) {
   const left = n.computedPosition.x * zoom + x
   const top = n.computedPosition.y * zoom + y
   const pane = paneSize.value
+  camera.stay() // the person has gone somewhere: the run is no longer followed
   if (left >= 8 && top >= 8 && left + w * zoom <= pane.width - 8 && top + h * zoom <= pane.height - 8) return
-  setCenter(n.computedPosition.x + w / 2, n.computedPosition.y + h / 2, { zoom, duration: instant || reducedMotion() ? 0 : 300 })
+  void camera.goTo(viewOn({ x: n.computedPosition.x, y: n.computedPosition.y, width: w, height: h }, pane, zoom), instant ? 0 : 300)
 }
+const camera = useCanvasCamera(flowStore, canvasEl)
 
 /** The node a Models palette item makes («model:linear», «model:arima:sarima», «model_predict»), or null. */
 function modelStepOf(kind: string): { type: string; data: Record<string, any> } | null {
@@ -2272,6 +2280,7 @@ function openQuickMenu(ev: MouseEvent, onNode?: string) {
 // canvas' middle, and the node is born there.
 function openQuickMenuBeside(parentId: string | null, keyboard = false) {
   if (loadBlocked.value || !operations.value.length || !canvasEl.value) return
+  camera.stay() // the ring opens at a point of the canvas
   const pane = (canvasEl.value.querySelector('.vue-flow') as HTMLElement | null) ?? canvasEl.value
   const p = pane.getBoundingClientRect()
   const { x, y, zoom } = getViewport()
@@ -2738,6 +2747,7 @@ function patchSelected(patch: Record<string, any>) {
   }
   updateNodeData(selectedId.value, patch)
   failedNodes.delete(selectedId.value)
+  runSteps.forget(selectedId.value)
   const step = findNode(selectedId.value)
   if (STEP_TYPES.has(step?.type ?? '')) {
     // a Script, Container or model node's settings change nothing before it: its columns and those
@@ -4145,12 +4155,19 @@ const followedRuns = ref(0) // runs of this flow the editor is polling
 watch([currentSnap, flowEngine, () => followedRuns.value > 0], () => { ahead.changed(); ahead.start() }) // the steps ahead: of the flow as it is now
 const NO_EDGES = new Set<string>()
 const workingEdges = computed<Set<string>>(() => {
-  const running = followedRuns.value > 0
-    || Object.values(scriptTrials).some((x) => x.status === 'PENDING' || x.status === 'STARTED')
-  if (running) return new Set(getEdges.value.filter((e) => (e.targetHandle as string) !== 'seq-in').map((e) => e.id))
+  const trying = Object.values(scriptTrials).some((x) => x.status === 'PENDING' || x.status === 'STARTED')
+  // along what the steps at work read, when it is known which they are
+  if (followedRuns.value > 0 && !trying && runSteps.along.value) return runSteps.along.value
+  if (followedRuns.value > 0 || trying) return new Set(getEdges.value.filter((e) => (e.targetHandle as string) !== 'seq-in').map((e) => e.id))
   if (!computingNodeId.value) return NO_EDGES
   return upstreamEdgeIds(getNodes.value.map((n) => ({ id: n.id, position: n.position, parentNode: n.parentNode })), chainEdges(), computingNodeId.value)
 })
+// The step of the run that is at work, on its node (composables/useRunSteps.ts)
+const runSteps = useRunSteps(flowStore, canvasEl, {
+  flowId: () => flowId.value, runs: runsApi, broke: (id, error) => fail([id], error),
+})
+/** The node a run launched here ends at: its Output, or the last step of a flow without one. */
+const runEnd = (nodeId = '') => nodeId || (outputNodes().length ? '' : leafNodeId(getNodes.value, getEdges.value))
 watch(workingEdges, (now) => {
   for (const e of getEdges.value) {
     const on = now.has(e.id)
@@ -4173,6 +4190,7 @@ function succeed(ids: string[]) {
   const going = waveAlong(getEdges.value.filter((e) => along.has(e.id)), 'var(--accent-2)', ids)
   if (!going) return tick(ids)
   for (const id of ids) setTimeout(() => tick([id]), going.at(id))
+  for (const id of ids) runSteps.reach(id, going.at(id))
 }
 /** A run has failed: the light goes along what led to the step it stopped at, and goes out there. An error that
     names no step, or one that two steps answer to, marks nothing: the bar says it as before. */
@@ -4208,11 +4226,12 @@ watch(failureLed, pointAtFailure)
 onNodeDragStart(() => wave?.stop())
 /** Follows a run to its end: the edges move meanwhile. */
 async function following<T>(poll: () => Promise<T>): Promise<T> {
+  runSteps.begin(pollToken)
   followedRuns.value++
   try {
     return await poll()
   } finally {
-    followedRuns.value--
+    if (!--followedRuns.value) runSteps.end()
   }
 }
 
@@ -4323,9 +4342,32 @@ async function executeOrchestration() {
   }
 }
 
+const polled = new Set<number>() // the runs this editor has followed
+const goingHere = computed(() => liveRuns.value.filter((r) => r.kind === 'flow' && r.objectId === flowId.value && r.runId !== null && !(r.published && hasUnpublished.value)).map((r) => r.runId).join())
+watch(goingHere, () => { void takeUpRuns() })
+/** One comes back, or arrives, while this flow runs: it is followed from the step it is at. Not the published
+ *  version once the canvas has gone past it: what goes there is not what is here. */
+async function takeUpRuns() {
+  if (!goingHere.value || opening.value !== 'ready' || followedRuns.value) return
+  const turn = pollToken
+  const runs = await Promise.all(goingHere.value.split(',').map((id) => runsApi.get(Number(id)).catch(() => null)))
+  if (editorGone || turn !== pollToken || followedRuns.value) return // one was started here meanwhile
+  const going = runs.flatMap((r) => (r && !polled.has(r.id) && (r.status === 'PENDING' || r.status === 'STARTED') ? [r] : []))
+  if (!going.length) return
+  setStatus(t('flowFollow.going'), 'busy')
+  for (const run of going) {
+    if (run.kind === 'orchestration') void following(() => pollOrchestration(run.id))
+    else {
+      const node = nodeOfRun(run, getNodes.value, flowId.value) ?? ''
+      void following(() => pollRun(run.id, node ? runOutputs.value.find((o) => o.id === node)?.label : '', node))
+    }
+  }
+}
+
 // polls the ORCHESTRATION RUN by id (run-now creates it): it tracks the whole run even
 // for flows without an Output node, which make no runs of their own.
 async function pollOrchestration(runId: number) {
+  polled.add(runId)
   const token = pollToken
   // soon at first, then every two seconds, for five minutes at most
   const looks = createLooks({ cap: 2000, limit: 300_000 })
@@ -4338,6 +4380,7 @@ async function pollOrchestration(runId: number) {
       continue
     }
     if (token !== pollToken) return
+    void runSteps.look(run)
     if (run.status === 'SUCCESS') {
       setStatus(t('flowEditor.orchestrationCompleted'), 'ok')
       // an e-mail that may fail without stopping the flow says nothing of itself here
@@ -4346,7 +4389,7 @@ async function pollOrchestration(runId: number) {
       return
     }
     if (run.status === 'FAILURE') {
-      fail(outputNodes().map((n) => n.id), run.error)
+      if (!runSteps.broken.value) fail(outputNodes().map((n) => n.id), run.error) // else it was marked as it broke
       setStatus(t('flowEditor.orchestrationError', { error: run.error ? knownError(run.error, t) : t('flowEditor.unknownError') }), 'error')
       return
     }
@@ -4514,6 +4557,7 @@ onUnmounted(() => {
 })
 
 async function pollRun(runId: number, label = '', nodeId = '') {
+  polled.add(runId)
   const token = pollToken // captures the current cycle (bumped by executeRun*)
   const prefix = label ? `${label}: ` : ''
   const looks = createLooks({ cap: 1500, limit: AN_HOUR })
@@ -4526,6 +4570,7 @@ async function pollRun(runId: number, label = '', nodeId = '') {
       continue
     }
     if (token !== pollToken) return
+    runSteps.saw(runEnd(nodeId), run)
     if (run.status === 'SUCCESS') {
       let target = run.publish_name ? ` → datasource “${run.publish_name}”` : ''
       if (run.destination) {
@@ -4560,6 +4605,7 @@ async function pollTask(id: string) {
     if (token !== pollToken) return
     const st = await api.taskStatus(id)
     if (token !== pollToken) return
+    runSteps.saw(runEnd(), { id: 0, status: st.status, rows_written: st.result?.rows_written ?? null, error: st.error ?? null })
     if (st.status === 'SUCCESS') {
       setStatus(t('flowEditor.taskCompleted', { rows: st.result?.rows_written }), 'ok')
       return
@@ -4765,6 +4811,7 @@ async function pollTask(id: string) {
       </VueFlow>
       <FileGhost :drag="fileDrag" />
       <LinkPicker ref="linkPicker" :link="link" :flow="flowStore" :name="nodeFullName" :kind="inputKind" @pick="linkNodes" @reveal="(id: string) => revealNode(id, true)" @close="focusNodeOf(canvasEl, $event)" />
+      <RunFollow :run="runSteps" :camera="camera" :name="nodeName" />
     </div>
 
     <div class="panel" data-tour="editor-panel" :class="{ tabbed: aiReady }">

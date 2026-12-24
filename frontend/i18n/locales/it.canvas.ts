@@ -62,4 +62,5 @@ export default {
     undo: 'Annulla',
   },
   flowGuides: { key: 'Tenuto mentre si trascina un nodo: va dove lo si porta, senza allinearsi', back: 'Mentre si trascina un nodo o si tira un filo: tutto torna com’era' },
+  flowFollow: { going: 'Questo flusso è in corso: lo segui da qui.' },
 }

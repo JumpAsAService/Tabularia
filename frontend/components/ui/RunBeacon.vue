@@ -5,7 +5,7 @@
 // by its page or by a toast (components/ui/RunsHost.vue), so nothing is announced here.
 // With `assistant` it stands for the Assistant at work too (components/agent/AgentPill.vue): alone,
 // that is its own ring; with runs in flight it is a dot on this one, and a line of the list.
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, createTextVNode, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowRight, Sparkles } from 'lucide-vue-next'
 import AgentPill from '~/components/agent/AgentPill.vue'
@@ -49,6 +49,7 @@ const state = computed(() => {
 const only = computed(() => (liveRuns.value.length === 1 ? liveRuns.value[0]! : null))
 const now = ref(0)
 const inside = computed(() => (state.value === 'lost' ? '?' : only.value ? ringTime(now.value - only.value.asked) : String(liveRuns.value.length)))
+const Inside = () => createTextVNode(inside.value) // changed where it is, every second: see NodeSeconds.vue
 const nameOf = (r: FlyingRun) => r.name || (r.runId === null ? t(`runsLive.kind_${r.kind}`) : `${t(`runsLive.kind_${r.kind}`)} #${r.runId}`)
 const title = computed(() => {
   if (only.value?.lost) return t('runsLive.lost')
@@ -59,15 +60,18 @@ const title = computed(() => {
 })
 
 let clock: ReturnType<typeof setInterval> | undefined
-const count = () => { if (!document.hidden) now.value = Date.now() }
+const count = () => { now.value = Date.now() }
+/** Only while there is a time to show and someone to see it. */
+function wind() {
+  clearInterval(clock)
+  count()
+  if (liveRuns.value.length && !document.hidden) clock = setInterval(count, 500)
+}
 const ready = ref(false) // the first drawing is the server's, which knows of no run
 onMounted(() => {
   ready.value = true
-  watch(() => liveRuns.value.length > 0, (on) => {
-    clearInterval(clock)
-    count()
-    if (on) clock = setInterval(count, 500)
-  }, { immediate: true })
+  watch(() => liveRuns.value.length > 0, wind, { immediate: true })
+  document.addEventListener('visibilitychange', wind)
 })
 
 // ── the spark from the button that was pressed ──
@@ -97,21 +101,51 @@ function toggle(e: MouseEvent) {
   if (!open.value) byKey.value = e.detail === 0
   open.value = !open.value
 }
-usePopover(open, tray, () => { open.value = false }, { opener: () => btn.value })
+let shut = false // not by the ring itself: if the focus is then on the ring, it was Esc that closed the list
+usePopover(open, tray, () => { shut = true; open.value = false }, { opener: () => btn.value })
 watch(shown, (on) => { if (!on) open.value = false })
+// It hangs from the ring, whose place depends on the bar's room, and never leaves the window
+const place = ref<Record<string, string>>()
+function hang() {
+  const at = root.value?.getBoundingClientRect(), width = tray.value?.offsetWidth
+  if (!at || !width) return
+  const right = Math.max(12 + width, Math.min(at.right + 8, window.innerWidth - 12))
+  place.value = { right: `${at.right - right}px`, transformOrigin: `${width - right + at.left + at.width / 2}px top` }
+}
+watch(open, (on) => {
+  if (on) hang()
+  window[on ? 'addEventListener' : 'removeEventListener']('resize', hang)
+}, { flush: 'post' })
+// what has ended does not go while it is being read, nor from under the keyboard
+const within = ref(false) // the keyboard's focus: a press leaves one too, and reads nothing
+function enters(e: FocusEvent) {
+  // after an Esc in a list the pointer had opened, Firefox does not count the focus as the keyboard's
+  within.value = shut || (e.target as HTMLElement).matches(':focus-visible')
+}
+watch(() => open.value || within.value, (on) => runsInFlight.hold(on))
 // what has ended was looked at: it goes, once the list is closed and the keyboard is elsewhere
 let clearing: ReturnType<typeof setTimeout> | undefined
 watch(open, (on) => {
   clearTimeout(clearing)
-  if (on) return
-  clearing = setTimeout(() => { if (!open.value && document.activeElement !== btn.value) runsInFlight.clearEnded() }, 200)
+  if (on) { shut = false; return }
+  clearing = setTimeout(() => {
+    shut = false
+    if (!open.value && document.activeElement !== btn.value) runsInFlight.clearEnded()
+  }, 200)
 })
 let looked = false
 watch(open, (on) => { if (on) looked = true })
 function left() {
   if (!open.value && looked) { looked = false; runsInFlight.clearEnded() }
 }
-onBeforeUnmount(() => { clearInterval(clock); clearTimeout(flashing); clearTimeout(clearing) })
+onBeforeUnmount(() => {
+  clearInterval(clock)
+  clearTimeout(flashing)
+  clearTimeout(clearing)
+  document.removeEventListener('visibilitychange', wind)
+  window.removeEventListener('resize', hang)
+  if (open.value || within.value) runsInFlight.hold(false)
+})
 
 function go(run: FlyingRun) {
   leadThere(run)
@@ -129,7 +163,7 @@ const story = (r: FlyingRun) => {
 </script>
 
 <template>
-  <div ref="root" class="runbeacon" :class="{ busy: shown, opened: open }">
+  <div ref="root" class="runbeacon" :class="{ busy: shown, opened: open }" @focusin="enters" @focusout="within = false">
     <AgentPill v-if="assistant" />
     <Transition name="rb" :duration="{ enter: 220, leave: 140 }">
       <button
@@ -145,12 +179,12 @@ const story = (r: FlyingRun) => {
         @click="toggle"
         @blur="left"
       >
-        <RunRing :state="state" :part="only ? partDone(only.progress) : null"><span :class="{ small: inside.length > 2 }">{{ inside }}</span></RunRing>
+        <RunRing :state="state" :part="only ? partDone(only.progress) : null"><span :class="{ small: inside.length > 2 }"><Inside /></span></RunRing>
         <span v-if="agent" class="rb-agent" :class="agent.kind" aria-hidden="true" />
       </button>
     </Transition>
     <Transition name="pop" :css="!byKey">
-      <div v-if="open" ref="tray" class="rb-tray" role="dialog" :aria-label="t('runsLive.title')">
+      <div v-if="open" ref="tray" class="rb-tray" :style="place" role="dialog" :aria-label="t('runsLive.title')">
         <div class="rb-head">
           <span class="rb-title">{{ t('runsLive.title') }}</span>
           <NuxtLink to="/runs" class="rb-all" @click="open = false">{{ t('runsLive.all') }}</NuxtLink>

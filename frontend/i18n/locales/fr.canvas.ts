@@ -62,4 +62,5 @@ export default {
     undo: 'Annuler',
   },
   flowGuides: { key: 'Maintenue pendant le déplacement d’un nœud : il va où on le mène, sans s’aligner', back: 'Pendant le déplacement d’un nœud ou d’un fil : tout redevient comme avant' },
+  flowFollow: { going: 'Ce flux est en cours d’exécution : vous le suivez d’ici.' },
 }
