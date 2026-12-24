@@ -21,6 +21,9 @@ export default {
   },
   // a tile as large as the window (components/dashboard/TileExpand.vue)
   tileZoom: {
+    keysTitle: 'Tableau de bord',
+    keyOpen: 'Agrandir la tuile sous le pointeur ou qui a le focus',
+    keyClose: 'Fermer la tuile agrandie',
     open: 'Agrandir {title}',
     openTitle: 'Agrandir (E)',
     close: 'Fermer',

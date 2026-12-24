@@ -10,6 +10,8 @@
 // In the viewer (`expandable`) one tile at a time can be as large as the window: its button, or E on the
 // tile under the pointer or the focus.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { useKeyGroups } from '~/composables/useKeyHelp'
 import DashboardTile from '~/components/dashboard/DashboardTile.vue'
 import TileExpand from '~/components/dashboard/TileExpand.vue'
 import { slideBoard, spotsOf } from '~/composables/boardSlide'
@@ -30,6 +32,11 @@ const emit = defineEmits<{
   (e: 'ask-comment', id: string): void
   (e: 'seen', id: string): void
 }>()
+
+const { t } = useI18n()
+useKeyGroups(() => (props.expandable
+  ? [{ title: t('tileZoom.keysTitle'), keys: [['E', t('tileZoom.keyOpen')], ['Esc', t('tileZoom.keyClose')]] }]
+  : []))
 
 const TILES = ':scope > [data-tile]'
 const width = ref<GridWidth>(import.meta.client ? gridWidth(window.innerWidth) : 'wide')
@@ -52,6 +59,13 @@ function closed() {
   // the tile is shown again before it can take the focus
   if (id) nextTick(() => placeOf(id)?.querySelector<HTMLElement>('.grow')?.focus({ preventScroll: true }))
 }
+/** The browser left full screen: the large tile goes with the wall. True when there was one. */
+function shut(): boolean {
+  if (!large.value) return false
+  closed()
+  return true
+}
+defineExpose({ shut })
 function onKey(e: KeyboardEvent) {
   if (!props.expandable || large.value || !asksToGrow(e) || document.querySelector('[aria-modal="true"]')) return
   const tile = document.activeElement?.closest?.<HTMLElement>('[data-tile]') ?? board.value?.querySelector<HTMLElement>('[data-tile]:hover')
@@ -153,4 +167,6 @@ const gridStyle = computed(() => ({
 
 <style scoped>
 .board { display: grid; min-width: 0; }
+/* brought back in sight when its large one closes: clear of the top bar */
+.board > [data-tile] { scroll-margin: 64px 0 12px; }
 </style>

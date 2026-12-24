@@ -21,6 +21,9 @@ export default {
   },
   // a tile as large as the window (components/dashboard/TileExpand.vue)
   tileZoom: {
+    keysTitle: 'Dashboard',
+    keyOpen: 'Kachel unter dem Zeiger oder mit Fokus vergrößern',
+    keyClose: 'Vergrößerte Kachel schließen',
     open: '{title} vergrößern',
     openTitle: 'Vergrößern (E)',
     close: 'Schließen',

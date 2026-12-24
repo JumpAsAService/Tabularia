@@ -21,6 +21,9 @@ export default {
   },
   // a tile as large as the window (components/dashboard/TileExpand.vue)
   tileZoom: {
+    keysTitle: 'Panel',
+    keyOpen: 'Ampliar el mosaico bajo el puntero o con el foco',
+    keyClose: 'Cerrar el mosaico ampliado',
     open: 'Ampliar {title}',
     openTitle: 'Ampliar (E)',
     close: 'Cerrar',

@@ -21,6 +21,9 @@ export default {
   },
   // a tile as large as the window (components/dashboard/TileExpand.vue)
   tileZoom: {
+    keysTitle: 'Dashboard',
+    keyOpen: 'Ingrandisce il riquadro sotto il puntatore o con il fuoco',
+    keyClose: 'Chiude il riquadro ingrandito',
     open: 'Ingrandisci {title}',
     openTitle: 'Ingrandisci (E)',
     close: 'Chiudi',

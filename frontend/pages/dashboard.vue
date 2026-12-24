@@ -775,6 +775,7 @@ const timeOf = (iso: string | null) => (iso ? fmtx.dateTime(iso, { seconds: true
 const wall = ref(false)
 const exitBtn = ref<HTMLButtonElement | null>(null)
 const enterBtn = ref<HTMLButtonElement | null>(null)
+const grid = ref<InstanceType<typeof DashboardGrid> | null>(null)
 let inBrowserFullScreen = false
 async function enterWall() {
   wall.value = true
@@ -785,14 +786,16 @@ async function enterWall() {
     inBrowserFullScreen = !!document.fullscreenElement
   } catch { /* the window it is */ }
 }
-function leaveWall() {
+function leaveWall(focusBack = true) {
   wall.value = false
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
   inBrowserFullScreen = false
-  nextTick(() => enterBtn.value?.focus())
+  if (focusBack) nextTick(() => enterBtn.value?.focus())
 }
 function onFullScreenChange() {
-  if (inBrowserFullScreen && !document.fullscreenElement) leaveWall()
+  if (!inBrowserFullScreen || document.fullscreenElement) return
+  // Esc is the browser's here, and never reaches the large tile: it goes too, and the focus goes to it
+  leaveWall(!grid.value?.shut())
 }
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Escape' && wall.value) leaveWall()
@@ -875,7 +878,7 @@ onBeforeUnmount(() => {
                 <span class="lbl">{{ $t('dashboard.downloadImage') }}</span>
               </button>
             </template>
-            <button v-else ref="exitBtn" type="button" class="mini leave" :title="$t('dashboard.leaveFullScreen')" :aria-label="$t('dashboard.leaveFullScreen')" @click="leaveWall">
+            <button v-else ref="exitBtn" type="button" class="mini leave" :title="$t('dashboard.leaveFullScreen')" :aria-label="$t('dashboard.leaveFullScreen')" @click="leaveWall()">
               <Minimize :size="14" aria-hidden="true" />
             </button>
           </div>
@@ -950,6 +953,7 @@ onBeforeUnmount(() => {
         </div>
         <DashboardGrid
           v-else
+          ref="grid"
           data-tour="dashboard-tiles"
           expandable
           :lively="!byClick"

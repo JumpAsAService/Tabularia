@@ -52,9 +52,21 @@ function move(out: boolean, ms: number): Promise<unknown> {
   return panel.animate(order([from, to]), timing).finished
 }
 
+// the second click of a double click on the button lands on what has just opened: on the veil it
+// would close it again, on a chart it would filter by a bar nobody aimed at
+const SETTLED_MS = 450
+const openedAt = performance.now()
+function secondClick(e: MouseEvent) {
+  if (e.detail < 2 || performance.now() - openedAt > SETTLED_MS) return
+  e.stopPropagation()
+  e.preventDefault()
+}
+
 function close(moving: boolean) {
   if (closing.value) return
   closing.value = true
+  // the page behind may have been scrolled meanwhile: its place comes back in sight, to go back to
+  props.place()?.scrollIntoView?.({ block: 'nearest' })
   if (!moving) return emit('closed')
   move(true, SHRINK_MS).finally(() => emit('closed'))
 }
@@ -67,7 +79,7 @@ onBeforeUnmount(() => { closing.value = true })
 
 <template>
   <Teleport to="body">
-    <div class="tx" :class="{ closing }">
+    <div class="tx" :class="{ closing }" @click.capture="secondClick">
       <div ref="veil" class="tx-veil" aria-hidden="true" @click="close(true)" />
       <div ref="card" class="tx-card" role="dialog" aria-modal="true" tabindex="-1" :aria-label="$t('tileZoom.dialog', { title })">
         <header class="tx-head">
