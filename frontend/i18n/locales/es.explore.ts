@@ -22,4 +22,8 @@ export default {
     notRun: '«{name}» no se ha iniciado: {why}',
     notPinned: '«{name}»: la página de inicio no ha cambiado. {why}',
   },
+  rowDrag: {
+    moveTo: 'Mover a «{folder}»',
+    openFolder: 'Abrir «{folder}»',
+  },
 }

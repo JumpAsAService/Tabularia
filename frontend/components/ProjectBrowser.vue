@@ -110,6 +110,7 @@ import { motionPress } from '~/composables/lastPress'
 import { listState, rowActions, primaryAction, keyCommand, stepRow, dependentsOf, lineageType, DEPENDENT_TYPES, type DependentType, type RowAction, type RowFacts } from '~/composables/exploreList'
 import { EXPLORE_KIND_ORDER, cardOrder, exploreViewLoad, exploreViewSave, gridKey, type CardRow, type ExploreView, type GridDir } from '~/composables/exploreCards'
 import ExploreCards from '~/components/explore/ExploreCards.vue'
+import RowDrag, { type DragItem } from '~/components/explore/RowDrag.vue'
 import TrashList from '~/components/trash/TrashList.vue'
 import { useTrashDays } from '~/composables/useTrash'
 import Modal from '~/components/ui/Modal.vue'
@@ -849,19 +850,22 @@ function refuseRow(key: string, message: string) {
   nextTick(() => shakeNo(rowEl(key)))
 }
 
-async function moveRow(row: Row, target: number | null) {
+/** `dragged`: moved with the pointer — the keyboard stays where it is, and the toast takes it back. */
+async function moveRow(row: Row, target: number | null, dragged = false) {
   moving.value = null
   const from = row.kind === 'folder' ? row.raw.parent_id : row.raw.project_id
-  if (!target || target === from) return
+  // never to the top level: the gateway reads a null parent as «not given» and moves nothing
+  if (target === from || target == null) return
+  // the folder on screen is the one it goes to (opened while dragging, or taking back): it arrives here
+  if (target === currentId.value) return bringRow(row, target, dragged)
   const key = rowKey(row)
   const store = STORES[row.kind]
-  const folder = projects.value.find((p) => p.id === target)?.name ?? `#${target}`
   // the keyboard goes to the row that takes its place (the list of folders was a popup of this row's)
   const list = navRows.value
   const at = list.findIndex((r) => rowKey(r) === key)
   const next = at < 0 ? undefined : list[at + 1] ?? list[at - 1]
   const on = document.activeElement
-  const held = !on || on === document.body || !!on.closest('.sel-panel') || !!rowEl(key)?.contains(on)
+  const held = !dragged && (!on || on === document.body || !!on.closest('.sel-panel') || !!rowEl(key)?.contains(on))
   rowMotion()
   if (expandedFlowId.value === row.id && row.kind === 'flow') expandedFlowId.value = null
   const job = optimistic(key, { leftFolder: currentId.value }, {
@@ -879,9 +883,69 @@ async function moveRow(row: Row, target: number | null) {
   // where it went, if that folder is on screen
   nextTick(() => { const into = rowEl(`folder-${target}`); if (into) tint(into, 600) })
   const sent = await job
-  if (sent.ok) toast.success(t('projectBrowser.movedTo', { name: row.name, folder }), { action: { label: t('toastLive.openFolder'), run: () => navigateTo(`/explore?folder=${target}`) } })
+  if (sent.ok) movedSay(row, target, dragged)
   else refuseRow(key, t('optimistic.notMoved', { name: row.name, why: errMessage(sent.error) }))
 }
+
+/** The row appears in the folder on screen at once, and leaves again if the server says no. */
+async function bringRow(row: Row, target: number | null, dragged: boolean) {
+  const key = rowKey(row)
+  const store = STORES[row.kind]
+  const was = row.kind === 'folder' ? row.raw.parent_id : row.raw.project_id
+  const put = (folder: number | null, here: boolean) => {
+    rowMotion()
+    if (row.kind === 'folder') projects.value = projects.value.map((p) => (p.id === row.id ? { ...p, parent_id: folder } : p))
+    else {
+      const others = store.list.value.filter((x: Kept) => x.id !== row.id)
+      store.list.value = here ? [...others, { ...row.raw, project_id: folder }].sort(byName) : others
+    }
+  }
+  markFresh(key)
+  put(target, true)
+  const sent = await optimistic(key, {}, { send: () => store.api.update(row.id, row.kind === 'folder' ? { parent_id: target } : { project_id: target }) })
+  if (sent.ok) {
+    if (row.kind === 'folder') folderPaths.load(true)
+    else if (currentId.value === target) loadFolder(target, { quiet: true })
+    movedSay(row, target, dragged)
+    return
+  }
+  if (row.kind === 'folder' || currentId.value === target) put(was, false)
+  refuseRow(key, t('optimistic.notMoved', { name: row.name, why: errMessage(sent.error) }))
+}
+
+function movedSay(row: Row, target: number | null, dragged: boolean) {
+  const folder = target == null ? t('projectBrowser.rootCrumb') : projects.value.find((p) => p.id === target)?.name ?? `#${target}`
+  const from = row.kind === 'folder' ? row.raw.parent_id : row.raw.project_id
+  const moved: Row = { ...row, raw: { ...row.raw, ...(row.kind === 'folder' ? { parent_id: target } : { project_id: target }) } }
+  toast.success(t('projectBrowser.movedTo', { name: row.name, folder }), {
+    key: `moved ${rowKey(row)}`, // one notice an object: an older «Undo» of the same one would mislead
+    // a folder that was at the top level cannot be put back there (moveRow): no «Undo» to offer
+    action: dragged && from != null
+      ? { label: t('pendingDelete.undo'), run: () => moveRow(moved, from, false) }
+      : { label: t('toastLive.openFolder'), run: () => navigateTo(target == null ? '/explore' : `/explore?folder=${target}`) },
+  })
+}
+
+// ── Dragging a row onto a folder (components/explore/RowDrag.vue) ──────────
+const exploreEl = ref<HTMLElement | null>(null)
+let carried: Row | null = null // the row in the hand: its folder may no longer be the one on screen
+function pickDrag(key: string): DragItem | null {
+  const row = visibleRows.value.find((r) => rowKey(r) === key)
+  if (!row || renaming.value === key || !rowActions(rowFacts(row)).some((a) => a.id === 'move')) return null
+  carried = row
+  return {
+    key,
+    name: row.name,
+    icon: KIND_ICON[row.kind],
+    from: row.kind === 'folder' ? row.raw.parent_id : row.raw.project_id,
+    into: new Set(moveTargets(row).map((o) => o.value)),
+    banned: row.kind === 'folder' ? descendantsOf(row.id) : new Set<number>(),
+  }
+}
+function dropDrag(key: string, folder: number) {
+  if (carried && rowKey(carried) === key) moveRow(carried, folder, true)
+}
+const folderName = (id: number) => byId.value.get(id)?.name ?? `#${id}`
 
 // rename in place, as a file manager does: Enter or leaving the field keeps the
 // name, Escape gives up. The row takes the new name at once; a refused one (taken, not allowed)
@@ -2093,11 +2157,11 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
 </script>
 
 <template>
-  <div class="explore">
+  <div ref="exploreEl" class="explore">
     <!-- path + search + the single primary action -->
     <div class="bar">
       <nav class="crumbs" :aria-label="$t('projectBrowser.pathLabel')">
-        <button class="crumb" :class="{ on: currentId === null }" @click="openFolder(null)">
+        <button class="crumb" :class="{ on: currentId === null }" data-drop="home" @click="openFolder(null)">
           <Home :size="14" /> {{ $t('projectBrowser.rootCrumb') }}
         </button>
         <template v-if="currentId !== null && !current && !treeLoaded">
@@ -2106,7 +2170,7 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
         </template>
         <template v-for="p in breadcrumb" :key="p.id">
           <ChevronRight :size="13" class="sep" />
-          <button class="crumb" :class="{ on: p.id === currentId }" @click="openFolder(p.id)">{{ p.name }}</button>
+          <button class="crumb" :class="{ on: p.id === currentId }" :data-drop="p.id" @click="openFolder(p.id)">{{ p.name }}</button>
         </template>
       </nav>
 
@@ -2258,7 +2322,7 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
 
     <!-- the folder's content: one sheet, rounded as the list tables of the other pages, with a ground of its
          own whatever the page behind it is -->
-    <section ref="sheet" v-intent="{ items: '[data-key]', run: folderAhead }" class="sheet" data-tour="explore-sheet" data-fin="box" :aria-label="current?.name ?? $t('projectBrowser.rootCrumb')">
+    <section ref="sheet" v-intent="{ items: '[data-key]', run: folderAhead }" class="sheet" data-drop="here" data-tour="explore-sheet" data-fin="box" :aria-label="current?.name ?? $t('projectBrowser.rootCrumb')">
       <!-- kind filter: the numbers say what is inside, before looking. The sheet's heading -->
       <div v-if="state !== 'loading' && segments.length > 1" v-roving.main.slide class="segs" data-tour="explore-filter" data-fin="head" role="radiogroup" :aria-label="$t('exploreKeys.kindFilter')">
         <button class="seg" role="radio" :aria-checked="kindFilter === null" :class="{ on: kindFilter === null }" @click="kindFilter = null">
@@ -2510,6 +2574,17 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
       <!-- what was deleted in this folder and can still be restored: administrators and observers only -->
       <TrashList v-if="seesTrash && state !== 'loading'" :folder="currentId" :can-write="isSuper" :version="trashVersion" @restored="trashRestored" />
     </section>
+
+    <RowDrag
+      :root="exploreEl"
+      :here="currentId"
+      :count="visibleRows.length"
+      :pick="pickDrag"
+      :folder-name="folderName"
+      @drop="dropDrag"
+      @open="openFolder"
+      @ahead="(id: number) => readAhead(folderKey(id), () => readFolder(id))"
+    />
 
     <RowMenu
       :open="!!rowMenu"

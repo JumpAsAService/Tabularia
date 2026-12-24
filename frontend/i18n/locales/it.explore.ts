@@ -22,4 +22,8 @@ export default {
     notRun: '«{name}» non è partito: {why}',
     notPinned: '«{name}»: la home non è cambiata. {why}',
   },
+  rowDrag: {
+    moveTo: 'Sposta in «{folder}»',
+    openFolder: 'Apri «{folder}»',
+  },
 }
