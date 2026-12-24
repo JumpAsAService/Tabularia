@@ -19,6 +19,8 @@ import { connectionChanges } from '~/composables/connectionChanges'
 import { useProjects } from '~/composables/useProjects'
 import { usePagedList } from '~/composables/usePagedList'
 
+definePageMeta({ layout: 'shell' })
+
 const connApi = useConnections()
 const typeLabel = (type: string) => DB_TYPES.find((o) => o.value === type)?.label ?? type
 const projectsApi = useProjects()
@@ -101,61 +103,59 @@ async function remove(c: ConnectionInfo) {
 </script>
 
 <template>
-  <AppShell>
-    <div class="page-head">
-      <h1><Plug :size="18" /> {{ $t('connections.title') }} <span class="muted count">{{ total }}</span></h1>
-      <div class="head-actions">
-        <span class="searchbox"><Search :size="14" /><input v-model="q" type="text" :placeholder="$t('connections.searchPlaceholder')" :aria-label="$t('connections.searchPlaceholder')" /></span>
-      </div>
+  <div class="page-head">
+    <h1><Plug :size="18" /> {{ $t('connections.title') }} <span class="muted count">{{ total }}</span></h1>
+    <div class="head-actions">
+      <span class="searchbox"><Search :size="14" /><input v-model="q" type="text" :placeholder="$t('connections.searchPlaceholder')" :aria-label="$t('connections.searchPlaceholder')" /></span>
     </div>
+  </div>
 
-    <p v-if="error" class="err">{{ error }}</p>
-    <SkeletonRows v-else-if="loading" :rows="4" />
-    <p v-else-if="!items.length" class="muted">
-      {{ q ? $t('connections.noSearchResults') : $t('connections.noConnections') }}
-    </p>
+  <p v-if="error" class="err">{{ error }}</p>
+  <SkeletonRows v-else-if="loading" :rows="4" />
+  <p v-else-if="!items.length" class="muted">
+    {{ q ? $t('connections.noSearchResults') : $t('connections.noConnections') }}
+  </p>
 
-    <table v-else class="list" data-tour="connections-list">
-      <thead>
-        <tr><th>{{ $t('connections.colName') }}</th><th>{{ $t('connections.colType') }}</th><th>{{ $t('connections.colHostDatabase') }}</th><th>{{ $t('connections.colFolder') }}</th><th /></tr>
-      </thead>
-      <tbody v-rows="way" class="paged" :aria-busy="busy">
-        <tr v-for="c in items" :id="`conn-${c.id}`" :key="c.id" :data-tour="`connection-${c.id}`" :class="{ target: c.id === target }">
-          <td>
-            <span class="rowlink"><ConnIcon :type="c.db_type" :size="15" /> {{ c.name }}</span>
-            <div v-if="c.description" class="muted desc">{{ c.description }}</div>
-            <div v-if="testState[c.id] === 'ok'" class="okline"><CopyMark done :size="12" /> {{ $t('connections.connectionWorks') }}</div>
-            <div v-else-if="testState[c.id] && testState[c.id] !== 'busy'" class="koline" :title="testState[c.id]">
-              <XCircle :size="12" /> {{ String(testState[c.id]).slice(0, 90) }}
-            </div>
-          </td>
-          <td class="muted">{{ typeLabel(c.db_type) }}</td>
-          <td class="muted nowrap">{{ c.host }}{{ c.database ? '/' + c.database : '' }}</td>
-          <td class="muted"><Folder :size="13" /> {{ folderName[c.project_id] ?? `#${c.project_id}` }}</td>
-          <td class="right">
-            <button class="mini" :title="$t('connections.testConnection')" :disabled="testState[c.id] === 'busy'" @click="test(c)">
-              <LoaderCircle v-if="testState[c.id] === 'busy'" :size="13" class="spin" />
-              <Plug v-else :size="13" />
-            </button>
-            <button class="mini" :title="$t('connections.editConnection')" :aria-label="$t('connections.editConnection')" @click="editing = c"><Pencil :size="13" /></button>
-            <button class="mini danger" :title="$t('connections.deleteConnection')" @click="remove(c)"><Trash2 :size="13" /></button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
+  <table v-else class="list" data-tour="connections-list">
+    <thead>
+      <tr><th>{{ $t('connections.colName') }}</th><th>{{ $t('connections.colType') }}</th><th>{{ $t('connections.colHostDatabase') }}</th><th>{{ $t('connections.colFolder') }}</th><th /></tr>
+    </thead>
+    <tbody v-rows="way" class="paged" :aria-busy="busy">
+      <tr v-for="c in items" :id="`conn-${c.id}`" :key="c.id" :data-tour="`connection-${c.id}`" :class="{ target: c.id === target }">
+        <td>
+          <span class="rowlink"><ConnIcon :type="c.db_type" :size="15" /> {{ c.name }}</span>
+          <div v-if="c.description" class="muted desc">{{ c.description }}</div>
+          <div v-if="testState[c.id] === 'ok'" class="okline"><CopyMark done :size="12" /> {{ $t('connections.connectionWorks') }}</div>
+          <div v-else-if="testState[c.id] && testState[c.id] !== 'busy'" class="koline" :title="testState[c.id]">
+            <XCircle :size="12" /> {{ String(testState[c.id]).slice(0, 90) }}
+          </div>
+        </td>
+        <td class="muted">{{ typeLabel(c.db_type) }}</td>
+        <td class="muted nowrap">{{ c.host }}{{ c.database ? '/' + c.database : '' }}</td>
+        <td class="muted"><Folder :size="13" /> {{ folderName[c.project_id] ?? `#${c.project_id}` }}</td>
+        <td class="right">
+          <button class="mini" :title="$t('connections.testConnection')" :disabled="testState[c.id] === 'busy'" @click="test(c)">
+            <LoaderCircle v-if="testState[c.id] === 'busy'" :size="13" class="spin" />
+            <Plug v-else :size="13" />
+          </button>
+          <button class="mini" :title="$t('connections.editConnection')" :aria-label="$t('connections.editConnection')" @click="editing = c"><Pencil :size="13" /></button>
+          <button class="mini danger" :title="$t('connections.deleteConnection')" @click="remove(c)"><Trash2 :size="13" /></button>
+        </td>
+      </tr>
+    </tbody>
+  </table>
 
-    <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" />
+  <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" />
 
-    <ConnectionDialog
-      :open="!!editing"
-      :project-id="editing?.project_id ?? 0"
-      :existing="editing"
-      :error="dialogError"
-      :busy="dialogBusy"
-      @confirm="saveEdit"
-      @cancel="editing = null"
-    />
-  </AppShell>
+  <ConnectionDialog
+    :open="!!editing"
+    :project-id="editing?.project_id ?? 0"
+    :existing="editing"
+    :error="dialogError"
+    :busy="dialogBusy"
+    @confirm="saveEdit"
+    @cancel="editing = null"
+  />
 </template>
 
 <style scoped src="~/assets/listpage.css" />

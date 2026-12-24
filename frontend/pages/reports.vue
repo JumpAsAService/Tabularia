@@ -15,6 +15,8 @@ import { useReports, type ReportRow, type ReportSort } from '~/composables/useRe
 import ReportApiDialog from '~/components/report/ReportApiDialog.vue'
 import ApiTokensDialog from '~/components/ui/ApiTokensDialog.vue'
 
+definePageMeta({ layout: 'shell' })
+
 const api = useReports()
 const toast = useToast()
 const { t } = useI18n()
@@ -107,92 +109,90 @@ function openTokens() {
 </script>
 
 <template>
-  <AppShell>
-    <div class="page-head">
-      <h1><FileChartColumn :size="18" /> {{ $t('reportsTab.title') }} <span class="muted count">{{ total }}</span></h1>
-      <div class="head-actions">
-        <Select v-model="sort" :options="sortOptions" class="sortsel" :aria-label="$t('reportsTab.sortLabel')" />
-        <span class="searchbox"><Search :size="14" /><input v-model="q" type="text" :placeholder="$t('reportsTab.searchPlaceholder')" :aria-label="$t('reportsTab.searchPlaceholder')" /></span>
-      </div>
+  <div class="page-head">
+    <h1><FileChartColumn :size="18" /> {{ $t('reportsTab.title') }} <span class="muted count">{{ total }}</span></h1>
+    <div class="head-actions">
+      <Select v-model="sort" :options="sortOptions" class="sortsel" :aria-label="$t('reportsTab.sortLabel')" />
+      <span class="searchbox"><Search :size="14" /><input v-model="q" type="text" :placeholder="$t('reportsTab.searchPlaceholder')" :aria-label="$t('reportsTab.searchPlaceholder')" /></span>
     </div>
+  </div>
 
-    <p v-if="error" class="err">{{ error }}</p>
-    <SkeletonRows v-else-if="loading || (!items.length && total)" :rows="5" />
-    <p v-else-if="!items.length && q" class="muted">{{ $t('reportsTab.noSearchResults') }}</p>
-    <div v-else-if="!items.length" class="empty">
-      <FileChartColumn :size="22" class="empty-icon" />
-      <p class="empty-title">{{ $t('reportsTab.emptyTitle') }}</p>
-      <p class="muted">{{ $t('reportsTab.emptyHint') }}</p>
-      <NuxtLink to="/explore" class="btn-link"><FolderTree :size="14" /> {{ $t('reportsTab.emptyAction') }}</NuxtLink>
-    </div>
+  <p v-if="error" class="err">{{ error }}</p>
+  <SkeletonRows v-else-if="loading || (!items.length && total)" :rows="5" />
+  <p v-else-if="!items.length && q" class="muted">{{ $t('reportsTab.noSearchResults') }}</p>
+  <div v-else-if="!items.length" class="empty">
+    <FileChartColumn :size="22" class="empty-icon" />
+    <p class="empty-title">{{ $t('reportsTab.emptyTitle') }}</p>
+    <p class="muted">{{ $t('reportsTab.emptyHint') }}</p>
+    <NuxtLink to="/explore" class="btn-link"><FolderTree :size="14" /> {{ $t('reportsTab.emptyAction') }}</NuxtLink>
+  </div>
 
-    <table v-else class="list">
-      <thead>
-        <tr>
-          <th>{{ $t('reportsTab.colReport') }}</th>
-          <th>{{ $t('reportsTab.colFolder') }}</th>
-          <th :title="$t('reportsTab.colReadersHint')">{{ $t('reportsTab.colReaders') }}</th>
-          <th>{{ $t('reportsTab.colLastOpened') }}</th>
-          <th>{{ $t('reportsTab.colChanged') }}</th>
-          <th><span class="sr-only">{{ $t('reportsTab.colActions') }}</span></th>
-        </tr>
-      </thead>
-      <tbody v-rows="way" class="paged" :aria-busy="busy">
-        <tr v-for="r in items" :key="r.id" class="row" @click="openRow($event, r)">
-          <td class="name">
-            <NuxtLink :to="viewerLink(r)" class="rowlink"><FileChartColumn :size="14" /> {{ r.name }}</NuxtLink>
-            <div v-if="r.description" class="sub desc clamp">{{ r.description }}</div>
+  <table v-else class="list">
+    <thead>
+      <tr>
+        <th>{{ $t('reportsTab.colReport') }}</th>
+        <th>{{ $t('reportsTab.colFolder') }}</th>
+        <th :title="$t('reportsTab.colReadersHint')">{{ $t('reportsTab.colReaders') }}</th>
+        <th>{{ $t('reportsTab.colLastOpened') }}</th>
+        <th>{{ $t('reportsTab.colChanged') }}</th>
+        <th><span class="sr-only">{{ $t('reportsTab.colActions') }}</span></th>
+      </tr>
+    </thead>
+    <tbody v-rows="way" class="paged" :aria-busy="busy">
+      <tr v-for="r in items" :key="r.id" class="row" @click="openRow($event, r)">
+        <td class="name">
+          <NuxtLink :to="viewerLink(r)" class="rowlink"><FileChartColumn :size="14" /> {{ r.name }}</NuxtLink>
+          <div v-if="r.description" class="sub desc clamp">{{ r.description }}</div>
+          <div class="sub meta">
+            {{ $t('reportsTab.datasets', { n: r.datasets }, r.datasets) }} · {{ $t('reportsTab.parameters', { n: r.parameters }, r.parameters) }}
+          </div>
+        </td>
+        <td class="muted folder"><Folder :size="13" /> {{ folderOf(r) }}</td>
+        <td class="readers">
+          <template v-if="r.people_30d">
+            <span class="heat" aria-hidden="true"><span :style="{ width: heat(r) }" /></span>
+            <span class="people">{{ $t('reportsTab.people', { n: fmtx.count(r.people_30d) }, r.people_30d) }}</span>
             <div class="sub meta">
-              {{ $t('reportsTab.datasets', { n: r.datasets }, r.datasets) }} · {{ $t('reportsTab.parameters', { n: r.parameters }, r.parameters) }}
+              {{ $t('reportsTab.opens', { n: fmtx.count(r.opens_30d) }, r.opens_30d) }} · {{ $t('reportsTab.ever', { n: fmtx.count(r.views_total) }) }}
             </div>
-          </td>
-          <td class="muted folder"><Folder :size="13" /> {{ folderOf(r) }}</td>
-          <td class="readers">
-            <template v-if="r.people_30d">
-              <span class="heat" aria-hidden="true"><span :style="{ width: heat(r) }" /></span>
-              <span class="people">{{ $t('reportsTab.people', { n: fmtx.count(r.people_30d) }, r.people_30d) }}</span>
-              <div class="sub meta">
-                {{ $t('reportsTab.opens', { n: fmtx.count(r.opens_30d) }, r.opens_30d) }} · {{ $t('reportsTab.ever', { n: fmtx.count(r.views_total) }) }}
-              </div>
-            </template>
-            <template v-else>
-              <span class="sub">{{ $t('reportsTab.noReaders') }}</span>
-              <div v-if="r.views_total" class="sub meta">{{ $t('reportsTab.ever', { n: fmtx.count(r.views_total) }) }}</div>
-            </template>
-          </td>
-          <td class="muted nowrap" :title="r.last_viewed_at ? fmtx.dateTime(r.last_viewed_at) : undefined">
-            {{ r.last_viewed_at ? fmtx.ago(r.last_viewed_at) : $t('reportsTab.neverOpened') }}
-          </td>
-          <td class="muted changed" :title="fmtx.dateTime(r.updated_at)">
-            <span class="nowrap">{{ fmtx.ago(r.updated_at) }}</span>
-            <div class="sub meta">
-              <span class="tag version">v{{ r.current_version }}</span>
-              <span v-if="r.owner_name"> {{ r.owner_name }}</span>
-            </div>
-          </td>
-          <td class="right">
-            <NuxtLink :to="viewerLink(r)" class="mini iconbtn" :title="$t('reportsTab.open')" :aria-label="`${$t('reportsTab.open')}: ${r.name}`"><Eye :size="13" /></NuxtLink>
-            <NuxtLink v-if="r.editable" :to="`/report-design?id=${r.id}`" class="mini iconbtn" :title="$t('reportsTab.edit')" :aria-label="`${$t('reportsTab.edit')}: ${r.name}`"><Pencil :size="13" /></NuxtLink>
-            <button class="mini" :title="$t('reportsTab.copyApi')" :aria-label="`${$t('reportsTab.copyApi')}: ${r.name}`" @click="copyApi(r)"><Link2 :size="13" /></button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
+          </template>
+          <template v-else>
+            <span class="sub">{{ $t('reportsTab.noReaders') }}</span>
+            <div v-if="r.views_total" class="sub meta">{{ $t('reportsTab.ever', { n: fmtx.count(r.views_total) }) }}</div>
+          </template>
+        </td>
+        <td class="muted nowrap" :title="r.last_viewed_at ? fmtx.dateTime(r.last_viewed_at) : undefined">
+          {{ r.last_viewed_at ? fmtx.ago(r.last_viewed_at) : $t('reportsTab.neverOpened') }}
+        </td>
+        <td class="muted changed" :title="fmtx.dateTime(r.updated_at)">
+          <span class="nowrap">{{ fmtx.ago(r.updated_at) }}</span>
+          <div class="sub meta">
+            <span class="tag version">v{{ r.current_version }}</span>
+            <span v-if="r.owner_name"> {{ r.owner_name }}</span>
+          </div>
+        </td>
+        <td class="right">
+          <NuxtLink :to="viewerLink(r)" class="mini iconbtn" :title="$t('reportsTab.open')" :aria-label="`${$t('reportsTab.open')}: ${r.name}`"><Eye :size="13" /></NuxtLink>
+          <NuxtLink v-if="r.editable" :to="`/report-design?id=${r.id}`" class="mini iconbtn" :title="$t('reportsTab.edit')" :aria-label="`${$t('reportsTab.edit')}: ${r.name}`"><Pencil :size="13" /></NuxtLink>
+          <button class="mini" :title="$t('reportsTab.copyApi')" :aria-label="`${$t('reportsTab.copyApi')}: ${r.name}`" @click="copyApi(r)"><Link2 :size="13" /></button>
+        </td>
+      </tr>
+    </tbody>
+  </table>
 
-    <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" />
+  <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" />
 
-    <ReportApiDialog
-      v-if="apiFor"
-      :open="!!apiFor"
-      :report-id="apiFor.id"
-      :report-name="apiFor.name"
-      :params="NO_PARAMS"
-      :copied="apiCopied"
-      @close="apiFor = null"
-      @tokens="openTokens"
-    />
-    <ApiTokensDialog :open="tokensOpen" @close="tokensOpen = false" />
-  </AppShell>
+  <ReportApiDialog
+    v-if="apiFor"
+    :open="!!apiFor"
+    :report-id="apiFor.id"
+    :report-name="apiFor.name"
+    :params="NO_PARAMS"
+    :copied="apiCopied"
+    @close="apiFor = null"
+    @tokens="openTokens"
+  />
+  <ApiTokensDialog :open="tokensOpen" @close="tokensOpen = false" />
 </template>
 
 <style scoped src="~/assets/listpage.css" />

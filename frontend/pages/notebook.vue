@@ -30,6 +30,8 @@ import Select from '~/components/ui/Select.vue'
 import CopyMark from '~/components/ui/CopyMark.vue'
 import { useSaved } from '~/composables/useSaved'
 
+definePageMeta({ layout: 'shell' })
+
 // Monaco weighs a few MB: loaded when the editor opens, not with the page
 const ScriptEditor = defineAsyncComponent(() => import('~/components/scripting/ScriptEditor.vue'))
 
@@ -380,187 +382,185 @@ const unavailable = computed(() => {
 </script>
 
 <template>
-  <AppShell>
-    <div class="nb">
-      <div class="page-head">
-        <h1>
-          <NotebookPen :size="18" />
-          <input
-            v-model="name"
-            class="nname"
-            type="text"
-            maxlength="200"
-            :readonly="!canEdit"
-            :placeholder="$t('notebook.namePlaceholder')"
-            :aria-label="$t('notebook.nameLabel')"
-          />
-        </h1>
-        <span v-if="folderPath" class="where muted">{{ $t('notebook.inFolder', { path: folderPath }) }}</span>
-        <div class="head-actions">
-          <span v-if="detail" class="tag">v{{ detail.current_version }}</span>
-          <span v-if="dirty && canEdit && detail" class="tag unsaved">{{ $t('notebook.unsaved') }}</span>
-          <!-- the app opens in a tab of its own; marimo's editor takes this one -->
-          <template v-if="detail">
-            <button type="button" :disabled="runtimeOff" :title="openAppReason" @click="openApp">
-              <AppWindow :size="14" aria-hidden="true" /> {{ $t('notebook.openApp') }}
-            </button>
-            <button v-if="canEdit" type="button" :disabled="openEditorBlocked" :title="openEditorReason" @click="openMarimo">
-              <PencilRuler :size="14" aria-hidden="true" /> {{ $t('notebook.openEditor') }}
-            </button>
-          </template>
-          <button v-if="canEdit" class="primary" :disabled="saving || loading || (!dirty && notebookId != null) || !!unavailable" @click="save">
-            <LoaderCircle v-if="saving" :size="14" class="spin" />
-            <CopyMark v-else-if="saved" done :size="14" />
-            <Save v-else :size="14" />
-            {{ notebookId == null ? $t('notebook.create') : $t('notebook.save') }}
+  <div class="nb">
+    <div class="page-head">
+      <h1>
+        <NotebookPen :size="18" />
+        <input
+          v-model="name"
+          class="nname"
+          type="text"
+          maxlength="200"
+          :readonly="!canEdit"
+          :placeholder="$t('notebook.namePlaceholder')"
+          :aria-label="$t('notebook.nameLabel')"
+        />
+      </h1>
+      <span v-if="folderPath" class="where muted">{{ $t('notebook.inFolder', { path: folderPath }) }}</span>
+      <div class="head-actions">
+        <span v-if="detail" class="tag">v{{ detail.current_version }}</span>
+        <span v-if="dirty && canEdit && detail" class="tag unsaved">{{ $t('notebook.unsaved') }}</span>
+        <!-- the app opens in a tab of its own; marimo's editor takes this one -->
+        <template v-if="detail">
+          <button type="button" :disabled="runtimeOff" :title="openAppReason" @click="openApp">
+            <AppWindow :size="14" aria-hidden="true" /> {{ $t('notebook.openApp') }}
           </button>
-        </div>
+          <button v-if="canEdit" type="button" :disabled="openEditorBlocked" :title="openEditorReason" @click="openMarimo">
+            <PencilRuler :size="14" aria-hidden="true" /> {{ $t('notebook.openEditor') }}
+          </button>
+        </template>
+        <button v-if="canEdit" class="primary" :disabled="saving || loading || (!dirty && notebookId != null) || !!unavailable" @click="save">
+          <LoaderCircle v-if="saving" :size="14" class="spin" />
+          <CopyMark v-else-if="saved" done :size="14" />
+          <Save v-else :size="14" />
+          {{ notebookId == null ? $t('notebook.create') : $t('notebook.save') }}
+        </button>
       </div>
-
-      <p v-if="loadError" class="err" role="alert">{{ loadError }}</p>
-      <SkeletonRows v-else-if="loading" :rows="5" />
-
-      <div v-else class="work">
-        <section class="main">
-          <p v-if="unavailable" class="warn" role="note"><TriangleAlert :size="13" /> {{ unavailable }}</p>
-
-          <!-- what runs now: the app (read as its author) and marimo's editor -->
-          <div v-if="sessions.length" class="card live">
-            <h2><Radio :size="15" aria-hidden="true" /> {{ $t('notebook.liveTitle') }}</h2>
-            <ul class="sessions">
-              <li v-for="s in sessions" :key="s.mode" :class="s.status">
-                <span class="dot" aria-hidden="true" />
-                <span class="small">{{ sessionLine(s) }}</span>
-                <button v-if="s.mode === 'app' && canEdit && s.status !== 'failed'" type="button" class="mini"
-                        :disabled="stoppingApp" :title="$t('notebook.stopAppTitle')" @click="stopApp">
-                  <LoaderCircle v-if="stoppingApp" :size="12" class="spin" aria-hidden="true" /><Power v-else :size="12" aria-hidden="true" />
-                  {{ $t('notebook.stopApp') }}
-                </button>
-              </li>
-            </ul>
-          </div>
-
-          <!-- whose rights the app reads with: the author of the version it runs -->
-          <div class="card rights">
-            <h2><ShieldCheck :size="15" /> {{ $t('notebook.rightsTitle') }}</h2>
-            <p v-if="!detail" class="small">{{ $t('notebook.rightsNew') }}</p>
-            <p v-else-if="author" class="small">{{ $t('notebook.readsAs', { name: author }) }}</p>
-            <p v-else class="small warn-inline">{{ $t('notebook.noAuthor') }}</p>
-            <p v-if="detail && canEdit" class="muted small">{{ $t('notebook.rightsOnSave') }}</p>
-          </div>
-
-          <div class="card">
-            <label class="field">
-              <span>{{ $t('notebook.environment') }}</span>
-              <Select
-                v-model="environmentId"
-                :options="envOptions"
-                :placeholder="$t('scripting.node.chooseEnvironment')"
-                :disabled="!canEdit"
-              />
-            </label>
-            <label class="field">
-              <span>{{ $t('notebook.description') }}</span>
-              <textarea v-model="description" rows="2" maxlength="2000" :readonly="!canEdit"
-                        :placeholder="$t('notebook.descriptionPlaceholder')" />
-            </label>
-            <!-- each visitor of the app costs a copy of the data in its pod -->
-            <div v-if="detail && canEdit" class="field">
-              <label for="nb-visitors">{{ $t('notebook.visitors') }}</label>
-              <input
-                id="nb-visitors"
-                v-model="maxVisitors"
-                class="visitors"
-                type="number"
-                inputmode="numeric"
-                min="1"
-                step="1"
-                :max="detail.visitors_ceiling"
-                :placeholder="$t('notebook.visitorsDefault', { n: detail.visitors_default })"
-                :aria-invalid="visitorsValue === undefined"
-                aria-describedby="nb-visitors-help"
-              />
-              <span id="nb-visitors-help" class="hint" :class="{ bad: visitorsValue === undefined }">
-                {{ $t('notebook.visitorsHelp', { default: detail.visitors_default, max: detail.visitors_ceiling }) }}
-              </span>
-            </div>
-          </div>
-
-          <div v-if="detail?.draft != null" class="card draft" role="note">
-            <p class="small">
-              <TriangleAlert :size="13" />
-              {{ detail.draft_by && detail.draft_at
-                ? $t('notebook.draftNotice', { who: detail.draft_by, when: fmtx.dateTime(detail.draft_at) })
-                : $t('notebook.draftNoticeAnon') }}
-            </p>
-            <div class="draft-acts">
-              <button type="button" class="mini" :disabled="source === detail.draft || editLive" @click="useDraft">{{ $t('notebook.useDraft') }}</button>
-              <button type="button" class="mini" :disabled="discarding" @click="discardDraft">
-                <LoaderCircle v-if="discarding" :size="12" class="spin" /> {{ $t('notebook.discardDraft') }}
-              </button>
-            </div>
-          </div>
-
-          <div class="card code">
-            <div class="code-head">
-              <h2><Code2 :size="15" /> {{ $t('notebook.source') }}</h2>
-              <button v-if="notebookId != null" type="button" :class="{ primary: !editLive }" :disabled="!environment" @click="openEditor">
-                <Code2 :size="14" /> {{ canEdit && !editLive ? $t('scripting.node.editCode') : $t('scripting.node.viewCode') }}
-              </button>
-            </div>
-            <p class="muted small help">{{ $t('notebook.sourceHelp') }}</p>
-            <p v-if="editLive && canEdit" class="small locked" role="note">
-              <TriangleAlert :size="13" aria-hidden="true" />
-              <span>
-                {{ editMine ? $t('notebook.lockedMine') : $t('notebook.lockedOther', { who: personName(editSession?.user) }) }}
-                <button v-if="editMine" type="button" class="linkish" :disabled="dirty" @click="openMarimo">{{ $t('notebook.openInEditor') }}</button>
-              </span>
-            </p>
-            <p v-if="notebookId == null" class="muted small">{{ $t('notebook.starterNote') }}</p>
-            <p v-else class="small"><code>{{ FILE }}</code> · <span class="muted">{{ $t('notebook.lines', { n: lines }, lines) }}</span></p>
-          </div>
-        </section>
-
-        <aside v-if="notebookId != null" class="side card" :aria-label="$t('notebook.versions')">
-          <h2><History :size="15" /> {{ $t('notebook.versions') }}</h2>
-          <ol v-rows="{ fresh: true }" class="versions">
-            <li v-for="v in versions" :key="v.version" :data-key="v.version" :class="{ current: v.current }">
-              <div class="vtop">
-                <strong>v{{ v.version }}</strong>
-                <span v-if="v.current" class="tag">{{ $t('notebook.currentVersion') }}</span>
-                <span class="muted small">{{ versionNote(v.note, t) }}</span>
-              </div>
-              <div class="muted small">{{ fmtx.dateTime(v.created_at) }}<template v-if="v.created_by"> · {{ v.created_by }}</template></div>
-              <div class="vacts">
-                <button type="button" class="mini" :disabled="!environment" @click="viewVersion(v)">{{ $t('notebook.viewVersion') }}</button>
-                <button v-if="canEdit && !v.current" type="button" class="mini" :disabled="restoring != null || editLive"
-                        :title="editLive ? $t('notebook.restoreWhileEditing') : undefined" @click="restore(v)">
-                  <LoaderCircle v-if="restoring === v.version" :size="12" class="spin" /><RotateCcw v-else :size="12" />
-                  {{ $t('notebook.restore') }}
-                </button>
-              </div>
-            </li>
-          </ol>
-        </aside>
-      </div>
-
-      <ScriptEditor
-        v-if="editorOpen && environment"
-        :open="editorOpen"
-        :title="viewing ? `${name} · v${viewing.version}` : (name || t('notebook.newNotebook'))"
-        :environment="environment"
-        :files="[{ path: FILE, content: viewing ? viewing.source : source }]"
-        :entrypoint="FILE"
-        :tabularia-variables="[]"
-        :read-only="!canEdit || !!viewing || editLive"
-        output="none"
-        saved
-        single
-        @update="onCode"
-        @close="editorOpen = false; viewing = null"
-      />
     </div>
-  </AppShell>
+
+    <p v-if="loadError" class="err" role="alert">{{ loadError }}</p>
+    <SkeletonRows v-else-if="loading" :rows="5" />
+
+    <div v-else class="work">
+      <section class="main">
+        <p v-if="unavailable" class="warn" role="note"><TriangleAlert :size="13" /> {{ unavailable }}</p>
+
+        <!-- what runs now: the app (read as its author) and marimo's editor -->
+        <div v-if="sessions.length" class="card live">
+          <h2><Radio :size="15" aria-hidden="true" /> {{ $t('notebook.liveTitle') }}</h2>
+          <ul class="sessions">
+            <li v-for="s in sessions" :key="s.mode" :class="s.status">
+              <span class="dot" aria-hidden="true" />
+              <span class="small">{{ sessionLine(s) }}</span>
+              <button v-if="s.mode === 'app' && canEdit && s.status !== 'failed'" type="button" class="mini"
+                      :disabled="stoppingApp" :title="$t('notebook.stopAppTitle')" @click="stopApp">
+                <LoaderCircle v-if="stoppingApp" :size="12" class="spin" aria-hidden="true" /><Power v-else :size="12" aria-hidden="true" />
+                {{ $t('notebook.stopApp') }}
+              </button>
+            </li>
+          </ul>
+        </div>
+
+        <!-- whose rights the app reads with: the author of the version it runs -->
+        <div class="card rights">
+          <h2><ShieldCheck :size="15" /> {{ $t('notebook.rightsTitle') }}</h2>
+          <p v-if="!detail" class="small">{{ $t('notebook.rightsNew') }}</p>
+          <p v-else-if="author" class="small">{{ $t('notebook.readsAs', { name: author }) }}</p>
+          <p v-else class="small warn-inline">{{ $t('notebook.noAuthor') }}</p>
+          <p v-if="detail && canEdit" class="muted small">{{ $t('notebook.rightsOnSave') }}</p>
+        </div>
+
+        <div class="card">
+          <label class="field">
+            <span>{{ $t('notebook.environment') }}</span>
+            <Select
+              v-model="environmentId"
+              :options="envOptions"
+              :placeholder="$t('scripting.node.chooseEnvironment')"
+              :disabled="!canEdit"
+            />
+          </label>
+          <label class="field">
+            <span>{{ $t('notebook.description') }}</span>
+            <textarea v-model="description" rows="2" maxlength="2000" :readonly="!canEdit"
+                      :placeholder="$t('notebook.descriptionPlaceholder')" />
+          </label>
+          <!-- each visitor of the app costs a copy of the data in its pod -->
+          <div v-if="detail && canEdit" class="field">
+            <label for="nb-visitors">{{ $t('notebook.visitors') }}</label>
+            <input
+              id="nb-visitors"
+              v-model="maxVisitors"
+              class="visitors"
+              type="number"
+              inputmode="numeric"
+              min="1"
+              step="1"
+              :max="detail.visitors_ceiling"
+              :placeholder="$t('notebook.visitorsDefault', { n: detail.visitors_default })"
+              :aria-invalid="visitorsValue === undefined"
+              aria-describedby="nb-visitors-help"
+            />
+            <span id="nb-visitors-help" class="hint" :class="{ bad: visitorsValue === undefined }">
+              {{ $t('notebook.visitorsHelp', { default: detail.visitors_default, max: detail.visitors_ceiling }) }}
+            </span>
+          </div>
+        </div>
+
+        <div v-if="detail?.draft != null" class="card draft" role="note">
+          <p class="small">
+            <TriangleAlert :size="13" />
+            {{ detail.draft_by && detail.draft_at
+              ? $t('notebook.draftNotice', { who: detail.draft_by, when: fmtx.dateTime(detail.draft_at) })
+              : $t('notebook.draftNoticeAnon') }}
+          </p>
+          <div class="draft-acts">
+            <button type="button" class="mini" :disabled="source === detail.draft || editLive" @click="useDraft">{{ $t('notebook.useDraft') }}</button>
+            <button type="button" class="mini" :disabled="discarding" @click="discardDraft">
+              <LoaderCircle v-if="discarding" :size="12" class="spin" /> {{ $t('notebook.discardDraft') }}
+            </button>
+          </div>
+        </div>
+
+        <div class="card code">
+          <div class="code-head">
+            <h2><Code2 :size="15" /> {{ $t('notebook.source') }}</h2>
+            <button v-if="notebookId != null" type="button" :class="{ primary: !editLive }" :disabled="!environment" @click="openEditor">
+              <Code2 :size="14" /> {{ canEdit && !editLive ? $t('scripting.node.editCode') : $t('scripting.node.viewCode') }}
+            </button>
+          </div>
+          <p class="muted small help">{{ $t('notebook.sourceHelp') }}</p>
+          <p v-if="editLive && canEdit" class="small locked" role="note">
+            <TriangleAlert :size="13" aria-hidden="true" />
+            <span>
+              {{ editMine ? $t('notebook.lockedMine') : $t('notebook.lockedOther', { who: personName(editSession?.user) }) }}
+              <button v-if="editMine" type="button" class="linkish" :disabled="dirty" @click="openMarimo">{{ $t('notebook.openInEditor') }}</button>
+            </span>
+          </p>
+          <p v-if="notebookId == null" class="muted small">{{ $t('notebook.starterNote') }}</p>
+          <p v-else class="small"><code>{{ FILE }}</code> · <span class="muted">{{ $t('notebook.lines', { n: lines }, lines) }}</span></p>
+        </div>
+      </section>
+
+      <aside v-if="notebookId != null" class="side card" :aria-label="$t('notebook.versions')">
+        <h2><History :size="15" /> {{ $t('notebook.versions') }}</h2>
+        <ol v-rows="{ fresh: true }" class="versions">
+          <li v-for="v in versions" :key="v.version" :data-key="v.version" :class="{ current: v.current }">
+            <div class="vtop">
+              <strong>v{{ v.version }}</strong>
+              <span v-if="v.current" class="tag">{{ $t('notebook.currentVersion') }}</span>
+              <span class="muted small">{{ versionNote(v.note, t) }}</span>
+            </div>
+            <div class="muted small">{{ fmtx.dateTime(v.created_at) }}<template v-if="v.created_by"> · {{ v.created_by }}</template></div>
+            <div class="vacts">
+              <button type="button" class="mini" :disabled="!environment" @click="viewVersion(v)">{{ $t('notebook.viewVersion') }}</button>
+              <button v-if="canEdit && !v.current" type="button" class="mini" :disabled="restoring != null || editLive"
+                      :title="editLive ? $t('notebook.restoreWhileEditing') : undefined" @click="restore(v)">
+                <LoaderCircle v-if="restoring === v.version" :size="12" class="spin" /><RotateCcw v-else :size="12" />
+                {{ $t('notebook.restore') }}
+              </button>
+            </div>
+          </li>
+        </ol>
+      </aside>
+    </div>
+
+    <ScriptEditor
+      v-if="editorOpen && environment"
+      :open="editorOpen"
+      :title="viewing ? `${name} · v${viewing.version}` : (name || t('notebook.newNotebook'))"
+      :environment="environment"
+      :files="[{ path: FILE, content: viewing ? viewing.source : source }]"
+      :entrypoint="FILE"
+      :tabularia-variables="[]"
+      :read-only="!canEdit || !!viewing || editLive"
+      output="none"
+      saved
+      single
+      @update="onCode"
+      @close="editorOpen = false; viewing = null"
+    />
+  </div>
 </template>
 
 <style scoped>

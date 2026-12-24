@@ -46,6 +46,8 @@ import {
 import { keyNames, platformIsMac } from '~/composables/appKeys'
 import { useKeyGroups } from '~/composables/useKeyHelp'
 
+definePageMeta({ layout: 'shell', fluid: true })
+
 const api = useApi()
 // Table and chart on two slots: an Apply (or a touch to the chart) knocks down the
 // previous one instead of queueing behind it — see usePreviewSlots.
@@ -1060,284 +1062,282 @@ onMounted(async () => {
 </script>
 
 <template>
-  <AppShell fluid>
-   <div class="viewer">
-    <div class="page-head">
-      <h1><PieChart :size="18" /> {{ $t('viewer.pageTitle') }}</h1>
-      <div class="head-actions">
-        <label class="hl"><Bookmark :size="13" /> {{ $t('viewer.savedViewsLabel') }}</label>
-        <Select
-          :model-value="currentViewId"
-          :options="savedViewOptions"
-          searchable
-          :placeholder="$t('viewer.savedViewsPlaceholder')"
-          class="vwsel"
-          @update:model-value="openSavedView"
-        />
-        <div class="savewrap">
-          <button class="btn-link" :disabled="!selectedDs" :title="$t('viewer.saveViewTitle')" @click="openSaveDialog($event)">
-            <Save :size="14" /> {{ $t('viewer.saveViewButton') }}
+ <div class="viewer">
+  <div class="page-head">
+    <h1><PieChart :size="18" /> {{ $t('viewer.pageTitle') }}</h1>
+    <div class="head-actions">
+      <label class="hl"><Bookmark :size="13" /> {{ $t('viewer.savedViewsLabel') }}</label>
+      <Select
+        :model-value="currentViewId"
+        :options="savedViewOptions"
+        searchable
+        :placeholder="$t('viewer.savedViewsPlaceholder')"
+        class="vwsel"
+        @update:model-value="openSavedView"
+      />
+      <div class="savewrap">
+        <button class="btn-link" :disabled="!selectedDs" :title="$t('viewer.saveViewTitle')" @click="openSaveDialog($event)">
+          <Save :size="14" /> {{ $t('viewer.saveViewButton') }}
+        </button>
+        <div v-if="saveOpen" class="menu-backdrop" @click="saveOpen = false" />
+        <Transition name="pop" :css="!saveByKey">
+        <div v-if="saveOpen" ref="savePop" class="savepop">
+          <label class="lbl">{{ $t('viewer.viewNameLabel') }}</label>
+          <input v-model="saveName" type="text" :placeholder="$t('viewer.viewNamePlaceholder')" @keyup.enter="saveView" />
+          <label class="lbl">{{ $t('viewer.viewFolderLabel') }}</label>
+          <Select
+            v-model="saveProjectId"
+            :options="projects.map((p) => ({ value: p.id, label: p.name }))"
+            :placeholder="$t('viewer.viewFolderPlaceholder')"
+          />
+          <p class="muted small">{{ $t('viewer.saveViewHint') }}</p>
+          <button class="primary" :disabled="!saveName.trim() || saveProjectId == null || saving" @click="saveView">
+            {{ saving ? '…' : $t('viewer.saveViewConfirm') }}
           </button>
-          <div v-if="saveOpen" class="menu-backdrop" @click="saveOpen = false" />
-          <Transition name="pop" :css="!saveByKey">
-          <div v-if="saveOpen" ref="savePop" class="savepop">
-            <label class="lbl">{{ $t('viewer.viewNameLabel') }}</label>
-            <input v-model="saveName" type="text" :placeholder="$t('viewer.viewNamePlaceholder')" @keyup.enter="saveView" />
-            <label class="lbl">{{ $t('viewer.viewFolderLabel') }}</label>
-            <Select
-              v-model="saveProjectId"
-              :options="projects.map((p) => ({ value: p.id, label: p.name }))"
-              :placeholder="$t('viewer.viewFolderPlaceholder')"
-            />
-            <p class="muted small">{{ $t('viewer.saveViewHint') }}</p>
-            <button class="primary" :disabled="!saveName.trim() || saveProjectId == null || saving" @click="saveView">
-              {{ saving ? '…' : $t('viewer.saveViewConfirm') }}
-            </button>
+        </div>
+        </Transition>
+      </div>
+      <label class="hl"><Cpu :size="13" /> {{ $t('viewer.engineLabel') }}</label>
+      <Select v-model="engine" :options="engineOptions" class="engsel" />
+      <Select
+        :model-value="dsId"
+        :options="dsOptions"
+        searchable
+        :placeholder="$t('viewer.datasourcePlaceholder')"
+        :aria-label="$t('viewer.datasourcePlaceholder')"
+        class="dssel"
+        @update:model-value="onPickDatasource"
+      />
+      <ContractBadge v-if="selectedDs" :contract="selectedDs.contract" :size="16" />
+    </div>
+  </div>
+
+  <template v-if="!selectedDs">
+    <p v-if="error" class="err empty" role="alert">{{ error }}</p>
+    <p class="muted empty">{{ newViewFolder != null ? $t('viewer.newViewHint', { folder: projects.find((p) => p.id === newViewFolder)?.name ?? '' }) : $t('viewer.emptyStateHint') }}</p>
+  </template>
+
+  <div v-else class="body" :style="{ gridTemplateColumns: `var(--vw-fields) ${sidebarW}px 6px 1fr` }">
+    <!-- the datasource's fields: dragged onto the table, the filters or the chart -->
+    <aside class="flds" data-tour="viewer-fields" :class="{ out: draggedField?.from === 'table' && fieldDragOutside }" :aria-label="$t('viewer.fieldsTitle')">
+      <div class="flds-head">
+        <span class="flds-title">{{ $t('viewer.fieldsTitle') }} <span class="muted flds-n">{{ fmtx.count(fields.length) }}</span></span>
+        <button v-if="mode !== 'empty'" type="button" class="mini" :title="$t('viewer.clearTableTitle')" @click="clearTable">{{ $t('viewer.clearTable') }}</button>
+        <button type="button" class="mini" :disabled="allIn" :title="$t('viewer.addAllTitle', { n: fields.length })" @click="addAll">
+          <ListPlus :size="13" aria-hidden="true" /> {{ $t('viewer.addAll') }}
+        </button>
+      </div>
+      <label v-if="fields.length > 8" class="flds-search">
+        <Search :size="13" aria-hidden="true" />
+        <input v-model="fieldQuery" type="text" data-page-search :placeholder="$t('viewer.fieldsFilter')" :aria-label="$t('viewer.fieldsFilter')" />
+      </label>
+      <!-- a column dragged out of the table: released, it leaves -->
+      <p v-if="draggedField?.from === 'table' && fieldDragOutside" class="flds-out">{{ $t('viewer.dropToRemove', { name: draggedField.name }) }}</p>
+      <p v-if="!shownFields.length" class="muted small flds-none">{{ $t('viewer.fieldsNone') }}</p>
+      <ul ref="fieldList" class="flds-list" @keydown="onFieldKey">
+        <li v-for="(f, i) in shownFields" :key="f.name" :class="{ in: inTable(f.name), calc: f.computed }">
+          <button
+            type="button"
+            class="fld"
+            draggable="true"
+            :data-field="f.name"
+            :tabindex="i === fieldAt ? 0 : -1"
+            :title="fieldTitle(f)"
+            aria-describedby="vw-fld-keys"
+            @dragstart="startFieldDrag($event, { name: f.name, dtype: f.dtype, from: 'list', computed: f.computed })"
+            @dragend="endFieldDrag()"
+            @dblclick="putField('rows', f.name)"
+            @focus="fieldAt = i"
+          >
+            <component :is="kindIcon(f)" :size="13" class="fld-kind" aria-hidden="true" />
+            <span class="fld-text">
+              <span class="fld-line">
+                <span class="fld-name">{{ f.name }}</span>
+                <Check v-if="inTable(f.name)" :size="12" class="fld-in" aria-hidden="true" />
+                <span v-if="inTable(f.name)" class="sr-only">, {{ $t('viewer.fieldInTable') }}</span>
+                <span class="fld-type">{{ f.computed && !f.dtype ? $t('viewer.computedField') : shortDtype(f.dtype) }}</span>
+              </span>
+              <span v-if="f.description" class="fld-desc">{{ f.description }}</span>
+            </span>
+          </button>
+          <!-- the way of a pointer that does not drag, and of a touch: where the field can go -->
+          <button
+            type="button"
+            tabindex="-1"
+            class="fld-more"
+            :aria-label="$t('viewer.fieldMore', { name: f.name })"
+            :title="$t('viewer.fieldMore', { name: f.name })"
+            aria-haspopup="menu"
+            :aria-expanded="fieldMenu === f.name"
+            @click="menuByKey = $event.detail === 0; fieldMenu = fieldMenu === f.name ? '' : f.name"
+          ><Ellipsis :size="14" aria-hidden="true" /></button>
+          <Transition name="pop" :css="!menuByKey">
+          <div v-if="fieldMenu === f.name" ref="fieldMenuEl" class="fld-menu" role="menu" :aria-label="f.name">
+            <button type="button" role="menuitem" @click="fromMenu(() => putField('rows', f.name))"><Rows3 :size="13" aria-hidden="true" /> {{ $t('viewer.areaRows') }}</button>
+            <button type="button" role="menuitem" @click="fromMenu(() => putField('cols', f.name))"><Columns3 :size="13" aria-hidden="true" /> {{ $t('viewer.areaCols') }}</button>
+            <button type="button" role="menuitem" @click="fromMenu(() => putField('measures', f.name))"><Sigma :size="13" aria-hidden="true" /> {{ $t('viewer.areaMeasures') }}</button>
+            <button type="button" role="menuitem" :disabled="f.computed" @click="fromMenu(() => filterOn(f.name))"><Filter :size="13" aria-hidden="true" /> {{ $t('viewer.filtersTitle') }}</button>
+            <button type="button" role="menuitem" @click="fromMenu(() => chartField(f.name))"><ChartColumn :size="13" aria-hidden="true" /> {{ $t('viewer.chartTab') }}</button>
+            <button v-if="inTable(f.name)" type="button" role="menuitem" @click="fromMenu(() => takeOff(f.name))"><X :size="13" aria-hidden="true" /> {{ $t('viewer.fieldRemove', { name: f.name }) }}</button>
           </div>
           </Transition>
+        </li>
+      </ul>
+      <span id="vw-fld-keys" class="sr-only">{{ $t('viewer.fieldKeysHint') }}</span>
+      <span class="sr-only" role="status" aria-live="polite">{{ said }}</span>
+    </aside>
+
+    <!-- panel of the on-the-fly transformations -->
+    <aside class="cfg">
+      <div
+        v-rows="byHand() ? 0 : null"
+        class="cfg-sec vw-filters"
+        :class="{ over: overFilters, armed: !!draggedField }"
+        @dragover="onFiltersOver"
+        @dragleave="onFiltersLeave"
+        @drop="onFiltersDrop"
+      >
+        <div class="cfg-head"><Filter :size="13" /> {{ $t('viewer.filtersTitle') }} <button class="add" :aria-label="$t('viewer.addFilter')" :title="$t('viewer.addFilter')" @click="addFilter"><Plus :size="13" aria-hidden="true" /></button></div>
+        <p v-if="draggedField" class="muted small">{{ $t('viewer.dropFilterHint') }}</p>
+        <p v-else-if="!filters.length" class="muted small">{{ $t('viewer.noFilters') }}</p>
+        <div v-for="(f, i) in filters" :key="rowKey(f)" class="frow">
+          <Select v-model="f.column" :options="filterCols" :placeholder="$t('viewer.columnPlaceholder')" class="fc" />
+          <Select v-model="f.operator" :options="FILTER_OPS" class="fo" />
+          <template v-if="f.operator === 'between'">
+            <input v-model="f.value" :type="temporalType(f.column)" class="fv" :placeholder="$t('viewer.fromPlaceholder')" />
+            <input v-model="f.value2" :type="temporalType(f.column)" class="fv" :placeholder="$t('viewer.toPlaceholder')" />
+          </template>
+          <input
+            v-else-if="!NO_VALUE.has(f.operator)"
+            v-model="f.value"
+            :type="temporalType(f.column)"
+            class="fv"
+            :placeholder="$t('viewer.valuePlaceholder')"
+          />
+          <button class="rm" :aria-label="$t('viewer.removeFilter')" :title="$t('viewer.removeFilter')" @click="filters.splice(i, 1)"><X :size="13" aria-hidden="true" /></button>
         </div>
-        <label class="hl"><Cpu :size="13" /> {{ $t('viewer.engineLabel') }}</label>
-        <Select v-model="engine" :options="engineOptions" class="engsel" />
-        <Select
-          :model-value="dsId"
-          :options="dsOptions"
-          searchable
-          :placeholder="$t('viewer.datasourcePlaceholder')"
-          :aria-label="$t('viewer.datasourcePlaceholder')"
-          class="dssel"
-          @update:model-value="onPickDatasource"
-        />
-        <ContractBadge v-if="selectedDs" :contract="selectedDs.contract" :size="16" />
       </div>
-    </div>
 
-    <template v-if="!selectedDs">
-      <p v-if="error" class="err empty" role="alert">{{ error }}</p>
-      <p class="muted empty">{{ newViewFolder != null ? $t('viewer.newViewHint', { folder: projects.find((p) => p.id === newViewFolder)?.name ?? '' }) : $t('viewer.emptyStateHint') }}</p>
-    </template>
+      <div v-rows="byHand() ? 0 : null" class="cfg-sec">
+        <div class="cfg-head"><Sigma :size="13" /> {{ $t('viewer.computedFieldsTitle') }} <button class="add" :aria-label="$t('viewer.addComputed')" :title="$t('viewer.addComputed')" @click="addComputed"><Plus :size="13" aria-hidden="true" /></button></div>
+        <p class="muted small">{{ $t('viewer.computedFieldsHint', { engine }) }}</p>
+        <div v-for="(c, i) in computedFields" :key="rowKey(c)" class="crow">
+          <div class="crow-top">
+            <input v-model="c.name" type="text" class="cn" :placeholder="$t('viewer.fieldNamePlaceholder')" />
+            <button class="rm" :aria-label="$t('viewer.removeComputed')" :title="$t('viewer.removeComputed')" @click="computedFields.splice(i, 1)"><X :size="13" aria-hidden="true" /></button>
+          </div>
+          <textarea v-model="c.expr" class="ce" rows="2" :placeholder="$t('viewer.exprPlaceholder')" />
+        </div>
+      </div>
 
-    <div v-else class="body" :style="{ gridTemplateColumns: `var(--vw-fields) ${sidebarW}px 6px 1fr` }">
-      <!-- the datasource's fields: dragged onto the table, the filters or the chart -->
-      <aside class="flds" data-tour="viewer-fields" :class="{ out: draggedField?.from === 'table' && fieldDragOutside }" :aria-label="$t('viewer.fieldsTitle')">
-        <div class="flds-head">
-          <span class="flds-title">{{ $t('viewer.fieldsTitle') }} <span class="muted flds-n">{{ fmtx.count(fields.length) }}</span></span>
-          <button v-if="mode !== 'empty'" type="button" class="mini" :title="$t('viewer.clearTableTitle')" @click="clearTable">{{ $t('viewer.clearTable') }}</button>
-          <button type="button" class="mini" :disabled="allIn" :title="$t('viewer.addAllTitle', { n: fields.length })" @click="addAll">
-            <ListPlus :size="13" aria-hidden="true" /> {{ $t('viewer.addAll') }}
+    </aside>
+
+    <!-- the sidebar's resize handle -->
+    <div class="resizer" :title="$t('viewer.resizeHint')" @mousedown="startResize" />
+
+    <!-- result area: table or chart -->
+    <section class="result" data-tour="viewer-result">
+      <div v-roving.main.slide data-fin="tabs" class="rtabs" role="tablist" :aria-label="$t('appKeys.viewTabs')">
+        <button role="tab" :class="{ active: view === 'table' }" :aria-selected="view === 'table'" @click="view = 'table'" @dragover="springTab($event, 'table')" @dragleave="springStop" @drop="springStop"><Table2 :size="14" aria-hidden="true" /> {{ $t('viewer.tableTab') }}</button>
+        <button role="tab" :class="{ active: view === 'chart' }" :aria-selected="view === 'chart'" @click="view = 'chart'" @dragover="springTab($event, 'chart')" @dragleave="springStop" @drop="springStop"><PieChart :size="14" aria-hidden="true" /> {{ $t('viewer.chartTab') }}</button>
+        <button class="primary apply" :disabled="!selectedDs || loading" @click="apply"><Play :size="14" /> {{ $t('viewer.applyButton') }}</button>
+        <span v-if="loading" class="muted">{{ $t('dataGrid.computing') }}</span>
+        <!-- an error with a table on screen (an export): here; without one, in the table's place -->
+        <span v-else-if="error && applied" class="err" role="alert" :title="error">{{ error }}</span>
+        <span id="vw-summary" class="rmeta muted">
+          <template v-if="applied">
+            {{ summaryRows }}<template v-if="rowCount.state === 'counting'"> · {{ $t('dataGrid.counting') }}</template><template
+              v-else-if="rowCount.state === 'failed'"> · <span :title="rowCount.slow ? $t('dataGrid.countSlowTitle') : countError || undefined">{{ rowCount.slow ? $t('dataGrid.countSlow') : $t('dataGrid.countFailed') }}</span><button
+                type="button"
+                class="vw-retry"
+                :aria-label="$t('dataGrid.countAgain')"
+                :title="$t('dataGrid.countAgain')"
+                @click="countRetry"
+              ><RotateCw :size="11" aria-hidden="true" /></button></template>
+            · {{ $t('dataGrid.columns', { n: gridResult?.columns.length ?? 0 }, gridResult?.columns.length ?? 0) }}
+          </template>
+        </span>
+        <span class="sr-only" role="status" aria-live="polite">{{ liveText }}</span>
+        <GridKeys v-if="view === 'table' && applied" profile :arrange="mode === 'detail'" />
+        <div class="expbtns">
+          <button :disabled="!!exporting" :title="exportTitle('CSV')" @click="exportView('csv')">
+            <Download :size="13" /> {{ exporting === 'csv' ? '…' : 'CSV' }}
+          </button>
+          <button :disabled="!!exporting" :title="exportTitle('Excel')" @click="exportView('xlsx')">
+            <FileSpreadsheet :size="13" /> {{ exporting === 'xlsx' ? '…' : 'Excel' }}
           </button>
         </div>
-        <label v-if="fields.length > 8" class="flds-search">
-          <Search :size="13" aria-hidden="true" />
-          <input v-model="fieldQuery" type="text" data-page-search :placeholder="$t('viewer.fieldsFilter')" :aria-label="$t('viewer.fieldsFilter')" />
-        </label>
-        <!-- a column dragged out of the table: released, it leaves -->
-        <p v-if="draggedField?.from === 'table' && fieldDragOutside" class="flds-out">{{ $t('viewer.dropToRemove', { name: draggedField.name }) }}</p>
-        <p v-if="!shownFields.length" class="muted small flds-none">{{ $t('viewer.fieldsNone') }}</p>
-        <ul ref="fieldList" class="flds-list" @keydown="onFieldKey">
-          <li v-for="(f, i) in shownFields" :key="f.name" :class="{ in: inTable(f.name), calc: f.computed }">
-            <button
-              type="button"
-              class="fld"
-              draggable="true"
-              :data-field="f.name"
-              :tabindex="i === fieldAt ? 0 : -1"
-              :title="fieldTitle(f)"
-              aria-describedby="vw-fld-keys"
-              @dragstart="startFieldDrag($event, { name: f.name, dtype: f.dtype, from: 'list', computed: f.computed })"
-              @dragend="endFieldDrag()"
-              @dblclick="putField('rows', f.name)"
-              @focus="fieldAt = i"
-            >
-              <component :is="kindIcon(f)" :size="13" class="fld-kind" aria-hidden="true" />
-              <span class="fld-text">
-                <span class="fld-line">
-                  <span class="fld-name">{{ f.name }}</span>
-                  <Check v-if="inTable(f.name)" :size="12" class="fld-in" aria-hidden="true" />
-                  <span v-if="inTable(f.name)" class="sr-only">, {{ $t('viewer.fieldInTable') }}</span>
-                  <span class="fld-type">{{ f.computed && !f.dtype ? $t('viewer.computedField') : shortDtype(f.dtype) }}</span>
-                </span>
-                <span v-if="f.description" class="fld-desc">{{ f.description }}</span>
-              </span>
-            </button>
-            <!-- the way of a pointer that does not drag, and of a touch: where the field can go -->
-            <button
-              type="button"
-              tabindex="-1"
-              class="fld-more"
-              :aria-label="$t('viewer.fieldMore', { name: f.name })"
-              :title="$t('viewer.fieldMore', { name: f.name })"
-              aria-haspopup="menu"
-              :aria-expanded="fieldMenu === f.name"
-              @click="menuByKey = $event.detail === 0; fieldMenu = fieldMenu === f.name ? '' : f.name"
-            ><Ellipsis :size="14" aria-hidden="true" /></button>
-            <Transition name="pop" :css="!menuByKey">
-            <div v-if="fieldMenu === f.name" ref="fieldMenuEl" class="fld-menu" role="menu" :aria-label="f.name">
-              <button type="button" role="menuitem" @click="fromMenu(() => putField('rows', f.name))"><Rows3 :size="13" aria-hidden="true" /> {{ $t('viewer.areaRows') }}</button>
-              <button type="button" role="menuitem" @click="fromMenu(() => putField('cols', f.name))"><Columns3 :size="13" aria-hidden="true" /> {{ $t('viewer.areaCols') }}</button>
-              <button type="button" role="menuitem" @click="fromMenu(() => putField('measures', f.name))"><Sigma :size="13" aria-hidden="true" /> {{ $t('viewer.areaMeasures') }}</button>
-              <button type="button" role="menuitem" :disabled="f.computed" @click="fromMenu(() => filterOn(f.name))"><Filter :size="13" aria-hidden="true" /> {{ $t('viewer.filtersTitle') }}</button>
-              <button type="button" role="menuitem" @click="fromMenu(() => chartField(f.name))"><ChartColumn :size="13" aria-hidden="true" /> {{ $t('viewer.chartTab') }}</button>
-              <button v-if="inTable(f.name)" type="button" role="menuitem" @click="fromMenu(() => takeOff(f.name))"><X :size="13" aria-hidden="true" /> {{ $t('viewer.fieldRemove', { name: f.name }) }}</button>
-            </div>
-            </Transition>
-          </li>
-        </ul>
-        <span id="vw-fld-keys" class="sr-only">{{ $t('viewer.fieldKeysHint') }}</span>
-        <span class="sr-only" role="status" aria-live="polite">{{ said }}</span>
-      </aside>
+      </div>
 
-      <!-- panel of the on-the-fly transformations -->
-      <aside class="cfg">
-        <div
-          v-rows="byHand() ? 0 : null"
-          class="cfg-sec vw-filters"
-          :class="{ over: overFilters, armed: !!draggedField }"
-          @dragover="onFiltersOver"
-          @dragleave="onFiltersLeave"
-          @drop="onFiltersDrop"
-        >
-          <div class="cfg-head"><Filter :size="13" /> {{ $t('viewer.filtersTitle') }} <button class="add" :aria-label="$t('viewer.addFilter')" :title="$t('viewer.addFilter')" @click="addFilter"><Plus :size="13" aria-hidden="true" /></button></div>
-          <p v-if="draggedField" class="muted small">{{ $t('viewer.dropFilterHint') }}</p>
-          <p v-else-if="!filters.length" class="muted small">{{ $t('viewer.noFilters') }}</p>
-          <div v-for="(f, i) in filters" :key="rowKey(f)" class="frow">
-            <Select v-model="f.column" :options="filterCols" :placeholder="$t('viewer.columnPlaceholder')" class="fc" />
-            <Select v-model="f.operator" :options="FILTER_OPS" class="fo" />
-            <template v-if="f.operator === 'between'">
-              <input v-model="f.value" :type="temporalType(f.column)" class="fv" :placeholder="$t('viewer.fromPlaceholder')" />
-              <input v-model="f.value2" :type="temporalType(f.column)" class="fv" :placeholder="$t('viewer.toPlaceholder')" />
-            </template>
-            <input
-              v-else-if="!NO_VALUE.has(f.operator)"
-              v-model="f.value"
-              :type="temporalType(f.column)"
-              class="fv"
-              :placeholder="$t('viewer.valuePlaceholder')"
-            />
-            <button class="rm" :aria-label="$t('viewer.removeFilter')" :title="$t('viewer.removeFilter')" @click="filters.splice(i, 1)"><X :size="13" aria-hidden="true" /></button>
-          </div>
-        </div>
-
-        <div v-rows="byHand() ? 0 : null" class="cfg-sec">
-          <div class="cfg-head"><Sigma :size="13" /> {{ $t('viewer.computedFieldsTitle') }} <button class="add" :aria-label="$t('viewer.addComputed')" :title="$t('viewer.addComputed')" @click="addComputed"><Plus :size="13" aria-hidden="true" /></button></div>
-          <p class="muted small">{{ $t('viewer.computedFieldsHint', { engine }) }}</p>
-          <div v-for="(c, i) in computedFields" :key="rowKey(c)" class="crow">
-            <div class="crow-top">
-              <input v-model="c.name" type="text" class="cn" :placeholder="$t('viewer.fieldNamePlaceholder')" />
-              <button class="rm" :aria-label="$t('viewer.removeComputed')" :title="$t('viewer.removeComputed')" @click="computedFields.splice(i, 1)"><X :size="13" aria-hidden="true" /></button>
-            </div>
-            <textarea v-model="c.expr" class="ce" rows="2" :placeholder="$t('viewer.exprPlaceholder')" />
-          </div>
-        </div>
-
-      </aside>
-
-      <!-- the sidebar's resize handle -->
-      <div class="resizer" :title="$t('viewer.resizeHint')" @mousedown="startResize" />
-
-      <!-- result area: table or chart -->
-      <section class="result" data-tour="viewer-result">
-        <div v-roving.main.slide data-fin="tabs" class="rtabs" role="tablist" :aria-label="$t('appKeys.viewTabs')">
-          <button role="tab" :class="{ active: view === 'table' }" :aria-selected="view === 'table'" @click="view = 'table'" @dragover="springTab($event, 'table')" @dragleave="springStop" @drop="springStop"><Table2 :size="14" aria-hidden="true" /> {{ $t('viewer.tableTab') }}</button>
-          <button role="tab" :class="{ active: view === 'chart' }" :aria-selected="view === 'chart'" @click="view = 'chart'" @dragover="springTab($event, 'chart')" @dragleave="springStop" @drop="springStop"><PieChart :size="14" aria-hidden="true" /> {{ $t('viewer.chartTab') }}</button>
-          <button class="primary apply" :disabled="!selectedDs || loading" @click="apply"><Play :size="14" /> {{ $t('viewer.applyButton') }}</button>
-          <span v-if="loading" class="muted">{{ $t('dataGrid.computing') }}</span>
-          <!-- an error with a table on screen (an export): here; without one, in the table's place -->
-          <span v-else-if="error && applied" class="err" role="alert" :title="error">{{ error }}</span>
-          <span id="vw-summary" class="rmeta muted">
-            <template v-if="applied">
-              {{ summaryRows }}<template v-if="rowCount.state === 'counting'"> · {{ $t('dataGrid.counting') }}</template><template
-                v-else-if="rowCount.state === 'failed'"> · <span :title="rowCount.slow ? $t('dataGrid.countSlowTitle') : countError || undefined">{{ rowCount.slow ? $t('dataGrid.countSlow') : $t('dataGrid.countFailed') }}</span><button
-                  type="button"
-                  class="vw-retry"
-                  :aria-label="$t('dataGrid.countAgain')"
-                  :title="$t('dataGrid.countAgain')"
-                  @click="countRetry"
-                ><RotateCw :size="11" aria-hidden="true" /></button></template>
-              · {{ $t('dataGrid.columns', { n: gridResult?.columns.length ?? 0 }, gridResult?.columns.length ?? 0) }}
-            </template>
-          </span>
-          <span class="sr-only" role="status" aria-live="polite">{{ liveText }}</span>
-          <GridKeys v-if="view === 'table' && applied" profile :arrange="mode === 'detail'" />
-          <div class="expbtns">
-            <button :disabled="!!exporting" :title="exportTitle('CSV')" @click="exportView('csv')">
-              <Download :size="13" /> {{ exporting === 'csv' ? '…' : 'CSV' }}
-            </button>
-            <button :disabled="!!exporting" :title="exportTitle('Excel')" @click="exportView('xlsx')">
-              <FileSpreadsheet :size="13" /> {{ exporting === 'xlsx' ? '…' : 'Excel' }}
-            </button>
-          </div>
-        </div>
-
-        <!-- the table, built on three areas: COLUMNS across the top, ROWS at the left,
-             MEASURES in the middle with the result under them -->
-        <div v-show="view === 'table'" class="xt">
-          <div class="xt-corner" aria-hidden="true" />
+      <!-- the table, built on three areas: COLUMNS across the top, ROWS at the left,
+           MEASURES in the middle with the result under them -->
+      <div v-show="view === 'table'" class="xt">
+        <div class="xt-corner" aria-hidden="true" />
+        <FieldShelf
+          area="cols" class="xt-cols" :title="$t('viewer.areaCols')" :hint="$t('viewer.areaColsHint')" :chips="colChips"
+          @place="(p, at) => onShelfPlace('cols', p, at)" @remove="(i) => shelfRemove('cols', i)"
+          @shift="(i, d) => shelfShift('cols', i, d)" @send="(i, to) => shelfSend('cols', i, to)"
+        ><template #icon><Columns3 :size="12" aria-hidden="true" /></template></FieldShelf>
+        <div class="xt-rows">
           <FieldShelf
-            area="cols" class="xt-cols" :title="$t('viewer.areaCols')" :hint="$t('viewer.areaColsHint')" :chips="colChips"
-            @place="(p, at) => onShelfPlace('cols', p, at)" @remove="(i) => shelfRemove('cols', i)"
-            @shift="(i, d) => shelfShift('cols', i, d)" @send="(i, to) => shelfSend('cols', i, to)"
-          ><template #icon><Columns3 :size="12" aria-hidden="true" /></template></FieldShelf>
-          <div class="xt-rows">
-            <FieldShelf
-              area="rows" vertical :title="$t('viewer.areaRows')" :hint="$t('viewer.areaRowsHint')" :chips="rowChips"
-              @place="(p, at) => onShelfPlace('rows', p, at)" @remove="(i) => shelfRemove('rows', i)"
-              @shift="(i, d) => shelfShift('rows', i, d)" @send="(i, to) => shelfSend('rows', i, to)"
-            ><template #icon><Rows3 :size="12" aria-hidden="true" /></template></FieldShelf>
-            <label v-if="pivotShown && chosen.length > 1" class="xt-outline" :title="$t('viewer.outlineHint')">
-              <input v-model="outline" type="checkbox" role="switch" /> {{ $t('viewer.outlineToggle') }}
-            </label>
-          </div>
-          <div class="xt-main" :class="{ empty: tableEmpty }">
-            <FieldShelf
-              area="measures" class="xt-meas" :title="$t('viewer.areaMeasures')" :hint="$t('viewer.areaMeasuresHint')" :chips="measureChips"
-              :funcs="measureFuncs" :note="mode === 'cross' && measures.length > 1 ? $t('viewer.crossOneMeasure') : undefined"
-              @place="(p, at) => onShelfPlace('measures', p, at)" @remove="(i) => shelfRemove('measures', i)"
-              @shift="(i, d) => shelfShift('measures', i, d)" @send="(i, to) => shelfSend('measures', i, to)" @func="setMeasureFunc"
-            ><template #icon><Sigma :size="12" aria-hidden="true" /></template></FieldShelf>
-            <!-- before the first field: what is there, and what the three areas make -->
-            <div v-if="tableEmpty" class="xt-empty">
-              <p v-if="error" class="err xt-empty-err" role="alert">{{ error }}</p>
-              <p class="xt-empty-title">{{ mode === 'needs-measure' ? $t('viewer.needsMeasure') : $t('viewer.emptyTitle') }}</p>
-              <p class="xt-empty-how muted">{{ $t('viewer.emptyHow') }}</p>
-              <p class="xt-empty-meta">
-                <template v-if="selectedDs?.rows != null">{{ $t('dataGrid.rows', { n: fmtx.count(selectedDs.rows) }) }} · </template>{{ $t('viewer.emptyFields', { n: fmtx.count(fields.length) }, fields.length) }}
-              </p>
-            </div>
-            <DataGrid
-              v-else
-              :result="gridResult"
-              :loading="loading && !gridResult"
-              :stale="loading && replacing && !!gridResult"
-              :pending-columns="firstCols"
-              :waiting="waitingCols"
-              :arrange="mode === 'detail' && !pivotShown"
-              :error="applied ? '' : error"
-              :summary="summaryRows"
-              summary-id="vw-summary"
-              :count="rowCount"
-              :profile="profile"
-              :profile-state="profileState"
-              :profile-error="profileError"
-              :profile-retry="profileRetry"
-              :profile-whole="billedByBytes || pivotShown ? profileWhole : undefined"
-              :column-detail="columnDetail"
-              :value-actions="valueActions"
-              :empty="$t('viewer.noDataHint')"
-              :label="$t('viewer.tableTab')"
-              @place="addField"
-              @shift="shiftField"
-              @remove="removeField"
-            />
-          </div>
+            area="rows" vertical :title="$t('viewer.areaRows')" :hint="$t('viewer.areaRowsHint')" :chips="rowChips"
+            @place="(p, at) => onShelfPlace('rows', p, at)" @remove="(i) => shelfRemove('rows', i)"
+            @shift="(i, d) => shelfShift('rows', i, d)" @send="(i, to) => shelfSend('rows', i, to)"
+          ><template #icon><Rows3 :size="12" aria-hidden="true" /></template></FieldShelf>
+          <label v-if="pivotShown && chosen.length > 1" class="xt-outline" :title="$t('viewer.outlineHint')">
+            <input v-model="outline" type="checkbox" role="switch" /> {{ $t('viewer.outlineToggle') }}
+          </label>
         </div>
+        <div class="xt-main" :class="{ empty: tableEmpty }">
+          <FieldShelf
+            area="measures" class="xt-meas" :title="$t('viewer.areaMeasures')" :hint="$t('viewer.areaMeasuresHint')" :chips="measureChips"
+            :funcs="measureFuncs" :note="mode === 'cross' && measures.length > 1 ? $t('viewer.crossOneMeasure') : undefined"
+            @place="(p, at) => onShelfPlace('measures', p, at)" @remove="(i) => shelfRemove('measures', i)"
+            @shift="(i, d) => shelfShift('measures', i, d)" @send="(i, to) => shelfSend('measures', i, to)" @func="setMeasureFunc"
+          ><template #icon><Sigma :size="12" aria-hidden="true" /></template></FieldShelf>
+          <!-- before the first field: what is there, and what the three areas make -->
+          <div v-if="tableEmpty" class="xt-empty">
+            <p v-if="error" class="err xt-empty-err" role="alert">{{ error }}</p>
+            <p class="xt-empty-title">{{ mode === 'needs-measure' ? $t('viewer.needsMeasure') : $t('viewer.emptyTitle') }}</p>
+            <p class="xt-empty-how muted">{{ $t('viewer.emptyHow') }}</p>
+            <p class="xt-empty-meta">
+              <template v-if="selectedDs?.rows != null">{{ $t('dataGrid.rows', { n: fmtx.count(selectedDs.rows) }) }} · </template>{{ $t('viewer.emptyFields', { n: fmtx.count(fields.length) }, fields.length) }}
+            </p>
+          </div>
+          <DataGrid
+            v-else
+            :result="gridResult"
+            :loading="loading && !gridResult"
+            :stale="loading && replacing && !!gridResult"
+            :pending-columns="firstCols"
+            :waiting="waitingCols"
+            :arrange="mode === 'detail' && !pivotShown"
+            :error="applied ? '' : error"
+            :summary="summaryRows"
+            summary-id="vw-summary"
+            :count="rowCount"
+            :profile="profile"
+            :profile-state="profileState"
+            :profile-error="profileError"
+            :profile-retry="profileRetry"
+            :profile-whole="billedByBytes || pivotShown ? profileWhole : undefined"
+            :column-detail="columnDetail"
+            :value-actions="valueActions"
+            :empty="$t('viewer.noDataHint')"
+            :label="$t('viewer.tableTab')"
+            @place="addField"
+            @shift="shiftField"
+            @remove="removeField"
+          />
+        </div>
+      </div>
 
-        <div v-if="chartSeen" v-show="view === 'chart'" class="chartwrap">
-          <ChartPanel ref="chartRef" :columns="chartCols" :query="chartQuery" :settings="chart" manual @update:settings="chart = $event" @placed="onChartPlaced" />
-        </div>
-      </section>
-    </div>
-   </div>
-  </AppShell>
+      <div v-if="chartSeen" v-show="view === 'chart'" class="chartwrap">
+        <ChartPanel ref="chartRef" :columns="chartCols" :query="chartQuery" :settings="chart" manual @update:settings="chart = $event" @placed="onChartPlaced" />
+      </div>
+    </section>
+  </div>
+ </div>
 </template>
 
 <style scoped src="~/assets/listpage.css"></style>

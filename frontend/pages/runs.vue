@@ -20,6 +20,8 @@ import { usePagedList } from '~/composables/usePagedList'
 import { groupRuns, runOpens, ingestMode, type IngestMode } from '~/composables/runGroups'
 import StreamEventsView from '~/components/streams/StreamEventsView.vue'
 
+definePageMeta({ layout: 'shell' })
+
 const { t, te } = useI18n()
 const fmtx = useFormat()
 const runsApi = useRuns()
@@ -103,122 +105,120 @@ const STATUSES = computed<{ value: 'FAILURE' | 'SUCCESS' | ''; label: string }[]
 </script>
 
 <template>
-  <AppShell>
-    <div class="page-head">
-      <h1><History :size="18" /> {{ $t('runs.title') }} <span class="muted count">{{ view === 'runs' ? total : streamTotal }}</span></h1>
-      <div class="head-actions">
-        <div v-roving.main.slide class="segmented" role="radiogroup" :aria-label="$t('runs.viewLabel')" data-view>
-          <button
-            v-for="v in VIEWS"
-            :key="v.value"
-            role="radio"
-            :class="{ on: view === v.value }"
-            :aria-checked="view === v.value"
-            @click="setView(v.value)"
-          >{{ v.label }}</button>
-        </div>
-        <div v-if="view === 'runs'" v-roving.main.slide class="segmented" role="radiogroup" :aria-label="$t('appKeys.statusFilter')">
-          <button
-            v-for="s in STATUSES"
-            :key="s.value || 'all'"
-            role="radio"
-            :class="{ on: status === s.value }"
-            :aria-checked="status === s.value"
-            @click="status = s.value"
-          >{{ s.label }}</button>
-        </div>
-        <span v-if="view === 'runs'" class="searchbox">
-          <Search :size="14" />
-          <input v-model="q" type="text" :placeholder="$t('runs.searchPlaceholder')" :aria-label="$t('runs.searchPlaceholder')" />
+  <div class="page-head">
+    <h1><History :size="18" /> {{ $t('runs.title') }} <span class="muted count">{{ view === 'runs' ? total : streamTotal }}</span></h1>
+    <div class="head-actions">
+      <div v-roving.main.slide class="segmented" role="radiogroup" :aria-label="$t('runs.viewLabel')" data-view>
+        <button
+          v-for="v in VIEWS"
+          :key="v.value"
+          role="radio"
+          :class="{ on: view === v.value }"
+          :aria-checked="view === v.value"
+          @click="setView(v.value)"
+        >{{ v.label }}</button>
+      </div>
+      <div v-if="view === 'runs'" v-roving.main.slide class="segmented" role="radiogroup" :aria-label="$t('appKeys.statusFilter')">
+        <button
+          v-for="s in STATUSES"
+          :key="s.value || 'all'"
+          role="radio"
+          :class="{ on: status === s.value }"
+          :aria-checked="status === s.value"
+          @click="status = s.value"
+        >{{ s.label }}</button>
+      </div>
+      <span v-if="view === 'runs'" class="searchbox">
+        <Search :size="14" />
+        <input v-model="q" type="text" :placeholder="$t('runs.searchPlaceholder')" :aria-label="$t('runs.searchPlaceholder')" />
+      </span>
+      <button v-if="view === 'runs'" class="mini" :title="$t('runs.refresh')" :aria-label="$t('runs.refresh')" @click="load()"><RefreshCw :size="14" /></button>
+    </div>
+  </div>
+
+  <StreamEventsView v-if="view === 'streams'" @total="streamTotal = $event" />
+
+  <template v-else>
+  <p v-if="error" class="err">{{ error }}</p>
+  <SkeletonRows v-else-if="loading" :rows="5" />
+  <p v-else-if="!items.length" class="muted">
+    {{ status === 'FAILURE'
+      ? (q ? $t('runs.noRunsFailedSearch') : $t('runs.noRunsFailed'))
+      : (q ? $t('runs.noRunsSearch') : $t('runs.noRunsAny')) }}
+  </p>
+
+  <div v-else v-rows="way" class="runs paged" :aria-busy="busy" data-tour="runs-list">
+    <div v-for="g in groups" :key="g.head.id" class="run" :class="{ open: !!shown(g) }">
+      <button class="run-row" :aria-expanded="!!shown(g)" @click="toggle(g)">
+        <ChevronRight :size="14" class="chev" :class="{ rot: !!shown(g) }" />
+        <span class="stpill" :class="g.head.status.toLowerCase()">{{ te(`runs.pill_${g.head.status}`) ? t(`runs.pill_${g.head.status}`) : g.head.status }}</span>
+        <span class="who">
+          <component :is="g.head.kind === 'ingest' ? Database : g.head.kind === 'compact' ? Combine : g.head.kind === 'sql' ? DatabaseSearch : g.head.kind === 'script' ? FileCode2 : g.head.kind === 'container' ? Container : g.head.kind === 'model' ? ChartScatter : g.head.kind === 'model_predict' ? Sparkles : g.head.kind === 'pushmail' ? Mail : g.head.flow_group_id ? Rows3 : Workflow" :size="13" />
+          {{ g.head.flow_name || g.head.sql_script_name || g.head.source_name || g.head.group_name || (g.head.kind === 'ingest' ? $t('runs.refreshDatasource') : $t('runs.runNumber', { id: g.head.id })) }}
+          <span v-if="g.head.kind === 'compact'" class="muted">· {{ $t('runs.compaction') }}</span>
+          <!-- a sync says it is one whatever its outcome; what an append added, only once it has -->
+          <template v-if="(g.head.kind === 'ingest' || !g.head.kind || g.head.kind === 'flow') && ingestMode(g.head.notes)">
+            <span v-if="ingestMode(g.head.notes)!.mode === 'sync'" class="muted">· {{ $t('runs.sync') }}</span>
+            <span v-else-if="g.head.status === 'SUCCESS'" class="muted">· {{ addedText(ingestMode(g.head.notes)!) }}</span>
+          </template>
+          <span v-if="g.head.kind === 'script' || g.head.kind === 'container' || g.head.kind === 'model' || g.head.kind === 'model_predict' || g.head.kind === 'pushmail'" class="muted">· {{ scriptLabel(g.head) }}</span>
         </span>
-        <button v-if="view === 'runs'" class="mini" :title="$t('runs.refresh')" :aria-label="$t('runs.refresh')" @click="load()"><RefreshCw :size="14" /></button>
-      </div>
-    </div>
-
-    <StreamEventsView v-if="view === 'streams'" @total="streamTotal = $event" />
-
-    <template v-else>
-    <p v-if="error" class="err">{{ error }}</p>
-    <SkeletonRows v-else-if="loading" :rows="5" />
-    <p v-else-if="!items.length" class="muted">
-      {{ status === 'FAILURE'
-        ? (q ? $t('runs.noRunsFailedSearch') : $t('runs.noRunsFailed'))
-        : (q ? $t('runs.noRunsSearch') : $t('runs.noRunsAny')) }}
-    </p>
-
-    <div v-else v-rows="way" class="runs paged" :aria-busy="busy" data-tour="runs-list">
-      <div v-for="g in groups" :key="g.head.id" class="run" :class="{ open: !!shown(g) }">
-        <button class="run-row" :aria-expanded="!!shown(g)" @click="toggle(g)">
-          <ChevronRight :size="14" class="chev" :class="{ rot: !!shown(g) }" />
-          <span class="stpill" :class="g.head.status.toLowerCase()">{{ te(`runs.pill_${g.head.status}`) ? t(`runs.pill_${g.head.status}`) : g.head.status }}</span>
-          <span class="who">
-            <component :is="g.head.kind === 'ingest' ? Database : g.head.kind === 'compact' ? Combine : g.head.kind === 'sql' ? DatabaseSearch : g.head.kind === 'script' ? FileCode2 : g.head.kind === 'container' ? Container : g.head.kind === 'model' ? ChartScatter : g.head.kind === 'model_predict' ? Sparkles : g.head.kind === 'pushmail' ? Mail : g.head.flow_group_id ? Rows3 : Workflow" :size="13" />
-            {{ g.head.flow_name || g.head.sql_script_name || g.head.source_name || g.head.group_name || (g.head.kind === 'ingest' ? $t('runs.refreshDatasource') : $t('runs.runNumber', { id: g.head.id })) }}
-            <span v-if="g.head.kind === 'compact'" class="muted">· {{ $t('runs.compaction') }}</span>
-            <!-- a sync says it is one whatever its outcome; what an append added, only once it has -->
-            <template v-if="(g.head.kind === 'ingest' || !g.head.kind || g.head.kind === 'flow') && ingestMode(g.head.notes)">
-              <span v-if="ingestMode(g.head.notes)!.mode === 'sync'" class="muted">· {{ $t('runs.sync') }}</span>
-              <span v-else-if="g.head.status === 'SUCCESS'" class="muted">· {{ addedText(ingestMode(g.head.notes)!) }}</span>
-            </template>
-            <span v-if="g.head.kind === 'script' || g.head.kind === 'container' || g.head.kind === 'model' || g.head.kind === 'model_predict' || g.head.kind === 'pushmail'" class="muted">· {{ scriptLabel(g.head) }}</span>
-          </span>
-          <span v-if="g.head.status === 'SUCCESS' && runNotes(g.head.notes)" class="msg run-note">
-            <TriangleAlert :size="12" /> {{ notesText(runNotes(g.head.notes)!, t) }}
-          </span>
-          <span v-else class="msg muted">
-            <!-- the same failure, several times in a row: once, with how many -->
-            <span v-if="g.runs.length > 1" class="times" :title="$t('runs.repeatedTitle', { n: g.runs.length })">{{ $t('runs.repeated', { n: g.runs.length }) }}<span class="sr-only"> {{ $t('runs.repeatedTitle', { n: g.runs.length }) }}</span></span>
-            {{ knownError(g.head.error, t) || (g.head.status === 'SUCCESS' ? '—' : '') }}
-          </span>
-          <span class="by muted" :class="{ sched: isScheduled(g.head) }" :title="isScheduled(g.head) ? $t('runs.triggeredByScheduler') : $t('runs.triggeredByName', { name: triggeredBy(g.head) })">
-            <component :is="isScheduled(g.head) ? CalendarClock : User" :size="12" />
-            {{ triggeredBy(g.head) }}
-          </span>
-          <span class="when muted">{{ g.runs.length > 1 ? $t('runs.last', { when: fmtDate(g.head.started_at) }) : fmtDate(g.head.started_at) }}</span>
-        </button>
-        <ExpandBody>
-        <div v-if="shown(g)" class="detail-fold">
-        <div v-for="r in [shown(g)!]" :key="g.head.id" class="detail">
-          <!-- the runs of the group: which one the detail below is of -->
-          <div v-if="g.runs.length > 1" class="same" role="group" :aria-label="$t('runs.sameFailure', { n: g.runs.length })">
-            <span class="muted">{{ $t('runs.sameFailure', { n: g.runs.length }) }}</span>
-            <button
-              v-for="m in g.runs" :key="m.id" type="button" class="same-run" :class="{ on: m.id === r.id }"
-              :aria-pressed="m.id === r.id" :title="$t('runs.runNumber', { id: m.id })" @click="expanded = m.id"
-            >{{ fmtDate(m.started_at) }}</button>
-          </div>
-          <div class="detail-head">
-            <div v-if="r.error" class="detail-summary">{{ knownError(r.error, t) }}</div>
-            <!-- the object to repair, when the row names one that still exists -->
-            <NuxtLink v-if="runOpens(r)" :to="runOpens(r)!.to" class="open-it">
-              {{ $t(`runs.open_${runOpens(r)!.what}`) }} <ArrowUpRight :size="13" aria-hidden="true" />
-            </NuxtLink>
-          </div>
-          <p v-if="r.status === 'SUCCESS' && runNotes(r.notes)?.duplicate_keys" class="run-note small">
-            {{ $t('placeholders.repeatedKeys', { n: runNotes(r.notes)!.duplicate_keys }) }}
-          </p>
-          <MissingValues
-            v-if="r.status === 'SUCCESS' && runNotes(r.notes)?.missing_count"
-            class="run-notes"
-            :missing="runNotes(r.notes)!.missing"
-            :count="runNotes(r.notes)!.missing_count"
-            :expansions="runNotes(r.notes)!.expansions"
-            :max="50"
-          />
-          <ScriptRunDetail v-if="r.kind === 'script' && r.script" :script="r.script" />
-          <ContainerRunDetail v-else-if="r.kind === 'container' && r.script" :info="r.script" />
-          <ModelRunDetail v-else-if="(r.kind === 'model' || r.kind === 'model_predict') && r.script" :script="r.script" />
-          <pre v-else-if="r.error_detail" class="trace">{{ r.error_detail }}</pre>
-          <p v-else-if="!(r.status === 'SUCCESS' && runNotes(r.notes))" class="muted small">{{ $t('runs.noDetail') }}</p>
+        <span v-if="g.head.status === 'SUCCESS' && runNotes(g.head.notes)" class="msg run-note">
+          <TriangleAlert :size="12" /> {{ notesText(runNotes(g.head.notes)!, t) }}
+        </span>
+        <span v-else class="msg muted">
+          <!-- the same failure, several times in a row: once, with how many -->
+          <span v-if="g.runs.length > 1" class="times" :title="$t('runs.repeatedTitle', { n: g.runs.length })">{{ $t('runs.repeated', { n: g.runs.length }) }}<span class="sr-only"> {{ $t('runs.repeatedTitle', { n: g.runs.length }) }}</span></span>
+          {{ knownError(g.head.error, t) || (g.head.status === 'SUCCESS' ? '—' : '') }}
+        </span>
+        <span class="by muted" :class="{ sched: isScheduled(g.head) }" :title="isScheduled(g.head) ? $t('runs.triggeredByScheduler') : $t('runs.triggeredByName', { name: triggeredBy(g.head) })">
+          <component :is="isScheduled(g.head) ? CalendarClock : User" :size="12" />
+          {{ triggeredBy(g.head) }}
+        </span>
+        <span class="when muted">{{ g.runs.length > 1 ? $t('runs.last', { when: fmtDate(g.head.started_at) }) : fmtDate(g.head.started_at) }}</span>
+      </button>
+      <ExpandBody>
+      <div v-if="shown(g)" class="detail-fold">
+      <div v-for="r in [shown(g)!]" :key="g.head.id" class="detail">
+        <!-- the runs of the group: which one the detail below is of -->
+        <div v-if="g.runs.length > 1" class="same" role="group" :aria-label="$t('runs.sameFailure', { n: g.runs.length })">
+          <span class="muted">{{ $t('runs.sameFailure', { n: g.runs.length }) }}</span>
+          <button
+            v-for="m in g.runs" :key="m.id" type="button" class="same-run" :class="{ on: m.id === r.id }"
+            :aria-pressed="m.id === r.id" :title="$t('runs.runNumber', { id: m.id })" @click="expanded = m.id"
+          >{{ fmtDate(m.started_at) }}</button>
         </div>
+        <div class="detail-head">
+          <div v-if="r.error" class="detail-summary">{{ knownError(r.error, t) }}</div>
+          <!-- the object to repair, when the row names one that still exists -->
+          <NuxtLink v-if="runOpens(r)" :to="runOpens(r)!.to" class="open-it">
+            {{ $t(`runs.open_${runOpens(r)!.what}`) }} <ArrowUpRight :size="13" aria-hidden="true" />
+          </NuxtLink>
         </div>
-        </ExpandBody>
+        <p v-if="r.status === 'SUCCESS' && runNotes(r.notes)?.duplicate_keys" class="run-note small">
+          {{ $t('placeholders.repeatedKeys', { n: runNotes(r.notes)!.duplicate_keys }) }}
+        </p>
+        <MissingValues
+          v-if="r.status === 'SUCCESS' && runNotes(r.notes)?.missing_count"
+          class="run-notes"
+          :missing="runNotes(r.notes)!.missing"
+          :count="runNotes(r.notes)!.missing_count"
+          :expansions="runNotes(r.notes)!.expansions"
+          :max="50"
+        />
+        <ScriptRunDetail v-if="r.kind === 'script' && r.script" :script="r.script" />
+        <ContainerRunDetail v-else-if="r.kind === 'container' && r.script" :info="r.script" />
+        <ModelRunDetail v-else-if="(r.kind === 'model' || r.kind === 'model_predict') && r.script" :script="r.script" />
+        <pre v-else-if="r.error_detail" class="trace">{{ r.error_detail }}</pre>
+        <p v-else-if="!(r.status === 'SUCCESS' && runNotes(r.notes))" class="muted small">{{ $t('runs.noDetail') }}</p>
       </div>
+      </div>
+      </ExpandBody>
     </div>
+  </div>
 
-    <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" />
-    </template>
-  </AppShell>
+  <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" />
+  </template>
 </template>
 
 <style scoped>

@@ -3,6 +3,8 @@
 // (AdminPanel hides the commands with its `canWrite`).
 import { computed, watchEffect } from 'vue'
 
+definePageMeta({ layout: 'shell' })
+
 const { user } = useAuth()
 const router = useRouter()
 
@@ -18,7 +20,5 @@ const canSee = computed(() => !!user.value?.is_superuser || !!user.value?.is_obs
 </script>
 
 <template>
-  <AppShell>
-    <AdminPanel v-if="canSee" />
-  </AppShell>
+  <AdminPanel v-if="canSee" />
 </template>

@@ -5,6 +5,8 @@
 import { computed, watchEffect } from 'vue'
 import { ExternalLink } from 'lucide-vue-next'
 
+definePageMeta({ layout: 'shell' })
+
 const { user } = useAuth()
 const router = useRouter()
 const config = useRuntimeConfig()
@@ -28,24 +30,22 @@ const grafanaHome = computed(() => config.public.grafanaUrl)
 </script>
 
 <template>
-  <AppShell>
-    <template v-if="canSee">
-      <div class="mon-head">
-        <p class="muted">
-          {{ $t('monitoring.liveMetrics') }}
-        </p>
-        <a v-if="canWrite" :href="grafanaHome" target="_blank" rel="noopener" class="ext">
-          <ExternalLink :size="13" /> {{ $t('monitoring.openGrafana') }}
-        </a>
-      </div>
-      <iframe
-        :src="dashboardUrl"
-        class="grafana"
-        :title="$t('monitoring.dashboardTitle')"
-        loading="lazy"
-      />
-    </template>
-  </AppShell>
+  <template v-if="canSee">
+    <div class="mon-head">
+      <p class="muted">
+        {{ $t('monitoring.liveMetrics') }}
+      </p>
+      <a v-if="canWrite" :href="grafanaHome" target="_blank" rel="noopener" class="ext">
+        <ExternalLink :size="13" /> {{ $t('monitoring.openGrafana') }}
+      </a>
+    </div>
+    <iframe
+      :src="dashboardUrl"
+      class="grafana"
+      :title="$t('monitoring.dashboardTitle')"
+      loading="lazy"
+    />
+  </template>
 </template>
 
 <style scoped>

@@ -17,6 +17,8 @@ import { useFormat } from '~/composables/useFormat'
 import { usePagedList } from '~/composables/usePagedList'
 import { starterDashboard, useDashboards, type DashboardRow, type DashboardSort } from '~/composables/useDashboards'
 
+definePageMeta({ layout: 'shell' })
+
 const api = useDashboards()
 const { t, locale } = useI18n()
 const toast = useToast()
@@ -127,101 +129,99 @@ function openRow(ev: MouseEvent, r: DashboardRow) {
 </script>
 
 <template>
-  <AppShell>
-    <div class="page-head">
-      <h1><LayoutDashboard :size="18" /> {{ $t('dashboardsTab.title') }} <span class="muted count">{{ total }}</span></h1>
-      <div class="head-actions">
-        <Select v-model="sort" :options="sortOptions" class="sortsel" :aria-label="$t('dashboardsTab.sortLabel')" />
-        <span class="searchbox"><Search :size="14" /><input v-model="q" type="text" :placeholder="$t('dashboardsTab.searchPlaceholder')" :aria-label="$t('dashboardsTab.searchPlaceholder')" /></span>
-        <button v-if="folderOptions.length" type="button" class="primary new-board" data-new-dashboard @click="openNew"><Plus :size="14" /> {{ $t('dashboardsTab.new') }}</button>
-      </div>
+  <div class="page-head">
+    <h1><LayoutDashboard :size="18" /> {{ $t('dashboardsTab.title') }} <span class="muted count">{{ total }}</span></h1>
+    <div class="head-actions">
+      <Select v-model="sort" :options="sortOptions" class="sortsel" :aria-label="$t('dashboardsTab.sortLabel')" />
+      <span class="searchbox"><Search :size="14" /><input v-model="q" type="text" :placeholder="$t('dashboardsTab.searchPlaceholder')" :aria-label="$t('dashboardsTab.searchPlaceholder')" /></span>
+      <button v-if="folderOptions.length" type="button" class="primary new-board" data-new-dashboard @click="openNew"><Plus :size="14" /> {{ $t('dashboardsTab.new') }}</button>
     </div>
+  </div>
 
-    <p v-if="error" class="err">{{ error }}</p>
-    <SkeletonRows v-else-if="loading || (!items.length && total)" :rows="5" />
-    <p v-else-if="!items.length && q" class="muted">{{ $t('dashboardsTab.noSearchResults') }}</p>
-    <div v-else-if="!items.length" class="empty">
-      <LayoutDashboard :size="22" class="empty-icon" />
-      <p class="empty-title">{{ $t('dashboardsTab.emptyTitle') }}</p>
-      <p class="muted">{{ $t('dashboardsTab.emptyHint') }}</p>
-      <NuxtLink to="/explore" class="btn-link"><FolderTree :size="14" /> {{ $t('dashboardsTab.emptyAction') }}</NuxtLink>
-    </div>
+  <p v-if="error" class="err">{{ error }}</p>
+  <SkeletonRows v-else-if="loading || (!items.length && total)" :rows="5" />
+  <p v-else-if="!items.length && q" class="muted">{{ $t('dashboardsTab.noSearchResults') }}</p>
+  <div v-else-if="!items.length" class="empty">
+    <LayoutDashboard :size="22" class="empty-icon" />
+    <p class="empty-title">{{ $t('dashboardsTab.emptyTitle') }}</p>
+    <p class="muted">{{ $t('dashboardsTab.emptyHint') }}</p>
+    <NuxtLink to="/explore" class="btn-link"><FolderTree :size="14" /> {{ $t('dashboardsTab.emptyAction') }}</NuxtLink>
+  </div>
 
-    <table v-else class="list">
-      <thead>
-        <tr>
-          <th>{{ $t('dashboardsTab.colDashboard') }}</th>
-          <th>{{ $t('dashboardsTab.colFolder') }}</th>
-          <th :title="$t('dashboardsTab.colReadersHint')">{{ $t('dashboardsTab.colReaders') }}</th>
-          <th>{{ $t('dashboardsTab.colLastOpened') }}</th>
-          <th>{{ $t('dashboardsTab.colChanged') }}</th>
-          <th><span class="sr-only">{{ $t('dashboardsTab.colActions') }}</span></th>
-        </tr>
-      </thead>
-      <tbody v-rows="way" class="paged" :aria-busy="busy">
-        <tr v-for="r in items" :key="r.id" class="row" @click="openRow($event, r)">
-          <td class="name">
-            <NuxtLink :to="viewerLink(r)" class="rowlink"><LayoutDashboard :size="14" /> {{ r.name }}</NuxtLink>
-            <div v-if="r.description" class="sub desc clamp">{{ r.description }}</div>
+  <table v-else class="list">
+    <thead>
+      <tr>
+        <th>{{ $t('dashboardsTab.colDashboard') }}</th>
+        <th>{{ $t('dashboardsTab.colFolder') }}</th>
+        <th :title="$t('dashboardsTab.colReadersHint')">{{ $t('dashboardsTab.colReaders') }}</th>
+        <th>{{ $t('dashboardsTab.colLastOpened') }}</th>
+        <th>{{ $t('dashboardsTab.colChanged') }}</th>
+        <th><span class="sr-only">{{ $t('dashboardsTab.colActions') }}</span></th>
+      </tr>
+    </thead>
+    <tbody v-rows="way" class="paged" :aria-busy="busy">
+      <tr v-for="r in items" :key="r.id" class="row" @click="openRow($event, r)">
+        <td class="name">
+          <NuxtLink :to="viewerLink(r)" class="rowlink"><LayoutDashboard :size="14" /> {{ r.name }}</NuxtLink>
+          <div v-if="r.description" class="sub desc clamp">{{ r.description }}</div>
+          <div class="sub meta">
+            {{ $t('dashboardsTab.tiles', { n: r.tiles }, r.tiles) }} · {{ $t('dashboardsTab.parameters', { n: r.parameters }, r.parameters) }}
+          </div>
+        </td>
+        <td class="muted folder"><Folder :size="13" /> {{ folderOf(r) }}</td>
+        <td class="readers">
+          <template v-if="r.people_30d">
+            <span class="heat" aria-hidden="true"><span :style="{ width: heat(r) }" /></span>
+            <span class="people">{{ $t('dashboardsTab.people', { n: fmtx.count(r.people_30d) }, r.people_30d) }}</span>
             <div class="sub meta">
-              {{ $t('dashboardsTab.tiles', { n: r.tiles }, r.tiles) }} · {{ $t('dashboardsTab.parameters', { n: r.parameters }, r.parameters) }}
+              {{ $t('dashboardsTab.opens', { n: fmtx.count(r.opens_30d) }, r.opens_30d) }} · {{ $t('dashboardsTab.ever', { n: fmtx.count(r.views_total) }) }}
             </div>
-          </td>
-          <td class="muted folder"><Folder :size="13" /> {{ folderOf(r) }}</td>
-          <td class="readers">
-            <template v-if="r.people_30d">
-              <span class="heat" aria-hidden="true"><span :style="{ width: heat(r) }" /></span>
-              <span class="people">{{ $t('dashboardsTab.people', { n: fmtx.count(r.people_30d) }, r.people_30d) }}</span>
-              <div class="sub meta">
-                {{ $t('dashboardsTab.opens', { n: fmtx.count(r.opens_30d) }, r.opens_30d) }} · {{ $t('dashboardsTab.ever', { n: fmtx.count(r.views_total) }) }}
-              </div>
-            </template>
-            <template v-else>
-              <span class="sub">{{ $t('dashboardsTab.noReaders') }}</span>
-              <div v-if="r.views_total" class="sub meta">{{ $t('dashboardsTab.ever', { n: fmtx.count(r.views_total) }) }}</div>
-            </template>
-          </td>
-          <td class="muted nowrap" :title="r.last_viewed_at ? fmtx.dateTime(r.last_viewed_at) : undefined">
-            {{ r.last_viewed_at ? fmtx.ago(r.last_viewed_at) : $t('dashboardsTab.neverOpened') }}
-          </td>
-          <td class="muted changed" :title="fmtx.dateTime(r.updated_at)">
-            <span class="nowrap">{{ fmtx.ago(r.updated_at) }}</span>
-            <div class="sub meta">
-              <span class="tag version">v{{ r.current_version }}</span>
-              <span v-if="r.owner_name"> {{ r.owner_name }}</span>
-            </div>
-          </td>
-          <td class="right">
-            <NuxtLink :to="viewerLink(r)" class="mini iconbtn" :title="$t('dashboardsTab.open')" :aria-label="`${$t('dashboardsTab.open')}: ${r.name}`"><Eye :size="13" /></NuxtLink>
-            <NuxtLink v-if="r.editable" :to="`/dashboard-design?id=${r.id}`" class="mini iconbtn" :title="$t('dashboardsTab.edit')" :aria-label="`${$t('dashboardsTab.edit')}: ${r.name}`"><PencilRuler :size="13" /></NuxtLink>
-          </td>
-        </tr>
-      </tbody>
-    </table>
+          </template>
+          <template v-else>
+            <span class="sub">{{ $t('dashboardsTab.noReaders') }}</span>
+            <div v-if="r.views_total" class="sub meta">{{ $t('dashboardsTab.ever', { n: fmtx.count(r.views_total) }) }}</div>
+          </template>
+        </td>
+        <td class="muted nowrap" :title="r.last_viewed_at ? fmtx.dateTime(r.last_viewed_at) : undefined">
+          {{ r.last_viewed_at ? fmtx.ago(r.last_viewed_at) : $t('dashboardsTab.neverOpened') }}
+        </td>
+        <td class="muted changed" :title="fmtx.dateTime(r.updated_at)">
+          <span class="nowrap">{{ fmtx.ago(r.updated_at) }}</span>
+          <div class="sub meta">
+            <span class="tag version">v{{ r.current_version }}</span>
+            <span v-if="r.owner_name"> {{ r.owner_name }}</span>
+          </div>
+        </td>
+        <td class="right">
+          <NuxtLink :to="viewerLink(r)" class="mini iconbtn" :title="$t('dashboardsTab.open')" :aria-label="`${$t('dashboardsTab.open')}: ${r.name}`"><Eye :size="13" /></NuxtLink>
+          <NuxtLink v-if="r.editable" :to="`/dashboard-design?id=${r.id}`" class="mini iconbtn" :title="$t('dashboardsTab.edit')" :aria-label="`${$t('dashboardsTab.edit')}: ${r.name}`"><PencilRuler :size="13" /></NuxtLink>
+        </td>
+      </tr>
+    </tbody>
+  </table>
 
-    <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" />
+  <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" />
 
-    <Modal :open="newOpen" :title="$t('dashboardsTab.newTitle')" :width="460" @close="newOpen = false">
-      <form id="new-dashboard" class="newform" @submit.prevent="createNew">
-        <label>
-          <span>{{ $t('dashboardsTab.newName') }}</span>
-          <input v-model="newName" type="text" maxlength="200" data-new-name />
-        </label>
-        <label>
-          <span>{{ $t('dashboardsTab.newFolder') }}</span>
-          <Select v-model="newFolder" :options="folderOptions" searchable :aria-label="$t('dashboardsTab.newFolder')" />
-        </label>
-        <p class="muted hint">{{ $t('dashboardsTab.newHint') }}</p>
-      </form>
-      <template #footer>
-        <span class="grow" />
-        <button type="button" @click="newOpen = false">{{ $t('reportDesigner.cancel') }}</button>
-        <button type="submit" form="new-dashboard" class="primary" :disabled="creating || !newName.trim() || newFolder == null">
-          <LoaderCircle v-if="creating" :size="14" class="spin" /> {{ $t('dashboardsTab.newCreate') }}
-        </button>
-      </template>
-    </Modal>
-  </AppShell>
+  <Modal :open="newOpen" :title="$t('dashboardsTab.newTitle')" :width="460" @close="newOpen = false">
+    <form id="new-dashboard" class="newform" @submit.prevent="createNew">
+      <label>
+        <span>{{ $t('dashboardsTab.newName') }}</span>
+        <input v-model="newName" type="text" maxlength="200" data-new-name />
+      </label>
+      <label>
+        <span>{{ $t('dashboardsTab.newFolder') }}</span>
+        <Select v-model="newFolder" :options="folderOptions" searchable :aria-label="$t('dashboardsTab.newFolder')" />
+      </label>
+      <p class="muted hint">{{ $t('dashboardsTab.newHint') }}</p>
+    </form>
+    <template #footer>
+      <span class="grow" />
+      <button type="button" @click="newOpen = false">{{ $t('reportDesigner.cancel') }}</button>
+      <button type="submit" form="new-dashboard" class="primary" :disabled="creating || !newName.trim() || newFolder == null">
+        <LoaderCircle v-if="creating" :size="14" class="spin" /> {{ $t('dashboardsTab.newCreate') }}
+      </button>
+    </template>
+  </Modal>
 </template>
 
 <style scoped src="~/assets/listpage.css" />

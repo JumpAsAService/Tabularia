@@ -21,6 +21,8 @@ import { runNotes, notesText, type RunNotes } from '~/composables/usePlaceholder
 import CopyMark from '~/components/ui/CopyMark.vue'
 import { useSaved } from '~/composables/useSaved'
 
+definePageMeta({ layout: 'shell' })
+
 const dsApi = useDatasources()
 const projectsApi = useProjects()
 const toast = useToast()
@@ -352,252 +354,250 @@ async function saveSchedule(cron: string) {
 </script>
 
 <template>
-  <AppShell>
-    <p class="sr-only" role="status">{{ announcement }}</p>
-    <div class="page-head">
-      <h1><Database :size="18" /> {{ $t('datasources.title') }} <span class="muted count">{{ total }}</span></h1>
-      <div class="head-actions">
-        <span class="searchbox"><Search :size="14" /><input v-model="q" type="text" :placeholder="$t('datasources.searchPlaceholder')" :aria-label="$t('datasources.searchPlaceholder')" /></span>
-      </div>
+  <p class="sr-only" role="status">{{ announcement }}</p>
+  <div class="page-head">
+    <h1><Database :size="18" /> {{ $t('datasources.title') }} <span class="muted count">{{ total }}</span></h1>
+    <div class="head-actions">
+      <span class="searchbox"><Search :size="14" /><input v-model="q" type="text" :placeholder="$t('datasources.searchPlaceholder')" :aria-label="$t('datasources.searchPlaceholder')" /></span>
     </div>
+  </div>
 
-    <p v-if="error" class="err">{{ error }}</p>
-    <SkeletonRows v-else-if="loading" :rows="4" />
-    <p v-else-if="!items.length" class="muted">
-      {{ q ? $t('datasources.noSearchResults') : $t('datasources.emptyState') }}
-    </p>
+  <p v-if="error" class="err">{{ error }}</p>
+  <SkeletonRows v-else-if="loading" :rows="4" />
+  <p v-else-if="!items.length" class="muted">
+    {{ q ? $t('datasources.noSearchResults') : $t('datasources.emptyState') }}
+  </p>
 
-    <div v-else v-rows="way" class="dsl paged" :aria-busy="busy" data-tour="datasources-list">
-      <div v-for="d in items" :id="`ds-${d.id}`" :key="d.id" :data-tour="`datasource-${d.id}`" class="ds" :class="{ open: expanded === d.id }">
-        <div class="ds-row">
-          <button class="ds-head" @click="toggle(d)">
-            <ChevronRight :size="14" class="chev" :class="{ rot: expanded === d.id }" />
-            <span class="dcell">
-            <span class="dname" :title="sourceLabel(d)">
-              <Database :size="14" /> {{ d.name }}
-              <span v-if="d.kind === 'database'" class="tag">{{ $t('datasources.tagDb') }}</span>
-              <span v-else-if="d.kind === 'flow'" class="tag">{{ $t('datasources.tagFlow') }}</span>
-              <span v-if="d.in_parts" class="tag in-parts" :title="$t('refreshMode.inPartsTitle')"><Layers :size="10" /> {{ $t('refreshMode.inParts') }}</span>
-              <ContractBadge :contract="d.contract" :size="15" />
-              <!-- documented in full: the assistant can query it without guessing. The same symbol as
-                   the Assistant item, so the link reads without explanations. -->
-              <span v-if="d.ai_ready" class="ready-badge" :title="$t('datasources.aiReadyHint')">
-                <Sparkles :size="11" /> {{ $t('datasources.aiReady') }}
-              </span>
-              <span v-else-if="describedCount(d)" class="desc-badge" :title="$t('columnDescriptions.heading')">
-                <BookText :size="11" /> {{ $t('columnDescriptions.counter', { n: describedCount(d), total: d.columns.length }) }}
-              </span>
+  <div v-else v-rows="way" class="dsl paged" :aria-busy="busy" data-tour="datasources-list">
+    <div v-for="d in items" :id="`ds-${d.id}`" :key="d.id" :data-tour="`datasource-${d.id}`" class="ds" :class="{ open: expanded === d.id }">
+      <div class="ds-row">
+        <button class="ds-head" @click="toggle(d)">
+          <ChevronRight :size="14" class="chev" :class="{ rot: expanded === d.id }" />
+          <span class="dcell">
+          <span class="dname" :title="sourceLabel(d)">
+            <Database :size="14" /> {{ d.name }}
+            <span v-if="d.kind === 'database'" class="tag">{{ $t('datasources.tagDb') }}</span>
+            <span v-else-if="d.kind === 'flow'" class="tag">{{ $t('datasources.tagFlow') }}</span>
+            <span v-if="d.in_parts" class="tag in-parts" :title="$t('refreshMode.inPartsTitle')"><Layers :size="10" /> {{ $t('refreshMode.inParts') }}</span>
+            <ContractBadge :contract="d.contract" :size="15" />
+            <!-- documented in full: the assistant can query it without guessing. The same symbol as
+                 the Assistant item, so the link reads without explanations. -->
+            <span v-if="d.ai_ready" class="ready-badge" :title="$t('datasources.aiReadyHint')">
+              <Sparkles :size="11" /> {{ $t('datasources.aiReady') }}
             </span>
-            <!-- where the import stands: under the name, where there is room in every language and
-                 which stays visible on the phone too -->
-            <span v-if="isImporting(d.id)" class="dprog">
-              <RunProgressText :run="ingestRuns[d.id]" :sr-label="$t('datasources.importingStatus')" />
+            <span v-else-if="describedCount(d)" class="desc-badge" :title="$t('columnDescriptions.heading')">
+              <BookText :size="11" /> {{ $t('columnDescriptions.counter', { n: describedCount(d), total: d.columns.length }) }}
             </span>
-            </span>
-            <span class="folder muted"><Folder :size="12" /> {{ folderName[d.project_id] ?? `#${d.project_id}` }}</span>
-            <span class="rows muted">
-              <template v-if="isImporting(d.id)">
-                <span class="okline" :title="$t('datasources.importingStatus')"><LoaderCircle :size="12" class="spin" /></span>
-              </template>
-              <template v-else-if="ingestRuns[d.id]?.status === 'FAILURE'">
-                <span class="koline" :title="knownError(ingestRuns[d.id].error, t)">{{ $t('datasources.importFailedStatus') }}</span>
-              </template>
-              <template v-else>
-                <span
-                  v-if="notesOf(d)"
-                  class="noteline"
-                  :title="notesText(notesOf(d)!, t)"
-                  :aria-label="notesText(notesOf(d)!, t)"
-                ><TriangleAlert :size="12" /></span>
-                {{ fmtx.count(d.rows) }}
-              </template>
-            </span>
-            <span class="when muted">{{ fmtDate(d.refreshed_at ?? d.updated_at) }}</span>
-          </button>
-          <div class="ds-actions">
-            <button
-              v-if="d.kind === 'database'"
-              class="mini"
-              :class="{ active: !!d.refresh_schedule }"
-              :title="$t('datasources.scheduleRefreshTitle')"
-              @click="openSchedule(d)"
-            ><CalendarClock :size="13" /></button>
-            <button
-              v-if="d.kind === 'database'"
-              class="mini"
-              :title="d.refresh_mode === 'append' || d.refresh_mode === 'delete_insert' ? $t('refreshMode.refreshNowTitle') : $t('datasources.refreshNowTitle')"
-              :disabled="isImporting(d.id)"
-              @click="refresh(d)"
-            ><RefreshCw :size="13" /></button>
-            <button
-              v-if="d.kind === 'database' && (d.refresh_mode === 'append' || d.refresh_mode === 'delete_insert')"
-              class="mini"
-              :title="$t('refreshMode.syncNowTitle')"
-              :aria-label="$t('refreshMode.syncNowTitle')"
-              :disabled="isImporting(d.id)"
-              @click="refresh(d, true)"
-            ><RefreshCcwDot :size="13" /></button>
-            <button class="mini" :title="$t('contracts.open')" :aria-label="$t('contracts.open')" @click="contractFor = d"><ScrollText :size="13" /></button>
-            <button class="mini danger" :title="$t('datasources.deleteTitle')" @click="remove(d)"><Trash2 :size="13" /></button>
-          </div>
-        </div>
-
-        <!-- opens and closes over a moment, like every expander of the app -->
-        <ExpandBody>
-        <div v-if="expanded === d.id" class="ds-detail">
-          <div v-if="d.refresh_schedule" class="muted sched">
-            <CalendarClock :size="11" /> <code>{{ d.refresh_schedule }}</code>
-            <span v-if="d.next_refresh_at"> {{ $t('datasources.nextRefresh', { date: fmtDate(d.next_refresh_at) }) }}</span>
-          </div>
-
-          <div v-if="notesOf(d)" class="ds-notes" role="note">
-            <p class="muted hint">{{ $t('placeholders.lastImportNotes') }}</p>
-            <p v-if="notesOf(d)!.duplicate_keys" class="hint">{{ $t('placeholders.repeatedKeys', { n: notesOf(d)!.duplicate_keys }) }}</p>
-            <MissingValues v-if="notesOf(d)!.missing_count" :missing="notesOf(d)!.missing" :count="notesOf(d)!.missing_count" :expansions="notesOf(d)!.expansions" />
-          </div>
-
-          <div class="section-title"><BookText :size="12" /> {{ $t('datasourceAbout.heading') }}</div>
-          <p class="muted hint">{{ $t('datasourceAbout.intro') }}</p>
-          <textarea
-            v-model="aboutDrafts[d.id]"
-            class="about"
-            rows="3"
-            :maxlength="MAX_ABOUT"
-            :placeholder="$t('datasourceAbout.placeholder')"
-            :aria-label="$t('datasourceAbout.heading')"
-          />
-
-          <div class="section-title"><BookText :size="12" /> {{ $t('columnDescriptions.heading') }}</div>
-          <p class="muted hint">{{ $t('columnDescriptions.intro') }} <strong>{{ d.name }}</strong>. {{ $t('columnDescriptions.introTail') }}</p>
-          <p v-if="!d.columns.length" class="muted">{{ $t('columnDescriptions.noColumns') }}</p>
-          <template v-else>
-            <div class="cd-table">
-              <div class="cd-row cd-headrow">
-                <span>{{ $t('columnDescriptions.colName') }}</span>
-                <span>{{ $t('columnDescriptions.colType') }}</span>
-                <span>{{ $t('columnDescriptions.colDescription') }}</span>
-              </div>
-              <div v-for="c in d.columns" :key="c.name" class="cd-row">
-                <code class="cd-name" :title="c.name">{{ c.name }}</code>
-                <span class="muted cd-type">{{ c.dtype }}</span>
-                <input
-                  v-model="drafts[d.id][c.name]"
-                  type="text"
-                  maxlength="2000"
-                  :placeholder="$t('columnDescriptions.placeholder')"
-                  :aria-label="`${$t('columnDescriptions.colDescription')}: ${c.name}`"
-                  @keyup.enter="saveDescriptions(d)"
-                />
-              </div>
-            </div>
-          </template>
-          <template v-if="canEditMode(d)">
-            <div class="section-title">
-              <RefreshCw :size="12" /> {{ $t('refreshMode.heading') }}
-              <HelpMark path="capabilities/incremental-datasources" :label="$t('refreshMode.helpLabel')">{{ $t('refreshMode.help') }}</HelpMark>
-            </div>
-            <div class="rm-choice" role="radiogroup" :aria-label="$t('refreshMode.heading')">
-              <label class="rm-opt">
-                <input v-model="modeDrafts[d.id]" type="radio" :name="`rm-${d.id}`" value="snapshot" />
-                <span><strong>{{ $t('refreshMode.whole') }}</strong> <span class="muted">{{ $t('refreshMode.wholeHint') }}</span></span>
-              </label>
-              <label class="rm-opt">
-                <input v-model="modeDrafts[d.id]" type="radio" :name="`rm-${d.id}`" value="append" :disabled="!cursorChoices(d).length && modeOf(d) !== 'append'" />
-                <span><strong>{{ $t('refreshMode.incremental') }}</strong> <span class="muted">{{ $t('refreshMode.incrementalHint') }}</span></span>
-              </label>
-              <label class="rm-opt">
-                <input v-model="modeDrafts[d.id]" type="radio" :name="`rm-${d.id}`" value="delete_insert" :disabled="!cursorChoices(d).length && modeOf(d) !== 'delete_insert'" />
-                <span><strong>{{ $t('refreshMode.deleteInsert') }}</strong> <span class="muted">{{ $t('refreshMode.deleteInsertHint') }}</span></span>
-              </label>
-            </div>
-            <p v-if="!d.columns.length" class="muted hint">{{ $t('refreshMode.noColumnsYet') }}</p>
-            <p v-else-if="!cursorChoices(d).length" class="muted hint">{{ $t('refreshMode.noCursorColumns') }}</p>
-            <template v-if="isIncremental(d)">
-              <label class="rm-cursor">
-                <span>{{ $t('refreshMode.cursor') }}</span>
-                <select v-model="cursorDrafts[d.id]" :aria-label="$t('refreshMode.cursor')">
-                  <option value="" disabled>{{ $t('refreshMode.cursorPlaceholder') }}</option>
-                  <option v-for="o in cursorOptions(d)" :key="o.name" :value="o.name">{{ o.name }}{{ o.gone ? ` (${$t('refreshMode.cursorGone')})` : '' }}</option>
-                </select>
-              </label>
-              <fieldset v-if="isDeleteInsert(d)" class="rm-keys">
-                <legend>{{ $t('refreshMode.keys') }}</legend>
-                <label v-for="c in matchKeyChoices(d)" :key="c.name" class="chk" :title="matchKeyBlocked(d, c) ? $t('refreshMode.keyUnfit') : undefined">
-                  <input
-                    type="checkbox"
-                    :checked="matchKeysOf(d).includes(c.name)"
-                    :disabled="matchKeyBlocked(d, c)"
-                    @change="toggleMatchKey(d, c.name)"
-                  />
-                  <span>{{ c.name }}</span>
-                  <span v-if="c.gone" class="muted">{{ $t('refreshMode.keyGone') }}</span>
-                  <span v-else-if="matchKeyBlocked(d, c)" class="muted">{{ $t('refreshMode.keyUnfitShort') }}</span>
-                  <span v-if="matchKeysOf(d).includes(c.name)" class="muted">#{{ matchKeysOf(d).indexOf(c.name) + 1 }}</span>
-                </label>
-              </fieldset>
-              <p v-if="modeIncomplete(d)" class="hint rm-need">{{ $t(isDeleteInsert(d) && cursorOf(d) ? 'refreshMode.keysNeeded' : 'refreshMode.cursorNeeded') }}</p>
-              <ul class="muted hint rm-warn">
-                <li>{{ $t(isDeleteInsert(d) ? 'refreshMode.warnCursorDeleteInsert' : 'refreshMode.warnCursor') }}</li>
-                <li v-if="isDeleteInsert(d)">{{ $t('refreshMode.warnKeys') }}</li>
-                <li>{{ $t('refreshMode.warnNull') }}</li>
-                <li>{{ $t('refreshMode.warnCompact') }}</li>
-              </ul>
+          </span>
+          <!-- where the import stands: under the name, where there is room in every language and
+               which stays visible on the phone too -->
+          <span v-if="isImporting(d.id)" class="dprog">
+            <RunProgressText :run="ingestRuns[d.id]" :sr-label="$t('datasources.importingStatus')" />
+          </span>
+          </span>
+          <span class="folder muted"><Folder :size="12" /> {{ folderName[d.project_id] ?? `#${d.project_id}` }}</span>
+          <span class="rows muted">
+            <template v-if="isImporting(d.id)">
+              <span class="okline" :title="$t('datasources.importingStatus')"><LoaderCircle :size="12" class="spin" /></span>
             </template>
-          </template>
-          <template v-if="canEditKeys(d)">
-            <div class="section-title"><ListOrdered :size="12" /> {{ $t('sortKeys.heading') }}</div>
-            <p class="muted hint">{{ d.columns.length ? $t('sortKeys.intro') : $t('sortKeys.introNoColumns') }}</p>
-            <div v-if="d.columns.length" class="sk-checks">
-              <label v-for="o in keyOptions(d)" :key="o.name" class="sk-chk" :class="{ 'sk-missing': o.missing }">
-                <input type="checkbox" :checked="draftKeys(d).includes(o.name)" @change="toggleKey(d, o.name)" />
-                <code :title="o.name">{{ o.name }}</code>
-                <span v-if="draftKeys(d).includes(o.name)" class="sk-pos">{{ draftKeys(d).indexOf(o.name) + 1 }}</span>
-                <span v-if="o.missing" class="sk-miss">{{ $t('sortKeys.missing') }}</span>
-              </label>
-            </div>
-            <input
-              v-else
-              v-model="keyText[d.id]"
-              type="text"
-              class="sk-text"
-              :placeholder="$t('sortKeys.placeholder')"
-              :aria-label="$t('sortKeys.heading')"
-            />
-            <p class="muted hint sk-now">
-              {{ draftKeys(d).length ? $t('sortKeys.current', { keys: draftKeys(d).join(', ') }) : $t('sortKeys.none') }}
-            </p>
-          </template>
-          <template v-else-if="d.kind === 'flow' && d.sort_keys?.length">
-            <div class="section-title"><ListOrdered :size="12" /> {{ $t('sortKeys.heading') }}</div>
-            <p class="muted hint">{{ $t('sortKeys.fromFlow', { keys: d.sort_keys.join(', ') }) }}</p>
-          </template>
-
-          <div class="cd-actions">
-            <span v-if="d.columns.length" class="muted">{{ $t('columnDescriptions.counter', { n: draftDescribed(d), total: d.columns.length }) }}</span>
-            <span class="spacer" />
-            <button v-if="isDirty(d)" :disabled="savingDescriptions === d.id" @click="resetDraft(d)">{{ $t('columnDescriptions.cancel') }}</button>
-            <button class="primary" :disabled="!isDirty(d) || modeIncomplete(d) || savingDescriptions === d.id" @click="saveDescriptions(d)">
-              <LoaderCircle v-if="savingDescriptions === d.id" :size="13" class="spin" /><CopyMark v-else-if="saved === d.id" done :size="13" /><Save v-else :size="13" /> {{ $t('columnDescriptions.save') }}
-            </button>
-          </div>
+            <template v-else-if="ingestRuns[d.id]?.status === 'FAILURE'">
+              <span class="koline" :title="knownError(ingestRuns[d.id].error, t)">{{ $t('datasources.importFailedStatus') }}</span>
+            </template>
+            <template v-else>
+              <span
+                v-if="notesOf(d)"
+                class="noteline"
+                :title="notesText(notesOf(d)!, t)"
+                :aria-label="notesText(notesOf(d)!, t)"
+              ><TriangleAlert :size="12" /></span>
+              {{ fmtx.count(d.rows) }}
+            </template>
+          </span>
+          <span class="when muted">{{ fmtDate(d.refreshed_at ?? d.updated_at) }}</span>
+        </button>
+        <div class="ds-actions">
+          <button
+            v-if="d.kind === 'database'"
+            class="mini"
+            :class="{ active: !!d.refresh_schedule }"
+            :title="$t('datasources.scheduleRefreshTitle')"
+            @click="openSchedule(d)"
+          ><CalendarClock :size="13" /></button>
+          <button
+            v-if="d.kind === 'database'"
+            class="mini"
+            :title="d.refresh_mode === 'append' || d.refresh_mode === 'delete_insert' ? $t('refreshMode.refreshNowTitle') : $t('datasources.refreshNowTitle')"
+            :disabled="isImporting(d.id)"
+            @click="refresh(d)"
+          ><RefreshCw :size="13" /></button>
+          <button
+            v-if="d.kind === 'database' && (d.refresh_mode === 'append' || d.refresh_mode === 'delete_insert')"
+            class="mini"
+            :title="$t('refreshMode.syncNowTitle')"
+            :aria-label="$t('refreshMode.syncNowTitle')"
+            :disabled="isImporting(d.id)"
+            @click="refresh(d, true)"
+          ><RefreshCcwDot :size="13" /></button>
+          <button class="mini" :title="$t('contracts.open')" :aria-label="$t('contracts.open')" @click="contractFor = d"><ScrollText :size="13" /></button>
+          <button class="mini danger" :title="$t('datasources.deleteTitle')" @click="remove(d)"><Trash2 :size="13" /></button>
         </div>
-        </ExpandBody>
       </div>
+
+      <!-- opens and closes over a moment, like every expander of the app -->
+      <ExpandBody>
+      <div v-if="expanded === d.id" class="ds-detail">
+        <div v-if="d.refresh_schedule" class="muted sched">
+          <CalendarClock :size="11" /> <code>{{ d.refresh_schedule }}</code>
+          <span v-if="d.next_refresh_at"> {{ $t('datasources.nextRefresh', { date: fmtDate(d.next_refresh_at) }) }}</span>
+        </div>
+
+        <div v-if="notesOf(d)" class="ds-notes" role="note">
+          <p class="muted hint">{{ $t('placeholders.lastImportNotes') }}</p>
+          <p v-if="notesOf(d)!.duplicate_keys" class="hint">{{ $t('placeholders.repeatedKeys', { n: notesOf(d)!.duplicate_keys }) }}</p>
+          <MissingValues v-if="notesOf(d)!.missing_count" :missing="notesOf(d)!.missing" :count="notesOf(d)!.missing_count" :expansions="notesOf(d)!.expansions" />
+        </div>
+
+        <div class="section-title"><BookText :size="12" /> {{ $t('datasourceAbout.heading') }}</div>
+        <p class="muted hint">{{ $t('datasourceAbout.intro') }}</p>
+        <textarea
+          v-model="aboutDrafts[d.id]"
+          class="about"
+          rows="3"
+          :maxlength="MAX_ABOUT"
+          :placeholder="$t('datasourceAbout.placeholder')"
+          :aria-label="$t('datasourceAbout.heading')"
+        />
+
+        <div class="section-title"><BookText :size="12" /> {{ $t('columnDescriptions.heading') }}</div>
+        <p class="muted hint">{{ $t('columnDescriptions.intro') }} <strong>{{ d.name }}</strong>. {{ $t('columnDescriptions.introTail') }}</p>
+        <p v-if="!d.columns.length" class="muted">{{ $t('columnDescriptions.noColumns') }}</p>
+        <template v-else>
+          <div class="cd-table">
+            <div class="cd-row cd-headrow">
+              <span>{{ $t('columnDescriptions.colName') }}</span>
+              <span>{{ $t('columnDescriptions.colType') }}</span>
+              <span>{{ $t('columnDescriptions.colDescription') }}</span>
+            </div>
+            <div v-for="c in d.columns" :key="c.name" class="cd-row">
+              <code class="cd-name" :title="c.name">{{ c.name }}</code>
+              <span class="muted cd-type">{{ c.dtype }}</span>
+              <input
+                v-model="drafts[d.id][c.name]"
+                type="text"
+                maxlength="2000"
+                :placeholder="$t('columnDescriptions.placeholder')"
+                :aria-label="`${$t('columnDescriptions.colDescription')}: ${c.name}`"
+                @keyup.enter="saveDescriptions(d)"
+              />
+            </div>
+          </div>
+        </template>
+        <template v-if="canEditMode(d)">
+          <div class="section-title">
+            <RefreshCw :size="12" /> {{ $t('refreshMode.heading') }}
+            <HelpMark path="capabilities/incremental-datasources" :label="$t('refreshMode.helpLabel')">{{ $t('refreshMode.help') }}</HelpMark>
+          </div>
+          <div class="rm-choice" role="radiogroup" :aria-label="$t('refreshMode.heading')">
+            <label class="rm-opt">
+              <input v-model="modeDrafts[d.id]" type="radio" :name="`rm-${d.id}`" value="snapshot" />
+              <span><strong>{{ $t('refreshMode.whole') }}</strong> <span class="muted">{{ $t('refreshMode.wholeHint') }}</span></span>
+            </label>
+            <label class="rm-opt">
+              <input v-model="modeDrafts[d.id]" type="radio" :name="`rm-${d.id}`" value="append" :disabled="!cursorChoices(d).length && modeOf(d) !== 'append'" />
+              <span><strong>{{ $t('refreshMode.incremental') }}</strong> <span class="muted">{{ $t('refreshMode.incrementalHint') }}</span></span>
+            </label>
+            <label class="rm-opt">
+              <input v-model="modeDrafts[d.id]" type="radio" :name="`rm-${d.id}`" value="delete_insert" :disabled="!cursorChoices(d).length && modeOf(d) !== 'delete_insert'" />
+              <span><strong>{{ $t('refreshMode.deleteInsert') }}</strong> <span class="muted">{{ $t('refreshMode.deleteInsertHint') }}</span></span>
+            </label>
+          </div>
+          <p v-if="!d.columns.length" class="muted hint">{{ $t('refreshMode.noColumnsYet') }}</p>
+          <p v-else-if="!cursorChoices(d).length" class="muted hint">{{ $t('refreshMode.noCursorColumns') }}</p>
+          <template v-if="isIncremental(d)">
+            <label class="rm-cursor">
+              <span>{{ $t('refreshMode.cursor') }}</span>
+              <select v-model="cursorDrafts[d.id]" :aria-label="$t('refreshMode.cursor')">
+                <option value="" disabled>{{ $t('refreshMode.cursorPlaceholder') }}</option>
+                <option v-for="o in cursorOptions(d)" :key="o.name" :value="o.name">{{ o.name }}{{ o.gone ? ` (${$t('refreshMode.cursorGone')})` : '' }}</option>
+              </select>
+            </label>
+            <fieldset v-if="isDeleteInsert(d)" class="rm-keys">
+              <legend>{{ $t('refreshMode.keys') }}</legend>
+              <label v-for="c in matchKeyChoices(d)" :key="c.name" class="chk" :title="matchKeyBlocked(d, c) ? $t('refreshMode.keyUnfit') : undefined">
+                <input
+                  type="checkbox"
+                  :checked="matchKeysOf(d).includes(c.name)"
+                  :disabled="matchKeyBlocked(d, c)"
+                  @change="toggleMatchKey(d, c.name)"
+                />
+                <span>{{ c.name }}</span>
+                <span v-if="c.gone" class="muted">{{ $t('refreshMode.keyGone') }}</span>
+                <span v-else-if="matchKeyBlocked(d, c)" class="muted">{{ $t('refreshMode.keyUnfitShort') }}</span>
+                <span v-if="matchKeysOf(d).includes(c.name)" class="muted">#{{ matchKeysOf(d).indexOf(c.name) + 1 }}</span>
+              </label>
+            </fieldset>
+            <p v-if="modeIncomplete(d)" class="hint rm-need">{{ $t(isDeleteInsert(d) && cursorOf(d) ? 'refreshMode.keysNeeded' : 'refreshMode.cursorNeeded') }}</p>
+            <ul class="muted hint rm-warn">
+              <li>{{ $t(isDeleteInsert(d) ? 'refreshMode.warnCursorDeleteInsert' : 'refreshMode.warnCursor') }}</li>
+              <li v-if="isDeleteInsert(d)">{{ $t('refreshMode.warnKeys') }}</li>
+              <li>{{ $t('refreshMode.warnNull') }}</li>
+              <li>{{ $t('refreshMode.warnCompact') }}</li>
+            </ul>
+          </template>
+        </template>
+        <template v-if="canEditKeys(d)">
+          <div class="section-title"><ListOrdered :size="12" /> {{ $t('sortKeys.heading') }}</div>
+          <p class="muted hint">{{ d.columns.length ? $t('sortKeys.intro') : $t('sortKeys.introNoColumns') }}</p>
+          <div v-if="d.columns.length" class="sk-checks">
+            <label v-for="o in keyOptions(d)" :key="o.name" class="sk-chk" :class="{ 'sk-missing': o.missing }">
+              <input type="checkbox" :checked="draftKeys(d).includes(o.name)" @change="toggleKey(d, o.name)" />
+              <code :title="o.name">{{ o.name }}</code>
+              <span v-if="draftKeys(d).includes(o.name)" class="sk-pos">{{ draftKeys(d).indexOf(o.name) + 1 }}</span>
+              <span v-if="o.missing" class="sk-miss">{{ $t('sortKeys.missing') }}</span>
+            </label>
+          </div>
+          <input
+            v-else
+            v-model="keyText[d.id]"
+            type="text"
+            class="sk-text"
+            :placeholder="$t('sortKeys.placeholder')"
+            :aria-label="$t('sortKeys.heading')"
+          />
+          <p class="muted hint sk-now">
+            {{ draftKeys(d).length ? $t('sortKeys.current', { keys: draftKeys(d).join(', ') }) : $t('sortKeys.none') }}
+          </p>
+        </template>
+        <template v-else-if="d.kind === 'flow' && d.sort_keys?.length">
+          <div class="section-title"><ListOrdered :size="12" /> {{ $t('sortKeys.heading') }}</div>
+          <p class="muted hint">{{ $t('sortKeys.fromFlow', { keys: d.sort_keys.join(', ') }) }}</p>
+        </template>
+
+        <div class="cd-actions">
+          <span v-if="d.columns.length" class="muted">{{ $t('columnDescriptions.counter', { n: draftDescribed(d), total: d.columns.length }) }}</span>
+          <span class="spacer" />
+          <button v-if="isDirty(d)" :disabled="savingDescriptions === d.id" @click="resetDraft(d)">{{ $t('columnDescriptions.cancel') }}</button>
+          <button class="primary" :disabled="!isDirty(d) || modeIncomplete(d) || savingDescriptions === d.id" @click="saveDescriptions(d)">
+            <LoaderCircle v-if="savingDescriptions === d.id" :size="13" class="spin" /><CopyMark v-else-if="saved === d.id" done :size="13" /><Save v-else :size="13" /> {{ $t('columnDescriptions.save') }}
+          </button>
+        </div>
+      </div>
+      </ExpandBody>
     </div>
+  </div>
 
-    <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" />
+  <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" />
 
-    <ContractDialog :open="contractFor !== null" :datasource="contractFor" @close="contractFor = null" @changed="load()" />
-    <ScheduleDialog
-      :open="!!scheduleFor"
-      :title="scheduleFor?.name ?? ''"
-      :subtitle="$t('datasources.scheduleSubtitle')"
-      :current="scheduleFor?.refresh_schedule ?? null"
-      :busy="savingSchedule"
-      @save="saveSchedule"
-      @cancel="scheduleFor = null"
-    />
-  </AppShell>
+  <ContractDialog :open="contractFor !== null" :datasource="contractFor" @close="contractFor = null" @changed="load()" />
+  <ScheduleDialog
+    :open="!!scheduleFor"
+    :title="scheduleFor?.name ?? ''"
+    :subtitle="$t('datasources.scheduleSubtitle')"
+    :current="scheduleFor?.refresh_schedule ?? null"
+    :busy="savingSchedule"
+    @save="saveSchedule"
+    @cancel="scheduleFor = null"
+  />
 </template>
 
 <style scoped src="~/assets/listpage.css" />

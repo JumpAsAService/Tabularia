@@ -27,6 +27,8 @@ import { bayesCompileCell, bayesFilterModels } from '~/composables/bayesModelsLi
 import { bayesFetchError } from '~/composables/bayesModelSave'
 import { bayesTemplates } from '~/composables/bayesTemplates'
 
+definePageMeta({ layout: 'shell' })
+
 const { t, te } = useI18n()
 // the trash (docs/capabilities/trash.md): the confirmation of a deletion says for how long an
 // administrator can take it back
@@ -211,188 +213,186 @@ async function remove () {
 </script>
 
 <template>
-  <AppShell>
-    <div class="st">
-      <div class="page-head">
-        <h1><Dices :size="18" aria-hidden="true" /> {{ t('nav.bayesModels') }} <span v-if="!loading && models.length" class="count">{{ models.length }}</span></h1>
-        <p class="intro">{{ t('bayesModels.list.intro') }}</p>
-      </div>
-      <SkeletonRows v-if="loading" :rows="6" />
-
-      <section v-else-if="!usable" class="card empty">
-        <h2 class="eh">{{ t('bayesModels.list.unavailableTitle') }}</h2>
-        <p>{{ onCompose ? t('bayesModels.list.unavailableCompose') : t('bayesModels.list.unavailable') }}</p>
-      </section>
-
-      <section v-else-if="failed" class="card empty">
-        <h2 class="eh">{{ t('bayesModels.list.loadFailedTitle') }}</h2>
-        <p>{{ t('bayesModels.list.failed', { error: failed }) }}</p>
-        <div class="acts2"><button type="button" @click="load">{{ t('bayesModels.list.retry') }}</button></div>
-      </section>
-
-      <section v-else-if="!models.length" class="card empty" :aria-label="t('bayesModels.list.emptyTitle')">
-        <h2 class="eh">{{ t('bayesModels.list.emptyTitle') }}</h2>
-        <p>{{ t('bayesModels.list.emptyWhat') }}</p>
-        <div class="fams">
-          <span v-for="f in families" :key="f.id"><b>{{ t(`bayesModels.list.familyShort_${f.id}`) }}</b> · {{ t('bayesModels.list.templatesCount', { n: f.n }) }}</span>
-          <span><b>{{ t('bayesModels.family_free') }}</b> · {{ t('bayesModels.list.fromScratch') }}</span>
-        </div>
-        <div class="acts2">
-          <button v-if="!choosing" ref="newButton" type="button" class="primary" @click="choosing = true"><Plus :size="14" aria-hidden="true" /> {{ t('bayesModels.list.new') }}</button>
-          <div v-else class="newsel">
-            <Select :model-value="null" :options="folderOptions" :placeholder="t('bayesModels.list.chooseFolder')" searchable auto-open @update:model-value="newIn" @close="closeChoosing" />
-          </div>
-          <button type="button" :aria-expanded="whatOpen" aria-controls="bm-what" @click="whatOpen = !whatOpen"><Info :size="14" aria-hidden="true" /> {{ t('bayesModels.list.what') }}</button>
-        </div>
-        <ExpandBody><div v-if="whatOpen" id="bm-what" class="what"><BayesGlossary /></div></ExpandBody>
-      </section>
-
-      <section v-else class="card">
-        <div class="sec-head">
-          <h2><Dices :size="15" aria-hidden="true" /> {{ t('bayesModels.list.seen') }} <span class="n">{{ models.length }}</span></h2>
-          <input v-if="models.length > 5" v-model="q" type="search" class="filter" :placeholder="t('bayesModels.list.filter')" :aria-label="t('bayesModels.list.filter')">
-          <div class="new">
-            <button v-if="!choosing" ref="newButton" type="button" class="primary" @click="choosing = true"><Plus :size="14" aria-hidden="true" /> {{ t('bayesModels.list.new') }}</button>
-            <Select v-else :model-value="null" :options="folderOptions" :placeholder="t('bayesModels.list.chooseFolder')" searchable auto-open @update:model-value="newIn" @close="closeChoosing" />
-          </div>
-        </div>
-        <div v-if="shown.length" class="tw">
-          <table class="rows">
-            <thead>
-              <tr>
-                <th>{{ t('bayesModels.list.colName') }}</th>
-                <th>{{ t('bayesModels.list.colFolder') }}</th>
-                <th :title="t('bayesModels.list.colFamilyHint')">{{ t('bayesModels.list.colFamily') }}</th>
-                <th>{{ t('bayesModels.list.colVersion') }}</th>
-                <th>{{ t('bayesModels.list.colUses') }}</th>
-                <th>{{ t('bayesModels.list.colCompile') }}</th>
-                <th>{{ t('bayesModels.list.colSaved') }}</th>
-                <th class="r"><span class="sr-only">{{ t('bayesModels.list.colActions') }}</span></th>
-              </tr>
-            </thead>
-            <tbody v-rows>
-              <tr v-for="m in shown" :key="m.id">
-                <td class="nmc">
-                  <div class="nm">
-                    <NuxtLink :to="`/bayes-model?id=${m.id}`" class="sname"><Dices :size="14" aria-hidden="true" /><span>{{ m.name }}</span></NuxtLink>
-                    <span v-if="m.description" class="desc">{{ m.description }}</span>
-                  </div>
-                </td>
-                <td class="muted fold">{{ folderPaths.pathOf(m.project_id) ?? '—' }}</td>
-                <td>
-                  <span class="fam"><b>{{ familyWords(m) }}</b><span :title="fromWords(m)">{{ fromWords(m) }}</span></span>
-                </td>
-                <td class="ver">v{{ m.current_version }}</td>
-                <td>
-                  <button v-if="m.uses > 0" type="button" class="uses" :aria-label="t('bayesModels.list.usesOpen', { n: m.uses, name: m.name })" @click="showUses(m)">
-                    <Workflow :size="13" aria-hidden="true" /><span>{{ t(m.uses === 1 ? 'bayesModels.list.usesOne' : 'bayesModels.list.usesMany', { n: m.uses }) }}</span>
-                  </button>
-                  <span v-else class="muted nowrap">{{ t('bayesModels.list.usesNone') }}</span>
-                </td>
-                <td>
-                  <span class="cs" :class="bayesCompileCell(m.compile).tone">
-                    <component :is="compileIcon(bayesCompileCell(m.compile).tone)" :size="14" :class="{ spin: m.compile.state === 'running' }" aria-hidden="true" />
-                    <span>
-                      {{ t(bayesCompileCell(m.compile).key) }}
-                      <small v-if="bayesCompileCell(m.compile).sub === 'at'">{{ t('bayesModels.list.since', { when: fmt.ago(m.compile.at) }) }}</small>
-                      <small v-else-if="bayesCompileCell(m.compile).sub === 'detail'">{{ m.compile.detail }}</small>
-                      <small v-else-if="bayesCompileCell(m.compile).sub === 'firstRun'">{{ t('bayesModels.list.firstRun') }}</small>
-                    </span>
-                  </span>
-                </td>
-                <td class="when">
-                  <time :datetime="m.updated_at" :title="fmt.dateTime(m.updated_at)">{{ fmt.ago(m.updated_at) }}</time>
-                  <span v-if="whoWords(m)">{{ whoWords(m) }}</span>
-                </td>
-                <td class="r">
-                  <span class="acts">
-                    <button
-                      type="button"
-                      class="mini"
-                      :disabled="!m.editable || busy === m.id"
-                      :aria-label="t('bayesModels.list.duplicate', { name: m.name })"
-                      :title="t('bayesModels.list.duplicateShort')"
-                      @click="duplicate(m)"
-                    >
-                      <LoaderCircle v-if="busy === m.id" :size="13" class="spin" aria-hidden="true" /><Copy v-else :size="13" aria-hidden="true" />
-                    </button>
-                    <NuxtLink :to="`/bayes-model?id=${m.id}#versions`" class="mini ilink" :aria-label="t('bayesModels.list.versions', { name: m.name })" :title="t('bayesModels.list.versionsShort')">
-                      <History :size="13" aria-hidden="true" />
-                    </NuxtLink>
-                    <button
-                      type="button"
-                      class="mini"
-                      aria-haspopup="menu"
-                      :aria-expanded="menu?.model.id === m.id"
-                      :aria-label="t('bayesModels.list.more', { name: m.name })"
-                      :title="t('bayesModels.list.moreShort')"
-                      @click="openMenu(m, $event)"
-                    >
-                      <Ellipsis :size="13" aria-hidden="true" />
-                    </button>
-                  </span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p v-else class="muted small">{{ t('bayesModels.list.noMatch', { q }) }}</p>
-        <p class="foot"><Info :size="13" aria-hidden="true" />{{ t('bayesModels.list.foot') }}</p>
-      </section>
+  <div class="st">
+    <div class="page-head">
+      <h1><Dices :size="18" aria-hidden="true" /> {{ t('nav.bayesModels') }} <span v-if="!loading && models.length" class="count">{{ models.length }}</span></h1>
+      <p class="intro">{{ t('bayesModels.list.intro') }}</p>
     </div>
+    <SkeletonRows v-if="loading" :rows="6" />
 
-    <RowMenu
-      :open="!!menu"
-      :x="menu?.x ?? 0"
-      :y="menu?.y ?? 0"
-      align="end"
-      :items="menuItems"
-      :by-key="menu?.byKey"
-      :label="menu ? t('bayesModels.list.more', { name: menu.model.name }) : ''"
-      @select="onMenu"
-      @close="menu = null"
-    />
+    <section v-else-if="!usable" class="card empty">
+      <h2 class="eh">{{ t('bayesModels.list.unavailableTitle') }}</h2>
+      <p>{{ onCompose ? t('bayesModels.list.unavailableCompose') : t('bayesModels.list.unavailable') }}</p>
+    </section>
 
-    <Modal :open="!!usesOf" :title="usesOf ? t('bayesModels.list.usesTitle', { name: usesOf.model.name }) : ''" :width="480" @close="usesOf = null">
-      <p v-if="!usesOf?.uses" class="mbody muted"><LoaderCircle :size="13" class="spin" aria-hidden="true" /> {{ t('bayesModels.list.loading') }}</p>
-      <template v-else>
-        <ul class="ulist">
-          <li v-for="f in usesOf.uses.flows" :key="`${f.flow_id}-${f.node_id}`">
-            <NuxtLink :to="`/editor?flow=${f.flow_id}`"><Workflow :size="13" aria-hidden="true" />{{ f.flow_name }}</NuxtLink>
-            <span class="muted">{{ t('bayesModels.list.pins', { n: f.version }) }}</span>
-          </li>
-        </ul>
-        <p v-if="usesOf.uses.hidden" class="mbody muted">{{ t('bayesModels.list.hiddenFlows', { n: usesOf.uses.hidden }) }}</p>
-      </template>
-    </Modal>
-    <Modal :open="!!renaming" :title="t('bayesModels.list.renameTitle')" :width="420" @close="renaming = null">
-      <label v-if="renaming" class="fld">
-        <span>{{ t('bayes.editor.store.name') }}</span>
-        <input v-model="renaming.name" type="text" maxlength="200" @keyup.enter="rename">
-      </label>
-      <template #footer>
-        <button type="button" @click="renaming = null">{{ t('bayes.editor.store.cancel') }}</button>
-        <button type="button" class="primary" :disabled="!renaming?.name.trim()" @click="rename">{{ t('bayesModels.list.rename') }}</button>
-      </template>
-    </Modal>
-    <Modal :open="!!moving" :title="t('bayesModels.list.moveTitle')" :width="420" @close="moving = null">
-      <div v-if="moving" class="fld">
-        <span>{{ t('bayes.editor.store.folder') }}</span>
-        <Select :model-value="moving.to" :options="folderOptions" searchable @update:model-value="(v: number) => { if (moving) moving.to = v }" />
+    <section v-else-if="failed" class="card empty">
+      <h2 class="eh">{{ t('bayesModels.list.loadFailedTitle') }}</h2>
+      <p>{{ t('bayesModels.list.failed', { error: failed }) }}</p>
+      <div class="acts2"><button type="button" @click="load">{{ t('bayesModels.list.retry') }}</button></div>
+    </section>
+
+    <section v-else-if="!models.length" class="card empty" :aria-label="t('bayesModels.list.emptyTitle')">
+      <h2 class="eh">{{ t('bayesModels.list.emptyTitle') }}</h2>
+      <p>{{ t('bayesModels.list.emptyWhat') }}</p>
+      <div class="fams">
+        <span v-for="f in families" :key="f.id"><b>{{ t(`bayesModels.list.familyShort_${f.id}`) }}</b> · {{ t('bayesModels.list.templatesCount', { n: f.n }) }}</span>
+        <span><b>{{ t('bayesModels.family_free') }}</b> · {{ t('bayesModels.list.fromScratch') }}</span>
       </div>
-      <template #footer>
-        <button type="button" @click="moving = null">{{ t('bayes.editor.store.cancel') }}</button>
-        <button type="button" class="primary" @click="move">{{ t('bayesModels.list.move') }}</button>
-      </template>
-    </Modal>
-    <Modal :open="!!deleting" :title="t('bayesModels.list.deleteTitle')" :width="440" @close="deleting = null">
-      <p class="mbody">{{ deleting ? withTrashNote(t('projectBrowser.confirmDeleteBayesModel', { name: deleting.name })) : '' }}</p>
-      <template #footer>
-        <button type="button" @click="deleting = null">{{ t('bayes.editor.store.cancel') }}</button>
-        <button type="button" class="danger" @click="remove"><Trash2 :size="14" aria-hidden="true" />{{ t('bayesModels.list.delete') }}</button>
-      </template>
-    </Modal>
-  </AppShell>
+      <div class="acts2">
+        <button v-if="!choosing" ref="newButton" type="button" class="primary" @click="choosing = true"><Plus :size="14" aria-hidden="true" /> {{ t('bayesModels.list.new') }}</button>
+        <div v-else class="newsel">
+          <Select :model-value="null" :options="folderOptions" :placeholder="t('bayesModels.list.chooseFolder')" searchable auto-open @update:model-value="newIn" @close="closeChoosing" />
+        </div>
+        <button type="button" :aria-expanded="whatOpen" aria-controls="bm-what" @click="whatOpen = !whatOpen"><Info :size="14" aria-hidden="true" /> {{ t('bayesModels.list.what') }}</button>
+      </div>
+      <ExpandBody><div v-if="whatOpen" id="bm-what" class="what"><BayesGlossary /></div></ExpandBody>
+    </section>
+
+    <section v-else class="card">
+      <div class="sec-head">
+        <h2><Dices :size="15" aria-hidden="true" /> {{ t('bayesModels.list.seen') }} <span class="n">{{ models.length }}</span></h2>
+        <input v-if="models.length > 5" v-model="q" type="search" class="filter" :placeholder="t('bayesModels.list.filter')" :aria-label="t('bayesModels.list.filter')">
+        <div class="new">
+          <button v-if="!choosing" ref="newButton" type="button" class="primary" @click="choosing = true"><Plus :size="14" aria-hidden="true" /> {{ t('bayesModels.list.new') }}</button>
+          <Select v-else :model-value="null" :options="folderOptions" :placeholder="t('bayesModels.list.chooseFolder')" searchable auto-open @update:model-value="newIn" @close="closeChoosing" />
+        </div>
+      </div>
+      <div v-if="shown.length" class="tw">
+        <table class="rows">
+          <thead>
+            <tr>
+              <th>{{ t('bayesModels.list.colName') }}</th>
+              <th>{{ t('bayesModels.list.colFolder') }}</th>
+              <th :title="t('bayesModels.list.colFamilyHint')">{{ t('bayesModels.list.colFamily') }}</th>
+              <th>{{ t('bayesModels.list.colVersion') }}</th>
+              <th>{{ t('bayesModels.list.colUses') }}</th>
+              <th>{{ t('bayesModels.list.colCompile') }}</th>
+              <th>{{ t('bayesModels.list.colSaved') }}</th>
+              <th class="r"><span class="sr-only">{{ t('bayesModels.list.colActions') }}</span></th>
+            </tr>
+          </thead>
+          <tbody v-rows>
+            <tr v-for="m in shown" :key="m.id">
+              <td class="nmc">
+                <div class="nm">
+                  <NuxtLink :to="`/bayes-model?id=${m.id}`" class="sname"><Dices :size="14" aria-hidden="true" /><span>{{ m.name }}</span></NuxtLink>
+                  <span v-if="m.description" class="desc">{{ m.description }}</span>
+                </div>
+              </td>
+              <td class="muted fold">{{ folderPaths.pathOf(m.project_id) ?? '—' }}</td>
+              <td>
+                <span class="fam"><b>{{ familyWords(m) }}</b><span :title="fromWords(m)">{{ fromWords(m) }}</span></span>
+              </td>
+              <td class="ver">v{{ m.current_version }}</td>
+              <td>
+                <button v-if="m.uses > 0" type="button" class="uses" :aria-label="t('bayesModels.list.usesOpen', { n: m.uses, name: m.name })" @click="showUses(m)">
+                  <Workflow :size="13" aria-hidden="true" /><span>{{ t(m.uses === 1 ? 'bayesModels.list.usesOne' : 'bayesModels.list.usesMany', { n: m.uses }) }}</span>
+                </button>
+                <span v-else class="muted nowrap">{{ t('bayesModels.list.usesNone') }}</span>
+              </td>
+              <td>
+                <span class="cs" :class="bayesCompileCell(m.compile).tone">
+                  <component :is="compileIcon(bayesCompileCell(m.compile).tone)" :size="14" :class="{ spin: m.compile.state === 'running' }" aria-hidden="true" />
+                  <span>
+                    {{ t(bayesCompileCell(m.compile).key) }}
+                    <small v-if="bayesCompileCell(m.compile).sub === 'at'">{{ t('bayesModels.list.since', { when: fmt.ago(m.compile.at) }) }}</small>
+                    <small v-else-if="bayesCompileCell(m.compile).sub === 'detail'">{{ m.compile.detail }}</small>
+                    <small v-else-if="bayesCompileCell(m.compile).sub === 'firstRun'">{{ t('bayesModels.list.firstRun') }}</small>
+                  </span>
+                </span>
+              </td>
+              <td class="when">
+                <time :datetime="m.updated_at" :title="fmt.dateTime(m.updated_at)">{{ fmt.ago(m.updated_at) }}</time>
+                <span v-if="whoWords(m)">{{ whoWords(m) }}</span>
+              </td>
+              <td class="r">
+                <span class="acts">
+                  <button
+                    type="button"
+                    class="mini"
+                    :disabled="!m.editable || busy === m.id"
+                    :aria-label="t('bayesModels.list.duplicate', { name: m.name })"
+                    :title="t('bayesModels.list.duplicateShort')"
+                    @click="duplicate(m)"
+                  >
+                    <LoaderCircle v-if="busy === m.id" :size="13" class="spin" aria-hidden="true" /><Copy v-else :size="13" aria-hidden="true" />
+                  </button>
+                  <NuxtLink :to="`/bayes-model?id=${m.id}#versions`" class="mini ilink" :aria-label="t('bayesModels.list.versions', { name: m.name })" :title="t('bayesModels.list.versionsShort')">
+                    <History :size="13" aria-hidden="true" />
+                  </NuxtLink>
+                  <button
+                    type="button"
+                    class="mini"
+                    aria-haspopup="menu"
+                    :aria-expanded="menu?.model.id === m.id"
+                    :aria-label="t('bayesModels.list.more', { name: m.name })"
+                    :title="t('bayesModels.list.moreShort')"
+                    @click="openMenu(m, $event)"
+                  >
+                    <Ellipsis :size="13" aria-hidden="true" />
+                  </button>
+                </span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-else class="muted small">{{ t('bayesModels.list.noMatch', { q }) }}</p>
+      <p class="foot"><Info :size="13" aria-hidden="true" />{{ t('bayesModels.list.foot') }}</p>
+    </section>
+  </div>
+
+  <RowMenu
+    :open="!!menu"
+    :x="menu?.x ?? 0"
+    :y="menu?.y ?? 0"
+    align="end"
+    :items="menuItems"
+    :by-key="menu?.byKey"
+    :label="menu ? t('bayesModels.list.more', { name: menu.model.name }) : ''"
+    @select="onMenu"
+    @close="menu = null"
+  />
+
+  <Modal :open="!!usesOf" :title="usesOf ? t('bayesModels.list.usesTitle', { name: usesOf.model.name }) : ''" :width="480" @close="usesOf = null">
+    <p v-if="!usesOf?.uses" class="mbody muted"><LoaderCircle :size="13" class="spin" aria-hidden="true" /> {{ t('bayesModels.list.loading') }}</p>
+    <template v-else>
+      <ul class="ulist">
+        <li v-for="f in usesOf.uses.flows" :key="`${f.flow_id}-${f.node_id}`">
+          <NuxtLink :to="`/editor?flow=${f.flow_id}`"><Workflow :size="13" aria-hidden="true" />{{ f.flow_name }}</NuxtLink>
+          <span class="muted">{{ t('bayesModels.list.pins', { n: f.version }) }}</span>
+        </li>
+      </ul>
+      <p v-if="usesOf.uses.hidden" class="mbody muted">{{ t('bayesModels.list.hiddenFlows', { n: usesOf.uses.hidden }) }}</p>
+    </template>
+  </Modal>
+  <Modal :open="!!renaming" :title="t('bayesModels.list.renameTitle')" :width="420" @close="renaming = null">
+    <label v-if="renaming" class="fld">
+      <span>{{ t('bayes.editor.store.name') }}</span>
+      <input v-model="renaming.name" type="text" maxlength="200" @keyup.enter="rename">
+    </label>
+    <template #footer>
+      <button type="button" @click="renaming = null">{{ t('bayes.editor.store.cancel') }}</button>
+      <button type="button" class="primary" :disabled="!renaming?.name.trim()" @click="rename">{{ t('bayesModels.list.rename') }}</button>
+    </template>
+  </Modal>
+  <Modal :open="!!moving" :title="t('bayesModels.list.moveTitle')" :width="420" @close="moving = null">
+    <div v-if="moving" class="fld">
+      <span>{{ t('bayes.editor.store.folder') }}</span>
+      <Select :model-value="moving.to" :options="folderOptions" searchable @update:model-value="(v: number) => { if (moving) moving.to = v }" />
+    </div>
+    <template #footer>
+      <button type="button" @click="moving = null">{{ t('bayes.editor.store.cancel') }}</button>
+      <button type="button" class="primary" @click="move">{{ t('bayesModels.list.move') }}</button>
+    </template>
+  </Modal>
+  <Modal :open="!!deleting" :title="t('bayesModels.list.deleteTitle')" :width="440" @close="deleting = null">
+    <p class="mbody">{{ deleting ? withTrashNote(t('projectBrowser.confirmDeleteBayesModel', { name: deleting.name })) : '' }}</p>
+    <template #footer>
+      <button type="button" @click="deleting = null">{{ t('bayes.editor.store.cancel') }}</button>
+      <button type="button" class="danger" @click="remove"><Trash2 :size="14" aria-hidden="true" />{{ t('bayesModels.list.delete') }}</button>
+    </template>
+  </Modal>
 </template>
 
 <style scoped>

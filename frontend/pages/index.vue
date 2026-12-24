@@ -38,6 +38,8 @@ import {
   type HomeAnswer, type HomeWidget,
 } from '~/composables/homeLayout'
 
+definePageMeta({ layout: 'shell' })
+
 const { t } = useI18n()
 const { confirmAction } = useConfirm()
 const { apiFetch } = useApiClient()
@@ -338,90 +340,88 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <AppShell>
-    <BannerBar />
-    <div class="home" data-tour="home-widgets" @keydown.capture="lastInput(true)" @pointerdown.capture="lastInput(false)" @keydown="onPageKey">
-      <header class="home-head">
-        <div class="hello">
-          <h1>{{ greeting }}</h1>
-          <p class="today">{{ today }}</p>
-        </div>
-        <span class="status" role="status">
-          <template v-if="editing">{{ saving === 'saving' ? $t('home.saving') : saving === 'saved' ? $t('home.saved') : saving === 'failed' ? $t('home.saveFailed') : '' }}</template>
-        </span>
-        <template v-if="state === 'ready'">
-          <template v-if="editing">
-            <div ref="addWrap" class="addwrap">
-              <button ref="addBtn" type="button" :aria-expanded="catalogue" aria-controls="home-catalogue" @click="catalogue = !catalogue">
-                <Plus :size="14" aria-hidden="true" /> {{ $t('home.add') }}
+  <BannerBar />
+  <div class="home" data-tour="home-widgets" @keydown.capture="lastInput(true)" @pointerdown.capture="lastInput(false)" @keydown="onPageKey">
+    <header class="home-head">
+      <div class="hello">
+        <h1>{{ greeting }}</h1>
+        <p class="today">{{ today }}</p>
+      </div>
+      <span class="status" role="status">
+        <template v-if="editing">{{ saving === 'saving' ? $t('home.saving') : saving === 'saved' ? $t('home.saved') : saving === 'failed' ? $t('home.saveFailed') : '' }}</template>
+      </span>
+      <template v-if="state === 'ready'">
+        <template v-if="editing">
+          <div ref="addWrap" class="addwrap">
+            <button ref="addBtn" type="button" :aria-expanded="catalogue" aria-controls="home-catalogue" @click="catalogue = !catalogue">
+              <Plus :size="14" aria-hidden="true" /> {{ $t('home.add') }}
+            </button>
+            <div v-if="catalogue" id="home-catalogue" class="menu">
+              <button v-for="type in available" :key="type" type="button" class="menu-item" :data-tone="TONES[type]" @click="add(type)">
+                <span class="chip" aria-hidden="true"><component :is="ICONS[type]" :size="14" /></span>
+                <span class="mi-text">
+                  <span class="mi-name">{{ $t(`home.widgets.${type}`) }}</span>
+                  <span class="mi-what">{{ $t(`home.about.${type}`) }}</span>
+                </span>
               </button>
-              <div v-if="catalogue" id="home-catalogue" class="menu">
-                <button v-for="type in available" :key="type" type="button" class="menu-item" :data-tone="TONES[type]" @click="add(type)">
-                  <span class="chip" aria-hidden="true"><component :is="ICONS[type]" :size="14" /></span>
-                  <span class="mi-text">
-                    <span class="mi-name">{{ $t(`home.widgets.${type}`) }}</span>
-                    <span class="mi-what">{{ $t(`home.about.${type}`) }}</span>
-                  </span>
-                </button>
-              </div>
             </div>
-            <button type="button" :disabled="!canUndo" :title="$t('home.undo')" :aria-label="$t('home.undo')" @click="undo"><Undo2 :size="14" aria-hidden="true" /></button>
-            <button type="button" :disabled="!canRedo" :title="$t('home.redo')" :aria-label="$t('home.redo')" @click="redo"><Redo2 :size="14" aria-hidden="true" /></button>
-            <button type="button" :disabled="isDefault" @click="reset"><RotateCcw :size="14" aria-hidden="true" /> {{ $t('home.reset') }}</button>
-            <button type="button" class="primary" @click="done"><Check :size="14" aria-hidden="true" /> {{ $t('home.done') }}</button>
-          </template>
-          <button v-else-if="width === 'wide'" type="button" class="custom" @click="customise"><Settings2 :size="14" aria-hidden="true" /> {{ $t('home.customise') }}</button>
-        </template>
-      </header>
-      <HomePulse v-if="state === 'ready' && !editing" />
-      <p v-if="editing" class="help">{{ $t('home.editHelp') }}</p>
-      <p class="sr-only" aria-live="polite">{{ said }}</p>
-
-      <p v-if="state === 'loading'" v-skeleton class="msg" aria-busy="true"><span class="sk" style="width: 240px" /></p>
-      <p v-else-if="state === 'failed'" class="msg" role="alert">
-        {{ $t('home.loadFailed') }} <button type="button" @click="load">{{ $t('home.retry') }}</button>
-      </p>
-      <div v-else-if="!widgets.length" class="empty">
-        <p>{{ $t('home.empty') }}</p>
-        <button v-if="!editing && width === 'wide'" type="button" class="primary" @click="customise">{{ $t('home.customise') }}</button>
-      </div>
-
-      <div v-else ref="board" class="board" :class="{ editing }" :style="gridStyle">
-        <section
-          v-for="p in placed"
-          :key="p.id"
-          class="hw"
-          :class="{ selected: editing && selected === p.id, dragging: dragging === p.id }"
-          :data-widget="p.id"
-          :data-type="byId.get(p.id)!.type"
-          :data-tone="TONES[byId.get(p.id)!.type]"
-          :aria-labelledby="`hw-${p.id}`"
-          :aria-describedby="editing ? 'home-keys' : undefined"
-          :tabindex="editing ? 0 : undefined"
-          :style="width === 'narrow' ? undefined : { gridColumn: `${p.x + 1} / span ${p.w}`, gridRow: `${p.y + 1} / span ${p.h}` }"
-          @focus="selected = p.id"
-          @keydown="onWidgetKey($event, byId.get(p.id)!)"
-        >
-          <header class="hw-head" @pointerdown="begin($event, byId.get(p.id)!, 'move')">
-            <GripVertical v-if="editing" :size="14" class="grip" aria-hidden="true" />
-            <span class="chip" aria-hidden="true"><component :is="ICONS[byId.get(p.id)!.type]" :size="13" /></span>
-            <h2 :id="`hw-${p.id}`">{{ nameOf(byId.get(p.id)!) }}</h2>
-            <template v-if="editing">
-              <button v-if="!NO_OPTIONS.has(byId.get(p.id)!.type)" type="button" class="tool" :title="$t('home.options')" :aria-label="$t('home.optionsOf', { name: nameOf(byId.get(p.id)!) })" @click="optionsOf = byId.get(p.id)!"><Settings2 :size="14" aria-hidden="true" /></button>
-              <button type="button" class="tool" :title="$t('home.remove')" :aria-label="$t('home.removeOf', { name: nameOf(byId.get(p.id)!) })" @click="remove(byId.get(p.id)!)"><X :size="14" aria-hidden="true" /></button>
-            </template>
-          </header>
-          <!-- while arranging, the widget's own links are out of reach: a press moves it -->
-          <div class="hw-body" :inert="editing">
-            <component :is="FACES[byId.get(p.id)!.type]" :options="byId.get(p.id)!.options" />
           </div>
-          <span v-if="editing" class="hw-resize" aria-hidden="true" @pointerdown="begin($event, byId.get(p.id)!, 'resize')" />
-        </section>
-      </div>
-      <p v-if="editing" id="home-keys" class="sr-only">{{ $t('home.keys') }}</p>
+          <button type="button" :disabled="!canUndo" :title="$t('home.undo')" :aria-label="$t('home.undo')" @click="undo"><Undo2 :size="14" aria-hidden="true" /></button>
+          <button type="button" :disabled="!canRedo" :title="$t('home.redo')" :aria-label="$t('home.redo')" @click="redo"><Redo2 :size="14" aria-hidden="true" /></button>
+          <button type="button" :disabled="isDefault" @click="reset"><RotateCcw :size="14" aria-hidden="true" /> {{ $t('home.reset') }}</button>
+          <button type="button" class="primary" @click="done"><Check :size="14" aria-hidden="true" /> {{ $t('home.done') }}</button>
+        </template>
+        <button v-else-if="width === 'wide'" type="button" class="custom" @click="customise"><Settings2 :size="14" aria-hidden="true" /> {{ $t('home.customise') }}</button>
+      </template>
+    </header>
+    <HomePulse v-if="state === 'ready' && !editing" />
+    <p v-if="editing" class="help">{{ $t('home.editHelp') }}</p>
+    <p class="sr-only" aria-live="polite">{{ said }}</p>
+
+    <p v-if="state === 'loading'" v-skeleton class="msg" aria-busy="true"><span class="sk" style="width: 240px" /></p>
+    <p v-else-if="state === 'failed'" class="msg" role="alert">
+      {{ $t('home.loadFailed') }} <button type="button" @click="load">{{ $t('home.retry') }}</button>
+    </p>
+    <div v-else-if="!widgets.length" class="empty">
+      <p>{{ $t('home.empty') }}</p>
+      <button v-if="!editing && width === 'wide'" type="button" class="primary" @click="customise">{{ $t('home.customise') }}</button>
     </div>
-    <HomeOptions :widget="optionsOf" @save="saveOptions" @close="optionsOf = null" />
-  </AppShell>
+
+    <div v-else ref="board" class="board" :class="{ editing }" :style="gridStyle">
+      <section
+        v-for="p in placed"
+        :key="p.id"
+        class="hw"
+        :class="{ selected: editing && selected === p.id, dragging: dragging === p.id }"
+        :data-widget="p.id"
+        :data-type="byId.get(p.id)!.type"
+        :data-tone="TONES[byId.get(p.id)!.type]"
+        :aria-labelledby="`hw-${p.id}`"
+        :aria-describedby="editing ? 'home-keys' : undefined"
+        :tabindex="editing ? 0 : undefined"
+        :style="width === 'narrow' ? undefined : { gridColumn: `${p.x + 1} / span ${p.w}`, gridRow: `${p.y + 1} / span ${p.h}` }"
+        @focus="selected = p.id"
+        @keydown="onWidgetKey($event, byId.get(p.id)!)"
+      >
+        <header class="hw-head" @pointerdown="begin($event, byId.get(p.id)!, 'move')">
+          <GripVertical v-if="editing" :size="14" class="grip" aria-hidden="true" />
+          <span class="chip" aria-hidden="true"><component :is="ICONS[byId.get(p.id)!.type]" :size="13" /></span>
+          <h2 :id="`hw-${p.id}`">{{ nameOf(byId.get(p.id)!) }}</h2>
+          <template v-if="editing">
+            <button v-if="!NO_OPTIONS.has(byId.get(p.id)!.type)" type="button" class="tool" :title="$t('home.options')" :aria-label="$t('home.optionsOf', { name: nameOf(byId.get(p.id)!) })" @click="optionsOf = byId.get(p.id)!"><Settings2 :size="14" aria-hidden="true" /></button>
+            <button type="button" class="tool" :title="$t('home.remove')" :aria-label="$t('home.removeOf', { name: nameOf(byId.get(p.id)!) })" @click="remove(byId.get(p.id)!)"><X :size="14" aria-hidden="true" /></button>
+          </template>
+        </header>
+        <!-- while arranging, the widget's own links are out of reach: a press moves it -->
+        <div class="hw-body" :inert="editing">
+          <component :is="FACES[byId.get(p.id)!.type]" :options="byId.get(p.id)!.options" />
+        </div>
+        <span v-if="editing" class="hw-resize" aria-hidden="true" @pointerdown="begin($event, byId.get(p.id)!, 'resize')" />
+      </section>
+    </div>
+    <p v-if="editing" id="home-keys" class="sr-only">{{ $t('home.keys') }}</p>
+  </div>
+  <HomeOptions :widget="optionsOf" @save="saveOptions" @close="optionsOf = null" />
 </template>
 
 <style scoped>

@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 
 register('./alias-hooks.mjs', import.meta.url)
 const M = await import('../composables/slideMark.ts')
@@ -29,22 +29,29 @@ test('a colour that would hide the words is told from a tint, as each browser wr
   for (const c of ['rgb(20, 25, 38)', 'rgba(20, 25, 38, 1)', 'color(srgb 0.1 0.2 0.3)']) assert.equal(M.seeThrough(c), false, c)
 })
 
-test('the top bar: the mark waits for the page the press leads to, and for no other', () => {
-  globalThis.window = { matchMedia: () => ({ matches: false }) }
-  const link = { pathname: '/runs' }
-  const on = { getBoundingClientRect: () => ({ left: 1, top: 2, width: 3, height: 4 }) }
-  const press = (more = {}) => ({ button: 0, target: { closest: () => link }, currentTarget: { querySelector: () => on }, ...more })
-  let asked = 0
+test('the top bar: a press of the pointer slides the mark, once; a key or reduced motion does not', () => {
+  let reduced = false, asked = 0
+  globalThis.window = { matchMedia: () => ({ matches: reduced }) }
   const bar = { querySelector: () => { asked++; return null } }
-  const slid = (e, path, byPointer = true) => { asked = 0; if (byPointer) M.pointBar(); M.leaveBar(e); M.arriveBar(bar, path); return asked > 0 }
-  assert.equal(slid(press(), '/runs'), true)
-  M.arriveBar(bar, '/runs'); assert.equal(asked, 2) // once: the next bar has nothing to take over
-  assert.equal(slid(press(), '/flows'), false) // the page changed its mind (a redirect)
-  assert.equal(slid(press({ detail: 1 }), '/runs', false), false) // Enter on the link: Firefox counts it as one click
-  for (const k of ['ctrlKey', 'metaKey', 'shiftKey', 'altKey']) assert.equal(slid(press({ [k]: true }), '/runs'), false, k) // a new tab
-  assert.equal(slid(press({ currentTarget: { querySelector: () => null } }), '/runs'), false) // from the Home: no link is on
-  assert.equal(slid(press({ target: { closest: () => null } }), '/runs'), false) // a menu's button
+  const slid = (press = true) => { asked = 0; if (press) M.pointBar(); M.slideBar(bar, { left: 1, top: 2, width: 3, height: 4 }, {}); return asked > 0 }
+  assert.equal(slid(), true)
+  assert.equal(slid(false), false) // the press has been used: «g» and a letter, or the browser's Back
+  reduced = true
+  assert.equal(slid(), false)
   delete globalThis.window
+})
+
+test('one bar for every page: a page asks for the shell, and none wraps itself in it', () => {
+  const walk = (dir) => readdirSync(new URL(`../${dir}`, import.meta.url), { withFileTypes: true })
+    .flatMap((f) => (f.isDirectory() ? walk(`${dir}/${f.name}`) : [`${dir}/${f.name}`]))
+  const pages = walk('pages')
+  for (const p of pages) assert.doesNotMatch(read(p), /<AppShell/, p)
+  assert.equal(pages.filter((p) => /definePageMeta\(\{ layout: 'shell'/.test(read(p))).length, 27)
+  assert.match(read('app.vue'), /<NuxtLayout><NuxtPage \/><\/NuxtLayout>/)
+  // the bar answers the click: the place one is going to, not only the one on screen
+  assert.match(read('components/AppShell.vue'), /const here = computed\(\(\) => pageGoing\.value \?\? route\.path\)/)
+  // and what keeps it holds no navigation back
+  assert.match(read('plugins/page-going.client.ts'), /router\.beforeEach\(\(to, from\) => \{ pageGoing\.value = [^}]*\}\)/)
 })
 
 test('the board: who moved slides from where it was, not who stands still, has just come, or is under the hand', () => {

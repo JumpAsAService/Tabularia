@@ -17,6 +17,8 @@ import { useFormat } from '~/composables/useFormat'
 import { useChartTheme } from '~/composables/useChartTheme'
 import { deviceLabel } from '~/composables/sessionDevice'
 
+definePageMeta({ layout: 'shell', fluid: true })
+
 use([CanvasRenderer, BarChart, GridComponent, TooltipComponent, LegendComponent])
 
 const { t } = useI18n()
@@ -470,188 +472,186 @@ function detailSummary(e: AuditEntry): string {
 </script>
 
 <template>
-  <AppShell fluid>
-    <div class="audit">
-      <div class="page-head">
-        <h1><ScrollText :size="18" /> {{ $t('audit.heading') }}</h1>
-        <span class="muted sub">{{ $t('audit.subtitle') }}</span>
-        <span class="spacer" />
-        <button class="mini" :title="$t('audit.refreshTitle')" :aria-label="$t('audit.refreshTitle')" @click="load(); loadSessions(); loadAccess()"><RefreshCw :size="14" /></button>
-      </div>
-
-      <!-- sign-ins, last 24h -->
-      <section class="acc">
-        <div class="acc-head">
-          <span class="acc-title">{{ $t('audit.accessTitle') }}</span>
-          <span class="acc-stats muted" v-if="access">
-            <span class="ok">{{ $t('audit.accessSuccessCount', { n: access.total_success }) }}</span>
-            <span v-if="access.total_failure" class="ko">{{ $t('audit.accessFailureCount', { n: access.total_failure }) }}</span>
-            <span>{{ $t('audit.accessTimezone', { tz: access.timezone }) }}</span>
-          </span>
-        </div>
-        <VChart class="acc-chart" :option="accessOption" autoresize />
-      </section>
-
-      <!-- active sessions: one row a person, opened on its sessions -->
-      <section class="sess" :aria-labelledby="'sess-title'">
-        <div class="sess-head">
-          <h2 id="sess-title" class="sess-title">{{ $t('audit.sessionsTitle') }}</h2>
-          <span class="sess-count"><Circle :size="8" class="dot on" aria-hidden="true" /> {{ $t('audit.sessionsCount', { online: onlineCount, total: sessionsTotal }) }}<template v-if="sessions.length < sessionsTotal"> · {{ $t('audit.sessionsShown', { n: sessions.length }) }}</template></span>
-          <div class="sess-tools">
-            <div v-roving.main.slide class="seg" role="radiogroup" :aria-label="$t('audit.sessionsFilter')">
-              <button type="button" class="mini" role="radio" :class="{ on: sessFilter === 'online' }" :aria-checked="sessFilter === 'online'" @click="sessFilter = 'online'">{{ $t('audit.sessionsOnline') }}</button>
-              <button type="button" class="mini" role="radio" :class="{ on: sessFilter === 'all' }" :aria-checked="sessFilter === 'all'" @click="sessFilter = 'all'">{{ $t('audit.sessionsAll') }}</button>
-            </div>
-            <span class="searchbox sess-search"><Search :size="13" aria-hidden="true" /><input v-model="sessQuery" type="search" :placeholder="$t('audit.sessionsSearch')" :aria-label="$t('audit.sessionsSearch')" /></span>
-          </div>
-        </div>
-        <p v-if="!sessions.length" class="muted empty">{{ $t('audit.noSessions') }}</p>
-        <p v-else-if="!people.length" class="muted empty">{{ $t('audit.sessionsNoMatch') }}</p>
-        <table v-else class="sess-tbl">
-          <thead>
-            <tr>
-              <th scope="col">{{ $t('audit.sessionsColPerson') }}</th>
-              <th scope="col">{{ $t('audit.sessionsColSessions') }}</th>
-              <th scope="col">{{ $t('audit.sessionsColDevices') }}</th>
-              <th scope="col">{{ $t('audit.sessionsColLastSeen') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <template v-for="p in peopleShown" :key="p.id">
-              <tr class="sess-person" :class="{ open: sessOpen.has(p.id), off: !p.online }">
-                <td>
-                  <button
-                    type="button"
-                    class="sess-toggle"
-                    :aria-expanded="sessOpen.has(p.id)"
-                                        :aria-label="$t('audit.sessionsExpand', { who: p.name })"
-                    @click="togglePerson(p.id)"
-                  >
-                    <ChevronDown :size="13" class="caret" aria-hidden="true" />
-                    <Circle :size="8" class="dot" :class="{ on: p.online > 0 }" aria-hidden="true" />
-                    <span class="sess-name">{{ p.name }}</span>
-                    <span v-if="p.admin" class="adm">{{ $t('audit.adminBadge') }}</span>
-                    <span v-if="p.current" class="here">{{ $t('sessions.thisDevice') }}</span>
-                  </button>
-                  <span v-if="p.name !== p.email" class="sess-mail muted">{{ p.email }}</span>
-                </td>
-                <td class="num">{{ $t('audit.sessionsOf', { online: p.online, n: p.sessions.length }) }}</td>
-                <td class="sess-devices">
-                  {{ p.devices.slice(0, DEVICES_SHOWN).join(', ') }}<span v-if="p.devices.length > DEVICES_SHOWN" class="muted more" :title="p.devices.slice(DEVICES_SHOWN).join(', ')">{{ $t('audit.sessionsMoreDevices', { n: p.devices.length - DEVICES_SHOWN }) }}</span>
-                </td>
-                <td class="when">{{ fmtAgo(p.lastSeen) }}</td>
-              </tr>
-              <template v-if="sessOpen.has(p.id)">
-                <tr
-                  v-for="g in (groupsAll.has(p.id) ? groupsOf(p) : groupsOf(p).slice(0, GROUPS_SHOWN))"
-                  :key="g.key"
-                  class="sess-sub"
-                  :class="{ off: !g.online }"
-                  :data-owner="`sess-${p.id}`"
-                >
-                  <td class="sub-dev">
-                    <Circle :size="7" class="dot" :class="{ on: g.online }" aria-hidden="true" />
-                    {{ g.device }}<span v-if="g.ids.length > 1" class="times">×{{ g.ids.length }}</span>
-                    <span v-if="g.current" class="here">{{ $t('sessions.thisDevice') }}</span>
-                  </td>
-                  <td class="ip">{{ g.ip }}</td>
-                  <td class="muted">{{ g.sso ? 'SSO' : $t('audit.sessionsPassword') }}</td>
-                  <td class="when">
-                    <div class="sub-last">
-                    {{ fmtAgo(g.lastSeen) }}
-                    <button
-                      v-if="canRevoke && !(g.current && g.ids.length === 1)"
-                      type="button"
-                      class="mini sess-revoke"
-                      :disabled="revoking === g.key"
-                      :title="g.ids.length > 1 ? $t('audit.revokeGroupTitle', { n: g.ids.length }) : $t('audit.revokeTitle')"
-                      :aria-label="$t('audit.revokeAria', { who: `${p.name}, ${g.device}` })"
-                      @click="revokeGroup(p, g)"
-                    >
-                      <LogOut :size="13" aria-hidden="true" />
-                    </button>
-                    </div>
-                  </td>
-                </tr>
-                <tr v-if="!groupsAll.has(p.id) && groupsOf(p).length > GROUPS_SHOWN" class="sess-sub">
-                  <td colspan="4" class="sub-dev">
-                    <button type="button" class="mini" @click="showAllGroups(p.id)">{{ $t('audit.sessionsShowLines', { n: groupsOf(p).length }) }}</button>
-                  </td>
-                </tr>
-              </template>
-            </template>
-          </tbody>
-        </table>
-        <button
-          v-if="people.length > PEOPLE_SHOWN"
-          type="button"
-          class="mini sess-more"
-          @click="sessShowAll = !sessShowAll"
-        >
-          {{ sessShowAll ? $t('audit.sessionsShowFewer') : $t('audit.sessionsShowAll', { n: people.length }) }}
-        </button>
-      </section>
-
-      <!-- filters -->
-      <div class="filters">
-        <span class="searchbox"><Search :size="14" /><input v-model="q" type="text" :placeholder="$t('audit.searchPlaceholder')" :aria-label="$t('audit.searchPlaceholder')" /></span>
-        <select v-model="action" class="fsel">
-          <option value="">{{ $t('audit.allActions') }}</option>
-          <option v-for="a in actions" :key="a" :value="a">{{ meta(a).label }}</option>
-        </select>
-        <select v-model="outcome" class="fsel">
-          <option value="">{{ $t('audit.allOutcomes') }}</option>
-          <option value="success">{{ $t('audit.outcomeSuccess') }}</option>
-          <option value="failure">{{ $t('audit.outcomeFailure') }}</option>
-        </select>
-        <span class="spacer" />
-        <span class="muted count">{{ $t('audit.eventCount', { n: total }) }}</span>
-      </div>
-
-      <!-- log -->
-      <div class="tbl-wrap">
-        <p v-if="error" class="msg err">{{ error }}</p>
-        <table v-else class="tbl">
-          <thead>
-            <tr>
-              <th>{{ $t('audit.colWhen') }}</th><th>{{ $t('audit.colWho') }}</th><th>{{ $t('audit.colAction') }}</th><th>{{ $t('audit.colTarget') }}</th><th>{{ $t('audit.colDetail') }}</th><th>IP</th><th></th>
-            </tr>
-          </thead>
-          <tbody v-rows>
-            <tr v-for="e in items" :key="e.id" :class="{ fail: e.outcome === 'failure' }">
-              <td class="when">{{ fmtDate(e.ts) }}</td>
-              <td class="who">{{ e.actor_label }}</td>
-              <td class="act">
-                <component :is="meta(e.action).icon" :size="13" :style="{ color: meta(e.action).color }" />
-                {{ meta(e.action).label }}
-              </td>
-              <td class="tgt">
-                <template v-if="e.target_type">
-                  <span class="tgt-type">{{ e.target_type }}</span> {{ e.target_label }}
-                </template>
-                <span v-else class="muted">—</span>
-              </td>
-              <td class="det muted" :title="e.detail ? JSON.stringify(e.detail, null, 2) : ''">{{ detailSummary(e) }}</td>
-              <td class="ip muted">{{ e.ip || '—' }}</td>
-              <td class="oc">
-                <CheckCircle2 v-if="e.outcome === 'success'" :size="14" class="ok" />
-                <AlertTriangle v-else :size="14" class="ko" />
-              </td>
-            </tr>
-            <tr v-if="!items.length && !loading">
-              <td colspan="7" class="msg muted">{{ $t('audit.noEvents') }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <div class="pager">
-        <button class="mini" :disabled="offset === 0" @click="prev"><ChevronLeft :size="14" /> {{ $t('audit.prevPage') }}</button>
-        <span class="muted">{{ $t('audit.pagerRange', { from: total ? offset + 1 : 0, to: Math.min(offset + pageSize, total), total }) }}</span>
-        <button class="mini" :disabled="offset + pageSize >= total" @click="next">{{ $t('audit.nextPage') }} <ChevronRight :size="14" /></button>
-      </div>
+  <div class="audit">
+    <div class="page-head">
+      <h1><ScrollText :size="18" /> {{ $t('audit.heading') }}</h1>
+      <span class="muted sub">{{ $t('audit.subtitle') }}</span>
+      <span class="spacer" />
+      <button class="mini" :title="$t('audit.refreshTitle')" :aria-label="$t('audit.refreshTitle')" @click="load(); loadSessions(); loadAccess()"><RefreshCw :size="14" /></button>
     </div>
-  </AppShell>
+
+    <!-- sign-ins, last 24h -->
+    <section class="acc">
+      <div class="acc-head">
+        <span class="acc-title">{{ $t('audit.accessTitle') }}</span>
+        <span class="acc-stats muted" v-if="access">
+          <span class="ok">{{ $t('audit.accessSuccessCount', { n: access.total_success }) }}</span>
+          <span v-if="access.total_failure" class="ko">{{ $t('audit.accessFailureCount', { n: access.total_failure }) }}</span>
+          <span>{{ $t('audit.accessTimezone', { tz: access.timezone }) }}</span>
+        </span>
+      </div>
+      <VChart class="acc-chart" :option="accessOption" autoresize />
+    </section>
+
+    <!-- active sessions: one row a person, opened on its sessions -->
+    <section class="sess" :aria-labelledby="'sess-title'">
+      <div class="sess-head">
+        <h2 id="sess-title" class="sess-title">{{ $t('audit.sessionsTitle') }}</h2>
+        <span class="sess-count"><Circle :size="8" class="dot on" aria-hidden="true" /> {{ $t('audit.sessionsCount', { online: onlineCount, total: sessionsTotal }) }}<template v-if="sessions.length < sessionsTotal"> · {{ $t('audit.sessionsShown', { n: sessions.length }) }}</template></span>
+        <div class="sess-tools">
+          <div v-roving.main.slide class="seg" role="radiogroup" :aria-label="$t('audit.sessionsFilter')">
+            <button type="button" class="mini" role="radio" :class="{ on: sessFilter === 'online' }" :aria-checked="sessFilter === 'online'" @click="sessFilter = 'online'">{{ $t('audit.sessionsOnline') }}</button>
+            <button type="button" class="mini" role="radio" :class="{ on: sessFilter === 'all' }" :aria-checked="sessFilter === 'all'" @click="sessFilter = 'all'">{{ $t('audit.sessionsAll') }}</button>
+          </div>
+          <span class="searchbox sess-search"><Search :size="13" aria-hidden="true" /><input v-model="sessQuery" type="search" :placeholder="$t('audit.sessionsSearch')" :aria-label="$t('audit.sessionsSearch')" /></span>
+        </div>
+      </div>
+      <p v-if="!sessions.length" class="muted empty">{{ $t('audit.noSessions') }}</p>
+      <p v-else-if="!people.length" class="muted empty">{{ $t('audit.sessionsNoMatch') }}</p>
+      <table v-else class="sess-tbl">
+        <thead>
+          <tr>
+            <th scope="col">{{ $t('audit.sessionsColPerson') }}</th>
+            <th scope="col">{{ $t('audit.sessionsColSessions') }}</th>
+            <th scope="col">{{ $t('audit.sessionsColDevices') }}</th>
+            <th scope="col">{{ $t('audit.sessionsColLastSeen') }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <template v-for="p in peopleShown" :key="p.id">
+            <tr class="sess-person" :class="{ open: sessOpen.has(p.id), off: !p.online }">
+              <td>
+                <button
+                  type="button"
+                  class="sess-toggle"
+                  :aria-expanded="sessOpen.has(p.id)"
+                                      :aria-label="$t('audit.sessionsExpand', { who: p.name })"
+                  @click="togglePerson(p.id)"
+                >
+                  <ChevronDown :size="13" class="caret" aria-hidden="true" />
+                  <Circle :size="8" class="dot" :class="{ on: p.online > 0 }" aria-hidden="true" />
+                  <span class="sess-name">{{ p.name }}</span>
+                  <span v-if="p.admin" class="adm">{{ $t('audit.adminBadge') }}</span>
+                  <span v-if="p.current" class="here">{{ $t('sessions.thisDevice') }}</span>
+                </button>
+                <span v-if="p.name !== p.email" class="sess-mail muted">{{ p.email }}</span>
+              </td>
+              <td class="num">{{ $t('audit.sessionsOf', { online: p.online, n: p.sessions.length }) }}</td>
+              <td class="sess-devices">
+                {{ p.devices.slice(0, DEVICES_SHOWN).join(', ') }}<span v-if="p.devices.length > DEVICES_SHOWN" class="muted more" :title="p.devices.slice(DEVICES_SHOWN).join(', ')">{{ $t('audit.sessionsMoreDevices', { n: p.devices.length - DEVICES_SHOWN }) }}</span>
+              </td>
+              <td class="when">{{ fmtAgo(p.lastSeen) }}</td>
+            </tr>
+            <template v-if="sessOpen.has(p.id)">
+              <tr
+                v-for="g in (groupsAll.has(p.id) ? groupsOf(p) : groupsOf(p).slice(0, GROUPS_SHOWN))"
+                :key="g.key"
+                class="sess-sub"
+                :class="{ off: !g.online }"
+                :data-owner="`sess-${p.id}`"
+              >
+                <td class="sub-dev">
+                  <Circle :size="7" class="dot" :class="{ on: g.online }" aria-hidden="true" />
+                  {{ g.device }}<span v-if="g.ids.length > 1" class="times">×{{ g.ids.length }}</span>
+                  <span v-if="g.current" class="here">{{ $t('sessions.thisDevice') }}</span>
+                </td>
+                <td class="ip">{{ g.ip }}</td>
+                <td class="muted">{{ g.sso ? 'SSO' : $t('audit.sessionsPassword') }}</td>
+                <td class="when">
+                  <div class="sub-last">
+                  {{ fmtAgo(g.lastSeen) }}
+                  <button
+                    v-if="canRevoke && !(g.current && g.ids.length === 1)"
+                    type="button"
+                    class="mini sess-revoke"
+                    :disabled="revoking === g.key"
+                    :title="g.ids.length > 1 ? $t('audit.revokeGroupTitle', { n: g.ids.length }) : $t('audit.revokeTitle')"
+                    :aria-label="$t('audit.revokeAria', { who: `${p.name}, ${g.device}` })"
+                    @click="revokeGroup(p, g)"
+                  >
+                    <LogOut :size="13" aria-hidden="true" />
+                  </button>
+                  </div>
+                </td>
+              </tr>
+              <tr v-if="!groupsAll.has(p.id) && groupsOf(p).length > GROUPS_SHOWN" class="sess-sub">
+                <td colspan="4" class="sub-dev">
+                  <button type="button" class="mini" @click="showAllGroups(p.id)">{{ $t('audit.sessionsShowLines', { n: groupsOf(p).length }) }}</button>
+                </td>
+              </tr>
+            </template>
+          </template>
+        </tbody>
+      </table>
+      <button
+        v-if="people.length > PEOPLE_SHOWN"
+        type="button"
+        class="mini sess-more"
+        @click="sessShowAll = !sessShowAll"
+      >
+        {{ sessShowAll ? $t('audit.sessionsShowFewer') : $t('audit.sessionsShowAll', { n: people.length }) }}
+      </button>
+    </section>
+
+    <!-- filters -->
+    <div class="filters">
+      <span class="searchbox"><Search :size="14" /><input v-model="q" type="text" :placeholder="$t('audit.searchPlaceholder')" :aria-label="$t('audit.searchPlaceholder')" /></span>
+      <select v-model="action" class="fsel">
+        <option value="">{{ $t('audit.allActions') }}</option>
+        <option v-for="a in actions" :key="a" :value="a">{{ meta(a).label }}</option>
+      </select>
+      <select v-model="outcome" class="fsel">
+        <option value="">{{ $t('audit.allOutcomes') }}</option>
+        <option value="success">{{ $t('audit.outcomeSuccess') }}</option>
+        <option value="failure">{{ $t('audit.outcomeFailure') }}</option>
+      </select>
+      <span class="spacer" />
+      <span class="muted count">{{ $t('audit.eventCount', { n: total }) }}</span>
+    </div>
+
+    <!-- log -->
+    <div class="tbl-wrap">
+      <p v-if="error" class="msg err">{{ error }}</p>
+      <table v-else class="tbl">
+        <thead>
+          <tr>
+            <th>{{ $t('audit.colWhen') }}</th><th>{{ $t('audit.colWho') }}</th><th>{{ $t('audit.colAction') }}</th><th>{{ $t('audit.colTarget') }}</th><th>{{ $t('audit.colDetail') }}</th><th>IP</th><th></th>
+          </tr>
+        </thead>
+        <tbody v-rows>
+          <tr v-for="e in items" :key="e.id" :class="{ fail: e.outcome === 'failure' }">
+            <td class="when">{{ fmtDate(e.ts) }}</td>
+            <td class="who">{{ e.actor_label }}</td>
+            <td class="act">
+              <component :is="meta(e.action).icon" :size="13" :style="{ color: meta(e.action).color }" />
+              {{ meta(e.action).label }}
+            </td>
+            <td class="tgt">
+              <template v-if="e.target_type">
+                <span class="tgt-type">{{ e.target_type }}</span> {{ e.target_label }}
+              </template>
+              <span v-else class="muted">—</span>
+            </td>
+            <td class="det muted" :title="e.detail ? JSON.stringify(e.detail, null, 2) : ''">{{ detailSummary(e) }}</td>
+            <td class="ip muted">{{ e.ip || '—' }}</td>
+            <td class="oc">
+              <CheckCircle2 v-if="e.outcome === 'success'" :size="14" class="ok" />
+              <AlertTriangle v-else :size="14" class="ko" />
+            </td>
+          </tr>
+          <tr v-if="!items.length && !loading">
+            <td colspan="7" class="msg muted">{{ $t('audit.noEvents') }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="pager">
+      <button class="mini" :disabled="offset === 0" @click="prev"><ChevronLeft :size="14" /> {{ $t('audit.prevPage') }}</button>
+      <span class="muted">{{ $t('audit.pagerRange', { from: total ? offset + 1 : 0, to: Math.min(offset + pageSize, total), total }) }}</span>
+      <button class="mini" :disabled="offset + pageSize >= total" @click="next">{{ $t('audit.nextPage') }} <ChevronRight :size="14" /></button>
+    </div>
+  </div>
 </template>
 
 <style scoped>

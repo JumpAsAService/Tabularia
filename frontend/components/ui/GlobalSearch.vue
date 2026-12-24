@@ -111,6 +111,7 @@ function go(hit: SearchHit) {
   close()
   q.value = ''
   hits.value = []
+  input.value?.blur() // the bar stays when the page changes: the keys go back to the page
   navigateTo(searchHitTarget(hit))
 }
 

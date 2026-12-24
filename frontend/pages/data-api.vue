@@ -35,6 +35,8 @@ import DataApiRuntimeForm from '~/components/dataapi/DataApiRuntimeForm.vue'
 import CopyMark from '~/components/ui/CopyMark.vue'
 import { useSaved } from '~/composables/useSaved'
 
+definePageMeta({ layout: 'shell' })
+
 const { t } = useI18n()
 const { confirmAction } = useConfirm()
 const fmtx = useFormat()
@@ -463,346 +465,344 @@ watch(() => route.query.id, (id) => {
 </script>
 
 <template>
-  <AppShell>
-    <div class="da">
-      <div class="page-head">
-        <h1>
-          <Braces :size="18" />
-          <input
-            v-model="name"
-            class="dname"
-            type="text"
-            maxlength="200"
-            :readonly="!canEdit || off"
-            :placeholder="$t('dataApi.namePlaceholder')"
-            :aria-label="$t('dataApi.nameLabel')"
-          />
-        </h1>
-        <span v-if="folderPath" class="where muted">{{ $t('dataApi.inFolder', { path: folderPath }) }}</span>
-        <div class="head-actions">
-          <span v-if="detail" class="tag">v{{ detail.current_version }}</span>
-          <span class="tag" :class="['st', detail?.state ?? 'new']">{{ stateLabel }}</span>
-          <span v-if="dirty && canEdit && detail" class="tag unsaved">{{ $t('dataApi.unsaved') }}</span>
-          <template v-if="detail && canEdit">
-            <button v-if="detail.state !== 'active'" type="button" :disabled="switching || !detail.resources" @click="setState('active')">
-              <LoaderCircle v-if="switching" :size="14" class="spin" /><Play v-else :size="14" /> {{ $t('dataApi.activate') }}
-            </button>
-            <button v-else type="button" :disabled="switching" @click="setState('paused')">
-              <LoaderCircle v-if="switching" :size="14" class="spin" /><Pause v-else :size="14" /> {{ $t('dataApi.pause') }}
-            </button>
-          </template>
-          <button v-if="canEdit && !off" class="primary" :disabled="saving || loading || (!dirty && apiId != null)" @click="save">
-            <LoaderCircle v-if="saving" :size="14" class="spin" /><CopyMark v-else-if="saved" done :size="14" /><Save v-else :size="14" />
-            {{ apiId == null ? $t('dataApi.create') : $t('dataApi.save') }}
+  <div class="da">
+    <div class="page-head">
+      <h1>
+        <Braces :size="18" />
+        <input
+          v-model="name"
+          class="dname"
+          type="text"
+          maxlength="200"
+          :readonly="!canEdit || off"
+          :placeholder="$t('dataApi.namePlaceholder')"
+          :aria-label="$t('dataApi.nameLabel')"
+        />
+      </h1>
+      <span v-if="folderPath" class="where muted">{{ $t('dataApi.inFolder', { path: folderPath }) }}</span>
+      <div class="head-actions">
+        <span v-if="detail" class="tag">v{{ detail.current_version }}</span>
+        <span class="tag" :class="['st', detail?.state ?? 'new']">{{ stateLabel }}</span>
+        <span v-if="dirty && canEdit && detail" class="tag unsaved">{{ $t('dataApi.unsaved') }}</span>
+        <template v-if="detail && canEdit">
+          <button v-if="detail.state !== 'active'" type="button" :disabled="switching || !detail.resources" @click="setState('active')">
+            <LoaderCircle v-if="switching" :size="14" class="spin" /><Play v-else :size="14" /> {{ $t('dataApi.activate') }}
           </button>
-        </div>
-      </div>
-
-      <p v-if="loadError" class="err" role="alert">{{ loadError }}</p>
-      <SkeletonRows v-else-if="loading" :rows="5" />
-      <p v-else-if="off" class="note" role="status">
-        <CircleAlert :size="14" /> {{ $t(limits?.reason === 'disabled' ? 'dataApi.offDisabled' : 'dataApi.offKubernetes') }}
-      </p>
-
-      <div v-else class="work">
-        <section class="main">
-          <p v-if="!canEdit" class="note small" role="note">{{ $t('dataApi.readOnly') }}</p>
-          <p v-if="detail?.suspended" class="note warn small" role="status">
-            <CircleAlert :size="14" /> {{ $t(`dataApi.suspended_${detail.suspended}`) }}
-          </p>
-          <div v-if="detail" v-roving.main.slide data-fin="tabs" class="tabs" role="tablist" :aria-label="$t('dataApi.tabs')">
-            <button type="button" role="tab" :aria-selected="shownTab === 'definition'" :class="{ on: shownTab === 'definition' }"
-                    data-tab="definition" @click="setTab('definition')">
-              <SlidersHorizontal :size="13" /> {{ $t('dataApi.tabDefinition') }}
-            </button>
-            <button type="button" role="tab" :aria-selected="shownTab === 'pods'" :class="{ on: shownTab === 'pods' }"
-                    data-tab="pods" @click="setTab('pods')">
-              <Server :size="13" /> {{ $t('dataApi.stTitle') }}
-            </button>
-            <button type="button" role="tab" :aria-selected="shownTab === 'docs'" :class="{ on: shownTab === 'docs' }"
-                    data-tab="docs" @click="setTab('docs')">
-              <BookOpen :size="13" /> {{ $t('dataApi.docTitle') }}
-            </button>
-          </div>
-          <DataApiStatus v-if="detail && shownTab === 'pods'" :api-id="detail.id" :state="detail.state" />
-          <DataApiDocs v-if="detail && shownTab === 'docs'" :api-id="detail.id" :state="detail.state" :version="detail.current_version" />
-
-          <template v-if="shownTab === 'definition'">
-          <div class="card">
-            <h2>{{ $t('dataApi.address') }}</h2>
-            <label class="field">
-              <span>{{ $t('dataApi.slugLabel') }}</span>
-              <span class="slugline">
-                <code class="muted">/data/</code>
-                <input v-model="slug" type="text" maxlength="63" class="mono" :readonly="!canEdit || detail?.state === 'active'"
-                       :aria-invalid="!validLabel(slug)" @input="slugTouched = true" />
-                <code class="muted">/</code>
-              </span>
-            </label>
-            <p class="muted small help">{{ $t(detail?.state === 'active' ? 'dataApi.slugActive' : 'dataApi.slugHelp') }}</p>
-            <p v-if="callAt" class="muted small help">{{ $t('dataApi.callAt') }} <code class="callat">{{ callAt }}</code></p>
-            <label class="field">
-              <span>{{ $t('dataApi.description') }}</span>
-              <textarea v-model="description" rows="2" maxlength="2000" :readonly="!canEdit" :placeholder="$t('dataApi.descriptionPlaceholder')" />
-            </label>
-          </div>
-
-          <div v-if="xmlaShown" class="card" data-xmla>
-            <h2><Table2 :size="14" /> {{ $t('dataApi.xmlaTitle') }}</h2>
-            <label class="check">
-              <input v-model="xmlaEnabled" type="checkbox" role="switch" data-xmla="switch"
-                     :disabled="!canEdit || (!xmlaOffered && !xmlaEnabled)" aria-describedby="xmla-help" />
-              {{ $t('dataApi.xmlaSwitch') }}
-            </label>
-            <p id="xmla-help" class="muted small help">{{ $t('dataApi.xmlaHelp') }}</p>
-            <p v-if="xmlaGone" class="note warn small" role="status" data-xmla="gone">
-              <CircleAlert :size="14" /> {{ $t('dataApi.xmlaGone') }}
-            </p>
-          </div>
-
-          <div class="card">
-            <h2>{{ $t('dataApi.resources') }} <span class="muted small">{{ resources.length }}</span></h2>
-            <p class="muted small help">{{ $t('dataApi.resourcesHelp') }}</p>
-            <p v-if="!resources.length" class="muted small">{{ $t('dataApi.noResources') }}</p>
-            <div v-for="(r, i) in resources" :key="i" class="res" :class="{ isopen: open === i }">
-              <div class="res-head">
-                <button type="button" class="chev" :aria-expanded="open === i" :aria-label="$t('dataApi.resourceToggle', { name: r.name })"
-                        @click="open = open === i ? null : i">
-                  <ChevronDown v-if="open === i" :size="14" /><ChevronRight v-else :size="14" />
-                </button>
-                <code class="rpath">/data/{{ slug || '…' }}/{{ r.name || '…' }}</code>
-                <span class="muted small">{{ dsLabel(r) }} · {{ $t('dataApi.columnsCount', { n: r.columns.length }, r.columns.length) }}</span>
-                <button v-if="canEdit" type="button" class="mini danger" :aria-label="$t('dataApi.removeResource', { name: r.name })"
-                        :title="$t('dataApi.removeResource', { name: r.name })" @click="removeResource(i)">
-                  <Trash2 :size="12" />
-                </button>
-              </div>
-              <ExpandBody><div v-if="open === i" class="res-body">
-                <p v-if="foreign(r)" class="note small">{{ $t('dataApi.foreignResource') }}</p>
-                <div class="row2">
-                  <label class="field">
-                    <span>{{ $t('dataApi.resourceName') }}</span>
-                    <input v-model="r.name" type="text" maxlength="63" class="mono" :readonly="!canEdit || foreign(r)" :aria-invalid="!validLabel(r.name)" />
-                  </label>
-                  <label class="field">
-                    <span>{{ $t('dataApi.datasource') }}</span>
-                    <Select v-if="!foreign(r)" :model-value="r.source.id" :options="dsOptions" :disabled="!canEdit"
-                            :aria-label="$t('dataApi.datasource')" @update:model-value="(v: number) => chooseDatasource(r, v)" />
-                    <input v-else type="text" readonly :value="dsLabel(r)" />
-                  </label>
-                </div>
-                <label v-if="xmlaEnabled" class="field" data-xmla="cube">
-                  <span>{{ $t('dataApi.cubeLabel') }}</span>
-                  <input v-model="r.cube" type="text" maxlength="200" :placeholder="r.name" :readonly="!canEdit || foreign(r)"
-                         :aria-invalid="!!cubeProblem(r)" :aria-describedby="`cube-help-${i}`" @input="cubeServerError = ''" />
-                  <span :id="`cube-help-${i}`" class="small" :class="cubeProblem(r) ? 'err' : 'muted'" :role="cubeProblem(r) ? 'alert' : undefined">
-                    {{ cubeProblem(r) || $t('dataApi.cubeHelp') }}
-                  </span>
-                </label>
-                <table class="cols">
-                  <thead>
-                    <tr>
-                      <th>{{ $t('dataApi.column') }}</th>
-                      <th>{{ $t('dataApi.goesOut') }}</th>
-                      <th>{{ $t('dataApi.filterable') }}</th>
-                      <th>{{ $t('dataApi.operators') }}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr v-for="c in columnsOf(r)" :key="c.name">
-                      <td><span class="cn">{{ c.name }}</span> <span class="muted ct">{{ c.type }}</span></td>
-                      <td>
-                        <input type="checkbox" :checked="goesOut(r, c.name)" :disabled="!canEdit || foreign(r)"
-                               :aria-label="$t('dataApi.goesOutOf', { name: c.name })" @change="toggleOut(r, c.name)" />
-                      </td>
-                      <td>
-                        <input type="checkbox" :checked="!!filterOf(r, c.name)"
-                               :disabled="!canEdit || foreign(r) || !goesOut(r, c.name) || !operatorsFor(c.type).length"
-                               :aria-label="$t('dataApi.filterableOf', { name: c.name })" @change="toggleFilter(r, c.name, c.type)" />
-                      </td>
-                      <td>
-                        <div v-if="filterOf(r, c.name)" class="ops">
-                          <button v-for="op in operatorsFor(c.type)" :key="op" type="button" class="op"
-                                  :class="{ on: filterOf(r, c.name)!.operators.includes(op) }" :aria-pressed="filterOf(r, c.name)!.operators.includes(op)"
-                                  :disabled="!canEdit || foreign(r)" :title="opLabel(op)" @click="toggleOp(r, c.name, op)">
-                            {{ op }}
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-                <p v-if="!columnsOf(r).length" class="muted small">{{ $t('dataApi.noColumns') }}</p>
-                <div class="row2">
-                  <label class="field">
-                    <span>{{ $t('dataApi.defaultSort') }}</span>
-                    <span class="sortline">
-                      <Select :model-value="(r.default_sort[0] ?? '').replace(/^-/, '')" :options="sortOptions(r)"
-                              :disabled="!canEdit || foreign(r)" :aria-label="$t('dataApi.defaultSort')"
-                              @update:model-value="(v: string) => setSort(r, v)" />
-                      <button type="button" class="mini" :disabled="!canEdit || foreign(r) || !r.default_sort.length" @click="toggleDesc(r)">
-                        {{ (r.default_sort[0] ?? '').startsWith('-') ? $t('dataApi.descending') : $t('dataApi.ascending') }}
-                      </button>
-                    </span>
-                  </label>
-                  <label class="field">
-                    <span>{{ $t('dataApi.maxPage') }}</span>
-                    <input v-model.number="r.max_page" type="number" min="1" :max="limits?.max_page ?? 10000" :readonly="!canEdit || foreign(r)" />
-                  </label>
-                </div>
-              </div></ExpandBody>
-            </div>
-            <div v-if="canEdit" class="add">
-              <Select v-if="adding" :model-value="null" :options="dsOptions" :placeholder="$t('dataApi.chooseDatasource')" auto-open searchable
-                      :aria-label="$t('dataApi.chooseDatasource')" @update:model-value="addResource" @close="closeAdding" />
-              <button v-else ref="addButton" type="button" :disabled="!catalog.length" @click="adding = true">
-                <Plus :size="14" /> {{ $t('dataApi.addResource') }}
-              </button>
-              <span v-if="!catalog.length" class="muted small">{{ $t('dataApi.noDatasources') }}</span>
-            </div>
-          </div>
-
-          <div class="card" data-runtime>
-            <h2>
-              <Cpu :size="14" /> {{ $t('dataApi.runtime') }}
-              <button v-if="detail?.can_set_runtime && !runtimeDraft" type="button" class="mini push" data-rt="edit" @click="editRuntime">
-                {{ $t('dataApi.runtimeChange') }}
-              </button>
-            </h2>
-            <dl v-if="!runtimeDraft" class="rtsum">
-              <div><dt>{{ $t('dataApi.rtPods') }}</dt>
-                <dd data-rt="pods">{{ runtime.autoscale ? $t('dataApi.rtPodsAuto', { min: runtime.min_replicas, max: runtime.max_replicas })
-                  : $t('dataApi.rtPodsFixed', { n: runtime.replicas }, runtime.replicas) }}</dd></div>
-              <div><dt>{{ $t('dataApi.cpu') }}</dt><dd class="mono" data-rt="cpu">{{ runtime.cpu }}</dd></div>
-              <div><dt>{{ $t('dataApi.memory') }}</dt><dd class="mono" data-rt="memory">{{ runtime.memory }}</dd></div>
-            </dl>
-            <template v-else>
-              <DataApiRuntimeForm v-model="runtimeDraft" :limits="limits?.runtime_limits" :disabled="savingRuntime" />
-              <div class="formacts">
-                <button type="button" class="primary" :disabled="savingRuntime || !!runtimeIssue" data-rt="save" @click="saveRuntime">
-                  <LoaderCircle v-if="savingRuntime" :size="14" class="spin" /><Save v-else :size="14" /> {{ $t('dataApi.runtimeApply') }}
-                </button>
-                <button type="button" :disabled="savingRuntime" @click="runtimeDraft = null">{{ $t('dataApi.cancel') }}</button>
-              </div>
-            </template>
-            <p class="muted small help" data-rt="who">
-              {{ detail?.can_set_runtime ? $t('dataApi.runtimeAdminHint') : detail ? $t('dataApi.runtimeByAdmin') : $t('dataApi.runtimeNew') }}
-            </p>
-          </div>
-          </template>
-        </section>
-
-        <aside class="side">
-          <div v-if="detail && detail.can_manage" class="card" :aria-label="$t('dataApi.keys')">
-            <h2><KeyRound :size="15" /> {{ $t('dataApi.keys') }}</h2>
-            <p class="muted small help">{{ $t('dataApi.keysHelp') }}</p>
-            <SecretOnce v-if="secret" :value="secret" :label="$t('dataApi.keyMade')" @done="secret = null" />
-            <form v-if="keyForm" class="keyform" @submit.prevent="createKey">
-              <label class="field">
-                <span>{{ $t('dataApi.keyName') }}</span>
-                <input v-model="keyName" type="text" maxlength="200" required :placeholder="$t('dataApi.keyNamePlaceholder')" />
-              </label>
-              <label class="field">
-                <span>{{ $t('dataApi.keyExpires') }}</span>
-                <input v-model="keyExpires" type="date" required :min="dayAfter(1)" :max="maxKeyDay" />
-              </label>
-              <label class="field">
-                <span>{{ $t('dataApi.keyRate') }}</span>
-                <input v-model.number="keyRate" type="number" min="1" :max="limits?.key_max_rate" />
-              </label>
-              <fieldset v-if="resources.length > 1" class="field">
-                <legend>{{ $t('dataApi.keyResources') }}</legend>
-                <label v-for="r in detail.resource_list" :key="r.name" class="check">
-                  <input v-model="keyResources" type="checkbox" :value="r.name" /> <code>{{ r.name }}</code>
-                </label>
-              </fieldset>
-              <label class="field">
-                <span>{{ $t('dataApi.keyCidrs') }}</span>
-                <textarea v-model="keyCidrs" rows="2" class="mono" :placeholder="$t('dataApi.keyCidrsPlaceholder')" />
-              </label>
-              <div class="formacts">
-                <button type="submit" class="primary" :disabled="keyBusy || !keyName.trim() || !keyExpires">
-                  <LoaderCircle v-if="keyBusy" :size="14" class="spin" /><KeyRound v-else :size="14" /> {{ $t('dataApi.makeKey') }}
-                </button>
-                <button type="button" @click="keyForm = false">{{ $t('dataApi.cancel') }}</button>
-              </div>
-            </form>
-            <button v-else-if="!secret" type="button" @click="startKey"><Plus :size="14" /> {{ $t('dataApi.newKey') }}</button>
-            <ul v-rows="{ fresh: true }" class="keys">
-              <li v-for="k in keys" :key="k.id" :data-key="k.id" :class="{ dead: !keyAnswers(k.state) }">
-                <div class="ktop">
-                  <strong>{{ k.name }}</strong>
-                  <span v-news="k.state" class="tag" :class="`k-${k.state}`">{{ keyStateLabel(k) }}</span>
-                </div>
-                <code class="muted small">tdk_{{ k.hint }}…</code>
-                <div class="muted small">
-                  {{ $t('dataApi.keyLine', { date: k.expires_at ? fmtx.date(k.expires_at) : '', rate: fmtx.count(k.rate_per_minute) }) }}
-                  <template v-if="k.state === 'grace' && k.grace_until"> · {{ $t('dataApi.keyGraceUntil', { date: fmtx.dateTime(k.grace_until) }) }}</template>
-                </div>
-                <div class="muted small">
-                  {{ k.resources.length ? k.resources.join(', ') : $t('dataApi.keyAllResources') }}<template v-if="k.cidrs.length"> · {{ k.cidrs.join(', ') }}</template>
-                </div>
-                <div class="muted small">
-                  {{ $t('dataApi.keyUse', { n: fmtx.count(k.requests_24h) }) }} ·
-                  {{ k.last_used_at ? $t('dataApi.keyLastUsed', { date: fmtx.dateTime(k.last_used_at) }) : $t('dataApi.keyNeverUsed') }}
-                </div>
-                <div v-if="renewing === k.id" class="renew">
-                  <label class="field">
-                    <span>{{ $t('dataApi.keyExpires') }}</span>
-                    <input v-model="renewExpires" type="date" :min="dayAfter(1)" :max="maxKeyDay" />
-                  </label>
-                  <label class="field">
-                    <span>{{ $t('dataApi.grace') }}</span>
-                    <Select :model-value="renewGrace" :options="graceOptions" :aria-label="$t('dataApi.grace')" @update:model-value="(v: number) => (renewGrace = v)" />
-                  </label>
-                  <div class="formacts">
-                    <button type="button" class="primary mini" :disabled="keyBusy" @click="renewKey(k)">{{ $t('dataApi.renew') }}</button>
-                    <button type="button" class="mini" @click="renewing = null">{{ $t('dataApi.cancel') }}</button>
-                  </div>
-                </div>
-                <div v-else-if="revoking === k.id" class="renew">
-                  <span class="small">{{ $t('dataApi.revokeConfirm', { name: k.name }) }}</span>
-                  <div class="formacts">
-                    <button type="button" class="mini danger" @click="revokeKey(k)">{{ $t('dataApi.revoke') }}</button>
-                    <button type="button" class="mini" @click="revoking = null">{{ $t('dataApi.cancel') }}</button>
-                  </div>
-                </div>
-                <div v-else-if="keyAnswers(k.state) || k.state === 'expired'" class="kacts">
-                  <button v-if="k.state === 'active' || k.state === 'expired'" type="button" class="mini" @click="startRenew(k)">
-                    <RefreshCw :size="12" /> {{ $t('dataApi.renew') }}
-                  </button>
-                  <button v-if="keyAnswers(k.state)" type="button" class="mini" @click="revoking = k.id">
-                    <X :size="12" /> {{ $t('dataApi.revoke') }}
-                  </button>
-                </div>
-              </li>
-            </ul>
-            <p v-if="!keys.length && !keyForm" class="muted small">{{ $t('dataApi.noKeys') }}</p>
-          </div>
-
-          <div v-if="apiId != null" class="card" :aria-label="$t('dataApi.versions')">
-            <h2><History :size="15" /> {{ $t('dataApi.versions') }}</h2>
-            <ol v-rows="{ fresh: true }" class="versions">
-              <li v-for="v in versions" :key="v.version" :data-key="v.version" :class="{ current: v.current }">
-                <div class="vtop">
-                  <strong>v{{ v.version }}</strong>
-                  <span v-if="v.current" class="tag">{{ $t('dataApi.currentVersion') }}</span>
-                  <span class="muted small">{{ versionNote(v.note, t) }}</span>
-                </div>
-                <div class="muted small">{{ v.created_at ? fmtx.dateTime(v.created_at) : '' }}<template v-if="v.created_by"> · {{ v.created_by }}</template></div>
-                <div v-if="canEdit && !v.current" class="vacts">
-                  <button type="button" class="mini" :disabled="restoring != null" @click="restore(v.version)">
-                    <LoaderCircle v-if="restoring === v.version" :size="12" class="spin" /><RotateCcw v-else :size="12" />
-                    {{ $t('dataApi.restore') }}
-                  </button>
-                </div>
-              </li>
-            </ol>
-          </div>
-        </aside>
+          <button v-else type="button" :disabled="switching" @click="setState('paused')">
+            <LoaderCircle v-if="switching" :size="14" class="spin" /><Pause v-else :size="14" /> {{ $t('dataApi.pause') }}
+          </button>
+        </template>
+        <button v-if="canEdit && !off" class="primary" :disabled="saving || loading || (!dirty && apiId != null)" @click="save">
+          <LoaderCircle v-if="saving" :size="14" class="spin" /><CopyMark v-else-if="saved" done :size="14" /><Save v-else :size="14" />
+          {{ apiId == null ? $t('dataApi.create') : $t('dataApi.save') }}
+        </button>
       </div>
     </div>
-  </AppShell>
+
+    <p v-if="loadError" class="err" role="alert">{{ loadError }}</p>
+    <SkeletonRows v-else-if="loading" :rows="5" />
+    <p v-else-if="off" class="note" role="status">
+      <CircleAlert :size="14" /> {{ $t(limits?.reason === 'disabled' ? 'dataApi.offDisabled' : 'dataApi.offKubernetes') }}
+    </p>
+
+    <div v-else class="work">
+      <section class="main">
+        <p v-if="!canEdit" class="note small" role="note">{{ $t('dataApi.readOnly') }}</p>
+        <p v-if="detail?.suspended" class="note warn small" role="status">
+          <CircleAlert :size="14" /> {{ $t(`dataApi.suspended_${detail.suspended}`) }}
+        </p>
+        <div v-if="detail" v-roving.main.slide data-fin="tabs" class="tabs" role="tablist" :aria-label="$t('dataApi.tabs')">
+          <button type="button" role="tab" :aria-selected="shownTab === 'definition'" :class="{ on: shownTab === 'definition' }"
+                  data-tab="definition" @click="setTab('definition')">
+            <SlidersHorizontal :size="13" /> {{ $t('dataApi.tabDefinition') }}
+          </button>
+          <button type="button" role="tab" :aria-selected="shownTab === 'pods'" :class="{ on: shownTab === 'pods' }"
+                  data-tab="pods" @click="setTab('pods')">
+            <Server :size="13" /> {{ $t('dataApi.stTitle') }}
+          </button>
+          <button type="button" role="tab" :aria-selected="shownTab === 'docs'" :class="{ on: shownTab === 'docs' }"
+                  data-tab="docs" @click="setTab('docs')">
+            <BookOpen :size="13" /> {{ $t('dataApi.docTitle') }}
+          </button>
+        </div>
+        <DataApiStatus v-if="detail && shownTab === 'pods'" :api-id="detail.id" :state="detail.state" />
+        <DataApiDocs v-if="detail && shownTab === 'docs'" :api-id="detail.id" :state="detail.state" :version="detail.current_version" />
+
+        <template v-if="shownTab === 'definition'">
+        <div class="card">
+          <h2>{{ $t('dataApi.address') }}</h2>
+          <label class="field">
+            <span>{{ $t('dataApi.slugLabel') }}</span>
+            <span class="slugline">
+              <code class="muted">/data/</code>
+              <input v-model="slug" type="text" maxlength="63" class="mono" :readonly="!canEdit || detail?.state === 'active'"
+                     :aria-invalid="!validLabel(slug)" @input="slugTouched = true" />
+              <code class="muted">/</code>
+            </span>
+          </label>
+          <p class="muted small help">{{ $t(detail?.state === 'active' ? 'dataApi.slugActive' : 'dataApi.slugHelp') }}</p>
+          <p v-if="callAt" class="muted small help">{{ $t('dataApi.callAt') }} <code class="callat">{{ callAt }}</code></p>
+          <label class="field">
+            <span>{{ $t('dataApi.description') }}</span>
+            <textarea v-model="description" rows="2" maxlength="2000" :readonly="!canEdit" :placeholder="$t('dataApi.descriptionPlaceholder')" />
+          </label>
+        </div>
+
+        <div v-if="xmlaShown" class="card" data-xmla>
+          <h2><Table2 :size="14" /> {{ $t('dataApi.xmlaTitle') }}</h2>
+          <label class="check">
+            <input v-model="xmlaEnabled" type="checkbox" role="switch" data-xmla="switch"
+                   :disabled="!canEdit || (!xmlaOffered && !xmlaEnabled)" aria-describedby="xmla-help" />
+            {{ $t('dataApi.xmlaSwitch') }}
+          </label>
+          <p id="xmla-help" class="muted small help">{{ $t('dataApi.xmlaHelp') }}</p>
+          <p v-if="xmlaGone" class="note warn small" role="status" data-xmla="gone">
+            <CircleAlert :size="14" /> {{ $t('dataApi.xmlaGone') }}
+          </p>
+        </div>
+
+        <div class="card">
+          <h2>{{ $t('dataApi.resources') }} <span class="muted small">{{ resources.length }}</span></h2>
+          <p class="muted small help">{{ $t('dataApi.resourcesHelp') }}</p>
+          <p v-if="!resources.length" class="muted small">{{ $t('dataApi.noResources') }}</p>
+          <div v-for="(r, i) in resources" :key="i" class="res" :class="{ isopen: open === i }">
+            <div class="res-head">
+              <button type="button" class="chev" :aria-expanded="open === i" :aria-label="$t('dataApi.resourceToggle', { name: r.name })"
+                      @click="open = open === i ? null : i">
+                <ChevronDown v-if="open === i" :size="14" /><ChevronRight v-else :size="14" />
+              </button>
+              <code class="rpath">/data/{{ slug || '…' }}/{{ r.name || '…' }}</code>
+              <span class="muted small">{{ dsLabel(r) }} · {{ $t('dataApi.columnsCount', { n: r.columns.length }, r.columns.length) }}</span>
+              <button v-if="canEdit" type="button" class="mini danger" :aria-label="$t('dataApi.removeResource', { name: r.name })"
+                      :title="$t('dataApi.removeResource', { name: r.name })" @click="removeResource(i)">
+                <Trash2 :size="12" />
+              </button>
+            </div>
+            <ExpandBody><div v-if="open === i" class="res-body">
+              <p v-if="foreign(r)" class="note small">{{ $t('dataApi.foreignResource') }}</p>
+              <div class="row2">
+                <label class="field">
+                  <span>{{ $t('dataApi.resourceName') }}</span>
+                  <input v-model="r.name" type="text" maxlength="63" class="mono" :readonly="!canEdit || foreign(r)" :aria-invalid="!validLabel(r.name)" />
+                </label>
+                <label class="field">
+                  <span>{{ $t('dataApi.datasource') }}</span>
+                  <Select v-if="!foreign(r)" :model-value="r.source.id" :options="dsOptions" :disabled="!canEdit"
+                          :aria-label="$t('dataApi.datasource')" @update:model-value="(v: number) => chooseDatasource(r, v)" />
+                  <input v-else type="text" readonly :value="dsLabel(r)" />
+                </label>
+              </div>
+              <label v-if="xmlaEnabled" class="field" data-xmla="cube">
+                <span>{{ $t('dataApi.cubeLabel') }}</span>
+                <input v-model="r.cube" type="text" maxlength="200" :placeholder="r.name" :readonly="!canEdit || foreign(r)"
+                       :aria-invalid="!!cubeProblem(r)" :aria-describedby="`cube-help-${i}`" @input="cubeServerError = ''" />
+                <span :id="`cube-help-${i}`" class="small" :class="cubeProblem(r) ? 'err' : 'muted'" :role="cubeProblem(r) ? 'alert' : undefined">
+                  {{ cubeProblem(r) || $t('dataApi.cubeHelp') }}
+                </span>
+              </label>
+              <table class="cols">
+                <thead>
+                  <tr>
+                    <th>{{ $t('dataApi.column') }}</th>
+                    <th>{{ $t('dataApi.goesOut') }}</th>
+                    <th>{{ $t('dataApi.filterable') }}</th>
+                    <th>{{ $t('dataApi.operators') }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="c in columnsOf(r)" :key="c.name">
+                    <td><span class="cn">{{ c.name }}</span> <span class="muted ct">{{ c.type }}</span></td>
+                    <td>
+                      <input type="checkbox" :checked="goesOut(r, c.name)" :disabled="!canEdit || foreign(r)"
+                             :aria-label="$t('dataApi.goesOutOf', { name: c.name })" @change="toggleOut(r, c.name)" />
+                    </td>
+                    <td>
+                      <input type="checkbox" :checked="!!filterOf(r, c.name)"
+                             :disabled="!canEdit || foreign(r) || !goesOut(r, c.name) || !operatorsFor(c.type).length"
+                             :aria-label="$t('dataApi.filterableOf', { name: c.name })" @change="toggleFilter(r, c.name, c.type)" />
+                    </td>
+                    <td>
+                      <div v-if="filterOf(r, c.name)" class="ops">
+                        <button v-for="op in operatorsFor(c.type)" :key="op" type="button" class="op"
+                                :class="{ on: filterOf(r, c.name)!.operators.includes(op) }" :aria-pressed="filterOf(r, c.name)!.operators.includes(op)"
+                                :disabled="!canEdit || foreign(r)" :title="opLabel(op)" @click="toggleOp(r, c.name, op)">
+                          {{ op }}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+              <p v-if="!columnsOf(r).length" class="muted small">{{ $t('dataApi.noColumns') }}</p>
+              <div class="row2">
+                <label class="field">
+                  <span>{{ $t('dataApi.defaultSort') }}</span>
+                  <span class="sortline">
+                    <Select :model-value="(r.default_sort[0] ?? '').replace(/^-/, '')" :options="sortOptions(r)"
+                            :disabled="!canEdit || foreign(r)" :aria-label="$t('dataApi.defaultSort')"
+                            @update:model-value="(v: string) => setSort(r, v)" />
+                    <button type="button" class="mini" :disabled="!canEdit || foreign(r) || !r.default_sort.length" @click="toggleDesc(r)">
+                      {{ (r.default_sort[0] ?? '').startsWith('-') ? $t('dataApi.descending') : $t('dataApi.ascending') }}
+                    </button>
+                  </span>
+                </label>
+                <label class="field">
+                  <span>{{ $t('dataApi.maxPage') }}</span>
+                  <input v-model.number="r.max_page" type="number" min="1" :max="limits?.max_page ?? 10000" :readonly="!canEdit || foreign(r)" />
+                </label>
+              </div>
+            </div></ExpandBody>
+          </div>
+          <div v-if="canEdit" class="add">
+            <Select v-if="adding" :model-value="null" :options="dsOptions" :placeholder="$t('dataApi.chooseDatasource')" auto-open searchable
+                    :aria-label="$t('dataApi.chooseDatasource')" @update:model-value="addResource" @close="closeAdding" />
+            <button v-else ref="addButton" type="button" :disabled="!catalog.length" @click="adding = true">
+              <Plus :size="14" /> {{ $t('dataApi.addResource') }}
+            </button>
+            <span v-if="!catalog.length" class="muted small">{{ $t('dataApi.noDatasources') }}</span>
+          </div>
+        </div>
+
+        <div class="card" data-runtime>
+          <h2>
+            <Cpu :size="14" /> {{ $t('dataApi.runtime') }}
+            <button v-if="detail?.can_set_runtime && !runtimeDraft" type="button" class="mini push" data-rt="edit" @click="editRuntime">
+              {{ $t('dataApi.runtimeChange') }}
+            </button>
+          </h2>
+          <dl v-if="!runtimeDraft" class="rtsum">
+            <div><dt>{{ $t('dataApi.rtPods') }}</dt>
+              <dd data-rt="pods">{{ runtime.autoscale ? $t('dataApi.rtPodsAuto', { min: runtime.min_replicas, max: runtime.max_replicas })
+                : $t('dataApi.rtPodsFixed', { n: runtime.replicas }, runtime.replicas) }}</dd></div>
+            <div><dt>{{ $t('dataApi.cpu') }}</dt><dd class="mono" data-rt="cpu">{{ runtime.cpu }}</dd></div>
+            <div><dt>{{ $t('dataApi.memory') }}</dt><dd class="mono" data-rt="memory">{{ runtime.memory }}</dd></div>
+          </dl>
+          <template v-else>
+            <DataApiRuntimeForm v-model="runtimeDraft" :limits="limits?.runtime_limits" :disabled="savingRuntime" />
+            <div class="formacts">
+              <button type="button" class="primary" :disabled="savingRuntime || !!runtimeIssue" data-rt="save" @click="saveRuntime">
+                <LoaderCircle v-if="savingRuntime" :size="14" class="spin" /><Save v-else :size="14" /> {{ $t('dataApi.runtimeApply') }}
+              </button>
+              <button type="button" :disabled="savingRuntime" @click="runtimeDraft = null">{{ $t('dataApi.cancel') }}</button>
+            </div>
+          </template>
+          <p class="muted small help" data-rt="who">
+            {{ detail?.can_set_runtime ? $t('dataApi.runtimeAdminHint') : detail ? $t('dataApi.runtimeByAdmin') : $t('dataApi.runtimeNew') }}
+          </p>
+        </div>
+        </template>
+      </section>
+
+      <aside class="side">
+        <div v-if="detail && detail.can_manage" class="card" :aria-label="$t('dataApi.keys')">
+          <h2><KeyRound :size="15" /> {{ $t('dataApi.keys') }}</h2>
+          <p class="muted small help">{{ $t('dataApi.keysHelp') }}</p>
+          <SecretOnce v-if="secret" :value="secret" :label="$t('dataApi.keyMade')" @done="secret = null" />
+          <form v-if="keyForm" class="keyform" @submit.prevent="createKey">
+            <label class="field">
+              <span>{{ $t('dataApi.keyName') }}</span>
+              <input v-model="keyName" type="text" maxlength="200" required :placeholder="$t('dataApi.keyNamePlaceholder')" />
+            </label>
+            <label class="field">
+              <span>{{ $t('dataApi.keyExpires') }}</span>
+              <input v-model="keyExpires" type="date" required :min="dayAfter(1)" :max="maxKeyDay" />
+            </label>
+            <label class="field">
+              <span>{{ $t('dataApi.keyRate') }}</span>
+              <input v-model.number="keyRate" type="number" min="1" :max="limits?.key_max_rate" />
+            </label>
+            <fieldset v-if="resources.length > 1" class="field">
+              <legend>{{ $t('dataApi.keyResources') }}</legend>
+              <label v-for="r in detail.resource_list" :key="r.name" class="check">
+                <input v-model="keyResources" type="checkbox" :value="r.name" /> <code>{{ r.name }}</code>
+              </label>
+            </fieldset>
+            <label class="field">
+              <span>{{ $t('dataApi.keyCidrs') }}</span>
+              <textarea v-model="keyCidrs" rows="2" class="mono" :placeholder="$t('dataApi.keyCidrsPlaceholder')" />
+            </label>
+            <div class="formacts">
+              <button type="submit" class="primary" :disabled="keyBusy || !keyName.trim() || !keyExpires">
+                <LoaderCircle v-if="keyBusy" :size="14" class="spin" /><KeyRound v-else :size="14" /> {{ $t('dataApi.makeKey') }}
+              </button>
+              <button type="button" @click="keyForm = false">{{ $t('dataApi.cancel') }}</button>
+            </div>
+          </form>
+          <button v-else-if="!secret" type="button" @click="startKey"><Plus :size="14" /> {{ $t('dataApi.newKey') }}</button>
+          <ul v-rows="{ fresh: true }" class="keys">
+            <li v-for="k in keys" :key="k.id" :data-key="k.id" :class="{ dead: !keyAnswers(k.state) }">
+              <div class="ktop">
+                <strong>{{ k.name }}</strong>
+                <span v-news="k.state" class="tag" :class="`k-${k.state}`">{{ keyStateLabel(k) }}</span>
+              </div>
+              <code class="muted small">tdk_{{ k.hint }}…</code>
+              <div class="muted small">
+                {{ $t('dataApi.keyLine', { date: k.expires_at ? fmtx.date(k.expires_at) : '', rate: fmtx.count(k.rate_per_minute) }) }}
+                <template v-if="k.state === 'grace' && k.grace_until"> · {{ $t('dataApi.keyGraceUntil', { date: fmtx.dateTime(k.grace_until) }) }}</template>
+              </div>
+              <div class="muted small">
+                {{ k.resources.length ? k.resources.join(', ') : $t('dataApi.keyAllResources') }}<template v-if="k.cidrs.length"> · {{ k.cidrs.join(', ') }}</template>
+              </div>
+              <div class="muted small">
+                {{ $t('dataApi.keyUse', { n: fmtx.count(k.requests_24h) }) }} ·
+                {{ k.last_used_at ? $t('dataApi.keyLastUsed', { date: fmtx.dateTime(k.last_used_at) }) : $t('dataApi.keyNeverUsed') }}
+              </div>
+              <div v-if="renewing === k.id" class="renew">
+                <label class="field">
+                  <span>{{ $t('dataApi.keyExpires') }}</span>
+                  <input v-model="renewExpires" type="date" :min="dayAfter(1)" :max="maxKeyDay" />
+                </label>
+                <label class="field">
+                  <span>{{ $t('dataApi.grace') }}</span>
+                  <Select :model-value="renewGrace" :options="graceOptions" :aria-label="$t('dataApi.grace')" @update:model-value="(v: number) => (renewGrace = v)" />
+                </label>
+                <div class="formacts">
+                  <button type="button" class="primary mini" :disabled="keyBusy" @click="renewKey(k)">{{ $t('dataApi.renew') }}</button>
+                  <button type="button" class="mini" @click="renewing = null">{{ $t('dataApi.cancel') }}</button>
+                </div>
+              </div>
+              <div v-else-if="revoking === k.id" class="renew">
+                <span class="small">{{ $t('dataApi.revokeConfirm', { name: k.name }) }}</span>
+                <div class="formacts">
+                  <button type="button" class="mini danger" @click="revokeKey(k)">{{ $t('dataApi.revoke') }}</button>
+                  <button type="button" class="mini" @click="revoking = null">{{ $t('dataApi.cancel') }}</button>
+                </div>
+              </div>
+              <div v-else-if="keyAnswers(k.state) || k.state === 'expired'" class="kacts">
+                <button v-if="k.state === 'active' || k.state === 'expired'" type="button" class="mini" @click="startRenew(k)">
+                  <RefreshCw :size="12" /> {{ $t('dataApi.renew') }}
+                </button>
+                <button v-if="keyAnswers(k.state)" type="button" class="mini" @click="revoking = k.id">
+                  <X :size="12" /> {{ $t('dataApi.revoke') }}
+                </button>
+              </div>
+            </li>
+          </ul>
+          <p v-if="!keys.length && !keyForm" class="muted small">{{ $t('dataApi.noKeys') }}</p>
+        </div>
+
+        <div v-if="apiId != null" class="card" :aria-label="$t('dataApi.versions')">
+          <h2><History :size="15" /> {{ $t('dataApi.versions') }}</h2>
+          <ol v-rows="{ fresh: true }" class="versions">
+            <li v-for="v in versions" :key="v.version" :data-key="v.version" :class="{ current: v.current }">
+              <div class="vtop">
+                <strong>v{{ v.version }}</strong>
+                <span v-if="v.current" class="tag">{{ $t('dataApi.currentVersion') }}</span>
+                <span class="muted small">{{ versionNote(v.note, t) }}</span>
+              </div>
+              <div class="muted small">{{ v.created_at ? fmtx.dateTime(v.created_at) : '' }}<template v-if="v.created_by"> · {{ v.created_by }}</template></div>
+              <div v-if="canEdit && !v.current" class="vacts">
+                <button type="button" class="mini" :disabled="restoring != null" @click="restore(v.version)">
+                  <LoaderCircle v-if="restoring === v.version" :size="12" class="spin" /><RotateCcw v-else :size="12" />
+                  {{ $t('dataApi.restore') }}
+                </button>
+              </div>
+            </li>
+          </ol>
+        </div>
+      </aside>
+    </div>
+  </div>
 </template>
 
 <style scoped>

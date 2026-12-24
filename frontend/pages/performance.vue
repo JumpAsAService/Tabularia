@@ -14,6 +14,8 @@ import { errMessage, useApi } from '~/composables/useApi'
 import { engineFamily } from '~/composables/useClickhouseServers'
 import Select from '~/components/ui/Select.vue'
 
+definePageMeta({ layout: 'shell' })
+
 const { user } = useAuth()
 const router = useRouter()
 const { apiFetch } = useApiClient()
@@ -94,116 +96,114 @@ const minuteOptions = computed(() => [15, 60, 360, 1440].map((m) => ({ value: m,
 </script>
 
 <template>
-  <AppShell>
-    <template v-if="canSee">
-      <div class="page-head">
-        <h1><Gauge :size="18" /> {{ $t('performance.pageTitle') }}</h1>
-        <div class="head-actions">
-          <button class="mini" :title="$t('performance.refresh')" :aria-label="$t('performance.refresh')" :disabled="loading" @click="load">
-            <RefreshCw :size="14" :class="{ spin: loading }" />
-          </button>
-        </div>
-        <p class="muted lead">{{ $t('performance.lead') }}</p>
+  <template v-if="canSee">
+    <div class="page-head">
+      <h1><Gauge :size="18" /> {{ $t('performance.pageTitle') }}</h1>
+      <div class="head-actions">
+        <button class="mini" :title="$t('performance.refresh')" :aria-label="$t('performance.refresh')" :disabled="loading" @click="load">
+          <RefreshCw :size="14" :class="{ spin: loading }" />
+        </button>
       </div>
-      <p v-if="error" class="err"><CircleAlert :size="14" /> {{ error }}</p>
+      <p class="muted lead">{{ $t('performance.lead') }}</p>
+    </div>
+    <p v-if="error" class="err"><CircleAlert :size="14" /> {{ error }}</p>
 
-      <!-- ── Run ─────────────────────────────────────────────────────────── -->
-      <div class="sec-head">
-        <h2>{{ $t('performance.runsTitle') }}</h2>
-        <Select v-model="days" :options="dayOptions" class="win" :aria-label="$t('performance.window')" />
-      </div>
-      <div v-if="runs" class="stats">
-        <div class="stat"><span class="n">{{ nf.format(runs.totals.runs) }}</span><span class="l">{{ $t('performance.runsCount') }}</span></div>
-        <div class="stat"><span class="n" :class="{ bad: failureRate >= 10 }">{{ failureRate }}%</span><span class="l">{{ $t('performance.failureRate') }}</span></div>
-        <div class="stat"><span class="n">{{ secs(runs.totals.median_wait_s) }}</span><span class="l">{{ $t('performance.medianWait') }}</span></div>
-        <div class="stat"><span class="n" :class="{ bad: (runs.totals.p95_wait_s ?? 0) > 30 }">{{ secs(runs.totals.p95_wait_s) }}</span><span class="l">{{ $t('performance.p95Wait') }}</span></div>
-      </div>
-      <p class="muted hint">{{ $t('performance.waitHint') }}</p>
-      <div class="scroll">
-        <table v-if="runs?.items.length" class="data">
-          <thead><tr>
-            <th>{{ $t('performance.colWhat') }}</th><th class="r">{{ $t('performance.colRuns') }}</th><th class="r">{{ $t('performance.colFailures') }}</th>
-            <th class="r">{{ $t('performance.colMedian') }}</th><th class="r">p95</th><th class="r">{{ $t('performance.colMax') }}</th>
-            <th class="r">{{ $t('performance.colTotal') }}</th><th class="r">{{ $t('performance.colWait') }}</th>
-          </tr></thead>
-          <tbody>
-            <tr v-for="i in runs.items" :key="i.kind + i.id">
-              <td :title="i.last_error ?? ''">
-                <div class="what">
-                  <Database v-if="i.kind === 'ingest'" :size="12" /><Workflow v-else :size="12" /> <span :class="{ muted: !i.name }">{{ i.name ?? $t('performance.deleted') }}</span>
-                  <span v-if="i.last_error" class="lasterr">{{ i.last_error }}</span>
-                </div>
-              </td>
-              <td class="r">{{ nf.format(i.runs) }}</td>
-              <td class="r" :class="{ bad: i.failures > 0 }">{{ i.failures || '' }}</td>
-              <td class="r">{{ secs(i.median_s) }}</td><td class="r">{{ secs(i.p95_s) }}</td><td class="r">{{ secs(i.max_s) }}</td>
-              <td class="r strong">{{ secs(i.total_s) }}</td><td class="r">{{ secs(i.median_wait_s) }}</td>
-            </tr>
-          </tbody>
-        </table>
-        <p v-else-if="runs" class="muted">{{ $t('performance.noRuns') }}</p>
-      </div>
-      <p v-if="runs?.truncated" class="muted hint">{{ $t('performance.truncated') }}</p>
+    <!-- ── Run ─────────────────────────────────────────────────────────── -->
+    <div class="sec-head">
+      <h2>{{ $t('performance.runsTitle') }}</h2>
+      <Select v-model="days" :options="dayOptions" class="win" :aria-label="$t('performance.window')" />
+    </div>
+    <div v-if="runs" class="stats">
+      <div class="stat"><span class="n">{{ nf.format(runs.totals.runs) }}</span><span class="l">{{ $t('performance.runsCount') }}</span></div>
+      <div class="stat"><span class="n" :class="{ bad: failureRate >= 10 }">{{ failureRate }}%</span><span class="l">{{ $t('performance.failureRate') }}</span></div>
+      <div class="stat"><span class="n">{{ secs(runs.totals.median_wait_s) }}</span><span class="l">{{ $t('performance.medianWait') }}</span></div>
+      <div class="stat"><span class="n" :class="{ bad: (runs.totals.p95_wait_s ?? 0) > 30 }">{{ secs(runs.totals.p95_wait_s) }}</span><span class="l">{{ $t('performance.p95Wait') }}</span></div>
+    </div>
+    <p class="muted hint">{{ $t('performance.waitHint') }}</p>
+    <div class="scroll">
+      <table v-if="runs?.items.length" class="data">
+        <thead><tr>
+          <th>{{ $t('performance.colWhat') }}</th><th class="r">{{ $t('performance.colRuns') }}</th><th class="r">{{ $t('performance.colFailures') }}</th>
+          <th class="r">{{ $t('performance.colMedian') }}</th><th class="r">p95</th><th class="r">{{ $t('performance.colMax') }}</th>
+          <th class="r">{{ $t('performance.colTotal') }}</th><th class="r">{{ $t('performance.colWait') }}</th>
+        </tr></thead>
+        <tbody>
+          <tr v-for="i in runs.items" :key="i.kind + i.id">
+            <td :title="i.last_error ?? ''">
+              <div class="what">
+                <Database v-if="i.kind === 'ingest'" :size="12" /><Workflow v-else :size="12" /> <span :class="{ muted: !i.name }">{{ i.name ?? $t('performance.deleted') }}</span>
+                <span v-if="i.last_error" class="lasterr">{{ i.last_error }}</span>
+              </div>
+            </td>
+            <td class="r">{{ nf.format(i.runs) }}</td>
+            <td class="r" :class="{ bad: i.failures > 0 }">{{ i.failures || '' }}</td>
+            <td class="r">{{ secs(i.median_s) }}</td><td class="r">{{ secs(i.p95_s) }}</td><td class="r">{{ secs(i.max_s) }}</td>
+            <td class="r strong">{{ secs(i.total_s) }}</td><td class="r">{{ secs(i.median_wait_s) }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-else-if="runs" class="muted">{{ $t('performance.noRuns') }}</p>
+    </div>
+    <p v-if="runs?.truncated" class="muted hint">{{ $t('performance.truncated') }}</p>
 
-      <!-- ── Preview ─────────────────────────────────────────────────────── -->
-      <div class="sec-head"><h2>{{ $t('performance.previewsTitle') }}</h2></div>
-      <p class="muted hint">{{ $t('performance.previewsHint') }}</p>
-      <div class="scroll">
-        <table v-if="previews?.engines.length" class="data">
-          <thead><tr>
-            <th>{{ $t('performance.colEngine') }}</th><th class="r">{{ $t('performance.colPreviews') }}</th><th class="r">{{ $t('performance.colAvg') }}</th>
-            <th class="r">{{ $t('performance.colSuperseded') }}</th><th class="r">{{ $t('performance.colErrors') }}</th><th>{{ $t('performance.colWhere') }}</th>
-          </tr></thead>
-          <tbody>
-            <tr v-for="e in previews.engines" :key="e.engine">
-              <td>{{ e.engine }}</td><td class="r">{{ nf.format(total(e)) }}</td><td class="r">{{ ms(e.avg_ok_ms) }}</td>
-              <td class="r">{{ nf.format(e.superseded) }}</td><td class="r" :class="{ bad: e.error > 0 }">{{ e.error || '' }}</td>
-              <td><template v-if="dominant(e.phases)">{{ $t('performance.phase.' + dominant(e.phases)[0]) }} · {{ share(e.phases, dominant(e.phases)[0]) }}%</template></td>
-            </tr>
-          </tbody>
-        </table>
-        <p v-else-if="previews" class="muted">{{ $t('performance.noPreviews') }}</p>
-      </div>
-      <h3 v-if="previews?.slowest.length">{{ $t('performance.slowestTitle', { h: previews.window_hours }) }}</h3>
-      <div class="scroll">
-        <table v-if="previews?.slowest.length" class="data">
-          <thead><tr><th>{{ $t('performance.colWhen') }}</th><th class="r">{{ $t('performance.colDuration') }}</th><th>{{ $t('performance.colEngine') }}</th><th>{{ $t('performance.colDataset') }}</th><th class="r">{{ $t('performance.colOps') }}</th><th>{{ $t('performance.colWhere') }}</th></tr></thead>
-          <tbody>
-            <tr v-for="(s, k) in previews.slowest" :key="k">
-              <td>{{ time(s.at) }}</td><td class="r strong">{{ ms(s.ms) }}</td><td>{{ s.engine }}</td>
-              <td class="mono" :title="s.dataset">{{ s.dataset }}</td><td class="r">{{ s.ops }}</td>
-              <td><template v-if="dominant(s.phases)">{{ $t('performance.phase.' + dominant(s.phases)[0]) }} · {{ share(s.phases, dominant(s.phases)[0]) }}%</template><span v-if="s.cache" class="tag">cache</span></td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+    <!-- ── Preview ─────────────────────────────────────────────────────── -->
+    <div class="sec-head"><h2>{{ $t('performance.previewsTitle') }}</h2></div>
+    <p class="muted hint">{{ $t('performance.previewsHint') }}</p>
+    <div class="scroll">
+      <table v-if="previews?.engines.length" class="data">
+        <thead><tr>
+          <th>{{ $t('performance.colEngine') }}</th><th class="r">{{ $t('performance.colPreviews') }}</th><th class="r">{{ $t('performance.colAvg') }}</th>
+          <th class="r">{{ $t('performance.colSuperseded') }}</th><th class="r">{{ $t('performance.colErrors') }}</th><th>{{ $t('performance.colWhere') }}</th>
+        </tr></thead>
+        <tbody>
+          <tr v-for="e in previews.engines" :key="e.engine">
+            <td>{{ e.engine }}</td><td class="r">{{ nf.format(total(e)) }}</td><td class="r">{{ ms(e.avg_ok_ms) }}</td>
+            <td class="r">{{ nf.format(e.superseded) }}</td><td class="r" :class="{ bad: e.error > 0 }">{{ e.error || '' }}</td>
+            <td><template v-if="dominant(e.phases)">{{ $t('performance.phase.' + dominant(e.phases)[0]) }} · {{ share(e.phases, dominant(e.phases)[0]) }}%</template></td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-else-if="previews" class="muted">{{ $t('performance.noPreviews') }}</p>
+    </div>
+    <h3 v-if="previews?.slowest.length">{{ $t('performance.slowestTitle', { h: previews.window_hours }) }}</h3>
+    <div class="scroll">
+      <table v-if="previews?.slowest.length" class="data">
+        <thead><tr><th>{{ $t('performance.colWhen') }}</th><th class="r">{{ $t('performance.colDuration') }}</th><th>{{ $t('performance.colEngine') }}</th><th>{{ $t('performance.colDataset') }}</th><th class="r">{{ $t('performance.colOps') }}</th><th>{{ $t('performance.colWhere') }}</th></tr></thead>
+        <tbody>
+          <tr v-for="(s, k) in previews.slowest" :key="k">
+            <td>{{ time(s.at) }}</td><td class="r strong">{{ ms(s.ms) }}</td><td>{{ s.engine }}</td>
+            <td class="mono" :title="s.dataset">{{ s.dataset }}</td><td class="r">{{ s.ops }}</td>
+            <td><template v-if="dominant(s.phases)">{{ $t('performance.phase.' + dominant(s.phases)[0]) }} · {{ share(s.phases, dominant(s.phases)[0]) }}%</template><span v-if="s.cache" class="tag">cache</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
 
-      <!-- ── Warehouse ───────────────────────────────────────────────────── -->
-      <div class="sec-head">
-        <h2>{{ $t('performance.warehouseTitle') }}</h2>
-        <div class="head-actions">
-          <Select v-if="servers.length > 1" v-model="server" :options="servers" class="win" :aria-label="$t('performance.server')" />
-          <Select v-if="warehouse?.enabled" v-model="minutes" :options="minuteOptions" class="win" :aria-label="$t('performance.window')" />
-        </div>
+    <!-- ── Warehouse ───────────────────────────────────────────────────── -->
+    <div class="sec-head">
+      <h2>{{ $t('performance.warehouseTitle') }}</h2>
+      <div class="head-actions">
+        <Select v-if="servers.length > 1" v-model="server" :options="servers" class="win" :aria-label="$t('performance.server')" />
+        <Select v-if="warehouse?.enabled" v-model="minutes" :options="minuteOptions" class="win" :aria-label="$t('performance.window')" />
       </div>
-      <p v-if="warehouse && !warehouse.enabled" class="muted">{{ $t('performance.warehouseOff') }}</p>
-      <p v-else-if="warehouse?.error" class="err"><CircleAlert :size="14" /> {{ warehouse.error }}</p>
-      <div v-else class="scroll">
-        <table v-if="warehouse?.queries.length" class="data">
-          <thead><tr><th>{{ $t('performance.colWhen') }}</th><th class="r">{{ $t('performance.colDuration') }}</th><th>{{ $t('performance.colOrigin') }}</th><th class="r">{{ $t('performance.colRowsRead') }}</th><th class="r">{{ $t('performance.colBytesRead') }}</th><th class="r">{{ $t('performance.colMemory') }}</th><th>Query</th></tr></thead>
-          <tbody>
-            <tr v-for="(q, k) in warehouse.queries" :key="k">
-              <td>{{ time(q.at) }}</td><td class="r strong" :class="{ bad: !q.ok }">{{ ms(q.duration_ms) }}</td>
-              <td>{{ $t('performance.origin.' + q.origin) }}<span v-if="!q.ok" class="tag bad">{{ q.exception_code }}</span></td>
-              <td class="r">{{ nf.format(q.read_rows) }}</td><td class="r">{{ bytes(q.read_bytes) }}</td><td class="r">{{ bytes(q.memory_bytes) }}</td>
-              <td class="mono q" :title="q.query">{{ q.query }}</td>
-            </tr>
-          </tbody>
-        </table>
-        <p v-else-if="warehouse" class="muted">{{ $t('performance.noQueries') }}</p>
-      </div>
-    </template>
-  </AppShell>
+    </div>
+    <p v-if="warehouse && !warehouse.enabled" class="muted">{{ $t('performance.warehouseOff') }}</p>
+    <p v-else-if="warehouse?.error" class="err"><CircleAlert :size="14" /> {{ warehouse.error }}</p>
+    <div v-else class="scroll">
+      <table v-if="warehouse?.queries.length" class="data">
+        <thead><tr><th>{{ $t('performance.colWhen') }}</th><th class="r">{{ $t('performance.colDuration') }}</th><th>{{ $t('performance.colOrigin') }}</th><th class="r">{{ $t('performance.colRowsRead') }}</th><th class="r">{{ $t('performance.colBytesRead') }}</th><th class="r">{{ $t('performance.colMemory') }}</th><th>Query</th></tr></thead>
+        <tbody>
+          <tr v-for="(q, k) in warehouse.queries" :key="k">
+            <td>{{ time(q.at) }}</td><td class="r strong" :class="{ bad: !q.ok }">{{ ms(q.duration_ms) }}</td>
+            <td>{{ $t('performance.origin.' + q.origin) }}<span v-if="!q.ok" class="tag bad">{{ q.exception_code }}</span></td>
+            <td class="r">{{ nf.format(q.read_rows) }}</td><td class="r">{{ bytes(q.read_bytes) }}</td><td class="r">{{ bytes(q.memory_bytes) }}</td>
+            <td class="mono q" :title="q.query">{{ q.query }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-else-if="warehouse" class="muted">{{ $t('performance.noQueries') }}</p>
+    </div>
+  </template>
 </template>
 
 <style scoped>

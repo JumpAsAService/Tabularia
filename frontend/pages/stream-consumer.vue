@@ -23,6 +23,8 @@ import StreamEventRows from '~/components/streams/StreamEventRows.vue'
 import StreamPodStatus from '~/components/streams/StreamPodStatus.vue'
 import SkeletonRows from '~/components/ui/SkeletonRows.vue'
 
+definePageMeta({ layout: 'shell' })
+
 const { t } = useI18n()
 const { confirmAction } = useConfirm()
 const fmtx = useFormat()
@@ -177,86 +179,84 @@ watch(() => route.query.id, (id) => {
 </script>
 
 <template>
-  <AppShell>
-    <div class="sc">
-      <div class="page-head">
-        <h1>
-          <RadioReceiver :size="18" aria-hidden="true" />
-          <span class="title">{{ detail?.name ?? $t('streamConsumer.newTitle') }}</span>
-        </h1>
-        <span v-if="folderPath" class="where muted">{{ $t('streamConsumer.inFolder', { path: folderPath }) }}</span>
-        <div v-if="detail && !editing" class="head-actions">
-          <span class="tag" :class="['st', detail.state]" data-state>{{ $t(`streamConsumer.state_${detail.state}`) }}</span>
-          <template v-if="detail.can_run">
-            <button v-if="detail.state !== 'active'" type="button" :disabled="switching || !!blocker" :title="blocker ? $t('streamConsumer.cannotStartKubernetes') : undefined" @click="setRunning(true)">
-              <LoaderCircle v-if="switching" :size="14" class="spin" /><Play v-else :size="14" /> {{ $t('streamConsumer.start') }}
-            </button>
-            <button v-else type="button" :disabled="switching" @click="setRunning(false)">
-              <LoaderCircle v-if="switching" :size="14" class="spin" /><Square v-else :size="14" /> {{ $t('streamConsumer.stop') }}
-            </button>
-          </template>
-          <button v-if="detail.can_edit" type="button" @click="editing = true"><Pencil :size="14" /> {{ $t('streamConsumer.edit') }}</button>
-          <button v-if="detail.can_edit" type="button" class="danger" :disabled="deleting" @click="remove"><Trash2 :size="14" /> {{ $t('streamConsumer.delete') }}</button>
-        </div>
+  <div class="sc">
+    <div class="page-head">
+      <h1>
+        <RadioReceiver :size="18" aria-hidden="true" />
+        <span class="title">{{ detail?.name ?? $t('streamConsumer.newTitle') }}</span>
+      </h1>
+      <span v-if="folderPath" class="where muted">{{ $t('streamConsumer.inFolder', { path: folderPath }) }}</span>
+      <div v-if="detail && !editing" class="head-actions">
+        <span class="tag" :class="['st', detail.state]" data-state>{{ $t(`streamConsumer.state_${detail.state}`) }}</span>
+        <template v-if="detail.can_run">
+          <button v-if="detail.state !== 'active'" type="button" :disabled="switching || !!blocker" :title="blocker ? $t('streamConsumer.cannotStartKubernetes') : undefined" @click="setRunning(true)">
+            <LoaderCircle v-if="switching" :size="14" class="spin" /><Play v-else :size="14" /> {{ $t('streamConsumer.start') }}
+          </button>
+          <button v-else type="button" :disabled="switching" @click="setRunning(false)">
+            <LoaderCircle v-if="switching" :size="14" class="spin" /><Square v-else :size="14" /> {{ $t('streamConsumer.stop') }}
+          </button>
+        </template>
+        <button v-if="detail.can_edit" type="button" @click="editing = true"><Pencil :size="14" /> {{ $t('streamConsumer.edit') }}</button>
+        <button v-if="detail.can_edit" type="button" class="danger" :disabled="deleting" @click="remove"><Trash2 :size="14" /> {{ $t('streamConsumer.delete') }}</button>
       </div>
+    </div>
 
-      <p v-if="loadError" class="err" role="alert">{{ loadError }}</p>
-      <SkeletonRows v-else-if="loading" :rows="5" />
+    <p v-if="loadError" class="err" role="alert">{{ loadError }}</p>
+    <SkeletonRows v-else-if="loading" :rows="5" />
 
-      <StreamConsumerForm v-else-if="creating" :consumer="null" :project-id="projectId" @saved="saved" @cancel="cancelForm" @dirty="formDirty = $event" />
+    <StreamConsumerForm v-else-if="creating" :consumer="null" :project-id="projectId" @saved="saved" @cancel="cancelForm" @dirty="formDirty = $event" />
 
-      <template v-else-if="detail">
-        <StreamConsumerForm v-if="editing" :consumer="detail" :project-id="detail.project_id" @saved="saved" @cancel="cancelForm" @dirty="formDirty = $event" />
+    <template v-else-if="detail">
+      <StreamConsumerForm v-if="editing" :consumer="detail" :project-id="detail.project_id" @saved="saved" @cancel="cancelForm" @dirty="formDirty = $event" />
 
-        <div v-else class="work">
-          <section class="main">
-            <p v-if="silentSince" class="note warn" role="status" data-silent>
-              <CircleAlert :size="14" /> {{ $t('streamConsumer.silent', { when: fmtx.dateTime(silentSince), ago: fmtx.ago(silentSince) }) }}
-            </p>
-            <p v-else-if="waitingFirst" class="note small" role="status">{{ $t('streamConsumer.podWaiting') }}</p>
-            <p v-if="blocker && detail.state !== 'active'" class="note small" role="status" data-kubernetes>
-              <CircleAlert :size="14" /> {{ $t('streamConsumer.noKubernetes') }}
-            </p>
-            <p v-if="!detail.can_edit && !detail.can_run" class="note small" role="note">{{ $t('streamConsumer.readOnly') }}</p>
-            <p v-if="detail.description" class="desc">{{ detail.description }}</p>
+      <div v-else class="work">
+        <section class="main">
+          <p v-if="silentSince" class="note warn" role="status" data-silent>
+            <CircleAlert :size="14" /> {{ $t('streamConsumer.silent', { when: fmtx.dateTime(silentSince), ago: fmtx.ago(silentSince) }) }}
+          </p>
+          <p v-else-if="waitingFirst" class="note small" role="status">{{ $t('streamConsumer.podWaiting') }}</p>
+          <p v-if="blocker && detail.state !== 'active'" class="note small" role="status" data-kubernetes>
+            <CircleAlert :size="14" /> {{ $t('streamConsumer.noKubernetes') }}
+          </p>
+          <p v-if="!detail.can_edit && !detail.can_run" class="note small" role="note">{{ $t('streamConsumer.readOnly') }}</p>
+          <p v-if="detail.description" class="desc">{{ detail.description }}</p>
 
-            <StreamPodStatus :consumer="detail" />
+          <StreamPodStatus :consumer="detail" />
+        </section>
+
+        <aside class="side">
+          <section class="card" :aria-label="$t('streamConsumer.definition')">
+            <h2>{{ $t('streamConsumer.definition') }}</h2>
+            <dl class="kv">
+              <div><dt>{{ $t('streamConsumer.connectionLabel') }}</dt><dd>{{ detail.connection.name ?? $t('streamConsumer.connectionUnreadable') }}</dd></div>
+              <div><dt>{{ $t('streamConsumer.topicLabel') }}</dt><dd class="mono">{{ detail.topic }}</dd></div>
+              <div><dt>{{ $t('streamConsumer.formatLabel') }}</dt><dd>{{ detail.format.toUpperCase() }}</dd></div>
+              <div><dt>{{ $t('streamConsumer.batchTitle') }}</dt>
+                <dd>{{ $t('streamConsumer.batchSummary', { rows: fmtx.count(detail.settings.batch_rows), seconds: detail.settings.batch_seconds }) }}</dd></div>
+              <div><dt>{{ $t('streamConsumer.startLabel') }}</dt>
+                <dd>{{ detail.settings.start === 'time' && detail.settings.start_at ? $t('streamConsumer.startFrom', { when: fmtx.dateTime(detail.settings.start_at) }) : $t(detail.settings.start === 'latest' ? 'streamConsumer.startLatest' : 'streamConsumer.startEarliest') }}</dd></div>
+              <div v-if="detail.creator"><dt>{{ $t('streamConsumer.creator') }}</dt><dd>{{ detail.creator.full_name || detail.creator.email }}</dd></div>
+            </dl>
+            <table class="tbl">
+              <thead><tr><th>{{ $t('streamConsumer.colName') }}</th><th>{{ $t('streamConsumer.colType') }}</th><th>{{ $t('streamConsumer.colPath') }}</th></tr></thead>
+              <tbody>
+                <tr v-for="c in detail.columns" :key="c.name">
+                  <td class="mono">{{ c.name }}</td><td class="muted">{{ c.type }}</td><td class="mono muted">{{ c.path || c.name }}</td>
+                </tr>
+              </tbody>
+            </table>
           </section>
 
-          <aside class="side">
-            <section class="card" :aria-label="$t('streamConsumer.definition')">
-              <h2>{{ $t('streamConsumer.definition') }}</h2>
-              <dl class="kv">
-                <div><dt>{{ $t('streamConsumer.connectionLabel') }}</dt><dd>{{ detail.connection.name ?? $t('streamConsumer.connectionUnreadable') }}</dd></div>
-                <div><dt>{{ $t('streamConsumer.topicLabel') }}</dt><dd class="mono">{{ detail.topic }}</dd></div>
-                <div><dt>{{ $t('streamConsumer.formatLabel') }}</dt><dd>{{ detail.format.toUpperCase() }}</dd></div>
-                <div><dt>{{ $t('streamConsumer.batchTitle') }}</dt>
-                  <dd>{{ $t('streamConsumer.batchSummary', { rows: fmtx.count(detail.settings.batch_rows), seconds: detail.settings.batch_seconds }) }}</dd></div>
-                <div><dt>{{ $t('streamConsumer.startLabel') }}</dt>
-                  <dd>{{ detail.settings.start === 'time' && detail.settings.start_at ? $t('streamConsumer.startFrom', { when: fmtx.dateTime(detail.settings.start_at) }) : $t(detail.settings.start === 'latest' ? 'streamConsumer.startLatest' : 'streamConsumer.startEarliest') }}</dd></div>
-                <div v-if="detail.creator"><dt>{{ $t('streamConsumer.creator') }}</dt><dd>{{ detail.creator.full_name || detail.creator.email }}</dd></div>
-              </dl>
-              <table class="tbl">
-                <thead><tr><th>{{ $t('streamConsumer.colName') }}</th><th>{{ $t('streamConsumer.colType') }}</th><th>{{ $t('streamConsumer.colPath') }}</th></tr></thead>
-                <tbody>
-                  <tr v-for="c in detail.columns" :key="c.name">
-                    <td class="mono">{{ c.name }}</td><td class="muted">{{ c.type }}</td><td class="mono muted">{{ c.path || c.name }}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </section>
-
-            <section class="card" :aria-label="$t('streamConsumer.eventsTitle')">
-              <h2>{{ $t('streamConsumer.eventsTitle') }}</h2>
-              <p v-if="!events.length" class="muted small">{{ $t('streamConsumer.eventsNoneOwn') }}</p>
-              <StreamEventRows v-else :events="events" :show-consumer="false" />
-              <NuxtLink class="link small" :to="`/runs?view=streams`">{{ $t('streamConsumer.eventsAllLink') }}</NuxtLink>
-            </section>
-          </aside>
-        </div>
-      </template>
-    </div>
-  </AppShell>
+          <section class="card" :aria-label="$t('streamConsumer.eventsTitle')">
+            <h2>{{ $t('streamConsumer.eventsTitle') }}</h2>
+            <p v-if="!events.length" class="muted small">{{ $t('streamConsumer.eventsNoneOwn') }}</p>
+            <StreamEventRows v-else :events="events" :show-consumer="false" />
+            <NuxtLink class="link small" :to="`/runs?view=streams`">{{ $t('streamConsumer.eventsAllLink') }}</NuxtLink>
+          </section>
+        </aside>
+      </div>
+    </template>
+  </div>
 </template>
 
 <style scoped>

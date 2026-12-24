@@ -15,6 +15,8 @@ import { useSavedScripts, type SavedScript } from '~/composables/useSavedScripts
 import { useProjects, type Project } from '~/composables/useProjects'
 import Select from '~/components/ui/Select.vue'
 
+definePageMeta({ layout: 'shell' })
+
 const { t } = useI18n()
 const fmtx = useFormat()
 const scripting = useScriptingEditor()
@@ -58,118 +60,116 @@ const statusIcon = (s: string | null) => (s === 'SUCCESS' ? CircleCheck : s === 
 </script>
 
 <template>
-  <AppShell>
-    <div class="st">
-      <div class="page-head">
-        <h1><Terminal :size="18" /> {{ $t('scriptingTab.title') }}</h1>
-        <p class="muted intro">{{ $t('scriptingTab.intro') }}</p>
-      </div>
-      <SkeletonRows v-if="loading" :rows="6" />
-
-      <template v-else>
-        <section class="card">
-          <div class="sec-head">
-            <h2><FileCode2 :size="15" /> {{ $t('scriptingTab.scripts') }} <span class="n">{{ scripts.length }}</span></h2>
-            <input v-if="scripts.length > 5" v-model="q" type="search" class="filter" :placeholder="$t('scriptingTab.filter')" :aria-label="$t('scriptingTab.filter')" />
-            <div v-if="environments.length" class="new">
-              <button v-if="!choosing" type="button" class="primary" @click="choosing = true"><Plus :size="14" /> {{ $t('scriptingTab.newScript') }}</button>
-              <Select
-                v-else
-                :model-value="null"
-                :options="folderOptions"
-                :placeholder="$t('scriptingTab.chooseFolder')"
-                searchable
-                @update:model-value="newIn"
-              />
-            </div>
-          </div>
-          <table v-if="shown.length" class="rows">
-            <thead>
-              <tr>
-                <th>{{ $t('scriptingTab.name') }}</th>
-                <th>{{ $t('scriptingTab.folder') }}</th>
-                <th>{{ $t('scriptingTab.environment') }}</th>
-                <th>{{ $t('scriptingTab.lastRun') }}</th>
-                <th>{{ $t('scriptingTab.schedule') }}</th>
-              </tr>
-            </thead>
-            <tbody v-rows>
-              <tr v-for="x in shown" :key="x.id">
-                <td><NuxtLink :to="`/script?id=${x.id}`" class="sname">{{ x.name }}</NuxtLink> <span class="muted small">v{{ x.current_version }}</span></td>
-                <td class="muted">{{ folderPaths.pathOf(x.project_id) ?? '—' }}</td>
-                <td>{{ x.environment_name ?? '—' }}</td>
-                <td>
-                  <span v-if="x.last_run_at" class="last" :class="(x.last_run_status ?? '').toLowerCase()">
-                    <component :is="statusIcon(x.last_run_status)" :size="13" /> {{ fmtx.dateTime(x.last_run_at) }}
-                  </span>
-                  <span v-else class="muted">{{ $t('scriptingTab.never') }}</span>
-                </td>
-                <td>
-                  <span v-if="x.run_schedule" class="cron"><CalendarClock :size="12" /> {{ x.run_schedule }}</span>
-                  <span v-else class="muted">—</span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-          <p v-else class="muted small">{{ q ? $t('scriptingTab.noMatch', { q }) : $t('scriptingTab.noScripts') }}</p>
-        </section>
-
-        <section v-if="environments.length" class="card">
-          <h2><Terminal :size="15" /> {{ $t('scriptingTab.environments') }} <span class="n">{{ environments.length }}</span></h2>
-          <div class="grid">
-            <article v-for="e in environments" :key="e.id" class="item">
-              <div class="item-head">
-                <strong>{{ e.name }}</strong>
-                <span class="tag">{{ e.language === 'r' ? 'R' : 'Python' }} {{ e.language_version ?? '' }}</span>
-                <span class="state" :class="{ ok: e.ready }">{{ e.ready ? $t('scriptingTab.ready') : $t('scriptingTab.notReady') }}</span>
-              </div>
-              <p v-if="e.description" class="muted small">{{ e.description }}</p>
-              <details v-if="e.packages.length">
-                <summary>{{ $t('scriptingTab.packages', { n: e.packages.length }) }}</summary>
-                <ul class="mono">
-                  <li v-for="p in e.packages" :key="p">{{ p }}</li>
-                </ul>
-              </details>
-              <details v-if="e.variables.length">
-                <summary>{{ $t('scriptingTab.variables', { n: e.variables.length }) }}</summary>
-                <ul class="vars">
-                  <li v-for="v in e.variables" :key="v.name">
-                    <code>{{ v.name }}</code>
-                    <span v-if="v.secret" class="muted"><KeyRound :size="11" /> {{ $t('scriptingTab.secret') }}</span>
-                    <span v-else-if="v.from_tabularia" class="muted">{{ $t('scriptingTab.fromTabularia') }}</span>
-                    <span v-else>{{ v.value }}</span>
-                  </li>
-                </ul>
-              </details>
-            </article>
-          </div>
-        </section>
-
-        <section v-if="grantedRegistries.length" class="card">
-          <h2><Boxes :size="15" /> {{ $t('scriptingTab.registries') }} <span class="n">{{ grantedRegistries.length }}</span></h2>
-          <div class="grid">
-            <article v-for="r in grantedRegistries" :key="r.id" class="item">
-              <div class="item-head"><strong>{{ r.name }}</strong> <code class="muted small">{{ r.host }}</code></div>
-              <p v-if="r.description" class="muted small">{{ r.description }}</p>
-              <div class="small">{{ $t('scriptingTab.repositories') }}
-                <code v-for="p in r.repositories" :key="p" class="repo">{{ p }}</code>
-              </div>
-              <details v-if="r.variables.length">
-                <summary>{{ $t('scriptingTab.variables', { n: r.variables.length }) }}</summary>
-                <ul class="vars">
-                  <li v-for="v in r.variables" :key="v.name">
-                    <code>{{ v.name }}</code>
-                    <span v-if="v.secret" class="muted"><KeyRound :size="11" /> {{ $t('scriptingTab.secret') }}</span>
-                    <span v-else>{{ v.value }}</span>
-                  </li>
-                </ul>
-              </details>
-            </article>
-          </div>
-        </section>
-      </template>
+  <div class="st">
+    <div class="page-head">
+      <h1><Terminal :size="18" /> {{ $t('scriptingTab.title') }}</h1>
+      <p class="muted intro">{{ $t('scriptingTab.intro') }}</p>
     </div>
-  </AppShell>
+    <SkeletonRows v-if="loading" :rows="6" />
+
+    <template v-else>
+      <section class="card">
+        <div class="sec-head">
+          <h2><FileCode2 :size="15" /> {{ $t('scriptingTab.scripts') }} <span class="n">{{ scripts.length }}</span></h2>
+          <input v-if="scripts.length > 5" v-model="q" type="search" class="filter" :placeholder="$t('scriptingTab.filter')" :aria-label="$t('scriptingTab.filter')" />
+          <div v-if="environments.length" class="new">
+            <button v-if="!choosing" type="button" class="primary" @click="choosing = true"><Plus :size="14" /> {{ $t('scriptingTab.newScript') }}</button>
+            <Select
+              v-else
+              :model-value="null"
+              :options="folderOptions"
+              :placeholder="$t('scriptingTab.chooseFolder')"
+              searchable
+              @update:model-value="newIn"
+            />
+          </div>
+        </div>
+        <table v-if="shown.length" class="rows">
+          <thead>
+            <tr>
+              <th>{{ $t('scriptingTab.name') }}</th>
+              <th>{{ $t('scriptingTab.folder') }}</th>
+              <th>{{ $t('scriptingTab.environment') }}</th>
+              <th>{{ $t('scriptingTab.lastRun') }}</th>
+              <th>{{ $t('scriptingTab.schedule') }}</th>
+            </tr>
+          </thead>
+          <tbody v-rows>
+            <tr v-for="x in shown" :key="x.id">
+              <td><NuxtLink :to="`/script?id=${x.id}`" class="sname">{{ x.name }}</NuxtLink> <span class="muted small">v{{ x.current_version }}</span></td>
+              <td class="muted">{{ folderPaths.pathOf(x.project_id) ?? '—' }}</td>
+              <td>{{ x.environment_name ?? '—' }}</td>
+              <td>
+                <span v-if="x.last_run_at" class="last" :class="(x.last_run_status ?? '').toLowerCase()">
+                  <component :is="statusIcon(x.last_run_status)" :size="13" /> {{ fmtx.dateTime(x.last_run_at) }}
+                </span>
+                <span v-else class="muted">{{ $t('scriptingTab.never') }}</span>
+              </td>
+              <td>
+                <span v-if="x.run_schedule" class="cron"><CalendarClock :size="12" /> {{ x.run_schedule }}</span>
+                <span v-else class="muted">—</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <p v-else class="muted small">{{ q ? $t('scriptingTab.noMatch', { q }) : $t('scriptingTab.noScripts') }}</p>
+      </section>
+
+      <section v-if="environments.length" class="card">
+        <h2><Terminal :size="15" /> {{ $t('scriptingTab.environments') }} <span class="n">{{ environments.length }}</span></h2>
+        <div class="grid">
+          <article v-for="e in environments" :key="e.id" class="item">
+            <div class="item-head">
+              <strong>{{ e.name }}</strong>
+              <span class="tag">{{ e.language === 'r' ? 'R' : 'Python' }} {{ e.language_version ?? '' }}</span>
+              <span class="state" :class="{ ok: e.ready }">{{ e.ready ? $t('scriptingTab.ready') : $t('scriptingTab.notReady') }}</span>
+            </div>
+            <p v-if="e.description" class="muted small">{{ e.description }}</p>
+            <details v-if="e.packages.length">
+              <summary>{{ $t('scriptingTab.packages', { n: e.packages.length }) }}</summary>
+              <ul class="mono">
+                <li v-for="p in e.packages" :key="p">{{ p }}</li>
+              </ul>
+            </details>
+            <details v-if="e.variables.length">
+              <summary>{{ $t('scriptingTab.variables', { n: e.variables.length }) }}</summary>
+              <ul class="vars">
+                <li v-for="v in e.variables" :key="v.name">
+                  <code>{{ v.name }}</code>
+                  <span v-if="v.secret" class="muted"><KeyRound :size="11" /> {{ $t('scriptingTab.secret') }}</span>
+                  <span v-else-if="v.from_tabularia" class="muted">{{ $t('scriptingTab.fromTabularia') }}</span>
+                  <span v-else>{{ v.value }}</span>
+                </li>
+              </ul>
+            </details>
+          </article>
+        </div>
+      </section>
+
+      <section v-if="grantedRegistries.length" class="card">
+        <h2><Boxes :size="15" /> {{ $t('scriptingTab.registries') }} <span class="n">{{ grantedRegistries.length }}</span></h2>
+        <div class="grid">
+          <article v-for="r in grantedRegistries" :key="r.id" class="item">
+            <div class="item-head"><strong>{{ r.name }}</strong> <code class="muted small">{{ r.host }}</code></div>
+            <p v-if="r.description" class="muted small">{{ r.description }}</p>
+            <div class="small">{{ $t('scriptingTab.repositories') }}
+              <code v-for="p in r.repositories" :key="p" class="repo">{{ p }}</code>
+            </div>
+            <details v-if="r.variables.length">
+              <summary>{{ $t('scriptingTab.variables', { n: r.variables.length }) }}</summary>
+              <ul class="vars">
+                <li v-for="v in r.variables" :key="v.name">
+                  <code>{{ v.name }}</code>
+                  <span v-if="v.secret" class="muted"><KeyRound :size="11" /> {{ $t('scriptingTab.secret') }}</span>
+                  <span v-else>{{ v.value }}</span>
+                </li>
+              </ul>
+            </details>
+          </article>
+        </div>
+      </section>
+    </template>
+  </div>
 </template>
 
 <style scoped>

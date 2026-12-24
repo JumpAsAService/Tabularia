@@ -35,6 +35,8 @@ import DataGrid from '~/components/ui/DataGrid.vue'
 import CopyMark from '~/components/ui/CopyMark.vue'
 import { useSaved } from '~/composables/useSaved'
 
+definePageMeta({ layout: 'shell' })
+
 // Monaco weighs a few MB: loaded with the editor, not with the page
 const SqlEditor = defineAsyncComponent(() => import('~/components/sql/SqlEditor.vue'))
 
@@ -530,286 +532,284 @@ watch(() => route.query.id, (id) => {
 </script>
 
 <template>
-  <AppShell>
-    <div class="qs">
-      <div class="page-head">
-        <h1>
-          <DatabaseSearch :size="18" />
-          <input
-            v-model="name"
-            class="qname"
-            type="text"
-            maxlength="200"
-            :readonly="!canEdit"
-            :placeholder="$t('sqlScript.namePlaceholder')"
-            :aria-label="$t('sqlScript.nameLabel')"
-          />
-        </h1>
-        <span v-if="folderPath" class="where muted">{{ $t('sqlScript.inFolder', { path: folderPath }) }}</span>
-        <div class="head-actions">
-          <span v-if="detail" class="tag">v{{ detail.current_version }}</span>
-          <span v-if="dirty && canEdit && detail" class="tag unsaved">{{ $t('sqlScript.unsaved') }}</span>
-          <Select
-            class="source"
-            :model-value="connectionId"
-            :options="sourceOptions"
-            :disabled="!!viewing"
-            :aria-label="$t('sqlScript.source')"
-            @update:model-value="(v: number | null) => (connectionId = v)"
-          />
-          <Select
-            v-if="connectionId == null"
-            class="engine"
-            :model-value="engine"
-            :options="engineOptions"
-            :disabled="!!viewing"
-            :aria-label="$t('sqlScript.engine')"
-            @update:model-value="(v: string | null) => (engine = v)"
-          />
-          <button v-if="running" type="button" @click="stop">
-            <Square :size="13" /> {{ $t('sqlScript.stop') }}
-          </button>
-          <button v-else type="button" :disabled="loading || !editorText.trim() || cannotRun" :title="$t('sqlScript.runTitle')" @click="run()">
-            <Play :size="14" /> {{ $t('sqlScript.run') }}
-          </button>
-          <button v-if="canEdit" class="primary" :disabled="saving || loading || !!viewing || (!dirty && scriptId != null)" @click="save">
-            <LoaderCircle v-if="saving" :size="14" class="spin" />
-            <CopyMark v-else-if="saved" done :size="14" />
-            <Save v-else :size="14" />
-            {{ scriptId == null ? $t('sqlScript.create') : $t('sqlScript.save') }}
-          </button>
-        </div>
+  <div class="qs">
+    <div class="page-head">
+      <h1>
+        <DatabaseSearch :size="18" />
+        <input
+          v-model="name"
+          class="qname"
+          type="text"
+          maxlength="200"
+          :readonly="!canEdit"
+          :placeholder="$t('sqlScript.namePlaceholder')"
+          :aria-label="$t('sqlScript.nameLabel')"
+        />
+      </h1>
+      <span v-if="folderPath" class="where muted">{{ $t('sqlScript.inFolder', { path: folderPath }) }}</span>
+      <div class="head-actions">
+        <span v-if="detail" class="tag">v{{ detail.current_version }}</span>
+        <span v-if="dirty && canEdit && detail" class="tag unsaved">{{ $t('sqlScript.unsaved') }}</span>
+        <Select
+          class="source"
+          :model-value="connectionId"
+          :options="sourceOptions"
+          :disabled="!!viewing"
+          :aria-label="$t('sqlScript.source')"
+          @update:model-value="(v: number | null) => (connectionId = v)"
+        />
+        <Select
+          v-if="connectionId == null"
+          class="engine"
+          :model-value="engine"
+          :options="engineOptions"
+          :disabled="!!viewing"
+          :aria-label="$t('sqlScript.engine')"
+          @update:model-value="(v: string | null) => (engine = v)"
+        />
+        <button v-if="running" type="button" @click="stop">
+          <Square :size="13" /> {{ $t('sqlScript.stop') }}
+        </button>
+        <button v-else type="button" :disabled="loading || !editorText.trim() || cannotRun" :title="$t('sqlScript.runTitle')" @click="run()">
+          <Play :size="14" /> {{ $t('sqlScript.run') }}
+        </button>
+        <button v-if="canEdit" class="primary" :disabled="saving || loading || !!viewing || (!dirty && scriptId != null)" @click="save">
+          <LoaderCircle v-if="saving" :size="14" class="spin" />
+          <CopyMark v-else-if="saved" done :size="14" />
+          <Save v-else :size="14" />
+          {{ scriptId == null ? $t('sqlScript.create') : $t('sqlScript.save') }}
+        </button>
       </div>
+    </div>
 
-      <p v-if="loadError" class="err" role="alert">{{ loadError }}</p>
-      <SkeletonRows v-else-if="loading" :rows="5" />
+    <p v-if="loadError" class="err" role="alert">{{ loadError }}</p>
+    <SkeletonRows v-else-if="loading" :rows="5" />
 
-      <div v-else class="work">
-        <section class="main">
-          <p v-if="cannotRun" class="note small" role="note">
-            {{ foreignConnection?.name ? $t('sqlScript.cannotRun', { name: foreignConnection.name }) : $t('sqlScript.connectionGoneNote') }}
-          </p>
-          <p v-else-if="!canEdit" class="note small" role="note">{{ $t('sqlScript.readOnly') }}</p>
-          <div v-if="viewing" class="viewing" role="status">
-            <History :size="14" />
-            <span>{{ $t('sqlScript.viewingVersion', { n: viewing.version }) }}</span>
-            <button v-if="canEdit" type="button" class="mini" :disabled="restoring != null" @click="restore(viewing.version)">
-              <RotateCcw :size="12" /> {{ $t('sqlScript.restore') }}
-            </button>
-            <button type="button" class="mini" @click="viewing = null"><X :size="12" /> {{ $t('sqlScript.backToCurrent') }}</button>
-          </div>
-          <div class="card editor">
-            <SqlEditor
-              ref="editorRef"
-              v-model="editorText"
-              :tables="editorTables"
-              :read-only="!!viewing"
-              @run="run"
+    <div v-else class="work">
+      <section class="main">
+        <p v-if="cannotRun" class="note small" role="note">
+          {{ foreignConnection?.name ? $t('sqlScript.cannotRun', { name: foreignConnection.name }) : $t('sqlScript.connectionGoneNote') }}
+        </p>
+        <p v-else-if="!canEdit" class="note small" role="note">{{ $t('sqlScript.readOnly') }}</p>
+        <div v-if="viewing" class="viewing" role="status">
+          <History :size="14" />
+          <span>{{ $t('sqlScript.viewingVersion', { n: viewing.version }) }}</span>
+          <button v-if="canEdit" type="button" class="mini" :disabled="restoring != null" @click="restore(viewing.version)">
+            <RotateCcw :size="12" /> {{ $t('sqlScript.restore') }}
+          </button>
+          <button type="button" class="mini" @click="viewing = null"><X :size="12" /> {{ $t('sqlScript.backToCurrent') }}</button>
+        </div>
+        <div class="card editor">
+          <SqlEditor
+            ref="editorRef"
+            v-model="editorText"
+            :tables="editorTables"
+            :read-only="!!viewing"
+            @run="run"
+          />
+        </div>
+        <p class="muted small keys">{{ $t('sqlScript.keys') }}</p>
+
+        <div class="card result" aria-live="polite">
+          <h2><Table2 :size="15" /> {{ $t('sqlScript.result') }}
+            <span v-if="resultLine && !running && !runError" class="muted small rline"><CopyMark done :size="13" class="rok" />{{ resultLine }}</span>
+            <span v-if="result && !runError" class="exports">
+              <button type="button" class="mini" :disabled="running || !!exporting || cannotRun" :title="$t('sqlScript.exportCsvTitle')" @click="exportResult('csv')">
+                <LoaderCircle v-if="exporting === 'csv'" :size="12" class="spin" /><Download v-else :size="12" /> CSV
+              </button>
+              <button type="button" class="mini" :disabled="running || !!exporting || cannotRun" :title="$t('sqlScript.exportExcelTitle')" @click="exportResult('xlsx')">
+                <LoaderCircle v-if="exporting === 'xlsx'" :size="12" class="spin" /><FileSpreadsheet v-else :size="12" /> Excel
+              </button>
+            </span>
+          </h2>
+          <DataGrid
+            v-if="running || result || runError"
+            :result="result"
+            :loading="running"
+            :error="runError"
+          />
+          <p v-else class="muted small">{{ $t('sqlScript.noResult') }}</p>
+        </div>
+      </section>
+
+      <aside class="side">
+        <div class="card">
+          <label class="field">
+            <span>{{ $t('sqlScript.description') }}</span>
+            <textarea v-model="description" rows="2" maxlength="2000" :readonly="!canEdit"
+                      :placeholder="$t('sqlScript.descriptionPlaceholder')" />
+          </label>
+        </div>
+
+        <div v-if="canEdit || savedOutput" class="card dest" :aria-label="$t('sqlScript.datasource')">
+          <h2><Database :size="15" /> {{ $t('sqlScript.datasource') }}</h2>
+          <p class="muted small help">{{ $t('sqlScript.datasourceHelp') }}</p>
+          <label class="field">
+            <span>{{ $t('sqlScript.datasourceName') }}</span>
+            <input v-model="outName" type="text" maxlength="200" :readonly="!canEdit || !!viewing"
+                   :placeholder="$t('sqlScript.datasourceNamePlaceholder')" @input="onOutName" />
+          </label>
+          <label v-if="outName.trim()" class="field">
+            <span>{{ $t('sqlScript.datasourceFolder') }}</span>
+            <Select
+              :model-value="outProject"
+              :options="folderOptions"
+              :disabled="!canEdit || !!viewing"
+              :aria-label="$t('sqlScript.datasourceFolder')"
+              searchable
+              @update:model-value="(v: number | null) => (outProject = v)"
             />
-          </div>
-          <p class="muted small keys">{{ $t('sqlScript.keys') }}</p>
-
-          <div class="card result" aria-live="polite">
-            <h2><Table2 :size="15" /> {{ $t('sqlScript.result') }}
-              <span v-if="resultLine && !running && !runError" class="muted small rline"><CopyMark done :size="13" class="rok" />{{ resultLine }}</span>
-              <span v-if="result && !runError" class="exports">
-                <button type="button" class="mini" :disabled="running || !!exporting || cannotRun" :title="$t('sqlScript.exportCsvTitle')" @click="exportResult('csv')">
-                  <LoaderCircle v-if="exporting === 'csv'" :size="12" class="spin" /><Download v-else :size="12" /> CSV
-                </button>
-                <button type="button" class="mini" :disabled="running || !!exporting || cannotRun" :title="$t('sqlScript.exportExcelTitle')" @click="exportResult('xlsx')">
-                  <LoaderCircle v-if="exporting === 'xlsx'" :size="12" class="spin" /><FileSpreadsheet v-else :size="12" /> Excel
-                </button>
-              </span>
-            </h2>
-            <DataGrid
-              v-if="running || result || runError"
-              :result="result"
-              :loading="running"
-              :error="runError"
-            />
-            <p v-else class="muted small">{{ $t('sqlScript.noResult') }}</p>
-          </div>
-        </section>
-
-        <aside class="side">
-          <div class="card">
-            <label class="field">
-              <span>{{ $t('sqlScript.description') }}</span>
-              <textarea v-model="description" rows="2" maxlength="2000" :readonly="!canEdit"
-                        :placeholder="$t('sqlScript.descriptionPlaceholder')" />
-            </label>
-          </div>
-
-          <div v-if="canEdit || savedOutput" class="card dest" :aria-label="$t('sqlScript.datasource')">
-            <h2><Database :size="15" /> {{ $t('sqlScript.datasource') }}</h2>
-            <p class="muted small help">{{ $t('sqlScript.datasourceHelp') }}</p>
-            <label class="field">
-              <span>{{ $t('sqlScript.datasourceName') }}</span>
-              <input v-model="outName" type="text" maxlength="200" :readonly="!canEdit || !!viewing"
-                     :placeholder="$t('sqlScript.datasourceNamePlaceholder')" @input="onOutName" />
-            </label>
-            <label v-if="outName.trim()" class="field">
-              <span>{{ $t('sqlScript.datasourceFolder') }}</span>
-              <Select
-                :model-value="outProject"
-                :options="folderOptions"
-                :disabled="!canEdit || !!viewing"
-                :aria-label="$t('sqlScript.datasourceFolder')"
-                searchable
-                @update:model-value="(v: number | null) => (outProject = v)"
-              />
-            </label>
-            <template v-if="savedOutput && scriptId != null">
-              <p v-if="detail?.datasource" class="small dsline">
-                <NuxtLink :to="`/datasources?q=${encodeURIComponent(detail.datasource.name)}&ds=${detail.datasource.id}`">{{ detail.datasource.name }}</NuxtLink>
-                <span v-if="detail.datasource.rows != null" class="muted"> · {{ $t('sqlScript.rows', { n: fmtx.count(detail.datasource.rows), more: '' }, detail.datasource.rows) }}</span>
-              </p>
-              <p v-else class="muted small">{{ $t('sqlScript.datasourceNotYet') }}</p>
-              <div v-if="lastWrite" class="lastwrite small" :class="lastWrite.status.toLowerCase()" role="status">
-                <LoaderCircle v-if="writing" :size="13" class="spin" />
-                <CircleCheck v-else-if="lastWrite.status === 'SUCCESS'" :size="13" />
-                <CircleX v-else :size="13" />
-                <span v-news="`${lastWrite.run_id}-${lastWrite.status}`">{{ writeLine(lastWrite) }}</span>
-              </div>
-              <p v-if="lastWrite?.status === 'FAILURE' && lastWrite.error" class="err small werr">{{ lastWrite.error }}</p>
-              <div v-if="detail?.runnable" class="dest-actions">
-                <button type="button" :disabled="launching || writing || cannotRun || !!viewing" :title="$t('sqlScript.refreshNowTitle')" @click="refreshNow">
-                  <LoaderCircle v-if="launching || writing" :size="13" class="spin" /><RefreshCw v-else :size="13" />
-                  {{ $t('sqlScript.refreshNow') }}
-                </button>
-                <button
-                  type="button"
-                  :title="detail.run_schedule ? $t('flowGroups.scheduleTitle', { cron: detail.run_schedule }) : $t('flowGroups.schedule')"
-                  @click="scheduleOpen = true"
-                >
-                  <CalendarClock :size="13" />
-                  <span v-if="detail.run_schedule" class="cron">{{ detail.run_schedule }}</span>
-                  <template v-else>{{ $t('flowGroups.schedule') }}</template>
-                </button>
-              </div>
-              <p v-if="detail?.next_run_at && detail.run_schedule" class="muted small">
-                {{ $t('flowGroups.nextRun', { when: fmtx.dateTime(detail.next_run_at) }) }}
-              </p>
-            </template>
-            <p v-else-if="outName.trim()" class="muted small">{{ $t('sqlScript.datasourceSaveFirst') }}</p>
-          </div>
-
-          <div v-if="connectionId != null" class="card catalog" :aria-label="$t('sqlScript.tables')">
-            <h2>{{ $t('sqlScript.tables') }} <span v-if="dbTables.length" class="muted small">{{ dbTables.length }}</span></h2>
-            <p class="muted small help">
-              {{ connection ? $t('sqlScript.tablesHelp', { name: connection.name, type: dbLabel(connection.db_type) }) : $t('sqlScript.tablesUnavailable') }}
+          </label>
+          <template v-if="savedOutput && scriptId != null">
+            <p v-if="detail?.datasource" class="small dsline">
+              <NuxtLink :to="`/datasources?q=${encodeURIComponent(detail.datasource.name)}&ds=${detail.datasource.id}`">{{ detail.datasource.name }}</NuxtLink>
+              <span v-if="detail.datasource.rows != null" class="muted"> · {{ $t('sqlScript.rows', { n: fmtx.count(detail.datasource.rows), more: '' }, detail.datasource.rows) }}</span>
             </p>
-            <template v-if="connection">
-              <label class="search">
-                <Search :size="13" aria-hidden="true" />
-                <input v-model="catalogQuery" type="search" :placeholder="$t('sqlScript.tablesSearch')" :aria-label="$t('sqlScript.tablesSearch')" />
-              </label>
-              <SkeletonRows v-if="dbTablesState === 'loading'" :rows="4" />
-              <p v-else-if="dbTablesState === 'error'" class="err small" role="alert">{{ dbTablesError }}</p>
-              <ul v-else class="items">
-                <li v-for="tb in shownTables" :key="tb">
-                  <div class="item-head">
-                    <button
-                      type="button"
-                      class="chev"
-                      :aria-expanded="openTable === tb"
-                      :aria-label="$t('sqlScript.columnsOf', { name: tb })"
-                      @click="toggleTable(tb)"
-                    >
-                      <ChevronRight :size="13" />
-                    </button>
-                    <button type="button" class="dsname" :disabled="!!viewing" :title="$t('sqlScript.insertName')" @click="insertTable(tb)">
-                      <span class="nm">{{ tb }}</span>
-                    </button>
-                  </div>
-                  <ExpandBody><div v-if="openTable === tb">
-                    <p v-if="dbColumns[tb] === 'loading'" class="muted small nodata">{{ $t('sqlScript.columnsLoading') }}</p>
-                    <p v-else-if="columnsError(tb)" class="err small nodata">{{ columnsError(tb) }}</p>
-                    <ul v-else-if="columnsOf(tb)" class="cols">
-                      <li v-for="c in columnsOf(tb)" :key="c.name">
-                        <button type="button" :disabled="!!viewing" @click="insertColumn(c.name)">
-                          <span class="cn">{{ c.name }}</span><span class="muted ct">{{ c.dtype }}</span>
-                        </button>
-                      </li>
-                    </ul>
-                  </div></ExpandBody>
-                </li>
-              </ul>
-              <p v-if="dbTablesState === 'idle' && !shownTables.length" class="muted small">{{ $t('sqlScript.tablesEmpty') }}</p>
-            </template>
-          </div>
+            <p v-else class="muted small">{{ $t('sqlScript.datasourceNotYet') }}</p>
+            <div v-if="lastWrite" class="lastwrite small" :class="lastWrite.status.toLowerCase()" role="status">
+              <LoaderCircle v-if="writing" :size="13" class="spin" />
+              <CircleCheck v-else-if="lastWrite.status === 'SUCCESS'" :size="13" />
+              <CircleX v-else :size="13" />
+              <span v-news="`${lastWrite.run_id}-${lastWrite.status}`">{{ writeLine(lastWrite) }}</span>
+            </div>
+            <p v-if="lastWrite?.status === 'FAILURE' && lastWrite.error" class="err small werr">{{ lastWrite.error }}</p>
+            <div v-if="detail?.runnable" class="dest-actions">
+              <button type="button" :disabled="launching || writing || cannotRun || !!viewing" :title="$t('sqlScript.refreshNowTitle')" @click="refreshNow">
+                <LoaderCircle v-if="launching || writing" :size="13" class="spin" /><RefreshCw v-else :size="13" />
+                {{ $t('sqlScript.refreshNow') }}
+              </button>
+              <button
+                type="button"
+                :title="detail.run_schedule ? $t('flowGroups.scheduleTitle', { cron: detail.run_schedule }) : $t('flowGroups.schedule')"
+                @click="scheduleOpen = true"
+              >
+                <CalendarClock :size="13" />
+                <span v-if="detail.run_schedule" class="cron">{{ detail.run_schedule }}</span>
+                <template v-else>{{ $t('flowGroups.schedule') }}</template>
+              </button>
+            </div>
+            <p v-if="detail?.next_run_at && detail.run_schedule" class="muted small">
+              {{ $t('flowGroups.nextRun', { when: fmtx.dateTime(detail.next_run_at) }) }}
+            </p>
+          </template>
+          <p v-else-if="outName.trim()" class="muted small">{{ $t('sqlScript.datasourceSaveFirst') }}</p>
+        </div>
 
-          <div v-else class="card catalog" :aria-label="$t('sqlScript.catalog')">
-            <h2>{{ $t('sqlScript.catalog') }} <span class="muted small">{{ catalog.length }}</span></h2>
-            <p class="muted small help">{{ $t('sqlScript.catalogHelp') }}</p>
+        <div v-if="connectionId != null" class="card catalog" :aria-label="$t('sqlScript.tables')">
+          <h2>{{ $t('sqlScript.tables') }} <span v-if="dbTables.length" class="muted small">{{ dbTables.length }}</span></h2>
+          <p class="muted small help">
+            {{ connection ? $t('sqlScript.tablesHelp', { name: connection.name, type: dbLabel(connection.db_type) }) : $t('sqlScript.tablesUnavailable') }}
+          </p>
+          <template v-if="connection">
             <label class="search">
               <Search :size="13" aria-hidden="true" />
-              <input v-model="catalogQuery" type="search" :placeholder="$t('sqlScript.catalogSearch')" :aria-label="$t('sqlScript.catalogSearch')" />
+              <input v-model="catalogQuery" type="search" :placeholder="$t('sqlScript.tablesSearch')" :aria-label="$t('sqlScript.tablesSearch')" />
             </label>
-            <ul class="items">
-              <li v-for="d in shownCatalog" :key="d.id" :class="{ off: !d.has_data }">
+            <SkeletonRows v-if="dbTablesState === 'loading'" :rows="4" />
+            <p v-else-if="dbTablesState === 'error'" class="err small" role="alert">{{ dbTablesError }}</p>
+            <ul v-else class="items">
+              <li v-for="tb in shownTables" :key="tb">
                 <div class="item-head">
                   <button
                     type="button"
                     class="chev"
-                    :aria-expanded="openItem === d.id"
-                    :aria-label="$t('sqlScript.columnsOf', { name: d.name })"
-                    @click="openItem = openItem === d.id ? null : d.id"
+                    :aria-expanded="openTable === tb"
+                    :aria-label="$t('sqlScript.columnsOf', { name: tb })"
+                    @click="toggleTable(tb)"
                   >
                     <ChevronRight :size="13" />
                   </button>
-                  <button type="button" class="dsname" :disabled="!d.has_data || !!viewing" :title="$t('sqlScript.insertName')" @click="insertName(d)">
-                    <span class="nm">{{ d.name }}</span>
-                    <span class="muted path">{{ d.path }}</span>
+                  <button type="button" class="dsname" :disabled="!!viewing" :title="$t('sqlScript.insertName')" @click="insertTable(tb)">
+                    <span class="nm">{{ tb }}</span>
                   </button>
                 </div>
-                <p v-if="!d.has_data" class="muted small nodata">{{ $t('sqlScript.noData') }}</p>
-                <ExpandBody><ul v-if="openItem === d.id" class="cols">
-                  <li v-for="c in d.columns" :key="c.name">
-                    <button type="button" :disabled="!!viewing" @click="insertColumn(c.name)">
-                      <span class="cn">{{ c.name }}</span><span class="muted ct">{{ c.type }}</span>
-                    </button>
-                  </li>
-                </ul></ExpandBody>
+                <ExpandBody><div v-if="openTable === tb">
+                  <p v-if="dbColumns[tb] === 'loading'" class="muted small nodata">{{ $t('sqlScript.columnsLoading') }}</p>
+                  <p v-else-if="columnsError(tb)" class="err small nodata">{{ columnsError(tb) }}</p>
+                  <ul v-else-if="columnsOf(tb)" class="cols">
+                    <li v-for="c in columnsOf(tb)" :key="c.name">
+                      <button type="button" :disabled="!!viewing" @click="insertColumn(c.name)">
+                        <span class="cn">{{ c.name }}</span><span class="muted ct">{{ c.dtype }}</span>
+                      </button>
+                    </li>
+                  </ul>
+                </div></ExpandBody>
               </li>
             </ul>
-            <p v-if="!shownCatalog.length" class="muted small">{{ $t('sqlScript.catalogEmpty') }}</p>
-          </div>
+            <p v-if="dbTablesState === 'idle' && !shownTables.length" class="muted small">{{ $t('sqlScript.tablesEmpty') }}</p>
+          </template>
+        </div>
 
-          <div v-if="scriptId != null" class="card" :aria-label="$t('sqlScript.versions')">
-            <h2><History :size="15" /> {{ $t('sqlScript.versions') }}</h2>
-            <ol v-rows="{ fresh: true }" class="versions">
-              <li v-for="v in versions" :key="v.version" :data-key="v.version" :class="{ current: v.current, seen: viewing?.version === v.version }">
-                <div class="vtop">
-                  <strong>v{{ v.version }}</strong>
-                  <span v-if="v.current" class="tag">{{ $t('sqlScript.currentVersion') }}</span>
-                  <span class="muted small">{{ versionNote(v.note, t) }}</span>
-                </div>
-                <div class="muted small">{{ fmtx.dateTime(v.created_at) }}<template v-if="v.created_by"> · {{ v.created_by }}</template></div>
-                <div class="vacts">
-                  <button v-if="!v.current" type="button" class="mini" @click="viewVersion(v)">{{ $t('sqlScript.viewVersion') }}</button>
-                  <button v-if="canEdit && !v.current" type="button" class="mini" :disabled="restoring != null" @click="restore(v.version)">
-                    <LoaderCircle v-if="restoring === v.version" :size="12" class="spin" /><RotateCcw v-else :size="12" />
-                    {{ $t('sqlScript.restore') }}
+        <div v-else class="card catalog" :aria-label="$t('sqlScript.catalog')">
+          <h2>{{ $t('sqlScript.catalog') }} <span class="muted small">{{ catalog.length }}</span></h2>
+          <p class="muted small help">{{ $t('sqlScript.catalogHelp') }}</p>
+          <label class="search">
+            <Search :size="13" aria-hidden="true" />
+            <input v-model="catalogQuery" type="search" :placeholder="$t('sqlScript.catalogSearch')" :aria-label="$t('sqlScript.catalogSearch')" />
+          </label>
+          <ul class="items">
+            <li v-for="d in shownCatalog" :key="d.id" :class="{ off: !d.has_data }">
+              <div class="item-head">
+                <button
+                  type="button"
+                  class="chev"
+                  :aria-expanded="openItem === d.id"
+                  :aria-label="$t('sqlScript.columnsOf', { name: d.name })"
+                  @click="openItem = openItem === d.id ? null : d.id"
+                >
+                  <ChevronRight :size="13" />
+                </button>
+                <button type="button" class="dsname" :disabled="!d.has_data || !!viewing" :title="$t('sqlScript.insertName')" @click="insertName(d)">
+                  <span class="nm">{{ d.name }}</span>
+                  <span class="muted path">{{ d.path }}</span>
+                </button>
+              </div>
+              <p v-if="!d.has_data" class="muted small nodata">{{ $t('sqlScript.noData') }}</p>
+              <ExpandBody><ul v-if="openItem === d.id" class="cols">
+                <li v-for="c in d.columns" :key="c.name">
+                  <button type="button" :disabled="!!viewing" @click="insertColumn(c.name)">
+                    <span class="cn">{{ c.name }}</span><span class="muted ct">{{ c.type }}</span>
                   </button>
-                </div>
-              </li>
-            </ol>
-          </div>
-        </aside>
-      </div>
+                </li>
+              </ul></ExpandBody>
+            </li>
+          </ul>
+          <p v-if="!shownCatalog.length" class="muted small">{{ $t('sqlScript.catalogEmpty') }}</p>
+        </div>
 
-      <ScheduleDialog
-        :open="scheduleOpen"
-        :title="name"
-        :subtitle="$t('sqlScript.scheduleSubtitle')"
-        :current="detail?.run_schedule ?? null"
-        :busy="savingSchedule"
-        @save="saveSchedule"
-        @cancel="scheduleOpen = false"
-      />
+        <div v-if="scriptId != null" class="card" :aria-label="$t('sqlScript.versions')">
+          <h2><History :size="15" /> {{ $t('sqlScript.versions') }}</h2>
+          <ol v-rows="{ fresh: true }" class="versions">
+            <li v-for="v in versions" :key="v.version" :data-key="v.version" :class="{ current: v.current, seen: viewing?.version === v.version }">
+              <div class="vtop">
+                <strong>v{{ v.version }}</strong>
+                <span v-if="v.current" class="tag">{{ $t('sqlScript.currentVersion') }}</span>
+                <span class="muted small">{{ versionNote(v.note, t) }}</span>
+              </div>
+              <div class="muted small">{{ fmtx.dateTime(v.created_at) }}<template v-if="v.created_by"> · {{ v.created_by }}</template></div>
+              <div class="vacts">
+                <button v-if="!v.current" type="button" class="mini" @click="viewVersion(v)">{{ $t('sqlScript.viewVersion') }}</button>
+                <button v-if="canEdit && !v.current" type="button" class="mini" :disabled="restoring != null" @click="restore(v.version)">
+                  <LoaderCircle v-if="restoring === v.version" :size="12" class="spin" /><RotateCcw v-else :size="12" />
+                  {{ $t('sqlScript.restore') }}
+                </button>
+              </div>
+            </li>
+          </ol>
+        </div>
+      </aside>
     </div>
-  </AppShell>
+
+    <ScheduleDialog
+      :open="scheduleOpen"
+      :title="name"
+      :subtitle="$t('sqlScript.scheduleSubtitle')"
+      :current="detail?.run_schedule ?? null"
+      :busy="savingSchedule"
+      @save="saveSchedule"
+      @cancel="scheduleOpen = false"
+    />
+  </div>
 </template>
 
 <style scoped>

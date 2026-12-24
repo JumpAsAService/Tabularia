@@ -16,6 +16,8 @@ import { useAgentPlans, type AgentPlan } from '~/composables/useAgentPlans'
 // explicit import: in the container new components are not scanned
 import AgentPlanActions from '~/components/agent/AgentPlanActions.vue'
 
+definePageMeta({ layout: 'shell' })
+
 const { t } = useI18n()
 const route = useRoute()
 const api = useAgentPlans()
@@ -89,40 +91,38 @@ async function act(kind: 'confirm' | 'cancel') {
 </script>
 
 <template>
-  <AppShell>
-    <div class="plan-page">
-      <div class="page-head">
-        <h1><Bot :size="18" aria-hidden="true" /> {{ planId ? $t('agentPlan.title', { id: planId }) : $t('agentPlan.titleBare') }}</h1>
-        <span v-if="plan" class="state" :class="plan.status">{{ statusLabel }}</span>
-      </div>
-      <p class="sr-only" role="status" aria-live="polite">{{ announcement }}</p>
-
-      <SkeletonRows v-if="loading && !plan" :rows="4" />
-      <p v-else-if="loadError" class="err" role="alert">{{ loadError }}</p>
-
-      <template v-else-if="plan">
-        <p class="origin">{{ origin }}</p>
-        <p v-if="plan.status === 'pending'" class="lead">
-          {{ $t('agentPlan.nothingYet') }}
-          <span class="muted">{{ $t('agentPlan.expiresAt', { time: fmt.dateTime(plan.expires_at) }) }}</span>
-        </p>
-        <p v-else-if="statusHelp" class="lead" :class="{ bad: plan.status === 'failed' }">{{ statusHelp }}</p>
-
-        <h2 class="section">{{ $t('agentPlan.actionsTitle') }}</h2>
-        <AgentPlanActions :plan="plan" />
-
-        <div v-if="plan.can_confirm" class="buttons">
-          <button class="primary" :disabled="!!busy" :aria-busy="busy === 'confirm'" @click="act('confirm')">
-            <LoaderCircle v-if="busy === 'confirm'" :size="14" class="spin" aria-hidden="true" />
-            {{ busy === 'confirm' ? $t('agentPlan.confirming') : $t('agentPlan.confirm') }}
-          </button>
-          <button :disabled="!!busy" :aria-busy="busy === 'cancel'" @click="act('cancel')">
-            {{ busy === 'cancel' ? $t('agentPlan.cancelling') : $t('agentPlan.cancel') }}
-          </button>
-        </div>
-      </template>
+  <div class="plan-page">
+    <div class="page-head">
+      <h1><Bot :size="18" aria-hidden="true" /> {{ planId ? $t('agentPlan.title', { id: planId }) : $t('agentPlan.titleBare') }}</h1>
+      <span v-if="plan" class="state" :class="plan.status">{{ statusLabel }}</span>
     </div>
-  </AppShell>
+    <p class="sr-only" role="status" aria-live="polite">{{ announcement }}</p>
+
+    <SkeletonRows v-if="loading && !plan" :rows="4" />
+    <p v-else-if="loadError" class="err" role="alert">{{ loadError }}</p>
+
+    <template v-else-if="plan">
+      <p class="origin">{{ origin }}</p>
+      <p v-if="plan.status === 'pending'" class="lead">
+        {{ $t('agentPlan.nothingYet') }}
+        <span class="muted">{{ $t('agentPlan.expiresAt', { time: fmt.dateTime(plan.expires_at) }) }}</span>
+      </p>
+      <p v-else-if="statusHelp" class="lead" :class="{ bad: plan.status === 'failed' }">{{ statusHelp }}</p>
+
+      <h2 class="section">{{ $t('agentPlan.actionsTitle') }}</h2>
+      <AgentPlanActions :plan="plan" />
+
+      <div v-if="plan.can_confirm" class="buttons">
+        <button class="primary" :disabled="!!busy" :aria-busy="busy === 'confirm'" @click="act('confirm')">
+          <LoaderCircle v-if="busy === 'confirm'" :size="14" class="spin" aria-hidden="true" />
+          {{ busy === 'confirm' ? $t('agentPlan.confirming') : $t('agentPlan.confirm') }}
+        </button>
+        <button :disabled="!!busy" :aria-busy="busy === 'cancel'" @click="act('cancel')">
+          {{ busy === 'cancel' ? $t('agentPlan.cancelling') : $t('agentPlan.cancel') }}
+        </button>
+      </div>
+    </template>
+  </div>
 </template>
 
 <style scoped>

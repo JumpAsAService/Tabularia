@@ -55,6 +55,8 @@ import SmQuestion from '~/components/semantic/SmQuestion.vue'
 import CopyMark from '~/components/ui/CopyMark.vue'
 import { useSaved } from '~/composables/useSaved'
 
+definePageMeta({ layout: 'shell', fluid: true })
+
 const { t } = useI18n()
 const { confirmAction } = useConfirm()
 const fmtx = useFormat()
@@ -881,205 +883,203 @@ const published = computed(() => detail.value?.published_version ?? null)
 </script>
 
 <template>
-  <AppShell fluid>
-    <div v-if="preview.failed.value" class="loaderr">
-      <p class="err" role="alert" data-semantic-preview-unknown>{{ $t('semanticModels.previewUnknown') }}</p>
-      <button type="button" data-retry-preview @click="loadIfOn"><RotateCcw :size="14" /> {{ $t('semanticDesigner.retry') }}</button>
+  <div v-if="preview.failed.value" class="loaderr">
+    <p class="err" role="alert" data-semantic-preview-unknown>{{ $t('semanticModels.previewUnknown') }}</p>
+    <button type="button" data-retry-preview @click="loadIfOn"><RotateCcw :size="14" /> {{ $t('semanticDesigner.retry') }}</button>
+  </div>
+  <SemanticPreviewOff v-else-if="preview.settled.value && !preview.on.value" />
+  <div v-else-if="preview.on.value" class="sm">
+    <div v-if="loadError" class="loaderr">
+      <p class="err" role="alert">{{ loadError }}</p>
+      <button type="button" data-retry @click="retry"><RotateCcw :size="14" /> {{ $t('semanticDesigner.retry') }}</button>
     </div>
-    <SemanticPreviewOff v-else-if="preview.settled.value && !preview.on.value" />
-    <div v-else-if="preview.on.value" class="sm">
-      <div v-if="loadError" class="loaderr">
-        <p class="err" role="alert">{{ loadError }}</p>
-        <button type="button" data-retry @click="retry"><RotateCcw :size="14" /> {{ $t('semanticDesigner.retry') }}</button>
-      </div>
-      <SkeletonRows v-else-if="loading" :rows="5" />
+    <SkeletonRows v-else-if="loading" :rows="5" />
 
-      <template v-else-if="detail">
-        <header class="bar">
-          <Cuboid :size="18" class="kicon" aria-hidden="true" />
-          <input v-model="name" class="qname" type="text" maxlength="120" :readonly="!editable" :aria-label="$t('semanticModels.nameLabel')" :placeholder="$t('semanticModels.nameLabel')">
-          <span v-if="folderPath" class="where muted">{{ $t('semanticModels.inFolder', { path: folderPath }) }}</span>
-          <!-- «changed after v3» is the state tag's tooltip: the bar holds the actions on one line -->
-          <span class="tag" :class="['st', detail.state]" data-state
-                :title="detail.state === 'modified' && published != null ? $t('semanticDesigner.modifiedSince', { version: published }) : undefined">{{ $t(semanticStateKey(detail.state)) }}</span>
-          <span v-if="dirty" class="tag unsaved" role="status">{{ $t('semanticDesigner.unsaved') }}</span>
+    <template v-else-if="detail">
+      <header class="bar">
+        <Cuboid :size="18" class="kicon" aria-hidden="true" />
+        <input v-model="name" class="qname" type="text" maxlength="120" :readonly="!editable" :aria-label="$t('semanticModels.nameLabel')" :placeholder="$t('semanticModels.nameLabel')">
+        <span v-if="folderPath" class="where muted">{{ $t('semanticModels.inFolder', { path: folderPath }) }}</span>
+        <!-- «changed after v3» is the state tag's tooltip: the bar holds the actions on one line -->
+        <span class="tag" :class="['st', detail.state]" data-state
+              :title="detail.state === 'modified' && published != null ? $t('semanticDesigner.modifiedSince', { version: published }) : undefined">{{ $t(semanticStateKey(detail.state)) }}</span>
+        <span v-if="dirty" class="tag unsaved" role="status">{{ $t('semanticDesigner.unsaved') }}</span>
 
-          <div class="seg" role="group" :aria-label="$t('semanticDesigner.mode')">
-            <button v-for="o in modeOptions" :key="o.value" type="button" :class="{ on: model.mode === o.value || (!model.mode && o.value === 'live') }"
-                    :aria-pressed="model.mode === o.value || (!model.mode && o.value === 'live')" :disabled="!editable" @click="chooseMode(o.value as 'live' | 'materialized')">{{ o.label }}</button>
-          </div>
-          <Select class="engine" :model-value="model.engine ?? null" :options="engineOptions" :disabled="!editable"
-                  :aria-label="$t('semanticDesigner.engine')" :title="$t('semanticDesigner.engineHelp')" data-engine
-                  @update:model-value="(v: string | null) => chooseEngine(v)" />
-
-          <span v-if="editable && looseCount" class="loosewarn" role="status" :title="$t('semanticDesigner.looseWarning', { n: looseCount }, looseCount)">
-            <TriangleAlert :size="13" aria-hidden="true" /> {{ $t('semanticDesigner.looseWarning', { n: looseCount }, looseCount) }}
-          </span>
-
-          <div class="acts">
-            <button type="button" class="ib" :disabled="!!busy || (!editable && published == null)" data-export
-                    :title="editable ? $t('semanticImport.exportDraftTitle') : $t('semanticImport.exportTitle')" :aria-label="$t('semanticImport.menuExport')" @click="exportFile()">
-              <FileJson :size="14" />
-            </button>
-            <template v-if="editable">
-              <button type="button" :disabled="!!busy || !dirty" :title="saveHint" data-save @click="save">
-                <LoaderCircle v-if="busy === 'save'" :size="14" class="spin" /><CopyMark v-else-if="saved" done :size="14" /><Save v-else :size="14" /> {{ $t('semanticModels.save') }}
-              </button>
-              <button type="button" :disabled="!!busy" data-check @click="verify">
-                <LoaderCircle v-if="busy === 'check'" :size="14" class="spin" /><ShieldCheck v-else :size="14" /> {{ $t('semanticDesigner.verify') }}
-              </button>
-              <button type="button" class="primary" :disabled="!!busy || !!stale" data-publish @click="publish">
-                <LoaderCircle v-if="busy === 'publish'" :size="14" class="spin" /><Send v-else :size="14" /> {{ $t('semanticModels.publish') }}
-              </button>
-              <button type="button" class="ib" :disabled="!!busy" :title="$t('semanticModels.duplicate')" :aria-label="$t('semanticModels.duplicate')" @click="duplicate"><Copy :size="14" /></button>
-              <button type="button" class="ib danger" :disabled="!!busy" :title="$t('semanticModels.delete')" :aria-label="$t('semanticModels.delete')" @click="remove"><Trash2 :size="14" /></button>
-            </template>
-          </div>
-        </header>
-
-        <div v-if="materialized" class="out">
-          <label class="of"><span>{{ $t('semanticDesigner.outName') }}</span>
-            <input v-model="outName" type="text" maxlength="120" :readonly="!editable" :placeholder="$t('semanticDesigner.outNamePlaceholder')">
-          </label>
-          <label class="of"><span>{{ $t('semanticDesigner.outFolder') }}</span>
-            <Select :model-value="model.materialized?.project_id ?? null" :options="folderOptions" searchable :disabled="!editable" :aria-label="$t('semanticDesigner.outFolder')"
-                    @update:model-value="(v: number) => (model = setMaterialized(model, { project_id: v }))" />
-          </label>
-          <p class="muted small">{{ $t(model.row_rules?.length ? 'semanticDesigner.outHelpRules' : 'semanticDesigner.outHelp') }}</p>
+        <div class="seg" role="group" :aria-label="$t('semanticDesigner.mode')">
+          <button v-for="o in modeOptions" :key="o.value" type="button" :class="{ on: model.mode === o.value || (!model.mode && o.value === 'live') }"
+                  :aria-pressed="model.mode === o.value || (!model.mode && o.value === 'live')" :disabled="!editable" @click="chooseMode(o.value as 'live' | 'materialized')">{{ o.label }}</button>
         </div>
+        <Select class="engine" :model-value="model.engine ?? null" :options="engineOptions" :disabled="!editable"
+                :aria-label="$t('semanticDesigner.engine')" :title="$t('semanticDesigner.engineHelp')" data-engine
+                @update:model-value="(v: string | null) => chooseEngine(v)" />
 
-        <div v-if="stale" class="banner warn" role="alert">
-          <CircleAlert :size="15" aria-hidden="true" />
-          <span>{{ $t('semanticDesigner.stale') }}</span>
-          <button type="button" @click="reloadDraft">{{ $t('semanticDesigner.staleReload') }}</button>
-          <button type="button" @click="overwrite">{{ $t('semanticDesigner.staleOverwrite') }}</button>
-        </div>
-        <div v-if="modelProblems.length" class="banner bad" role="alert" data-problems>
-          <CircleAlert :size="15" aria-hidden="true" />
-          <ul><li v-for="(p, i) in modelProblems" :key="i">{{ p.message }}</li></ul>
-        </div>
-        <p v-if="lostEdit" class="banner bad" role="alert" data-lost-edit>{{ $t('semanticDesigner.lostEdit') }}</p>
-        <p v-else-if="!editable" class="banner" role="note">{{ $t('semanticModels.readOnly') }}</p>
+        <span v-if="editable && looseCount" class="loosewarn" role="status" :title="$t('semanticDesigner.looseWarning', { n: looseCount }, looseCount)">
+          <TriangleAlert :size="13" aria-hidden="true" /> {{ $t('semanticDesigner.looseWarning', { n: looseCount }, looseCount) }}
+        </span>
 
-        <div class="tabs" role="tablist" :aria-label="$t('semanticDesigner.tabs')">
-          <button v-for="o in (['diagram', 'question'] as const)" :id="`smtab-${o}`" :key="o" type="button" role="tab" :aria-selected="tab === o" :aria-controls="`smpanel-${o}`"
-                  :tabindex="tab === o ? 0 : -1" :class="{ on: tab === o }" @click="tab = o" @keydown.right.prevent="pickTab('question')" @keydown.left.prevent="pickTab('diagram')">
-            {{ o === 'diagram' ? $t('semanticDesigner.tabDiagram') : $t('semanticDesigner.tabQuestion') }}
+        <div class="acts">
+          <button type="button" class="ib" :disabled="!!busy || (!editable && published == null)" data-export
+                  :title="editable ? $t('semanticImport.exportDraftTitle') : $t('semanticImport.exportTitle')" :aria-label="$t('semanticImport.menuExport')" @click="exportFile()">
+            <FileJson :size="14" />
           </button>
+          <template v-if="editable">
+            <button type="button" :disabled="!!busy || !dirty" :title="saveHint" data-save @click="save">
+              <LoaderCircle v-if="busy === 'save'" :size="14" class="spin" /><CopyMark v-else-if="saved" done :size="14" /><Save v-else :size="14" /> {{ $t('semanticModels.save') }}
+            </button>
+            <button type="button" :disabled="!!busy" data-check @click="verify">
+              <LoaderCircle v-if="busy === 'check'" :size="14" class="spin" /><ShieldCheck v-else :size="14" /> {{ $t('semanticDesigner.verify') }}
+            </button>
+            <button type="button" class="primary" :disabled="!!busy || !!stale" data-publish @click="publish">
+              <LoaderCircle v-if="busy === 'publish'" :size="14" class="spin" /><Send v-else :size="14" /> {{ $t('semanticModels.publish') }}
+            </button>
+            <button type="button" class="ib" :disabled="!!busy" :title="$t('semanticModels.duplicate')" :aria-label="$t('semanticModels.duplicate')" @click="duplicate"><Copy :size="14" /></button>
+            <button type="button" class="ib danger" :disabled="!!busy" :title="$t('semanticModels.delete')" :aria-label="$t('semanticModels.delete')" @click="remove"><Trash2 :size="14" /></button>
+          </template>
         </div>
+      </header>
 
-        <div v-if="tab === 'diagram'" id="smpanel-diagram" class="work diagram" :class="{ ro: !editable }" role="tabpanel" aria-labelledby="smtab-diagram">
-          <aside v-if="editable" v-show="!narrow || drawer === 'catalog'" class="band" :class="{ drawer: narrow, dleft: narrow }" :aria-label="$t('semanticDesigner.catalogBand')">
-            <button v-if="narrow" type="button" class="dclose" :aria-label="$t('semanticDesigner.closePanel')" @click="drawer = null"><X :size="15" /></button>
-            <SmCatalog :datasources="datasources" :folder-of="folderOf" :loading-ids="loadingIds" :uses="uses" @add="addDatasource($event)" @database="openDb" :refreshing="refreshing" @refresh="refreshDatasources" />
-          </aside>
+      <div v-if="materialized" class="out">
+        <label class="of"><span>{{ $t('semanticDesigner.outName') }}</span>
+          <input v-model="outName" type="text" maxlength="120" :readonly="!editable" :placeholder="$t('semanticDesigner.outNamePlaceholder')">
+        </label>
+        <label class="of"><span>{{ $t('semanticDesigner.outFolder') }}</span>
+          <Select :model-value="model.materialized?.project_id ?? null" :options="folderOptions" searchable :disabled="!editable" :aria-label="$t('semanticDesigner.outFolder')"
+                  @update:model-value="(v: number) => (model = setMaterialized(model, { project_id: v }))" />
+        </label>
+        <p class="muted small">{{ $t(model.row_rules?.length ? 'semanticDesigner.outHelpRules' : 'semanticDesigner.outHelp') }}</p>
+      </div>
 
-          <section class="band centre" :aria-label="$t('semanticDesigner.canvasBand')">
-            <SmCanvas :model="model" :datasources="datasources" :problems="problems" :key-warnings="keyWarnings" :editable="editable" :selection="selection"
-                      :loading-ids="loadingIds" :narrow="narrow"
-                      @edit="onEdit" @layout="onLayout" @select="selection = $event" @drop-datasource="addDatasource" @remove-table="removeTableAsked"
-                      @open-catalog="drawer = 'catalog'" @open-panel="drawer = 'panel'" />
-          </section>
+      <div v-if="stale" class="banner warn" role="alert">
+        <CircleAlert :size="15" aria-hidden="true" />
+        <span>{{ $t('semanticDesigner.stale') }}</span>
+        <button type="button" @click="reloadDraft">{{ $t('semanticDesigner.staleReload') }}</button>
+        <button type="button" @click="overwrite">{{ $t('semanticDesigner.staleOverwrite') }}</button>
+      </div>
+      <div v-if="modelProblems.length" class="banner bad" role="alert" data-problems>
+        <CircleAlert :size="15" aria-hidden="true" />
+        <ul><li v-for="(p, i) in modelProblems" :key="i">{{ p.message }}</li></ul>
+      </div>
+      <p v-if="lostEdit" class="banner bad" role="alert" data-lost-edit>{{ $t('semanticDesigner.lostEdit') }}</p>
+      <p v-else-if="!editable" class="banner" role="note">{{ $t('semanticModels.readOnly') }}</p>
 
-          <aside v-show="!narrow || drawer === 'panel'" class="band right" :class="{ drawer: narrow, dright: narrow }" :aria-label="$t('semanticDesigner.itemBand')">
-            <button v-if="narrow" type="button" class="dclose" :aria-label="$t('semanticDesigner.closePanel')" @click="drawer = null"><X :size="15" /></button>
-            <SmModelParts :model="model" :datasources="datasources" :problems="problems" :editable="editable" :selection="selection"
-                          :published-version="detail?.published_version ?? null" :published-aggregates="publishedAggregates" :runs="runs" @edit="onEdit" @select="selection = $event" />
-            <div v-if="selection" ref="inspectorEl" class="insp">
-              <div class="back"><button type="button" class="linkb" @click="selection = null">{{ $t('semanticDesigner.backToModel') }}</button></div>
-              <SmInspector :model="model" :model-id="id" :datasources="datasources" :folder-of="folderOf" :selection="selection" :problems="problems" :editable="editable"
-                           :key-warnings="keyWarnings" @edit="onEdit" @select="selection = $event" @remove-table="removeTableAsked" />
-            </div>
-            <div v-else class="mp">
-              <h2>{{ $t('semanticDesigner.modelTitle') }}</h2>
-              <label class="f"><span>{{ $t('semanticModels.descriptionLabel') }}</span>
-                <textarea v-model="description" rows="3" maxlength="2000" :readonly="!editable" />
-              </label>
-              <dl class="kv">
-                <div><dt>{{ $t('semanticModels.tables') }}</dt><dd>{{ (model.facts ? 1 : 0) + (model.tables?.length ?? 0) }}</dd></div>
-                <div><dt>{{ $t('semanticModels.attributes') }}</dt><dd>{{ model.attributes?.length ?? 0 }}</dd></div>
-                <div><dt>{{ $t('semanticModels.measures') }}</dt><dd>{{ model.measures?.length ?? 0 }}</dd></div>
-                <div v-if="detail.published_by" class="wide"><dt>{{ $t('semanticModels.publishedBy') }}</dt><dd>{{ detail.published_by }}</dd></div>
-              </dl>
-              <p v-if="materialized && model.row_rules?.length" class="muted small">{{ $t('semanticDesigner.rulesMaterialized') }}</p>
-              <template v-if="publishedMaterialized && published != null">
-                <h2>{{ $t('semanticDesigner.runTableTitle') }}</h2>
-                <p v-if="detail.state === 'modified' && !materialized" class="muted small">{{ $t('semanticDesigner.tableDraftLive') }}</p>
-                <p v-if="datasourceLink" class="small dsline">
-                  <NuxtLink :to="datasourceLink">{{ String(model.materialized?.name ?? '') }}</NuxtLink>
-                </p>
-                <p v-else class="muted small">{{ $t('semanticDesigner.tableNotYet') }}</p>
-                <div v-if="lastRun" class="lastrun small" :class="lastRun.status.toLowerCase()" role="status">
-                  <LoaderCircle v-if="running" :size="13" class="spin" />
-                  <CircleCheck v-else-if="lastRun.status === 'SUCCESS'" :size="13" />
-                  <CircleX v-else :size="13" />
-                  <span>{{ runLine(lastRun) }}</span>
-                </div>
-                <p v-if="lastRun?.status === 'FAILURE' && lastRun.error" class="err small">{{ lastRun.error }}</p>
-                <ul v-if="lastRun && repeatedKeys(lastRun).length" class="rwarn small" :aria-label="$t('semanticDesigner.runWarnings')">
-                  <li v-for="(x, i) in repeatedKeys(lastRun)" :key="i">{{ $t('semanticDesigner.runKeyRepeats', { table: x.table ?? '', n: fmtx.count(x.repeated_keys ?? 0) }) }}</li>
-                </ul>
-                <div v-if="detail.runnable" class="dest-actions">
-                  <button type="button" :disabled="launching || running" :title="$t('semanticDesigner.refreshNowTitle')" data-refresh @click="refreshNow">
-                    <LoaderCircle v-if="launching || running" :size="13" class="spin" /><RefreshCw v-else :size="13" />
-                    {{ $t('semanticDesigner.refreshNow') }}
-                  </button>
-                  <button type="button" :title="detail.run_schedule ? $t('flowGroups.scheduleTitle', { cron: detail.run_schedule }) : $t('flowGroups.schedule')" data-schedule @click="scheduleOpen = true">
-                    <CalendarClock :size="13" />
-                    <span v-if="detail.run_schedule" class="cron">{{ detail.run_schedule }}</span>
-                    <template v-else>{{ $t('flowGroups.schedule') }}</template>
-                  </button>
-                </div>
-                <p v-if="detail.next_run_at && detail.run_schedule" class="muted small">{{ $t('flowGroups.nextRun', { when: fmtx.dateTime(detail.next_run_at) }) }}</p>
-                <ul v-if="runs.length > 1" class="runlist small" :aria-label="$t('semanticDesigner.runsTitle')">
-                  <li v-for="w in runs.slice(1)" :key="w.run_id" :class="w.status.toLowerCase()">{{ runLine(w) }}</li>
-                </ul>
-              </template>
-              <h2>{{ $t('semanticModels.versionsTitle') }}</h2>
-              <p v-if="!versions.length" class="muted small">{{ $t('semanticModels.versionsNone') }}</p>
-              <ul v-else v-rows="{ fresh: true }" class="versions">
-                <li v-for="v in versions" :key="v.version" :data-key="v.version">
-                  <span class="vn">v{{ v.version }}</span>
-                  <span class="muted small">{{ fmtx.dateTime(v.created_at) }}<template v-if="v.created_by"> · {{ v.created_by }}</template></span>
-                  <span v-if="v.published" class="tag st published">{{ $t('semanticModels.current') }}</span>
-                  <button type="button" class="mini" :disabled="!!busy" :title="$t('semanticImport.exportVersionTitle', { version: v.version })" data-export-version @click="exportFile(v.version)"><FileJson :size="12" /> {{ $t('semanticImport.exportVersion') }}</button>
-                  <button v-if="editable" type="button" class="mini" :disabled="!!busy" @click="restore(v)"><RotateCcw :size="12" /> {{ $t('semanticModels.restore') }}</button>
-                </li>
+      <div class="tabs" role="tablist" :aria-label="$t('semanticDesigner.tabs')">
+        <button v-for="o in (['diagram', 'question'] as const)" :id="`smtab-${o}`" :key="o" type="button" role="tab" :aria-selected="tab === o" :aria-controls="`smpanel-${o}`"
+                :tabindex="tab === o ? 0 : -1" :class="{ on: tab === o }" @click="tab = o" @keydown.right.prevent="pickTab('question')" @keydown.left.prevent="pickTab('diagram')">
+          {{ o === 'diagram' ? $t('semanticDesigner.tabDiagram') : $t('semanticDesigner.tabQuestion') }}
+        </button>
+      </div>
+
+      <div v-if="tab === 'diagram'" id="smpanel-diagram" class="work diagram" :class="{ ro: !editable }" role="tabpanel" aria-labelledby="smtab-diagram">
+        <aside v-if="editable" v-show="!narrow || drawer === 'catalog'" class="band" :class="{ drawer: narrow, dleft: narrow }" :aria-label="$t('semanticDesigner.catalogBand')">
+          <button v-if="narrow" type="button" class="dclose" :aria-label="$t('semanticDesigner.closePanel')" @click="drawer = null"><X :size="15" /></button>
+          <SmCatalog :datasources="datasources" :folder-of="folderOf" :loading-ids="loadingIds" :uses="uses" @add="addDatasource($event)" @database="openDb" :refreshing="refreshing" @refresh="refreshDatasources" />
+        </aside>
+
+        <section class="band centre" :aria-label="$t('semanticDesigner.canvasBand')">
+          <SmCanvas :model="model" :datasources="datasources" :problems="problems" :key-warnings="keyWarnings" :editable="editable" :selection="selection"
+                    :loading-ids="loadingIds" :narrow="narrow"
+                    @edit="onEdit" @layout="onLayout" @select="selection = $event" @drop-datasource="addDatasource" @remove-table="removeTableAsked"
+                    @open-catalog="drawer = 'catalog'" @open-panel="drawer = 'panel'" />
+        </section>
+
+        <aside v-show="!narrow || drawer === 'panel'" class="band right" :class="{ drawer: narrow, dright: narrow }" :aria-label="$t('semanticDesigner.itemBand')">
+          <button v-if="narrow" type="button" class="dclose" :aria-label="$t('semanticDesigner.closePanel')" @click="drawer = null"><X :size="15" /></button>
+          <SmModelParts :model="model" :datasources="datasources" :problems="problems" :editable="editable" :selection="selection"
+                        :published-version="detail?.published_version ?? null" :published-aggregates="publishedAggregates" :runs="runs" @edit="onEdit" @select="selection = $event" />
+          <div v-if="selection" ref="inspectorEl" class="insp">
+            <div class="back"><button type="button" class="linkb" @click="selection = null">{{ $t('semanticDesigner.backToModel') }}</button></div>
+            <SmInspector :model="model" :model-id="id" :datasources="datasources" :folder-of="folderOf" :selection="selection" :problems="problems" :editable="editable"
+                         :key-warnings="keyWarnings" @edit="onEdit" @select="selection = $event" @remove-table="removeTableAsked" />
+          </div>
+          <div v-else class="mp">
+            <h2>{{ $t('semanticDesigner.modelTitle') }}</h2>
+            <label class="f"><span>{{ $t('semanticModels.descriptionLabel') }}</span>
+              <textarea v-model="description" rows="3" maxlength="2000" :readonly="!editable" />
+            </label>
+            <dl class="kv">
+              <div><dt>{{ $t('semanticModels.tables') }}</dt><dd>{{ (model.facts ? 1 : 0) + (model.tables?.length ?? 0) }}</dd></div>
+              <div><dt>{{ $t('semanticModels.attributes') }}</dt><dd>{{ model.attributes?.length ?? 0 }}</dd></div>
+              <div><dt>{{ $t('semanticModels.measures') }}</dt><dd>{{ model.measures?.length ?? 0 }}</dd></div>
+              <div v-if="detail.published_by" class="wide"><dt>{{ $t('semanticModels.publishedBy') }}</dt><dd>{{ detail.published_by }}</dd></div>
+            </dl>
+            <p v-if="materialized && model.row_rules?.length" class="muted small">{{ $t('semanticDesigner.rulesMaterialized') }}</p>
+            <template v-if="publishedMaterialized && published != null">
+              <h2>{{ $t('semanticDesigner.runTableTitle') }}</h2>
+              <p v-if="detail.state === 'modified' && !materialized" class="muted small">{{ $t('semanticDesigner.tableDraftLive') }}</p>
+              <p v-if="datasourceLink" class="small dsline">
+                <NuxtLink :to="datasourceLink">{{ String(model.materialized?.name ?? '') }}</NuxtLink>
+              </p>
+              <p v-else class="muted small">{{ $t('semanticDesigner.tableNotYet') }}</p>
+              <div v-if="lastRun" class="lastrun small" :class="lastRun.status.toLowerCase()" role="status">
+                <LoaderCircle v-if="running" :size="13" class="spin" />
+                <CircleCheck v-else-if="lastRun.status === 'SUCCESS'" :size="13" />
+                <CircleX v-else :size="13" />
+                <span>{{ runLine(lastRun) }}</span>
+              </div>
+              <p v-if="lastRun?.status === 'FAILURE' && lastRun.error" class="err small">{{ lastRun.error }}</p>
+              <ul v-if="lastRun && repeatedKeys(lastRun).length" class="rwarn small" :aria-label="$t('semanticDesigner.runWarnings')">
+                <li v-for="(x, i) in repeatedKeys(lastRun)" :key="i">{{ $t('semanticDesigner.runKeyRepeats', { table: x.table ?? '', n: fmtx.count(x.repeated_keys ?? 0) }) }}</li>
               </ul>
-            </div>
-          </aside>
-          <div v-if="narrow && drawer" class="veil" @click="drawer = null" />
-        </div>
+              <div v-if="detail.runnable" class="dest-actions">
+                <button type="button" :disabled="launching || running" :title="$t('semanticDesigner.refreshNowTitle')" data-refresh @click="refreshNow">
+                  <LoaderCircle v-if="launching || running" :size="13" class="spin" /><RefreshCw v-else :size="13" />
+                  {{ $t('semanticDesigner.refreshNow') }}
+                </button>
+                <button type="button" :title="detail.run_schedule ? $t('flowGroups.scheduleTitle', { cron: detail.run_schedule }) : $t('flowGroups.schedule')" data-schedule @click="scheduleOpen = true">
+                  <CalendarClock :size="13" />
+                  <span v-if="detail.run_schedule" class="cron">{{ detail.run_schedule }}</span>
+                  <template v-else>{{ $t('flowGroups.schedule') }}</template>
+                </button>
+              </div>
+              <p v-if="detail.next_run_at && detail.run_schedule" class="muted small">{{ $t('flowGroups.nextRun', { when: fmtx.dateTime(detail.next_run_at) }) }}</p>
+              <ul v-if="runs.length > 1" class="runlist small" :aria-label="$t('semanticDesigner.runsTitle')">
+                <li v-for="w in runs.slice(1)" :key="w.run_id" :class="w.status.toLowerCase()">{{ runLine(w) }}</li>
+              </ul>
+            </template>
+            <h2>{{ $t('semanticModels.versionsTitle') }}</h2>
+            <p v-if="!versions.length" class="muted small">{{ $t('semanticModels.versionsNone') }}</p>
+            <ul v-else v-rows="{ fresh: true }" class="versions">
+              <li v-for="v in versions" :key="v.version" :data-key="v.version">
+                <span class="vn">v{{ v.version }}</span>
+                <span class="muted small">{{ fmtx.dateTime(v.created_at) }}<template v-if="v.created_by"> · {{ v.created_by }}</template></span>
+                <span v-if="v.published" class="tag st published">{{ $t('semanticModels.current') }}</span>
+                <button type="button" class="mini" :disabled="!!busy" :title="$t('semanticImport.exportVersionTitle', { version: v.version })" data-export-version @click="exportFile(v.version)"><FileJson :size="12" /> {{ $t('semanticImport.exportVersion') }}</button>
+                <button v-if="editable" type="button" class="mini" :disabled="!!busy" @click="restore(v)"><RotateCcw :size="12" /> {{ $t('semanticModels.restore') }}</button>
+              </li>
+            </ul>
+          </div>
+        </aside>
+        <div v-if="narrow && drawer" class="veil" @click="drawer = null" />
+      </div>
 
-        <div v-else id="smpanel-question" class="work question" role="tabpanel" aria-labelledby="smtab-question">
-          <aside class="band" :aria-label="$t('semanticDesigner.fieldsBand')">
-            <SmFields :model="model" @place="place" @place-hierarchy="placeLevels" />
-          </aside>
-          <section class="band centre" :aria-label="$t('semanticDesigner.questionBand')">
-            <SmQuestion v-model:question="question" :model="model" :answer="answer" :loading="asking" :error="askError" :unpublished="unpublished" :behind="behind"
-                        :can-explain="editable" :version="version" :key-hint="askHint" :kind-of="kindOf"
-                        :can-ask-as="canAskAs" :ask-as="askAs" :find-ask-as="findAskAs" @update:ask-as="askAs = $event" @ask="askNow" @stop="stopAsk" @explain="explain" />
-          </section>
-        </div>
+      <div v-else id="smpanel-question" class="work question" role="tabpanel" aria-labelledby="smtab-question">
+        <aside class="band" :aria-label="$t('semanticDesigner.fieldsBand')">
+          <SmFields :model="model" @place="place" @place-hierarchy="placeLevels" />
+        </aside>
+        <section class="band centre" :aria-label="$t('semanticDesigner.questionBand')">
+          <SmQuestion v-model:question="question" :model="model" :answer="answer" :loading="asking" :error="askError" :unpublished="unpublished" :behind="behind"
+                      :can-explain="editable" :version="version" :key-hint="askHint" :kind-of="kindOf"
+                      :can-ask-as="canAskAs" :ask-as="askAs" :find-ask-as="findAskAs" @update:ask-as="askAs = $event" @ask="askNow" @stop="stopAsk" @explain="explain" />
+        </section>
+      </div>
 
-        <ScheduleDialog
-          :open="scheduleOpen" :title="name" :subtitle="$t('semanticDesigner.scheduleSubtitle')" :current="detail?.run_schedule ?? null"
-          :busy="savingSchedule" @save="saveSchedule" @cancel="scheduleOpen = false"
-        />
+      <ScheduleDialog
+        :open="scheduleOpen" :title="name" :subtitle="$t('semanticDesigner.scheduleSubtitle')" :current="detail?.run_schedule ?? null"
+        :busy="savingSchedule" @save="saveSchedule" @cancel="scheduleOpen = false"
+      />
 
-        <DbDatasourceDialog
-          :open="showDb" :connections="usableConnections" :error="dbError" :busy="dbBusy"
-          @confirm="(d) => createDatasource((f) => dsApi.createDb(f, d), d.name)"
-          @confirm-sharepoint="(d) => createDatasource((f) => dsApi.createSharePoint(f, d), d.name)"
-          @confirm-sftp="(d) => createDatasource((f) => dsApi.createSftp(f, d), d.name)"
-          @confirm-s3="(d) => createDatasource((f) => dsApi.createS3(f, d), d.name)"
-          @confirm-api="(d) => createDatasource((f) => dsApi.createApi(f, d), d.name)"
-          @confirm-gsheets="(d) => createDatasource((f) => dsApi.createGsheets(f, d), d.name)"
-          @cancel="showDb = false"
-        />
-      </template>
-    </div>
-  </AppShell>
+      <DbDatasourceDialog
+        :open="showDb" :connections="usableConnections" :error="dbError" :busy="dbBusy"
+        @confirm="(d) => createDatasource((f) => dsApi.createDb(f, d), d.name)"
+        @confirm-sharepoint="(d) => createDatasource((f) => dsApi.createSharePoint(f, d), d.name)"
+        @confirm-sftp="(d) => createDatasource((f) => dsApi.createSftp(f, d), d.name)"
+        @confirm-s3="(d) => createDatasource((f) => dsApi.createS3(f, d), d.name)"
+        @confirm-api="(d) => createDatasource((f) => dsApi.createApi(f, d), d.name)"
+        @confirm-gsheets="(d) => createDatasource((f) => dsApi.createGsheets(f, d), d.name)"
+        @cancel="showDb = false"
+      />
+    </template>
+  </div>
 </template>
 
 <style scoped>

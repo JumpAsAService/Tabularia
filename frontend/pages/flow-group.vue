@@ -47,6 +47,8 @@ import {
 import CopyMark from '~/components/ui/CopyMark.vue'
 import { useSaved } from '~/composables/useSaved'
 
+definePageMeta({ layout: 'shell', fluid: true })
+
 const { t } = useI18n()
 const { confirmAction } = useConfirm()
 const fmtx = useFormat()
@@ -671,318 +673,316 @@ async function saveSchedule(cron: string) {
 </script>
 
 <template>
-  <AppShell fluid>
-    <div class="fg">
-      <div class="page-head">
-        <h1>
-          <Rows3 :size="18" />
-          <input
-            v-model="name"
-            class="gname"
-            type="text"
-            maxlength="200"
-            :readonly="!canEdit"
-            :placeholder="$t('flowGroups.namePlaceholder')"
-            :aria-label="$t('flowGroups.nameLabel')"
-          />
-        </h1>
-        <span v-if="folderPath" class="where muted">{{ $t('flowGroups.inFolder', { path: folderPath }) }}</span>
-        <div class="head-actions">
-          <span v-if="dirty && canEdit" class="tag unsaved">{{ $t('flowGroups.unsaved') }}</span>
+  <div class="fg">
+    <div class="page-head">
+      <h1>
+        <Rows3 :size="18" />
+        <input
+          v-model="name"
+          class="gname"
+          type="text"
+          maxlength="200"
+          :readonly="!canEdit"
+          :placeholder="$t('flowGroups.namePlaceholder')"
+          :aria-label="$t('flowGroups.nameLabel')"
+        />
+      </h1>
+      <span v-if="folderPath" class="where muted">{{ $t('flowGroups.inFolder', { path: folderPath }) }}</span>
+      <div class="head-actions">
+        <span v-if="dirty && canEdit" class="tag unsaved">{{ $t('flowGroups.unsaved') }}</span>
+        <button
+          v-if="groupId != null && canRun"
+          :title="detail?.run_schedule ? $t('flowGroups.scheduleTitle', { cron: detail.run_schedule }) : $t('flowGroups.schedule')"
+          @click="scheduleOpen = true"
+        >
+          <CalendarClock :size="14" />
+          <span v-if="detail?.run_schedule" class="cron">{{ detail.run_schedule }}</span>
+          <template v-else>{{ $t('flowGroups.schedule') }}</template>
+        </button>
+        <button
+          v-if="groupId != null && canRun"
+          :disabled="dirty || running || starting"
+          :title="dirty ? $t('flowGroups.saveFirst') : running ? $t('flowGroups.alreadyRunning') : undefined"
+          @click="runNow"
+        >
+          <LoaderCircle v-if="starting" :size="14" class="spin" />
+          <Play v-else :size="14" />
+          {{ $t('flowGroups.runNow') }}
+        </button>
+        <button v-if="canEdit" class="primary" :disabled="saving || (!dirty && groupId != null)" @click="save">
+          <LoaderCircle v-if="saving" :size="14" class="spin" />
+          <CopyMark v-else-if="saved" done :size="14" />
+          <Save v-else :size="14" />
+          {{ saving ? $t('flowGroups.saving') : $t('flowGroups.save') }}
+        </button>
+      </div>
+    </div>
+
+    <p v-if="loadError" class="err" role="alert">{{ loadError }}</p>
+    <SkeletonRows v-else-if="loading" :rows="5" />
+
+    <div v-else class="work" :class="{ readonly: !canEdit }">
+      <section class="board" :aria-label="$t('flowGroups.gridLabel')">
+        <!-- the run being looked at, and the way to the others -->
+        <div v-if="groupId != null" class="runbar">
+          <template v-if="shownRun">
+            <span class="rstate" :class="shownRun.status.toLowerCase()">
+              <CircleCheck v-if="shownRun.status === 'SUCCESS'" :size="14" />
+              <CircleX v-else-if="shownRun.status === 'FAILURE'" :size="14" />
+              <LoaderCircle v-else :size="14" class="spin" />
+              {{ $t(`flowGroups.status_${shownRun.status}`) }}
+            </span>
+            <span class="muted">
+              {{ shownRun === runs[0] ? $t('flowGroups.lastRun') : $t('flowGroups.pastRun') }}
+              · {{ when(shownRun.started_at) }}
+              <template v-if="duration(shownRun)"> · {{ duration(shownRun) }}</template>
+              · {{ $t(`flowGroups.trigger_${shownRun.trigger_type}`) }}
+            </span>
+            <span v-if="shownRun.error" class="rerr" :title="knownError(shownRun.error, t)">{{ knownError(shownRun.error, t) }}</span>
+          </template>
+          <span v-else class="muted">{{ $t('flowGroups.neverRun') }}</span>
+          <span v-if="detail?.next_run_at && detail.run_schedule" class="muted next">
+            <CalendarClock :size="13" /> {{ $t('flowGroups.nextRun', { when: when(detail.next_run_at) }) }}
+          </span>
           <button
-            v-if="groupId != null && canRun"
-            :title="detail?.run_schedule ? $t('flowGroups.scheduleTitle', { cron: detail.run_schedule }) : $t('flowGroups.schedule')"
-            @click="scheduleOpen = true"
+            v-if="runs.length"
+            class="mini histbtn"
+            :class="{ activebtn: historyOpen }"
+            :aria-expanded="historyOpen"
+            @click="historyOpen = !historyOpen"
           >
-            <CalendarClock :size="14" />
-            <span v-if="detail?.run_schedule" class="cron">{{ detail.run_schedule }}</span>
-            <template v-else>{{ $t('flowGroups.schedule') }}</template>
-          </button>
-          <button
-            v-if="groupId != null && canRun"
-            :disabled="dirty || running || starting"
-            :title="dirty ? $t('flowGroups.saveFirst') : running ? $t('flowGroups.alreadyRunning') : undefined"
-            @click="runNow"
-          >
-            <LoaderCircle v-if="starting" :size="14" class="spin" />
-            <Play v-else :size="14" />
-            {{ $t('flowGroups.runNow') }}
-          </button>
-          <button v-if="canEdit" class="primary" :disabled="saving || (!dirty && groupId != null)" @click="save">
-            <LoaderCircle v-if="saving" :size="14" class="spin" />
-            <CopyMark v-else-if="saved" done :size="14" />
-            <Save v-else :size="14" />
-            {{ saving ? $t('flowGroups.saving') : $t('flowGroups.save') }}
+            <History :size="13" /> {{ $t('flowGroups.history') }} <span class="n">{{ runs.length }}</span>
           </button>
         </div>
-      </div>
 
-      <p v-if="loadError" class="err" role="alert">{{ loadError }}</p>
-      <SkeletonRows v-else-if="loading" :rows="5" />
-
-      <div v-else class="work" :class="{ readonly: !canEdit }">
-        <section class="board" :aria-label="$t('flowGroups.gridLabel')">
-          <!-- the run being looked at, and the way to the others -->
-          <div v-if="groupId != null" class="runbar">
-            <template v-if="shownRun">
-              <span class="rstate" :class="shownRun.status.toLowerCase()">
-                <CircleCheck v-if="shownRun.status === 'SUCCESS'" :size="14" />
-                <CircleX v-else-if="shownRun.status === 'FAILURE'" :size="14" />
-                <LoaderCircle v-else :size="14" class="spin" />
-                {{ $t(`flowGroups.status_${shownRun.status}`) }}
-              </span>
-              <span class="muted">
-                {{ shownRun === runs[0] ? $t('flowGroups.lastRun') : $t('flowGroups.pastRun') }}
-                · {{ when(shownRun.started_at) }}
-                <template v-if="duration(shownRun)"> · {{ duration(shownRun) }}</template>
-                · {{ $t(`flowGroups.trigger_${shownRun.trigger_type}`) }}
-              </span>
-              <span v-if="shownRun.error" class="rerr" :title="knownError(shownRun.error, t)">{{ knownError(shownRun.error, t) }}</span>
-            </template>
-            <span v-else class="muted">{{ $t('flowGroups.neverRun') }}</span>
-            <span v-if="detail?.next_run_at && detail.run_schedule" class="muted next">
-              <CalendarClock :size="13" /> {{ $t('flowGroups.nextRun', { when: when(detail.next_run_at) }) }}
-            </span>
-            <button
-              v-if="runs.length"
-              class="mini histbtn"
-              :class="{ activebtn: historyOpen }"
-              :aria-expanded="historyOpen"
-              @click="historyOpen = !historyOpen"
-            >
-              <History :size="13" /> {{ $t('flowGroups.history') }} <span class="n">{{ runs.length }}</span>
+        <ExpandBody><ul v-if="historyOpen && runs.length" class="history">
+          <li v-for="run in runs" :key="run.id">
+            <button class="hrun" :class="{ on: shownRun?.id === run.id }" @click="shownRunId = run.id">
+              <CircleCheck v-if="run.status === 'SUCCESS'" :size="13" class="ok" />
+              <CircleX v-else-if="run.status === 'FAILURE'" :size="13" class="ko" />
+              <LoaderCircle v-else :size="13" class="spin wip" />
+              <span class="hwhen">{{ when(run.started_at) || $t('flowGroups.status_PENDING') }}</span>
+              <span class="muted">{{ duration(run) }}</span>
+              <span class="muted">{{ $t(`flowGroups.trigger_${run.trigger_type}`) }}</span>
+              <span v-if="run.error" class="rerr" :title="knownError(run.error, t)">{{ knownError(run.error, t) }}</span>
             </button>
-          </div>
+          </li>
+        </ul></ExpandBody>
 
-          <ExpandBody><ul v-if="historyOpen && runs.length" class="history">
-            <li v-for="run in runs" :key="run.id">
-              <button class="hrun" :class="{ on: shownRun?.id === run.id }" @click="shownRunId = run.id">
-                <CircleCheck v-if="run.status === 'SUCCESS'" :size="13" class="ok" />
-                <CircleX v-else-if="run.status === 'FAILURE'" :size="13" class="ko" />
-                <LoaderCircle v-else :size="13" class="spin wip" />
-                <span class="hwhen">{{ when(run.started_at) || $t('flowGroups.status_PENDING') }}</span>
-                <span class="muted">{{ duration(run) }}</span>
-                <span class="muted">{{ $t(`flowGroups.trigger_${run.trigger_type}`) }}</span>
-                <span v-if="run.error" class="rerr" :title="knownError(run.error, t)">{{ knownError(run.error, t) }}</span>
-              </button>
-            </li>
-          </ul></ExpandBody>
+        <p v-if="canEdit" class="lead muted">{{ $t('flowGroups.lead') }}</p>
 
-          <p v-if="canEdit" class="lead muted">{{ $t('flowGroups.lead') }}</p>
+        <div class="gridwrap">
+          <div ref="board" v-rows="{ items: '.card, .stephead, .colhead', way: byHand() ? 0 : null, held }" class="steps" :style="{ gridTemplateColumns: `76px repeat(${cols}, minmax(200px, 280px)) ${canEdit ? '34px' : ''}` }">
+            <!-- column heads: where a column is removed -->
+            <div class="corner" />
+            <div v-for="c in cols" :key="`h${c}`" class="colhead">
+              <span>{{ $t('flowGroups.column', { n: c }) }}</span>
+              <button
+                v-if="canEdit && cols > 1"
+                class="mini ghost"
+                :title="$t('flowGroups.removeColumn', { n: c })"
+                :aria-label="$t('flowGroups.removeColumn', { n: c })"
+                @click="removeColumn(c - 1)"
+              ><X :size="12" /></button>
+            </div>
+            <div v-if="canEdit" class="addcol">
+              <button
+                class="mini"
+                :disabled="cols >= MAX_GROUP_COLUMNS"
+                :title="cols >= MAX_GROUP_COLUMNS ? $t('flowGroups.limitColumns', { n: MAX_GROUP_COLUMNS }) : $t('flowGroups.addColumn')"
+                :aria-label="$t('flowGroups.addColumn')"
+                @click="addColumn"
+              ><Plus :size="13" /></button>
+            </div>
 
-          <div class="gridwrap">
-            <div ref="board" v-rows="{ items: '.card, .stephead, .colhead', way: byHand() ? 0 : null, held }" class="steps" :style="{ gridTemplateColumns: `76px repeat(${cols}, minmax(200px, 280px)) ${canEdit ? '34px' : ''}` }">
-              <!-- column heads: where a column is removed -->
-              <div class="corner" />
-              <div v-for="c in cols" :key="`h${c}`" class="colhead">
-                <span>{{ $t('flowGroups.column', { n: c }) }}</span>
+            <template v-for="(row, r) in grid" :key="`r${r}`">
+              <div class="stephead">
+                <span class="stepno">{{ $t('flowGroups.step', { n: r + 1 }) }}</span>
                 <button
-                  v-if="canEdit && cols > 1"
+                  v-if="canEdit && grid.length > 1"
                   class="mini ghost"
-                  :title="$t('flowGroups.removeColumn', { n: c })"
-                  :aria-label="$t('flowGroups.removeColumn', { n: c })"
-                  @click="removeColumn(c - 1)"
+                  :title="$t('flowGroups.removeStep', { n: r + 1 })"
+                  :aria-label="$t('flowGroups.removeStep', { n: r + 1 })"
+                  @click="removeStep(r)"
                 ><X :size="12" /></button>
               </div>
-              <div v-if="canEdit" class="addcol">
-                <button
-                  class="mini"
-                  :disabled="cols >= MAX_GROUP_COLUMNS"
-                  :title="cols >= MAX_GROUP_COLUMNS ? $t('flowGroups.limitColumns', { n: MAX_GROUP_COLUMNS }) : $t('flowGroups.addColumn')"
-                  :aria-label="$t('flowGroups.addColumn')"
-                  @click="addColumn"
-                ><Plus :size="13" /></button>
-              </div>
 
-              <template v-for="(row, r) in grid" :key="`r${r}`">
-                <div class="stephead">
-                  <span class="stepno">{{ $t('flowGroups.step', { n: r + 1 }) }}</span>
-                  <button
-                    v-if="canEdit && grid.length > 1"
-                    class="mini ghost"
-                    :title="$t('flowGroups.removeStep', { n: r + 1 })"
-                    :aria-label="$t('flowGroups.removeStep', { n: r + 1 })"
-                    @click="removeStep(r)"
-                  ><X :size="12" /></button>
-                </div>
-
-                <div
-                  v-for="c in cols"
-                  :key="`c${r}-${c}`"
-                  class="cell"
-                  :class="{
-                    filled: !!row[c - 1],
-                    over: dropOn === `${r}-${c - 1}`,
-                    [`st-${stateOf(r, c - 1)?.state}`]: !!stateOf(r, c - 1),
-                  }"
-                  @dragover="canEdit && overCell($event, `${r}-${c - 1}`)"
-                  @dragleave="leaveCell($event, `${r}-${c - 1}`)"
-                  @drop="canEdit && dropCell($event, r, c - 1)"
-                >
-                  <template v-if="row[c - 1]">
-                    <div
-                      class="card"
-                      :data-key="cardKeys[r]![c - 1]"
-                      :data-step="r"
-                      :class="{ ticked: ticked.has(`${r}-${c - 1}`) }"
-                      :draggable="canEdit"
-                      @dragstart="startDrag($event, { ...row[c - 1]!, from: [r, c - 1] }, labelFor(row[c - 1]!).name ?? '')"
-                      @dragend="endDrag"
-                    >
-                      <div class="ctop">
-                        <GripVertical v-if="canEdit" :size="13" class="grip" />
-                        <component :is="KIND_ICON[row[c - 1]!.kind]" :size="14" class="kicon" :class="row[c - 1]!.kind" />
-                        <span v-if="labelFor(row[c - 1]!).hidden" class="cname muted"><EyeOff :size="13" /> {{ $t('flowGroups.hiddenCell') }}</span>
-                        <span v-else-if="labelFor(row[c - 1]!).missing" class="cname gone"><Ban :size="13" /> {{ $t('flowGroups.missingCell') }}</span>
-                        <span v-else class="cname" :title="labelFor(row[c - 1]!).name ?? ''">{{ labelFor(row[c - 1]!).name }}</span>
-                        <button
-                          v-if="row[c - 1]!.kind === 'container' || row[c - 1]!.kind === 'pushmail'"
-                          class="mini ghost"
-                          :title="row[c - 1]!.kind === 'pushmail' ? $t('pushmail.edit') : $t('flowGroups.editContainer')"
-                          :aria-label="row[c - 1]!.kind === 'pushmail' ? $t('pushmail.edit') : $t('flowGroups.editContainer')"
-                          @click="editCell(r, c - 1)"
-                        ><Settings2 :size="12" /></button>
-                        <button
-                          v-if="canEdit"
-                          class="mini ghost cdel"
-                          :title="$t('flowGroups.removeCell')"
-                          :aria-label="$t('flowGroups.removeCell')"
-                          @click="clearCell(r, c - 1)"
-                        ><X :size="12" /></button>
-                      </div>
-                      <div class="cpath muted">
-                        {{ $t(KIND_LABEL[row[c - 1]!.kind]) }}<template v-if="labelFor(row[c - 1]!).path"> · {{ labelFor(row[c - 1]!).path }}</template>
-                      </div>
-                      <div v-if="stateOf(r, c - 1)" class="cstate">
-                        <component
-                          :is="STATE_ICON[stateOf(r, c - 1)!.state]"
-                          :size="13"
-                          :class="{ spin: stateOf(r, c - 1)!.state === 'running' }"
-                        />
-                        {{ $t(`flowGroups.state_${stateOf(r, c - 1)!.state}`) }}
-                        <span v-if="stateOf(r, c - 1)!.waited" class="muted">· {{ $t('flowGroups.waited') }}</span>
-                      </div>
-                      <div v-if="stateOf(r, c - 1)?.error" class="cerr" :title="stateOf(r, c - 1)!.error ?? ''">
-                        {{ stateOf(r, c - 1)!.error }}
-                      </div>
-                      <NodeTick :on="ticked.has(`${r}-${c - 1}`)" />
-                    </div>
-                  </template>
-                  <Select
-                    v-else-if="canEdit"
-                    class="cellpick"
-                    :model-value="null"
-                    :options="optionsFor(r)"
-                    searchable
-                    :placeholder="$t('flowGroups.pickPlaceholder')"
-                    :aria-label="$t('flowGroups.pickLabel', { step: r + 1, col: c })"
-                    @update:model-value="(v: any) => pick(r, c - 1, v)"
-                  />
-                </div>
-                <div v-if="canEdit" />
-              </template>
-            </div>
-
-            <button
-              v-if="canEdit"
-              class="addstep"
-              :class="{ over: dropOn === 'new' }"
-              :disabled="grid.length >= MAX_GROUP_STEPS"
-              :title="grid.length >= MAX_GROUP_STEPS ? $t('flowGroups.limitSteps', { n: MAX_GROUP_STEPS }) : undefined"
-              @click="addStep"
-              @dragover="overCell($event, 'new')"
-              @dragleave="leaveCell($event, 'new')"
-              @drop="dropNewStep"
-            >
-              <Plus :size="14" /> {{ $t('flowGroups.addStep') }}
-            </button>
-          </div>
-        </section>
-
-        <!-- what can go in a cell -->
-        <aside v-if="canEdit" class="catalog" :aria-label="$t('flowGroups.catalogTitle')">
-          <div class="cat-head">{{ $t('flowGroups.catalogTitle') }}</div>
-          <span class="searchbox">
-            <Search :size="14" />
-            <input v-model="catalogQ" type="text" :placeholder="$t('flowGroups.catalogSearch')" :aria-label="$t('flowGroups.catalogSearch')" />
-            <button v-if="catalogQ" class="x" :aria-label="$t('flowGroups.clearSearch')" @click="catalogQ = ''"><X :size="12" /></button>
-          </span>
-          <p class="cat-hint muted">{{ $t('flowGroups.catalogHint') }}</p>
-
-          <template v-for="section in ([
-            'flows', 'refresh', ...(items.some((i) => i.kind === 'sync') ? ['sync'] as const : []),
-            ...(items.some((i) => i.kind === 'compact') ? ['compact'] as const : []),
-            ...(scripts.length ? ['script'] as const : []),
-            ...(sqlScripts.some((x) => x.output) ? ['sql'] as const : []),
-            ...(catalog.semantic_model.length ? ['semantic_model'] as const : []), ...(catalog.container.length ? ['container'] as const : []),
-            ...(catalog.pushmail.length ? ['pushmail'] as const : []),
-          ] as const)" :key="section">
-            <div class="cat-group">
-              {{ $t(section === 'flows' ? SECTION_LABEL.flow : SECTION_LABEL[section]) }}
-              <span class="n">{{ catalog[section].length }}</span>
-            </div>
-            <ul class="cat-list">
-              <li
-                v-for="i in catalog[section]"
-                :key="i.key"
-                class="cat-item"
-                draggable="true"
-                :title="$t('flowGroups.dragHint', { name: i.name })"
-                @dragstart="startDrag($event, { kind: i.kind, id: i.id }, i.name)"
-                @dragend="endDrag"
+              <div
+                v-for="c in cols"
+                :key="`c${r}-${c}`"
+                class="cell"
+                :class="{
+                  filled: !!row[c - 1],
+                  over: dropOn === `${r}-${c - 1}`,
+                  [`st-${stateOf(r, c - 1)?.state}`]: !!stateOf(r, c - 1),
+                }"
+                @dragover="canEdit && overCell($event, `${r}-${c - 1}`)"
+                @dragleave="leaveCell($event, `${r}-${c - 1}`)"
+                @drop="canEdit && dropCell($event, r, c - 1)"
               >
-                <GripVertical :size="13" class="grip" />
-                <component :is="KIND_ICON[i.kind]" :size="14" class="kicon" :class="i.kind" />
-                <span class="ci-text">
-                  <span class="ci-name">{{ i.name }}</span>
-                  <span v-if="i.path" class="ci-path muted">{{ i.path }}</span>
-                </span>
-                <Check v-if="used.has(i.key)" :size="13" class="ci-used" :aria-label="$t('flowGroups.inGroup')" />
-              </li>
-              <li v-if="!catalog[section].length" class="cat-none muted">
-                {{ catalogQ ? $t('flowGroups.catalogNoMatch', { q: catalogQ }) : $t('flowGroups.catalogNothing') }}
-              </li>
-            </ul>
-          </template>
-        </aside>
-      </div>
+                <template v-if="row[c - 1]">
+                  <div
+                    class="card"
+                    :data-key="cardKeys[r]![c - 1]"
+                    :data-step="r"
+                    :class="{ ticked: ticked.has(`${r}-${c - 1}`) }"
+                    :draggable="canEdit"
+                    @dragstart="startDrag($event, { ...row[c - 1]!, from: [r, c - 1] }, labelFor(row[c - 1]!).name ?? '')"
+                    @dragend="endDrag"
+                  >
+                    <div class="ctop">
+                      <GripVertical v-if="canEdit" :size="13" class="grip" />
+                      <component :is="KIND_ICON[row[c - 1]!.kind]" :size="14" class="kicon" :class="row[c - 1]!.kind" />
+                      <span v-if="labelFor(row[c - 1]!).hidden" class="cname muted"><EyeOff :size="13" /> {{ $t('flowGroups.hiddenCell') }}</span>
+                      <span v-else-if="labelFor(row[c - 1]!).missing" class="cname gone"><Ban :size="13" /> {{ $t('flowGroups.missingCell') }}</span>
+                      <span v-else class="cname" :title="labelFor(row[c - 1]!).name ?? ''">{{ labelFor(row[c - 1]!).name }}</span>
+                      <button
+                        v-if="row[c - 1]!.kind === 'container' || row[c - 1]!.kind === 'pushmail'"
+                        class="mini ghost"
+                        :title="row[c - 1]!.kind === 'pushmail' ? $t('pushmail.edit') : $t('flowGroups.editContainer')"
+                        :aria-label="row[c - 1]!.kind === 'pushmail' ? $t('pushmail.edit') : $t('flowGroups.editContainer')"
+                        @click="editCell(r, c - 1)"
+                      ><Settings2 :size="12" /></button>
+                      <button
+                        v-if="canEdit"
+                        class="mini ghost cdel"
+                        :title="$t('flowGroups.removeCell')"
+                        :aria-label="$t('flowGroups.removeCell')"
+                        @click="clearCell(r, c - 1)"
+                      ><X :size="12" /></button>
+                    </div>
+                    <div class="cpath muted">
+                      {{ $t(KIND_LABEL[row[c - 1]!.kind]) }}<template v-if="labelFor(row[c - 1]!).path"> · {{ labelFor(row[c - 1]!).path }}</template>
+                    </div>
+                    <div v-if="stateOf(r, c - 1)" class="cstate">
+                      <component
+                        :is="STATE_ICON[stateOf(r, c - 1)!.state]"
+                        :size="13"
+                        :class="{ spin: stateOf(r, c - 1)!.state === 'running' }"
+                      />
+                      {{ $t(`flowGroups.state_${stateOf(r, c - 1)!.state}`) }}
+                      <span v-if="stateOf(r, c - 1)!.waited" class="muted">· {{ $t('flowGroups.waited') }}</span>
+                    </div>
+                    <div v-if="stateOf(r, c - 1)?.error" class="cerr" :title="stateOf(r, c - 1)!.error ?? ''">
+                      {{ stateOf(r, c - 1)!.error }}
+                    </div>
+                    <NodeTick :on="ticked.has(`${r}-${c - 1}`)" />
+                  </div>
+                </template>
+                <Select
+                  v-else-if="canEdit"
+                  class="cellpick"
+                  :model-value="null"
+                  :options="optionsFor(r)"
+                  searchable
+                  :placeholder="$t('flowGroups.pickPlaceholder')"
+                  :aria-label="$t('flowGroups.pickLabel', { step: r + 1, col: c })"
+                  @update:model-value="(v: any) => pick(r, c - 1, v)"
+                />
+              </div>
+              <div v-if="canEdit" />
+            </template>
+          </div>
 
-      <Modal :open="editingCell?.kind === 'pushmail'" :title="$t('pushmail.title')" :width="620" @close="editing = null">
-        <PushmailCellPanel
-          v-if="editingCell?.kind === 'pushmail' && editingCell.pushmail"
-          :config="editingCell.pushmail"
-          :connections="smtpConnections"
-          :datasources="datasources"
-          :reports="reports"
-          :dashboards="dashboards"
-          :group-name="name"
-          :read-only="!canEdit"
-          @update="patchPushmail"
-          @delete="removeEditing"
-        />
-      </Modal>
-      <Modal :open="editingCell?.kind === 'container'" :title="$t('flowGroups.containerTitle')" :width="560" @close="editing = null">
-        <ContainerNodePanel
-          v-if="editingCell?.kind === 'container'"
-          :node="{ id: `container-cell-${editingCell.id}`, position: { x: 0, y: 0 }, data: editingCell.container ?? {} } as any"
-          :read-only="!canEdit"
-          in-group
-          @update="patchContainer"
-          @delete="removeEditing"
-        />
-      </Modal>
+          <button
+            v-if="canEdit"
+            class="addstep"
+            :class="{ over: dropOn === 'new' }"
+            :disabled="grid.length >= MAX_GROUP_STEPS"
+            :title="grid.length >= MAX_GROUP_STEPS ? $t('flowGroups.limitSteps', { n: MAX_GROUP_STEPS }) : undefined"
+            @click="addStep"
+            @dragover="overCell($event, 'new')"
+            @dragleave="leaveCell($event, 'new')"
+            @drop="dropNewStep"
+          >
+            <Plus :size="14" /> {{ $t('flowGroups.addStep') }}
+          </button>
+        </div>
+      </section>
 
-      <ScheduleDialog
-        :open="scheduleOpen"
-        :title="name"
-        :subtitle="$t('flowGroups.scheduleSubtitle')"
-        :current="detail?.run_schedule ?? null"
-        :busy="savingSchedule"
-        @save="saveSchedule"
-        @cancel="scheduleOpen = false"
-      />
+      <!-- what can go in a cell -->
+      <aside v-if="canEdit" class="catalog" :aria-label="$t('flowGroups.catalogTitle')">
+        <div class="cat-head">{{ $t('flowGroups.catalogTitle') }}</div>
+        <span class="searchbox">
+          <Search :size="14" />
+          <input v-model="catalogQ" type="text" :placeholder="$t('flowGroups.catalogSearch')" :aria-label="$t('flowGroups.catalogSearch')" />
+          <button v-if="catalogQ" class="x" :aria-label="$t('flowGroups.clearSearch')" @click="catalogQ = ''"><X :size="12" /></button>
+        </span>
+        <p class="cat-hint muted">{{ $t('flowGroups.catalogHint') }}</p>
+
+        <template v-for="section in ([
+          'flows', 'refresh', ...(items.some((i) => i.kind === 'sync') ? ['sync'] as const : []),
+          ...(items.some((i) => i.kind === 'compact') ? ['compact'] as const : []),
+          ...(scripts.length ? ['script'] as const : []),
+          ...(sqlScripts.some((x) => x.output) ? ['sql'] as const : []),
+          ...(catalog.semantic_model.length ? ['semantic_model'] as const : []), ...(catalog.container.length ? ['container'] as const : []),
+          ...(catalog.pushmail.length ? ['pushmail'] as const : []),
+        ] as const)" :key="section">
+          <div class="cat-group">
+            {{ $t(section === 'flows' ? SECTION_LABEL.flow : SECTION_LABEL[section]) }}
+            <span class="n">{{ catalog[section].length }}</span>
+          </div>
+          <ul class="cat-list">
+            <li
+              v-for="i in catalog[section]"
+              :key="i.key"
+              class="cat-item"
+              draggable="true"
+              :title="$t('flowGroups.dragHint', { name: i.name })"
+              @dragstart="startDrag($event, { kind: i.kind, id: i.id }, i.name)"
+              @dragend="endDrag"
+            >
+              <GripVertical :size="13" class="grip" />
+              <component :is="KIND_ICON[i.kind]" :size="14" class="kicon" :class="i.kind" />
+              <span class="ci-text">
+                <span class="ci-name">{{ i.name }}</span>
+                <span v-if="i.path" class="ci-path muted">{{ i.path }}</span>
+              </span>
+              <Check v-if="used.has(i.key)" :size="13" class="ci-used" :aria-label="$t('flowGroups.inGroup')" />
+            </li>
+            <li v-if="!catalog[section].length" class="cat-none muted">
+              {{ catalogQ ? $t('flowGroups.catalogNoMatch', { q: catalogQ }) : $t('flowGroups.catalogNothing') }}
+            </li>
+          </ul>
+        </template>
+      </aside>
     </div>
-  </AppShell>
+
+    <Modal :open="editingCell?.kind === 'pushmail'" :title="$t('pushmail.title')" :width="620" @close="editing = null">
+      <PushmailCellPanel
+        v-if="editingCell?.kind === 'pushmail' && editingCell.pushmail"
+        :config="editingCell.pushmail"
+        :connections="smtpConnections"
+        :datasources="datasources"
+        :reports="reports"
+        :dashboards="dashboards"
+        :group-name="name"
+        :read-only="!canEdit"
+        @update="patchPushmail"
+        @delete="removeEditing"
+      />
+    </Modal>
+    <Modal :open="editingCell?.kind === 'container'" :title="$t('flowGroups.containerTitle')" :width="560" @close="editing = null">
+      <ContainerNodePanel
+        v-if="editingCell?.kind === 'container'"
+        :node="{ id: `container-cell-${editingCell.id}`, position: { x: 0, y: 0 }, data: editingCell.container ?? {} } as any"
+        :read-only="!canEdit"
+        in-group
+        @update="patchContainer"
+        @delete="removeEditing"
+      />
+    </Modal>
+
+    <ScheduleDialog
+      :open="scheduleOpen"
+      :title="name"
+      :subtitle="$t('flowGroups.scheduleSubtitle')"
+      :current="detail?.run_schedule ?? null"
+      :busy="savingSchedule"
+      @save="saveSchedule"
+      @cancel="scheduleOpen = false"
+    />
+  </div>
 </template>
 
 <style scoped>

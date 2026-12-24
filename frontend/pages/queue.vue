@@ -9,6 +9,8 @@ import { Cpu, Square, RefreshCw, CircleAlert, Loader } from 'lucide-vue-next'
 import { useQueue, type QueueOverview } from '~/composables/useQueue'
 import { errMessage } from '~/composables/useApi'
 
+definePageMeta({ layout: 'shell' })
+
 const { user } = useAuth()
 const router = useRouter()
 const toast = useToast()
@@ -100,103 +102,101 @@ const reserved = computed(() => data.value?.reserved ?? [])
 </script>
 
 <template>
-  <AppShell>
-    <template v-if="canSee">
-      <div class="page-head">
-        <h1><Cpu :size="18" /> {{ $t('queue.pageTitle') }}</h1>
-        <div class="head-actions">
-          <span class="live"><span class="dot" /> {{ $t('queue.liveIndicator', { s: POLL_MS / 1000 }) }}</span>
-          <button class="mini" :title="$t('queue.refreshNow')" :aria-label="$t('queue.refreshNow')" @click="tick"><RefreshCw :size="14" /></button>
+  <template v-if="canSee">
+    <div class="page-head">
+      <h1><Cpu :size="18" /> {{ $t('queue.pageTitle') }}</h1>
+      <div class="head-actions">
+        <span class="live"><span class="dot" /> {{ $t('queue.liveIndicator', { s: POLL_MS / 1000 }) }}</span>
+        <button class="mini" :title="$t('queue.refreshNow')" :aria-label="$t('queue.refreshNow')" @click="tick"><RefreshCw :size="14" /></button>
+      </div>
+    </div>
+
+    <p v-if="error" class="err"><CircleAlert :size="14" /> {{ error }}</p>
+
+    <!-- summary -->
+    <div class="stats" data-tour="queue-stats">
+      <div class="stat">
+        <span v-news="data?.workers.length" class="n">{{ workers.length }}</span><span class="l">{{ $t('queue.workersOnline') }}</span>
+      </div>
+      <div class="stat">
+        <span v-news="data?.running_count" class="n">{{ data?.running_count ?? 0 }}</span><span class="l">{{ $t('queue.runningCount') }}</span>
+      </div>
+      <div class="stat">
+        <span v-news="data?.waiting" class="n">{{ data?.waiting ?? 0 }}</span><span class="l">{{ $t('queue.waitingCount') }}</span>
+      </div>
+      <div class="stat sub">
+        <span v-news="data?.queued" class="n">{{ data?.queued ?? 0 }}</span><span class="l">{{ $t('queue.queuedInBroker') }}</span>
+      </div>
+    </div>
+
+    <!-- worker -->
+    <div class="section-title">{{ $t('queue.workersTitle') }}</div>
+    <p v-if="!workers.length && !loading" class="muted">{{ $t('queue.noWorkersOnline') }}</p>
+    <div v-else class="workers">
+      <div v-for="w in workers" :key="w.name" class="worker">
+        <div class="wname"><Cpu :size="13" /> {{ w.name }}</div>
+        <div class="wmeta">
+          <span :title="$t('queue.workerRunningTitle', { n: w.concurrency ?? '?' })">
+            {{ w.running }}<template v-if="w.concurrency"> / {{ w.concurrency }}</template> {{ $t('queue.runningInline') }}
+          </span>
+          <span v-if="w.reserved" class="muted">· {{ w.reserved }} prefetch</span>
+        </div>
+        <div class="wbar">
+          <span
+            v-for="i in (w.concurrency || Math.max(w.running, 1))"
+            :key="i"
+            class="slot"
+            :class="{ busy: i <= w.running }"
+          />
+        </div>
+      </div>
+    </div>
+
+    <!-- a job that starts goes from the ones waiting up to the ones running -->
+    <div v-rows="{ items: '.job', fresh: true }">
+      <!-- running -->
+      <div class="section-title">{{ $t('queue.runningSectionTitle') }} <span class="muted">({{ running.length }})</span></div>
+      <p v-if="!running.length && !loading" class="muted">{{ $t('queue.noJobsRunning') }}</p>
+      <div v-else class="jobs">
+        <div v-for="j in running" :key="j.task_id" :data-key="j.task_id" class="job">
+          <span class="jspin"><Loader :size="13" /></span>
+          <span class="jname">{{ label(j.task_name) }}</span>
+          <code class="jid" :title="j.task_id">{{ j.task_id?.slice(0, 8) }}</code>
+          <span class="jworker muted">{{ j.worker }}</span>
+          <span class="jrt muted">{{ fmtRuntime(j.runtime_s) }}</span>
+          <button v-if="canWrite" class="mini danger" :disabled="stopping[j.task_id]" @click="stop(j.task_id)">
+            <Square :size="12" /> {{ stopping[j.task_id] ? $t('queue.stoppingLabel') : $t('queue.stopLabel') }}
+          </button>
         </div>
       </div>
 
-      <p v-if="error" class="err"><CircleAlert :size="14" /> {{ error }}</p>
-
-      <!-- summary -->
-      <div class="stats" data-tour="queue-stats">
-        <div class="stat">
-          <span v-news="data?.workers.length" class="n">{{ workers.length }}</span><span class="l">{{ $t('queue.workersOnline') }}</span>
-        </div>
-        <div class="stat">
-          <span v-news="data?.running_count" class="n">{{ data?.running_count ?? 0 }}</span><span class="l">{{ $t('queue.runningCount') }}</span>
-        </div>
-        <div class="stat">
-          <span v-news="data?.waiting" class="n">{{ data?.waiting ?? 0 }}</span><span class="l">{{ $t('queue.waitingCount') }}</span>
-        </div>
-        <div class="stat sub">
-          <span v-news="data?.queued" class="n">{{ data?.queued ?? 0 }}</span><span class="l">{{ $t('queue.queuedInBroker') }}</span>
-        </div>
+      <!-- waiting -->
+      <div class="section-title">
+        {{ $t('queue.waitingSectionTitle') }} <span class="muted">({{ data?.waiting ?? 0 }})</span>
       </div>
-
-      <!-- worker -->
-      <div class="section-title">{{ $t('queue.workersTitle') }}</div>
-      <p v-if="!workers.length && !loading" class="muted">{{ $t('queue.noWorkersOnline') }}</p>
-      <div v-else class="workers">
-        <div v-for="w in workers" :key="w.name" class="worker">
-          <div class="wname"><Cpu :size="13" /> {{ w.name }}</div>
-          <div class="wmeta">
-            <span :title="$t('queue.workerRunningTitle', { n: w.concurrency ?? '?' })">
-              {{ w.running }}<template v-if="w.concurrency"> / {{ w.concurrency }}</template> {{ $t('queue.runningInline') }}
-            </span>
-            <span v-if="w.reserved" class="muted">· {{ w.reserved }} prefetch</span>
-          </div>
-          <div class="wbar">
-            <span
-              v-for="i in (w.concurrency || Math.max(w.running, 1))"
-              :key="i"
-              class="slot"
-              :class="{ busy: i <= w.running }"
-            />
-          </div>
-        </div>
-      </div>
-
-      <!-- a job that starts goes from the ones waiting up to the ones running -->
-      <div v-rows="{ items: '.job', fresh: true }">
-        <!-- running -->
-        <div class="section-title">{{ $t('queue.runningSectionTitle') }} <span class="muted">({{ running.length }})</span></div>
-        <p v-if="!running.length && !loading" class="muted">{{ $t('queue.noJobsRunning') }}</p>
-        <div v-else class="jobs">
-          <div v-for="j in running" :key="j.task_id" :data-key="j.task_id" class="job">
-            <span class="jspin"><Loader :size="13" /></span>
+      <p v-if="!reserved.length && !(data?.queued)" class="muted">{{ $t('queue.noJobsWaiting') }}</p>
+      <template v-else>
+        <div v-if="reserved.length" class="jobs">
+          <div v-for="j in reserved" :key="j.task_id" :data-key="j.task_id" class="job">
+            <span class="jspin waiting">•</span>
             <span class="jname">{{ label(j.task_name) }}</span>
             <code class="jid" :title="j.task_id">{{ j.task_id?.slice(0, 8) }}</code>
-            <span class="jworker muted">{{ j.worker }}</span>
-            <span class="jrt muted">{{ fmtRuntime(j.runtime_s) }}</span>
+            <span class="jworker muted">prefetch · {{ j.worker }}</span>
+            <span class="jrt muted">—</span>
             <button v-if="canWrite" class="mini danger" :disabled="stopping[j.task_id]" @click="stop(j.task_id)">
-              <Square :size="12" /> {{ stopping[j.task_id] ? $t('queue.stoppingLabel') : $t('queue.stopLabel') }}
+              <Square :size="12" /> {{ stopping[j.task_id] ? $t('queue.removingLabel') : $t('queue.removeLabel') }}
             </button>
           </div>
         </div>
-
-        <!-- waiting -->
-        <div class="section-title">
-          {{ $t('queue.waitingSectionTitle') }} <span class="muted">({{ data?.waiting ?? 0 }})</span>
-        </div>
-        <p v-if="!reserved.length && !(data?.queued)" class="muted">{{ $t('queue.noJobsWaiting') }}</p>
-        <template v-else>
-          <div v-if="reserved.length" class="jobs">
-            <div v-for="j in reserved" :key="j.task_id" :data-key="j.task_id" class="job">
-              <span class="jspin waiting">•</span>
-              <span class="jname">{{ label(j.task_name) }}</span>
-              <code class="jid" :title="j.task_id">{{ j.task_id?.slice(0, 8) }}</code>
-              <span class="jworker muted">prefetch · {{ j.worker }}</span>
-              <span class="jrt muted">—</span>
-              <button v-if="canWrite" class="mini danger" :disabled="stopping[j.task_id]" @click="stop(j.task_id)">
-                <Square :size="12" /> {{ stopping[j.task_id] ? $t('queue.removingLabel') : $t('queue.removeLabel') }}
-              </button>
-            </div>
-          </div>
-          <p v-if="data?.queued" class="muted queued-note">
-            {{ $t('queue.queuedNote', { n: data.queued }) }}
-            <template v-if="data.queues?.length">
-              ({{ data.queues.map((q) => `${q.name}: ${q.messages}`).join(', ') }})
-            </template>
-          </p>
-        </template>
-      </div>
-    </template>
-  </AppShell>
+        <p v-if="data?.queued" class="muted queued-note">
+          {{ $t('queue.queuedNote', { n: data.queued }) }}
+          <template v-if="data.queues?.length">
+            ({{ data.queues.map((q) => `${q.name}: ${q.messages}`).join(', ') }})
+          </template>
+        </p>
+      </template>
+    </div>
+  </template>
 </template>
 
 <style scoped>

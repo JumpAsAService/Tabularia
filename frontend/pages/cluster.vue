@@ -17,6 +17,8 @@ import { useApiClient } from '~/composables/useApiClient'
 import { errMessage } from '~/composables/useApi'
 import { useFormat } from '~/composables/useFormat'
 
+definePageMeta({ layout: 'shell' })
+
 const { user } = useAuth()
 const router = useRouter()
 const { apiFetch } = useApiClient()
@@ -244,149 +246,147 @@ const updated = computed(() => {
 </script>
 
 <template>
-  <AppShell>
-    <div class="page-head">
-      <h1><Server :size="18" /> {{ $t('cluster.title') }}</h1>
-      <div class="head-actions">
-        <span v-if="data && !data.disabled_reason" class="live" :class="{ paused }">
-          <Activity :size="13" /> {{ paused ? $t('cluster.paused') : updated }}
-        </span>
-        <button v-if="data && !data.disabled_reason" class="mini" :title="paused ? $t('cluster.resume') : $t('cluster.pause')"
-                :aria-label="paused ? $t('cluster.resume') : $t('cluster.pause')" @click="paused = !paused">
-          <Play v-if="paused" :size="14" /><Pause v-else :size="14" />
-        </button>
-      </div>
-      <p class="muted lead">{{ $t('cluster.lead') }}</p>
+  <div class="page-head">
+    <h1><Server :size="18" /> {{ $t('cluster.title') }}</h1>
+    <div class="head-actions">
+      <span v-if="data && !data.disabled_reason" class="live" :class="{ paused }">
+        <Activity :size="13" /> {{ paused ? $t('cluster.paused') : updated }}
+      </span>
+      <button v-if="data && !data.disabled_reason" class="mini" :title="paused ? $t('cluster.resume') : $t('cluster.pause')"
+              :aria-label="paused ? $t('cluster.resume') : $t('cluster.pause')" @click="paused = !paused">
+        <Play v-if="paused" :size="14" /><Pause v-else :size="14" />
+      </button>
     </div>
+    <p class="muted lead">{{ $t('cluster.lead') }}</p>
+  </div>
 
-    <SkeletonRows v-if="!data && !error" :rows="6" />
-    <p v-else-if="data?.disabled_reason" class="off" role="note">
-      <TriangleAlert :size="14" /> {{ data.disabled_reason === 'kubernetes' ? $t('cluster.offCompose') : $t('cluster.offChart') }}
-    </p>
-    <template v-else-if="data">
-      <p v-if="error" class="err" role="alert"><CircleAlert :size="14" /> {{ error }}</p>
+  <SkeletonRows v-if="!data && !error" :rows="6" />
+  <p v-else-if="data?.disabled_reason" class="off" role="note">
+    <TriangleAlert :size="14" /> {{ data.disabled_reason === 'kubernetes' ? $t('cluster.offCompose') : $t('cluster.offChart') }}
+  </p>
+  <template v-else-if="data">
+    <p v-if="error" class="err" role="alert"><CircleAlert :size="14" /> {{ error }}</p>
 
-      <!-- every pod, by state -->
-      <section class="health" :aria-label="healthLabel">
-        <div class="hbar" role="img" :aria-label="healthLabel">
-          <span v-for="k in (['ok', 'wait', 'bad', 'done'] as const)" v-show="health[k]" :key="k" class="seg" :class="k"
-                :style="{ flexGrow: health[k] }" />
-          <span v-if="!health.total" class="seg empty" />
-        </div>
-        <ul class="legend">
-          <li v-for="k in (['ok', 'wait', 'bad', 'done'] as const)" :key="k" :class="[k, { none: !health[k] }]">
-            <span class="key" /><strong>{{ health[k] }}</strong> {{ $t(`cluster.legend.${k}`) }}
-          </li>
-          <li class="atwork"><strong>{{ health.at_work }}</strong> {{ $t('cluster.legend.atWork') }}</li>
-        </ul>
-      </section>
-      <p v-if="data.metrics === false" class="muted hint">{{ $t('cluster.noMetrics') }}</p>
+    <!-- every pod, by state -->
+    <section class="health" :aria-label="healthLabel">
+      <div class="hbar" role="img" :aria-label="healthLabel">
+        <span v-for="k in (['ok', 'wait', 'bad', 'done'] as const)" v-show="health[k]" :key="k" class="seg" :class="k"
+              :style="{ flexGrow: health[k] }" />
+        <span v-if="!health.total" class="seg empty" />
+      </div>
+      <ul class="legend">
+        <li v-for="k in (['ok', 'wait', 'bad', 'done'] as const)" :key="k" :class="[k, { none: !health[k] }]">
+          <span class="key" /><strong>{{ health[k] }}</strong> {{ $t(`cluster.legend.${k}`) }}
+        </li>
+        <li class="atwork"><strong>{{ health.at_work }}</strong> {{ $t('cluster.legend.atWork') }}</li>
+      </ul>
+    </section>
+    <p v-if="data.metrics === false" class="muted hint">{{ $t('cluster.noMetrics') }}</p>
 
-      <!-- where they run -->
-      <section v-if="lanes.length" class="map">
-        <h2>{{ $t('cluster.mapTitle') }}</h2>
-        <p class="muted hint">{{ $t('cluster.mapLead') }}</p>
-        <div class="lanes">
-          <div v-for="l in lanes" :key="l.node || '-'" class="lane" :class="{ unscheduled: !l.node }">
-            <div class="lname">
-              <code v-if="l.node">{{ l.node }}</code>
-              <span v-else>{{ $t('cluster.unscheduled') }}</span>
-              <span class="muted">{{ l.pods.length }}</span>
-            </div>
-            <div v-rows="{ grow: true }" class="tiles">
-              <button v-for="{ pod, code } in l.pods" :key="pod.name" type="button" class="tile"
-                      :class="[tone(pod), { code, lit: flashing.has(pod.name), beat: beating.has(pod.name) }]"
-                      :title="`${pod.name} · ${pod.state} · CPU ${cpu(pod.cpu_millis)} · ${mem(pod.memory_bytes)}`"
-                      :aria-label="$t('cluster.tileLabel', { name: pod.name, state: pod.state, cpu: cpu(pod.cpu_millis), mem: mem(pod.memory_bytes) })"
-                      @click="goTo(pod)" />
-            </div>
+    <!-- where they run -->
+    <section v-if="lanes.length" class="map">
+      <h2>{{ $t('cluster.mapTitle') }}</h2>
+      <p class="muted hint">{{ $t('cluster.mapLead') }}</p>
+      <div class="lanes">
+        <div v-for="l in lanes" :key="l.node || '-'" class="lane" :class="{ unscheduled: !l.node }">
+          <div class="lname">
+            <code v-if="l.node">{{ l.node }}</code>
+            <span v-else>{{ $t('cluster.unscheduled') }}</span>
+            <span class="muted">{{ l.pods.length }}</span>
+          </div>
+          <div v-rows="{ grow: true }" class="tiles">
+            <button v-for="{ pod, code } in l.pods" :key="pod.name" type="button" class="tile"
+                    :class="[tone(pod), { code, lit: flashing.has(pod.name), beat: beating.has(pod.name) }]"
+                    :title="`${pod.name} · ${pod.state} · CPU ${cpu(pod.cpu_millis)} · ${mem(pod.memory_bytes)}`"
+                    :aria-label="$t('cluster.tileLabel', { name: pod.name, state: pod.state, cpu: cpu(pod.cpu_millis), mem: mem(pod.memory_bytes) })"
+                    @click="goTo(pod)" />
           </div>
         </div>
-      </section>
+      </div>
+    </section>
 
-      <!-- the pods -->
-      <section v-for="tb in tables" :key="tb.space.name" class="space">
-        <div class="sec-head">
-          <h2>{{ roleLabel(tb.space.role) }} <code class="ns">{{ tb.space.name }}</code></h2>
-          <span class="muted small">{{ $t('cluster.pods', { n: tb.space.pods.length }) }}</span>
-        </div>
-        <p v-if="tb.space.error" class="err small"><CircleAlert :size="13" /> {{ tb.space.error }}</p>
-        <p v-else-if="!tb.space.pods.length" class="muted small">{{ $t('cluster.noPods') }}</p>
-        <div v-else class="scroll">
-          <table class="pods" :class="{ code: tb.code }">
-            <thead>
-              <tr>
-                <th>{{ $t('cluster.col.state') }}</th>
-                <th>{{ tb.code ? $t('cluster.col.startedBy') : $t('cluster.col.pod') }}</th>
-                <th class="hide-s">{{ $t('cluster.col.node') }}</th>
-                <th class="num">{{ $t('cluster.col.age') }}</th>
-                <th class="num">{{ $t('cluster.col.restarts') }}</th>
-                <th>{{ $t('cluster.col.cpu') }}</th>
-                <th>{{ $t('cluster.memory') }}</th>
-              </tr>
-            </thead>
-            <tbody v-for="g in tb.groups" :key="g.key">
-              <tr v-if="g.label" class="grp">
-                <th colspan="7" scope="rowgroup"><span>{{ g.label }}</span> <span class="muted">{{ g.ready }}</span></th>
-              </tr>
-              <tr v-for="p in g.pods" :id="rowId(p)" :key="p.name" class="pod" :class="[tone(p), { lit: flashing.has(p.name) }]" :title="p.name">
-                <td class="state"><div class="cell"><span class="dot" /><span class="stxt">{{ p.state }}</span> <span class="ready muted">{{ p.ready }}</span></div></td>
-                <td class="who">
-                  <template v-if="tb.code">
-                    <span v-if="p.started_by" class="by">{{ $t(`cluster.by.${p.started_by.kind}`) }}
-                      <NuxtLink :to="linkOf(p.started_by)">{{ p.started_by.name }}</NuxtLink></span>
-                    <span v-else class="by">{{ p.component || p.name }}</span>
-                    <span class="sub muted">{{ [p.environment, p.run_id ? `run ${p.run_id}` : ''].filter(Boolean).join(' · ') }}</span>
-                  </template>
-                  <code v-else class="pname">{{ shortName(p) }}</code>
-                </td>
-                <td class="hide-s"><code class="nodename">{{ p.node || '—' }}</code></td>
-                <td class="num age"><span class="lbl-s">{{ $t('cluster.col.age') }}</span> {{ age(p.started_at) }}</td>
-                <td class="num rst" :class="{ restarts: p.restarts > 0 }"><span class="lbl-s">{{ $t('cluster.col.restarts') }}</span> {{ p.restarts }}</td>
-                <td class="cpu"><div class="cell">
-                  <svg v-if="spark(p)" class="spark" viewBox="0 0 72 18" width="72" height="18" aria-hidden="true">
-                    <polygon :points="spark(p)!.area" class="area" />
-                    <polyline :points="spark(p)!.line" class="line" />
-                  </svg>
-                  <span class="val">{{ cpu(p.cpu_millis) }}</span>
-                </div></td>
-                <td class="mem"><div class="cell">
-                  <span v-if="p.memory_limit_bytes" class="track" :title="`${pct(p.memory_bytes, p.memory_limit_bytes) ?? 0}%`">
-                    <span class="fill" :class="{ warm: (pct(p.memory_bytes, p.memory_limit_bytes) ?? 0) >= 70, hot: (pct(p.memory_bytes, p.memory_limit_bytes) ?? 0) >= 85 }"
-                          :style="{ width: `${pct(p.memory_bytes, p.memory_limit_bytes) ?? 0}%` }" />
-                  </span>
-                  <span class="val">{{ mem(p.memory_bytes) }}<span v-if="p.memory_limit_bytes" class="muted"> / {{ mem(p.memory_limit_bytes) }}</span></span>
-                </div></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-      <p v-if="idleCode.length" class="idle muted small">
-        {{ $t('cluster.idleCode', { list: idleCode.map((s) => roleLabel(s.role)).join(', ') }) }}
-      </p>
+    <!-- the pods -->
+    <section v-for="tb in tables" :key="tb.space.name" class="space">
+      <div class="sec-head">
+        <h2>{{ roleLabel(tb.space.role) }} <code class="ns">{{ tb.space.name }}</code></h2>
+        <span class="muted small">{{ $t('cluster.pods', { n: tb.space.pods.length }) }}</span>
+      </div>
+      <p v-if="tb.space.error" class="err small"><CircleAlert :size="13" /> {{ tb.space.error }}</p>
+      <p v-else-if="!tb.space.pods.length" class="muted small">{{ $t('cluster.noPods') }}</p>
+      <div v-else class="scroll">
+        <table class="pods" :class="{ code: tb.code }">
+          <thead>
+            <tr>
+              <th>{{ $t('cluster.col.state') }}</th>
+              <th>{{ tb.code ? $t('cluster.col.startedBy') : $t('cluster.col.pod') }}</th>
+              <th class="hide-s">{{ $t('cluster.col.node') }}</th>
+              <th class="num">{{ $t('cluster.col.age') }}</th>
+              <th class="num">{{ $t('cluster.col.restarts') }}</th>
+              <th>{{ $t('cluster.col.cpu') }}</th>
+              <th>{{ $t('cluster.memory') }}</th>
+            </tr>
+          </thead>
+          <tbody v-for="g in tb.groups" :key="g.key">
+            <tr v-if="g.label" class="grp">
+              <th colspan="7" scope="rowgroup"><span>{{ g.label }}</span> <span class="muted">{{ g.ready }}</span></th>
+            </tr>
+            <tr v-for="p in g.pods" :id="rowId(p)" :key="p.name" class="pod" :class="[tone(p), { lit: flashing.has(p.name) }]" :title="p.name">
+              <td class="state"><div class="cell"><span class="dot" /><span class="stxt">{{ p.state }}</span> <span class="ready muted">{{ p.ready }}</span></div></td>
+              <td class="who">
+                <template v-if="tb.code">
+                  <span v-if="p.started_by" class="by">{{ $t(`cluster.by.${p.started_by.kind}`) }}
+                    <NuxtLink :to="linkOf(p.started_by)">{{ p.started_by.name }}</NuxtLink></span>
+                  <span v-else class="by">{{ p.component || p.name }}</span>
+                  <span class="sub muted">{{ [p.environment, p.run_id ? `run ${p.run_id}` : ''].filter(Boolean).join(' · ') }}</span>
+                </template>
+                <code v-else class="pname">{{ shortName(p) }}</code>
+              </td>
+              <td class="hide-s"><code class="nodename">{{ p.node || '—' }}</code></td>
+              <td class="num age"><span class="lbl-s">{{ $t('cluster.col.age') }}</span> {{ age(p.started_at) }}</td>
+              <td class="num rst" :class="{ restarts: p.restarts > 0 }"><span class="lbl-s">{{ $t('cluster.col.restarts') }}</span> {{ p.restarts }}</td>
+              <td class="cpu"><div class="cell">
+                <svg v-if="spark(p)" class="spark" viewBox="0 0 72 18" width="72" height="18" aria-hidden="true">
+                  <polygon :points="spark(p)!.area" class="area" />
+                  <polyline :points="spark(p)!.line" class="line" />
+                </svg>
+                <span class="val">{{ cpu(p.cpu_millis) }}</span>
+              </div></td>
+              <td class="mem"><div class="cell">
+                <span v-if="p.memory_limit_bytes" class="track" :title="`${pct(p.memory_bytes, p.memory_limit_bytes) ?? 0}%`">
+                  <span class="fill" :class="{ warm: (pct(p.memory_bytes, p.memory_limit_bytes) ?? 0) >= 70, hot: (pct(p.memory_bytes, p.memory_limit_bytes) ?? 0) >= 85 }"
+                        :style="{ width: `${pct(p.memory_bytes, p.memory_limit_bytes) ?? 0}%` }" />
+                </span>
+                <span class="val">{{ mem(p.memory_bytes) }}<span v-if="p.memory_limit_bytes" class="muted"> / {{ mem(p.memory_limit_bytes) }}</span></span>
+              </div></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <p v-if="idleCode.length" class="idle muted small">
+      {{ $t('cluster.idleCode', { list: idleCode.map((s) => roleLabel(s.role)).join(', ') }) }}
+    </p>
 
-      <section class="space">
-        <div class="sec-head"><h2>{{ $t('cluster.events') }}</h2></div>
-        <p v-if="!data.events?.length" class="muted small">{{ $t('cluster.noEvents') }}</p>
-        <div v-else class="scroll">
-          <table class="data events">
-            <thead><tr><th>{{ $t('cluster.when') }}</th><th>{{ $t('cluster.namespace') }}</th><th>{{ $t('cluster.object') }}</th><th>{{ $t('cluster.reason') }}</th><th>{{ $t('cluster.message') }}</th></tr></thead>
-            <tbody>
-              <tr v-for="(e, i) in data.events" :key="i">
-                <td class="nowrap">{{ e.last_seen ? fmtx.ago(e.last_seen) : '—' }}<span v-if="e.count > 1" class="muted"> ×{{ e.count }}</span></td>
-                <td><code>{{ e.namespace }}</code></td>
-                <td class="mono">{{ e.object }}</td>
-                <td class="reason">{{ e.reason }}</td>
-                <td class="msg">{{ e.message }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </template>
-    <p v-else-if="error" class="err" role="alert"><CircleAlert :size="14" /> {{ error }}</p>
-  </AppShell>
+    <section class="space">
+      <div class="sec-head"><h2>{{ $t('cluster.events') }}</h2></div>
+      <p v-if="!data.events?.length" class="muted small">{{ $t('cluster.noEvents') }}</p>
+      <div v-else class="scroll">
+        <table class="data events">
+          <thead><tr><th>{{ $t('cluster.when') }}</th><th>{{ $t('cluster.namespace') }}</th><th>{{ $t('cluster.object') }}</th><th>{{ $t('cluster.reason') }}</th><th>{{ $t('cluster.message') }}</th></tr></thead>
+          <tbody>
+            <tr v-for="(e, i) in data.events" :key="i">
+              <td class="nowrap">{{ e.last_seen ? fmtx.ago(e.last_seen) : '—' }}<span v-if="e.count > 1" class="muted"> ×{{ e.count }}</span></td>
+              <td><code>{{ e.namespace }}</code></td>
+              <td class="mono">{{ e.object }}</td>
+              <td class="reason">{{ e.reason }}</td>
+              <td class="msg">{{ e.message }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </template>
+  <p v-else-if="error" class="err" role="alert"><CircleAlert :size="14" /> {{ error }}</p>
 </template>
 
 <style scoped>

@@ -92,32 +92,18 @@ export function slideMark(row: HTMLElement, old: HTMLElement, item: HTMLElement,
 }
 
 // ── The top bar ──
-// Every page mounts its own bar (AppShell), so the item the mark leaves is gone when the one it
-// goes to is there: what is kept in between is where it stood, for the page the press leads to.
-/** A press waits this long for its page (its code may have to arrive first). */
-const PAGE_MS = 5000
-let left: { to: string; from: Box; at: number } | null = null
-let pointed = false
-/** The pointer went down on the bar. `detail` does not tell here: Firefox counts Enter on a link as one click. */
-export function pointBar() { pointed = true }
+// One bar for every page (layouts/shell.vue): the mark goes from the place one is in to the one
+// just chosen, at the click, before the page is there. A place under a menu is marked on the
+// menu's button.
+let pointed = -Infinity
+/** The pointer went down on the bar or on one of its menus. */
+export function pointBar() { pointed = performance.now() }
 
-/** A click on the bar, before the page changes. A click that opens a new tab leads nowhere here. */
-export function leaveBar(e: MouseEvent) {
-  left = null
-  const byPointer = pointed
-  pointed = false
-  const link = (e.target as HTMLElement).closest<HTMLAnchorElement>('a.navlink')
-  const on = (e.currentTarget as HTMLElement).querySelector<HTMLElement>('.navlink.on')
-  if (!link || !on || link === on || !byPointer || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
-  left = { to: link.pathname, from: on.getBoundingClientRect(), at: performance.now() }
-}
-/** The new page's bar is there: the mark comes over from where it stood in the one before. */
-export function arriveBar(bar: HTMLElement, path: string) {
-  const was = left
-  left = null
-  if (!was || was.to !== path || performance.now() - was.at > PAGE_MS) return
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-  const item = bar.querySelector<HTMLElement>('a.navlink.on')
-  const rest = bar.querySelector<HTMLElement>('a.navlink:not(.on)') // the look of one not chosen
-  if (item && rest) slideMark(bar, rest, item, was.from, true)
+/** Slides the bar's mark onto `item`, from where it stood. Only a press of the pointer slides. */
+export function slideBar(bar: HTMLElement, from: Box, item: HTMLElement) {
+  const at = pointed
+  pointed = -Infinity
+  if (!slides(at, performance.now(), window.matchMedia('(prefers-reduced-motion: reduce)').matches)) return
+  const rest = bar.querySelector<HTMLElement>('.navlink:not(.on)') // the look of one not chosen
+  if (rest) slideMark(bar, rest, item, from, true)
 }

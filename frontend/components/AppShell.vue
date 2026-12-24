@@ -10,11 +10,12 @@ import { useScriptingEditor } from '~/composables/useScripting'
 import { useRegistriesEditor } from '~/composables/useRegistries'
 import { useModelGroups } from '~/composables/useModelGroups'
 import { useTour } from '~/composables/useTour'
-import { arriveBar, leaveBar, pointBar } from '~/composables/slideMark'
+import { pointBar, slideBar } from '~/composables/slideMark'
+import { pageGoing } from '~/composables/pageGoing'
 import { arriveBrand } from '~/composables/brandFlight'
-// The app's shell: navbar with brand, sections and user. The pages use it as a wrapper
-// (<AppShell>…content…</AppShell>); the editor stays full screen.
-import { computed, onMounted, ref, nextTick, type Component } from 'vue'
+// The app's shell: navbar with brand, sections and user. One for all the pages that have it
+// (layouts/shell.vue): it stays while they change under it; the editor stays full screen.
+import { computed, onMounted, ref, nextTick, watch, type Component } from 'vue'
 import { usePopover } from '~/composables/usePopover'
 import { useI18n } from 'vue-i18n'
 import {
@@ -116,10 +117,8 @@ const scriptingEditor = useScriptingEditor()
 const registriesEditor = useRegistriesEditor()
 const modelGroups = useModelGroups()
 onMounted(() => { scriptingEditor.load(); registriesEditor.load(); modelGroups.load() })
-// the current page's mark slides over from the link of the page before
 const bar = ref<HTMLElement | null>(null)
-onMounted(() => { if (bar.value) arriveBar(bar.value, route.path) })
-// and the brand comes over from the sign-in card
+// the brand comes over from the sign-in card
 onMounted(() => arriveBrand(bar.value?.parentElement ?? null))
 
 // The list of keys (the keyboard button beside the gear, and «?»): the keys of everywhere
@@ -226,8 +225,34 @@ function onMenuKey(e: KeyboardEvent) {
   else if (e.key === 'Escape') { e.preventDefault(); closeNavMenu(true) }
   else if (e.key === 'Tab') closeNavMenu()
 }
+// the place one is in, or the one a click is already leading to: the bar answers at once
+const here = computed(() => pageGoing.value ?? route.path)
 // the item stays lit while in any of its pages
-const inMenu = (m: NavMenu) => m.links.some((l) => route.path === l.to)
+const inMenu = (m: NavMenu) => m.links.some((l) => here.value === l.to)
+const hereItem = computed(() => {
+  const i = items.value.findIndex((x) => (isMenu(x) ? inMenu(x) : x.to === here.value))
+  return i < 0 ? null : i
+})
+const itemEl = (i: number | null) => (i === null ? null : bar.value?.querySelectorAll<HTMLElement>('.navlink')[i] ?? null)
+
+// The mark slides from the old place to the new one, and the new one comes into view when the bar
+// is crowded and scrolls. `pre`: where it stood is read before the page is redrawn.
+watch(hereItem, async (now, was) => {
+  const from = itemEl(was)?.getBoundingClientRect()
+  await nextTick()
+  const item = itemEl(now)
+  if (!bar.value || !item) return
+  if (from) slideBar(bar.value, from, item)
+  const row = bar.value.getBoundingClientRect(), at = item.getBoundingClientRect()
+  if (at.left < row.left || at.right > row.right) item.scrollIntoView({ block: 'nearest', inline: 'center' })
+}, { flush: 'pre' })
+
+// what is open in the bar belongs to the page it was opened from: the browser's Back closes it
+watch(() => route.path, () => {
+  closeNavMenu()
+  closeMenu()
+  sessionsOpen.value = tokensOpen.value = passwordOpen.value = false
+})
 
 onMounted(async () => {
   if (!user.value) await fetchMe()
@@ -242,7 +267,7 @@ onMounted(async () => {
         <BrandMark :size="28" /> <span class="brand-name">Tabularia</span>
       </NuxtLink>
 
-      <nav ref="bar" class="mainnav" @wheel="navWheel" @pointerdown.capture="pointBar" @click.capture="leaveBar">
+      <nav ref="bar" class="mainnav" @wheel="navWheel" @pointerdown.capture="pointBar">
         <template v-for="i in items" :key="isMenu(i) ? i.menu : i.to">
           <div v-if="isMenu(i)" class="menuwrap">
             <button
@@ -258,7 +283,7 @@ onMounted(async () => {
               <ChevronDown :size="13" class="caret" :class="{ up: openMenu === i.menu }" />
             </button>
           </div>
-          <NuxtLink v-else :to="i.to" class="navlink" :class="{ on: route.path === i.to }" :aria-keyshortcuts="i.keys">
+          <NuxtLink v-else :to="i.to" class="navlink" :class="{ on: here === i.to }" :aria-keyshortcuts="i.keys">
             <component :is="i.icon" :size="14" /> {{ i.label }}
           </NuxtLink>
         </template>
@@ -268,13 +293,13 @@ onMounted(async () => {
              solution as Select.vue, which teleports its panel for the same reason. -->
         <Teleport v-if="openMenu" to="body">
           <div class="menu-backdrop" @click="closeNavMenu()" />
-          <div ref="navMenu" class="menu navmenu" role="menu" :style="menuStyle" @keydown="onMenuKey">
+          <div ref="navMenu" class="menu navmenu" role="menu" :style="menuStyle" @keydown="onMenuKey" @pointerdown.capture="pointBar">
             <NuxtLink
               v-for="l in openLinks"
               :key="l.to"
               :to="l.to"
               class="menu-item"
-              :class="{ on: route.path === l.to }"
+              :class="{ on: here === l.to }"
               role="menuitem"
               :aria-keyshortcuts="l.keys"
               @click="closeNavMenu()"

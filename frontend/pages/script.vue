@@ -30,6 +30,8 @@ import Select from '~/components/ui/Select.vue'
 import CopyMark from '~/components/ui/CopyMark.vue'
 import { useSaved } from '~/composables/useSaved'
 
+definePageMeta({ layout: 'shell' })
+
 // Monaco weighs a few MB: loaded when the editor opens, not with the page
 const ScriptEditor = defineAsyncComponent(() => import('~/components/scripting/ScriptEditor.vue'))
 
@@ -466,287 +468,285 @@ const unavailable = computed(() => {
 </script>
 
 <template>
-  <AppShell>
-    <div class="sp">
-      <div class="page-head">
-        <h1>
-          <FileCode2 :size="18" />
-          <input
-            v-model="name"
-            class="sname"
-            type="text"
-            maxlength="200"
-            :readonly="!canEdit"
-            :placeholder="$t('scripts.namePlaceholder')"
-            :aria-label="$t('scripts.nameLabel')"
-          />
-        </h1>
-        <span v-if="folderPath" class="where muted">{{ $t('scripts.inFolder', { path: folderPath }) }}</span>
-        <div class="head-actions">
-          <span v-if="detail" class="tag">v{{ detail.current_version }}</span>
-          <span v-if="dirty && canEdit && detail" class="tag unsaved">{{ $t('scripts.unsaved') }}</span>
-          <button
-            v-if="detail?.runnable"
-            type="button"
-            :title="detail.run_schedule ? $t('flowGroups.scheduleTitle', { cron: detail.run_schedule }) : $t('flowGroups.schedule')"
-            @click="scheduleOpen = true"
-          >
-            <CalendarClock :size="14" />
-            <span v-if="detail.run_schedule" class="cron">{{ detail.run_schedule }}</span>
-            <template v-else>{{ $t('flowGroups.schedule') }}</template>
-          </button>
-          <button
-            v-if="detail?.runnable"
-            type="button"
-            :disabled="launching || live || !!unavailable"
-            :title="dirty ? $t('scripts.saveBeforeRun') : $t('scripts.runTitle')"
-            @click="runNow"
-          >
-            <LoaderCircle v-if="launching || live" :size="14" class="spin" />
-            <Play v-else :size="14" />
-            {{ $t('scripts.run') }}
-          </button>
-          <button v-if="canEdit" class="primary" :disabled="saving || loading || (!dirty && scriptId != null) || !!unavailable || inputsInvalid" @click="save">
-            <LoaderCircle v-if="saving" :size="14" class="spin" />
-            <CopyMark v-else-if="saved" done :size="14" />
-            <Save v-else :size="14" />
-            {{ scriptId == null ? $t('scripts.create') : $t('scripts.save') }}
-          </button>
-        </div>
+  <div class="sp">
+    <div class="page-head">
+      <h1>
+        <FileCode2 :size="18" />
+        <input
+          v-model="name"
+          class="sname"
+          type="text"
+          maxlength="200"
+          :readonly="!canEdit"
+          :placeholder="$t('scripts.namePlaceholder')"
+          :aria-label="$t('scripts.nameLabel')"
+        />
+      </h1>
+      <span v-if="folderPath" class="where muted">{{ $t('scripts.inFolder', { path: folderPath }) }}</span>
+      <div class="head-actions">
+        <span v-if="detail" class="tag">v{{ detail.current_version }}</span>
+        <span v-if="dirty && canEdit && detail" class="tag unsaved">{{ $t('scripts.unsaved') }}</span>
+        <button
+          v-if="detail?.runnable"
+          type="button"
+          :title="detail.run_schedule ? $t('flowGroups.scheduleTitle', { cron: detail.run_schedule }) : $t('flowGroups.schedule')"
+          @click="scheduleOpen = true"
+        >
+          <CalendarClock :size="14" />
+          <span v-if="detail.run_schedule" class="cron">{{ detail.run_schedule }}</span>
+          <template v-else>{{ $t('flowGroups.schedule') }}</template>
+        </button>
+        <button
+          v-if="detail?.runnable"
+          type="button"
+          :disabled="launching || live || !!unavailable"
+          :title="dirty ? $t('scripts.saveBeforeRun') : $t('scripts.runTitle')"
+          @click="runNow"
+        >
+          <LoaderCircle v-if="launching || live" :size="14" class="spin" />
+          <Play v-else :size="14" />
+          {{ $t('scripts.run') }}
+        </button>
+        <button v-if="canEdit" class="primary" :disabled="saving || loading || (!dirty && scriptId != null) || !!unavailable || inputsInvalid" @click="save">
+          <LoaderCircle v-if="saving" :size="14" class="spin" />
+          <CopyMark v-else-if="saved" done :size="14" />
+          <Save v-else :size="14" />
+          {{ scriptId == null ? $t('scripts.create') : $t('scripts.save') }}
+        </button>
       </div>
+    </div>
 
-      <p v-if="loadError" class="err" role="alert">{{ loadError }}</p>
-      <SkeletonRows v-else-if="loading" :rows="5" />
+    <p v-if="loadError" class="err" role="alert">{{ loadError }}</p>
+    <SkeletonRows v-else-if="loading" :rows="5" />
 
-      <div v-else-if="content" class="work">
-        <section class="main">
-          <p v-if="unavailable" class="warn" role="note"><TriangleAlert :size="13" /> {{ unavailable }}</p>
+    <div v-else-if="content" class="work">
+      <section class="main">
+        <p v-if="unavailable" class="warn" role="note"><TriangleAlert :size="13" /> {{ unavailable }}</p>
 
-          <div class="card">
+        <div class="card">
+          <label class="field">
+            <span>{{ $t('scripts.environment') }}</span>
+            <Select
+              :model-value="environmentId"
+              :options="envOptions"
+              :placeholder="$t('scripting.node.chooseEnvironment')"
+              :disabled="!canEdit"
+              @update:model-value="pickEnvironment"
+            />
+          </label>
+          <label class="field">
+            <span>{{ $t('scripts.description') }}</span>
+            <textarea v-model="description" rows="2" maxlength="2000" :readonly="!canEdit"
+                      :placeholder="$t('scripts.descriptionPlaceholder')" />
+          </label>
+        </div>
+
+        <div class="card code">
+          <div class="code-head">
+            <h2><Code2 :size="15" /> {{ $t('scripts.code') }}</h2>
+            <button type="button" class="primary" :disabled="!environment" @click="openEditor">
+              <Code2 :size="14" /> {{ canEdit ? $t('scripting.node.editCode') : $t('scripting.node.viewCode') }}
+            </button>
+          </div>
+          <ul v-if="files.length" class="files">
+            <li v-for="f in files" :key="f.path">
+              <code>{{ f.path }}</code>
+              <span v-if="f.path === content.entrypoint" class="tag">{{ $t('scripts.entrypoint') }}</span>
+              <span class="muted small">{{ $t('scripts.lines', { n: f.content.split('\n').length }) }}</span>
+            </li>
+          </ul>
+          <p v-else class="muted small">{{ $t('scripting.node.noFiles') }}</p>
+        </div>
+
+        <div class="card">
+          <h2><Database :size="15" /> {{ $t('scripts.inputs') }}</h2>
+          <p class="muted small help">{{ $t('scripts.inputsHelp') }}</p>
+          <ul v-if="inputRows.length" class="inputs">
+            <li v-for="r in inputRows" :key="r.idx" :class="{ bad: r.state !== 'ok' || r.invalid || r.duplicate }">
+              <input
+                class="alias"
+                type="text"
+                :value="r.alias"
+                :readonly="!canEdit"
+                :aria-label="$t('scripts.alias')"
+                :aria-invalid="r.invalid || r.duplicate"
+                @input="setAlias(r.idx, ($event.target as HTMLInputElement).value)"
+              />
+              <div class="ds">
+                <template v-if="r.state === 'missing'"><TriangleAlert :size="12" /> {{ $t('scripts.inputMissing') }}</template>
+                <template v-else-if="r.state === 'hidden'"><TriangleAlert :size="12" /> {{ $t('scripts.inputHidden') }}</template>
+                <template v-else>
+                  <span class="dsname">{{ r.name }}</span>
+                  <span v-if="r.folder" class="muted small">{{ r.folder }}</span>
+                  <span v-if="r.state === 'empty'" class="warn-inline small">{{ $t('scripts.inputEmpty') }}</span>
+                </template>
+                <span v-if="r.invalid" class="warn-inline small">{{ $t('scripts.aliasInvalid') }}</span>
+                <span v-else-if="r.duplicate" class="warn-inline small">{{ $t('scripts.aliasDuplicate') }}</span>
+              </div>
+              <button v-if="canEdit" type="button" class="icon-btn" :aria-label="$t('scripts.removeInput')" :title="$t('scripts.removeInput')" @click="removeInput(r.idx)">
+                <X :size="14" />
+              </button>
+            </li>
+          </ul>
+          <p v-else class="muted small">{{ $t('scripts.noInputs') }}</p>
+          <Select
+            v-if="canEdit"
+            :model-value="null"
+            :options="inputOptions"
+            :placeholder="$t('scripts.addInput')"
+            searchable
+            @update:model-value="addInput"
+          />
+        </div>
+
+        <div class="card">
+          <h2><Table2 :size="15" /> {{ $t('scripts.output') }}</h2>
+          <p class="muted small help">{{ $t('scripts.outputHelp') }}</p>
+          <label class="check">
+            <input type="checkbox" role="switch" :checked="content.output.publish" :disabled="!canEdit"
+                   @change="setOutput({ publish: ($event.target as HTMLInputElement).checked })" />
+            {{ $t('scripts.publish') }}
+          </label>
+          <div v-if="content.output.publish" class="publish">
             <label class="field">
-              <span>{{ $t('scripts.environment') }}</span>
+              <span>{{ $t('scripts.publishName') }}</span>
+              <input type="text" maxlength="200" :value="content.output.name" :readonly="!canEdit"
+                     @input="setOutput({ name: ($event.target as HTMLInputElement).value })" />
+            </label>
+            <label class="field">
+              <span>{{ $t('scripts.publishFolder') }}</span>
               <Select
-                :model-value="environmentId"
-                :options="envOptions"
-                :placeholder="$t('scripting.node.chooseEnvironment')"
+                :model-value="content.output.project_id"
+                :options="folderOptions"
                 :disabled="!canEdit"
-                @update:model-value="pickEnvironment"
+                searchable
+                @update:model-value="(v: number | null) => setOutput({ project_id: v })"
               />
             </label>
-            <label class="field">
-              <span>{{ $t('scripts.description') }}</span>
-              <textarea v-model="description" rows="2" maxlength="2000" :readonly="!canEdit"
-                        :placeholder="$t('scripts.descriptionPlaceholder')" />
+            <label class="check">
+              <input type="checkbox" role="switch" :checked="content.output.overwrite" :disabled="!canEdit"
+                     @change="setOutput({ overwrite: ($event.target as HTMLInputElement).checked })" />
+              {{ $t('scripts.overwrite') }}
             </label>
           </div>
+        </div>
 
-          <div class="card code">
-            <div class="code-head">
-              <h2><Code2 :size="15" /> {{ $t('scripts.code') }}</h2>
-              <button type="button" class="primary" :disabled="!environment" @click="openEditor">
-                <Code2 :size="14" /> {{ canEdit ? $t('scripting.node.editCode') : $t('scripting.node.viewCode') }}
+        <div class="card numbers">
+          <label>
+            <span>{{ $t('scripting.node.timeout') }}</span>
+            <input type="number" min="10" :max="timeoutMax" :value="content.timeout_seconds" :disabled="!canEdit"
+                   @change="numberField('timeout_seconds', ($event.target as HTMLInputElement).value, 10, timeoutMax)" />
+          </label>
+          <label>
+            <span>{{ $t('scripting.node.retries') }}</span>
+            <input type="number" min="0" max="5" :value="content.retries" :disabled="!canEdit"
+                   @change="numberField('retries', ($event.target as HTMLInputElement).value, 0, 5)" />
+          </label>
+          <label>
+            <span>{{ $t('scripting.node.retryDelay') }}</span>
+            <input type="number" min="0" max="3600" :value="content.retry_delay_seconds" :disabled="!canEdit || !(content.retries > 0)"
+                   @change="numberField('retry_delay_seconds', ($event.target as HTMLInputElement).value, 0, 3600)" />
+          </label>
+        </div>
+
+        <div v-if="scriptId != null" class="card runs">
+          <h2><Play :size="15" /> {{ $t('scripts.runs') }}</h2>
+          <p v-if="detail?.next_run_at && detail.run_schedule" class="muted small next">
+            <CalendarClock :size="13" /> {{ $t('flowGroups.nextRun', { when: fmtx.dateTime(detail.next_run_at) }) }}
+          </p>
+          <p v-if="!runs.length" class="muted small">{{ $t('scripts.noRuns') }}</p>
+          <div v-else class="runs-body">
+            <ol v-rows="{ fresh: true }" class="run-list">
+              <li v-for="r in runs" :key="r.run_id" :data-key="r.run_id">
+                <button type="button" :class="['run-item', r.status.toLowerCase(), { on: r.run_id === selectedRunId }]" @click="selectedRunId = r.run_id">
+                  <component :is="runIcon(r.status)" :size="13" :class="{ spin: r.status === 'STARTED' }" />
+                  <span class="rwhen">{{ r.started_at ? fmtx.dateTime(r.started_at) : '' }}</span>
+                  <span class="muted small">{{ r.script_version ? `v${r.script_version}` : '' }}</span>
+                </button>
+              </li>
+            </ol>
+            <div v-if="selectedRun" class="run-detail">
+              <div class="rmeta small">
+                <strong :key="selectedRun.run_id" v-news="selectedRun.status" :class="['rstatus', selectedRun.status.toLowerCase()]"><CopyMark v-if="finished === selectedRun.run_id" done :size="12" /> {{ statusLabel(selectedRun.status) }}</strong>
+                <span>{{ selectedRun.trigger_type === 'schedule' ? $t('scripts.triggerSchedule') : $t('scripts.triggerManual') }}<template v-if="selectedRun.launched_by"> · {{ selectedRun.launched_by }}</template></span>
+                <span v-if="duration(selectedRun)">{{ duration(selectedRun) }}</span>
+                <span v-if="(selectedRun.attempts ?? 0) > 1">{{ $t('scripts.attempts', { n: selectedRun.attempts }) }}</span>
+                <span v-if="selectedRun.exit_code != null && selectedRun.status === 'FAILURE'">{{ $t('scripts.exitCode', { n: selectedRun.exit_code }) }}</span>
+                <NuxtLink v-if="selectedRun.datasource_id" :to="`/datasources?q=${encodeURIComponent(content.output.name)}&ds=${selectedRun.datasource_id}`">{{ $t('scripts.published') }}</NuxtLink>
+              </div>
+              <p v-if="selectedRun.error" class="err small" role="alert">{{ selectedRun.error }}</p>
+              <h3 class="small">{{ $t('scripts.log') }}</h3>
+              <pre class="log">{{ selectedRun.log || (selectedRun.log_expired ? $t('scripting.run.logExpired')
+                : selectedRun.status === 'SUCCESS' || selectedRun.status === 'FAILURE' ? $t('scripts.emptyLog') : '…') }}</pre>
+              <template v-if="selectedRun.status === 'SUCCESS'">
+                <h3 class="small">{{ $t('scripts.outputPreview') }}<template v-if="selectedRun.rows != null"> · {{ $t('scripts.rows', { n: fmtx.number(selectedRun.rows) }) }}</template></h3>
+                <p v-if="!selectedRun.output" class="muted small">{{ $t('scripts.noOutput') }}</p>
+                <SkeletonRows v-else-if="previewLoading" :rows="3" />
+                <div v-else-if="preview" class="preview">
+                  <table>
+                    <thead><tr><th v-for="c in preview.columns" :key="c.name">{{ c.name }}</th></tr></thead>
+                    <tbody>
+                      <tr v-for="(row, i) in preview.rows" :key="i">
+                        <td v-for="c in preview.columns" :key="c.name">{{ row[c.name] ?? '' }}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </template>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <aside v-if="scriptId != null" class="side card" :aria-label="$t('scripts.versions')">
+        <h2><History :size="15" /> {{ $t('scripts.versions') }}</h2>
+        <ol v-rows="{ fresh: true }" class="versions">
+          <li v-for="v in versions" :key="v.version" :data-key="v.version" :class="{ current: v.current }">
+            <div class="vtop">
+              <strong>v{{ v.version }}</strong>
+              <span v-if="v.current" class="tag">{{ $t('scripts.currentVersion') }}</span>
+              <span class="muted small">{{ versionNote(v.note, t) }}</span>
+            </div>
+            <div class="muted small">{{ fmtx.dateTime(v.created_at) }}<template v-if="v.created_by"> · {{ v.created_by }}</template></div>
+            <div class="vacts">
+              <button type="button" class="mini" @click="viewVersion(v)">{{ $t('scripts.viewVersion') }}</button>
+              <button v-if="canEdit && !v.current" type="button" class="mini" :disabled="restoring != null" @click="restore(v)">
+                <LoaderCircle v-if="restoring === v.version" :size="12" class="spin" /><RotateCcw v-else :size="12" />
+                {{ $t('scripts.restore') }}
               </button>
             </div>
-            <ul v-if="files.length" class="files">
-              <li v-for="f in files" :key="f.path">
-                <code>{{ f.path }}</code>
-                <span v-if="f.path === content.entrypoint" class="tag">{{ $t('scripts.entrypoint') }}</span>
-                <span class="muted small">{{ $t('scripts.lines', { n: f.content.split('\n').length }) }}</span>
-              </li>
-            </ul>
-            <p v-else class="muted small">{{ $t('scripting.node.noFiles') }}</p>
-          </div>
-
-          <div class="card">
-            <h2><Database :size="15" /> {{ $t('scripts.inputs') }}</h2>
-            <p class="muted small help">{{ $t('scripts.inputsHelp') }}</p>
-            <ul v-if="inputRows.length" class="inputs">
-              <li v-for="r in inputRows" :key="r.idx" :class="{ bad: r.state !== 'ok' || r.invalid || r.duplicate }">
-                <input
-                  class="alias"
-                  type="text"
-                  :value="r.alias"
-                  :readonly="!canEdit"
-                  :aria-label="$t('scripts.alias')"
-                  :aria-invalid="r.invalid || r.duplicate"
-                  @input="setAlias(r.idx, ($event.target as HTMLInputElement).value)"
-                />
-                <div class="ds">
-                  <template v-if="r.state === 'missing'"><TriangleAlert :size="12" /> {{ $t('scripts.inputMissing') }}</template>
-                  <template v-else-if="r.state === 'hidden'"><TriangleAlert :size="12" /> {{ $t('scripts.inputHidden') }}</template>
-                  <template v-else>
-                    <span class="dsname">{{ r.name }}</span>
-                    <span v-if="r.folder" class="muted small">{{ r.folder }}</span>
-                    <span v-if="r.state === 'empty'" class="warn-inline small">{{ $t('scripts.inputEmpty') }}</span>
-                  </template>
-                  <span v-if="r.invalid" class="warn-inline small">{{ $t('scripts.aliasInvalid') }}</span>
-                  <span v-else-if="r.duplicate" class="warn-inline small">{{ $t('scripts.aliasDuplicate') }}</span>
-                </div>
-                <button v-if="canEdit" type="button" class="icon-btn" :aria-label="$t('scripts.removeInput')" :title="$t('scripts.removeInput')" @click="removeInput(r.idx)">
-                  <X :size="14" />
-                </button>
-              </li>
-            </ul>
-            <p v-else class="muted small">{{ $t('scripts.noInputs') }}</p>
-            <Select
-              v-if="canEdit"
-              :model-value="null"
-              :options="inputOptions"
-              :placeholder="$t('scripts.addInput')"
-              searchable
-              @update:model-value="addInput"
-            />
-          </div>
-
-          <div class="card">
-            <h2><Table2 :size="15" /> {{ $t('scripts.output') }}</h2>
-            <p class="muted small help">{{ $t('scripts.outputHelp') }}</p>
-            <label class="check">
-              <input type="checkbox" role="switch" :checked="content.output.publish" :disabled="!canEdit"
-                     @change="setOutput({ publish: ($event.target as HTMLInputElement).checked })" />
-              {{ $t('scripts.publish') }}
-            </label>
-            <div v-if="content.output.publish" class="publish">
-              <label class="field">
-                <span>{{ $t('scripts.publishName') }}</span>
-                <input type="text" maxlength="200" :value="content.output.name" :readonly="!canEdit"
-                       @input="setOutput({ name: ($event.target as HTMLInputElement).value })" />
-              </label>
-              <label class="field">
-                <span>{{ $t('scripts.publishFolder') }}</span>
-                <Select
-                  :model-value="content.output.project_id"
-                  :options="folderOptions"
-                  :disabled="!canEdit"
-                  searchable
-                  @update:model-value="(v: number | null) => setOutput({ project_id: v })"
-                />
-              </label>
-              <label class="check">
-                <input type="checkbox" role="switch" :checked="content.output.overwrite" :disabled="!canEdit"
-                       @change="setOutput({ overwrite: ($event.target as HTMLInputElement).checked })" />
-                {{ $t('scripts.overwrite') }}
-              </label>
-            </div>
-          </div>
-
-          <div class="card numbers">
-            <label>
-              <span>{{ $t('scripting.node.timeout') }}</span>
-              <input type="number" min="10" :max="timeoutMax" :value="content.timeout_seconds" :disabled="!canEdit"
-                     @change="numberField('timeout_seconds', ($event.target as HTMLInputElement).value, 10, timeoutMax)" />
-            </label>
-            <label>
-              <span>{{ $t('scripting.node.retries') }}</span>
-              <input type="number" min="0" max="5" :value="content.retries" :disabled="!canEdit"
-                     @change="numberField('retries', ($event.target as HTMLInputElement).value, 0, 5)" />
-            </label>
-            <label>
-              <span>{{ $t('scripting.node.retryDelay') }}</span>
-              <input type="number" min="0" max="3600" :value="content.retry_delay_seconds" :disabled="!canEdit || !(content.retries > 0)"
-                     @change="numberField('retry_delay_seconds', ($event.target as HTMLInputElement).value, 0, 3600)" />
-            </label>
-          </div>
-
-          <div v-if="scriptId != null" class="card runs">
-            <h2><Play :size="15" /> {{ $t('scripts.runs') }}</h2>
-            <p v-if="detail?.next_run_at && detail.run_schedule" class="muted small next">
-              <CalendarClock :size="13" /> {{ $t('flowGroups.nextRun', { when: fmtx.dateTime(detail.next_run_at) }) }}
-            </p>
-            <p v-if="!runs.length" class="muted small">{{ $t('scripts.noRuns') }}</p>
-            <div v-else class="runs-body">
-              <ol v-rows="{ fresh: true }" class="run-list">
-                <li v-for="r in runs" :key="r.run_id" :data-key="r.run_id">
-                  <button type="button" :class="['run-item', r.status.toLowerCase(), { on: r.run_id === selectedRunId }]" @click="selectedRunId = r.run_id">
-                    <component :is="runIcon(r.status)" :size="13" :class="{ spin: r.status === 'STARTED' }" />
-                    <span class="rwhen">{{ r.started_at ? fmtx.dateTime(r.started_at) : '' }}</span>
-                    <span class="muted small">{{ r.script_version ? `v${r.script_version}` : '' }}</span>
-                  </button>
-                </li>
-              </ol>
-              <div v-if="selectedRun" class="run-detail">
-                <div class="rmeta small">
-                  <strong :key="selectedRun.run_id" v-news="selectedRun.status" :class="['rstatus', selectedRun.status.toLowerCase()]"><CopyMark v-if="finished === selectedRun.run_id" done :size="12" /> {{ statusLabel(selectedRun.status) }}</strong>
-                  <span>{{ selectedRun.trigger_type === 'schedule' ? $t('scripts.triggerSchedule') : $t('scripts.triggerManual') }}<template v-if="selectedRun.launched_by"> · {{ selectedRun.launched_by }}</template></span>
-                  <span v-if="duration(selectedRun)">{{ duration(selectedRun) }}</span>
-                  <span v-if="(selectedRun.attempts ?? 0) > 1">{{ $t('scripts.attempts', { n: selectedRun.attempts }) }}</span>
-                  <span v-if="selectedRun.exit_code != null && selectedRun.status === 'FAILURE'">{{ $t('scripts.exitCode', { n: selectedRun.exit_code }) }}</span>
-                  <NuxtLink v-if="selectedRun.datasource_id" :to="`/datasources?q=${encodeURIComponent(content.output.name)}&ds=${selectedRun.datasource_id}`">{{ $t('scripts.published') }}</NuxtLink>
-                </div>
-                <p v-if="selectedRun.error" class="err small" role="alert">{{ selectedRun.error }}</p>
-                <h3 class="small">{{ $t('scripts.log') }}</h3>
-                <pre class="log">{{ selectedRun.log || (selectedRun.log_expired ? $t('scripting.run.logExpired')
-                  : selectedRun.status === 'SUCCESS' || selectedRun.status === 'FAILURE' ? $t('scripts.emptyLog') : '…') }}</pre>
-                <template v-if="selectedRun.status === 'SUCCESS'">
-                  <h3 class="small">{{ $t('scripts.outputPreview') }}<template v-if="selectedRun.rows != null"> · {{ $t('scripts.rows', { n: fmtx.number(selectedRun.rows) }) }}</template></h3>
-                  <p v-if="!selectedRun.output" class="muted small">{{ $t('scripts.noOutput') }}</p>
-                  <SkeletonRows v-else-if="previewLoading" :rows="3" />
-                  <div v-else-if="preview" class="preview">
-                    <table>
-                      <thead><tr><th v-for="c in preview.columns" :key="c.name">{{ c.name }}</th></tr></thead>
-                      <tbody>
-                        <tr v-for="(row, i) in preview.rows" :key="i">
-                          <td v-for="c in preview.columns" :key="c.name">{{ row[c.name] ?? '' }}</td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                </template>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <aside v-if="scriptId != null" class="side card" :aria-label="$t('scripts.versions')">
-          <h2><History :size="15" /> {{ $t('scripts.versions') }}</h2>
-          <ol v-rows="{ fresh: true }" class="versions">
-            <li v-for="v in versions" :key="v.version" :data-key="v.version" :class="{ current: v.current }">
-              <div class="vtop">
-                <strong>v{{ v.version }}</strong>
-                <span v-if="v.current" class="tag">{{ $t('scripts.currentVersion') }}</span>
-                <span class="muted small">{{ versionNote(v.note, t) }}</span>
-              </div>
-              <div class="muted small">{{ fmtx.dateTime(v.created_at) }}<template v-if="v.created_by"> · {{ v.created_by }}</template></div>
-              <div class="vacts">
-                <button type="button" class="mini" @click="viewVersion(v)">{{ $t('scripts.viewVersion') }}</button>
-                <button v-if="canEdit && !v.current" type="button" class="mini" :disabled="restoring != null" @click="restore(v)">
-                  <LoaderCircle v-if="restoring === v.version" :size="12" class="spin" /><RotateCcw v-else :size="12" />
-                  {{ $t('scripts.restore') }}
-                </button>
-              </div>
-            </li>
-          </ol>
-        </aside>
-      </div>
-
-      <ScriptEditor
-        v-if="editorOpen && environment"
-        :open="editorOpen"
-        :title="viewing ? `${name} · v${viewing.version}` : (name || t('scripts.newScript'))"
-        :environment="environment"
-        :files="viewing ? viewing.files : content?.files ?? []"
-        :entrypoint="viewing ? viewing.entrypoint : content?.entrypoint ?? ''"
-        :tabularia-variables="editorVariables"
-        :read-only="!canEdit || !!viewing"
-        :inputs="assistantInputs"
-        :last-run="viewing ? null : editorLastRun"
-        output="optional"
-        saved
-        @update="onCode"
-        @close="editorOpen = false; viewing = null"
-      />
-
-      <ScheduleDialog
-        :open="scheduleOpen"
-        :title="name"
-        :subtitle="$t('scripts.scheduleSubtitle')"
-        :current="detail?.run_schedule ?? null"
-        :busy="savingSchedule"
-        @save="saveSchedule"
-        @cancel="scheduleOpen = false"
-      />
+          </li>
+        </ol>
+      </aside>
     </div>
-  </AppShell>
+
+    <ScriptEditor
+      v-if="editorOpen && environment"
+      :open="editorOpen"
+      :title="viewing ? `${name} · v${viewing.version}` : (name || t('scripts.newScript'))"
+      :environment="environment"
+      :files="viewing ? viewing.files : content?.files ?? []"
+      :entrypoint="viewing ? viewing.entrypoint : content?.entrypoint ?? ''"
+      :tabularia-variables="editorVariables"
+      :read-only="!canEdit || !!viewing"
+      :inputs="assistantInputs"
+      :last-run="viewing ? null : editorLastRun"
+      output="optional"
+      saved
+      @update="onCode"
+      @close="editorOpen = false; viewing = null"
+    />
+
+    <ScheduleDialog
+      :open="scheduleOpen"
+      :title="name"
+      :subtitle="$t('scripts.scheduleSubtitle')"
+      :current="detail?.run_schedule ?? null"
+      :busy="savingSchedule"
+      @save="saveSchedule"
+      @cancel="scheduleOpen = false"
+    />
+  </div>
 </template>
 
 <style scoped>

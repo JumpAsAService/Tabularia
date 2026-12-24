@@ -27,7 +27,6 @@ import { useProjects } from '~/composables/useProjects'
 import { usePreferredEngine, type EngineOpt } from '~/composables/useEngine'
 import { useLocale } from '~/composables/useLocale'
 // explicit imports: in the container new components are not scanned
-import AppShell from '~/components/AppShell.vue'
 import DataGrid from '~/components/ui/DataGrid.vue'
 import MarkdownLite from '~/components/ui/MarkdownLite.vue'
 import AiSpeaker from '~/components/ui/AiSpeaker.vue'
@@ -35,6 +34,8 @@ import Select from '~/components/ui/Select.vue'
 import AgentSteps from '~/components/agent/AgentSteps.vue'
 import AgentQuestionCard from '~/components/agent/AgentQuestionCard.vue'
 import AgentPlanCard from '~/components/agent/AgentPlanCard.vue'
+
+definePageMeta({ layout: 'shell', fluid: true })
 
 const { t } = useI18n()
 const { confirmAction } = useConfirm()
@@ -478,229 +479,227 @@ watch(draft, async () => {
 </script>
 
 <template>
-  <AppShell fluid>
-    <!-- the gate: the chat is not used until one has read who one is talking to -->
-    <AiDisclosure :open="accepted === false" :metadata-only="metadataOnly" :providers="aiProviders(status)" @accept="acceptConsent" />
-    <div class="chat">
-      <!-- ── catalog: what the assistant can read ───────────────── -->
-      <details class="rail" open data-expand-instant>
-        <summary class="rail-head">
-          <Database :size="14" />
-          <span>{{ $t('chat.railTitle', { n: shown.length }) }}</span>
-        </summary>
-        <p class="muted rail-lead">{{ $t('chat.railLead') }}</p>
-        <label class="rail-search">
-          <Search :size="13" />
-          <input v-model="filter" type="search" :placeholder="$t('chat.railFilter')" :aria-label="$t('chat.railFilter')" />
-        </label>
-        <ul v-rows class="rail-list">
-          <li v-for="d in shown" :key="d.id">
-            <button class="ds" :class="{ on: focus.includes(d.id) }" type="button" :aria-pressed="focus.includes(d.id)" @click="toggleFocus(d.id)">
-              <span class="ds-name">
-                <Check v-if="focus.includes(d.id)" :size="13" class="ds-check" />
-                {{ d.name }}
+  <!-- the gate: the chat is not used until one has read who one is talking to -->
+  <AiDisclosure :open="accepted === false" :metadata-only="metadataOnly" :providers="aiProviders(status)" @accept="acceptConsent" />
+  <div class="chat">
+    <!-- ── catalog: what the assistant can read ───────────────── -->
+    <details class="rail" open data-expand-instant>
+      <summary class="rail-head">
+        <Database :size="14" />
+        <span>{{ $t('chat.railTitle', { n: shown.length }) }}</span>
+      </summary>
+      <p class="muted rail-lead">{{ $t('chat.railLead') }}</p>
+      <label class="rail-search">
+        <Search :size="13" />
+        <input v-model="filter" type="search" :placeholder="$t('chat.railFilter')" :aria-label="$t('chat.railFilter')" />
+      </label>
+      <ul v-rows class="rail-list">
+        <li v-for="d in shown" :key="d.id">
+          <button class="ds" :class="{ on: focus.includes(d.id) }" type="button" :aria-pressed="focus.includes(d.id)" @click="toggleFocus(d.id)">
+            <span class="ds-name">
+              <Check v-if="focus.includes(d.id)" :size="13" class="ds-check" />
+              {{ d.name }}
+            </span>
+            <span v-if="d.description" class="ds-about" :title="d.description">{{ d.description }}</span>
+            <span class="ds-meta">
+              <span>{{ folders[d.project_id] ?? '' }}</span>
+              <span v-if="d.rows != null" class="num">{{ $t('chat.dsRows', { n: nf.format(d.rows) }) }}</span>
+              <!-- documented in full: the same thing the catalog marks «ready for the AI», said here in
+                   compact form -->
+              <span v-if="d.ai_ready" class="ds-ready" :title="$t('datasources.aiReadyHint')">
+                <Sparkles :size="11" />
               </span>
-              <span v-if="d.description" class="ds-about" :title="d.description">{{ d.description }}</span>
-              <span class="ds-meta">
-                <span>{{ folders[d.project_id] ?? '' }}</span>
-                <span v-if="d.rows != null" class="num">{{ $t('chat.dsRows', { n: nf.format(d.rows) }) }}</span>
-                <!-- documented in full: the same thing the catalog marks «ready for the AI», said here in
-                     compact form -->
-                <span v-if="d.ai_ready" class="ds-ready" :title="$t('datasources.aiReadyHint')">
-                  <Sparkles :size="11" />
-                </span>
-                <span v-else-if="described(d)" class="ds-doc" :title="$t('chat.dsDescribed', { n: described(d), total: d.total_columns })">
-                  <FileText :size="11" /> {{ described(d) }}/{{ d.total_columns }}
-                </span>
+              <span v-else-if="described(d)" class="ds-doc" :title="$t('chat.dsDescribed', { n: described(d), total: d.total_columns })">
+                <FileText :size="11" /> {{ described(d) }}/{{ d.total_columns }}
               </span>
+            </span>
+          </button>
+        </li>
+        <li v-if="!shown.length" class="muted rail-empty">{{ datasources.length ? $t('chat.railNoMatch') : $t('chat.railEmpty') }}</li>
+      </ul>
+    </details>
+
+    <!-- ── conversation ─────────────────────────────────────────────── -->
+    <section class="talk">
+      <header data-fin="head" class="talk-head">
+        <h1><Sparkles :size="18" /> {{ $t('chat.pageTitle') }}</h1>
+        <span v-if="chatTotal && chatTotal.turns" class="total" :title="$t('chat.costHint')">
+          {{ $t('chat.chatTotal', { c: money(chatTotal.cost_usd) }) }}
+        </span>
+        <button v-if="!noHistory" class="mini" type="button" :aria-expanded="chatsOpen" @click="toggleChats">
+          <History :size="13" /> {{ $t('chat.history', { n: chats.length }) }}
+        </button>
+        <span v-else class="nohistory" :title="$t('chat.historyUnavailableWhy')">
+          <History :size="13" aria-hidden="true" /> {{ $t('chat.historyUnavailable') }}
+        </span>
+        <button v-if="turns.length" class="mini" type="button" :title="$t('chat.downloadChat')" @click="downloadChat">
+          <Download :size="13" /> {{ $t('chat.downloadChatShort') }}
+        </button>
+        <button v-if="turns.length" class="mini" type="button" @click="reset"><Plus :size="13" /> {{ $t('chat.newConversation') }}</button>
+      </header>
+
+      <ExpandBody><div v-if="chatsOpen" class="chats">
+        <div class="chatsearch">
+          <Search :size="14" />
+          <input
+            ref="chatSearch"
+            v-model="chatFilter"
+            type="search"
+            :placeholder="$t('chat.searchChats')"
+            :aria-label="$t('chat.searchChats')"
+          >
+          <span v-if="chatFilter" class="muted small count">{{ chatsFiltered.length }}/{{ chats.length }}</span>
+        </div>
+        <p v-if="!chats.length" class="muted small">{{ $t('chat.historyEmpty') }}</p>
+        <p v-else-if="!chatsFiltered.length" class="muted small">{{ $t('chat.searchNoResults', { q: chatFilter }) }}</p>
+        <ul v-else v-rows>
+          <li v-for="c in chatsFiltered" :key="c.id" :class="{ sel: c.id === chatId }">
+            <button
+              type="button"
+              class="pick"
+              :disabled="busy"
+              :aria-current="c.id === chatId ? 'true' : undefined"
+              @click="openChat(c.id)"
+            >
+              <span class="t">{{ chatTitle(c.title) }}</span>
+              <span class="muted small">{{ $t('chat.turns', { n: c.turns }) }} · {{ money(c.cost_usd) }}</span>
+            </button>
+            <button
+              type="button"
+              class="mini danger"
+              :title="$t('chat.deleteChat')"
+              :aria-label="$t('chat.deleteChatNamed', { name: chatTitle(c.title) })"
+              @click="removeChat(c.id)"
+            >
+              <Trash2 :size="12" />
             </button>
           </li>
-          <li v-if="!shown.length" class="muted rail-empty">{{ datasources.length ? $t('chat.railNoMatch') : $t('chat.railEmpty') }}</li>
         </ul>
-      </details>
+      </div></ExpandBody>
 
-      <!-- ── conversation ─────────────────────────────────────────────── -->
-      <section class="talk">
-        <header data-fin="head" class="talk-head">
-          <h1><Sparkles :size="18" /> {{ $t('chat.pageTitle') }}</h1>
-          <span v-if="chatTotal && chatTotal.turns" class="total" :title="$t('chat.costHint')">
-            {{ $t('chat.chatTotal', { c: money(chatTotal.cost_usd) }) }}
-          </span>
-          <button v-if="!noHistory" class="mini" type="button" :aria-expanded="chatsOpen" @click="toggleChats">
-            <History :size="13" /> {{ $t('chat.history', { n: chats.length }) }}
-          </button>
-          <span v-else class="nohistory" :title="$t('chat.historyUnavailableWhy')">
-            <History :size="13" aria-hidden="true" /> {{ $t('chat.historyUnavailable') }}
-          </span>
-          <button v-if="turns.length" class="mini" type="button" :title="$t('chat.downloadChat')" @click="downloadChat">
-            <Download :size="13" /> {{ $t('chat.downloadChatShort') }}
-          </button>
-          <button v-if="turns.length" class="mini" type="button" @click="reset"><Plus :size="13" /> {{ $t('chat.newConversation') }}</button>
-        </header>
-
-        <ExpandBody><div v-if="chatsOpen" class="chats">
-          <div class="chatsearch">
-            <Search :size="14" />
-            <input
-              ref="chatSearch"
-              v-model="chatFilter"
-              type="search"
-              :placeholder="$t('chat.searchChats')"
-              :aria-label="$t('chat.searchChats')"
-            >
-            <span v-if="chatFilter" class="muted small count">{{ chatsFiltered.length }}/{{ chats.length }}</span>
+      <div ref="scroller" class="stream" aria-live="polite">
+        <!-- states in which one cannot chat: explained, with the remedy -->
+        <div v-if="statusError" class="notice err"><CircleAlert :size="15" /> {{ statusError }}</div>
+        <div v-else-if="status && !status.enabled" class="notice">
+          <ShieldAlert :size="15" />
+          <div><strong>{{ $t('chat.offTitle') }}</strong><p class="muted">{{ $t('chat.offBody') }}</p></div>
+        </div>
+        <div v-else-if="status && !status.models.length" class="notice">
+          <ShieldAlert :size="15" />
+          <div>
+            <strong>{{ $t('chat.noModelsTitle') }}</strong>
+            <p class="muted">{{ user?.is_superuser ? $t('chat.noModelsAdmin') : $t('chat.noModelsUser') }}</p>
+            <NuxtLink v-if="user?.is_superuser" to="/admin" class="btn-link">{{ $t('chat.openAdmin') }}</NuxtLink>
           </div>
-          <p v-if="!chats.length" class="muted small">{{ $t('chat.historyEmpty') }}</p>
-          <p v-else-if="!chatsFiltered.length" class="muted small">{{ $t('chat.searchNoResults', { q: chatFilter }) }}</p>
-          <ul v-else v-rows>
-            <li v-for="c in chatsFiltered" :key="c.id" :class="{ sel: c.id === chatId }">
-              <button
-                type="button"
-                class="pick"
-                :disabled="busy"
-                :aria-current="c.id === chatId ? 'true' : undefined"
-                @click="openChat(c.id)"
-              >
-                <span class="t">{{ chatTitle(c.title) }}</span>
-                <span class="muted small">{{ $t('chat.turns', { n: c.turns }) }} · {{ money(c.cost_usd) }}</span>
-              </button>
-              <button
-                type="button"
-                class="mini danger"
-                :title="$t('chat.deleteChat')"
-                :aria-label="$t('chat.deleteChatNamed', { name: chatTitle(c.title) })"
-                @click="removeChat(c.id)"
-              >
-                <Trash2 :size="12" />
-              </button>
-            </li>
-          </ul>
-        </div></ExpandBody>
-
-        <div ref="scroller" class="stream" aria-live="polite">
-          <!-- states in which one cannot chat: explained, with the remedy -->
-          <div v-if="statusError" class="notice err"><CircleAlert :size="15" /> {{ statusError }}</div>
-          <div v-else-if="status && !status.enabled" class="notice">
-            <ShieldAlert :size="15" />
-            <div><strong>{{ $t('chat.offTitle') }}</strong><p class="muted">{{ $t('chat.offBody') }}</p></div>
-          </div>
-          <div v-else-if="status && !status.models.length" class="notice">
-            <ShieldAlert :size="15" />
-            <div>
-              <strong>{{ $t('chat.noModelsTitle') }}</strong>
-              <p class="muted">{{ user?.is_superuser ? $t('chat.noModelsAdmin') : $t('chat.noModelsUser') }}</p>
-              <NuxtLink v-if="user?.is_superuser" to="/admin" class="btn-link">{{ $t('chat.openAdmin') }}</NuxtLink>
-            </div>
-          </div>
-
-          <div v-else-if="!turns.length" class="empty">
-            <h2>{{ $t('chat.emptyTitle') }}</h2>
-            <p class="muted">{{ metadataOnly ? $t('chat.metadataEmptyBody') : $t('chat.emptyBody') }}</p>
-            <div class="examples">
-              <button v-for="ex in examples" :key="ex" class="example" type="button" :disabled="!ready" @click="send(ex)">
-                {{ ex }} <ChevronRight :size="13" />
-              </button>
-            </div>
-          </div>
-
-          <template v-for="(turn, ti) in turns" :key="ti">
-            <div v-if="turn.role === 'user'" class="msg user">
-              <AiSpeaker who="you" />
-              <p>{{ turn.text }}</p>
-            </div>
-            <article v-else class="msg bot" :aria-label="$t('aiCompliance.assistantLabel')">
-              <AiSpeaker who="ai" :model="aiModelLabel(status, turn.model)" />
-              <AgentSteps v-if="turn.steps.length" :steps="turn.steps" :ds-name="dsName">
-                <template #evidence="{ step: s }">
-                  <div v-if="s.table" class="evidence">
-                    <div class="evidence-head">
-                      <span>{{ s.table.datasource }}</span>
-                      <span class="muted num">{{ $t(s.table.truncated ? 'chat.rowsMore' : 'chat.rows', { n: nf.format(s.table.row_count) }) }}</span>
-                    </div>
-                    <DataGrid :result="s.table" readable />
-                    <MiniChart v-if="s.chart" :spec="s.chart" :rows="s.table.rows" :name="s.table.datasource" />
-                    <!-- the file holds the WHOLE result, not the rows shown: the server runs the saved query
-                         again -->
-                    <p v-if="turn.seq !== undefined && chatId" class="grabs">
-                      <button type="button" class="mini" :disabled="grabbing !== ''" @click="grab(turn, s, 'csv')">
-                        <Download :size="12" /> CSV
-                      </button>
-                      <button type="button" class="mini" :disabled="grabbing !== ''" @click="grab(turn, s, 'xlsx')">
-                        <Download :size="12" /> Excel
-                      </button>
-                      <span v-if="s.table.truncated" class="muted small">{{ $t('chat.grabsWhole') }}</span>
-                    </p>
-                  </div>
-                </template>
-              </AgentSteps>
-              <MarkdownLite v-if="turn.text" :text="turn.text" :live="turn.streaming" />
-              <AgentQuestionCard
-                v-if="turn.questions?.length"
-                :questions="turn.questions"
-                :answers="turn.answers"
-                :locked="questionsLocked(ti, turn)"
-                :autofocus="ti === turns.length - 1"
-                @send="(message, answers) => answerCard(turn, message, answers)"
-              />
-              <AgentPlanCard
-                v-if="turn.plan"
-                :plan="turn.plan"
-                :superseded="planShownAt.get(turn.plan.id) !== ti"
-                @update="onPlanUpdate"
-                @change="onPlanChange"
-              />
-              <p v-if="turn.streaming" class="activity" aria-live="polite">
-                <span class="beat" aria-hidden="true" />
-                <Transition name="swap" mode="out-in">
-                  <span :key="activityLabel(turn)">{{ activityLabel(turn) }}</span>
-                </Transition>
-              </p>
-              <p v-if="turn.error" class="notice err inline"><CircleAlert :size="14" /> {{ turn.error }}</p>
-              <!-- what THIS turn cost: the number comes from the model, not from a price list written by
-                   us -->
-              <p v-if="turn.usage && !turn.streaming" class="cost">
-                <span :title="$t('chat.costHint')">{{ money(turn.usage.cost_usd) }}</span>
-                <span class="muted">· {{ $t('chat.tokens', { i: nf.format(turn.usage.input_tokens), o: nf.format(turn.usage.output_tokens) }) }}</span>
-              </p>
-            </article>
-          </template>
         </div>
 
-        <form class="composer" @submit.prevent="send()">
-          <div class="field">
-            <!-- while waiting for the consent the assistant IS there: saying «not available» would be
-                 false, and the reason is written in the dialog in front already -->
-            <textarea
-              ref="input"
-              v-model="draft"
-              rows="1"
-              :placeholder="changeHint ? $t('chat.plan.changeHint') : ready || awaitingConsent ? $t('chat.placeholder') : $t('chat.placeholderOff')"
-              :aria-label="$t('chat.placeholder')"
-              :disabled="!ready"
-              @keydown="onKey"
+        <div v-else-if="!turns.length" class="empty">
+          <h2>{{ $t('chat.emptyTitle') }}</h2>
+          <p class="muted">{{ metadataOnly ? $t('chat.metadataEmptyBody') : $t('chat.emptyBody') }}</p>
+          <div class="examples">
+            <button v-for="ex in examples" :key="ex" class="example" type="button" :disabled="!ready" @click="send(ex)">
+              {{ ex }} <ChevronRight :size="13" />
+            </button>
+          </div>
+        </div>
+
+        <template v-for="(turn, ti) in turns" :key="ti">
+          <div v-if="turn.role === 'user'" class="msg user">
+            <AiSpeaker who="you" />
+            <p>{{ turn.text }}</p>
+          </div>
+          <article v-else class="msg bot" :aria-label="$t('aiCompliance.assistantLabel')">
+            <AiSpeaker who="ai" :model="aiModelLabel(status, turn.model)" />
+            <AgentSteps v-if="turn.steps.length" :steps="turn.steps" :ds-name="dsName">
+              <template #evidence="{ step: s }">
+                <div v-if="s.table" class="evidence">
+                  <div class="evidence-head">
+                    <span>{{ s.table.datasource }}</span>
+                    <span class="muted num">{{ $t(s.table.truncated ? 'chat.rowsMore' : 'chat.rows', { n: nf.format(s.table.row_count) }) }}</span>
+                  </div>
+                  <DataGrid :result="s.table" readable />
+                  <MiniChart v-if="s.chart" :spec="s.chart" :rows="s.table.rows" :name="s.table.datasource" />
+                  <!-- the file holds the WHOLE result, not the rows shown: the server runs the saved query
+                       again -->
+                  <p v-if="turn.seq !== undefined && chatId" class="grabs">
+                    <button type="button" class="mini" :disabled="grabbing !== ''" @click="grab(turn, s, 'csv')">
+                      <Download :size="12" /> CSV
+                    </button>
+                    <button type="button" class="mini" :disabled="grabbing !== ''" @click="grab(turn, s, 'xlsx')">
+                      <Download :size="12" /> Excel
+                    </button>
+                    <span v-if="s.table.truncated" class="muted small">{{ $t('chat.grabsWhole') }}</span>
+                  </p>
+                </div>
+              </template>
+            </AgentSteps>
+            <MarkdownLite v-if="turn.text" :text="turn.text" :live="turn.streaming" />
+            <AgentQuestionCard
+              v-if="turn.questions?.length"
+              :questions="turn.questions"
+              :answers="turn.answers"
+              :locked="questionsLocked(ti, turn)"
+              :autofocus="ti === turns.length - 1"
+              @send="(message, answers) => answerCard(turn, message, answers)"
             />
-            <button v-if="busy" class="send stop" type="button" :title="$t('chat.stop')" :aria-label="$t('chat.stop')" @click="stop"><Square :size="14" /></button>
-            <button v-else class="primary send" type="submit" :disabled="!ready || !draft.trim()" :title="$t('chat.send')" :aria-label="$t('chat.send')"><Send :size="15" /></button>
-          </div>
-          <div class="under">
-            <label class="pick">
-              <span>{{ $t('chat.model') }}</span>
-              <Select v-model="model" :options="modelOptions" :aria-label="$t('chat.model')" :disabled="!ready || busy" />
-            </label>
-            <label v-if="engineOptions.length" class="pick">
-              <span>{{ $t('chat.engineLabel') }}</span>
-              <Select v-model="engine" :options="engineOptions" :aria-label="$t('chat.engineLabel')" :disabled="!ready || busy" class="pick-engine" />
-            </label>
-            <span v-if="focus.length" class="muted">{{ $t('chat.focusCount', { n: focus.length }) }}</span>
-          </div>
-          <p v-if="goneModel" class="ai-notice mode"><CircleAlert :size="12" aria-hidden="true" /> {{ $t('chat.modelGone', { model: goneModel }) }}</p>
-          <p v-if="metadataOnly" class="ai-notice mode"><ShieldCheck :size="12" aria-hidden="true" /> {{ $t('chat.metadataOnly') }}</p>
-          <p v-if="sentTo" class="ai-notice"><Send :size="12" aria-hidden="true" /> {{ $t('aiCompliance.sentTo', { provider: sentTo }) }}</p>
-          <p class="ai-notice"><Sparkles :size="12" aria-hidden="true" /> {{ $t('aiCompliance.disclaimer') }}</p>
-        </form>
-      </section>
-    </div>
-  </AppShell>
+            <AgentPlanCard
+              v-if="turn.plan"
+              :plan="turn.plan"
+              :superseded="planShownAt.get(turn.plan.id) !== ti"
+              @update="onPlanUpdate"
+              @change="onPlanChange"
+            />
+            <p v-if="turn.streaming" class="activity" aria-live="polite">
+              <span class="beat" aria-hidden="true" />
+              <Transition name="swap" mode="out-in">
+                <span :key="activityLabel(turn)">{{ activityLabel(turn) }}</span>
+              </Transition>
+            </p>
+            <p v-if="turn.error" class="notice err inline"><CircleAlert :size="14" /> {{ turn.error }}</p>
+            <!-- what THIS turn cost: the number comes from the model, not from a price list written by
+                 us -->
+            <p v-if="turn.usage && !turn.streaming" class="cost">
+              <span :title="$t('chat.costHint')">{{ money(turn.usage.cost_usd) }}</span>
+              <span class="muted">· {{ $t('chat.tokens', { i: nf.format(turn.usage.input_tokens), o: nf.format(turn.usage.output_tokens) }) }}</span>
+            </p>
+          </article>
+        </template>
+      </div>
+
+      <form class="composer" @submit.prevent="send()">
+        <div class="field">
+          <!-- while waiting for the consent the assistant IS there: saying «not available» would be
+               false, and the reason is written in the dialog in front already -->
+          <textarea
+            ref="input"
+            v-model="draft"
+            rows="1"
+            :placeholder="changeHint ? $t('chat.plan.changeHint') : ready || awaitingConsent ? $t('chat.placeholder') : $t('chat.placeholderOff')"
+            :aria-label="$t('chat.placeholder')"
+            :disabled="!ready"
+            @keydown="onKey"
+          />
+          <button v-if="busy" class="send stop" type="button" :title="$t('chat.stop')" :aria-label="$t('chat.stop')" @click="stop"><Square :size="14" /></button>
+          <button v-else class="primary send" type="submit" :disabled="!ready || !draft.trim()" :title="$t('chat.send')" :aria-label="$t('chat.send')"><Send :size="15" /></button>
+        </div>
+        <div class="under">
+          <label class="pick">
+            <span>{{ $t('chat.model') }}</span>
+            <Select v-model="model" :options="modelOptions" :aria-label="$t('chat.model')" :disabled="!ready || busy" />
+          </label>
+          <label v-if="engineOptions.length" class="pick">
+            <span>{{ $t('chat.engineLabel') }}</span>
+            <Select v-model="engine" :options="engineOptions" :aria-label="$t('chat.engineLabel')" :disabled="!ready || busy" class="pick-engine" />
+          </label>
+          <span v-if="focus.length" class="muted">{{ $t('chat.focusCount', { n: focus.length }) }}</span>
+        </div>
+        <p v-if="goneModel" class="ai-notice mode"><CircleAlert :size="12" aria-hidden="true" /> {{ $t('chat.modelGone', { model: goneModel }) }}</p>
+        <p v-if="metadataOnly" class="ai-notice mode"><ShieldCheck :size="12" aria-hidden="true" /> {{ $t('chat.metadataOnly') }}</p>
+        <p v-if="sentTo" class="ai-notice"><Send :size="12" aria-hidden="true" /> {{ $t('aiCompliance.sentTo', { provider: sentTo }) }}</p>
+        <p class="ai-notice"><Sparkles :size="12" aria-hidden="true" /> {{ $t('aiCompliance.disclaimer') }}</p>
+      </form>
+    </section>
+  </div>
 </template>
 
 <style scoped>

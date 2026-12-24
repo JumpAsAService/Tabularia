@@ -22,6 +22,8 @@ import { useI18n } from 'vue-i18n'
 import { useFormat } from '~/composables/useFormat'
 import { playWave, spreadFrom } from '~/composables/flowWave'
 
+definePageMeta({ layout: 'shell', fluid: true })
+
 const api = useApi()
 const searchApi = useSearch()
 const folderPaths = useFolderPaths()
@@ -392,253 +394,251 @@ function nodeIcon(t: string) {
 </script>
 
 <template>
-  <AppShell fluid>
-    <div class="lineage">
-      <div class="page-head">
-        <h1><Share2 :size="18" /> {{ $t('lineage.title') }}</h1>
-        <span class="muted sub">{{ $t('lineage.subtitle') }}</span>
-      </div>
+  <div class="lineage">
+    <div class="page-head">
+      <h1><Share2 :size="18" /> {{ $t('lineage.title') }}</h1>
+      <span class="muted sub">{{ $t('lineage.subtitle') }}</span>
+    </div>
 
-      <div class="ln-body">
-        <!-- sidebar: picker + parameters + upstream/downstream lists -->
-        <aside class="ln-side" data-tour="lineage-side">
-          <div class="ln-block">
-            <label class="ln-label">{{ $t('lineage.centerOn') }}</label>
-            <div class="searchbox"><Search :size="14" /><input v-model="q" type="text" :placeholder="$t('lineage.searchPlaceholder')" :aria-label="$t('lineage.searchPlaceholder')" /></div>
-            <div v-if="q.trim()" class="ln-picklist" role="listbox" :aria-label="$t('lineage.centerOn')">
-              <button
-                v-for="h in hits"
-                :key="`${h.kind}-${h.id}`"
-                class="ln-pick"
-                :class="{ on: isChosen(h) }"
-                role="option"
-                :aria-selected="isChosen(h)"
-                @click="choose(h)"
-                @dblclick="choose(h); apply()"
-              >
-                <component :is="nodeIcon(NODE_TYPE_OF_KIND[h.kind] ?? h.kind)" :size="13" />
-                <span class="ln-pick-text">
-                  <span class="ln-pick-label">{{ h.name }}</span>
-                  <span v-if="folderPaths.pathOf(h.project_id) || h.project_name" class="ln-pick-path">{{ folderPaths.pathOf(h.project_id) || h.project_name }}</span>
-                </span>
-                <span class="ln-pick-type">{{ hitType(h) }}</span>
-              </button>
-              <p v-if="!hits.length && !searching" class="muted empty">{{ $t('lineage.noObjects') }}</p>
-            </div>
-            <div class="ln-apply-row">
-              <button class="primary" :disabled="!chosen" @click="apply">{{ $t('lineage.apply') }}</button>
-              <button class="ln-all" :class="{ on: showingAll }" @click="showAll">{{ $t('lineage.wholeGraph') }}</button>
-            </div>
-          </div>
-
-          <div v-if="centerNodeId" class="ln-block">
-            <label class="ln-label">{{ $t('lineage.direction') }}</label>
-            <div v-roving.main.slide class="ln-seg" role="radiogroup" :aria-label="$t('lineage.direction')">
-              <button role="radio" :aria-checked="direction === 'upstream'" :class="{ on: direction === 'upstream' }" @click="direction = 'upstream'">{{ $t('lineage.upstream') }}</button>
-              <button role="radio" :aria-checked="direction === 'both'" :class="{ on: direction === 'both' }" @click="direction = 'both'">{{ $t('lineage.both') }}</button>
-              <button role="radio" :aria-checked="direction === 'downstream'" :class="{ on: direction === 'downstream' }" @click="direction = 'downstream'">{{ $t('lineage.downstream') }}</button>
-            </div>
-            <label class="ln-label" style="margin-top: 10px">{{ $t('lineage.depth', { n: depth }) }}</label>
-            <input v-model.number="depth" type="range" min="1" max="8" class="ln-range" />
-          </div>
-
-          <div v-if="centerNodeId" class="ln-block">
-            <label class="ln-label">{{ $t('lineage.upstream') }} <span class="muted">({{ upstream.length }})</span></label>
-            <div class="ln-neigh">
-              <span v-for="n in upstream" :key="n.id" class="ln-chip" :class="`c-${n.type}`">
-                <component :is="nodeIcon(n.type)" :size="11" /> {{ n.label }}
-              </span>
-              <span v-if="!upstream.length" class="muted empty">{{ $t('lineage.none') }}</span>
-            </div>
-            <label class="ln-label" style="margin-top: 10px">{{ $t('lineage.downstream') }} <span class="muted">({{ downstream.length }})</span></label>
-            <div class="ln-neigh">
-              <span v-for="n in downstream" :key="n.id" class="ln-chip" :class="`c-${n.type}`">
-                <component :is="nodeIcon(n.type)" :size="11" /> {{ n.label }}
-              </span>
-              <span v-if="!downstream.length" class="muted empty">{{ $t('lineage.none') }}</span>
-            </div>
-          </div>
-
-          <!-- health / problems in the graph shown -->
-          <div v-if="problems.total || problems.neverRun" class="ln-block ln-problems">
-            <label class="ln-label"><AlertTriangle :size="12" /> {{ $t('lineage.health') }}</label>
-            <span v-if="problems.stale" class="ln-prob stale"><Clock :size="12" /> {{ $t('lineage.staleItems', { n: problems.stale }) }}</span>
-            <span v-if="problems.neverRun" class="ln-prob never"><AlertTriangle :size="12" /> {{ $t('lineage.neverRunItems', { n: problems.neverRun }) }}</span>
-            <span v-if="problems.restricted" class="ln-prob restr"><AlertTriangle :size="12" /> {{ $t('lineage.unresolvedRefs', { n: problems.restricted }) }}</span>
-          </div>
-
-          <!-- filters by kind -->
-          <div class="ln-block">
-            <label class="ln-label">{{ $t('lineage.show') }}</label>
-            <div class="ln-filters">
-              <button
-                v-for="t in ALL_TYPES"
-                :key="t"
-                class="ln-filter"
-                :class="{ off: !enabledTypes.has(t) }"
-                :style="{ '--c': NODE_META[t].color }"
-                @click="toggleType(t)"
-              >
-                <i :style="{ background: NODE_META[t].color }" /> {{ NODE_META[t].label }}
-              </button>
-            </div>
-          </div>
-
-          <!-- edge legend -->
-          <div class="ln-block">
-            <label class="ln-label">{{ $t('lineage.relationships') }}</label>
-            <div class="ln-legend">
-              <span v-for="(m, k) in EDGE_META" :key="k" class="ln-leg">
-                <i class="edge" :style="{ background: m.color, borderTop: m.dashed ? `2px dashed ${m.color}` : 'none' }" /> {{ m.label }}
-              </span>
-            </div>
-          </div>
-        </aside>
-
-        <!-- canvas -->
-        <div ref="canvas" class="ln-canvas">
-          <div v-if="error" class="ln-msg err">{{ error }}</div>
-          <div v-else-if="loading" class="ln-msg muted">{{ $t('lineage.computingGraph') }}</div>
-          <div v-else-if="!centerNodeId && !showingAll" class="ln-msg muted">{{ $t('lineage.pickHint') }}</div>
-          <div v-else-if="!graph.nodes.length" class="ln-msg muted">{{ $t('lineage.noElements') }}</div>
-          <ClientOnly>
-            <VueFlow
-              :nodes="rfNodes"
-              :edges="rfEdges"
-              :nodes-draggable="true"
-              :nodes-connectable="false"
-              :elements-selectable="true"
-              fit-view-on-init
-              :min-zoom="0.2"
-              @node-click="onNodeClick"
-              @node-drag-start="wave?.stop()"
-              @pane-click="selected = null"
+    <div class="ln-body">
+      <!-- sidebar: picker + parameters + upstream/downstream lists -->
+      <aside class="ln-side" data-tour="lineage-side">
+        <div class="ln-block">
+          <label class="ln-label">{{ $t('lineage.centerOn') }}</label>
+          <div class="searchbox"><Search :size="14" /><input v-model="q" type="text" :placeholder="$t('lineage.searchPlaceholder')" :aria-label="$t('lineage.searchPlaceholder')" /></div>
+          <div v-if="q.trim()" class="ln-picklist" role="listbox" :aria-label="$t('lineage.centerOn')">
+            <button
+              v-for="h in hits"
+              :key="`${h.kind}-${h.id}`"
+              class="ln-pick"
+              :class="{ on: isChosen(h) }"
+              role="option"
+              :aria-selected="isChosen(h)"
+              @click="choose(h)"
+              @dblclick="choose(h); apply()"
             >
-              <template #node-default="{ data }">
-                <Handle type="target" :position="Position.Left" />
-                <div class="ln-inner">
-                  <component :is="nodeIcon(data.node.type)" :size="14" class="ln-ic" />
-                  <div class="ln-txt">
-                    <span class="ln-name">{{ data.node.label }}</span>
-                    <span class="ln-meta">{{ NODE_META[data.node.type]?.label }}<template v-if="data.node.kind"> · {{ data.node.kind }}</template></span>
-                  </div>
-                  <span v-if="data.node.meta?.stale" class="ln-badge stale" :title="data.node.meta?.stale_reason === 'upstream' ? $t('lineage.staleInherited') : $t('lineage.staleDataNewer')"><Clock :size="11" /></span>
-                  <span v-else-if="data.node.meta?.never_run" class="ln-badge never" :title="$t('lineage.neverRun')"><AlertTriangle :size="11" /></span>
-                  <span v-else-if="data.node.restricted" class="ln-badge restr" :title="$t('lineage.unresolvedRefTitle')"><AlertTriangle :size="11" /></span>
+              <component :is="nodeIcon(NODE_TYPE_OF_KIND[h.kind] ?? h.kind)" :size="13" />
+              <span class="ln-pick-text">
+                <span class="ln-pick-label">{{ h.name }}</span>
+                <span v-if="folderPaths.pathOf(h.project_id) || h.project_name" class="ln-pick-path">{{ folderPaths.pathOf(h.project_id) || h.project_name }}</span>
+              </span>
+              <span class="ln-pick-type">{{ hitType(h) }}</span>
+            </button>
+            <p v-if="!hits.length && !searching" class="muted empty">{{ $t('lineage.noObjects') }}</p>
+          </div>
+          <div class="ln-apply-row">
+            <button class="primary" :disabled="!chosen" @click="apply">{{ $t('lineage.apply') }}</button>
+            <button class="ln-all" :class="{ on: showingAll }" @click="showAll">{{ $t('lineage.wholeGraph') }}</button>
+          </div>
+        </div>
+
+        <div v-if="centerNodeId" class="ln-block">
+          <label class="ln-label">{{ $t('lineage.direction') }}</label>
+          <div v-roving.main.slide class="ln-seg" role="radiogroup" :aria-label="$t('lineage.direction')">
+            <button role="radio" :aria-checked="direction === 'upstream'" :class="{ on: direction === 'upstream' }" @click="direction = 'upstream'">{{ $t('lineage.upstream') }}</button>
+            <button role="radio" :aria-checked="direction === 'both'" :class="{ on: direction === 'both' }" @click="direction = 'both'">{{ $t('lineage.both') }}</button>
+            <button role="radio" :aria-checked="direction === 'downstream'" :class="{ on: direction === 'downstream' }" @click="direction = 'downstream'">{{ $t('lineage.downstream') }}</button>
+          </div>
+          <label class="ln-label" style="margin-top: 10px">{{ $t('lineage.depth', { n: depth }) }}</label>
+          <input v-model.number="depth" type="range" min="1" max="8" class="ln-range" />
+        </div>
+
+        <div v-if="centerNodeId" class="ln-block">
+          <label class="ln-label">{{ $t('lineage.upstream') }} <span class="muted">({{ upstream.length }})</span></label>
+          <div class="ln-neigh">
+            <span v-for="n in upstream" :key="n.id" class="ln-chip" :class="`c-${n.type}`">
+              <component :is="nodeIcon(n.type)" :size="11" /> {{ n.label }}
+            </span>
+            <span v-if="!upstream.length" class="muted empty">{{ $t('lineage.none') }}</span>
+          </div>
+          <label class="ln-label" style="margin-top: 10px">{{ $t('lineage.downstream') }} <span class="muted">({{ downstream.length }})</span></label>
+          <div class="ln-neigh">
+            <span v-for="n in downstream" :key="n.id" class="ln-chip" :class="`c-${n.type}`">
+              <component :is="nodeIcon(n.type)" :size="11" /> {{ n.label }}
+            </span>
+            <span v-if="!downstream.length" class="muted empty">{{ $t('lineage.none') }}</span>
+          </div>
+        </div>
+
+        <!-- health / problems in the graph shown -->
+        <div v-if="problems.total || problems.neverRun" class="ln-block ln-problems">
+          <label class="ln-label"><AlertTriangle :size="12" /> {{ $t('lineage.health') }}</label>
+          <span v-if="problems.stale" class="ln-prob stale"><Clock :size="12" /> {{ $t('lineage.staleItems', { n: problems.stale }) }}</span>
+          <span v-if="problems.neverRun" class="ln-prob never"><AlertTriangle :size="12" /> {{ $t('lineage.neverRunItems', { n: problems.neverRun }) }}</span>
+          <span v-if="problems.restricted" class="ln-prob restr"><AlertTriangle :size="12" /> {{ $t('lineage.unresolvedRefs', { n: problems.restricted }) }}</span>
+        </div>
+
+        <!-- filters by kind -->
+        <div class="ln-block">
+          <label class="ln-label">{{ $t('lineage.show') }}</label>
+          <div class="ln-filters">
+            <button
+              v-for="t in ALL_TYPES"
+              :key="t"
+              class="ln-filter"
+              :class="{ off: !enabledTypes.has(t) }"
+              :style="{ '--c': NODE_META[t].color }"
+              @click="toggleType(t)"
+            >
+              <i :style="{ background: NODE_META[t].color }" /> {{ NODE_META[t].label }}
+            </button>
+          </div>
+        </div>
+
+        <!-- edge legend -->
+        <div class="ln-block">
+          <label class="ln-label">{{ $t('lineage.relationships') }}</label>
+          <div class="ln-legend">
+            <span v-for="(m, k) in EDGE_META" :key="k" class="ln-leg">
+              <i class="edge" :style="{ background: m.color, borderTop: m.dashed ? `2px dashed ${m.color}` : 'none' }" /> {{ m.label }}
+            </span>
+          </div>
+        </div>
+      </aside>
+
+      <!-- canvas -->
+      <div ref="canvas" class="ln-canvas">
+        <div v-if="error" class="ln-msg err">{{ error }}</div>
+        <div v-else-if="loading" class="ln-msg muted">{{ $t('lineage.computingGraph') }}</div>
+        <div v-else-if="!centerNodeId && !showingAll" class="ln-msg muted">{{ $t('lineage.pickHint') }}</div>
+        <div v-else-if="!graph.nodes.length" class="ln-msg muted">{{ $t('lineage.noElements') }}</div>
+        <ClientOnly>
+          <VueFlow
+            :nodes="rfNodes"
+            :edges="rfEdges"
+            :nodes-draggable="true"
+            :nodes-connectable="false"
+            :elements-selectable="true"
+            fit-view-on-init
+            :min-zoom="0.2"
+            @node-click="onNodeClick"
+            @node-drag-start="wave?.stop()"
+            @pane-click="selected = null"
+          >
+            <template #node-default="{ data }">
+              <Handle type="target" :position="Position.Left" />
+              <div class="ln-inner">
+                <component :is="nodeIcon(data.node.type)" :size="14" class="ln-ic" />
+                <div class="ln-txt">
+                  <span class="ln-name">{{ data.node.label }}</span>
+                  <span class="ln-meta">{{ NODE_META[data.node.type]?.label }}<template v-if="data.node.kind"> · {{ data.node.kind }}</template></span>
                 </div>
-                <Handle type="source" :position="Position.Right" />
-              </template>
-              <Background pattern-color="var(--edge)" :gap="18" />
-              <Controls />
-            </VueFlow>
-          </ClientOnly>
-
-          <!-- the selected node's detail panel -->
-          <div v-if="selected" class="ln-detail">
-            <button class="ln-detail-x" :title="$t('lineage.close')" :aria-label="$t('lineage.close')" @click="selected = null"><X :size="14" /></button>
-            <div class="ln-detail-head">
-              <component :is="nodeIcon(selected.type)" :size="16" :style="{ color: NODE_META[selected.type]?.color }" />
-              <div>
-                <div class="ln-detail-name">{{ selected.label }}</div>
-                <div class="ln-detail-type">{{ NODE_META[selected.type]?.label }}<template v-if="selected.kind"> · {{ selected.kind }}</template></div>
+                <span v-if="data.node.meta?.stale" class="ln-badge stale" :title="data.node.meta?.stale_reason === 'upstream' ? $t('lineage.staleInherited') : $t('lineage.staleDataNewer')"><Clock :size="11" /></span>
+                <span v-else-if="data.node.meta?.never_run" class="ln-badge never" :title="$t('lineage.neverRun')"><AlertTriangle :size="11" /></span>
+                <span v-else-if="data.node.restricted" class="ln-badge restr" :title="$t('lineage.unresolvedRefTitle')"><AlertTriangle :size="11" /></span>
               </div>
-            </div>
+              <Handle type="source" :position="Position.Right" />
+            </template>
+            <Background pattern-color="var(--edge)" :gap="18" />
+            <Controls />
+          </VueFlow>
+        </ClientOnly>
 
-            <div v-if="selected.meta?.stale" class="ln-detail-warn stale">
-              <Clock :size="13" />
-              <span v-if="selected.meta?.stale_reason === 'upstream'">{{ $t('lineage.staleInheritedDetail') }}</span>
-              <span v-else>{{ $t('lineage.staleDetail') }}</span>
+        <!-- the selected node's detail panel -->
+        <div v-if="selected" class="ln-detail">
+          <button class="ln-detail-x" :title="$t('lineage.close')" :aria-label="$t('lineage.close')" @click="selected = null"><X :size="14" /></button>
+          <div class="ln-detail-head">
+            <component :is="nodeIcon(selected.type)" :size="16" :style="{ color: NODE_META[selected.type]?.color }" />
+            <div>
+              <div class="ln-detail-name">{{ selected.label }}</div>
+              <div class="ln-detail-type">{{ NODE_META[selected.type]?.label }}<template v-if="selected.kind"> · {{ selected.kind }}</template></div>
             </div>
-            <div v-else-if="selected.meta?.never_run" class="ln-detail-warn never"><AlertTriangle :size="13" /> {{ $t('lineage.neverRun') }}</div>
-            <div v-else-if="selected.restricted" class="ln-detail-warn restr"><AlertTriangle :size="13" /> {{ $t('lineage.unresolvedRef') }} · {{ restrictedLabel(selected) }}</div>
+          </div>
 
-            <dl class="ln-detail-meta">
-              <template v-if="selected.type === 'flow'">
-                <dt>{{ $t('lineage.engine') }}</dt><dd>{{ selected.meta?.engine ?? '—' }}</dd>
-                <dt>{{ $t('lineage.lastRun') }}</dt><dd>{{ selected.meta?.last_run_status ?? $t('lineage.never') }} · {{ fmtDate(selected.meta?.last_run_at) }}</dd>
-                <dt>{{ $t('lineage.scheduled') }}</dt><dd>{{ selected.meta?.scheduled ? $t('lineage.yes') : $t('lineage.no') }}</dd>
-              </template>
-              <template v-else-if="selected.type === 'datasource'">
-                <dt>{{ $t('lineage.rows') }}</dt><dd>{{ selected.meta?.rows ?? '—' }}</dd>
-                <dt>{{ $t('lineage.refreshed') }}</dt><dd>{{ fmtDate(selected.meta?.refreshed_at) }}</dd>
-              </template>
-              <template v-else-if="selected.type === 'script'">
-                <dt>{{ $t('lineage.version') }}</dt><dd>v{{ selected.meta?.version ?? '—' }}</dd>
-                <dt>{{ $t('lineage.scheduled') }}</dt><dd>{{ selected.meta?.scheduled ? $t('lineage.yes') : $t('lineage.no') }}</dd>
-              </template>
-              <template v-else-if="selected.type === 'sql_script'">
-                <dt>{{ $t('lineage.version') }}</dt><dd>v{{ selected.meta?.version ?? '—' }}</dd>
-                <dt>{{ $t('lineage.engine') }}</dt><dd>{{ selected.meta?.engine ?? '—' }}</dd>
-                <dt>{{ $t('lineage.scheduled') }}</dt><dd>{{ selected.meta?.scheduled ? $t('lineage.yes') : $t('lineage.no') }}</dd>
-              </template>
-              <template v-else-if="selected.type === 'notebook'">
-                <dt>{{ $t('lineage.version') }}</dt><dd>v{{ selected.meta?.version ?? '—' }}</dd>
-              </template>
-              <template v-else-if="selected.type === 'data_api'">
-                <dt>{{ $t('lineage.dataApiPath') }}</dt><dd class="mono">{{ selected.meta?.path ?? '—' }}</dd>
-                <dt>{{ $t('lineage.dataApiState') }}</dt><dd>{{ selected.meta?.state ? $t(`dataApi.state_${selected.meta.state}`) : '—' }}</dd>
-                <dt>{{ $t('lineage.version') }}</dt><dd>v{{ selected.meta?.version ?? '—' }}</dd>
-              </template>
-              <template v-else-if="selected.type === 'stream_consumer'">
-                <dt>{{ $t('lineage.streamTopic') }}</dt><dd class="mono">{{ selected.meta?.topic ?? '—' }}</dd>
-                <dt>{{ $t('lineage.streamState') }}</dt><dd>{{ selected.meta?.state ? $t(`streamConsumer.state_${selected.meta.state}`) : '—' }}</dd>
-              </template>
-              <template v-else-if="selected.type === 'semantic_model'">
-                <dt>{{ $t('lineage.version') }}</dt><dd>{{ selected.meta?.version != null ? `v${selected.meta.version}` : $t('lineage.semanticNotPublished') }}</dd>
-                <dt>{{ $t('lineage.mode') }}</dt><dd>{{ selected.meta?.mode ? $t(`lineage.semanticMode_${selected.meta.mode}`) : '—' }}</dd>
-                <dt>{{ $t('lineage.semanticTables') }}</dt><dd>{{ selected.meta?.tables ?? '—' }}</dd>
-                <dt>{{ $t('lineage.scheduled') }}</dt><dd>{{ selected.meta?.scheduled ? $t('lineage.yes') : $t('lineage.no') }}</dd>
-              </template>
-              <template v-else-if="selected.type === 'flow_group'">
-                <dt>{{ $t('lineage.cells') }}</dt><dd>{{ selected.meta?.cells ?? '—' }}</dd>
-                <dt>{{ $t('lineage.scheduled') }}</dt><dd>{{ selected.meta?.scheduled ? $t('lineage.yes') : $t('lineage.no') }}</dd>
-              </template>
-              <template v-else-if="selected.type === 'container'">
-                <dt>{{ $t('lineage.tag') }}</dt><dd>{{ selected.meta?.tag ?? '—' }}</dd>
-              </template>
-              <template v-else-if="selected.type === 'email_sink'">
-                <dt>{{ $t('lineage.nodeConnection') }}</dt><dd>{{ selected.meta?.connection_name ?? '—' }}</dd>
-                <dt>{{ $t('lineage.recipients') }}</dt><dd>{{ selected.meta?.recipients ?? '—' }}</dd>
-                <dt>{{ $t('lineage.attachments') }}</dt><dd>{{ selected.meta?.attachments ?? '—' }}</dd>
-              </template>
-              <template v-else-if="selected.type === 'connection'">
-                <dt>{{ $t('lineage.type') }}</dt><dd>{{ selected.meta?.db_type ?? '—' }}</dd>
-                <dt>{{ $t('lineage.database') }}</dt><dd>{{ selected.meta?.database || '—' }}</dd>
-              </template>
-              <template v-else-if="selected.type === 'db_sink'">
-                <dt>{{ $t('lineage.nodeConnection') }}</dt><dd>{{ selected.meta?.connection_name ?? '—' }}</dd>
-                <dt>{{ $t('lineage.mode') }}</dt><dd>{{ selected.meta?.mode ?? '—' }}</dd>
-              </template>
-              <template v-else-if="selected.type === 's3_sink'">
-                <dt>{{ $t('lineage.bucket') }}</dt><dd>{{ selected.meta?.bucket || '—' }}</dd>
-                <dt>{{ $t('lineage.format') }}</dt><dd>{{ selected.meta?.format ?? '—' }}</dd>
-              </template>
-              <template v-else-if="selected.type === 'sftp_sink'">
-                <dt>{{ $t('lineage.nodeConnection') }}</dt><dd>{{ selected.meta?.connection_name ?? '—' }}</dd>
-                <dt>{{ $t('sftp.outFolderLabel') }}</dt><dd>{{ selected.meta?.folder || '—' }}</dd>
-                <dt>{{ $t('lineage.format') }}</dt><dd>{{ selected.meta?.format ?? '—' }}</dd>
-              </template>
-            </dl>
+          <div v-if="selected.meta?.stale" class="ln-detail-warn stale">
+            <Clock :size="13" />
+            <span v-if="selected.meta?.stale_reason === 'upstream'">{{ $t('lineage.staleInheritedDetail') }}</span>
+            <span v-else>{{ $t('lineage.staleDetail') }}</span>
+          </div>
+          <div v-else-if="selected.meta?.never_run" class="ln-detail-warn never"><AlertTriangle :size="13" /> {{ $t('lineage.neverRun') }}</div>
+          <div v-else-if="selected.restricted" class="ln-detail-warn restr"><AlertTriangle :size="13" /> {{ $t('lineage.unresolvedRef') }} · {{ restrictedLabel(selected) }}</div>
 
-            <!-- blast radius: what is touched downstream if I change this node -->
-            <div v-if="impact && impact.total" class="ln-impact">
-              <span class="ln-impact-h">{{ $t('lineage.downstreamImpact') }}</span>
-              <div class="ln-impact-row">
-                <span v-if="impact.flows"><Workflow :size="11" /> {{ $t('lineage.impactFlows', { n: impact.flows }) }}</span>
-                <span v-if="impact.datasources"><Database :size="11" /> {{ $t('lineage.impactDatasources', { n: impact.datasources }) }}</span>
-                <span v-if="impact.sinks"><HardDriveDownload :size="11" /> {{ $t('lineage.impactSinks', { n: impact.sinks }) }}</span>
-              </div>
+          <dl class="ln-detail-meta">
+            <template v-if="selected.type === 'flow'">
+              <dt>{{ $t('lineage.engine') }}</dt><dd>{{ selected.meta?.engine ?? '—' }}</dd>
+              <dt>{{ $t('lineage.lastRun') }}</dt><dd>{{ selected.meta?.last_run_status ?? $t('lineage.never') }} · {{ fmtDate(selected.meta?.last_run_at) }}</dd>
+              <dt>{{ $t('lineage.scheduled') }}</dt><dd>{{ selected.meta?.scheduled ? $t('lineage.yes') : $t('lineage.no') }}</dd>
+            </template>
+            <template v-else-if="selected.type === 'datasource'">
+              <dt>{{ $t('lineage.rows') }}</dt><dd>{{ selected.meta?.rows ?? '—' }}</dd>
+              <dt>{{ $t('lineage.refreshed') }}</dt><dd>{{ fmtDate(selected.meta?.refreshed_at) }}</dd>
+            </template>
+            <template v-else-if="selected.type === 'script'">
+              <dt>{{ $t('lineage.version') }}</dt><dd>v{{ selected.meta?.version ?? '—' }}</dd>
+              <dt>{{ $t('lineage.scheduled') }}</dt><dd>{{ selected.meta?.scheduled ? $t('lineage.yes') : $t('lineage.no') }}</dd>
+            </template>
+            <template v-else-if="selected.type === 'sql_script'">
+              <dt>{{ $t('lineage.version') }}</dt><dd>v{{ selected.meta?.version ?? '—' }}</dd>
+              <dt>{{ $t('lineage.engine') }}</dt><dd>{{ selected.meta?.engine ?? '—' }}</dd>
+              <dt>{{ $t('lineage.scheduled') }}</dt><dd>{{ selected.meta?.scheduled ? $t('lineage.yes') : $t('lineage.no') }}</dd>
+            </template>
+            <template v-else-if="selected.type === 'notebook'">
+              <dt>{{ $t('lineage.version') }}</dt><dd>v{{ selected.meta?.version ?? '—' }}</dd>
+            </template>
+            <template v-else-if="selected.type === 'data_api'">
+              <dt>{{ $t('lineage.dataApiPath') }}</dt><dd class="mono">{{ selected.meta?.path ?? '—' }}</dd>
+              <dt>{{ $t('lineage.dataApiState') }}</dt><dd>{{ selected.meta?.state ? $t(`dataApi.state_${selected.meta.state}`) : '—' }}</dd>
+              <dt>{{ $t('lineage.version') }}</dt><dd>v{{ selected.meta?.version ?? '—' }}</dd>
+            </template>
+            <template v-else-if="selected.type === 'stream_consumer'">
+              <dt>{{ $t('lineage.streamTopic') }}</dt><dd class="mono">{{ selected.meta?.topic ?? '—' }}</dd>
+              <dt>{{ $t('lineage.streamState') }}</dt><dd>{{ selected.meta?.state ? $t(`streamConsumer.state_${selected.meta.state}`) : '—' }}</dd>
+            </template>
+            <template v-else-if="selected.type === 'semantic_model'">
+              <dt>{{ $t('lineage.version') }}</dt><dd>{{ selected.meta?.version != null ? `v${selected.meta.version}` : $t('lineage.semanticNotPublished') }}</dd>
+              <dt>{{ $t('lineage.mode') }}</dt><dd>{{ selected.meta?.mode ? $t(`lineage.semanticMode_${selected.meta.mode}`) : '—' }}</dd>
+              <dt>{{ $t('lineage.semanticTables') }}</dt><dd>{{ selected.meta?.tables ?? '—' }}</dd>
+              <dt>{{ $t('lineage.scheduled') }}</dt><dd>{{ selected.meta?.scheduled ? $t('lineage.yes') : $t('lineage.no') }}</dd>
+            </template>
+            <template v-else-if="selected.type === 'flow_group'">
+              <dt>{{ $t('lineage.cells') }}</dt><dd>{{ selected.meta?.cells ?? '—' }}</dd>
+              <dt>{{ $t('lineage.scheduled') }}</dt><dd>{{ selected.meta?.scheduled ? $t('lineage.yes') : $t('lineage.no') }}</dd>
+            </template>
+            <template v-else-if="selected.type === 'container'">
+              <dt>{{ $t('lineage.tag') }}</dt><dd>{{ selected.meta?.tag ?? '—' }}</dd>
+            </template>
+            <template v-else-if="selected.type === 'email_sink'">
+              <dt>{{ $t('lineage.nodeConnection') }}</dt><dd>{{ selected.meta?.connection_name ?? '—' }}</dd>
+              <dt>{{ $t('lineage.recipients') }}</dt><dd>{{ selected.meta?.recipients ?? '—' }}</dd>
+              <dt>{{ $t('lineage.attachments') }}</dt><dd>{{ selected.meta?.attachments ?? '—' }}</dd>
+            </template>
+            <template v-else-if="selected.type === 'connection'">
+              <dt>{{ $t('lineage.type') }}</dt><dd>{{ selected.meta?.db_type ?? '—' }}</dd>
+              <dt>{{ $t('lineage.database') }}</dt><dd>{{ selected.meta?.database || '—' }}</dd>
+            </template>
+            <template v-else-if="selected.type === 'db_sink'">
+              <dt>{{ $t('lineage.nodeConnection') }}</dt><dd>{{ selected.meta?.connection_name ?? '—' }}</dd>
+              <dt>{{ $t('lineage.mode') }}</dt><dd>{{ selected.meta?.mode ?? '—' }}</dd>
+            </template>
+            <template v-else-if="selected.type === 's3_sink'">
+              <dt>{{ $t('lineage.bucket') }}</dt><dd>{{ selected.meta?.bucket || '—' }}</dd>
+              <dt>{{ $t('lineage.format') }}</dt><dd>{{ selected.meta?.format ?? '—' }}</dd>
+            </template>
+            <template v-else-if="selected.type === 'sftp_sink'">
+              <dt>{{ $t('lineage.nodeConnection') }}</dt><dd>{{ selected.meta?.connection_name ?? '—' }}</dd>
+              <dt>{{ $t('sftp.outFolderLabel') }}</dt><dd>{{ selected.meta?.folder || '—' }}</dd>
+              <dt>{{ $t('lineage.format') }}</dt><dd>{{ selected.meta?.format ?? '—' }}</dd>
+            </template>
+          </dl>
+
+          <!-- blast radius: what is touched downstream if I change this node -->
+          <div v-if="impact && impact.total" class="ln-impact">
+            <span class="ln-impact-h">{{ $t('lineage.downstreamImpact') }}</span>
+            <div class="ln-impact-row">
+              <span v-if="impact.flows"><Workflow :size="11" /> {{ $t('lineage.impactFlows', { n: impact.flows }) }}</span>
+              <span v-if="impact.datasources"><Database :size="11" /> {{ $t('lineage.impactDatasources', { n: impact.datasources }) }}</span>
+              <span v-if="impact.sinks"><HardDriveDownload :size="11" /> {{ $t('lineage.impactSinks', { n: impact.sinks }) }}</span>
             </div>
+          </div>
 
-            <div class="ln-detail-actions">
-              <button v-if="canRecenter(selected)" @click="recenterOn(selected)"><Crosshair :size="13" /> {{ $t('lineage.centerHere') }}</button>
-              <button v-if="canOpen(selected)" class="primary" @click="openNode(selected)"><ExternalLink :size="13" /> {{ $t('lineage.open') }}</button>
-            </div>
+          <div class="ln-detail-actions">
+            <button v-if="canRecenter(selected)" @click="recenterOn(selected)"><Crosshair :size="13" /> {{ $t('lineage.centerHere') }}</button>
+            <button v-if="canOpen(selected)" class="primary" @click="openNode(selected)"><ExternalLink :size="13" /> {{ $t('lineage.open') }}</button>
           </div>
         </div>
       </div>
     </div>
-  </AppShell>
+  </div>
 </template>
 
 <style scoped>

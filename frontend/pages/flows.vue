@@ -28,6 +28,8 @@ import { useRuns, type RunInfo } from '~/composables/useRuns'
 import { usePagedList } from '~/composables/usePagedList'
 import { DEFAULT_ENGINE_OPTION, type EngineOpt } from '~/composables/useEngine'
 
+definePageMeta({ layout: 'shell' })
+
 const flowsApi = useFlows()
 const projectsApi = useProjects()
 const runsApi = useRuns()
@@ -351,186 +353,184 @@ async function saveSchedule(cron: string, productionEngine?: string, notify?: { 
 </script>
 
 <template>
-  <AppShell>
-    <div class="page-head">
-      <h1><Workflow :size="18" /> Flows <span class="muted count">{{ total }}</span></h1>
-      <div class="head-actions">
-        <span class="searchbox"><Search :size="14" /><input v-model="q" type="text" :placeholder="$t('flows.searchPlaceholder')" :aria-label="$t('flows.searchPlaceholder')" /></span>
-        <div class="newflow">
-          <button class="btn-link" aria-haspopup="menu" :aria-expanded="newMenu" @click="newMenuByKey = !newMenu && $event.detail === 0; newMenu = !newMenu"><Plus :size="14" /> {{ $t('flows.newFlowButton') }}</button>
-          <div v-if="newMenu" class="menu-backdrop" @click="newMenu = false" />
-          <Transition name="pop" :css="!newMenuByKey">
-          <div v-if="newMenu" ref="newPop" class="menu-pop">
-            <div class="menu-label">{{ $t('flows.engineMenuTitle') }}</div>
-            <button
-              v-for="e in engines"
-              :key="e.id"
-              class="menu-item"
-              :disabled="!e.available"
-              @click="createWith(e.id)"
-            >
-              <span class="mi-top">{{ e.label }}<span v-if="e.id === preferredEngine && e.available" class="pref">{{ $t('flows.preferredTag') }}</span><span v-if="!e.available" class="soon">{{ engineTag(e) }}</span></span>
-              <span class="mi-desc">{{ engineDescription(e, $t, $te) }}</span>
-            </button>
-          </div>
-          </Transition>
-        </div>
-      </div>
-    </div>
-
-    <!-- overview: the activity's calendar plot (hourly drill-down on click) -->
-    <RunCalendar data-tour="flows-activity" />
-
-    <!-- the schedules' forecast load: critical time slots (collisions) -->
-    <ScheduleLoad />
-
-    <p v-if="error" class="err">{{ error }}</p>
-    <SkeletonRows v-else-if="loading" :rows="5" />
-    <p v-else-if="!items.length" class="muted">
-      {{ q ? $t('flows.noResultsSearch') : $t('flows.noFlows') }}
-    </p>
-
-    <div v-else v-rows="way" class="flows paged" :aria-busy="busy" data-tour="flows-list">
-      <div v-for="f in items" :key="f.id" class="flow" :class="{ open: expanded === f.id, blocked: !!f.locked_reason }"
-           :title="f.locked_reason || undefined" :aria-disabled="f.locked_reason ? 'true' : undefined">
-        <div class="flow-row">
-          <button class="flow-head" :disabled="!!f.locked_reason" @click="toggle(f)">
-            <ChevronRight :size="14" class="chev" :class="{ rot: expanded === f.id }" />
-            <span class="fname">
-              <span v-news="f.last_run_status" class="rnews">
-                <component
-                  :is="runStatus(f).icon"
-                  :size="14"
-                  class="rstat"
-                  :class="[runStatus(f).cls, { spin: runStatus(f).cls === 'run' }]"
-                  :title="runStatus(f).label"
-                />
-              </span>
-              {{ f.name }}
-              <Lock v-if="f.locked_reason" :size="12" class="lock" :aria-label="$t('projectBrowser.lockedFlow')" />
-            </span>
-            <span
-              v-if="publishMark(f)"
-              class="pub-mark" :class="publishMark(f)"
-              :title="$t(publishMark(f) === 'never' ? 'flowPublish.neverTitle' : 'flowPublish.unpublishedTitle')"
-            >{{ $t(publishMark(f) === 'never' ? 'flowPublish.neverShort' : 'flowPublish.unpublishedShort') }}</span>
-            <span class="folder muted"><Folder :size="12" /> {{ folderName[f.project_id] ?? `#${f.project_id}` }}</span>
-            <span
-              v-if="f.run_schedule"
-              class="sched-badge"
-              :title="f.next_run_at ? $t('flows.scheduleTitle', { cron: f.run_schedule, when: fmtDate(f.next_run_at) }) : f.run_schedule"
-            ><CalendarClock :size="11" /> {{ f.next_run_at ? $t('flows.nextRunBadge', { when: fmtDate(f.next_run_at) }) : $t('flows.scheduledBadge') }}</span>
-            <span class="when muted">{{ fmtDate(f.updated_at) }}</span>
+  <div class="page-head">
+    <h1><Workflow :size="18" /> Flows <span class="muted count">{{ total }}</span></h1>
+    <div class="head-actions">
+      <span class="searchbox"><Search :size="14" /><input v-model="q" type="text" :placeholder="$t('flows.searchPlaceholder')" :aria-label="$t('flows.searchPlaceholder')" /></span>
+      <div class="newflow">
+        <button class="btn-link" aria-haspopup="menu" :aria-expanded="newMenu" @click="newMenuByKey = !newMenu && $event.detail === 0; newMenu = !newMenu"><Plus :size="14" /> {{ $t('flows.newFlowButton') }}</button>
+        <div v-if="newMenu" class="menu-backdrop" @click="newMenu = false" />
+        <Transition name="pop" :css="!newMenuByKey">
+        <div v-if="newMenu" ref="newPop" class="menu-pop">
+          <div class="menu-label">{{ $t('flows.engineMenuTitle') }}</div>
+          <button
+            v-for="e in engines"
+            :key="e.id"
+            class="menu-item"
+            :disabled="!e.available"
+            @click="createWith(e.id)"
+          >
+            <span class="mi-top">{{ e.label }}<span v-if="e.id === preferredEngine && e.available" class="pref">{{ $t('flows.preferredTag') }}</span><span v-if="!e.available" class="soon">{{ engineTag(e) }}</span></span>
+            <span class="mi-desc">{{ engineDescription(e, $t, $te) }}</span>
           </button>
-          <div v-if="!f.locked_reason" class="flow-actions">
-            <button class="mini" :title="$t('flows.openEditorTitle')" :aria-label="$t('flows.openEditorTitle')" @click="navigateTo(`/editor?flow=${f.id}`)"><Pencil :size="13" /></button>
-            <button class="mini" :title="$t('flows.exportDbtTitle')" :disabled="exporting === f.id"
-              @click="exportMenuFlow = f">
-              <LoaderCircle v-if="exporting === f.id" :size="13" class="spin" />
-              <Download v-else :size="13" />
-            </button>
-            <button class="mini" :title="neverPublished(f) ? $t('flowPublish.publishFirst') : $t('flows.runProdTitle')" :aria-label="$t('flows.runProdTitle')" :aria-describedby="neverPublished(f) ? `why-${f.id}` : undefined" :disabled="runningProd === f.id || neverPublished(f)" @click="runProduction(f)">
-              <LoaderCircle v-if="runningProd === f.id" :size="13" class="spin" />
-              <Play v-else :size="13" />
-            </button>
-            <button class="mini" :class="{ active: !!f.run_schedule }" :disabled="neverPublished(f)" :title="neverPublished(f) ? $t('flowPublish.publishFirst') : $t('flows.scheduleRunTitle')" :aria-label="$t('flows.scheduleRunTitle')" :aria-describedby="neverPublished(f) ? `why-${f.id}` : undefined" @click="scheduleFor = f"><CalendarClock :size="13" /></button>
-            <span v-if="neverPublished(f)" :id="`why-${f.id}`" class="sr-only">{{ $t('flowPublish.publishFirst') }}</span>
-            <button v-if="!f.git_managed" class="mini danger" :title="$t('flows.deleteFlowTitle')" @click="deleteFlow(f)"><Trash2 :size="13" /></button>
-          </div>
         </div>
-
-        <!-- opens and closes over a moment, like every expander of the app -->
-        <ExpandBody>
-        <div v-if="expanded === f.id" class="flow-detail">
-          <SkeletonRows v-if="detail[f.id]?.loading" :rows="2" />
-          <p v-else-if="detail[f.id]?.error" class="err">{{ detail[f.id].error }}</p>
-          <template v-else-if="detail[f.id]">
-            <div class="metrics">
-              <div class="metric"><span class="mlabel">{{ $t('flows.folderLabel') }}</span><span>{{ folderName[f.project_id] ?? `#${f.project_id}` }}</span></div>
-              <div class="metric"><span class="mlabel">{{ $t('flows.devEngineLabel') }}</span><span>{{ engineLabel(f.engine) }}</span></div>
-              <div class="metric" :title="$t('flows.prodEngineHint')">
-                <span class="mlabel">{{ $t('flows.prodEngineLabel') }}</span>
-                <select class="prod-engine" :value="f.production_engine ?? ''" :disabled="f.git_managed" :aria-label="$t('flows.prodEngineLabel')" @change="setProductionEngine(f, ($event.target as HTMLSelectElement).value, $event.target as HTMLSelectElement)">
-                  <option value="">{{ $t('flows.sameAsDevEngine') }} ({{ engineLabel(f.engine) }})</option>
-                  <option v-for="e in availableEngines" :key="e.id" :value="e.id">{{ e.label }}</option>
-                </select>
-              </div>
-              <div class="metric"><span class="mlabel">{{ $t('flows.createdByLabel') }}</span><span>{{ f.owner_name ?? '—' }}</span></div>
-              <div class="metric"><span class="mlabel">{{ $t('flows.createdLabel') }}</span><span>{{ fmtDate(f.created_at) }}</span></div>
-              <div class="metric"><span class="mlabel">{{ $t('flows.runsLabel') }}</span><span>{{ detail[f.id].stats?.run_count ?? 0 }}</span></div>
-              <div class="metric"><span class="mlabel">{{ $t('flows.successFailureLabel') }}</span><span>{{ detail[f.id].stats?.success_count ?? 0 }} / {{ detail[f.id].stats?.failure_count ?? 0 }}</span></div>
-              <div class="metric"><span class="mlabel">{{ $t('flows.lastRunLabel') }}</span><span>{{ fmtDate(detail[f.id].stats?.last_run_at ?? null) }}</span></div>
-              <div class="metric"><span class="mlabel">{{ $t('flows.avgDurationLabel') }}</span><span>{{ fmtDur(detail[f.id].stats?.avg_duration_seconds) }}</span></div>
-            </div>
-
-            <div class="section-title">{{ $t('flows.runsTimelineTitle') }}</div>
-            <RunGantt :runs="detail[f.id].runs" />
-
-            <div class="section-title">{{ $t('flows.versionsTitle') }} <span class="muted">({{ detail[f.id].versions.length }})</span></div>
-            <div class="versions">
-              <div v-for="v in detail[f.id].versions" :key="v.version" class="ver">
-                <span class="vnum">v{{ v.version }}</span>
-                <span v-if="v.is_current" class="tag">{{ $t('flows.currentTag') }}</span>
-                <span v-if="v.is_published" class="tag tag-running">{{ $t('flowPublish.running') }}</span>
-                <span v-else-if="v.published_at" class="tag tag-published">{{ $t('flowPublish.publishedTag') }}</span>
-                <span v-if="v.publish_forced_reason" class="tag tag-forced" :title="$t('flowPublish.forcedTitle', { reason: v.publish_forced_reason })">{{ $t('flowPublish.forcedTag') }}</span>
-                <span class="vnote muted">
-                  {{ versionNote(v.note) }}
-                  <template v-if="v.published_at">
-                    <br /><span class="vpub">{{ v.git_commit ? $t('flowPublish.publishedFromGit', { when: fmtDate(v.published_at) }) : $t('flowPublish.publishedBy', { who: v.published_by_name ?? '—', when: fmtDate(v.published_at) }) }}<template v-if="v.publish_message"> · «{{ publishMessageText(v.publish_message) }}»</template><template v-if="v.publish_forced_reason"> · {{ $t('flowPublish.forcedReason', { reason: v.publish_forced_reason }) }}</template></span>
-                  </template>
-                </span>
-                <span class="vby muted"><User :size="11" /> {{ v.created_by_name ?? '—' }}</span>
-                <span class="vdate muted">{{ fmtDate(v.created_at) }}</span>
-                <button v-if="!v.is_current && !f.git_managed" class="mini promote" :title="$t('flows.promoteTitle')" :aria-label="$t('flows.promoteTitle')" @click="promote(f.id, v.version)">
-                  <ArrowUpFromLine :size="12" /> {{ $t('flows.promoteButton') }}
-                </button>
-              </div>
-            </div>
-          </template>
-        </div>
-        </ExpandBody>
+        </Transition>
       </div>
     </div>
+  </div>
 
-    <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" />
+  <!-- overview: the activity's calendar plot (hourly drill-down on click) -->
+  <RunCalendar data-tour="flows-activity" />
 
-    <ScheduleDialog
-      :open="!!scheduleFor"
-      :title="scheduleFor?.name ?? ''"
-      :subtitle="$t('flows.scheduleSubtitle')"
-      :current="scheduleFor?.run_schedule ?? null"
-      :busy="savingSchedule"
-      :engines="availableEngines"
-      :production-engine="scheduleFor?.production_engine ?? null"
-      :smtp-connections="smtpConnections"
-      :notify-emails="scheduleFor?.notify_emails ?? null"
-      :notify-connection-id="scheduleFor?.notify_connection_id ?? null"
-      @save="saveSchedule"
-      @cancel="scheduleFor = null"
-    />
+  <!-- the schedules' forecast load: critical time slots (collisions) -->
+  <ScheduleLoad />
 
-    <DbtExportDialog :flow="dbtFlow" @close="dbtFlow = null" />
+  <p v-if="error" class="err">{{ error }}</p>
+  <SkeletonRows v-else-if="loading" :rows="5" />
+  <p v-else-if="!items.length" class="muted">
+    {{ q ? $t('flows.noResultsSearch') : $t('flows.noFlows') }}
+  </p>
 
-    <!-- choice of the export: dbt (with its options) or OpenLineage. On the dialogs' common
-         shell: focus inside, Tab confined, Esc closes (before it was an overlay without role
-         or keyboard) -->
-    <Modal :open="!!exportMenuFlow" :title="$t('flows.exportDbtTitle')" :width="400" @close="exportMenuFlow = null">
-      <div v-if="exportMenuFlow" class="export-body">
-        <span class="muted">{{ exportMenuFlow.name }}</span>
-        <button v-if="canExportDbt" class="export-opt" @click="openDbtExport(exportMenuFlow)">
-          <strong>dbt</strong><span>{{ $t('flows.exportDbtProject') }}</span>
+  <div v-else v-rows="way" class="flows paged" :aria-busy="busy" data-tour="flows-list">
+    <div v-for="f in items" :key="f.id" class="flow" :class="{ open: expanded === f.id, blocked: !!f.locked_reason }"
+         :title="f.locked_reason || undefined" :aria-disabled="f.locked_reason ? 'true' : undefined">
+      <div class="flow-row">
+        <button class="flow-head" :disabled="!!f.locked_reason" @click="toggle(f)">
+          <ChevronRight :size="14" class="chev" :class="{ rot: expanded === f.id }" />
+          <span class="fname">
+            <span v-news="f.last_run_status" class="rnews">
+              <component
+                :is="runStatus(f).icon"
+                :size="14"
+                class="rstat"
+                :class="[runStatus(f).cls, { spin: runStatus(f).cls === 'run' }]"
+                :title="runStatus(f).label"
+              />
+            </span>
+            {{ f.name }}
+            <Lock v-if="f.locked_reason" :size="12" class="lock" :aria-label="$t('projectBrowser.lockedFlow')" />
+          </span>
+          <span
+            v-if="publishMark(f)"
+            class="pub-mark" :class="publishMark(f)"
+            :title="$t(publishMark(f) === 'never' ? 'flowPublish.neverTitle' : 'flowPublish.unpublishedTitle')"
+          >{{ $t(publishMark(f) === 'never' ? 'flowPublish.neverShort' : 'flowPublish.unpublishedShort') }}</span>
+          <span class="folder muted"><Folder :size="12" /> {{ folderName[f.project_id] ?? `#${f.project_id}` }}</span>
+          <span
+            v-if="f.run_schedule"
+            class="sched-badge"
+            :title="f.next_run_at ? $t('flows.scheduleTitle', { cron: f.run_schedule, when: fmtDate(f.next_run_at) }) : f.run_schedule"
+          ><CalendarClock :size="11" /> {{ f.next_run_at ? $t('flows.nextRunBadge', { when: fmtDate(f.next_run_at) }) : $t('flows.scheduledBadge') }}</span>
+          <span class="when muted">{{ fmtDate(f.updated_at) }}</span>
         </button>
-        <button class="export-opt" @click="exportOpenLineage(exportMenuFlow)">
-          <strong>OpenLineage</strong><span>{{ $t('flows.exportOpenLineage') }}</span>
-        </button>
-        <button class="export-opt" @click="exportFlowJson(exportMenuFlow)">
-          <strong>{{ $t('flowImport.exportTitle') }}</strong><span>{{ $t('flowImport.exportHint') }}</span>
-        </button>
-        <button class="export-cancel" @click="exportMenuFlow = null">{{ $t('flows.exportDbtCancel') }}</button>
+        <div v-if="!f.locked_reason" class="flow-actions">
+          <button class="mini" :title="$t('flows.openEditorTitle')" :aria-label="$t('flows.openEditorTitle')" @click="navigateTo(`/editor?flow=${f.id}`)"><Pencil :size="13" /></button>
+          <button class="mini" :title="$t('flows.exportDbtTitle')" :disabled="exporting === f.id"
+            @click="exportMenuFlow = f">
+            <LoaderCircle v-if="exporting === f.id" :size="13" class="spin" />
+            <Download v-else :size="13" />
+          </button>
+          <button class="mini" :title="neverPublished(f) ? $t('flowPublish.publishFirst') : $t('flows.runProdTitle')" :aria-label="$t('flows.runProdTitle')" :aria-describedby="neverPublished(f) ? `why-${f.id}` : undefined" :disabled="runningProd === f.id || neverPublished(f)" @click="runProduction(f)">
+            <LoaderCircle v-if="runningProd === f.id" :size="13" class="spin" />
+            <Play v-else :size="13" />
+          </button>
+          <button class="mini" :class="{ active: !!f.run_schedule }" :disabled="neverPublished(f)" :title="neverPublished(f) ? $t('flowPublish.publishFirst') : $t('flows.scheduleRunTitle')" :aria-label="$t('flows.scheduleRunTitle')" :aria-describedby="neverPublished(f) ? `why-${f.id}` : undefined" @click="scheduleFor = f"><CalendarClock :size="13" /></button>
+          <span v-if="neverPublished(f)" :id="`why-${f.id}`" class="sr-only">{{ $t('flowPublish.publishFirst') }}</span>
+          <button v-if="!f.git_managed" class="mini danger" :title="$t('flows.deleteFlowTitle')" @click="deleteFlow(f)"><Trash2 :size="13" /></button>
+        </div>
       </div>
-    </Modal>
-  </AppShell>
+
+      <!-- opens and closes over a moment, like every expander of the app -->
+      <ExpandBody>
+      <div v-if="expanded === f.id" class="flow-detail">
+        <SkeletonRows v-if="detail[f.id]?.loading" :rows="2" />
+        <p v-else-if="detail[f.id]?.error" class="err">{{ detail[f.id].error }}</p>
+        <template v-else-if="detail[f.id]">
+          <div class="metrics">
+            <div class="metric"><span class="mlabel">{{ $t('flows.folderLabel') }}</span><span>{{ folderName[f.project_id] ?? `#${f.project_id}` }}</span></div>
+            <div class="metric"><span class="mlabel">{{ $t('flows.devEngineLabel') }}</span><span>{{ engineLabel(f.engine) }}</span></div>
+            <div class="metric" :title="$t('flows.prodEngineHint')">
+              <span class="mlabel">{{ $t('flows.prodEngineLabel') }}</span>
+              <select class="prod-engine" :value="f.production_engine ?? ''" :disabled="f.git_managed" :aria-label="$t('flows.prodEngineLabel')" @change="setProductionEngine(f, ($event.target as HTMLSelectElement).value, $event.target as HTMLSelectElement)">
+                <option value="">{{ $t('flows.sameAsDevEngine') }} ({{ engineLabel(f.engine) }})</option>
+                <option v-for="e in availableEngines" :key="e.id" :value="e.id">{{ e.label }}</option>
+              </select>
+            </div>
+            <div class="metric"><span class="mlabel">{{ $t('flows.createdByLabel') }}</span><span>{{ f.owner_name ?? '—' }}</span></div>
+            <div class="metric"><span class="mlabel">{{ $t('flows.createdLabel') }}</span><span>{{ fmtDate(f.created_at) }}</span></div>
+            <div class="metric"><span class="mlabel">{{ $t('flows.runsLabel') }}</span><span>{{ detail[f.id].stats?.run_count ?? 0 }}</span></div>
+            <div class="metric"><span class="mlabel">{{ $t('flows.successFailureLabel') }}</span><span>{{ detail[f.id].stats?.success_count ?? 0 }} / {{ detail[f.id].stats?.failure_count ?? 0 }}</span></div>
+            <div class="metric"><span class="mlabel">{{ $t('flows.lastRunLabel') }}</span><span>{{ fmtDate(detail[f.id].stats?.last_run_at ?? null) }}</span></div>
+            <div class="metric"><span class="mlabel">{{ $t('flows.avgDurationLabel') }}</span><span>{{ fmtDur(detail[f.id].stats?.avg_duration_seconds) }}</span></div>
+          </div>
+
+          <div class="section-title">{{ $t('flows.runsTimelineTitle') }}</div>
+          <RunGantt :runs="detail[f.id].runs" />
+
+          <div class="section-title">{{ $t('flows.versionsTitle') }} <span class="muted">({{ detail[f.id].versions.length }})</span></div>
+          <div class="versions">
+            <div v-for="v in detail[f.id].versions" :key="v.version" class="ver">
+              <span class="vnum">v{{ v.version }}</span>
+              <span v-if="v.is_current" class="tag">{{ $t('flows.currentTag') }}</span>
+              <span v-if="v.is_published" class="tag tag-running">{{ $t('flowPublish.running') }}</span>
+              <span v-else-if="v.published_at" class="tag tag-published">{{ $t('flowPublish.publishedTag') }}</span>
+              <span v-if="v.publish_forced_reason" class="tag tag-forced" :title="$t('flowPublish.forcedTitle', { reason: v.publish_forced_reason })">{{ $t('flowPublish.forcedTag') }}</span>
+              <span class="vnote muted">
+                {{ versionNote(v.note) }}
+                <template v-if="v.published_at">
+                  <br /><span class="vpub">{{ v.git_commit ? $t('flowPublish.publishedFromGit', { when: fmtDate(v.published_at) }) : $t('flowPublish.publishedBy', { who: v.published_by_name ?? '—', when: fmtDate(v.published_at) }) }}<template v-if="v.publish_message"> · «{{ publishMessageText(v.publish_message) }}»</template><template v-if="v.publish_forced_reason"> · {{ $t('flowPublish.forcedReason', { reason: v.publish_forced_reason }) }}</template></span>
+                </template>
+              </span>
+              <span class="vby muted"><User :size="11" /> {{ v.created_by_name ?? '—' }}</span>
+              <span class="vdate muted">{{ fmtDate(v.created_at) }}</span>
+              <button v-if="!v.is_current && !f.git_managed" class="mini promote" :title="$t('flows.promoteTitle')" :aria-label="$t('flows.promoteTitle')" @click="promote(f.id, v.version)">
+                <ArrowUpFromLine :size="12" /> {{ $t('flows.promoteButton') }}
+              </button>
+            </div>
+          </div>
+        </template>
+      </div>
+      </ExpandBody>
+    </div>
+  </div>
+
+  <Pager :offset="offset" :page-size="pageSize" :total="total" :loading="busy" @prev="prev" @next="next" />
+
+  <ScheduleDialog
+    :open="!!scheduleFor"
+    :title="scheduleFor?.name ?? ''"
+    :subtitle="$t('flows.scheduleSubtitle')"
+    :current="scheduleFor?.run_schedule ?? null"
+    :busy="savingSchedule"
+    :engines="availableEngines"
+    :production-engine="scheduleFor?.production_engine ?? null"
+    :smtp-connections="smtpConnections"
+    :notify-emails="scheduleFor?.notify_emails ?? null"
+    :notify-connection-id="scheduleFor?.notify_connection_id ?? null"
+    @save="saveSchedule"
+    @cancel="scheduleFor = null"
+  />
+
+  <DbtExportDialog :flow="dbtFlow" @close="dbtFlow = null" />
+
+  <!-- choice of the export: dbt (with its options) or OpenLineage. On the dialogs' common
+       shell: focus inside, Tab confined, Esc closes (before it was an overlay without role
+       or keyboard) -->
+  <Modal :open="!!exportMenuFlow" :title="$t('flows.exportDbtTitle')" :width="400" @close="exportMenuFlow = null">
+    <div v-if="exportMenuFlow" class="export-body">
+      <span class="muted">{{ exportMenuFlow.name }}</span>
+      <button v-if="canExportDbt" class="export-opt" @click="openDbtExport(exportMenuFlow)">
+        <strong>dbt</strong><span>{{ $t('flows.exportDbtProject') }}</span>
+      </button>
+      <button class="export-opt" @click="exportOpenLineage(exportMenuFlow)">
+        <strong>OpenLineage</strong><span>{{ $t('flows.exportOpenLineage') }}</span>
+      </button>
+      <button class="export-opt" @click="exportFlowJson(exportMenuFlow)">
+        <strong>{{ $t('flowImport.exportTitle') }}</strong><span>{{ $t('flowImport.exportHint') }}</span>
+      </button>
+      <button class="export-cancel" @click="exportMenuFlow = null">{{ $t('flows.exportDbtCancel') }}</button>
+    </div>
+  </Modal>
 </template>
 
 <!-- stili condivisi delle pagine-lista: .btn-link, .mini, .err, .tag, … -->
