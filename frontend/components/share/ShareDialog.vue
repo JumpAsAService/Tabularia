@@ -9,6 +9,7 @@ import { KeyRound, Link2, LoaderCircle, Plus, RefreshCw, ShieldAlert, Trash2, Wa
 import CopyMark from '~/components/ui/CopyMark.vue'
 import Modal from '~/components/ui/Modal.vue'
 import { errMessage } from '~/composables/useApi'
+import { copyText } from '~/composables/useCopyText'
 import { useFormat } from '~/composables/useFormat'
 import type { ReportParams } from '~/composables/useReports'
 import {
@@ -85,11 +86,9 @@ async function create() {
 
 const copied = ref('')
 async function copy(what: string, text: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-    copied.value = what
-    setTimeout(() => { if (copied.value === what) copied.value = '' }, 2000)
-  } catch { /* not over HTTPS: the text stays selectable */ }
+  if (!(await copyText(text))) return // the text stays selectable
+  copied.value = what
+  setTimeout(() => { if (copied.value === what) copied.value = '' }, 2000)
 }
 const snippet = computed(() => (created.value?.embed ? iframeSnippet(created.value.url, props.objectName) : ''))
 

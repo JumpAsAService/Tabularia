@@ -8,6 +8,7 @@ import { useI18n } from 'vue-i18n'
 import { KeyRound } from 'lucide-vue-next'
 import CopyMark from '~/components/ui/CopyMark.vue'
 import Modal from '~/components/ui/Modal.vue'
+import { copyText } from '~/composables/useCopyText'
 import { useReports, type ReportParams } from '~/composables/useReports'
 
 const props = defineProps<{
@@ -84,10 +85,8 @@ let timer: ReturnType<typeof setTimeout> | null = null
 
 async function copy(what: 'link' | 'example') {
   const text = what === 'link' ? link.value : example.value
-  try {
-    await navigator.clipboard.writeText(text)
-  } catch {
-    // no clipboard (a page not served over HTTPS): the text is selected, for Ctrl+C
+  if (!(await copyText(text))) {
+    // the browser did not let it: the text is selected, for Ctrl+C
     if (what === 'link') linkEl.value?.select()
     else {
       const range = document.createRange()

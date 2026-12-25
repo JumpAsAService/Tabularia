@@ -17,6 +17,7 @@ import {
   SlidersHorizontal, Sparkles, Timer, Upload, Webhook, Workflow, X,
 } from 'lucide-vue-next'
 import { errMessage } from '~/composables/useApi'
+import { copyText } from '~/composables/useCopyText'
 import { useFormat } from '~/composables/useFormat'
 import { settingI18nKey } from '~/composables/useEngineSettings'
 import { useSettingField } from '~/composables/useSettingField'
@@ -360,11 +361,10 @@ async function stopRollout(c: RolloutComponent) {
 
 const commandEl = ref<HTMLElement | null>(null)
 async function copy() {
-  try {
-    await navigator.clipboard.writeText(rollout.value?.mode === 'compose' ? command.value : kubeCommand.value)
+  if (await copyText(rollout.value?.mode === 'compose' ? command.value : kubeCommand.value)) {
     toast.success(t('panelSettings.rollout.copied'))
-  } catch {
-    // no clipboard on a plain-http address: the command selected, for Ctrl+C
+  } else {
+    // the browser did not let it: the command selected, for Ctrl+C
     const el = commandEl.value
     if (el) {
       const r = document.createRange()

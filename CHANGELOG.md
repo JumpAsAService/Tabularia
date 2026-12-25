@@ -8,6 +8,10 @@ exposes at `/system/info` and in the app's settings menu.
 Development on `main` for the next release. 1.5 is the current line; the long-term support
 line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 
+- **«Copy» works on a plain http address too.** A browser gives its clipboard only to a page served over
+  https, so on an address of the company's network a share link, an API token or a command was not copied
+  and most buttons said nothing. Every copy button now goes through the older way when it has to.
+
 ## 1.5.5 «Augustus» — 2026-12-24
 
 Reports and exports on workers of their own, several external ClickHouse servers, Polars 2.2 that

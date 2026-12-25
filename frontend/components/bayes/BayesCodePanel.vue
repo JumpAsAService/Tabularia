@@ -14,6 +14,7 @@ import type * as Monaco from 'monaco-editor'
 import { CircleAlert, LoaderCircle, TriangleAlert } from 'lucide-vue-next'
 import CopyMark from '~/components/ui/CopyMark.vue'
 import { loadMonaco, type MonacoApi } from '~/composables/useMonaco'
+import { copyText } from '~/composables/useCopyText'
 import { useTheme } from '~/composables/useTheme'
 import { useBayesWords } from '~/composables/useBayesWords'
 import { bayesCodeKey } from '~/composables/bayesEditorKeys'
@@ -75,20 +76,7 @@ let copiedTimer: ReturnType<typeof setTimeout> | null = null
 async function copy (what: 'sha' | 'code') {
   const text = what === 'sha' ? props.program?.sha256 : props.program?.text
   if (!text) return
-  try {
-    await navigator.clipboard.writeText(text)
-  } catch {
-    // no async clipboard (a page not served over https): the older way, through a field
-    const f = document.createElement('textarea')
-    f.value = text
-    f.setAttribute('readonly', '')
-    f.style.position = 'fixed'
-    f.style.opacity = '0'
-    document.body.appendChild(f)
-    f.select()
-    try { document.execCommand('copy') } catch { /* the text stays to select by hand */ }
-    document.body.removeChild(f)
-  }
+  if (!(await copyText(text))) return // the text stays to select by hand
   copied.value = what
   if (copiedTimer) clearTimeout(copiedTimer)
   copiedTimer = setTimeout(() => { copied.value = null }, 1800)

@@ -9,6 +9,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { FileChartColumn, Search, Folder, Pencil, Link2, Eye, FolderTree } from 'lucide-vue-next'
 import { useFormat } from '~/composables/useFormat'
+import { copyText } from '~/composables/useCopyText'
 import { usePagedList } from '~/composables/usePagedList'
 import { useReports, type ReportRow, type ReportSort } from '~/composables/useReports'
 import ReportApiDialog from '~/components/report/ReportApiDialog.vue'
@@ -93,10 +94,11 @@ function copyApi(r: ReportRow) {
   // the dialog first: a clipboard that never answers (Chrome, with the page not focused)
   // must not keep it closed
   apiFor.value = r
-  navigator.clipboard?.writeText(api.apiUrl(r.id, 'pdf')).then(() => {
+  copyText(api.apiUrl(r.id, 'pdf')).then((ok) => {
+    if (!ok) return // the dialog shows it, selected
     apiCopied.value = true
     toast.success(t('report.apiLinkCopied'))
-  }, () => { /* the dialog shows it, selected */ })
+  })
 }
 function openTokens() {
   apiFor.value = null

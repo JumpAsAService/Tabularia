@@ -17,6 +17,7 @@ import { ArrowLeft, ArrowRight, Ban, Check, CircleAlert, Filter, MousePointerCli
 import CopyMark from '~/components/ui/CopyMark.vue'
 import type { ColumnStats, HistogramResult, PreviewResult, ProfileResult, TopValuesResult } from '~/composables/useApi'
 import { readableNumber } from '~/composables/readableNumber'
+import { copyText } from '~/composables/useCopyText'
 import { columnLefts, slideColumns, tintColumns } from '~/composables/columnsSlide'
 import { byHand } from '~/composables/lastPress'
 import { usePopover } from '~/composables/usePopover'
@@ -214,28 +215,8 @@ function nullBar(name: string): 'wait' | 'on' | 'off' {
 const copied = ref('')
 const copiedCell = ref('')
 let copiedTimer: ReturnType<typeof setTimeout> | undefined
-async function writeClipboard(value: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(value)
-    return true
-  } catch {
-    // no async clipboard (a page not served over https): the older way, through a field
-    const back = document.activeElement as HTMLElement | null
-    const area = document.createElement('textarea')
-    area.value = value
-    area.setAttribute('readonly', '')
-    area.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0'
-    document.body.appendChild(area)
-    area.select()
-    let ok = false
-    try { ok = document.execCommand('copy') } catch { /* nothing to copy with */ }
-    area.remove()
-    back?.focus?.({ preventScroll: true })
-    return ok
-  }
-}
 async function copyName(name: string) {
-  if (!(await writeClipboard(name))) return
+  if (!(await copyText(name))) return
   copied.value = name
   clearTimeout(copiedTimer)
   copiedTimer = setTimeout(() => { copied.value = ''; copiedCell.value = '' }, 1200)
@@ -245,7 +226,7 @@ async function copyActive() {
   const col = cols.value[c]
   if (!col) return
   if (r < 0) return copyName(col.name)
-  if (!(await writeClipboard(exactText(rows.value[r]?.[col.name])))) return
+  if (!(await copyText(exactText(rows.value[r]?.[col.name])))) return
   copiedCell.value = `${r}:${c}`
   clearTimeout(copiedTimer)
   copiedTimer = setTimeout(() => { copied.value = ''; copiedCell.value = '' }, 700)

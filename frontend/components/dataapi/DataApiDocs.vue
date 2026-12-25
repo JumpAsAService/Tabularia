@@ -10,6 +10,7 @@ import { useI18n } from 'vue-i18n'
 import { BookOpen, Download, KeyRound, LoaderCircle, Table2 } from 'lucide-vue-next'
 import CopyMark from '~/components/ui/CopyMark.vue'
 import { errMessage } from '~/composables/useApi'
+import { copyText } from '~/composables/useCopyText'
 import {
   curlLine, dataApiOrigin, filterParam, groupMeasures, openapiForDownload, sampleValue, useDataApis,
   type DataApiDoc, type DataApiKind, type DataApiOperator, type DataApiState,
@@ -91,14 +92,12 @@ const quick = computed(() => {
   return [`TABULARIA_KEY=tdk_…   # ${t('dataApi.docKeyComment')}`, curlLine(origin.value + r.path, { _limit: '5' })].join('\n')
 })
 
-// copying: the clipboard, or the text selected for Ctrl+C where there is none (plain HTTP)
+// copying: the clipboard, or the text selected for Ctrl+C where the browser does not let it
 const copied = ref('')
 async function copy(id: string, text: string, ev: Event) {
   // the button, read now: an event has no currentTarget once its dispatch is over
   const pre = (ev.currentTarget as HTMLElement | null)?.closest('.code')?.querySelector('pre')
-  try {
-    await navigator.clipboard.writeText(text)
-  } catch {
+  if (!(await copyText(text))) {
     if (pre) {
       const range = document.createRange()
       range.selectNodeContents(pre)

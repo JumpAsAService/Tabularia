@@ -9,6 +9,7 @@ import EngineReplacedNote from '~/components/EngineReplacedNote.vue'
 import { useI18n } from 'vue-i18n'
 import { CheckCircle2, Clock, Copy, GitBranch, KeyRound, LoaderCircle, RefreshCw, RotateCcw, Send, TriangleAlert, Upload, XCircle } from 'lucide-vue-next'
 import { errMessage } from '~/composables/useApi'
+import { copyText } from '~/composables/useCopyText'
 import { useFormat } from '~/composables/useFormat'
 import { useAdminGit } from '~/composables/useAdminGit'
 import {
@@ -105,12 +106,8 @@ async function loadFollow(quiet = false) {
 watch(following, (on) => { if (on) loadFollow(); else follow.value = null }, { immediate: true })
 
 async function copy(text: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-    toast.success(t('adminGit.copied'))
-  } catch {
-    toast.error(t('adminGit.copyFailed'))
-  }
+  if (await copyText(text)) toast.success(t('adminGit.copied'))
+  else toast.error(t('adminGit.copyFailed'))
 }
 
 async function newSecret() {

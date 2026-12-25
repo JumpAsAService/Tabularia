@@ -22,6 +22,7 @@ import {
   MoveHorizontal, PencilRuler, Share2, RefreshCw, RotateCcw, TriangleAlert, X, ZoomIn, ZoomOut,
 } from 'lucide-vue-next'
 import { errMessage } from '~/composables/useApi'
+import { copyText } from '~/composables/useCopyText'
 import { useFormat } from '~/composables/useFormat'
 import { useFolderPaths } from '~/composables/useFolderPaths'
 import { useDialogA11y } from '~/composables/useDialogA11y'
@@ -387,10 +388,11 @@ function copyApiLink() {
   // the dialog first: a clipboard that never answers (Chrome, with the page not focused)
   // kept it closed for good
   apiOpen.value = true
-  navigator.clipboard?.writeText(api.apiUrl(reportId.value, 'pdf', apiParams.value)).then(() => {
+  copyText(api.apiUrl(reportId.value, 'pdf', apiParams.value)).then((ok) => {
+    if (!ok) return // the dialog shows it, selected
     apiCopied.value = true
     toast.success(t('report.apiLinkCopied'))
-  }, () => { /* the dialog shows it, selected */ })
+  })
 }
 function openTokens() {
   apiOpen.value = false

@@ -5,19 +5,16 @@
 import { ref } from 'vue'
 import { KeyRound } from 'lucide-vue-next'
 import CopyMark from '~/components/ui/CopyMark.vue'
+import { copyText } from '~/composables/useCopyText'
 
 const props = defineProps<{ value: string; label: string }>()
 const emit = defineEmits<{ (e: 'done'): void }>()
 const copied = ref(false)
 
 async function copy() {
-  try {
-    await navigator.clipboard.writeText(props.value)
-    copied.value = true
-    setTimeout(() => (copied.value = false), 2000)
-  } catch {
-    // clipboard not available (http, permissions): the text stays to select by hand
-  }
+  if (!(await copyText(props.value))) return // the text stays to select by hand
+  copied.value = true
+  setTimeout(() => (copied.value = false), 2000)
 }
 </script>
 

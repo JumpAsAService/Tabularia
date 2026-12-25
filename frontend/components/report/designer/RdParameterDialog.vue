@@ -11,6 +11,7 @@ import { useI18n } from 'vue-i18n'
 import Modal from '~/components/ui/Modal.vue'
 import Select from '~/components/ui/Select.vue'
 import RdExprInput from '~/components/report/designer/RdExprInput.vue'
+import { copyText } from '~/composables/useCopyText'
 import RdSeg from '~/components/report/designer/RdSeg.vue'
 import { useDesign, useDesignWords } from '~/composables/reportDesignStore'
 import {
@@ -156,13 +157,9 @@ const sqlLine = computed(() => {
 })
 const lineEl = ref<HTMLElement | null>(null)
 async function copyLine() {
-  try {
-    await navigator.clipboard.writeText(sqlLine.value)
-    copied.value = true
-  } catch {
-    // no clipboard (a page not served over HTTPS): the line selected, for Ctrl+C
-    if (lineEl.value) window.getSelection()?.selectAllChildren(lineEl.value)
-  }
+  copied.value = await copyText(sqlLine.value)
+  // the browser did not let it: the line selected, for Ctrl+C
+  if (!copied.value && lineEl.value) window.getSelection()?.selectAllChildren(lineEl.value)
 }
 watch(sqlLine, () => { copied.value = false })
 
