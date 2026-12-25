@@ -1697,13 +1697,20 @@ onNodeDragStop(({ node }) => {
   if (edge) spliceInto(node.id, edge)
   outOfHand()
 })
+let handEnds: AbortController | null = null // the listeners that wait for the hand to let go
 function takeInHand() {
   history.hold()
   inHand.value = true
   // a drag whose end is never told (its node went away) must not leave the history closed
-  const let_ = () => setTimeout(() => { guides.drop(); if (splice.taken()) splice.cancel(); outOfHand() }, 60)
-  for (const up of ['pointerup', 'pointercancel']) window.addEventListener(up, let_, { capture: true, once: true })
+  handEnds?.abort()
+  const ends = handEnds = new AbortController()
+  const let_ = () => {
+    ends.abort()
+    setTimeout(() => { guides.drop(); if (splice.taken()) splice.cancel(); outOfHand() }, 60)
+  }
+  for (const up of ['pointerup', 'pointercancel']) window.addEventListener(up, let_, { capture: true, signal: ends.signal })
 }
+onBeforeUnmount(() => { handEnds?.abort(); handStill?.abort() })
 function outOfHand() {
   inHand.value = false
   history.release()
@@ -1795,16 +1802,19 @@ function showMade(id: string, drawn: boolean) {
 }
 /** The step has gone to its place from under the hand, and one of its links has come there: until the hand moves, that is not
  *  pointed at (its «×» would be lit under a pointer that asked for nothing). */
+let handStill: AbortController | null = null
 function stillHand() {
+  handStill?.abort()
+  const until = handStill = new AbortController()
   const from = { x: 0, y: 0, known: false }
   canvasEl.value?.classList.add('splice-still')
   const moved = (e: PointerEvent) => {
     if (!from.known) return void Object.assign(from, { x: e.clientX, y: e.clientY, known: true })
     if (Math.hypot(e.clientX - from.x, e.clientY - from.y) < 6) return
     canvasEl.value?.classList.remove('splice-still')
-    window.removeEventListener('pointermove', moved, true)
+    until.abort()
   }
-  window.addEventListener('pointermove', moved, true)
+  window.addEventListener('pointermove', moved, { capture: true, signal: until.signal })
 }
 function widen(to: { id: string; width: number } | undefined) {
   const box = to && findNode(to.id)

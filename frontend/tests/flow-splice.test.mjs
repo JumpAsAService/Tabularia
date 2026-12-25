@@ -104,3 +104,14 @@ test('the editor writes nothing of the canvas under the hand, and a drag whose e
   // Delete goes on taking a step away with its links: joining is Shift's
   assert.match(editor, /e\.shiftKey[^\n]*takeOut|takeOut[^\n]*e\.shiftKey/)
 })
+
+test('a drag leaves nothing listening on the window: one way of ending it takes the others away, and so does closing the editor', () => {
+  const editor = readFileSync(new URL('../components/FlowEditor.vue', import.meta.url), 'utf8')
+  const body = (name) => { const from = editor.indexOf(`function ${name}(`); return editor.slice(from, editor.indexOf('\n}\n', from)) }
+  const hand = body('takeInHand')
+  assert.match(hand, /handEnds\?\.abort\(\)/)
+  assert.match(hand, /const let_ = \(\) => \{\n\s*ends\.abort\(\)/)
+  assert.match(hand, /for \(const up of \['pointerup', 'pointercancel'\]\) window\.addEventListener\(up, let_, \{ capture: true, signal: ends\.signal \}\)/)
+  assert.match(body('stillHand'), /addEventListener\('pointermove', moved, \{ capture: true, signal: until\.signal \}\)/)
+  assert.match(editor, /onBeforeUnmount\(\(\) => \{ handEnds\?\.abort\(\); handStill\?\.abort\(\) \}\)/)
+})
