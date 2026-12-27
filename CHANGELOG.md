@@ -8,6 +8,13 @@ exposes at `/system/info` and in the app's settings menu.
 Development on `main` for the next release. 1.5 is the current line; the long-term support
 line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 
+## 1.5.6 «Augustus» — 2026-12-27
+
+An interface that answers at once and shows what it is doing: pages remembered, one palette for everything,
+deletes that can be taken back, a flow editor and dashboards that move with the hand. No migration and no new
+setting; the chart is 2.12.1, and only its images change. **With an external ClickHouse server, upgrade**: up to
+1.5.5 a table of yours whose name begins with `_mv_`, in Tabularia's database, could be dropped as an old copy.
+
 - **An AI agent can install Tabularia for you.** [A guide written for the agent](docs/deploy/ai-agents.md): what
   to ask, what to run, how to check each step, and to leave alone what is already on the computer. The README and
   the site have the sentence to paste.

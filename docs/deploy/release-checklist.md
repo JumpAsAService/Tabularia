@@ -279,6 +279,9 @@ runs the deploy; the product changes are in `CHANGELOG.md`.
      writer holds a row group in memory outside DuckDB's limit, some 20 bytes a cell, so up to about
      200 MB.
    - **Images:** the usual five change; `tabularia-stream` is still not published.
+   **New in 1.5.6:** no migration and no new variable (chart 2.12.1, where only the images change); going
+   back to 1.5.5 needs nothing. With an external ClickHouse server, do not wait: up to 1.5.5 the clean-up
+   could drop a table of yours whose name begins with `_mv_` or `_mvs_` in Tabularia's database.
    **New in 1.5.5:** revision 0059 (chart 2.12.0), which only widens a column of the assistant's drafts.
    - **The workers' queue becomes three:** read «From 1.5.4 to 1.5.5» below before
      upgrading with a compose file or manifests of your own.
