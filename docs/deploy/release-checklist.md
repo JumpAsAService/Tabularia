@@ -279,6 +279,14 @@ runs the deploy; the product changes are in `CHANGELOG.md`.
      writer holds a row group in memory outside DuckDB's limit, some 20 bytes a cell, so up to about
      200 MB.
    - **Images:** the usual five change; `tabularia-stream` is still not published.
+   **New in 1.5.7:** no migration (chart 2.13.0); going back to 1.5.6 needs nothing.
+   - **Administration → Monitoring** has a history on Kubernetes too, off by default: `monitoring.enabled`
+     installs a store with a volume, `monitoring.queryUrl` names a Prometheus of yours
+     ([Monitoring](../integrations/monitoring.md#kubernetes)). Turning it off again, or going back to a
+     chart without it, deletes that volume.
+   - The chart adds a Service, `<release>-tabularia-metrics`, for the orchestrator's metrics (port 9464).
+   - New variables, which the chart and Docker Compose set by themselves: `MONITORING__QUERY_URL`,
+     `MONITORING__METRICS_LISTEN`, `MONITORING__EXTRA_NAMESPACES`.
    **New in 1.5.6:** no migration and no new variable (chart 2.12.1, where only the images change); going
    back to 1.5.5 needs nothing. With an external ClickHouse server, do not wait: up to 1.5.5 the clean-up
    could drop a table of yours whose name begins with `_mv_` or `_mvs_` in Tabularia's database.

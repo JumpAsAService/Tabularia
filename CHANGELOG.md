@@ -8,6 +8,11 @@ exposes at `/system/info` and in the app's settings menu.
 Development on `main` for the next release. 1.5 is the current line; the long-term support
 line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 
+## 1.5.7 «Augustus» — 2026-12-27
+
+How the installation is doing, on a page of its own, and corrections to 1.5.6. No migration; three new settings,
+none to be set by hand; the chart is 2.13.0, and an upgrade installs nothing more unless you turn the monitoring on.
+
 - **Administration → Monitoring is a page of Tabularia, on Kubernetes too.** Memory and processor by service, jobs,
   run durations, previews and storage, now and over the last 30 days, for administrators and observers. With the Helm
   chart it is turned on by `monitoring.enabled=true`, which installs a store of one pod and one volume, or by
