@@ -38,3 +38,31 @@ export function dragVerdict(over: DragOver, c: Carried, here: number | null): { 
   if (c.banned.has(over)) return { drop: false, open: false }
   return { drop: c.into.has(over), open: over !== here }
 }
+
+/** Several objects in one hand: a folder takes them only if it can take every one, and none of them is entered. */
+export function carryAll(all: readonly Carried[]): Carried {
+  const [first, ...others] = all
+  return {
+    from: first.from,
+    into: new Set([...first.into].filter((id) => others.every((c) => c.into.has(id)))),
+    banned: new Set(all.flatMap((c) => [...c.banned])),
+  }
+}
+
+/** The most cards a pile is gathered from (the one in the hand among them), and how many of them show. */
+export const PILE_MOST = 6
+export const PILE_SHOWS = 3
+export const GATHER_MS = 200
+export const GATHER_STEP_MS = 20
+
+/**
+ * Which rows lend the pile a copy: the ones on screen, the nearest to the hand first. With too few of
+ * them in sight the pile still shows its three cards: the ones scrolled away are in it from the start.
+ */
+export function pileCopies(rows: readonly { key: string; top: number; bottom: number }[], held: string, height: number): { key: string; flies: boolean }[] {
+  const from = rows.find((r) => r.key === held)?.top ?? 0
+  const others = rows.filter((r) => r.key !== held).sort((a, b) => Math.abs(a.top - from) - Math.abs(b.top - from))
+  const seen = others.filter((r) => r.bottom > 0 && r.top < height).slice(0, PILE_MOST - 1)
+  const rest = others.filter((r) => !seen.includes(r)).slice(0, Math.max(0, PILE_SHOWS - 1 - seen.length))
+  return [...seen.map((r) => ({ key: r.key, flies: true })), ...rest.map((r) => ({ key: r.key, flies: false }))]
+}

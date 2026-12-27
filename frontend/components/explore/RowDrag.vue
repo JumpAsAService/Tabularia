@@ -7,14 +7,22 @@
 // The listeners are on the window while a drag lasts. What can take the object is marked on the
 // page with attributes (`data-can`, `data-over`), which Vue leaves alone when it draws again.
 // Nothing here moves anything: `drop` is told, and Explore does the rest.
+//
+// Several picked rows come in one hand: copies of the ones in sight (six at most, never the rows
+// themselves) gather under the pointer in a pile of three cards with their number; Esc deals each back
+// to its row.
 import { nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { dragStarts, dragVerdict, edgeScroll, SPRING_MS, type Carried, type DragOver } from '~/composables/rowDrag'
+import { dragStarts, dragVerdict, edgeScroll, GATHER_MS, GATHER_STEP_MS, PILE_SHOWS, pileCopies, SPRING_MS, type Carried, type DragOver } from '~/composables/rowDrag'
 
 export interface DragItem extends Carried {
   key: string
   name: string
   icon: Component
+  /** every row in the hand, this one among them, when there is more than one */
+  pile?: { key: string; name: string; icon: Component }[]
+  /** why no folder can take them (one of them does not move) */
+  stuck?: string
 }
 
 const props = defineProps<{
@@ -32,12 +40,15 @@ const emit = defineEmits<{
   (e: 'open', folder: number | null): void
   /** the pointer is on a folder: its content may be read ahead */
   (e: 'ahead', folder: number): void
+  /** the drag has begun, or is over (after its `drop` or its way back) */
+  (e: 'hand', on: boolean): void
 }>()
 const { t } = useI18n()
 
 const ITEM = 'tr[data-key], li[data-key]'
 const TARGET = '[data-drop], tr[data-key^="folder-"], li[data-key^="folder-"]'
-const NOT_A_HANDLE = 'input, textarea, select, .racts, .movesel, .cruns, [contenteditable="true"]'
+// (the box that picks a row stands where its icon is: a press there may be the start of a drag too)
+const NOT_A_HANDLE = 'input:not(.pickbox), textarea, select, .racts, .movesel, .cruns, [contenteditable="true"]'
 
 const item = ref<DragItem | null>(null)
 const ghost = ref<HTMLElement | null>(null)
@@ -46,7 +57,7 @@ const hint = ref('')
 const takes = ref(false)
 /** set while the ring fills: the key restarts it on every new folder */
 const ring = ref(0)
-const leaving = ref<'' | 'dropped' | 'back'>('')
+const leaving = ref<'' | 'dropped' | 'back' | 'dealt'>('')
 
 let press: { key: string; x: number; y: number; id: number } | null = null
 let at = { x: 0, y: 0 }
@@ -60,6 +71,7 @@ let origin: number | null = null
 let home: DOMRect | null = null
 let gone: ReturnType<typeof setTimeout> | undefined
 
+const BACK_MS = 220
 const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 function onDown(e: PointerEvent) {
@@ -77,12 +89,58 @@ function start(e: PointerEvent) {
   if (!found) return end()
   clearGhost()
   item.value = found
+  emit('hand', true)
   origin = props.here
   window.getSelection()?.removeAllRanges()
   document.documentElement.dataset.rowdrag = ''
   document.documentElement.setPointerCapture?.(e.pointerId)
-  nextTick(() => { mark(); place() })
+  if (found.pile) copies.value = lend(found)
+  hint.value = resting()
+  nextTick(() => { mark(); place(); gather() })
   tick()
+}
+
+// ── The pile ──
+interface Copy { key: string; name: string; icon: Component; flies: boolean }
+const copies = ref<Copy[]>([])
+const rowOf = (key: string) => props.root?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`) ?? null
+function lend(c: DragItem): Copy[] {
+  const spots = c.pile!.map((r) => { const b = rowOf(r.key)?.getBoundingClientRect(); return { key: r.key, top: b?.top ?? 1e6, bottom: b?.bottom ?? 1e6 } })
+  return pileCopies(spots, c.key, window.innerHeight).map(({ key, flies }) => ({ ...c.pile!.find((r) => r.key === key)!, flies }))
+}
+const copyEls = () => [...(ghost.value?.querySelectorAll<HTMLElement>('[data-copy]') ?? [])]
+/** Where a card must be drawn, inside the ghost, to stand on its row. */
+function onItsRow(card: HTMLElement, key: string) {
+  const row = rowOf(key)?.getBoundingClientRect()
+  if (!row) return null
+  return `translate(${row.left - at.x - 14}px, ${row.top + Math.min(row.height, 40) / 2 - at.y - 10 - card.offsetHeight / 2}px)`
+}
+const EASE = 'cubic-bezier(0.16, 1, 0.3, 1)' // --ease-out
+/** Each copy lifts off its row and comes under the hand, the nearest first. */
+function gather() {
+  if (!item.value?.pile || calm()) return
+  let i = 0
+  for (const el of copyEls()) {
+    const copy = copies.value.find((c) => c.key === el.dataset.copy)
+    const from = copy?.flies ? onItsRow(el, copy.key) : null
+    if (!from) { el.animate([{ opacity: 0 }, {}], { duration: GATHER_MS }); continue }
+    el.animate([{ transform: from, opacity: 1 }, { opacity: 1, offset: 0.8 }, {}], { duration: GATHER_MS, delay: i++ * GATHER_STEP_MS, easing: EASE, fill: 'backwards' })
+  }
+  ghost.value?.querySelector('.rd-count')?.animate([{ transform: 'scale(0.5)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 180, delay: 90, easing: 'cubic-bezier(0.3, 1.45, 0.5, 1)', fill: 'backwards' })
+}
+/** Taken back: every card goes to its row, from wherever it had got to, and the rows are whole again. */
+function deal() {
+  const front = ghost.value?.querySelector<HTMLElement>('.rd-front')
+  const cards = [...(front ? [{ el: front, key: item.value!.key }] : []), ...copyEls().map((el) => ({ el, key: el.dataset.copy! }))]
+  const ways = cards.map(({ el, key }) => ({ el, to: onItsRow(el, key), now: getComputedStyle(el).transform, seen: Number(getComputedStyle(el).opacity) }))
+  for (const { el, to, now, seen } of ways) {
+    for (const a of el.getAnimations()) a.cancel()
+    el.animate(
+      to ? [{ transform: now, opacity: seen }, { opacity: 1, offset: 0.3 }, { transform: to, opacity: 0.15 }] : [{ transform: now, opacity: seen }, { transform: now, opacity: 0 }],
+      { duration: BACK_MS, easing: EASE, fill: 'forwards' },
+    )
+  }
+  for (const r of item.value!.pile!) rowOf(r.key)?.animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: BACK_MS, easing: 'ease-out' })
 }
 
 function onMove(e: PointerEvent) {
@@ -137,10 +195,13 @@ function look() {
   // the sheet is a target only once another folder has been opened: its own says nothing
   if (v.drop || v.open) el?.setAttribute('data-over', v.drop ? 'drop' : 'open')
   const name = what === 'home' ? t('projectBrowser.rootCrumb') : what === null ? '' : props.folderName(what)
-  hint.value = v.drop ? t('rowDrag.moveTo', { folder: name }) : v.open && el?.dataset.drop !== 'here' ? t('rowDrag.openFolder', { folder: name }) : ''
+  hint.value = v.drop ? t('rowDrag.moveTo', { folder: name }) : v.open && el?.dataset.drop !== 'here' ? t('rowDrag.openFolder', { folder: name }) : resting()
   if (typeof what === 'number' && el?.dataset.drop !== 'here') emit('ahead', what)
   arm()
 }
+
+/** What a pile says while it is over nothing: how many more there are, or why it goes nowhere. */
+const resting = () => { const c = item.value; return c?.stuck || (c?.pile ? t('rowPick.withMore', { n: c.pile.length - 1 }, c.pile.length - 1) : '') }
 
 function arm() {
   clearTimeout(spring)
@@ -164,7 +225,7 @@ function mark() {
   for (const el of props.root.querySelectorAll<HTMLElement>(TARGET)) {
     if (el.dataset.drop !== 'here') el.toggleAttribute('data-can', dragVerdict(folderOf(el), c, props.here).drop)
   }
-  for (const el of props.root.querySelectorAll<HTMLElement>(ITEM)) el.toggleAttribute('data-dragging', el.dataset.key === c.key)
+  for (const el of props.root.querySelectorAll<HTMLElement>(ITEM)) el.toggleAttribute('data-dragging', c.pile ? c.pile.some((r) => r.key === el.dataset.key) : el.dataset.key === c.key)
 }
 watch(() => [props.here, props.count], () => {
   if (item.value && !leaving.value) document.documentElement.dataset.rowdrag = props.here === origin ? '' : 'away'
@@ -184,6 +245,7 @@ function onUp(e: PointerEvent) {
     const folder = overWhat
     finish('dropped')
     emit('drop', c.key, folder)
+    emit('hand', false)
   } else cancel()
 }
 
@@ -193,6 +255,7 @@ function cancel() {
   const moved = props.here !== origin
   finish('back')
   if (moved) emit('open', origin)
+  emit('hand', false)
 }
 
 /** A drag ends on a click somewhere: that click opens nothing. */
@@ -205,23 +268,32 @@ function noClick() {
 function finish(how: 'dropped' | 'back') {
   leaving.value = how
   cancelAnimationFrame(frame)
-  end()
+  end(how === 'dropped')
   const g = ghost.value
-  if (g && how === 'back' && home && props.here === origin && !calm()) {
+  if (how === 'dropped') for (const el of copyEls()) for (const a of el.getAnimations()) a.finish() // let go before they were all in
+  if (item.value?.pile && how === 'back' && props.here === origin && !calm()) { deal(); leaving.value = 'dealt' }
+  else if (g && how === 'back' && home && props.here === origin && !calm()) {
     g.style.transform = `translate3d(${home.left + 8}px, ${home.top}px, 0)`
   }
-  gone = setTimeout(clearGhost, 220)
+  gone = setTimeout(clearGhost, BACK_MS)
 }
 
 function clearGhost() {
   clearTimeout(gone)
   item.value = null
+  copies.value = []
+  unmark('data-dragging')
   leaving.value = ''
   hint.value = ''
   takes.value = false
 }
 
-function end() {
+function unmark(mark: string) {
+  for (const el of props.root?.querySelectorAll(`[${mark}]`) ?? []) el.removeAttribute(mark)
+}
+
+/** `leaves`: what was dropped goes off the list as faint as it was, not whole again for one frame. */
+function end(leaves = false) {
   press = null
   listen(false)
   clearTimeout(spring)
@@ -230,9 +302,9 @@ function end() {
   over = null
   overWhat = null
   delete document.documentElement.dataset.rowdrag
-  for (const el of props.root?.querySelectorAll('[data-can], [data-over], [data-dragging]') ?? []) {
-    el.removeAttribute('data-can'); el.removeAttribute('data-over'); el.removeAttribute('data-dragging')
-  }
+  unmark('data-can')
+  unmark('data-over')
+  if (!leaves) unmark('data-dragging')
 }
 
 function onKey(e: KeyboardEvent) {
@@ -275,8 +347,13 @@ onBeforeUnmount(() => {
 <template>
   <ClientOnly>
     <Teleport to="body">
-      <div v-if="item" ref="ghost" class="rd-ghost" :class="[leaving, { takes }]" aria-hidden="true">
-        <div class="rd-card">
+      <div v-if="item" ref="ghost" class="rd-ghost" :class="[leaving, { takes, pile: item.pile }]" aria-hidden="true">
+        <div v-for="(c, i) in copies" :key="c.key" class="rd-card rd-copy" :class="i < PILE_SHOWS - 1 ? `under-${i + 1}` : 'deep'" :data-copy="c.key" :style="{ zIndex: -1 - i }">
+          <span class="rd-icon"><component :is="c.icon" :size="16" /></span>
+          <span class="rd-name">{{ c.name }}</span>
+        </div>
+        <div class="rd-card rd-front">
+          <span v-if="item.pile" class="rd-count">{{ item.pile.length }}</span>
           <span class="rd-icon">
             <component :is="item.icon" :size="16" />
             <svg v-if="ring" :key="ring" class="rd-ring" viewBox="0 0 30 30" :style="{ '--spring': `${SPRING_MS}ms` }">
@@ -285,7 +362,7 @@ onBeforeUnmount(() => {
           </span>
           <span class="rd-words">
             <span class="rd-name">{{ item.name }}</span>
-            <span v-if="hint" class="rd-hint">{{ hint }}</span>
+            <span v-if="hint" class="rd-hint" :class="{ quiet: !ring && !takes }">{{ hint }}</span>
           </span>
         </div>
       </div>
@@ -321,8 +398,26 @@ onBeforeUnmount(() => {
 .rd-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rd-ghost .rd-hint { font-size: 11.5px; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+/* the pile: the copies are plates as large as the card in front, two of them seen behind it */
+.rd-ghost.pile .rd-card { min-width: 210px; box-sizing: border-box; transform-origin: 50% 50%; }
+.rd-ghost.pile .rd-card { border-color: color-mix(in srgb, var(--text) 26%, var(--panel)); }
+.rd-ghost.pile.takes .rd-card { border-color: var(--accent); }
+.rd-ghost .rd-copy { position: absolute; inset: 0; transform-origin: 50% 50%; background: var(--panel-2); }
+.rd-ghost .rd-copy.under-1 { transform: translate(6px, 7px) rotate(2deg); }
+.rd-ghost .rd-copy.under-2 { transform: translate(-4px, 11px) rotate(-1.8deg); }
+.rd-ghost .rd-copy.deep { transform: translate(2px, 7px); opacity: 0; }
+.rd-count {
+  position: absolute; top: -9px; right: -9px; min-width: 22px; height: 22px; box-sizing: border-box; padding: 0 6px;
+  display: grid; place-items: center; border-radius: 999px; border: 2px solid var(--panel);
+  background: var(--accent); color: var(--on-accent); font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.rd-ghost .rd-hint.quiet { color: var(--muted); }
+
 /* released: into the folder (it shrinks where the hand is), or home again */
 .rd-ghost.dropped .rd-card { transform: scale(0.9); opacity: 0; transition: transform 160ms var(--ease-out), opacity 160ms ease-out; }
+/* a pile fades as one thing: card by card, each would be read through the one before it */
+.rd-ghost.pile.dropped { opacity: 0; transition: opacity 160ms ease-out; }
+.rd-ghost.pile.dropped .rd-card:not(.deep) { opacity: 1; }
 .rd-ghost.back { transition: transform 220ms var(--ease-out), opacity 220ms ease-out; opacity: 0.2; }
 
 /* while dragging: one cursor, no text picked up, no card's detail popping under the ghost */

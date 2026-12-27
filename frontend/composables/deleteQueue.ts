@@ -8,6 +8,8 @@ export interface Deletion {
   kind?: string
   id?: number
   name: string
+  /** deleted with others in one gesture: they come back together too */
+  group?: string
   /** the request itself; `leaving`: the page may be gone before the answer */
   send: (leaving: boolean) => Promise<unknown>
   /** the object is back on the list: taken back, or `refused` by the server */
@@ -26,6 +28,12 @@ export interface QueueHooks {
   refused: (d: Deletion, error: unknown) => void
   /** the refusal only says the object is not there any more: someone else deleted it */
   gone?: (error: unknown) => boolean
+}
+
+/** What one «Undo» takes back: the last deletion, with the ones made in the same gesture. */
+export function lastTogether(waiting: readonly Deletion[]): Deletion[] {
+  const d = waiting[waiting.length - 1]
+  return !d ? [] : d.group ? waiting.filter((x) => x.group === d.group) : [d]
 }
 
 export function createDeleteQueue(h: QueueHooks) {
@@ -52,20 +60,17 @@ export function createDeleteQueue(h: QueueHooks) {
   return {
     waiting: (): readonly Deletion[] => waiting,
     has: (key: string) => waiting.some((d) => d.key === key),
-    add(d: Deletion) {
-      if (waiting.some((x) => x.key === d.key)) return
-      waiting = [...waiting, d]
-      h.hide(d.key)
+    add(...some: Deletion[]) {
+      const fresh = some.filter((d) => !waiting.some((x) => x.key === d.key))
+      if (!fresh.length) return
+      waiting = [...waiting, ...fresh]
+      for (const d of fresh) h.hide(d.key)
       h.notice(waiting)
     },
-    /** Takes back the last one, as an editor's undo does. */
-    undo(): Deletion | null {
-      const d = waiting[waiting.length - 1]
-      if (!d) return null
-      waiting = waiting.slice(0, -1)
-      putBack(d)
-      h.notice(waiting)
-      return d
+    /** Takes back the last gesture, as an editor's undo does. */
+    undo(): Deletion[] {
+      const last = lastTogether(waiting)
+      return this.takeBack((d) => last.includes(d))
     },
     /** Takes back the ones `which` picks, or all of them; the last deleted comes back first. */
     takeBack(which: (d: Deletion) => boolean = () => true): Deletion[] {

@@ -1,5 +1,14 @@
 // Which deletions keep their question. Without it only what nothing else leans on: the answer must
 // be certain, so where the app cannot know who uses an object, it asks.
+import type { DependentType } from '~/composables/exploreList'
+
+/** What is known of who uses an object: how many of each kind, or why that is not known. */
+export type Deps = 'loading' | 'failed' | 'untracked' | 'shared' | Partial<Record<DependentType, number>>
+/** Somebody does. */
+export const isUsed = (d: Deps | null | undefined) => d === 'shared' || (!!d && typeof d === 'object' && Object.values(d).some((n) => n))
+/** Somebody does, or nobody can tell (null: no answer in time). */
+export const mayBeUsed = (d: Deps | null) => d === null || d === 'failed' || isUsed(d)
+
 export interface DeleteFacts {
   kind: string
   /** the object as listed: its schedule, its published version, its state */

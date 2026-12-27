@@ -1,8 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createDeleteQueue } from '../composables/deleteQueue.ts'
-import { alwaysAsks, nameTaken, opensObject, sharedOut } from '../composables/deleteRules.ts'
+import { createDeleteQueue, lastTogether } from '../composables/deleteQueue.ts'
+import { alwaysAsks, isUsed, mayBeUsed, nameTaken, opensObject, sharedOut } from '../composables/deleteRules.ts'
 
 function harness() {
   const hidden = new Set(), said = [], refused = [], settled = []
@@ -36,12 +36,12 @@ test('undo takes back the last one, which is never sent', async () => {
   const { q, hidden, sent, said, item } = harness()
   q.add(item('flow-1'))
   q.add(item('flow-2'))
-  assert.equal(q.undo().key, 'flow-2')
+  assert.deepEqual(q.undo().map((d) => d.key), ['flow-2'])
   assert.deepEqual([...hidden], ['flow-1'])
   assert.deepEqual(said.at(-1), ['flow-1'])
   await q.flush(true)
   assert.deepEqual(sent, [['back', 'flow-2'], ['send', 'flow-1', true]])
-  assert.equal(q.undo(), null)
+  assert.deepEqual(q.undo(), [])
 })
 
 test('a refusal brings the object back and says why', async () => {
@@ -139,7 +139,7 @@ test('what the review found stays fixed', () => {
   const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
   const browser = read('components/ProjectBrowser.vue')
   // a key held down does not empty a list
-  assert.match(browser, /if \(e\.repeat\) return[^\n]*\n\s*removeRow\(row\)/)
+  assert.match(browser, /if \(e\.repeat\) return[^\n]*\n\s*if \(group\.has\(rowKey\(row\)\)\) \{ removeGroup\(\); return \}[^\n]*\n\s*removeRow\(row\)/)
   assert.match(read('pages/flows.vue'), /if \(e\.repeat\) return[^\n]*\n\s*deleteFlow\(f\)/)
   // the server cannot move a folder back to the top: no «Undo» that says it did
   assert.match(browser, /if \(target === from \|\| target == null\) return/)
@@ -149,4 +149,34 @@ test('what the review found stays fixed', () => {
   assert.match(read('components/trash/TrashList.vue'), /showDeleted\(\)/)
   assert.match(read('components/ui/ToastHost.vue'), /matches\(':focus-visible'\)\) return/)
   assert.match(read('composables/useApiClient.ts'), /await waitingDeletes\.send!\(taken\)/)
+})
+
+test('several deleted in one gesture have one notice and come back together', async () => {
+  const { q, hidden, said, sent, item } = harness()
+  q.add(item('flow-1'))
+  q.add({ ...item('flow-2'), group: 'g' }, { ...item('view-3'), group: 'g' }, { ...item('flow-1'), group: 'g' })
+  assert.deepEqual(said, [['flow-1'], ['flow-1', 'flow-2', 'view-3']]) // said once, and one already waiting is not added again
+  assert.deepEqual(lastTogether(q.waiting()).map((d) => d.key), ['flow-2', 'view-3'])
+  assert.deepEqual(q.undo().map((d) => d.key), ['view-3', 'flow-2'])
+  assert.deepEqual([...hidden], ['flow-1'])
+  assert.deepEqual(q.undo().map((d) => d.key), ['flow-1'])
+  await q.flush()
+  assert.ok(sent.every(([what]) => what === 'back'))
+})
+
+test('one of a group opened elsewhere comes back alone, the others still go', async () => {
+  const { q, sent, item } = harness()
+  q.add({ ...item('flow-1'), group: 'g' }, { ...item('flow-2'), group: 'g' })
+  q.takeBack((d) => d.key === 'flow-1')
+  await q.flush()
+  assert.deepEqual(sent, [['back', 'flow-1'], ['send', 'flow-2', false]])
+})
+
+test('used, not used, not known', () => {
+  assert.equal(isUsed({ flow: 2 }), true)
+  assert.equal(isUsed('shared'), true)
+  for (const d of [{}, { flow: 0 }, 'untracked', 'loading', 'failed', null, undefined]) assert.equal(isUsed(d), false, String(d))
+  // no answer is not «nobody uses it»
+  for (const d of [null, 'failed', 'shared', { flow: 1 }]) assert.equal(mayBeUsed(d), true, String(d))
+  for (const d of [{}, 'untracked']) assert.equal(mayBeUsed(d), false, String(d))
 })

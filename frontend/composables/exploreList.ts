@@ -78,7 +78,8 @@ export function primaryAction(r: RowFacts): RowAction | null {
  * Explore's keys, outside the text fields: `/` the filter, ↑ ↓ the active row, Home and End
  * (or Ctrl/⌘+↑ ↓) the first and the last, Enter opens it, Backspace or Alt+↑ the parent
  * folder, F2 or `r` renames, Shift+F10, the Menu key or `m` its commands, Del (or
- * Ctrl/⌘+Backspace) deletes after the dialog, `h` a flow's run history, `n` the «New» menu.
+ * Ctrl/⌘+Backspace) deletes after the dialog, `h` a flow's run history, `n` the «New» menu;
+ * `x` picks the row, Shift+X all from the last one picked to this one, Esc lets them go.
  * Every action has a way with no function key and no Home, End, Del nor Menu key: a Mac has
  * none of them, and a laptop's function keys are often its media keys. No other chord with
  * Ctrl or ⌘ (the browser's own win), none with Alt and a letter (on a Mac it types a
@@ -86,6 +87,7 @@ export function primaryAction(r: RowFacts): RowAction | null {
  */
 export type KeyCommand =
   | 'filter' | 'next' | 'prev' | 'first' | 'last' | 'open' | 'up' | 'rename' | 'menu' | 'delete' | 'history' | 'new'
+  | 'pick' | 'pickTo' | 'unpick'
 
 export function keyCommand(k: {
   key: string
@@ -120,6 +122,8 @@ export function keyCommand(k: {
     case 'F2': return 'rename'
     case 'F10': return k.shiftKey ? 'menu' : null
     case 'ContextMenu': return 'menu'
+    case 'Escape': return 'unpick'
+    case 'x': case 'X': return k.shiftKey ? 'pickTo' : 'pick'
   }
   if (k.shiftKey) return null
   switch (k.key) {

@@ -14,6 +14,7 @@ import { GitBranch, FolderKey, Lock, LoaderCircle, Ellipsis, History, RefreshCw,
 import { useI18n } from 'vue-i18n'
 import ConnIcon from '~/components/ui/ConnIcon.vue'
 import ContractBadge from '~/components/ui/ContractBadge.vue'
+import PickBox from '~/components/explore/PickBox.vue'
 import RunProgressText from '~/components/ui/RunProgressText.vue'
 import { cardSections, cardTags, detailIds, type CardRow, type GridDir, gridMove, type CardBox } from '~/composables/exploreCards'
 import { primaryAction, type RowFacts } from '~/composables/exploreList'
@@ -35,6 +36,9 @@ const props = defineProps<{
   peekedKey: string | null
   /** the cards whose uses are being asked before they are deleted */
   doomed: Set<string>
+  /** the cards picked together, and the ones that can be */
+  picked: ReadonlySet<string>
+  pickable: (r: R) => boolean
   expandedFlowId: number | null
   userId: number | null
   facts: (r: R) => RowFacts
@@ -55,6 +59,7 @@ const emit = defineEmits<{
   (e: 'more', ev: MouseEvent, r: R): void
   (e: 'history', ev: MouseEvent, r: R): void
   (e: 'refresh', r: R): void
+  (e: 'pick', r: R, range: boolean): void
   (e: 'peek', r: R, detail: number): void
   (e: 'commitRename', r: R, byBlur?: boolean): void
   (e: 'cancelRename'): void
@@ -130,6 +135,8 @@ const isMore = (r: R) => props.menuKey === key(r)
             pinned: detailKey === key(r),
             peeked: peekedKey === key(r),
             doomed: doomed.has(key(r)),
+            picked: picked.has(key(r)),
+            pickable: pickable(r),
             editing: renaming === key(r) || moving === key(r),
             wide: r.kind === 'flow' && expandedFlowId === r.id,
           }"
@@ -139,6 +146,7 @@ const isMore = (r: R) => props.menuKey === key(r)
           @contextmenu="emit('context', $event, r)"
         >
           <div class="ctop">
+            <PickBox v-if="renaming !== key(r) && pickable(r)" :on="picked.has(key(r))" :name="r.name" @pick="(range) => emit('pick', r, range)" />
             <span v-if="renaming === key(r)" class="asname renaming">
               <component :is="icons[r.kind]" :size="16" class="kicon" />
               <input

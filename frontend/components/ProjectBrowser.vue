@@ -67,6 +67,8 @@ import { Eye,
   List,
   LayoutGrid,
   Info,
+  SquareCheck,
+  Square,
 } from 'lucide-vue-next'
 import { useHomeFavourites } from '~/composables/useHomeFavourites'
 import { errMessage, useApi } from '~/composables/useApi'
@@ -99,19 +101,24 @@ import ContractDialog from '~/components/ui/ContractDialog.vue'
 import FlowImportDialog from '~/components/FlowImportDialog.vue'
 import SemanticImportDialog from '~/components/semantic/SemanticImportDialog.vue'
 import { useSemanticPreview } from '~/composables/useSemanticPreview'
-import { slideBoard, spotsOf } from '~/composables/boardSlide'
+import { BOARD_MS, slideBoard, spotsOf } from '~/composables/boardSlide'
 import { lastSeen, readAhead, readSeen } from '~/composables/lastSeen'
 import { flushDeletesNamed, flushPendingDeletes, isDeleting, usePendingDelete } from '~/composables/pendingDelete'
-import { ASK_AFTER_MS, alwaysAsks, sharedOut } from '~/composables/deleteRules'
+import { ASK_AFTER_MS, alwaysAsks, isUsed, mayBeUsed, sharedOut, type Deps } from '~/composables/deleteRules'
 import { useShareLinks } from '~/composables/shareLinks'
 import { optimistic, refusedStatus, shakeNo, withChanges } from '~/composables/optimistic'
 import { tint } from '~/composables/tint'
 import { moveRows } from '~/composables/rowsSlide'
-import { motionPress } from '~/composables/lastPress'
-import { listState, rowActions, primaryAction, keyCommand, stepRow, dependentsOf, lineageType, DEPENDENT_TYPES, type DependentType, type RowAction, type RowFacts } from '~/composables/exploreList'
+import { byHand, motionPress } from '~/composables/lastPress'
+import { listState, rowActions, primaryAction, keyCommand, stepRow, dependentsOf, lineageType, DEPENDENT_TYPES, type RowAction, type RowFacts } from '~/composables/exploreList'
 import { EXPLORE_KIND_ORDER, cardOrder, exploreViewLoad, exploreViewSave, gridKey, type CardRow, type ExploreView, type GridDir } from '~/composables/exploreCards'
 import ExploreCards from '~/components/explore/ExploreCards.vue'
 import RowDrag, { type DragItem } from '~/components/explore/RowDrag.vue'
+import PickBox from '~/components/explore/PickBox.vue'
+import GroupDelete from '~/components/explore/GroupDelete.vue'
+import SelectionBar from '~/components/ui/SelectionBar.vue'
+import { useRowGroup } from '~/composables/useRowGroup'
+import { carryAll, type Carried } from '~/composables/rowDrag'
 import PeekPanel from '~/components/explore/PeekPanel.vue'
 import { useListPeek, type PeekItem } from '~/composables/useListPeek'
 import TrashList from '~/components/trash/TrashList.vue'
@@ -750,17 +757,33 @@ let rowMotionTimer: ReturnType<typeof setTimeout> | undefined
 const sheet = ref<HTMLElement | null>(null)
 const ITEMS = '[data-key]'
 let rowsBefore: ReturnType<typeof spotsOf> | null = null
+let sheetBefore = 0
+let hem: Animation | undefined
 /** Called right before the list changes. */
 function rowMotion() {
   animateRows.value = true
   const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   rowsBefore = sheet.value && !calm ? spotsOf(sheet.value, ITEMS) : null
+  sheetBefore = sheet.value?.offsetHeight ?? 0
   clearTimeout(rowMotionTimer)
   rowMotionTimer = setTimeout(() => { animateRows.value = false; rowsBefore = null }, 400)
 }
 /** Once the new list is on the page, and again once a row has faded: until then it holds its place. */
 function closeUp() {
-  if (sheet.value && rowsBefore && animateRows.value) slideBoard(sheet.value, rowsBefore, null, ITEMS)
+  if (!sheet.value || !rowsBefore || !animateRows.value) return
+  slideBoard(sheet.value, rowsBefore, null, ITEMS)
+  // the sheet is shorter already, and the rows that go up would cross the page under it: its ground
+  // is drawn down to where it was, and comes up with them
+  const by = sheetBefore - sheet.value.offsetHeight
+  hem?.cancel()
+  if (by > 0 && by < sheet.value.offsetHeight) {
+    const no = 'var(--panel)' // its own foot is no line across them
+    hem = sheet.value.animate([
+      { boxShadow: `0 ${by}px 0 -1px var(--panel), 0 ${by}px 0 0 var(--border)`, borderBottomColor: no },
+      { borderBottomColor: no, offset: 0.7 },
+      { boxShadow: '0 0 0 -1px var(--panel), 0 0 0 0 var(--border)' },
+    ], { duration: BOARD_MS, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' })
+  }
 }
 // a filter, or a search, that leaves out some rows of this folder: the others close up in the same way
 // (for a press on a kind, or as one types: the arrows along the kinds move nothing)
@@ -829,7 +852,7 @@ function endMove(row: Row) {
 // Where each kind is kept and how it is changed: a rename and a move are the same two things for
 // all of them (composables/optimistic.ts shows them before the server has answered).
 type Kept = { id: number; name: string }
-type Store = { api: { update: (id: number, body: any) => Promise<unknown> }; list: Ref<any[]> }
+type Store = { api: { update: (id: number, body: any) => Promise<unknown>; remove: (id: number) => Promise<unknown> }; list: Ref<any[]> }
 const STORES: Record<Kind, Store> = {
   folder: { api, list: projects },
   flow: { api: flowsApi, list: flows },
@@ -943,22 +966,29 @@ function movedSay(row: Row, target: number | null, dragged: boolean) {
 
 // ── Dragging a row onto a folder (components/explore/RowDrag.vue) ──────────
 const exploreEl = ref<HTMLElement | null>(null)
-let carried: Row | null = null // the row in the hand: its folder may no longer be the one on screen
+let carried: Row[] = [] // what is in the hand: its folder may no longer be the one on screen
 function pickDrag(key: string): DragItem | null {
   const row = visibleRows.value.find((r) => rowKey(r) === key)
   if (!row || renaming.value === key || !rowActions(rowFacts(row)).some((a) => a.id === 'move')) return null
-  carried = row
+  // a picked row brings the others with it; one that was not picked goes alone
+  carried = group.groupOf(row)
+  const face = (r: Row) => ({ key: rowKey(r), name: r.name, icon: KIND_ICON[r.kind] })
+  const stuck = carried.length > 1 && group.blocked.value.move
   return {
-    key,
-    name: row.name,
-    icon: KIND_ICON[row.kind],
-    from: row.kind === 'folder' ? row.raw.parent_id : row.raw.project_id,
-    into: new Set(moveTargets(row).map((o) => o.value)),
-    banned: row.kind === 'folder' ? descendantsOf(row.id) : new Set<number>(),
+    ...face(row),
+    ...carryAll(carried.map(carriedOf)),
+    ...(stuck ? { into: new Set<number>(), stuck } : {}),
+    pile: carried.length > 1 ? carried.map(face) : undefined,
   }
 }
-function dropDrag(key: string, folder: number) {
-  if (carried && rowKey(carried) === key) moveRow(carried, folder, true)
+const carriedOf = (row: Row): Carried => ({
+  from: row.kind === 'folder' ? row.raw.parent_id : row.raw.project_id,
+  into: new Set(moveTargets(row).map((o) => o.value)),
+  banned: row.kind === 'folder' ? descendantsOf(row.id) : new Set<number>(),
+})
+function dropDrag(_key: string, folder: number) {
+  if (carried.length > 1) group.move(carried, folder)
+  else if (carried[0]) moveRow(carried[0], folder, true)
 }
 const folderName = (id: number) => byId.value.get(id)?.name ?? `#${id}`
 
@@ -1204,6 +1234,18 @@ const rowMenuItems = computed<RowMenuItem[]>(() => {
     danger: id === 'delete',
     disabled: (id === 'duplicate' && !!duplicating.value) || (id === 'refresh' && ingestBusy(m.row)),
   }))
+  // picked with others, «Move» and «Delete» are about all of them, and say so
+  const n = group.has(m.key) ? group.size.value : 0
+  if (n > 1) {
+    for (const it of items) {
+      if (it.id === 'move') Object.assign(it, { id: 'moveAll', label: t('rowPick.moveN', { n }), disabled: !!group.blocked.value.move })
+      if (it.id === 'delete') Object.assign(it, { id: 'deleteAll', label: t('rowPick.deleteAllN', { n }), disabled: !!group.blocked.value.delete })
+    }
+  }
+  if (group.pickable(m.row)) {
+    const at = items.findIndex((i) => i.id === 'move' || i.id === 'moveAll' || i.id === 'delete' || i.id === 'deleteAll')
+    items.splice(at < 0 ? items.length : at, 0, { id: 'select', label: t(n ? 'rowPick.unselect' : 'rowPick.select'), icon: n ? Square : SquareCheck })
+  }
   // the card's detail where nothing hovers: the first command, apart from the row's own
   if (cards.value && noHover.value) {
     items.unshift({ id: 'details', label: detailKey.value === m.key ? t('projectBrowser.cardHideDetails') : t('projectBrowser.cardDetails'), icon: Info })
@@ -1238,6 +1280,9 @@ function onRowContext(e: MouseEvent, r: Row) {
 function runAction(id: string, r: Row) {
   const byKey = !!rowMenu.value?.byKey
   rowMenu.value = null
+  if (id === 'select') { pickRow(r, false, false); return }
+  if (id === 'moveAll') { openGroupMove(); return }
+  if (id === 'deleteAll') { removeGroup(); return }
   if (id === 'details') { detailKey.value = detailKey.value === rowKey(r) ? null : rowKey(r); return }
   switch (id as RowAction) {
     case 'history': runsByKey = byKey; toggleRuns(r.raw); break
@@ -1340,7 +1385,6 @@ const CONFIRM_KEY: Record<Kind, string> = {
   stream: 'projectBrowser.confirmDeleteStreamConsumer',
   connection: 'projectBrowser.confirmDeleteConnection',
 }
-type Deps = 'loading' | 'failed' | 'untracked' | 'shared' | Partial<Record<DependentType, number>>
 const delAsk = ref<{ row: Row; deps: Deps; busy: boolean; after?: () => void } | null>(null)
 const delCancel = ref<HTMLButtonElement | null>(null)
 
@@ -1380,8 +1424,7 @@ async function removeRow(row: Row, after?: () => void) {
     // a slow answer does not leave the key unanswered: the question opens, and names who uses it later
     deps = await Promise.race([depsOf(row), new Promise<null>((done) => setTimeout(done, ASK_AFTER_MS, null))])
     doomed.value.delete(key)
-    const used = deps === null || deps === 'failed' || deps === 'shared' || (typeof deps === 'object' && Object.values(deps).some((n) => n))
-    if (!used) {
+    if (!mayBeUsed(deps)) {
       leaveList(row)
       after?.()
       return
@@ -1427,23 +1470,77 @@ function leaveList(row: Row) {
 }
 
 /** «Used by 2 flows and 1 flow group», or what is known instead. */
-const depsText = computed(() => {
-  const a = delAsk.value
-  if (!a) return ''
-  if (a.deps === 'loading') return t('projectBrowser.depsLoading')
-  if (a.deps === 'failed') return t('projectBrowser.depsFailed')
-  if (a.deps === 'shared') return t('projectBrowser.depsShared')
-  if (a.deps === 'untracked') return t(a.row.kind === 'folder' ? 'projectBrowser.depsFolder' : 'projectBrowser.depsUntracked')
-  const counts = a.deps
+function depsSay(kind: string, deps: Deps): string {
+  if (deps === 'loading') return t('projectBrowser.depsLoading')
+  if (deps === 'failed') return t('projectBrowser.depsFailed')
+  if (deps === 'shared') return t('projectBrowser.depsShared')
+  if (deps === 'untracked') return t(kind === 'folder' ? 'projectBrowser.depsFolder' : 'projectBrowser.depsUntracked')
+  const counts = deps
   const parts = DEPENDENT_TYPES.filter((k) => counts[k]).map((k) => t(`projectBrowser.depKind_${k}`, { n: counts[k] }, counts[k]!))
   if (!parts.length) return t('projectBrowser.depsNone')
   const list = new Intl.ListFormat(String(locale.value), { style: 'long', type: 'conjunction' }).format(parts)
   return t('projectBrowser.depsUsedBy', { list })
+}
+const depsText = computed(() => (delAsk.value ? depsSay(delAsk.value.row.kind, delAsk.value.deps) : ''))
+const depsUsed = computed(() => isUsed(delAsk.value?.deps))
+
+// ── Several rows at once (composables/useRowGroup.ts): `x`, the box in place of a row's icon ──
+const group = useRowGroup<Row>({
+  rows: () => navRows.value,
+  ready: () => state.value !== 'loading',
+  here: currentId,
+  can: (r, what) => rowActions(rowFacts(r)).some((a) => a.id === what),
+  targets: moveTargets,
+  stores: STORES,
+  folderName: (id) => folderName(id),
+  rowEl: (key) => rowEl(key),
+  activate: (key) => { if (byHand()) { quietFocus(key); activeKey.value = key } else activate(key) },
+  rowMotion,
+  leaving: (rows) => { if (rows.some((r) => r.kind === 'flow' && r.id === expandedFlowId.value)) expandedFlowId.value = null },
+  reload: () => loadFolder(currentId.value, { quiet: !loading.value }),
+  treeChanged: () => { loadProjects(); folderPaths.load(true) },
+  depsOf,
+  doomed,
+  trashed: () => { trashVersion.value++ },
 })
-const depsUsed = computed(() => {
-  const d = delAsk.value?.deps
-  return d === 'shared' || !!d && typeof d === 'object' && Object.values(d).some((n) => n)
-})
+// a selection is of what is on the page: another question about it starts again
+watch([q, kindFilter], () => { if (!group.carrying.value) group.clear() })
+function pickRow(r: Row, range: boolean, onRow = true) {
+  group.pick(r, range)
+  // the keyboard carries on from the row whose box was pressed
+  if (onRow) quietFocus(rowKey(r))
+  activeKey.value = rowKey(r)
+}
+/** The focus follows the pointer's work with no ring round it, until a key is pressed there. */
+function quietFocus(key: string) {
+  const el = rowEl(key)?.querySelector<HTMLElement>('.asname:not(.plain)')
+  if (!el) return
+  el.dataset.quietFocus = ''
+  el.focus({ preventScroll: true })
+  const loud = () => { delete el.dataset.quietFocus; el.removeEventListener('blur', loud); el.removeEventListener('keydown', loud) }
+  el.addEventListener('blur', loud)
+  el.addEventListener('keydown', loud)
+}
+function openGroupMove() {
+  if (!group.blocked.value.move) group.choosing.value = true
+}
+/** The bar's list of folders is gone: the keyboard goes back to the rows, unless they have just left. */
+function endGroupMove() {
+  group.choosing.value = false
+  nextTick(() => {
+    if (document.activeElement && document.activeElement !== document.body) return
+    if (group.size.value && activeKey.value) activate(activeKey.value)
+  })
+}
+function moveGroupTo(folder: number) {
+  if (group.rows.value.length === 1) moveRow(group.rows.value[0], folder, true)
+  else group.move(group.rows.value, folder)
+}
+function removeGroup() {
+  if (group.blocked.value.delete) return
+  if (group.rows.value.length === 1) removeRow(group.rows.value[0])
+  else group.remove(group.rows.value)
+}
 
 // something came back from the trash into this folder (or a folder came back): the tree and the
 // open folder's lists are read again
@@ -1803,6 +1900,8 @@ useKeyGroups(() => [{
     [kn.ways({ pc: ['Del'], mac: [kn.chord(kn.mod, kn.backspace)] }), t('exploreKeys.remove')],
     [t('peek.space'), t('peek.key')],
     [t('peek.shiftSpace'), t('peek.into')],
+    [`x · ${t('rowPick.shiftX')}`, t('rowPick.key')],
+    ['Esc', t('rowPick.clear')],
     ['h', t('exploreKeys.history')],
     ['n', t('exploreKeys.new')],
   ] as [string, string][],
@@ -1909,7 +2008,19 @@ function onKey(e: KeyboardEvent) {
       if (!row || !rowActions(rowFacts(row)).some((a) => a.id === 'delete')) return
       e.preventDefault()
       if (e.repeat) return // a key held down would empty the folder, one row after the other
+      if (group.has(rowKey(row))) { removeGroup(); return } // picked: it goes with the others
       removeRow(row)
+      return
+    case 'pick':
+    case 'pickTo':
+      if (!row || !group.pickable(row)) return
+      e.preventDefault()
+      if (!e.repeat) group.pick(row, cmd === 'pickTo')
+      return
+    case 'unpick':
+      if (!group.size.value) return
+      e.preventDefault()
+      group.clear()
       return
     case 'history':
       if (!row || !rowActions(rowFacts(row)).some((a) => a.id === 'history')) return
@@ -2224,7 +2335,7 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
 </script>
 
 <template>
-  <div ref="exploreEl" class="explore">
+  <div ref="exploreEl" class="explore" :class="{ picking: group.size.value, 'pick-soft': group.soft.value }">
     <!-- path + search + the single primary action -->
     <div class="bar">
       <nav class="crumbs" :aria-label="$t('projectBrowser.pathLabel')">
@@ -2447,6 +2558,9 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
         :detail-key="detailKey"
         :peeked-key="peek.key.value"
         :doomed="doomed"
+        :picked="group.keys.value"
+        :pickable="group.pickable"
+        @pick="pickRow"
         @peek="(r: CardRow, detail: number) => { activeKey = `${r.kind}-${r.id}`; peek.toggle(`${r.kind}-${r.id}`, detail === 0) }"
         :expanded-flow-id="expandedFlowId"
         :user-id="user?.id ?? null"
@@ -2506,7 +2620,7 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
             <tr
               :data-key="rowKey(r)"
               tabindex="-1"
-              :class="{ folderrow: r.kind === 'folder', 'k-semantic': r.kind === 'semantic', openable: openable(r), blocked: !!r.locked, active: activeKey === rowKey(r), peeked: peek.key.value === rowKey(r), fresh: freshKey === rowKey(r), doomed: doomed.has(rowKey(r)) }"
+              :class="{ folderrow: r.kind === 'folder', 'k-semantic': r.kind === 'semantic', openable: openable(r), blocked: !!r.locked, active: activeKey === rowKey(r), peeked: peek.key.value === rowKey(r), fresh: freshKey === rowKey(r), doomed: doomed.has(rowKey(r)), picked: group.has(rowKey(r)), pickable: group.pickable(r) }"
               :title="r.locked || undefined"
               :aria-disabled="r.locked ? 'true' : undefined"
               @click="rowClick($event, r)"
@@ -2514,6 +2628,7 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
               @contextmenu="onRowContext($event, r)"
             >
               <td class="rname">
+                <PickBox v-if="renaming !== rowKey(r) && group.pickable(r)" :on="group.has(rowKey(r))" :name="r.name" @pick="(range) => pickRow(r, range)" />
                 <span v-if="renaming === rowKey(r)" class="asname renaming">
                   <component :is="KIND_ICON[r.kind]" :size="15" class="kicon" />
                   <input
@@ -2650,6 +2765,16 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
       <TrashList v-if="seesTrash && state !== 'loading'" :folder="currentId" :can-write="isSuper" :version="trashVersion" @restored="trashRestored" />
     </section>
 
+    <SelectionBar :count="group.size.value" :busy="group.checking.value" @clear="group.clear()">
+      <Select
+        v-if="group.choosing.value" class="movesel" :model-value="null" :options="group.targets.value" searchable auto-open
+        :placeholder="$t('projectBrowser.moveToPlaceholder')" @update:model-value="(v: any) => moveGroupTo(v)" @close="endGroupMove"
+      />
+      <button v-else :aria-disabled="!!group.blocked.value.move || undefined" :class="{ off: group.blocked.value.move }" :title="group.blocked.value.move || undefined" @click="openGroupMove"><FolderInput :size="14" /> {{ $t('rowPick.move') }}</button>
+      <button class="danger" :aria-disabled="!!group.blocked.value.delete || undefined" :class="{ off: group.blocked.value.delete }" :title="group.blocked.value.delete || undefined" @click="removeGroup"><Trash2 :size="14" /> {{ $t('projectBrowser.deleteTitle') }}</button>
+    </SelectionBar>
+    <GroupDelete :ask="group.ask.value" :icons="KIND_ICON" :deps-say="depsSay" :trash-days="trashDays ?? 0" @cancel="group.cancel" @confirm="group.confirm" />
+
     <PeekPanel :item="peek.item.value" :by-key="peek.byKey.value" :running="peekRunning" @close="peek.close" @open="openFromPeek" @run="runFromPeek" />
 
     <RowDrag
@@ -2659,6 +2784,7 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
       :pick="pickDrag"
       :folder-name="folderName"
       @drop="dropDrag"
+      @hand="group.carry"
       @open="openFolder"
       @ahead="(id: number) => readAhead(folderKey(id), () => readFolder(id))"
     />
@@ -3098,6 +3224,10 @@ tr.k-semantic .kicon { color: var(--violet); }
 .danger-solid { display: inline-flex; align-items: center; gap: 6px; background: var(--danger-fill); border-color: var(--danger-fill); color: var(--on-danger); }
 .danger-solid:hover:not(:disabled) { background: var(--danger-fill); filter: brightness(1.08); }
 .rmore { padding: 2px 6px; }
+/* the last row can be scrolled clear of the bar of what is picked */
+.explore.picking { padding-bottom: 72px; }
+.selbar .off { opacity: 0.5; cursor: not-allowed; }
+.selbar .movesel { width: 180px; }
 
 .runsrow td { background: var(--bg-soft); }
 /* the history opening (by pointer): it drops in from just above its row */

@@ -6,9 +6,10 @@ import { reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { errMessage } from '~/composables/useApi'
 import { useApiClient } from '~/composables/useApiClient'
-import { createDeleteQueue, type Deletion } from '~/composables/deleteQueue'
+import { createDeleteQueue, lastTogether, type Deletion } from '~/composables/deleteQueue'
 import { opensObject, waitingDeletes } from '~/composables/deleteRules'
 import { refusedStatus } from '~/composables/optimistic'
+import { byReason, takeTurns } from '~/composables/rowGroup'
 import { useToast } from '~/composables/useToast'
 
 export const UNDO_MS = 6000
@@ -44,7 +45,10 @@ const queue = createDeleteQueue({
   show: (key) => hidden.delete(key),
   settled: (key) => { setTimeout(() => hidden.delete(key), GONE_MS) },
   gone: (e) => refusedStatus(e) === 404,
-  refused: (d, e) => { kit.toast.error(kit.t('pendingDelete.failed', { name: d.name, why: kit.why(e) })) },
+  refused: (d, e) => {
+    if (d.group) return refusedTogether(d.group, d.name, kit.why(e))
+    kit.toast.error(kit.t('pendingDelete.failed', { name: d.name, why: kit.why(e) }))
+  },
   notice: (waiting) => {
     listen(waiting.length > 0)
     if (!waiting.length) {
@@ -52,12 +56,14 @@ const queue = createDeleteQueue({
       noticeId = 0
       return
     }
-    const last = waiting[waiting.length - 1]
-    const many = waiting.length > 1
-    noticeId = kit.toast.show('info', kit.t(many ? 'pendingDelete.many' : 'pendingDelete.one', { n: waiting.length, name: last.name }), {
+    const last = lastTogether(waiting)
+    const many = waiting.length > last.length // more than one gesture
+    const says = last.length > 1 ? 'rowPick.goingMany' : many ? 'pendingDelete.many' : 'pendingDelete.one'
+    const undoes = !many ? 'pendingDelete.undo' : last.length > 1 ? 'rowPick.undoLast' : 'pendingDelete.undoLast'
+    noticeId = kit.toast.show('info', kit.t(says, { n: waiting.length, name: last[0].name }, waiting.length), {
       key: NOTICE,
       ttlMs: UNDO_MS,
-      action: { label: kit.t(many ? 'pendingDelete.undoLast' : 'pendingDelete.undo'), run: undoDelete, keep: true, keys: 'mod+z' },
+      action: { label: kit.t(undoes, { n: last.length }, last.length), run: undoDelete, keep: true, keys: 'mod+z' },
       also: many ? { label: kit.t('pendingDelete.undoAll'), run: undoAll, keep: true } : undefined,
       // closed by hand, or its time is over
       onClose: () => { noticeId = 0; queue.flush() },
@@ -65,14 +71,22 @@ const queue = createDeleteQueue({
   },
 })
 
-function undoDelete() {
-  const d = queue.undo()
-  if (d) kit.toast.say(kit.t('pendingDelete.restored', { name: d.name }))
+function sayBack(back: Deletion[]) {
+  if (back.length === 1) kit.toast.say(kit.t('pendingDelete.restored', { name: back[0].name }))
+  else if (back.length) kit.toast.say(kit.t('pendingDelete.restoredAll', { n: back.length }, back.length))
 }
+const undoDelete = () => sayBack(queue.undo())
+const undoAll = () => sayBack(queue.takeBack())
 
-function undoAll() {
-  const back = queue.takeBack()
-  if (back.length) kit.toast.say(kit.t('pendingDelete.restoredAll', { n: back.length }, back.length))
+// a group has one «no» too: the answers come one by one, and the notice counts them
+const no = new Map<string, { name: string; why: string }[]>()
+let groups = 0
+const turn = takeTurns()
+function refusedTogether(group: string, name: string, why: string) {
+  no.set(group, [...(no.get(group) ?? []), { name, why }])
+  for (const r of byReason(no.get(group)!)) {
+    kit.toast.error(kit.t('rowPick.notDeleted', { n: r.names.length, names: r.names.join(', '), why: r.why }, r.names.length), { key: `${group} ${r.why}` })
+  }
 }
 
 /** An object opened while it waits (the palette, a link, the home page) is not deleted under
@@ -103,6 +117,8 @@ function listen(on: boolean) {
   document[to]('keydown', onKey as EventListener)
 }
 
+export interface DeleteLater { kind: string; id: number; name: string; back?: (refused?: boolean) => void; done?: () => void }
+
 export function usePendingDelete() {
   const toast = useToast()
   const { t } = useI18n()
@@ -113,21 +129,26 @@ export function usePendingDelete() {
     useRouter().afterEach((to) => { if (queue.waiting().length) opened(to.fullPath) })
   }
 
-  /** Takes the object off the lists and deletes it once the time to take it back is over. */
-  function deleteLater(d: { kind: string; id: number; name: string; back?: (refused?: boolean) => void; done?: () => void }) {
+  /** Takes the object off the lists and deletes it once the time to take it back is over. Several
+   *  given together have one notice and one «Undo». */
+  function deleteLater(...some: DeleteLater[]) {
     kit = mine
     madeAt = window.location.pathname
-    const path = `/${PATHS[d.kind]}/${d.id}`
-    const item: Deletion = {
-      key: `${d.kind}-${d.id}`,
-      kind: d.kind,
-      id: d.id,
-      name: d.name,
-      send: (leaving) => mine.apiFetch(path, { method: 'DELETE', keepalive: leaving }),
-      back: d.back,
-      done: d.done,
-    }
-    queue.add(item)
+    const group = some.length > 1 ? `group ${++groups}` : undefined
+    queue.add(...some.map((d): Deletion => {
+      const ask = (leaving: boolean) => mine.apiFetch(`/${PATHS[d.kind]}/${d.id}`, { method: 'DELETE', keepalive: leaving })
+      return {
+        key: `${d.kind}-${d.id}`,
+        kind: d.kind,
+        id: d.id,
+        name: d.name,
+        group,
+        // the page is going: there is no waiting for a turn
+        send: (leaving) => (group && !leaving ? turn(() => ask(false)) : ask(leaving)),
+        back: d.back,
+        done: d.done,
+      }
+    }))
   }
 
   return { deleteLater }
