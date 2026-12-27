@@ -9,4 +9,12 @@ export default {
     awayHint: 'Vai dove lavora l’assistente, e seguilo',
     show: 'Mostra «{name}» sul canvas',
   },
+  // the tests of the flow, on the nodes they check
+  testMarks: {
+    of: '{n} di {of}',
+    failed: 'Test non passati su «{name}»: {tests}. Apri il primo nell’elenco',
+    moreRules: 'e un’altra regola | e altre {n} regole',
+    moreTests: 'e un altro test | e altri {n} test',
+    show: 'Mostra «{name}» sul canvas',
+  },
 }

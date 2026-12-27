@@ -9,4 +9,12 @@ export default {
     awayHint: 'Aller là où l’assistant travaille, et le suivre',
     show: 'Montrer « {name} » sur le canevas',
   },
+  // the tests of the flow, on the nodes they check
+  testMarks: {
+    of: '{n} sur {of}',
+    failed: 'Tests échoués sur « {name} » : {tests}. Ouvrir le premier dans la liste',
+    moreRules: 'et une autre règle | et {n} autres règles',
+    moreTests: 'et un autre test | et {n} autres tests',
+    show: 'Montrer « {name} » sur le canevas',
+  },
 }

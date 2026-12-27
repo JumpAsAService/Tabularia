@@ -3,9 +3,9 @@
 // checked, what its result must be), their last outcome, «New test», «Run the tests». The editor
 // hands in what only it knows: the nodes, how to read a source's first rows, and how to compute a
 // node's result over a test's rows (to take it as the expected result).
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { CheckCircle2, XCircle, Play, Plus, Pencil, Trash2, LoaderCircle, Save } from 'lucide-vue-next'
+import { CheckCircle2, XCircle, LocateFixed, Play, Plus, Pencil, Trash2, LoaderCircle, Save } from 'lucide-vue-next'
 import HelpMark from '~/components/ui/HelpMark.vue'
 import Select from '~/components/ui/Select.vue'
 import { errMessage } from '~/composables/useApi'
@@ -16,6 +16,7 @@ import { rowKey } from '~/composables/rowKeys'
 import {
   useFlows, type FlowTestOut, type TestExpected, type TestOutcome, type TestRule, type TestRuleKind, type TestSourceRows,
 } from '~/composables/useFlows'
+import type { TestsOnCanvas } from '~/composables/useTestMarks'
 import { MAX_TEST_ROWS, draftToRule, emptyDraft, ruleToDraft, ruleSummary, type RuleDraft } from '~/composables/flowTests'
 
 const props = defineProps<{
@@ -36,7 +37,10 @@ const props = defineProps<{
   refreshKey?: number
   /** the tests run on the SAVED draft: saves what the canvas has first; false = it could not, so nothing goes on */
   beforeRun?: () => Promise<boolean>
+  /** what the canvas shows of the tests, on the nodes they check. Not events: an answer may come once this panel is closed */
+  canvas: TestsOnCanvas
 }>()
+const emit = defineEmits<{ (e: 'reveal', node: string): void }>()
 
 const { t } = useI18n()
 const flowsApi = useFlows()
@@ -79,15 +83,19 @@ async function run(testId?: number) {
   running.value = testId ?? 'all'
   try {
     if (props.beforeRun && !(await props.beforeRun())) return // the draft is not saved: the tests would run on an older one
+    props.canvas.ask(tests.value.filter((x) => testId === undefined || x.id === testId).map((x) => ({ id: x.id, node: x.node_id })))
     const out = await flowsApi.runTests(props.flowId, testId)
     adopt(out)
     // top to bottom, as the list is; past the tenth they come with it
     const ran = new Set(out.map((o) => o.test_id))
-    told.value = new Map(tests.value.filter((x) => ran.has(x.id)).map((x, i) => [x.id, Math.min(i, 9)]))
+    const inOrder = tests.value.filter((x) => ran.has(x.id))
+    told.value = new Map(inOrder.map((x, i) => [x.id, Math.min(i, 9)]))
+    props.canvas.tell(inOrder.map((x) => ({ id: x.id, node: x.node_id, outcome: x.last_outcome!, turn: told.value.get(x.id)! })))
     const failed = out.filter((o) => !o.passed).length
     if (failed) toast.error(t('flowTests.someFailed', { n: failed }, failed))
     else toast.success(t('flowTests.allPassed', { n: out.length }, out.length))
   } catch (e) {
+    props.canvas.tell([])
     toast.error(errMessage(e))
   } finally {
     running.value = null
@@ -97,6 +105,22 @@ async function run(testId?: number) {
 const told = ref(new Map<number, number>())
 const open = ref<number | null>(null) // the test whose outcome is shown rule by rule
 const outcomeOf = (x: FlowTestOut) => x.last_outcome
+
+// ── On the canvas: the node of the test under the pointer, or under the focus ──
+const onCanvas = (x: FlowTestOut) => props.nodes.some((n) => n.id === x.node_id)
+const point = (x: FlowTestOut | null, atOnce = false) => props.canvas.point(x && onCanvas(x) ? x.node_id : null, atOnce)
+onBeforeUnmount(() => point(null))
+// a sign of the canvas was pressed: its test, open, with the focus on it
+const list = ref<HTMLElement | null>(null)
+watch([() => props.canvas.look.value, () => tests.value.length], async ([look]) => {
+  if (!look || !tests.value.some((x) => x.id === look.id)) return
+  props.canvas.look.value = null
+  open.value = look.id
+  await nextTick()
+  const row = list.value?.querySelector<HTMLElement>(`[data-test="${look.id}"]`)
+  row?.scrollIntoView({ block: 'nearest' })
+  row?.querySelector<HTMLElement>('.ft-name')?.focus({ preventScroll: true })
+}, { immediate: true })
 
 // ── The form ─────────────────────────────────────────────────────────────
 type ExpectedMode = 'keep' | 'take' | 'clear'
@@ -169,6 +193,7 @@ async function save() {
     } else if (f.expectedMode === 'clear' && saved.expected) {
       saved = await flowsApi.updateTest(saved.id, { clear_expected: true })
     }
+    props.canvas.forget(saved.id) // what it said was of the test as it was
     const at = tests.value.findIndex((x) => x.id === saved.id)
     if (at >= 0) tests.value[at] = saved
     else tests.value.push(saved)
@@ -185,6 +210,7 @@ async function remove(x: FlowTestOut) {
   if (!(await confirmAction(t('flowTests.confirmDelete', { name: x.name }), 'delete'))) return
   try {
     await flowsApi.deleteTest(x.id)
+    props.canvas.forget(x.id)
     tests.value = tests.value.filter((v) => v.id !== x.id)
     if (form.value?.id === x.id) form.value = null
   } catch (e) {
@@ -285,8 +311,11 @@ const canChange = computed(() => !props.readOnly && props.flowId !== null)
         </div>
       </form>
 
-      <ul v-if="tests.length" class="ft-list">
-        <li v-for="x in tests" :key="x.id" class="ft-item" :class="{ bad: outcomeOf(x) && !outcomeOf(x)!.passed }" data-testid="flow-tests-item">
+      <ul v-if="tests.length" ref="list" class="ft-list">
+        <li
+          v-for="x in tests" :key="x.id" class="ft-item" :class="{ bad: outcomeOf(x) && !outcomeOf(x)!.passed }" data-testid="flow-tests-item" :data-test="x.id"
+          @pointerenter="point(x)" @pointerleave="point(null)" @focusin="point(x, true)" @focusout="point(null)"
+        >
           <div class="ft-row">
             <button type="button" class="ft-name" :aria-expanded="open === x.id" @click="open = open === x.id ? null : x.id">
               <CheckCircle2 v-if="outcomeOf(x)?.passed" :key="`ok ${x.last_run_at}`" :size="15" class="ok" :class="{ told: told.has(x.id) }" :style="{ '--turn': told.get(x.id) }" aria-hidden="true" />
@@ -297,6 +326,7 @@ const canChange = computed(() => !props.readOnly && props.flowId !== null)
               <span class="ft-state">{{ !outcomeOf(x) ? $t('flowTests.neverRun') : outcomeOf(x)!.passed ? $t('flowTests.passed') : $t('flowTests.failed') }}<template v-if="x.last_run_at"> · {{ fmt.dateTime(x.last_run_at) }}</template></span>
             </button>
             <span class="ft-actions">
+              <button v-if="onCanvas(x)" class="ft-icon" data-testid="flow-tests-show" :aria-label="$t('testMarks.show', { name: nodeLabel(x.node_id) })" :title="$t('testMarks.show', { name: nodeLabel(x.node_id) })" @click="emit('reveal', x.node_id)"><LocateFixed :size="14" aria-hidden="true" /></button>
               <button class="ft-icon" :disabled="running !== null" :aria-label="$t('flowTests.runOne')" :title="$t('flowTests.runOne')" @click="run(x.id)">
                 <LoaderCircle v-if="running === x.id" :size="14" class="spin" aria-hidden="true" /><Play v-else :size="14" aria-hidden="true" />
               </button>

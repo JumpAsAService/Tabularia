@@ -71,6 +71,8 @@ import { computeAutoLayout } from '~/composables/useFlowLayout'
 import { useRunSteps } from '~/composables/useRunSteps'
 import { nodeOfRun } from '~/composables/flowRunSteps'
 import { useAssistantSketch } from '~/composables/useAssistantSketch'
+import TestMarks from '~/components/ui/TestMarks.vue'
+import { useTestMarks } from '~/composables/useTestMarks'
 import { useSketchWords } from '~/composables/useSketchWords'
 import { useCanvasCamera } from '~/composables/useCanvasCamera'
 import { viewOn } from '~/composables/canvasCamera'
@@ -1210,9 +1212,11 @@ async function confirmPublish(force = false) {
   if (flowId.value === null || publishing.value) return
   if (force && !forceReason.value.trim()) return
   publishing.value = true
+  const draft = savedSnap.value // what the tests run on
   try {
     const f = await flowsApi.publishFlow(flowId.value, publishMessage.value, force ? forceReason.value : '')
     testsRefresh.value++
+    testsOnCanvas.published(force)
     serverFlow = f
     adoptPublishState(f)
     publishOpen.value = false
@@ -1225,6 +1229,7 @@ async function confirmPublish(force = false) {
     if (refusal) {
       publishRefused.value = refusal // the window stays open and says what failed
       testsRefresh.value++
+      void testsOnCanvas.refused(refusal.tests, draft, () => publishOpen.value)
     }
     else toast.error(errMessage(e))
   } finally {
@@ -4248,6 +4253,21 @@ function fail(ends: string[], error: string | null | undefined) {
   const token = pollToken
   setTimeout(() => { if (token === pollToken) mark() }, going.at(id))
 }
+// The tests on the nodes they check (composables/useTestMarks.ts); the light of those that fail is one, over all that leads to them
+const testsOnCanvas = useTestMarks({
+  saved: () => savedSnap.value, now: currentSnap, tests: () => flowsApi.listTests(flowId.value!),
+  light: (ids) => {
+    const nodes = getNodes.value.map((n) => ({ id: n.id, position: n.position, parentNode: n.parentNode }))
+    const along = new Set(ids.flatMap((id) => [...upstreamEdgeIds(nodes, chainEdges(), id)]))
+    // the edges alone: a node on the way has not failed
+    return waveAlong(getEdges.value.filter((e) => along.has(e.id)), 'var(--danger)', nodes.map((n) => n.id))?.at ?? null
+  },
+})
+watch(publishOpen, (open) => { if (!open) testsOnCanvas.uncovered() })
+function openTest(id: number) {
+  testsOnCanvas.look.value = { id }
+  viewTab.value = 'tests'
+}
 /** Opened from «Go to the failed node», said on another page: that step is marked, chosen and in view. */
 function pointAtFailure() {
   const led = failureLed.value
@@ -4763,6 +4783,7 @@ async function pollTask(id: string) {
           <LinkThread :link="link" :name="nodeName" :kind="inputKind" />
           <AssistantSketch :sketch="assistantSketch" :words="sketchWords" />
           <RunSteps :run="runSteps" />
+          <TestMarks :tests="testsOnCanvas" :name="nodeName" @open="openTest" />
         </template>
         <template #node-source="props">
           <SourceNode :id="props.id" :data="props.data" />
@@ -5189,6 +5210,8 @@ async function pollTask(id: string) {
           :read-result="readTestResult"
           :refresh-key="testsRefresh"
           :before-run="saveBeforeTests"
+          :canvas="testsOnCanvas"
+          @reveal="(id: string) => revealNode(id, !byHand())"
         />
         <ChartPanel v-else :columns="preview?.columns ?? []" :query="chartQuery" />
       </div>

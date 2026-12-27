@@ -9,4 +9,12 @@ export default {
     awayHint: 'Go where the assistant is working, and follow it',
     show: 'Show “{name}” on the canvas',
   },
+  // the tests of the flow, on the nodes they check
+  testMarks: {
+    of: '{n} of {of}',
+    failed: 'Tests failed on “{name}”: {tests}. Open the first one in the list',
+    moreRules: 'and one more rule | and {n} more rules',
+    moreTests: 'and one more test | and {n} more tests',
+    show: 'Show “{name}” on the canvas',
+  },
 }

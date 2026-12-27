@@ -9,4 +9,12 @@ export default {
     awayHint: 'Ir adonde trabaja el asistente y seguirlo',
     show: 'Mostrar «{name}» en el lienzo',
   },
+  // the tests of the flow, on the nodes they check
+  testMarks: {
+    of: '{n} de {of}',
+    failed: 'Pruebas fallidas en «{name}»: {tests}. Abrir la primera en la lista',
+    moreRules: 'y otra regla | y otras {n} reglas',
+    moreTests: 'y otra prueba | y otras {n} pruebas',
+    show: 'Mostrar «{name}» en el lienzo',
+  },
 }
