@@ -110,6 +110,7 @@ func run(log *slog.Logger) error {
 	waitJobs := func() {}
 	if cfg.Jobs.Works() {
 		waitJobs = jobs.Start(jobsCtx, api.Jobs(deps))
+		defer serveMetrics(cfg.MonitoringMetricsListen, api.Metrics(deps), log)()
 	}
 	srv := &http.Server{
 		Addr:              cfg.Listen,

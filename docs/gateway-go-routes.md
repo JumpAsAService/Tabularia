@@ -620,7 +620,7 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | DELETE | `/admin/workers/{kind}/scaling` | `give_back` | **Go** |
 | PUT | `/admin/workers/{kind}/scaling` | `scala` | **Go** |
 
-## Go only (151)
+## Go only (157)
 
 | Method | Path | Served by |
 |---|---|---|
@@ -652,6 +652,7 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | POST | `/admin/models/{group_id}/enable` | **Go** |
 | POST | `/admin/models/{group_id}/rebuild` | **Go** |
 | PUT | `/admin/models/{group_id}/settings` | **Go** |
+| GET | `/admin/monitoring` | **Go** |
 | PATCH | `/admin/scripting/environments/{environment_id}/versions/{version_id}` | **Go** |
 | GET | `/admin/share-links` | **Go** |
 | PUT | `/admin/share-links/settings` | **Go** |
@@ -722,6 +723,8 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | POST | `/projects/{project_id}/flows/import/plan` | **Go** |
 | GET | `/projects/{project_id}/semantic-models` | **Go** |
 | POST | `/projects/{project_id}/semantic-models` | **Go** |
+| POST | `/projects/{project_id}/semantic-models/import` | **Go** |
+| POST | `/projects/{project_id}/semantic-models/import/plan` | **Go** |
 | GET | `/projects/{project_id}/stream-consumers` | **Go** |
 | POST | `/projects/{project_id}/stream-consumers` | **Go** |
 | GET | `/semantic-models` | **Go** |
@@ -731,6 +734,7 @@ Python gateway as FastAPI serves it, and whether the Go gateway answers it
 | GET | `/semantic-models/{model_id}/ask-as` | **Go** |
 | POST | `/semantic-models/{model_id}/check` | **Go** |
 | POST | `/semantic-models/{model_id}/duplicate` | **Go** |
+| GET | `/semantic-models/{model_id}/export` | **Go** |
 | POST | `/semantic-models/{model_id}/publish` | **Go** |
 | GET | `/semantic-models/{model_id}/publish-impact` | **Go** |
 | POST | `/semantic-models/{model_id}/query` | **Go** |

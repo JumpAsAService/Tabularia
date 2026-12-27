@@ -181,3 +181,26 @@ func TestTheSemanticPreviewIsOffByDefaultAndTheEnvironmentSwitchesItOn(t *testin
 		t.Errorf("switched on: %v %v", c.Admin.SemanticPreview, c.PanelEnv["semantic.preview_enabled"])
 	}
 }
+
+func TestTheMonitoringSettings(t *testing.T) {
+	load := func(vars map[string]string) (*Config, error) {
+		vars["SECURITY__FERNET_KEY"] = "k"
+		return Load(env(vars))
+	}
+	c, err := load(map[string]string{})
+	if err != nil || c.MonitoringQueryURL != nil || c.MonitoringMetricsListen != "" || c.MonitoringExtraNamespaces != nil {
+		t.Fatalf("off by default: %v %+v", err, c)
+	}
+	c, err = load(map[string]string{"MONITORING__QUERY_URL": "https://ann:s3cret@store:8428/select/0/prometheus/",
+		"MONITORING__METRICS_LISTEN": ":9464", "MONITORING__EXTRA_NAMESPACES": "databases, ,storage"})
+	if err != nil || c.MonitoringQueryURL.Host != "store:8428" || c.MonitoringMetricsListen != ":9464" ||
+		strings.Join(c.MonitoringExtraNamespaces, "|") != "databases|storage" {
+		t.Fatalf("%v %+v", err, c)
+	}
+	for _, bad := range []string{"store:8428", "ftp://ann:s3cret@store", "http://ann:s3cret@store:x/"} {
+		_, err := load(map[string]string{"MONITORING__QUERY_URL": bad})
+		if err == nil || !strings.Contains(err.Error(), "MONITORING__QUERY_URL") || strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}

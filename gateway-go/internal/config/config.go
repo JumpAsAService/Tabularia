@@ -64,6 +64,14 @@ type Config struct {
 	// the host's memory badge (/system/memory)
 	NodeExporterURL                    string
 	MonitoringTimeout, MonitoringCache float64
+	// Administration → Monitoring (docs/specs/monitoring.md), read by loadMonitoring:
+	// MONITORING__QUERY_URL, the Prometheus-compatible store its page is drawn from (nil: off);
+	// MONITORING__METRICS_LISTEN, where a process that does the background work publishes its
+	// metrics (empty: nowhere); MONITORING__EXTRA_NAMESPACES, the namespaces it measures besides
+	// Tabularia's own
+	MonitoringQueryURL        *url.URL
+	MonitoringMetricsListen   string
+	MonitoringExtraNamespaces []string
 
 	// SCRIPTS__ENABLED, SCRIPTS__NAMESPACE, SCRIPTS__REGISTRY: whether the scripting
 	// environments can be built here (script_builds.disabled_reason)
@@ -184,6 +192,7 @@ func Load(env Env) (*Config, error) {
 	}
 	c.Admin = loadAdmin(&r)
 	c.Jobs = loadJobs(&r)
+	loadMonitoring(&r, c)
 	c.DataAPI = loadDataAPI(&r)
 	c.PanelEnv = loadPanelEnv(&r)
 	c.KubernetesTokenFile = r.str("KUBERNETES__TOKEN_FILE", "/var/run/secrets/kubernetes.io/serviceaccount/token")
@@ -223,6 +232,22 @@ func Load(env Env) (*Config, error) {
 		return nil, fmt.Errorf("configuration: %s", strings.Join(r.problems, "; "))
 	}
 	return c, nil
+}
+
+// loadMonitoring reads what Administration → Monitoring needs: where the orchestrator publishes
+// its metrics and what it measures, and the store the page is drawn from.
+func loadMonitoring(r *reader, c *Config) {
+	c.MonitoringMetricsListen = strings.TrimSpace(r.str("MONITORING__METRICS_LISTEN", ""))
+	c.MonitoringExtraNamespaces = splitList(r.str("MONITORING__EXTRA_NAMESPACES", ""))
+	if store := strings.TrimSpace(r.str("MONITORING__QUERY_URL", "")); store != "" {
+		u, err := url.Parse(store)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			// the value is not repeated: it may hold a password
+			r.fail("MONITORING__QUERY_URL", "is not an http or https address")
+			return
+		}
+		c.MonitoringQueryURL = u
+	}
 }
 
 // DSN is the database's address alone, for a process that reads nothing else of the

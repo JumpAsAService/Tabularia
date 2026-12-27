@@ -61,8 +61,8 @@ SFTP, S3, APIs, SharePoint) belong to each connection, encrypted with
 | [Gateway](#gateway) | 182 |
 | [Engine and workers](#engine-and-workers) | 116 |
 | [Frontend](#frontend) | 7 |
-| [Compose and Helm only](#compose-and-helm-only) | 68 |
-| **Total** | **380** |
+| [Compose and Helm only](#compose-and-helm-only) | 71 |
+| **Total** | **383** |
 
 ## Before production
 
@@ -705,7 +705,7 @@ sets them in the `frontend` service itself, not from `.env`.
 | `NUXT_GATEWAY_INTERNAL_URL` | `http://gateway:8000` in the production image | set by the chart (the gateway's Service) | The gateway's address inside the installation, read by the frontend's server only (never by the browser): a share link's page asks it whether, and by which sites, it may be framed, and writes its `frame-ancestors`. Empty: share links with a password work, embeddable ones do not open. |
 | `NUXT_PUBLIC_API_BASE` | `http://localhost:8000` | `frontend.publicApiBase` | The gateway's URL as the browser calls it: `/api` when one host serves interface and API, or a full URL on another host. |
 | `NUXT_PUBLIC_BUCKET` | `data-prep` | `externalServices.storage.bucket` | Default bucket; must match `STORAGE__BUCKET`. |
-| `NUXT_PUBLIC_GRAFANA_URL` | empty | `frontend.publicGrafanaUrl` | Grafana as the browser reaches it, embedded in the Monitoring tab (administrators only). Optional. |
+| `NUXT_PUBLIC_GRAFANA_URL` | empty | `frontend.publicGrafanaUrl` | Grafana as the browser reaches it: a link in **Administration → Monitoring**, for administrators; the page embeds it when no store is set (`MONITORING__QUERY_URL`). Optional. |
 | `NUXT_PUBLIC_SOURCE_URL` | `https://github.com/JumpAsAService/Tabularia` | `frontend.publicSourceUrl` | Where **Source code** in the settings menu leads. Empty: the project's repository. If you offer a changed version to others over a network, the AGPL asks you to offer them its source: point this at it. |
 | `NUXT_PUBLIC_DOCS_URL` | `https://tabularia.org/docs` | `frontend.publicDocsUrl` | Where the interface's help marks (the **?** beside a choice) send for the guide: a page's address is this plus its path. Empty: the project's public guide. Point it at your own copy of the guide where people cannot reach the public one. |
 | `NUXT_PUBLIC_NOTEBOOKS_ORIGIN` | empty | from `scripts.notebooks.host` | The notebooks' own address, the gateway's `NOTEBOOKS__ORIGIN`: the pages' Content-Security-Policy lets them show the notebooks' apps and editors from it. |
@@ -721,6 +721,7 @@ containers.
 | `WITH_MSSQL` | `false` | Compose (build argument) | Build argument: `true` adds Microsoft's SQL Server driver to the backend image you build. Not in the published images, for licensing reasons: see [SQL Server](sqlserver.md). |
 | `BACKEND_MEM_LIMIT` | `4g` | Compose (`infrastructure/.env`) | Memory ceiling of the engine API container. |
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1` | Compose (`infrastructure/.env`), read by the gateway's server | uvicorn's own variable: the addresses (comma-separated, networks allowed) from which the gateway believes `X-Forwarded-For`. From anyone else the header is ignored and the client is the connection's address, which is what the sign-in throttle, the sessions and the audit log record. Behind your own reverse proxy put its address here; never `*` while the gateway's port is reachable by others, or anyone can choose the address they sign in from. On Kubernetes the chart sets it from `gateway.trustedProxies`. |
+| `MONITORING__QUERY_URL` | `http://victoriametrics:8428` | Compose (set on the gateway), Helm (`monitoring.enabled` or `monitoring.queryUrl`) | The Prometheus-compatible store Administration → Monitoring is drawn from, up to and not including `/api/v1/` ([Monitoring](integrations/monitoring.md)). Only the gateway asks it, never the browser. `https://user:password@…` works; the address is not kept as a secret. Empty = the page has no history to show. |
 | `WORKER_MEM_LIMIT` | `6g` | Compose (`infrastructure/.env`) | Memory ceiling of the run worker. Keep the sum of the ceilings below the machine's RAM; the per-process cap is derived from it. |
 | `PREVIEW_WORKER_CONCURRENCY` | `4` | Compose (`infrastructure/.env`) | Processes of the preview worker (its `CELERY__WORKER_CONCURRENCY`). The per-process memory cap is the ceiling divided by this. |
 | `PREVIEW_WORKER_MEM_LIMIT` | `4g` | Compose (`infrastructure/.env`) | Memory ceiling of the preview worker. |
@@ -732,6 +733,8 @@ containers.
 | `SAMPLES_SCALE` | `small` | Compose (`infrastructure/.env`) | Size of the sample data: `small` (seconds, fits a laptop), `medium`, `robust` (42M order lines, minutes and a few GB), `massive` (a billion CRM activities in ClickHouse, a couple of hours and about 50 GB free). Generated once; `robusta`, `robust`'s earlier name, is still accepted. |
 | `SAMPLES_ENGINE` | empty | Compose (`infrastructure/.env`) | Engine of the sample flows. Empty = the first one the policy allows, DuckDB first then Polars. |
 | `SAMPLES_RUN_FLOWS` | `true` | Compose (`infrastructure/.env`) | Run the sample flows once at initialisation, so their outputs and views exist. |
+| `MONITORING__METRICS_LISTEN` | empty | Compose (set on the gateway), Helm (set on the orchestrator) | Where the process that does the background work (`APP__ROLE` `orchestrator` or `all`) publishes `GET /metrics`, for that store to collect: memory and CPU by component, jobs, workers, runs. The chart and the Compose stack set `:9464`. It asks for no sign-in: a port of its own, not to be published. Empty = off. |
+| `MONITORING__EXTRA_NAMESPACES` | empty | Helm (`monitoring.extraNamespaces`) | On Kubernetes, other namespaces whose pods are measured besides Tabularia's own: a database, a storage or a ClickHouse installed next to it. The orchestrator's account needs the right to read their pods; the chart gives it. |
 | `MALLOC_ARENA_MAX` | `2` | Compose and Helm (set on the engine containers) | glibc's variable, set to 2 on the engine containers: one memory arena per thread inflates the resident memory of Polars and Arrow thread pools. |
 | `KUBERNETES__MAINTENANCE_WORKER_DEPLOYMENT` | empty | Helm chart | Deployment of the maintenance worker, shown in the panel; its one pod is not adjustable. |
 | `DATA_API__NAMESPACE` | the scripts' namespace | Helm chart | Where the orchestrator runs the data APIs' pods and keeps their objects (Deployment, Service, Secret, Ingress, NetworkPolicy, PodDisruptionBudget, autoscaler). Empty: `SCRIPTS__NAMESPACE`. The chart gives the orchestrator, and it only, the rights there. |
