@@ -8,7 +8,7 @@
 // The kinds past the first six (combo, waterfall, funnel, heatmap, KPI, gauge, bullet) are
 // drawn by composables/chartKinds.ts, which the chat's chart shares; their look follows
 // the reports' presets.
-import { ref, computed, watch, h, toRaw, type FunctionalComponent, type VNode } from 'vue'
+import { ref, shallowRef, computed, watch, h, toRaw, type FunctionalComponent, type VNode } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useFormat } from '~/composables/useFormat'
 import { use } from 'echarts/core'
@@ -36,6 +36,9 @@ import { errMessage } from '~/composables/useApi'
 import { AGG_LABELS } from '~/composables/useFlowModel'
 import { useChartTheme } from '~/composables/useChartTheme'
 import KpiCard from '~/components/ui/KpiCard.vue'
+import RunLine from '~/components/ui/RunLine.vue'
+import { BIRTH_MS, bornOnArrival, seriesLeftOut } from '~/composables/chartSnapshot'
+import { reducedMotion } from '~/composables/useNodeSlide'
 import { draggedField, endFieldDrag, fieldDragOf } from '~/composables/fieldDrag'
 import {
   PALETTE,
@@ -246,24 +249,32 @@ watch(chartType, (kind) => {
   }
 })
 
-const rows = ref<Record<string, any>[]>([])
-const spark = ref<Spark | null>(null) // the KPI's trend
-const pieTotals = ref<PieTotals | null>(null) // the pie's every category, for «Other» and those left out
-// What the rows are made of. Moving to a kind that reads other columns, the rows of the
-// one before are not drawn by it (a bar's first category as a gauge's number) while the
-// new ones are on their way; between kinds of the same shape (bars → lines) the chart
-// stays up and changes when they arrive, as it always did.
-const shapeOf = (kind: ChartType) =>
-  kind === 'gauge' || kind === 'kpi' ? 'one' : kind === 'scatter' ? 'points' : kind === 'heatmap' ? 'grid'
-    : kind === 'combo' || kind === 'bullet' ? 'two' : 'one-measure'
-const rowsShape = ref('')
-const drawable = computed(() => rows.value.length > 0 && rowsShape.value === shapeOf(chartType.value))
-// the query answered, with no row (the filters leave none): «No data», not «choose the columns»
-const noRows = computed(() => !rows.value.length && rowsShape.value === shapeOf(chartType.value))
+// What is on screen: the question that was asked and what was answered, together. The drawing reads
+// these and never the controls, which may already say something else while the new rows are on
+// their way (a line's first rows drawn as a pie's slices were slices that never existed).
+interface Question {
+  type: ChartType
+  x: string
+  by: string // empty where the kind is not stratified
+  func: string
+  y: string
+  xFunc: string
+  xNum: string
+  yFunc: string
+  yNum: string
+  topN: number
+  func2: string
+  y2: string
+}
+interface Drawn extends Question {
+  rows: Record<string, any>[]
+  spark: Spark | null // the KPI's trend
+  totals: PieTotals | null // the pie's every category, for «Other» and those left out
+  born: boolean // grows from its own zero: a kind just chosen with the pointer
+}
+const drawn = shallowRef<Drawn | null>(null)
 const loading = ref(false)
 const error = ref('')
-const droppedSeries = ref(0) // series past the palette's 5 slots
-const capped = ref(false) // the heatmap got only its largest cells
 
 const HEAT_CELLS = 1000
 const SPARK_POINTS = 24
@@ -277,40 +288,51 @@ const ONE_GROUP: Operation = { type: 'compute', params: { columns: [{ name: ALL,
 // coming back AFTER the newest, would write "error" and empty the rows above the chart
 // just drawn.
 let refreshSeq = 0
+// the kind the pointer chose, until its drawing arrives
+let picked: ChartType | null = null
+const askedNow = (): Question => ({
+  type: chartType.value, x: xCol.value, by: supportsBy.value ? byCol.value : '', func: func.value, y: yCol.value,
+  xFunc: xFunc.value, xNum: xNumCol.value, yFunc: yFunc.value, yNum: yNumCol.value, topN: topN.value,
+  func2: func2.value, y2: y2Col.value,
+})
+function arrive(q: Question, rows: Record<string, any>[], spark: Spark | null = null, totals: PieTotals | null = null) {
+  const born = !!import.meta.client && bornOnArrival({
+    from: drawn.value?.type ?? null, to: q.type, picked, rows: rows.length, reduced: reducedMotion(),
+  })
+  picked = null
+  drawn.value = { ...q, rows, spark, totals, born }
+}
 async function refresh() {
   const seq = ++refreshSeq
-  const shape = shapeOf(chartType.value)
+  const q = askedNow()
   error.value = ''
-  droppedSeries.value = 0
-  capped.value = false
   if ((!xCol.value && !isOne.value) || (needsY.value && !yCol.value) || (isScatter.value && (!xNumCol.value || !yNumCol.value)) ||
       (chartType.value === 'heatmap' && !byCol.value) || (needsY2.value && !y2Col.value)) {
     // incomplete configuration: the query in flight (if any) has an old seq and would no
     // longer turn the spinner off — it is turned off here, and the rows do not stay stale
     loading.value = false
-    rows.value = []
-    rowsShape.value = ''
-    spark.value = null
+    drawn.value = null
+    picked = null
     return
   }
   loading.value = true
   try {
     if (isOne.value) {
-      await refreshOne(seq, shape)
+      await refreshOne(seq, q)
       return
     }
-    const by = supportsBy.value && byCol.value ? [byCol.value] : []
+    const by = q.by ? [q.by] : []
     let ops: Operation[]
-    if (isScatter.value) {
+    if (q.type === 'scatter') {
       // every point = a group; X and Y = two aggregations over the whole dataset
       ops = [
         {
           type: 'group_by',
           params: {
-            by: [xCol.value, ...by],
+            by: [q.x, ...by],
             aggregations: [
-              { column: xNumCol.value, func: xFunc.value, alias: '__x' },
-              { column: yNumCol.value, func: yFunc.value, alias: '__y' },
+              { column: q.xNum, func: q.xFunc, alias: '__x' },
+              { column: q.yNum, func: q.yFunc, alias: '__y' },
             ],
           },
         },
@@ -318,17 +340,17 @@ async function refresh() {
         { type: 'limit', params: { n: 1000 } },
       ]
     } else {
-      const aggCol = yCol.value || xCol.value
-      const aggregations = [{ column: aggCol, func: func.value, alias: '__value' }]
-      if (usesY2.value) aggregations.push({ column: y2Col.value || xCol.value, func: func2.value, alias: '__value2' })
+      const aggCol = q.y || q.x
+      const aggregations = [{ column: aggCol, func: q.func, alias: '__value' }]
+      if (usesY2.value) aggregations.push({ column: q.y2 || q.x, func: q.func2, alias: '__value2' })
       // the sequences go along their X; the rest from the largest
-      const alongX = ['line', 'area', 'combo', 'waterfall'].includes(chartType.value)
+      const alongX = ['line', 'area', 'combo', 'waterfall'].includes(q.type)
       ops = [
-        { type: 'group_by', params: { by: [xCol.value, ...by], aggregations } },
+        { type: 'group_by', params: { by: [q.x, ...by], aggregations } },
         alongX
-          ? { type: 'sort', params: { by: xCol.value, descending: false } }
+          ? { type: 'sort', params: { by: q.x, descending: false } }
           : { type: 'sort', params: { by: '__value', descending: true } },
-        { type: 'limit', params: { n: chartType.value === 'heatmap' ? HEAT_CELLS : by.length ? 1000 : Math.max(topN.value, 1) } },
+        { type: 'limit', params: { n: q.type === 'heatmap' ? HEAT_CELLS : by.length ? 1000 : Math.max(q.topN, 1) } },
       ]
     }
     const res = await props.query(ops, 1000)
@@ -336,19 +358,12 @@ async function refresh() {
     // the pie's «Other»: the measure over every category, which the rows (the first
     // ones only) cannot add up to. After the first query: on the same slot, two together
     // would cancel each other
-    const totals = chartType.value === 'pie' ? await pieTotalsOf(yCol.value || xCol.value) : null
-    if (seq === refreshSeq) {
-      rows.value = res?.rows ?? []
-      rowsShape.value = shape
-      spark.value = null
-      pieTotals.value = totals
-      capped.value = chartType.value === 'heatmap' && rows.value.length >= HEAT_CELLS
-    }
+    const totals = q.type === 'pie' ? await pieTotalsOf(q) : null
+    if (seq === refreshSeq) arrive(q, res?.rows ?? [], null, totals)
   } catch (e) {
     if (seq === refreshSeq) {
-      rows.value = []
-      rowsShape.value = ''
-      spark.value = null
+      drawn.value = null
+      picked = null
       error.value = errMessage(e)
     }
   } finally {
@@ -359,9 +374,9 @@ async function refresh() {
 // Over every category: the measure of those above zero added up, how many they are and
 // how many categories there are in all — the categories' aggregates, then one group of
 // them all (a pie draws only what is above zero)
-async function pieTotalsOf(column: string): Promise<PieTotals | null> {
+async function pieTotalsOf(q: Question): Promise<PieTotals | null> {
   const res = await props.query([
-    { type: 'group_by', params: { by: [xCol.value], aggregations: [{ column, func: func.value, alias: '__value' }] } },
+    { type: 'group_by', params: { by: [q.x], aggregations: [{ column: q.y || q.x, func: q.func, alias: '__value' }] } },
     { type: 'compute', params: { columns: [
       { name: ALL, expr: '1' },
       { name: '__up', expr: 'CASE WHEN __value > 0 THEN 1 ELSE 0 END' },
@@ -384,12 +399,12 @@ async function pieTotalsOf(column: string): Promise<PieTotals | null> {
 // with its periods, the same aggregate per period: the last SPARK_POINTS of them (asked
 // from the latest, drawn in their order). One query after the other: on the same slot,
 // two together would cancel each other.
-async function refreshOne(seq: number, shape: string) {
-  const agg = { column: needsY.value ? yCol.value : ALL, func: func.value, alias: '__value' }
+async function refreshOne(seq: number, q: Question) {
+  const agg = { column: needsY.value ? q.y : ALL, func: q.func, alias: '__value' }
   const total = await props.query([ONE_GROUP, { type: 'group_by', params: { by: [ALL], aggregations: [agg] } }], 1)
   if (seq !== refreshSeq) return
   let trend: Spark | null = null
-  const period = chartType.value === 'kpi' ? trendCol.value : ''
+  const period = q.type === 'kpi' ? trendCol.value : ''
   if (period) {
     const res = await props.query([
       ONE_GROUP,
@@ -401,19 +416,21 @@ async function refreshOne(seq: number, shape: string) {
     const points = (res?.rows ?? []).filter((r) => r[period] != null).reverse()
     trend = { cats: points.map((r) => String(r[period])), values: points.map((r) => toNumber(r.__value)) }
   }
-  rows.value = total?.rows ?? []
-  rowsShape.value = shape
-  spark.value = trend
+  arrive(q, total?.rows ?? [], trend)
 }
 
 watch(
   () => props.columns,
-  (cols) => {
+  (cols, before) => {
     if (!cols.length) return
+    const asked = JSON.stringify(askedNow())
     if (!cols.some((c) => c.name === xCol.value)) xCol.value = props.manual ? '' : cols[0].name
     for (const r of [yCol, byCol, xNumCol, yNumCol, y2Col, trendCol]) {
       if (r.value && !cols.some((c) => c.name === r.value)) r.value = ''
     }
+    // another preview (the editor: another node, or the same one after a change) with the same
+    // columns: what is drawn is the one before's. The Viewer asks again itself (`refresh`)
+    if (before && !props.manual && drawn.value && asked === JSON.stringify(askedNow())) void refresh()
   },
   { immediate: true },
 )
@@ -488,46 +505,53 @@ const esc = (v: unknown) =>
 
 const fmt = { format: (n: number) => fmtx.number(n, 2) } // in the interface's language
 
+// ── the drawing, from the snapshot ──
+const rows = computed(() => drawn.value?.rows ?? [])
+const measureName = (f: string, column: string) => (f === 'count' ? t('chartPanel.countLabel') : `${f}(${column})`)
 const seriesName = computed(() => {
-  if (isScatter.value) return `${yFunc.value}(${yNumCol.value})`
-  if (func.value === 'count') return t('chartPanel.countLabel')
-  return `${func.value}(${yCol.value || xCol.value})`
+  const d = drawn.value
+  if (!d) return ''
+  return d.type === 'scatter' ? `${d.yFunc}(${d.yNum})` : measureName(d.func, d.y || d.x)
 })
-const seriesName2 = computed(() =>
-  func2.value === 'count' ? t('chartPanel.countLabel') : `${func2.value}(${y2Col.value || xCol.value})`)
+const seriesName2 = computed(() => (drawn.value ? measureName(drawn.value.func2, drawn.value.y2 || drawn.value.x) : ''))
+const capped = computed(() => drawn.value?.type === 'heatmap' && rows.value.length >= HEAT_CELLS)
+// series past the palette's 5 slots
+const droppedSeries = computed(() => (drawn.value && drawn.value.type !== 'heatmap'
+  ? seriesLeftOut(rows.value, drawn.value.by, MAX_SERIES) : 0))
 
 // what the shared builders (chartKinds.ts) need: the theme and the numbers in the interface's language
 const kindCtx = useKindCtx(ui)
 
 const kpi = computed(() => {
-  if (chartType.value !== 'kpi' || !drawable.value) return null
+  const d = drawn.value
+  if (d?.type !== 'kpi' || !d.rows.length) return null
   return {
-    value: toNumber(rows.value[0].__value),
-    spark: spark.value?.cats.length ? spark.value : null,
-    change: spark.value ? lastChange(kindCtx.value, spark.value) : null,
+    value: toNumber(d.rows[0].__value),
+    spark: d.spark?.cats.length ? d.spark : null,
+    change: d.spark ? lastChange(kindCtx.value, d.spark) : null,
   }
 })
 
 // the heatmap's two axes: the topN categories of each with the largest totals, in their
 // natural order (months, days, names: 2 before 10)
-function heatAxes() {
+function heatAxes(d: Drawn) {
   const pick = (col: string) => {
     const totals = new Map<string, number>()
     for (const r of rows.value) {
       const k = String(r[col])
       totals.set(k, (totals.get(k) ?? 0) + Math.abs(toNumber(r.__value) ?? 0))
     }
-    return [...totals.entries()].sort((a, b) => b[1] - a[1]).slice(0, Math.max(topN.value, 1)).map(([k]) => k)
+    return [...totals.entries()].sort((a, b) => b[1] - a[1]).slice(0, Math.max(d.topN, 1)).map(([k]) => k)
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
   }
-  const xCats = pick(xCol.value)
-  const yCats = pick(byCol.value)
+  const xCats = pick(d.x)
+  const yCats = pick(d.by)
   const xi = new Map(xCats.map((c, i) => [c, i]))
   const yi = new Map(yCats.map((c, i) => [c, i]))
   const cells: [number, number, number][] = []
   for (const r of rows.value) {
-    const x = xi.get(String(r[xCol.value]))
-    const y = yi.get(String(r[byCol.value]))
+    const x = xi.get(String(r[d.x]))
+    const y = yi.get(String(r[d.by]))
     const v = toNumber(r.__value)
     if (x !== undefined && y !== undefined && v != null) cells.push([x, y, v])
   }
@@ -535,8 +559,8 @@ function heatAxes() {
 }
 
 // ── Client-side pivot for the "by" (top MAX_SERIES by total) ─────────────────
-function pivotBydata() {
-  const by = byCol.value
+function pivotBydata(d: Drawn) {
+  const by = d.by
   const totals = new Map<string, number>()
   for (const r of rows.value) {
     const k = String(r[by])
@@ -544,19 +568,18 @@ function pivotBydata() {
   }
   const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k)
   const kept = ranked.slice(0, MAX_SERIES)
-  droppedSeries.value = Math.max(0, ranked.length - kept.length)
 
   // X categories: for lines = natural order (sorted by X already); for bars = by total
   const catTotals = new Map<string, number>()
   const catOrder: string[] = []
   for (const r of rows.value) {
-    const c = String(r[xCol.value])
+    const c = String(r[d.x])
     if (!catTotals.has(c)) catOrder.push(c)
     catTotals.set(c, (catTotals.get(c) ?? 0) + (Number(r.__value) || 0))
   }
   const cats =
-    chartType.value === 'bar'
-      ? [...catTotals.entries()].sort((a, b) => b[1] - a[1]).slice(0, topN.value).map(([c]) => c)
+    d.type === 'bar'
+      ? [...catTotals.entries()].sort((a, b) => b[1] - a[1]).slice(0, d.topN).map(([c]) => c)
       : catOrder
 
   const catIdx = new Map(cats.map((c, i) => [c, i]))
@@ -564,7 +587,7 @@ function pivotBydata() {
   const sIdx = new Map(kept.map((k, i) => [k, i]))
   for (const r of rows.value) {
     const si = sIdx.get(String(r[by]))
-    const ci = catIdx.get(String(r[xCol.value]))
+    const ci = catIdx.get(String(r[d.x]))
     if (si !== undefined && ci !== undefined) series[si].data[ci] = r.__value
   }
   return { cats, series }
@@ -574,20 +597,21 @@ function pivotBydata() {
 // the pie: top-5 categories + "Other", every category past them over the whole dataset
 // (only for additive functions: an average of averages would be wrong → only the top-5)
 const pie = computed(() => pieSlices(
-  rows.value.map((r) => ({ name: String(r[xCol.value]), value: toNumber(r.__value) })),
+  rows.value.map((r) => ({ name: String(r[drawn.value!.x]), value: toNumber(r.__value) })),
   MAX_SERIES,
-  pieTotals.value,
-  ADDITIVE.has(func.value),
+  drawn.value?.totals ?? null,
+  ADDITIVE.has(drawn.value?.func ?? ''),
 ))
 const PARTS = new Set<ChartType>(['pie', 'treemap', 'funnel'])
 // the categories a pie, a treemap or a funnel leaves out (at zero or below, or empty), and
 // none to draw at all: an all-zero pie was drawn as equal slices
 const notDrawn = computed(() => {
-  if (!drawable.value || !PARTS.has(chartType.value)) return 0
-  if (chartType.value === 'pie') return pie.value.leftOut
-  return notAboveZero(rows.value.slice(0, Math.max(topN.value, 1)).map((r) => toNumber(r.__value)))
+  const d = drawn.value
+  if (!d?.rows.length || !PARTS.has(d.type)) return 0
+  if (d.type === 'pie') return pie.value.leftOut
+  return notAboveZero(d.rows.slice(0, Math.max(d.topN, 1)).map((r) => toNumber(r.__value)))
 })
-const nothingToDraw = computed(() => drawable.value && PARTS.has(chartType.value)
+const nothingToDraw = computed(() => !!rows.value.length && PARTS.has(drawn.value!.type)
   && !rows.value.some((r) => (toNumber(r.__value) ?? 0) > 0))
 
 // ── ECharts option ──────────────────────────────────────────────────────────
@@ -607,8 +631,29 @@ const TOOLTIP_BASE = computed(() => ({
 }))
 const LEGEND_BASE = computed(() => ({ textStyle: { color: ui.value.muted, fontSize: 11 }, top: 0, icon: 'circle' }))
 
+// ECharts' own transitions move marks before their axis, and played on every change: a drawing
+// moves only when it is born
 const option = computed(() => {
-  const kind = chartType.value
+  const birth = {
+    animationDuration: BIRTH_MS,
+    animationDelay: 80, // the drawing before it has faded
+    animationEasing: 'cubicOut' as const,
+  }
+  const o: Record<string, any> = drawing()
+  // said on each series too: a pie's own default (a second) wins over the chart's
+  return {
+    ...o,
+    ...birth,
+    animation: !!drawn.value?.born,
+    animationDurationUpdate: 0,
+    series: o.series?.map((s: object) => ({ ...s, ...birth })),
+  }
+})
+
+function drawing() {
+  const d = drawn.value
+  if (!d) return {}
+  const kind = d.type
   const AXIS = AXIS_STYLE.value
   const TOOLTIP = TOOLTIP_BASE.value
   const LEGEND = LEGEND_BASE.value
@@ -616,7 +661,7 @@ const option = computed(() => {
 
   // the later kinds: drawn by the builders the chat shares
   const kc = kindCtx.value
-  const catsOf = () => rows.value.map((r) => String(r[xCol.value]))
+  const catsOf = () => rows.value.map((r) => String(r[d.x]))
   const valsOf = (key = '__value') => rows.value.map((r) => toNumber(r[key]))
   switch (kind) {
     case 'kpi': return {} // a KpiCard, not a chart
@@ -625,7 +670,7 @@ const option = computed(() => {
                               max: scaleMax.value, target: target.value })
     case 'waterfall': return waterfallOption(kc, { cats: catsOf(), values: valsOf(), name: seriesName.value })
     case 'funnel': return funnelOption(kc, { cats: catsOf(), values: valsOf(), name: seriesName.value })
-    case 'heatmap': return heatmapOption(kc, { ...heatAxes(), name: seriesName.value })
+    case 'heatmap': return heatmapOption(kc, { ...heatAxes(d), name: seriesName.value })
     case 'combo':
       return comboOption(kc, { cats: catsOf(), bars: valsOf(), line: valsOf('__value2'), barName: seriesName.value,
                               lineName: seriesName2.value })
@@ -655,13 +700,13 @@ const option = computed(() => {
     }
   }
   if (kind === 'treemap') {
-    const top = rows.value.slice(0, Math.max(topN.value, 1))
-    return treemapOption(kc, { cats: top.map((r) => String(r[xCol.value])), values: top.map((r) => toNumber(r.__value)),
+    const top = rows.value.slice(0, Math.max(d.topN, 1))
+    return treemapOption(kc, { cats: top.map((r) => String(r[d.x])), values: top.map((r) => toNumber(r.__value)),
                                name: seriesName.value })
   }
 
   if (kind === 'scatter') {
-    const by = byCol.value
+    const by = d.by
     let seriesDefs: { name: string; rows: Record<string, any>[] }[]
     if (by) {
       const groups = new Map<string, Record<string, any>[]>()
@@ -671,7 +716,6 @@ const option = computed(() => {
         groups.get(k)!.push(r)
       }
       const ranked = [...groups.entries()].sort((a, b) => b[1].length - a[1].length)
-      droppedSeries.value = Math.max(0, ranked.length - MAX_SERIES)
       seriesDefs = ranked.slice(0, MAX_SERIES).map(([name, rs]) => ({ name, rows: rs }))
     } else {
       seriesDefs = [{ name: seriesName.value, rows: rows.value }]
@@ -691,8 +735,8 @@ const option = computed(() => {
         // whoever hovers on a dot.
         // Audit 2026-09-19, A6.
         formatter: (p: any) =>
-          `${esc(p.data.name)}<br/>${esc(xFunc.value)}(${esc(xNumCol.value)}): <b>${esc(fmt.format(p.data.value[0]))}</b>` +
-          `<br/>${esc(yFunc.value)}(${esc(yNumCol.value)}): <b>${esc(fmt.format(p.data.value[1]))}</b>`,
+          `${esc(p.data.name)}<br/>${esc(d.xFunc)}(${esc(d.xNum)}): <b>${esc(fmt.format(p.data.value[0]))}</b>` +
+          `<br/>${esc(d.yFunc)}(${esc(d.yNum)}): <b>${esc(fmt.format(p.data.value[1]))}</b>`,
       },
       xAxis: { type: 'value', ...AXIS, splitLine: { lineStyle: { color: c.borderSoft } } },
       yAxis: { type: 'value', ...AXIS, splitLine: { lineStyle: { color: c.border } } },
@@ -701,7 +745,7 @@ const option = computed(() => {
         type: 'scatter',
         symbolSize: 9,
         itemStyle: { opacity: 0.75, borderColor: c.panel, borderWidth: 1 },
-        data: s.rows.map((r) => ({ name: String(r[xCol.value]), value: [r.__x, r.__y] })),
+        data: s.rows.map((r) => ({ name: String(r[d.x]), value: [r.__x, r.__y] })),
       })),
     }
   }
@@ -710,8 +754,8 @@ const option = computed(() => {
   const isBar = kind === 'bar'
   let cats: string[]
   let seriesList: any[]
-  if (byCol.value) {
-    const piv = pivotBydata()
+  if (d.by) {
+    const piv = pivotBydata(d)
     cats = piv.cats
     seriesList = piv.series.map((s) =>
       isBar
@@ -728,7 +772,7 @@ const option = computed(() => {
           },
     )
   } else {
-    cats = rows.value.map((r) => String(r[xCol.value]))
+    cats = rows.value.map((r) => String(r[d.x]))
     const vals = rows.value.map((r) => r.__value)
     seriesList = [
       isBar
@@ -763,13 +807,44 @@ const option = computed(() => {
     },
     series: seriesList,
   }
-})
+}
+
+// ── from the old drawing to the new ──
+// a change of kind fades the old one at once; other changes only if the answer is slow to come
+const turning = computed(() => !!drawn.value && drawn.value.type !== chartType.value)
+const byPointer = ref(false)
+function pickKind(kind: ChartType, e: MouseEvent) {
+  picked = e.detail > 0 && kind !== chartType.value ? kind : null
+  chartType.value = kind
+}
+// the new chart is another instance: a picture of the old one stays over it for the time of its fade
+const plotEl = ref<HTMLElement | null>(null)
+const drawEl = ref<HTMLElement | null>(null)
+watch(drawn, (next) => {
+  if (!next?.born) return
+  const host = plotEl.value
+  const canvas = drawEl.value?.querySelector('canvas')
+  if (!host || !canvas) return
+  const ghost = document.createElement('canvas')
+  ghost.width = canvas.width
+  ghost.height = canvas.height
+  ghost.getContext('2d')?.drawImage(canvas, 0, 0)
+  const at = canvas.getBoundingClientRect()
+  const box = host.getBoundingClientRect()
+  ghost.className = 'cp-ghost'
+  ghost.setAttribute('aria-hidden', 'true')
+  ghost.style.cssText = `position:absolute;pointer-events:none;left:${at.left - box.left}px;top:${at.top - box.top}px;width:${at.width}px;height:${at.height}px`
+  const opacity = getComputedStyle(drawEl.value!).opacity
+  host.appendChild(ghost)
+  ghost.animate([{ opacity }, { opacity: 0 }], { duration: 100, fill: 'forwards' }).onfinish = () => ghost.remove()
+}, { flush: 'pre' })
 </script>
 
 <template>
-  <div class="chartpanel">
-    <!-- controls in one row above the chart -->
-    <div class="controls">
+  <div class="chartpanel" @pointerdown.capture="byPointer = true" @keydown.capture="byPointer = false">
+    <!-- the kinds in a row of their own, what the chosen one reads in a second of a fixed height:
+         nothing of the answer (waiting, notes) is written there, so the drawing never jumps -->
+    <div class="kinds">
       <div v-roving.slide class="typebtns" role="radiogroup" :aria-label="$t('chartPanel.chartType')">
         <template v-for="(group, gi) in CHART_GROUPS" :key="gi">
           <span v-if="gi" class="typesep" aria-hidden="true" />
@@ -782,83 +857,83 @@ const option = computed(() => {
             :aria-label="chartTypeLabels[ct.id]"
             role="radio"
             :aria-checked="chartType === ct.id"
-            @click="chartType = ct.id"
+            @click="pickKind(ct.id, $event)"
           ><component :is="ct.icon" :size="14" aria-hidden="true" /></button>
         </template>
       </div>
+      <button class="mini cp-refresh" :title="$t('chartPanel.refresh')" :aria-label="$t('chartPanel.refresh')" @click="refresh"><RefreshCw :size="13" /></button>
+    </div>
 
-      <template v-if="!isOne">
+    <TransitionGroup tag="div" class="controls" :name="byPointer ? 'cp-ctl' : 'cp-now'">
+      <span v-if="!isOne" key="x" class="cgrp">
         <label>{{ isScatter ? $t('chartPanel.point') : 'X' }}</label>
         <Select v-model="xCol" :options="allCols" class="csel" :placeholder="manual ? $t('chartPanel.columnPlaceholder') : undefined" />
-      </template>
+      </span>
 
-      <template v-if="isScatter">
+      <span v-if="isScatter" key="sx" class="cgrp">
         <label>X</label>
         <Select v-model="xFunc" :options="funcOptions(true)" class="fsel" />
         <Select v-model="xNumCol" :options="numericCols" :placeholder="$t('chartPanel.numericColumnPlaceholder')" class="csel" />
+      </span>
+      <span v-if="isScatter" key="sy" class="cgrp">
         <label>Y</label>
         <Select v-model="yFunc" :options="funcOptions(true)" class="fsel" />
         <Select v-model="yNumCol" :options="numericCols" :placeholder="$t('chartPanel.numericColumnPlaceholder')" class="csel" />
-      </template>
+      </span>
 
-      <template v-else>
+      <span v-if="!isScatter" key="f" class="cgrp">
         <label>f</label>
         <Select v-model="func" :options="funcOptions()" class="fsel" />
-        <template v-if="needsY">
-          <label>Y</label>
-          <Select v-model="yCol" :options="yOptions" :placeholder="$t('chartPanel.numericColumnPlaceholder')" class="csel" />
-        </template>
-      </template>
+      </span>
+      <span v-if="!isScatter && needsY" key="y" class="cgrp">
+        <label>Y</label>
+        <Select v-model="yCol" :options="yOptions" :placeholder="$t('chartPanel.numericColumnPlaceholder')" class="csel" />
+      </span>
 
-      <!-- the second measure: the combo's line, the bullet's target (its name and its pickers
-           wrap together, never the name alone at the end of a row) -->
-      <span v-if="usesY2" class="cgrp">
+      <!-- the second measure: the combo's line, the bullet's target -->
+      <span v-if="usesY2" key="y2" class="cgrp">
         <label>{{ y2Label }}</label>
         <Select v-model="func2" :options="funcOptions()" class="fsel" :aria-label="`${y2Label}: f`" />
         <Select v-if="needsY2" v-model="y2Col" :options="numericCols" :placeholder="$t('chartPanel.numericColumnPlaceholder')" class="csel"
                 :aria-label="`${y2Label}: Y`" />
       </span>
 
-      <template v-if="supportsBy">
+      <span v-if="supportsBy" key="by" class="cgrp">
         <label>by</label>
         <Select
           v-model="byCol"
           :options="chartType === 'heatmap' ? allCols.filter((c) => c !== xCol) : [{ value: '', label: '—' }, ...allCols.filter((c) => c !== xCol)]"
           class="csel"
         />
-      </template>
+      </span>
 
-      <span v-if="chartType === 'kpi'" class="cgrp">
+      <span v-if="chartType === 'kpi'" key="trend" class="cgrp">
         <label>{{ $t('chartPanel.trend') }}</label>
         <Select v-model="trendCol" :options="[{ value: '', label: '—' }, ...allCols]" class="csel" :aria-label="$t('chartPanel.trend')" />
       </span>
 
-      <template v-if="chartType === 'gauge'">
-        <label class="numf">{{ $t('chartPanel.min') }}
-          <input type="number" class="numin" :value="scaleMin ?? ''" :placeholder="$t('chartPanel.auto')"
-                 @input="scaleMin = numOrNull(($event.target as HTMLInputElement).valueAsNumber)" /></label>
-        <label class="numf">{{ $t('chartPanel.max') }}
-          <input type="number" class="numin" :value="scaleMax ?? ''" :placeholder="$t('chartPanel.auto')"
-                 @input="scaleMax = numOrNull(($event.target as HTMLInputElement).valueAsNumber)" /></label>
-        <label class="numf">{{ $t('chartPanel.target') }}
-          <input type="number" class="numin" :value="target ?? ''" placeholder="—"
-                 @input="target = numOrNull(($event.target as HTMLInputElement).valueAsNumber)" /></label>
-      </template>
+      <label v-if="chartType === 'gauge'" key="min" class="numf">{{ $t('chartPanel.min') }}
+        <input type="number" class="numin" :value="scaleMin ?? ''" :placeholder="$t('chartPanel.auto')"
+               @input="scaleMin = numOrNull(($event.target as HTMLInputElement).valueAsNumber)" /></label>
+      <label v-if="chartType === 'gauge'" key="max" class="numf">{{ $t('chartPanel.max') }}
+        <input type="number" class="numin" :value="scaleMax ?? ''" :placeholder="$t('chartPanel.auto')"
+               @input="scaleMax = numOrNull(($event.target as HTMLInputElement).valueAsNumber)" /></label>
+      <label v-if="chartType === 'gauge'" key="target" class="numf">{{ $t('chartPanel.target') }}
+        <input type="number" class="numin" :value="target ?? ''" placeholder="—"
+               @input="target = numOrNull(($event.target as HTMLInputElement).valueAsNumber)" /></label>
 
-      <template v-if="showsTop">
+      <span v-if="showsTop" key="top" class="cgrp">
         <label>top</label>
         <input v-model.number="topN" type="number" min="1" max="200" class="topn" />
-      </template>
+      </span>
+    </TransitionGroup>
 
-      <button class="mini" :title="$t('chartPanel.refresh')" :aria-label="$t('chartPanel.refresh')" @click="refresh"><RefreshCw :size="13" /></button>
-      <span v-if="loading" class="muted">{{ $t('chartPanel.computingFullDataset') }}</span>
-      <span v-else-if="error" class="err">{{ error }}</span>
-      <span v-else-if="droppedSeries" class="muted">{{ $t('chartPanel.droppedSeries', { n: droppedSeries }) }}</span>
-      <span v-else-if="capped" class="muted">{{ $t('chartPanel.largestCells', { n: HEAT_CELLS }) }}</span>
-      <span v-else-if="notDrawn && !nothingToDraw" class="muted">{{ $t('chartPanel.notDrawn', { n: notDrawn }, notDrawn) }}</span>
-    </div>
-
-    <div class="plot" :class="{ 'cp-dragging': !!dragging }">
+    <div ref="plotEl" class="plot" :class="{ 'cp-dragging': !!dragging }">
+      <RunLine :on="loading" />
+      <span class="sr-only" role="status">{{ loading ? $t('chartPanel.computingFullDataset') : '' }}</span>
+      <p v-if="droppedSeries" class="cp-note">{{ $t('chartPanel.droppedSeries', { n: droppedSeries }) }}</p>
+      <p v-else-if="capped" class="cp-note">{{ $t('chartPanel.largestCells', { n: HEAT_CELLS }) }}</p>
+      <p v-else-if="notDrawn && !nothingToDraw" class="cp-note">{{ $t('chartPanel.notDrawn', { n: notDrawn }, notDrawn) }}</p>
       <!-- a field being dragged: its two places on the chart, over what is drawn -->
       <div v-if="dragging" class="cp-drop">
         <div
@@ -885,40 +960,62 @@ const option = computed(() => {
           <span class="cp-slot-hint">{{ valueTakes(dragging.name) ? $t('chartPanel.dropValueHint') : $t('chartPanel.dropValueNumbers') }}</span>
         </div>
       </div>
-      <KpiCard v-if="kpi" :label="seriesName" :value="kpi.value" :change="kpi.change" :spark="kpi.spark" />
-      <p v-else-if="nothingToDraw" class="muted empty">{{ $t('chartPanel.nothingAboveZero') }}</p>
-      <p v-else-if="noRows && !loading && !error" class="muted empty">{{ $t('chartPanel.noRows') }}</p>
-      <VChart v-else-if="drawable" :option="option" autoresize />
-      <p v-else-if="!loading" class="muted empty">
-        {{ manual ? $t('chartPanel.dropFieldsHint') : $t('chartPanel.chooseColumnsHint') }}
-      </p>
+      <div ref="drawEl" class="cp-draw" :class="{ before: loading && !!drawn, turning, keys: !byPointer }">
+        <KpiCard v-if="kpi" :label="seriesName" :value="kpi.value" :change="kpi.change" :spark="kpi.spark" />
+        <p v-else-if="nothingToDraw" class="muted empty">{{ $t('chartPanel.nothingAboveZero') }}</p>
+        <VChart v-else-if="rows.length" :key="drawn!.type" :option="option" autoresize />
+        <p v-else-if="loading" class="muted empty cp-wait" aria-hidden="true">{{ $t('chartPanel.computingFullDataset') }}</p>
+        <p v-else-if="error" class="err empty" role="alert">{{ error }}</p>
+        <p v-else-if="drawn" class="muted empty">{{ $t('chartPanel.noRows') }}</p>
+        <p v-else class="muted empty">
+          {{ manual ? $t('chartPanel.dropFieldsHint') : $t('chartPanel.chooseColumnsHint') }}
+        </p>
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
 .chartpanel { display: flex; flex-direction: column; height: 100%; gap: 6px; }
-.controls {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.controls > label { font-size: 11px; color: var(--muted); }
-.controls select { width: auto; max-width: 180px; padding: 4px 8px; font-size: 12px; }
-.controls select.fsel { max-width: 110px; }
-.topn { width: 64px; padding: 4px 8px; font-size: 12px; }
+.kinds { display: flex; align-items: flex-start; gap: 8px; }
+.cp-refresh { margin-left: auto; }
+/* one row of a fixed height: where the room is little the pickers narrow instead of going to a
+   second row (below that, on a phone, they wrap) */
+.controls { display: flex; align-items: center; gap: 10px; min-height: 30px; position: relative; }
+.cgrp, .numf { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 auto; }
+.cgrp > label, .numf { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.controls .csel { width: auto; min-width: 0; max-width: 180px; padding: 4px 8px; font-size: 12px; }
+.controls .fsel { width: auto; min-width: 0; max-width: 110px; padding: 4px 8px; font-size: 12px; }
+.topn { width: 64px; min-width: 48px; padding: 4px 8px; font-size: 12px; }
+@media (max-width: 900px) { .controls { flex-wrap: wrap; } }
+/* a kind chosen with the pointer: the pickers that stay slide to their place, the new ones fade in */
+.cp-ctl-move { transition: transform 0.18s var(--ease-out); }
+.cp-ctl-enter-active { transition: opacity 0.12s ease-out; }
+.cp-ctl-enter-from { opacity: 0; }
+.cp-ctl-leave-active, .cp-now-leave-active { display: none; }
 .typebtns { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; }
 .typebtns button { padding: 4px 8px; }
 /* the three families of kinds: what compares, what composes, the one number */
 .typesep { width: 1px; height: 18px; margin: 0 4px; background: var(--border); }
-.numf, .cgrp { display: inline-flex; align-items: center; gap: 6px; }
-.cgrp > label { font-size: 11px; color: var(--muted); }
-.numin { width: 96px; padding: 4px 8px; font-size: 12px; }
+.numin { width: 96px; min-width: 48px; padding: 4px 8px; font-size: 12px; }
 .typebtns button.active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 button.mini { padding: 4px 8px; }
 .plot { flex: 1; min-height: 0; position: relative; }
-.plot > * { width: 100%; height: 100%; }
+.plot > .cp-draw, .cp-draw > * { width: 100%; height: 100%; }
+/* the waiting line runs along the drawing, clear of the pickers above it */
+.plot > .run-line { top: 4px; }
+/* the drawing of the question before, while the new one is on its way */
+.cp-draw { transition: opacity 0.1s ease-out; }
+.cp-draw.before { opacity: 0.45; transition: opacity 0.12s ease-out 0.2s; }
+.cp-draw.before.turning { transition-delay: 0s; }
+.cp-draw.before.turning.keys { transition: none; }
+.cp-wait { animation: cp-late 0.12s ease-out 0.3s both; }
+@keyframes cp-late { from { opacity: 0; } }
+.plot > .cp-note {
+  position: absolute; top: 0; right: 0; z-index: 1; margin: 0; max-width: 45%; padding: 1px 6px; font-size: 11px;
+  color: var(--muted); background: var(--panel); border-radius: var(--radius-control);
+}
+@media (prefers-reduced-motion: reduce) { .cp-ctl-move { transition: none; } }
 /* a field dragged over the chart: its two places, in the report designer's drop language
    (a dashed accent outline, tinted under the pointer) */
 .plot > .cp-drop {
