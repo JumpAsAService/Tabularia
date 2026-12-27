@@ -2437,11 +2437,83 @@ export default {
   },
   "monitoring": {
     "dashboardTitle": "Grafana — Resumen de Data Prep",
-    "liveMetrics": "Métricas en vivo de la pila (VictoriaMetrics + Grafana), actualización automática cada 10s.",
     "openGrafana": "Abrir Grafana",
-    "noneTitle": "Aquí todavía no hay seguimiento en el tiempo",
-    "noneHint": "Esta página muestra los gráficos de Grafana, y no hay ningún Grafana conectado a esta instalación. La duración de las ejecuciones, los trabajos en espera y el estado de los pods están en:",
-    "noneSetup": "Para conectar un Grafana que ya tengas, en los valores del chart de Helm:"
+    "noneTitle": "El seguimiento en el tiempo está apagado",
+    "noneHint": "Esta página puede mostrar la memoria, el procesador, los trabajos, las ejecuciones, las vistas previas y el espacio ocupado de los últimos 30 días, pero en esta instalación no hay un almacén de medidas configurado. Estas páginas no necesitan nada:",
+    "noneSetup": "Para encenderlo, uno de estos valores del chart de Helm:",
+    "noneEnabled": "instala un pequeño almacén propio (un pod, un volumen).",
+    "noneQueryUrl": "es la dirección de un almacén compatible con Prometheus que ya tengas.",
+    "updated": "Actualizado hace {n} s",
+    "updatedMin": "Actualizado hace {n} min",
+    "paused": "En pausa",
+    "pause": "Pausar",
+    "resume": "Reanudar",
+    "periodLabel": "Periodo",
+    "period": {
+      "60": "Última hora",
+      "1440": "Últimas 24 horas",
+      "10080": "Últimos 7 días",
+      "43200": "Últimos 30 días"
+    },
+    "tile": {
+      "memory": "Memoria",
+      "cpu": "Procesador",
+      "jobs": "Trabajos",
+      "failed": "Ejecuciones fallidas"
+    },
+    "cores": "{n} núcleo | {n} núcleos",
+    "outOf": "de {n}",
+    "limits": "Límites de los contenedores: {n}",
+    "machineMemory": "Memoria de la máquina: {n}",
+    "ofRuns": "de {n}",
+    "runningWaiting": "en curso, {n} en espera",
+    "chart": {
+      "memory": "Memoria por servicio",
+      "cpu": "Procesador",
+      "jobs": "Trabajos",
+      "runs": "Duración de las ejecuciones",
+      "previews": "Vistas previas: 95 de cada 100 en menos de",
+      "storage": "Espacio ocupado"
+    },
+    "series": {
+      "memory": {
+        "runs": "Ejecuciones",
+        "previews": "Vistas previas",
+        "clickhouse": "ClickHouse",
+        "data": "Bases de datos y archivos",
+        "other": "Otros servicios"
+      },
+      "cpu": {
+        "cpu": "Procesador"
+      },
+      "jobs": {
+        "running": "En curso",
+        "waiting": "En espera"
+      },
+      "runs": {
+        "median": "Mediana",
+        "p95": "95 de cada 100 en menos de"
+      },
+      "storage": {
+        "datasets": "Fuentes de datos",
+        "cache": "Caché de los pasos",
+        "raw": "Archivos subidos",
+        "out": "Resultados de los flujos"
+      }
+    },
+    "total": "Total",
+    "empty": {
+      "collecting": "Las medidas se están recogiendo: las primeras aparecen en uno o dos minutos.",
+      "noAnswer": "Sin medidas: el almacén no responde.",
+      "noRuns": "Ninguna ejecución terminada en este periodo.",
+      "noPreviews": "Ninguna vista previa en este periodo.",
+      "noPods": "Sin medidas en este periodo. En Kubernetes llegan de metrics-server.",
+      "noMeasures": "Sin medidas en este periodo."
+    },
+    "unreachable": "El almacén de las medidas no responde. Se vuelve a intentar en breve.",
+    "lastRead": "Estos son los últimos datos leídos.",
+    "noNetwork": "Tabularia no responde. Se vuelve a intentar en breve.",
+    "forbidden": "Esta página es para administradores y observadores."
   },
   "nodePanel": {
     "cacheSkipped": "El paso anterior supera el límite de la caché ({n} filas) y se recalcula en cada vista previa. Pon una muestra de desarrollo en la fuente, o un filtro más arriba.",

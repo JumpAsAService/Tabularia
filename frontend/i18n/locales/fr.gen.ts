@@ -2437,11 +2437,83 @@ export default {
   },
   "monitoring": {
     "dashboardTitle": "Grafana — Aperçu Data Prep",
-    "liveMetrics": "Métriques en direct de la pile (VictoriaMetrics + Grafana), actualisation automatique 10s.",
     "openGrafana": "Ouvrir Grafana",
-    "noneTitle": "Il n’y a pas encore de suivi dans le temps ici",
-    "noneHint": "Cette page affiche les graphiques de Grafana, et aucun Grafana n’est relié à cette installation. La durée des exécutions, les tâches en attente et l’état des pods sont dans :",
-    "noneSetup": "Pour relier un Grafana que vous avez déjà, dans les valeurs du chart Helm :"
+    "noneTitle": "Le suivi dans le temps est désactivé",
+    "noneHint": "Cette page peut montrer la mémoire, le processeur, les tâches, les exécutions, les aperçus et l’espace occupé des 30 derniers jours, mais aucun stockage des mesures n’est défini sur cette installation. Ces pages n’ont besoin de rien :",
+    "noneSetup": "Pour l’activer, l’une de ces valeurs du chart Helm :",
+    "noneEnabled": "installe un petit stockage (un pod, un volume).",
+    "noneQueryUrl": "est l’adresse d’un stockage compatible avec Prometheus que vous avez déjà.",
+    "updated": "Mis à jour il y a {n} s",
+    "updatedMin": "Mis à jour il y a {n} min",
+    "paused": "En pause",
+    "pause": "Pause",
+    "resume": "Reprendre",
+    "periodLabel": "Période",
+    "period": {
+      "60": "Dernière heure",
+      "1440": "Dernières 24 heures",
+      "10080": "7 derniers jours",
+      "43200": "30 derniers jours"
+    },
+    "tile": {
+      "memory": "Mémoire",
+      "cpu": "Processeur",
+      "jobs": "Tâches",
+      "failed": "Exécutions échouées"
+    },
+    "cores": "{n} cœur | {n} cœurs",
+    "outOf": "sur {n}",
+    "limits": "Limites des conteneurs : {n}",
+    "machineMemory": "Mémoire de la machine : {n}",
+    "ofRuns": "sur {n}",
+    "runningWaiting": "en cours, {n} en attente",
+    "chart": {
+      "memory": "Mémoire par service",
+      "cpu": "Processeur",
+      "jobs": "Tâches",
+      "runs": "Durée des exécutions",
+      "previews": "Aperçus : 95 sur 100 en moins de",
+      "storage": "Espace occupé"
+    },
+    "series": {
+      "memory": {
+        "runs": "Exécutions",
+        "previews": "Aperçus",
+        "clickhouse": "ClickHouse",
+        "data": "Bases de données et fichiers",
+        "other": "Autres services"
+      },
+      "cpu": {
+        "cpu": "Processeur"
+      },
+      "jobs": {
+        "running": "En cours",
+        "waiting": "En attente"
+      },
+      "runs": {
+        "median": "Médiane",
+        "p95": "95 sur 100 en moins de"
+      },
+      "storage": {
+        "datasets": "Sources de données",
+        "cache": "Cache des étapes",
+        "raw": "Fichiers importés",
+        "out": "Résultats des flux"
+      }
+    },
+    "total": "Total",
+    "empty": {
+      "collecting": "Les mesures sont en cours de collecte : les premières apparaissent dans une minute ou deux.",
+      "noAnswer": "Aucune mesure : le stockage ne répond pas.",
+      "noRuns": "Aucune exécution terminée sur cette période.",
+      "noPreviews": "Aucun aperçu sur cette période.",
+      "noPods": "Aucune mesure sur cette période. Sur Kubernetes, elles viennent de metrics-server.",
+      "noMeasures": "Aucune mesure sur cette période."
+    },
+    "unreachable": "Le stockage des mesures ne répond pas. Nouvel essai dans un instant.",
+    "lastRead": "Voici les dernières données lues.",
+    "noNetwork": "Tabularia ne répond pas. Nouvel essai dans un instant.",
+    "forbidden": "Cette page est réservée aux administrateurs et aux observateurs."
   },
   "nodePanel": {
     "cacheSkipped": "L'étape amont dépasse le plafond du cache ({n} lignes) et est recalculée à chaque aperçu. Mettez un échantillon de développement sur la source, ou un filtre plus en amont.",

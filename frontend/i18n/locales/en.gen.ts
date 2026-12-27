@@ -2466,11 +2466,83 @@ export default {
   },
   "monitoring": {
     "dashboardTitle": "Grafana — Data Prep Overview",
-    "liveMetrics": "Live metrics from the stack (VictoriaMetrics + Grafana), auto-refresh 10s.",
     "openGrafana": "Open Grafana",
-    "noneTitle": "There is no monitoring over time here yet",
-    "noneHint": "This page shows Grafana's charts, and no Grafana is connected to this installation. How long the runs take, the jobs waiting and the state of the pods are in:",
-    "noneSetup": "To connect a Grafana you already have, in the Helm chart's values:"
+    "noneTitle": "Monitoring over time is off",
+    "noneHint": "This page can show the memory, the processor, the jobs, the runs, the previews and the storage of the last 30 days, and no store of the measures is set on this installation. These pages need nothing:",
+    "noneSetup": "To turn it on, one of these in the Helm chart's values:",
+    "noneEnabled": "installs a small store of its own (one pod, one volume).",
+    "noneQueryUrl": "is the address of a Prometheus-compatible store you already have.",
+    "updated": "Updated {n} s ago",
+    "updatedMin": "Updated {n} min ago",
+    "paused": "Paused",
+    "pause": "Pause",
+    "resume": "Resume",
+    "periodLabel": "Period",
+    "period": {
+      "60": "Last hour",
+      "1440": "Last 24 hours",
+      "10080": "Last 7 days",
+      "43200": "Last 30 days"
+    },
+    "tile": {
+      "memory": "Memory",
+      "cpu": "Processor",
+      "jobs": "Jobs",
+      "failed": "Failed runs"
+    },
+    "cores": "{n} core | {n} cores",
+    "outOf": "of {n}",
+    "limits": "Container limits: {n}",
+    "machineMemory": "Machine memory: {n}",
+    "ofRuns": "of {n}",
+    "runningWaiting": "running, {n} waiting",
+    "chart": {
+      "memory": "Memory by service",
+      "cpu": "Processor",
+      "jobs": "Jobs",
+      "runs": "Duration of the runs",
+      "previews": "Previews: 95 in 100 within",
+      "storage": "Storage used"
+    },
+    "series": {
+      "memory": {
+        "runs": "Runs",
+        "previews": "Previews",
+        "clickhouse": "ClickHouse",
+        "data": "Databases and files",
+        "other": "Other services"
+      },
+      "cpu": {
+        "cpu": "Processor"
+      },
+      "jobs": {
+        "running": "Running",
+        "waiting": "Waiting"
+      },
+      "runs": {
+        "median": "Median",
+        "p95": "95 in 100 within"
+      },
+      "storage": {
+        "datasets": "Datasources",
+        "cache": "Step cache",
+        "raw": "Uploaded files",
+        "out": "Flow results"
+      }
+    },
+    "total": "Total",
+    "empty": {
+      "collecting": "The measures are being collected: the first ones show in a minute or two.",
+      "noAnswer": "No measures: the store is not answering.",
+      "noRuns": "No runs finished in this period.",
+      "noPreviews": "No previews in this period.",
+      "noPods": "No measures in this period. On Kubernetes they come from metrics-server.",
+      "noMeasures": "No measures in this period."
+    },
+    "unreachable": "The store of the measures is not answering. Trying again shortly.",
+    "lastRead": "These are the last figures read.",
+    "noNetwork": "Tabularia is not answering. Trying again shortly.",
+    "forbidden": "This page is for administrators and observers."
   },
   "nodePanel": {
     "cacheSkipped": "The upstream step exceeds the cache cap ({n} rows) and is recomputed at every preview. Put a development sample on the source, or a filter further upstream.",
