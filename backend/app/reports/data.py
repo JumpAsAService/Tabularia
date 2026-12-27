@@ -138,7 +138,7 @@ def _expressions_of(it: Any) -> list[str | None]:
         return out
     if it.type == "chart":
         return [s.value for s in it.series] + [it.options.target if isinstance(it.options.target, str) else None,
-                                               it.category, it.split_by]
+                                               it.options.sort_by, it.category, it.split_by]
     if it.type == "kpi":
         return [it.value, it.compare, it.sparkline.value if it.sparkline else None,
                 it.sparkline.category if it.sparkline else None]

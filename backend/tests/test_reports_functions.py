@@ -401,8 +401,58 @@ def test_previous_along_a_chart_s_axis():
     t = [{**chart, "options": {"sort": "desc"}}, {**chart, "options": {"top": 2}}]
     for one in t:
         assert "PREVIOUS follows a chart's axis in the order of the data" in problems(report(one))[0]
+    # ordered by something else than the series, the axis has its order before PREVIOUS is worked out
+    by_date = both(report({**chart, "options": {"sort": "desc", "sort_by": "LAST([month])"}}), {"d": rows})
+    assert [point(v) for v in by_date.charts[0].option["series"][0]["data"]] == [None, 30.0, 20.0]
     gauge = {**chart, "kind": "gauge", "category": None}
     assert "this one has none" in problems(report(gauge))[0]
+
+
+# an axis of written months, in the order the rows come: nothing in the text says which is first
+WRITTEN = '"M" & TEXT(MONTH([date])) & " " & TEXT(YEAR([date]))'
+SHUFFLED = [{"date": date(y, m, d), "who": w, "qty": q} for y, m, d, w, q in [
+    (2025, 10, 3, "a", 7), (2024, 12, 1, "b", 9), (2025, 2, 5, "a", 1), (2025, 10, 1, "b", 2), (2025, 1, 9, "a", 4), (2024, 12, 9, "a", 3)]]
+
+
+def _axis(options: dict, rows=None, **over) -> tuple[list, list]:
+    c = {"id": "c", "type": "chart", "kind": "column", "dataset": "d", "x": 0, "y": 0, "w": 100, "h": 50, "category": WRITTEN,
+         "series": [{"value": "SUM([qty])", "name": "Qty"}], "options": options, **over}
+    o = both(report(c), {"d": rows or SHUFFLED}).charts[0].option
+    return o["xAxis"]["data"], [[point(v) for v in s["data"]] for s in o["series"]]
+
+
+@pytest.mark.parametrize("by", ["LAST([date])", "MIN([date])", "[date]", "MAX(YEAR([date]) * 100 + MONTH([date]))"])
+def test_an_axis_is_ordered_by_a_value_of_its_own(by):
+    months = ["M12 2024", "M1 2025", "M2 2025", "M10 2025"]
+    assert _axis({}) == (["M10 2025", "M12 2024", "M2 2025", "M1 2025"], [[9.0, 12.0, 1.0, 4.0]])  # as the rows come
+    assert _axis({"sort": "asc", "sort_by": by}) == (months, [[12.0, 4.0, 1.0, 9.0]])
+    assert _axis({"sort": "desc", "sort_by": by}) == (months[::-1], [[9.0, 1.0, 4.0, 12.0]])
+
+
+def test_the_order_of_its_own_with_top_a_split_and_a_missing_value():
+    # `top` keeps the largest of the first series, `sort_by` puts them in order, «Other» stays last
+    assert _axis({"sort": "asc", "sort_by": "LAST([date])", "top": 2}) == (["M12 2024", "M10 2025", "Other"], [[12.0, 9.0, 5.0]])
+    # a split reads the same axis, whichever series has no row there
+    assert _axis({"sort": "asc", "sort_by": "LAST([date])"}, split_by="[who]") == (
+        ["M12 2024", "M1 2025", "M2 2025", "M10 2025"], [[3.0, 4.0, 1.0, 7.0], [9.0, None, None, 2.0]])
+    # a missing value goes last, in both directions; text is compared as text
+    rows = [{"date": date(2025, 1, 1), "who": None, "qty": 1}, {"date": date(2025, 2, 1), "who": "b", "qty": 2},
+            {"date": date(2025, 3, 1), "who": "A", "qty": 3}]
+    assert _axis({"sort": "asc", "sort_by": "MIN([who])"}, rows)[0] == ["M3 2025", "M2 2025", "M1 2025"]
+    assert _axis({"sort": "desc", "sort_by": "MIN([who])"}, rows)[0] == ["M2 2025", "M3 2025", "M1 2025"]
+
+
+def test_an_order_of_its_own_is_checked():
+    c = {"id": "c", "type": "chart", "kind": "column", "dataset": "d", "x": 0, "y": 0, "w": 100, "h": 50, "category": "[month]",
+         "series": [{"value": "SUM([qty])"}]}
+
+    def said(**options):
+        return [(p.field, p.message) for p in rd.problems(rd.load(report({**c, "options": options})), {"d": {"month": "date", "qty": "int64"}})]
+
+    assert said(sort="asc", sort_by="LAST([month])") == []
+    assert [w for w, _ in said(sort="asc", sort_by="LAST([mouth])")] == ["options.sort_by"]
+    assert "asc or desc" in said(sort_by="LAST([month])")[0][1]
+    assert said(sort="asc", sort_by="PREVIOUS(SUM([qty]))")[0][0] == "options.sort_by"
 
 
 @pytest.mark.parametrize("where, item", [

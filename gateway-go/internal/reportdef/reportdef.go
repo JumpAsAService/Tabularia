@@ -305,7 +305,7 @@ func colour(value any, where, what string, item *string) error {
 var (
 	weights      = []any{"normal", "semibold", "bold", int64(400), int64(600), int64(700)}
 	styleKeys    = []string{"size", "weight", "italic", "color", "background", "align", "valign", "padding", "border", "radius", "format", "can_grow"}
-	optionsKeys  = []string{"stacked", "labels", "legend", "sort", "top", "min", "max", "target", "bands", "format"}
+	optionsKeys  = []string{"stacked", "labels", "legend", "sort", "sort_by", "top", "min", "max", "target", "bands", "format"}
 	alignments   = []any{"left", "center", "right"}
 	valignments  = []any{"top", "middle", "bottom"}
 	sortChoices  = []any{"none", "asc", "desc"}
@@ -407,6 +407,9 @@ func options(value any, where, what string, item *string) error {
 		if err := choice(get(o, "sort"), sortChoices, where+".sort", what+".sort", item, true); err != nil {
 			return err
 		}
+	}
+	if err := expr(get(o, "sort_by"), where+".sort_by", what+".sort_by", item, false); err != nil {
+		return err
 	}
 	if top := get(o, "top"); top != nil {
 		n, _ := pystr.Number(top)

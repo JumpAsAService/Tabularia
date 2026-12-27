@@ -282,6 +282,9 @@ class ChartOptions(_Model):
     labels: bool = False
     legend: bool | None = None
     sort: Literal["none", "asc", "desc"] = "none"
+    # what `sort` compares, worked out on each category's rows (an axis of written months: LAST([date]));
+    # none: the first series' value
+    sort_by: Expr | None = None
     top: int | None = Field(None, ge=1, le=500)
     min: float | None = Field(None, allow_inf_nan=False)
     max: float | None = Field(None, allow_inf_nan=False)
@@ -1069,12 +1072,14 @@ class _Checks:
         if it.kind in ("boxplot", "interval") and it.split_by is not None:
             self.problems.append(Problem(f"a chart of kind {it.kind} draws one mark for each category, from its series: "
                                          "it has no «split_by»", it.id, "split_by"))
-        # along the axis the category before is known, as long as the axis keeps the data's
-        # order: `sort` and `top` choose it by the very values PREVIOUS would be part of
+        # along the axis the category before is known, as long as the order does not come from the
+        # series: `sort` alone and `top` choose it by the very values PREVIOUS would be part of
         o = it.options
-        along = it.category is not None and it.kind not in ("scatter", "density", "xy", "gauge", "bullet") and o.sort == "none" and not o.top
-        reason = ("PREVIOUS follows a chart's axis in the order of the data: not with its option «sort» or «top»"
-                  if it.category is not None and (o.sort != "none" or o.top) else
+        by_series = bool(o.top) or (o.sort != "none" and o.sort_by is None)
+        along = it.category is not None and it.kind not in ("scatter", "density", "xy", "gauge", "bullet") and not by_series
+        reason = ("PREVIOUS follows a chart's axis in the order of the data or of «sort_by»: not with its option «sort» "
+                  "by the first series' value, nor with «top»"
+                  if it.category is not None and by_series else
                   "PREVIOUS follows the axis of a chart with categories, and this one has none")
         drawn = [k for k in (it.category, it.split_by) if k is not None]
         # where a series is worked out: on the rows of what the chart draws; an xy chart works it out on all of them; a total
@@ -1086,6 +1091,10 @@ class _Checks:
             self.expr(s.value, it.id, f"series[{i}].value",
                       self.env(ds, previous="group" if along else None, no_previous="" if along else reason), points=places,
                       up=[[]], bare=self._reduces(it, s.value))
+        self.expr(o.sort_by, it.id, "options.sort_by", self.env(ds), points=[[it.category]] if it.category else [[]], bare=True)
+        if o.sort_by is not None and o.sort == "none":
+            self.problems.append(Problem("«sort_by» says what to order by, and «sort» in which direction: asc or desc",
+                                         it.id, "options.sort_by"))
         if isinstance(it.options.target, str):
             self.expr(it.options.target, it.id, "options.target", self.env(ds), bare=True)
         if it.kind == "xy":

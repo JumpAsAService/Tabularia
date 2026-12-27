@@ -387,6 +387,8 @@ def test_random_reports_are_the_same_both_ways(seed):
              "category": rnd.choice(keys), "series": [{"value": rnd.choice(aggs[:9])}],
              "split_by": rnd.choice([None, "[ok]", "[region]"]),
              "options": {"top": rnd.choice([None, 2, 3]), "sort": rnd.choice(["none", "asc", "desc"]), "target": 5}}
+    if chart["options"]["sort"] != "none":
+        chart["options"]["sort_by"] = rnd.choice([None, "LAST([day])", "MIN([customer])", *aggs[:3]])
     if chart["kind"] == "scatter":
         chart.update(category="[qty]", series=[{"value": rnd.choice(["[amount]", "SUM([amount])"])}])
     kpi = {"id": "k", "type": "kpi", "dataset": "d", "x": 0, "y": 90, "w": 60, "h": 24, "value": rnd.choice(aggs[:9]),

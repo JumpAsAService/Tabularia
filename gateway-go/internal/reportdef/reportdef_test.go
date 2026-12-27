@@ -3,6 +3,7 @@ package reportdef
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
@@ -66,4 +67,35 @@ func clip(s string) string {
 		return s[:300] + "…"
 	}
 	return s
+}
+
+// TestSortBy: what orders a chart's axis is an expression, like every other; the engine reads its
+// fields. It is newer than the Python gateway, so it is not among its cases.
+func TestSortBy(t *testing.T) {
+	check := func(sortBy string) *Problem {
+		def, err := pyjson.Loads(`{"v": 1, "datasets": [{"name": "d", "source": {"kind": "sql", "connection_id": 1, "sql": "select 1"}}],
+			"sections": {"body": {"items": [{"id": "c", "type": "chart", "dataset": "d", "kind": "column", "x": 0, "y": 0, "w": 100, "h": 50,
+			"category": "[label]", "series": [{"value": "SUM([n])"}], "options": {"sort": "asc", "sort_by": ` + sortBy + `}}]}}}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Check(def); err != nil {
+			p, ok := AsProblem(err)
+			if !ok {
+				t.Fatal(err)
+			}
+			return p
+		}
+		return nil
+	}
+	for _, good := range []string{`"LAST([date])"`, `null`} {
+		if p := check(good); p != nil {
+			t.Errorf("%s refused: %s at %s", good, p.Message, p.Where)
+		}
+	}
+	for _, bad := range []string{`5`, `["[date]"]`} {
+		if p := check(bad); p == nil || !strings.HasSuffix(p.Where, ".options.sort_by") {
+			t.Errorf("%s: %+v", bad, p)
+		}
+	}
 }

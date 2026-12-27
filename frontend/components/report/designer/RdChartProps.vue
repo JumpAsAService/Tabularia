@@ -49,12 +49,19 @@ const legendOptions = computed(() => [
   { value: true, label: t('reportDesigner.chart.legendShow') },
   { value: false, label: t('reportDesigner.chart.legendHide') },
 ])
-// the engine's order (docs/specs/reports.md, `options.sort`): the rows', or the first series' value
+// the engine's order (docs/specs/reports.md, `options.sort`): the rows', or by the value of `sort_by`
+// on each category (none: the first series')
 const sortOptions = computed(() => [
   { value: 'none', label: t('reportDesigner.chart.sortNone') },
   { value: 'asc', label: t('reportDesigner.chart.sortAsc') },
   { value: 'desc', label: t('reportDesigner.chart.sortDesc') },
 ])
+function setSort(v: 'none' | 'asc' | 'desc') {
+  opts().sort = v
+  if (v !== 'none') return
+  delete opts().sort_by // its field goes, and with it what it said
+  store.clearProblem(id.value, 'options.sort_by')
+}
 const asOptions = computed(() => [
   { value: 'bar', label: t('reportDesigner.chart.asBar') },
   { value: 'line', label: t('reportDesigner.chart.asLine') },
@@ -156,8 +163,10 @@ function addSeries() {
     </label>
     <label v-if="ordered" class="rp-f">
       <span>{{ $t('reportDesigner.chart.sort') }}</span>
-      <Select :model-value="o.sort ?? 'none'" :options="sortOptions" :aria-label="$t('reportDesigner.chart.sort')" @update:model-value="opts().sort = $event" />
+      <Select :model-value="o.sort ?? 'none'" :options="sortOptions" :aria-label="$t('reportDesigner.chart.sort')" @update:model-value="setSort" />
     </label>
+    <RdExprField v-if="ordered && item.options && (o.sort ?? 'none') !== 'none'" :obj="item.options" prop="sort_by" :label="$t('reportDesigner.chart.sortBy')" path="options.sort_by"
+                 :item="id" :fields="fields" optional placeholder="LAST([date])" :hint="$t('reportDesigner.chart.sortByHint')" />
     <div class="rp-row">
       <label class="rp-f narrow">
         <span>{{ $t('reportDesigner.chart.top') }}</span>

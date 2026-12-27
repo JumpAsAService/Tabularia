@@ -424,9 +424,11 @@ and a **Format** for the values. With **Order** «In the data's order» the cate
 as they first appear in the dataset's rows, so the `ORDER BY` of its SQL decides: sort
 the query by the axis (`ORDER BY anno_mese`) and the months follow one another in time,
 whatever they print as (`"MMM yy"` too); the series of **One series per value of** and a
-KPI's trend follow the same order. «By value, smallest first» and «By value, largest
-first» sort the categories by the first series' value instead. With **Top**, the N
-largest are kept and shown in the order chosen. A chart draws at most 2,000 categories:
+KPI's trend follow the same order. «Ascending» and «Descending» sort the categories by
+the first series' value instead, or by the formula written in **Order by**: with an axis
+such as `TEXT(YEAR([date])) & "-" & TEXT(MONTH([date]))`, `LAST([date])` puts the months
+in the order of time. With **Top**, the N largest of the first series are kept and shown
+in the order chosen. A chart draws at most 2,000 categories:
 set **Top**, or aggregate.
 
 A **KPI** card shows one aggregate in large type, with its **Label** and **Format**;

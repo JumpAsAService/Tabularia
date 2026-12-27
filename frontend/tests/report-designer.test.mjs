@@ -690,10 +690,10 @@ test('a chart that changes kind loses the options its panel no longer shows', ()
   assert.deepEqual(dropOptionsOfOtherKinds(bullet, 'bullet'), [])
   assert.deepEqual(bullet.options, { min: 0, max: 1, target: 0.8 })
   // stacked columns become lines (not stackable), sorted bars a funnel (laid out by value)
-  const column = { kind: 'column', options: { stacked: true, sort: 'desc', top: 5 } }
+  const column = { kind: 'column', options: { stacked: true, sort: 'desc', sort_by: 'LAST([date])', top: 5 } }
   assert.deepEqual(dropOptionsOfOtherKinds(column, 'line'), ['stacked'])
-  assert.deepEqual(column.options, { sort: 'desc', top: 5 })
-  assert.deepEqual(dropOptionsOfOtherKinds(column, 'funnel'), ['sort'])
+  assert.deepEqual(column.options, { sort: 'desc', sort_by: 'LAST([date])', top: 5 })
+  assert.deepEqual(dropOptionsOfOtherKinds(column, 'funnel'), ['sort', 'sort_by'])
   assert.deepEqual(column.options, { top: 5 })
   // a chart with no options
   const bare = { kind: 'bar' }

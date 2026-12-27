@@ -335,6 +335,7 @@ export function tileRefusals(doc: Pick<DDefinition, 'datasets'>, tile: Tile): Re
     const places: string[][] = tile.kind === 'xy' ? [[]] : [drawn]
     if (['pie', 'donut', 'waterfall'].includes(tile.kind) || tile.options?.top) places.push([])
     ;(tile.series ?? []).forEach((s: any, i: number) => j.expr(s.value, `series[${i}].value`, { points: places, up: [[]], bare: reduces(tile, s.value) }))
+    j.expr(tile.options?.sort_by, 'options.sort_by', { points: [tile.category?.trim() ? [tile.category] : []], bare: true })
     if (typeof tile.options?.target === 'string') j.expr(tile.options.target, 'options.target', { points: [[]], bare: true })
     if (tile.kind === 'xy') {
       ;(tile.series ?? []).forEach((s: any, i: number) => j.expr(s.label, `series[${i}].label`))

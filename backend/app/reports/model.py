@@ -737,22 +737,27 @@ class _Builder:
                 values.append(self.value(it, f"series[{i}].value", s.value, before))
             return values
 
-        # the order (docs/specs/reports.md, `options.sort`): the data's, or the first series'
-        # value; `top` keeps the N largest values, in that order, and gathers the rest as «Other»
+        # the order (docs/specs/reports.md, `options.sort`): the data's, the first series' value or
+        # `sort_by`'s; `top` keeps the first series' N largest, in that order, the rest as «Other»
         o = it.options
         other: list[dict] = []
-        if o.sort != "none" or o.top:
-            values = {id(sub): sort_key(self._num(measure(sub, first, 0))) for _, sub in cats}
 
-            def by_value(direction: str) -> Any:
-                return cmp_to_key(lambda a, b: _compare(values[id(a[1])], values[id(b[1])], direction))
+        def ordered(by: Any, direction: str) -> list[Any]:
+            keys = {id(sub): sort_key(by(sub)) for _, sub in cats}
+            return sorted(cats, key=cmp_to_key(lambda a, b: _compare(keys[id(a[1])], keys[id(b[1])], direction)))
 
-            if o.top and len(cats) > o.top:
-                kept = {id(sub) for _, sub in sorted(cats, key=by_value("desc"))[:o.top]}
-                other = self.d.union([sub for _, sub in cats if id(sub) not in kept])
-                cats = [c for c in cats if id(c[1]) in kept]
-            if o.sort != "none":
-                cats.sort(key=by_value(o.sort))
+        def first_value(sub: list[dict]) -> float | None:
+            return self._num(measure(sub, first, 0))
+
+        def sort_by(sub: list[dict]) -> Any:
+            return self.value(it, "options.sort_by", o.sort_by, base.at(scopes=[rows, sub]))  # type: ignore[arg-type]
+
+        if o.top and len(cats) > o.top:
+            kept = {id(sub) for _, sub in ordered(first_value, "desc")[:o.top]}
+            other = self.d.union([sub for _, sub in cats if id(sub) not in kept])
+            cats = [c for c in cats if id(c[1]) in kept]
+        if o.sort != "none":
+            cats = ordered(first_value if o.sort_by is None else sort_by, o.sort)
         if len(cats) > charts.MAX_CATEGORIES:
             raise ReportError(f"item «{it.id}»: {len(cats):,} categories, the most a chart draws is "
                               f"{charts.MAX_CATEGORIES:,}: set its option «top», or aggregate")

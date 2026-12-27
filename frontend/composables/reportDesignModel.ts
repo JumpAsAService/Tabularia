@@ -88,6 +88,8 @@ export interface DChartOptions {
   labels?: boolean
   legend?: boolean | null
   sort?: 'none' | 'asc' | 'desc'
+  /** what `sort` compares, on each category's rows; none: the first series' value */
+  sort_by?: string | null
   top?: number | null
   min?: number | null
   max?: number | null
@@ -112,7 +114,7 @@ export function dropOptionsOfOtherKinds(chart: { kind: ChartKind; options?: DCha
   const gone: (keyof DChartOptions)[] = []
   if (!SCALED_KINDS.includes(kind)) gone.push('min', 'max', 'target', 'bands')
   if (!STACKABLE_KINDS.includes(kind)) gone.push('stacked')
-  if (UNORDERED_KINDS.includes(kind)) gone.push('sort')
+  if (UNORDERED_KINDS.includes(kind)) gone.push('sort', 'sort_by')
   const removed = gone.filter((k) => k in o)
   for (const k of removed) delete o[k]
   return removed
@@ -491,7 +493,7 @@ export function copyItem(def: DDefinition, it: DItem, dx = 5, dy = 5): DItem {
 }
 
 // ── before a save ────────────────────────────────────────────────────────────
-const EXPRESSION_KEYS = new Set(['visible', 'filter', 'total', 'label', 'category', 'split_by', 'compare', 'format', 'title'])
+const EXPRESSION_KEYS = new Set(['visible', 'filter', 'total', 'label', 'category', 'split_by', 'sort_by', 'compare', 'format', 'title'])
 
 function prune(v: any, key = ''): any {
   if (Array.isArray(v)) return v.map((x) => prune(x))

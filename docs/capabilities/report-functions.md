@@ -108,7 +108,7 @@ others NULL.
 | a group's **Label** | yes | that group, and those around it | yes | yes |
 | a matrix's **Value of the cells** | yes | as in a **Total**: its total rows are cells too | no | yes |
 | a **Text**, a **KPI**, **Shown when** | yes | no | no | yes |
-| a **Chart**'s series | yes | no | yes, along the axis, without **Sort** and **Top** | yes |
+| a **Chart**'s series | yes | no | yes, along the axis, without **Top**; with an **Order** only if **Order by** is written | yes |
 | **Rows where** | yes, on all the rows | no: the groups do not exist yet | no | yes |
 | **Group by**, **Order of the rows**, a chart's axis | no | no | no | yes |
 | a **calculated field** | yes, on the whole dataset | no | no | yes |
@@ -364,8 +364,9 @@ What «before» means, in every case:
 `PREVIOUS(PREVIOUS([ricavo]))` goes two rows back, and `PREVIOUS(RUNNING(SUM([ricavo])))`
 reads the running total on the row above. In a **Rule**, `[ricavo] < PREVIOUS([ricavo])`
 colours the months that fall. Along a **Chart**'s axis, `PREVIOUS(SUM([ricavo]))` is the
-value of the category before it in the data's order, in each series; the options **Sort**
-and **Top** choose the categories by their values, so with them it is refused.
+value of the category before it, in each series: in the data's order, or in that of
+**Order by**. **Top**, and an **Order** without **Order by**, go by the values
+themselves, so with them it is refused.
 
 It is refused where there is no row before: «PREVIOUS reads the row above among those a
 table shows» in **Rows where**, **Group by**, the **Order of the rows**, a calculated field,
@@ -967,7 +968,7 @@ Some of the messages:
 | `PREVIOUS(SUM([ricavo]))` in a column's **Value** | On a row an aggregate is the same for every row of the group: write PREVIOUS([amount]) here, and PREVIOUS(SUM([amount])) in the column's total |
 | `SUM(PREVIOUS([ricavo]))` | PREVIOUS inside an aggregate: an aggregate works on its rows in no order; write the aggregate inside it, as PREVIOUS(SUM([amount])) |
 | `PREVIOUS(SUM([ricavo]))` in a matrix | A matrix has no row above in the rows it reads: PREVIOUS goes in the columns of a table |
-| `PREVIOUS(SUM([ricavo]))` in a chart with **Sort** or **Top** | PREVIOUS follows a chart's axis in the order of the data: not with its option «sort» or «top» |
+| `PREVIOUS(SUM([ricavo]))` in a chart with **Top**, or with an **Order** and no **Order by** | PREVIOUS follows a chart's axis in the order of the data or of «sort_by»: not with its option «sort» by the first series' value, nor with «top» |
 | `SUM([ricavo], "mese")` where there is no such group | There is no dataset or group «mese» |
 | `SUM([ricavo], "year")` on a group by `YEAR([Month])` with no name | There is no dataset or group «year». A group by an expression has no name until you give it one |
 | `SUM([ricavo], "categoria")` with a dataset of that name | «categoria» is both a dataset and a group of this table: rename the dataset, or give the group a name of its own |

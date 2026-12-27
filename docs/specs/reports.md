@@ -260,11 +260,14 @@ All lengths are millimetres (numbers, a tenth at most), colours `#rrggbb`.
   `series` [{`value` (aggregate), `name`, `as` bar | line (combo), `axis` left | right,
   `format` (its values' and its axis's; none: the chart's)}],
   `split_by` (expression: one series per value), `options` {`stacked`, `labels`,
-  `legend`, `sort`, `top`, `min`, `max`, `target`, `bands` (gauge, bullet), `format`}.
+  `legend`, `sort`, `sort_by`, `top`, `min`, `max`, `target`, `bands` (gauge, bullet), `format`}.
   `sort` none: the categories (and the series of `split_by`, and a KPI's sparkline) in
   the order they first appear in the rows, i.e. the dataset's `ORDER BY`; asc | desc: by
-  the first series' value. `top` N keeps the N largest values of the first series, in the
-  order chosen, the rest as «Other».
+  the value of `sort_by` on each category's rows, or without it by the first series' value.
+  `sort_by` (expression) is for an axis whose text does not say its order, «2026 March»:
+  `LAST([date])`, any type, a missing value last; without `sort` asc or desc it is refused.
+  `top` N keeps the N largest values of the first series, in the order chosen, the rest as
+  «Other».
 - `kpi`: `dataset`, `label`, `value` (aggregate), `compare` (aggregate, optional: the
   change in % with its arrow and colour), `format`, `sparkline` {`category`, `value`}.
 
@@ -292,7 +295,8 @@ language as a date; functions in capitals, case-insensitive:
   group; `RUNNING(SUM([amount]))` running total within the group; `ROWNUMBER()`;
 - `PREVIOUS(x)`: x one place back in what the table shows: on a row the row above in its
   group, in a total (a chart's series: along its axis) the total before it under the same
-  parent; NULL on the first. Evaluated with the rows the table has in their final order,
+  parent; NULL on the first. A chart ordered by its first series' value, or with `top`, has
+  none: that order is made of the very values. Evaluated with the rows the table has in their final order,
   so only there: refused in filters, keys, calculated fields, matrices, texts, KPIs;
 - `LOOKUP(key, key field, result[, "dataset"])`: `result` with no current row over the rows of
   the whole dataset (no table's filter) whose key field equals the key, as `=` compares; a
