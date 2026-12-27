@@ -71,7 +71,7 @@ in it too, or the next upgrade without `--set` turns it off again.
 
 It is off by default because it needs a volume, and an upgrade must not ask for one by
 itself. It installs one store, [VictoriaMetrics](https://victoriametrics.com/), as one pod
-with one volume. It asks for 25m of CPU and 64 MiB of memory, is limited to 256 MiB, and
+with one volume. It asks for 25m of CPU and 128 MiB of memory, is limited to 512 MiB, and
 its volume is 2 GiB, of the cluster's default storage class
 (`monitoring.storage.storageClassName` names another). It keeps 30 days, has no Ingress,
 and only the gateway reaches it. Its image comes from Docker Hub, and `image.registry` does not

@@ -543,7 +543,7 @@ two charts stay empty, and the others work. These values:
 | `monitoring.retention` | `30d` | How long they are kept; the page shows 30 days at most |
 | `monitoring.image.repository`, `.tag` | `victoriametrics/victoria-metrics`, `v1.158.0` | The full name: `image.registry` does not apply, `image.pullSecrets` does |
 | `monitoring.storage.size`, `.storageClassName` | `2Gi`, empty (the cluster's default) | The volume |
-| `monitoring.resources`, `.nodeSelector`, `.tolerations`, `.affinity` | 25m CPU, 64Mi; limit 256Mi | The store's pod |
+| `monitoring.resources`, `.nodeSelector`, `.tolerations`, `.affinity` | 25m CPU, 128Mi (a month of history takes about 150 MB); limit 512Mi | The store's pod |
 | `monitoring.nodeExporterUrl` | empty | The RAM badge of the top bar, apart from all this |
 
 **With a Prometheus of yours**, collect `/metrics` of two Services, which exist whatever

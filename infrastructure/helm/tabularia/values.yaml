@@ -556,8 +556,8 @@ monitoring:
     size: 2Gi
     storageClassName: ""  # empty = the cluster's default StorageClass
   resources:
-    requests: { cpu: 25m, memory: 64Mi }
-    limits: { memory: 256Mi }
+    requests: { cpu: 25m, memory: 128Mi }
+    limits: { memory: 512Mi }
   nodeSelector: {}
   tolerations: []
   affinity: {}

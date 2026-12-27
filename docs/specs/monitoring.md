@@ -113,7 +113,7 @@ monitoring:
   retention: 30d
   image: { repository: victoriametrics/victoria-metrics, tag: v1.158.0 }
   storage: { size: 2Gi, storageClassName: "" }
-  resources: { requests: { cpu: 25m, memory: 64Mi }, limits: { memory: 256Mi } }
+  resources: { requests: { cpu: 25m, memory: 128Mi }, limits: { memory: 512Mi } }
 ```
 
 `enabled` and `queryUrl` together are refused. The store is a Deployment with one replica
