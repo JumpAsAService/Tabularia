@@ -219,12 +219,14 @@ export default {
     secondary: 'Releases on GitHub',
     config: 'Most settings are environment variables:',
     configLink: 'the configuration reference',
+    agent: 'Rather not type commands? Your AI agent can do it:',
+    agentLink: 'give it this guide',
   },
 
   footer: {
     groups: [
       { title: 'Product', links: [['How it works', '/#how'], ['Engines', '/#engines'], ['Python, R, containers', '/#code'], ['Integrations', '/#stack'], ['Install', '/#install']] },
-      { title: 'Documentation', links: [['Getting started', '/docs/getting-started'], ['Kubernetes and Helm', '/docs/deploy/kubernetes'], ['Python and R', '/docs/scripting'], ['Containers', '/docs/container-node'], ['Configuration reference', '/docs/configuration'], ['API and webhooks', '/docs/api'], ['Export to dbt', '/docs/dbt-export']] },
+      { title: 'Documentation', links: [['Getting started', '/docs/getting-started'], ['Install with an AI agent', '/docs/deploy/ai-agents'], ['Kubernetes and Helm', '/docs/deploy/kubernetes'], ['Python and R', '/docs/scripting'], ['Containers', '/docs/container-node'], ['Configuration reference', '/docs/configuration'], ['API and webhooks', '/docs/api'], ['Export to dbt', '/docs/dbt-export']] },
       { title: 'Project', links: [['Source on GitHub', 'repo'], ['Releases', 'releases'], ['Issues', 'issues'], ['Images on Docker Hub', 'dockerhub']] },
     ],
     contactTitle: 'Contact',

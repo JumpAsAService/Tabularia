@@ -1,0 +1,20 @@
+# Tabularia
+
+> Self-hosted, open source (AGPL-3.0) data preparation and analytics: visual flows, reports, dashboards, Python, R and SQL scripts, schedules. It runs on Docker or Kubernetes.
+
+## Install
+
+- [Install Tabularia with an AI agent](https://raw.githubusercontent.com/JumpAsAService/Tabularia/main/docs/deploy/ai-agents.md): written for the agent. What to ask the person, what to run, how to check each step, what never to touch.
+- [Kubernetes and Helm](https://tabularia.org/docs/deploy/kubernetes): an installation for a team.
+- [Docker Compose](https://tabularia.org/docs/getting-started-docker-compose): a trial built from the repository.
+
+## Use
+
+- [Concepts](https://tabularia.org/docs/concepts)
+- [All capabilities](https://tabularia.org/docs/capabilities)
+- [API and webhooks](https://tabularia.org/docs/api)
+- [Configuration reference](https://tabularia.org/docs/configuration)
+
+## Source
+
+- [Repository](https://github.com/JumpAsAService/Tabularia)

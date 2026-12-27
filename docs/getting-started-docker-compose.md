@@ -8,7 +8,8 @@ every night.
 
 This is the **trial stack**: it builds the images from the repository and runs the
 `main` branch with development settings. To run Tabularia for real, use Kubernetes and
-the Helm chart: [Kubernetes and Helm](deploy/kubernetes.md).
+the Helm chart: [Kubernetes and Helm](deploy/kubernetes.md). To have an AI agent install a
+published release for you: [Install Tabularia with an AI agent](deploy/ai-agents.md).
 
 Every command and click below was run, in this order, on a clean machine (Docker in
 Docker, a fresh `git clone` of `main`). The screenshots come from that run.

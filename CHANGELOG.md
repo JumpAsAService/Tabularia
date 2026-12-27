@@ -8,6 +8,9 @@ exposes at `/system/info` and in the app's settings menu.
 Development on `main` for the next release. 1.5 is the current line; the long-term support
 line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 
+- **An AI agent can install Tabularia for you.** [A guide written for the agent](docs/deploy/ai-agents.md): what
+  to ask, what to run, how to check each step, and to leave alone what is already on the computer. The README and
+  the site have the sentence to paste.
 - **A table of yours is never dropped from ClickHouse as an old copy.** The sweep of the copies Tabularia keeps on
   an external server went by how a name begins (`_mv_`, `_mvs_<server>_`): a table of the administrator's called
   like that, in the same database, was dropped after half an hour. The whole name must now be one Tabularia makes.

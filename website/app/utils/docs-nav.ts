@@ -16,6 +16,7 @@ export const DOCS_GROUPS: { title: string, icon: DocsIcon, intro: string, items:
     items: [
       ['/docs/getting-started', 'Getting started'],
       ['/docs/getting-started-docker-compose', 'Walkthrough with Docker Compose'],
+      ['/docs/deploy/ai-agents', 'Let an AI agent install it'],
       ['/docs/deploy/minikube', 'Try it on your computer (minikube)'],
       ['/docs/concepts', 'Concepts'],
       ['/docs/how-it-works', 'How it works'],

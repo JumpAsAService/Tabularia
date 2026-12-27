@@ -40,6 +40,21 @@ Upload a CSV, Excel, JSON or parquet file, or connect a database. Drag transform
 from the sidebar, connect the nodes, click any node to preview its output, then run the
 flow, or download any node's data as CSV or Excel.
 
+### Let an AI agent install it
+
+If you have an AI agent that can run commands on your computer, give it this and it installs
+a published release for you, in a small Kubernetes cluster inside Docker:
+
+```text
+Install Tabularia on this computer.
+Follow this guide step by step, and keep to its rules:
+https://raw.githubusercontent.com/JumpAsAService/Tabularia/main/docs/deploy/ai-agents.md
+Ask me before you install any software or change my system.
+```
+
+[The guide](deploy/ai-agents.md) tells the agent what to ask you, how to check each step, and
+to leave alone what is already on your computer.
+
 ### Sample data
 
 Already there: an ERP on PostgreSQL and a CRM on ClickHouse for a pasta and bakery company,

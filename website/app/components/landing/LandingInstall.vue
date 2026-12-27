@@ -9,6 +9,7 @@ const config = useRuntimeConfig()
       <h2 id="install-title" class="section-title" data-rise><span>{{ t.install.titleA }}</span> <span>{{ t.install.titleB }}</span></h2>
       <p class="install__lines" data-rise>{{ t.install.lines }}</p>
       <p class="install__lines" data-rise>{{ t.install.config }} <NuxtLink to="/docs/configuration" class="link-arrow">{{ t.install.configLink }}</NuxtLink>.</p>
+      <p class="install__lines" data-rise>{{ t.install.agent }} <NuxtLink to="/docs/deploy/ai-agents" class="link-arrow">{{ t.install.agentLink }}</NuxtLink>.</p>
       <p class="install__actions" data-rise>
         <NuxtLink to="/docs/getting-started" class="btn btn--accent">{{ t.install.primary }}</NuxtLink>
         <a :href="`${config.public.repo}/releases`" class="btn">{{ t.install.secondary }}</a>

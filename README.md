@@ -51,8 +51,8 @@ docker compose up -d
 Then open http://localhost:3000, create the administrator, and a sample company (an
 imaginary pasta maker, with eleven ready-made flows) appears a couple of minutes later.
 Step by step: [getting started](docs/getting-started-docker-compose.md) · on Kubernetes:
-[minikube](docs/deploy/minikube.md), [kind](docs/deploy/kind.md) · security reports:
-[SECURITY.md](SECURITY.md).
+[minikube](docs/deploy/minikube.md), [kind](docs/deploy/kind.md) · or let your
+[AI agent install it](docs/deploy/ai-agents.md) · security reports: [SECURITY.md](SECURITY.md).
 
 ---
 
@@ -617,6 +617,9 @@ Then: [Quickstart](#quickstart) · [How it works](#how-it-works) · [Sample data
 - **Try it on one computer.** minikube for a first look, kind for a company-like cluster
   with several nodes, Calico and a private registry.
   [minikube](docs/deploy/minikube.md), [kind](docs/deploy/kind.md)
+- **Let an AI agent install it.** A guide written for the agent: what to ask, what to run,
+  how to check each step, and what it must not touch on your computer.
+  [Install with an AI agent](docs/deploy/ai-agents.md)
 - **Scale the pieces apart.** The Go gateway answers requests (`APP__ROLE=api`) in as many
   replicas as you like; the orchestrators fire schedules and run flows
   (`APP__ROLE=orchestrator`) and share the work through the database; workers scale on
