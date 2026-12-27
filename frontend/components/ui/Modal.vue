@@ -12,7 +12,7 @@ const emit = defineEmits<{ (e: 'close'): void }>()
 
 const card = ref<HTMLElement | null>(null)
 const titleId = `modal-${Math.random().toString(36).slice(2, 9)}`
-useDialogA11y(card, () => props.open, () => emit('close'))
+useDialogA11y(card, () => props.open, () => emit('close'), { resizes: true })
 </script>
 
 <template>

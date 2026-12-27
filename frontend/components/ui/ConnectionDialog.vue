@@ -36,7 +36,7 @@ const { t } = useI18n()
 
 // initial focus on the card, Tab confined, Esc working, focus given back
 const card = ref<HTMLElement | null>(null)
-useDialogA11y(card, () => props.open, () => emit('cancel'))
+useDialogA11y(card, () => props.open, () => emit('cancel'), { resizes: true })
 
 const name = ref('')
 const description = ref('')
