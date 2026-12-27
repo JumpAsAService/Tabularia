@@ -410,15 +410,6 @@ export const AGG_LABELS: Record<string, string> = {
   last: 'last',
   n_unique: 'distinct count',
 }
-export const HOW_LABELS: Record<string, string> = {
-  inner: 'inner — matching rows only',
-  left: 'left — all rows from the left',
-  right: 'right — all rows from the right',
-  full: 'full — all rows from both sides',
-  semi: 'semi — left rows with a match (no right columns)',
-  anti: 'anti — left rows WITHOUT a match',
-  cross: 'cross — cartesian product',
-}
 export const STRATEGY_LABELS: Record<string, string> = {
   relaxed: 'align by name — missing columns become null',
   strict: 'require identical schemas',

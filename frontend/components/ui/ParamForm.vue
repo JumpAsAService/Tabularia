@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { Info, X, Calendar, Play, GripVertical, Search, ArrowUpNarrowWide, ArrowDownWideNarrow, ChevronUp, ChevronDown } from 'lucide-vue-next'
 import type { ColumnInfo } from '~/composables/useApi'
 import { typedValue, typedValueText } from '~/composables/typedValue'
+import ChoiceFigure from '~/components/ui/ChoiceFigure.vue'
 import { keyNames, platformIsMac } from '~/composables/appKeys'
 import { byHand } from '~/composables/lastPress'
 import { createHandSort, handIndex } from '~/composables/handSort'
@@ -18,7 +19,6 @@ import {
   NO_VALUE_OPERATORS,
   OPERATOR_LABELS,
   AGG_LABELS,
-  HOW_LABELS,
   DTYPE_LABELS,
   STRATEGY_LABELS,
   type FieldSpec,
@@ -512,7 +512,9 @@ function columnSelectOptions(f?: FieldSpec, withEmpty = false) {
   return [...(withEmpty ? [{ value: undefined, label: '—' }] : []), ...cols, ...ph]
 }
 const OPERATOR_OPTIONS = FILTER_OPERATORS.map((op) => ({ value: op, label: OPERATOR_LABELS[op] ?? op }))
-const HOW_OPTIONS = JOIN_HOWS.map((h) => ({ value: h, label: HOW_LABELS[h] ?? h }))
+// the word one looks for first, then what it does (the figure under it shows it)
+const howOptions = computed(() => JOIN_HOWS.map((h) => ({ value: h, label: t(`choiceFigure.how.${h}`) })))
+const howPicks = ref(0)
 const DTYPE_OPTIONS = DTYPES.map((d) => ({ value: d, label: DTYPE_LABELS[d] ?? d }))
 const FUNC_OPTIONS = AGG_FUNCS.map((fn) => ({ value: fn, label: AGG_LABELS[fn] ?? fn }))
 const STRATEGY_OPTIONS = Object.entries(STRATEGY_LABELS).map(([value, label]) => ({ value, label }))
@@ -580,12 +582,14 @@ const STRATEGY_OPTIONS = Object.entries(STRATEGY_LABELS).map(([value, label]) =>
         :options="OPERATOR_OPTIONS"
         @update:model-value="(v: any) => { state.operator = v; emitUpdate() }"
       />
-      <Select
-        v-else-if="f.control === 'how'"
-        :model-value="state[f.key]"
-        :options="HOW_OPTIONS"
-        @update:model-value="(v: any) => { state[f.key] = v; emitUpdate() }"
-      />
+      <template v-else-if="f.control === 'how'">
+        <Select
+          :model-value="state[f.key]"
+          :options="howOptions"
+          @update:model-value="(v: any) => { if (v !== state[f.key]) howPicks++; state[f.key] = v; emitUpdate() }"
+        />
+        <ChoiceFigure kind="join" :choice="state[f.key]" :picks="howPicks" />
+      </template>
       <Select
         v-else-if="f.control === 'func'"
         :model-value="state[f.key] ?? 'sum'"
