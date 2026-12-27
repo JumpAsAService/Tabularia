@@ -33,7 +33,7 @@
 // /dashboard?id=N
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Clock, Download, FolderTree, Image as ImageIcon, LayoutDashboard, LoaderCircle, Maximize, Minimize, PencilRuler, RefreshCw, Share2, TriangleAlert, X } from 'lucide-vue-next'
+import { Clock, Download, FolderTree, Image as ImageIcon, LayoutDashboard, LoaderCircle, Maximize, Minimize, PencilRuler, RefreshCw, Share2, TriangleAlert } from 'lucide-vue-next'
 import { errMessage } from '~/composables/useApi'
 import { useChartTheme } from '~/composables/useChartTheme'
 import { dashboardCtx } from '~/composables/dashboardCharts'
@@ -63,6 +63,7 @@ import { useShareLinks } from '~/composables/shareLinks'
 import { SLOW_DASHBOARD_MS, applyAfter, createAutoApply, formAfter, valuesToApply, type ParamControl } from '~/composables/reportAutoApply'
 import { pageGoing } from '~/composables/pageGoing'
 import { motionPress } from '~/composables/lastPress'
+import { useToast } from '~/composables/useToast'
 import { WALL_IN_MS, WALL_OUT_MS } from '~/composables/dashboardWall'
 
 const { t, locale } = useI18n()
@@ -98,6 +99,7 @@ const tiles = computed(() => markModelTiles(detail.value?.content.tiles ?? [], d
 const tileIds = computed(() => tiles.value.map((tile) => tile.id as string))
 const ctx = computed(() => dashboardCtx(ui.value, detail.value?.content.locale || 'en', t))
 const announce = ref('')
+const toast = useToast()
 
 // ── the parameters: the form, and the address ────────────────────────────────
 const parameters = ref<ReportParameter[]>([])
@@ -656,12 +658,10 @@ function askComment(id: string) {
 // ── the file ─────────────────────────────────────────────────────────────────
 // what is on screen, as a document: one at a time, so a second click starts nothing
 const downloading = ref<'' | 'pdf' | 'png'>('')
-const downloadError = ref('')
 const canDownload = computed(() => !downloading.value && !!tiles.value.length && !waiting.value && !problem.value)
 async function download(format: 'pdf' | 'png') {
   if (dashboardId.value == null || !canDownload.value) return
   downloading.value = format
-  downloadError.value = ''
   announce.value = t('dashboard.downloadPreparing')
   try {
     const { task_id } = await api.render(dashboardId.value, {
@@ -669,9 +669,13 @@ async function download(format: 'pdf' | 'png') {
     })
     const outcome = await reportsApi.followRender(task_id)
     outcome.download()
-    announce.value = t('dashboard.downloadReady')
+    // the toast says it to the screen reader too: not twice
+    announce.value = ''
+    toast.success(t('dashboard.downloadReady'), { key: 'dashboard-file' })
   } catch (e) {
-    downloadError.value = t(format === 'pdf' ? 'dashboard.downloadPdfFailed' : 'dashboard.downloadImageFailed', { error: errMessage(e) })
+    announce.value = ''
+    // an error stays until it is closed; asked again, its place is taken by what happens then
+    toast.error(t(format === 'pdf' ? 'dashboard.downloadPdfFailed' : 'dashboard.downloadImageFailed', { error: errMessage(e) }), { key: 'dashboard-file' })
   } finally {
     downloading.value = ''
   }
@@ -913,11 +917,11 @@ onBeforeUnmount(() => {
                 <PencilRuler :size="14" aria-hidden="true" />
                 <span class="lbl">{{ $t('dashboard.edit') }}</span>
               </button>
-              <button v-if="!host || host.downloads.includes('pdf')" type="button" :disabled="!canDownload" :aria-busy="downloading === 'pdf'" :title="$t('dashboard.downloadPdfTitle')" :aria-label="$t('dashboard.downloadPdfTitle')" @click="download('pdf')">
+              <button v-if="!host || host.downloads.includes('pdf')" type="button" :disabled="!canDownload && downloading !== 'pdf'" :aria-disabled="downloading === 'pdf' || undefined" :aria-busy="downloading === 'pdf'" :title="downloading === 'pdf' ? $t('dashboard.downloadPreparing') : $t('dashboard.downloadPdfTitle')" :aria-label="$t('dashboard.downloadPdfTitle')" @click="download('pdf')">
                 <LoaderCircle v-if="downloading === 'pdf'" :size="14" class="spin" aria-hidden="true" /><Download v-else :size="14" aria-hidden="true" />
                 <span class="lbl">PDF</span>
               </button>
-              <button v-if="!host || host.downloads.includes('png')" type="button" :disabled="!canDownload" :aria-busy="downloading === 'png'" :title="$t('dashboard.downloadImageTitle')" :aria-label="$t('dashboard.downloadImageTitle')" @click="download('png')">
+              <button v-if="!host || host.downloads.includes('png')" type="button" :disabled="!canDownload && downloading !== 'png'" :aria-disabled="downloading === 'png' || undefined" :aria-busy="downloading === 'png'" :title="downloading === 'png' ? $t('dashboard.downloadPreparing') : $t('dashboard.downloadImageTitle')" :aria-label="$t('dashboard.downloadImageTitle')" @click="download('png')">
                 <LoaderCircle v-if="downloading === 'png'" :size="14" class="spin" aria-hidden="true" /><ImageIcon v-else :size="14" aria-hidden="true" />
                 <span class="lbl">{{ $t('dashboard.downloadImage') }}</span>
               </button>
@@ -931,15 +935,6 @@ onBeforeUnmount(() => {
         <span class="sr-only" role="status" aria-live="polite">{{ announce }}</span>
         <p v-if="detail.description && !wall" class="description">{{ detail.description }}</p>
 
-        <p v-if="downloading && !wall" class="notice waiting" role="status">
-          <LoaderCircle :size="14" class="spin" aria-hidden="true" />
-          <span>{{ $t('dashboard.downloadPreparing') }}</span>
-        </p>
-        <p v-if="downloadError && !wall" class="notice" role="alert">
-          <TriangleAlert :size="14" aria-hidden="true" />
-          <span>{{ downloadError }}</span>
-          <button type="button" class="mini" :title="$t('dashboard.dismiss')" :aria-label="$t('dashboard.dismiss')" @click="downloadError = ''"><X :size="13" aria-hidden="true" /></button>
-        </p>
         <p v-if="refreshFailedAt" class="notice" role="status">
           <TriangleAlert :size="14" aria-hidden="true" />
           <span>{{ oldest ? $t('dashboard.refreshFailed', { at: timeOf(refreshFailedAt), time: timeOf(oldest) }) : $t('dashboard.refreshFailedNoNumbers', { at: timeOf(refreshFailedAt) }) }}</span>
@@ -1063,8 +1058,7 @@ onBeforeUnmount(() => {
 .notice svg { flex-shrink: 0; color: var(--warning); }
 .notice span { flex: 1; min-width: 0; }
 .notice .mini { flex-shrink: 0; }
-.notice.waiting { border-color: var(--border); }
-.notice.waiting svg { color: var(--muted); }
+.actions button[aria-busy="true"] { cursor: progress; }
 .empty {
   margin-top: 8px; padding: 56px 24px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;
   color: var(--muted); border: 1px dashed var(--border); border-radius: var(--radius, 8px);
