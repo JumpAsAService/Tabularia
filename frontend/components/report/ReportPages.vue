@@ -16,11 +16,16 @@
 //   they stay readable, a thin bar says something is coming.
 // - `definition`: the report the pages come from, to place the hotspots on the table's
 //   columns and name them; without it they are a fair guess around the text.
-// Emits `page` (the page most in view, from 1) and `scale` (the zoom as displayed).
+// - `peer`: the sizes of the pages of another version of the report, shown over these one to
+//   compare them (ReportCompare.vue): both fit the widest, a page and its peer start at the
+//   same height, and a page this side lacks is a dashed sheet saying `endLabel`.
+// - `glide`: a change of width is followed with a short movement instead of a jump.
+// Emits `page` (the page most in view, from 1), `scale` (the zoom as displayed) and `drawn`
+// (new pages are on screen).
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  pageSizeMm, placeHotspots, type PlacedHotspot, type ReportDefinition, type ReportHotspot,
+  pageSizeMm, placeHotspots, type PageMm, type PlacedHotspot, type ReportDefinition, type ReportHotspot,
 } from '~/composables/useReports'
 import { scrollOnSwap } from '~/composables/reportScroll'
 
@@ -37,12 +42,18 @@ const props = withDefaults(defineProps<{
   docKey?: string | null
   /** pages already seen: shown at once, with no skeleton while they are decoded */
   atOnce?: boolean
-}>(), { hotspots: () => [], zoom: 'fit', busy: false, definition: null, label: '', docKey: null, atOnce: false })
+  peer?: PageMm[]
+  endLabel?: string
+  /** which half of the sheet this side shows when compared: where the end sheet's words go */
+  side?: 'left' | 'right'
+  glide?: boolean
+}>(), { hotspots: () => [], zoom: 'fit', busy: false, definition: null, label: '', docKey: null, atOnce: false, peer: () => [], endLabel: '', side: 'left', glide: false })
 
 const emit = defineEmits<{
   (e: 'hotspot', h: ReportHotspot): void
   (e: 'page', n: number): void
   (e: 'scale', s: number): void
+  (e: 'drawn'): void
 }>()
 
 const { t } = useI18n()
@@ -137,6 +148,7 @@ watch(() => props.pages, async (pages) => {
   shownSvgs.value = pages
   swapping.value = false
   revokeLater(old.filter((u) => !under.value.includes(u)))
+  nextTick(() => emit('drawn'))
   // the fade's own end takes the old page away: a timer alone could ring before the new one was
   // painted, after the long frame that lays them out. This one is for a fade that never ran
   if (under.value.some(Boolean)) fade = setTimeout(endFade, FADE_LOST_MS)
@@ -155,7 +167,10 @@ onBeforeUnmount(() => {
 
 // ── sizes and zoom ───────────────────────────────────────────────────────────
 const sizes = computed(() => shownSvgs.value.map((svg) => pageSizeMm(svg, props.definition)))
-const widest = computed(() => sizes.value.reduce((m, s) => Math.max(m, s.w), 0) || pageSizeMm(undefined, props.definition).w)
+const widest = computed(() => [...sizes.value, ...props.peer].reduce((m, s) => Math.max(m, s.w), 0) || pageSizeMm(undefined, props.definition).w)
+// compared: what keeps a page level with its peer, and the sheets for those this side lacks
+const below = (i: number) => (props.peer[i] && props.peer[i].h > sizes.value[i].h ? px(props.peer[i].h - sizes.value[i].h) : undefined)
+const missing = computed(() => props.peer.slice(shown.value.length))
 const scale = computed(() => {
   if (props.zoom !== 'fit') return props.zoom
   const room = width.value - 2 * GUTTER
@@ -178,11 +193,30 @@ watch(scale, (now, before) => {
 
 const px = (mm: number) => `${Math.round(mm * MM_PX * scale.value * 100) / 100}px`
 
+// the sheet narrowed to make room (or widened again): the pages glide to their new size.
+// Drawn once, at the new size; only a transform moves
+const stack = ref<HTMLElement | null>(null)
+function follow() {
+  const el = scroller.value
+  if (!el) return
+  const before = { scale: scale.value, width: width.value }
+  width.value = el.clientWidth
+  if (!props.glide || before.width === width.value || !before.width) return
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+  nextTick(() => {
+    const k = before.scale / scale.value
+    stack.value?.animate?.([
+      { transformOrigin: `${el.clientWidth / 2}px ${el.scrollTop}px`, transform: `translateX(${(before.width - el.clientWidth) / 2}px) scale(${k})` },
+      { transformOrigin: `${el.clientWidth / 2}px ${el.scrollTop}px`, transform: 'none' },
+    ], { duration: 240, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' })
+  })
+}
+
 let resize: ResizeObserver | null = null
 onMounted(() => {
   if (!scroller.value) return
   width.value = scroller.value.clientWidth
-  resize = new ResizeObserver(() => { if (scroller.value) width.value = scroller.value.clientWidth })
+  resize = new ResizeObserver(follow)
   resize.observe(scroller.value)
 })
 onBeforeUnmount(() => resize?.disconnect())
@@ -282,13 +316,13 @@ const skeleton = computed(() => pageSizeMm(undefined, props.definition))
     @scroll.passive="onScroll"
   >
     <div v-if="pending && shown.length" class="rp-progress" aria-hidden="true"><span /></div>
-    <div class="rp-stack" :class="{ dim: pending && shown.length }" :style="{ padding: `${GUTTER}px` }">
+    <div ref="stack" class="rp-stack" :class="{ dim: pending && shown.length }" :style="{ padding: `${GUTTER}px` }">
       <template v-if="shown.length">
         <div
           v-for="(url, i) in shown"
           :key="i"
           class="rp-page"
-          :style="{ width: px(sizes[i].w), aspectRatio: `${sizes[i].w} / ${sizes[i].h}` }"
+          :style="{ width: px(sizes[i].w), aspectRatio: `${sizes[i].w} / ${sizes[i].h}`, marginBottom: below(i) }"
         >
           <img
             v-for="image in imagesOf(i, url)"
@@ -314,6 +348,13 @@ const skeleton = computed(() => pageSizeMm(undefined, props.definition))
             @click="onHot(h, $event)"
           />
         </div>
+        <div
+          v-for="(s, i) in missing"
+          :key="`end-${i}`"
+          class="rp-end"
+          :class="side"
+          :style="{ width: px(s.w), height: px(s.h) }"
+        ><span>{{ endLabel }}</span></div>
       </template>
       <div
         v-else-if="pending"
@@ -365,6 +406,13 @@ const skeleton = computed(() => pageSizeMm(undefined, props.definition))
 .rp-page img.was { position: absolute; inset: 0; }
 .rp-page img.in { animation: rp-in 100ms ease-out both; }
 @keyframes rp-in { from { opacity: 0; } }
+
+/* compared with a version that has more pages: the place of the one this side lacks */
+.rp-end { flex-shrink: 0; display: flex; align-items: flex-start; justify-content: center; box-sizing: border-box; border: 2px dashed var(--border); border-radius: 2px; color: var(--muted); font-size: 13px; }
+/* said in the half of the sheet this side is seen in */
+.rp-end span { position: sticky; top: 56px; width: 50%; height: max-content; margin: 56px 0; text-align: center; }
+.rp-end.left { justify-content: flex-start; }
+.rp-end.right { justify-content: flex-end; }
 
 /* where a click sorts or opens: invisible on the paper until pointed at or focused */
 .rp-hot {

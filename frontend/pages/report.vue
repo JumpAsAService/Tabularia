@@ -22,7 +22,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  ChevronDown, ChevronUp, Clock, Download, FileChartColumn, FileSpreadsheet, History, Link, ListRestart, LoaderCircle,
+  ChevronDown, ChevronUp, Clock, Columns2, Download, FileChartColumn, FileSpreadsheet, History, Link, ListRestart, LoaderCircle,
   MoveHorizontal, PencilRuler, Share2, RefreshCw, RotateCcw, TriangleAlert, X, ZoomIn, ZoomOut,
 } from 'lucide-vue-next'
 import { errMessage } from '~/composables/useApi'
@@ -36,6 +36,11 @@ import {
   type ReportDetail, type ReportFormValue, type ReportHotspot, type ReportParameter, type ReportParams,
   type ReportScreen, type ReportState, type ReportVersion,
 } from '~/composables/useReports'
+import { pageSizeMm } from '~/composables/useReports'
+import { useReportDesign } from '~/composables/useReportDesign'
+import { useReportCompare } from '~/composables/useReportCompare'
+import { hasAiComment } from '~/composables/reportCompare'
+import ReportCompare from '~/components/report/ReportCompare.vue'
 import { dashboardQuery, formOfQuery, valuesInQuery } from '~/composables/useDashboards'
 import { clockOf, dropScreens, keepScreen, keptScreen, screenKey } from '~/composables/screenCache'
 import ReportPages from '~/components/report/ReportPages.vue'
@@ -189,6 +194,8 @@ async function load() {
   problem.value = null
   viewState.value = { items: {} }
   versions.value = null
+  compare.off()
+  compare.forget()
   notFound.value = false
   loadError.value = ''
   from.value = ''
@@ -393,6 +400,8 @@ async function renderScreen(after?: () => string) {
   busy.value = true
   problem.value = null
   waiting.value = false
+  // other pages are coming: what they were compared with no longer answers them
+  if (!compare.refreshing.value) compare.end()
   const params = toParams(chosen.value)
   const started = Date.now()
   try {
@@ -410,6 +419,7 @@ async function renderScreen(after?: () => string) {
     // the same note twice says nothing more (a table on every page notes the same column)
     warnings.value = [...new Set(outcome.warnings)]
     applied.value = params
+    readAt = Date.now()
     fieldErrors.value = {}
     if (after) announce.value = after()
     else if (unsaid) announce.value = t('autoApply.reportUpdated')
@@ -440,6 +450,9 @@ async function renderScreen(after?: () => string) {
     if (controller === mine) {
       busy.value = false
       controller = null
+      // a restore that drew the same pages, or none: nothing left to wait for
+      if (problem.value) compare.todayLanded()
+      else nextTick(() => { if (!busy.value) setTimeout(compare.todayLanded, LANDED_MS) })
     }
   }
 }
@@ -571,7 +584,83 @@ const versions = ref<ReportVersion[] | null>(null)
 const versionsError = ref('')
 const restoring = ref<number | null>(null)
 const drawerEl = ref<HTMLElement | null>(null)
-useDialogA11y(drawerEl, () => versionsOpen.value, () => { versionsOpen.value = false })
+// while a version is compared the drawer is beside the sheet, not over the page: Esc ends the
+// comparison first, and Tab goes on into the page, to the line
+useDialogA11y(drawerEl, () => versionsOpen.value, () => {
+  if (compare.active.value) stopComparing(true)
+  else versionsOpen.value = false
+}, { modal: () => !comparing.value })
+
+// ── a version beside today's (components/report/ReportCompare.vue) ────────────
+const FRESH_MS = 2 * 60_000 // older than this, today's pages are read again before comparing
+const LANDED_MS = 2000 // the longest a restore's wipe waits for pages that do not change
+let readAt = 0
+const design = useReportDesign()
+const compare = useReportCompare({
+  definitionOf: (n) => api.version(reportId.value!, n),
+  draw: (def, params, state, signal) => design.preview(reportId.value!, def as any, params, state, signal),
+  async todayIsFresh() {
+    if (from.value || busy.value) {
+      await new Promise<void>((done) => {
+        const stop = watch([busy, from], () => { if (!busy.value && !from.value) { stop(); done() } })
+      })
+    } else if (Date.now() - readAt > FRESH_MS) await renderScreen()
+    return !from.value && !outdated.value && !problem.value && !!pageCount.value
+  },
+  today: () => ({ definition: detail.value!.content, applied: applied.value, state: viewState.value }),
+  words: { comment: () => t('reportCompare.noComment'), today: () => t('reportCompare.noToday') },
+})
+const comparing = computed(() => compare.phase.value !== 'off')
+const cannotCompare = computed(() => hasAiComment(detail.value?.content))
+const compareRef = ref<InstanceType<typeof ReportCompare> | null>(null)
+const rvEl = ref<HTMLElement | null>(null)
+const room = ref(0) // px the page gives up on the right, to the drawer
+const gliding = ref(false)
+let glided: ReturnType<typeof setTimeout> | null = null
+// the frame's change of width is followed by the pages only for these two moments
+function glide() {
+  gliding.value = !compare.byKeyboard.value
+  if (glided) clearTimeout(glided)
+  glided = setTimeout(() => { gliding.value = false }, 500)
+}
+function makeRoom() {
+  const el = rvEl.value
+  const drawer = drawerEl.value
+  if (!el || !drawer || !comparing.value) return
+  room.value = Math.max(0, Math.round(el.getBoundingClientRect().right + room.value - (window.innerWidth - drawer.offsetWidth - 14)))
+}
+watch(comparing, (on) => {
+  glide()
+  if (on) nextTick(makeRoom)
+  else room.value = 0
+})
+const compareButton = (n: number) => drawerEl.value?.querySelector<HTMLElement>(`[data-compare="${n}"]`)
+function onCompare(v: ReportVersion, e: MouseEvent) {
+  if (compare.active.value && compare.version.value === v.version) return stopComparing(e.detail === 0)
+  announce.value = ''
+  compare.start(v.version, e.detail === 0)
+}
+function stopComparing(keyboard = false) {
+  const n = compare.version.value
+  const onLine = !!document.activeElement?.closest?.('.cmp')
+  compare.end(keyboard)
+  if (onLine && n != null) compareButton(n)?.focus()
+}
+function compareReady() {
+  announce.value = t('reportCompare.ready', { n: compare.version.value })
+  if (compare.byKeyboard.value) compareRef.value?.focus()
+}
+watch(versionsOpen, (open) => { if (!open) compare.forget() })
+// no pages at all (a render refused, a value missing): nothing to lay a version over
+watch(() => !!problem.value || waiting.value, (none) => { if (none) compare.off() })
+const peerOfToday = computed(() => (compare.drawing.value && comparing.value
+  ? compare.drawing.value.pages.map((svg) => pageSizeMm(svg, compare.drawing.value!.definition))
+  : []))
+const peerOfThen = computed(() => screen.value.pages.map((svg) => pageSizeMm(svg, detail.value?.content)))
+const comparedDate = computed(() => {
+  const v = versions.value?.find((x) => x.version === compare.version.value)
+  return v ? fmtx.date(v.created_at, { day: 'numeric', month: 'long' }) : ''
+})
 
 async function openVersions() {
   versionsOpen.value = true
@@ -585,6 +674,9 @@ async function restore(v: ReportVersion) {
   restoring.value = v.version
   try {
     detail.value = await api.restore(reportId.value, v.version)
+    // only now that the server took it: the compared version takes the sheet
+    if (compare.version.value === v.version) compare.wipe()
+    else compare.end()
     versions.value = await api.versions(reportId.value)
     toast.success(t('report.restored', { n: v.version }))
     // another version may ask other parameters
@@ -593,6 +685,7 @@ async function restore(v: ReportVersion) {
     viewState.value = { items: {} }
     showPages()
   } catch (e) {
+    compare.todayLanded()
     toast.error(errMessage(e))
   } finally {
     restoring.value = null
@@ -606,6 +699,7 @@ onMounted(() => {
     if (z && z !== 'fit' && Number.isFinite(Number(z))) zoom.value = Math.min(4, Math.max(0.25, Number(z)))
   } catch { /* fit */ }
   document.addEventListener('keydown', onKey)
+  window.addEventListener('resize', makeRoom)
   if (!host) folderPaths.load()
   load()
 })
@@ -615,6 +709,9 @@ onBeforeUnmount(() => {
   auto.cancel()
   controller?.abort()
   if (choicesTimer) clearTimeout(choicesTimer)
+  if (glided) clearTimeout(glided)
+  compare.forget()
+  window.removeEventListener('resize', makeRoom)
   document.removeEventListener('keydown', onKey)
 })
 
@@ -631,7 +728,7 @@ const notesOpen = ref(false)
 
 <template>
   <component :is="host ? 'div' : AppShell" v-bind="host ? { class: 'hosted' } : { fluid: true }">
-    <div class="rv">
+    <div ref="rvEl" class="rv" :style="room ? { marginRight: `${room}px` } : undefined">
       <!-- a report that is not there, or not for this person: the same answer -->
       <div v-if="notFound" class="gone" role="alert">
         <FileChartColumn :size="28" aria-hidden="true" />
@@ -771,15 +868,34 @@ const notesOpen = ref(false)
               v-else
               ref="pagesRef"
               :pages="screen.pages"
-              :hotspots="screen.hotspots"
+              :hotspots="comparing ? [] : screen.hotspots"
               :zoom="zoom"
               :busy="(busy && !from) || loading || awaiting"
               :at-once="!!from"
               :definition="detail?.content ?? null"
               :label="detail ? $t('report.pagesOf', { name: detail.name }) : ''"
+              :peer="peerOfToday"
+              :end-label="t('reportCompare.todayEnds')"
+              :glide="gliding"
+              @drawn="compare.todayLanded()"
               @hotspot="onHotspot"
               @page="(n: number) => (currentPage = n)"
               @scale="(s: number) => (scale = s)"
+            />
+            <ReportCompare
+              v-if="comparing && compare.version.value != null"
+              ref="compareRef"
+              :phase="compare.phase.value"
+              :version="compare.version.value"
+              :drawing="compare.drawing.value"
+              :peer="peerOfThen"
+              :zoom="zoom"
+              :today="pagesRef?.scroller ?? null"
+              :today-label="t('reportCompare.today', { n: detail?.current_version })"
+              :then-label="t('reportCompare.then', { n: compare.version.value, date: comparedDate })"
+              :at-once="compare.byKeyboard.value"
+              @ready="compareReady"
+              @done="compare.lineDone()"
             />
           </div>
         </section>
@@ -788,21 +904,22 @@ const notesOpen = ref(false)
       <!-- versions: a drawer over the page -->
       <Teleport to="body">
         <Transition name="veil">
-          <div v-if="versionsOpen" class="drawer-backdrop" @click="versionsOpen = false" />
+          <div v-if="versionsOpen && !comparing" class="drawer-backdrop" @click="versionsOpen = false" />
         </Transition>
         <Transition name="drawer">
-          <aside v-if="versionsOpen" ref="drawerEl" class="drawer" role="dialog" aria-modal="true" tabindex="-1" :aria-label="$t('report.versionsTitle')">
+          <aside v-if="versionsOpen" ref="drawerEl" class="drawer" role="dialog" :aria-modal="comparing ? 'false' : 'true'" tabindex="-1" :aria-label="$t('report.versionsTitle')">
             <div class="drawer-head">
               <h2><History :size="15" aria-hidden="true" /> {{ $t('report.versionsTitle') }}</h2>
               <button type="button" class="mini icon" :title="$t('report.close')" :aria-label="$t('report.close')" @click="versionsOpen = false"><X :size="14" /></button>
             </div>
             <p class="muted small">{{ detail?.editable ? $t('report.versionsLead') : $t('report.restoreOnlyEdit') }}</p>
+            <p v-if="detail?.editable && cannotCompare" class="muted small">{{ $t('reportCompare.noComment') }}</p>
             <p v-if="versionsError" class="err small" role="alert">{{ versionsError }}</p>
             <div v-else-if="versions === null" class="vsk" aria-busy="true">
               <span v-for="i in 3" :key="i" class="sk" style="width: 100%; height: 46px" />
             </div>
             <ol v-else v-rows="{ fresh: true }" class="versions">
-              <li v-for="v in versions" :key="v.version" :data-key="v.version" :class="{ current: v.current }">
+              <li v-for="v in versions" :key="v.version" :data-key="v.version" :class="{ current: v.current, compared: compare.active.value && compare.version.value === v.version }">
                 <div class="vtop">
                   <strong>v{{ v.version }}</strong>
                   <span v-if="v.current" class="tag">{{ $t('report.currentVersion') }}</span>
@@ -810,11 +927,25 @@ const notesOpen = ref(false)
                 </div>
                 <div class="muted small">{{ fmtx.dateTime(v.created_at) }}<template v-if="v.created_by"> · {{ v.created_by }}</template></div>
                 <div v-if="detail?.editable && !v.current" class="vacts">
+                  <button
+                    v-if="!cannotCompare"
+                    type="button"
+                    class="mini cmpbtn"
+                    :data-compare="v.version"
+                    :disabled="restoring != null || (!pageCount && !comparing)"
+                    :aria-pressed="compare.active.value && compare.version.value === v.version"
+                    :title="$t('reportCompare.compareTitle', { n: v.version })"
+                    @click="onCompare(v, $event)"
+                  >
+                    <LoaderCircle v-if="compare.active.value && compare.version.value === v.version && !compare.drawing.value" :size="12" class="spin" /><Columns2 v-else :size="12" />
+                    {{ $t('reportCompare.compare') }}
+                  </button>
                   <button type="button" class="mini" :disabled="restoring != null" @click="restore(v)">
                     <LoaderCircle v-if="restoring === v.version" :size="12" class="spin" /><RotateCcw v-else :size="12" />
                     {{ $t('report.restore') }}
                   </button>
                 </div>
+                <p v-if="compare.refused.value[v.version]" class="err small refused" role="alert">{{ compare.refused.value[v.version] }}</p>
               </li>
             </ol>
           </aside>
@@ -937,6 +1068,12 @@ const notesOpen = ref(false)
 .versions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .versions li { border: 1px solid var(--border-soft); border-radius: var(--radius-control); padding: 8px 10px; display: flex; flex-direction: column; gap: 3px; }
 .versions li.current { border-color: var(--accent); }
+/* the version on the sheet: a bar of the accent, as the line that shows it */
+.versions li.compared { box-shadow: inset 3px 0 0 var(--accent); background: var(--tint-accent); }
+.cmpbtn[aria-pressed='true'] { border-color: var(--accent); color: var(--accent-hi); }
+.refused { overflow-wrap: anywhere; }
+/* no room for a sheet beside the drawer */
+@media (max-width: 759px) { .vacts .cmpbtn { display: none; } }
 .vtop { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
 .vacts { display: flex; gap: 6px; margin-top: 4px; }
 .vacts .mini { display: inline-flex; align-items: center; gap: 4px; }

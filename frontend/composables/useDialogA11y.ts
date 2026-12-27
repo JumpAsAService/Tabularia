@@ -7,9 +7,11 @@
 //
 // Here: initial focus on the card (so the screen reader announces the title), Esc caught
 // at document level, Tab confined inside the dialog, and the focus given back to whoever
-// opened it at closing. And the way it comes in, from the button pressed: composables/dialogRise.ts.
+// opened it at closing. And the way it comes in, from the button pressed: composables/dialogRise.ts;
+// and the way it changes size: composables/dialogSize.ts.
 import { nextTick, onBeforeUnmount, watch, type Ref } from 'vue'
 import { useDialogRise } from '~/composables/dialogRise'
+import { useDialogSize } from '~/composables/dialogSize'
 
 const FOCUSABLE = [
   'a[href]',
@@ -34,6 +36,10 @@ export function useDialogA11y(
     focus?: () => HTMLElement | null | undefined
     // false: at closing the focus is not brought back (the page is changing under it)
     comesBack?: () => boolean
+    // a dialog in the middle of the page whose fields follow a choice: it grows and shortens with them
+    resizes?: boolean
+    // false for now: the panel is beside the page, not over it, and Tab goes on into the page
+    modal?: () => boolean
   } = {},
 ) {
   // whoever had the focus before the opening: it goes back there at closing
@@ -43,6 +49,7 @@ export function useDialogA11y(
   const self = { card, returnTo: () => (origin?.isConnected ? origin : fallback) }
 
   useDialogRise(card, isOpen)
+  if (opts.resizes) useDialogSize(card, isOpen)
 
   function focusables(): HTMLElement[] {
     if (!card.value) return []
@@ -68,7 +75,7 @@ export function useDialogA11y(
       return
     }
 
-    if (e.key !== 'Tab') return
+    if (e.key !== 'Tab' || opts.modal?.() === false) return
 
     const els = focusables()
     if (!els.length) {

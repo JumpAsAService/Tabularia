@@ -502,7 +502,8 @@ export function placeHotspots(hotspots: ReportHotspot[], definition?: ReportDefi
 }
 
 /** A page's size in mm, from its SVG (`viewBox` in points), or from the definition. */
-export function pageSizeMm(svg: string | undefined, definition?: ReportDefinition | null): { w: number; h: number } {
+export interface PageMm { w: number; h: number }
+export function pageSizeMm(svg: string | undefined, definition?: ReportDefinition | null): PageMm {
   const m = svg?.slice(0, 600).match(/viewBox="\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)\s*"/)
   if (m) return { w: Number(m[1]) * PT_MM, h: Number(m[2]) * PT_MM }
   const size = definition?.page?.size ?? 'A4'
