@@ -16,6 +16,8 @@ export interface LineDiff {
   removed: number
   /** every line of both texts, in reading order */
   lines: DiffLine[]
+  /** too long to compare: what lies between the unchanged ends is given whole, not line by line */
+  whole?: true
 }
 
 // Above this many cells the table of the longest common run of lines is not built: what lies between
@@ -41,7 +43,8 @@ export function lineDiff(before: string, after: string): LineDiff {
 
   const n = endA - start
   const m = endB - start
-  if (n * m > MAX_CELLS) {
+  const whole = n * m > MAX_CELLS
+  if (whole) {
     for (let i = start; i < endA; i++) lines.push({ kind: 'removed', text: a[i]!, before: i + 1 })
     for (let j = start; j < endB; j++) lines.push({ kind: 'added', text: b[j]!, after: j + 1 })
   } else if (n || m) {
@@ -77,6 +80,7 @@ export function lineDiff(before: string, after: string): LineDiff {
     added: lines.filter((l) => l.kind === 'added').length,
     removed: lines.filter((l) => l.kind === 'removed').length,
     lines,
+    ...(whole ? { whole } : {}),
   }
 }
 

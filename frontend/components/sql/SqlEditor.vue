@@ -4,7 +4,11 @@
 // names as the SQL writes them) and of their columns, and Ctrl/Cmd+Enter to run — the
 // selection when there is one, else everything.
 // Monaco is loaded the first time an editor opens, never with the page.
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+//
+// A version of the script can be looked at in it (`version`): the editor then holds the version,
+// read-only and still to be run or copied, with what it changes marked line by line
+// (composables/textDiffLight.ts). One's own SQL waits beside it as it was, scroll and undo too.
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type * as Monaco from 'monaco-editor'
 import { loadMonaco, type MonacoApi } from '~/composables/useMonaco'
@@ -13,8 +17,14 @@ import type { SqlTable } from '~/composables/useSqlScripts'
 import { errorLine } from '~/composables/runFeedback'
 import { ghostRun, ghostSelectedText, handOverGhost, takeGhost, type GhostState } from '~/composables/codeGhost'
 import CodeGhost from '~/components/ui/CodeGhost.vue'
+import DiffStrip from '~/components/scripting/DiffStrip.vue'
+import { lineDiff } from '~/composables/lineDiff'
+import { codeLight, diffBlocks, sharedLines, writeText, type CodeLight, type DiffCount } from '~/composables/textDiffLight'
 
-const props = defineProps<{ modelValue: string; tables: SqlTable[]; readOnly?: boolean }>()
+const props = defineProps<{
+  modelValue: string; tables: SqlTable[]; readOnly?: boolean
+  version?: { version: number; sql: string } | null
+}>()
 const emit = defineEmits<{ (e: 'update:modelValue', v: string): void; (e: 'run', sql: string): void }>()
 
 const { t } = useI18n()
@@ -26,11 +36,13 @@ const ghost = ref<{ state: () => GhostState | undefined; restore: (was?: GhostSt
 let monaco: MonacoApi | null = null
 let editor: Monaco.editor.IStandaloneCodeEditor | null = null
 const disposables: Monaco.IDisposable[] = []
+const root = ref<HTMLElement | null>(null)
+const shownText = computed(() => props.version?.sql ?? props.modelValue)
 
 /** What «Run» runs: the selected text, or the whole SQL. */
 function runText(): string {
   // no editor yet: what is selected in the code that stands for it
-  if (!editor) return ghostSelectedText(props.modelValue, ghost.value?.state()?.selection) || props.modelValue
+  if (!editor) return ghostSelectedText(shownText.value, ghost.value?.state()?.selection) || shownText.value
   const sel = editor.getSelection()
   const model = editor.getModel()
   if (sel && model && !sel.isEmpty()) return model.getValueInRange(sel)
@@ -39,7 +51,7 @@ function runText(): string {
 
 /** Writes `text` where the cursor is (the catalog's clicks). */
 function insert(text: string) {
-  if (!editor || props.readOnly) return
+  if (!editor || props.readOnly || props.version) return
   const sel = editor.getSelection()
   if (!sel) return
   editor.executeEdits('catalog', [{ range: sel, text, forceMoveMarkers: true }])
@@ -87,7 +99,7 @@ function markError(message: string) {
 
 // Ctrl/Cmd+Enter runs already, before the editor is there
 function onGhostKey(e: KeyboardEvent) {
-  const sql = ghostRun(e, props.modelValue, ghost.value?.state()?.selection)
+  const sql = ghostRun(e, shownText.value, ghost.value?.state()?.selection)
   if (sql !== null) emit('run', sql)
 }
 
@@ -164,14 +176,15 @@ onMounted(async () => {
     if (!host.value) return
     // read before the editor is made: it takes the page's selection for itself
     const picked = ghost.value?.state()?.selection
+    // a model made here: one the editor makes for itself goes when another takes its place
+    own = m.editor.createModel(props.modelValue, 'sql')
     editor = m.editor.create(host.value, {
-      value: props.modelValue,
-      language: 'sql',
+      model: own,
       automaticLayout: true,
       fontSize: 13,
       minimap: { enabled: false },
       scrollBeyondLastLine: false,
-      readOnly: !!props.readOnly,
+      readOnly: !!props.readOnly || !!props.version,
       theme: theme.value === 'light' ? 'vs' : 'vs-dark',
       tabSize: 2,
       insertSpaces: true,
@@ -180,12 +193,16 @@ onMounted(async () => {
       ariaLabel: t('sqlScript.editorLabel'),
     })
     disposables.push(editor.onDidChangeModelContent(() => {
+      failed?.clear()
+      light?.unlight()
+      if (editor!.getModel() !== own) return // a version looked at
       const v = editor!.getValue()
       if (v !== props.modelValue) emit('update:modelValue', v)
-      failed?.clear()
     }))
     editor.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.Enter, () => emit('run', runText()))
     registerCompletions(m)
+    light = codeLight(m, editor, () => root.value)
+    if (props.version) look(props.version)
     // the editor draws itself on the next frame: the ghost stays until then
     await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
     const was = ghost.value?.state()
@@ -198,36 +215,147 @@ onMounted(async () => {
   }
 })
 
-// a version looked at, a restore, a new script: the text comes from outside
-watch(() => props.modelValue, (v) => {
-  if (editor && v !== editor.getValue()) editor.setValue(v)
-})
-watch(() => props.readOnly, (ro) => editor?.updateOptions({ readOnly: !!ro }))
+// ── a version looked at, and what a restore has written ──
+let own: Monaco.editor.ITextModel | null = null
+let light: CodeLight | null = null
+// the version in the editor: its model, its text, and one's own lines it shares (own → its line)
+let seen: { model: Monaco.editor.ITextModel; shared: Map<number, number> } | null = null
+let ownView: Monaco.editor.ICodeEditorViewState | null = null
+const count = ref<DiffCount | null>(null)
+const at = ref(-1)
+const atLine = ref<number>()
+
+type Was = ReturnType<CodeLight['places']>
+/** Where a line of one's own text was seen: in it, in the version, or between the version's lines. */
+const ownPlace = (was: Was, shared: Map<number, number> | undefined, line: number) =>
+  shared ? (shared.has(line) ? was.lines.get(shared.get(line)!) : was.between.get(line)) : was.lines.get(line)
+const turned = (map: Map<number, number>) => new Map([...map].map(([a, b]) => [b, a]))
+
+function look(version: { sql: string }, was?: Was) {
+  if (!editor || !own || !monaco || !light) return
+  const before = seen
+  if (!before) ownView = editor.saveViewState()
+  const model = monaco.editor.createModel(version.sql, 'sql')
+  const diff = lineDiff(own.getValue(), version.sql)
+  const shared = sharedLines(diff)
+  // from a version to another: a line both have stays, and stays marked
+  const kept = before ? turned(sharedLines(lineDiff(before.model.getValue(), version.sql))) : null
+  light.clear()
+  editor.setModel(model)
+  editor.updateOptions({ readOnly: true })
+  before?.model.dispose()
+  seen = { model, shared }
+  light.mark(diff, own, true)
+  count.value = { added: diff.added, removed: diff.removed, blocks: diff.whole ? 0 : diffBlocks(diff).length, whole: !!diff.whole }
+  at.value = -1
+  if (!was) return
+  const mine = turned(shared)
+  const from = (line: number) => (mine.has(line) ? ownPlace(was, before?.shared, mine.get(line)!)
+    : kept?.has(line) ? was.lines.get(kept.get(line)!) : undefined)
+  light.hold(from, was)
+  light.glide(from, (line) => ownPlace(was, before?.shared, line), (line) => was.between.has(line))
+}
+
+/** Back to one's own SQL, as it was left. */
+function leave(was?: Was) {
+  if (!editor || !own || !light || !seen) return
+  const { model, shared } = seen
+  seen = null
+  light.clear()
+  editor.setModel(own)
+  editor.updateOptions({ readOnly: !!props.readOnly })
+  if (ownView) editor.restoreViewState(ownView)
+  ownView = null
+  model.dispose()
+  count.value = null
+  if (was) light.glide((line) => ownPlace(was, shared, line), () => undefined, undefined, (line) => was.between.has(line))
+}
+
+function go(way: 1 | -1) {
+  if (!light || !count.value?.blocks) return
+  const n = count.value.blocks
+  at.value = at.value < 0 ? light.nearest(way) : (at.value + way + n) % n
+  light.go(at.value)
+  atLine.value = editor?.getPosition()?.lineNumber
+}
+
+// The text changes from outside when a version is restored: written as one more change of whoever
+// writes, so Ctrl/Cmd+Z takes them back to what they had. The places are read before the strip
+// comes or goes over the code.
+let was: Was | undefined
+watch([() => props.version, () => props.modelValue] as const, ([version, text], [versionBefore]) => {
+  // not for what is typed: that is in the editor already
+  was = version !== versionBefore || text !== own?.getValue() ? light?.places() : undefined
+}, { flush: 'pre' })
+watch([() => props.version, () => props.modelValue] as const, ([version, text], [versionBefore]) => {
+  if (!editor || !own || !light) return
+  const from = was
+  was = undefined
+  const old = own.getValue()
+  const written = text !== old
+  if (version !== versionBefore || written) editor.layout() // the strip has come or gone
+  if (written) writeText(own, text)
+  if (version) {
+    if (version !== versionBefore || written) look(version, from)
+    return
+  }
+  if (!written) {
+    if (seen) leave(from)
+    return
+  }
+  const diff = lineDiff(old, text)
+  const wasVersion = seen
+  if (wasVersion) leave()
+  if (from) {
+    // restored from the version looked at: the same lines, where they are
+    const same = wasVersion ? null : turned(sharedLines(diff))
+    const place = (line: number) => (same ? (same.has(line) ? from.lines.get(same.get(line)!) : undefined) : from.lines.get(line))
+    light.hold(place, from)
+    light.glide(place, () => undefined)
+  }
+  light.tell(diff)
+}, { flush: 'post' })
+watch(() => props.readOnly, (ro) => { if (!props.version) editor?.updateOptions({ readOnly: !!ro }) })
 watch(theme, (th) => monaco?.editor.setTheme(th === 'light' ? 'vs' : 'vs-dark'))
 
 onBeforeUnmount(() => {
   clearTimeout(litTimer)
   for (const d of disposables) d.dispose()
+  light?.dispose()
   editor?.dispose()
+  seen?.model.dispose()
+  own?.dispose()
 })
 </script>
 
 <template>
-  <div class="sqled">
+  <div ref="root" class="sqled">
+    <Transition name="strip">
+      <DiffStrip v-if="version" class="strip" :version="version.version" :count="count" :at="at" :line="atLine" @go="go"><slot name="version" /></DiffStrip>
+    </Transition>
     <p v-if="loadError" class="err" role="alert">{{ loadError }}</p>
     <div class="box">
       <div ref="host" class="host" :class="{ hidden: loading || loadError }" />
       <CodeGhost
-        v-if="loading" ref="ghost" class="over" :text="modelValue" :label="$t('sqlScript.editorLabel')" wrap framed
+        v-if="loading" ref="ghost" class="over" :text="shownText" :label="$t('sqlScript.editorLabel')" wrap framed
         @keydown="onGhostKey"
       />
     </div>
   </div>
 </template>
 
+<style src="~/assets/diff-light.css"></style>
 <style scoped>
 .sqled { position: relative; height: 100%; min-height: 0; display: flex; flex-direction: column; }
 .box { position: relative; flex: 1; min-height: 0; }
+/* the strip comes down over the code, which has made room for it already; it goes over it too */
+.strip { flex: none; }
+.strip-leave-active { position: absolute; inset: 0 0 auto; z-index: 2; }
+@media (prefers-reduced-motion: no-preference) {
+  .strip-enter-active { animation: strip 0.18s var(--ease-out); }
+  .strip-leave-active { animation: strip 0.15s ease-out reverse; }
+}
+@keyframes strip { from { transform: translateY(-100%); opacity: 0; } }
 .over { position: absolute; inset: 0; }
 .host { height: 100%; box-sizing: border-box; border: 1px solid var(--border-soft); border-radius: var(--radius-control); overflow: hidden; }
 .host.hidden { visibility: hidden; }

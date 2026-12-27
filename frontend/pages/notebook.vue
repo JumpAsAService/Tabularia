@@ -559,6 +559,8 @@ const unavailable = computed(() => {
       :entrypoint="FILE"
       :tabularia-variables="[]"
       :read-only="!canEdit || !!viewing || editLive"
+      :version="viewing?.version"
+      :compare="viewing ? [{ path: FILE, content: source }] : null"
       output="none"
       saved
       single

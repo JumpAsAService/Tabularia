@@ -1,0 +1,39 @@
+/* The differences of a code, in its editor (composables/textDiffLight.ts). Monaco draws the
+   lines again whenever it likes: nothing here is an animation of a line, that would start over. */
+.monaco-editor { --dl-come: color-mix(in srgb, var(--accent-2) 15%, transparent); --dl-gone: color-mix(in srgb, var(--danger) 15%, transparent); }
+.monaco-editor .dl-come { background: var(--dl-come); }
+/* over the tint of its line: the difference one has gone to */
+.monaco-editor .cdr.dl-here, .monaco-editor .cmdr.dl-here { background: color-mix(in srgb, var(--accent-2) 11%, transparent); }
+
+/* the margin says it without colours too: + and −, beside a bar */
+.monaco-editor .dl-plus::before, .dl-minus::before {
+  position: absolute; left: 0; width: 13px; box-sizing: border-box; padding-left: 5px; font-weight: 700; cursor: default;
+}
+.monaco-editor .dl-plus::before { content: '+'; color: var(--accent-2); box-shadow: inset 3px 0 0 var(--accent-2); }
+.dl-minus::before { content: '−'; color: var(--danger); box-shadow: inset 3px 0 0 var(--danger); height: 100%; left: var(--dl-left); }
+.dl-minus { position: relative; background: var(--dl-gone); }
+
+/* the lines only one's own text has, between the version's */
+.dl-row { background: var(--dl-gone); white-space: pre; min-width: 100%; box-sizing: border-box; }
+.dl-wrap .dl-row { white-space: pre-wrap; overflow-wrap: anywhere; }
+.dl-here .dl-row, .dl-here .dl-minus { background: color-mix(in srgb, var(--danger) 26%, transparent); }
+/* most of a long text changed: the margin alone */
+.dl-faint .dl-row, .dl-faint .dl-minus { background: none; }
+.dl-measure { position: absolute; visibility: hidden; pointer-events: none; top: 0; left: 0; }
+
+/* lines gone from here, where they are not shown */
+.monaco-editor .dl-cut::after, .monaco-editor .dl-new-cut::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--danger); border-radius: 1px;
+}
+.monaco-editor .dl-cut-top::after { bottom: auto; top: 0; }
+
+/* what a proposal or a restore has just written: lit, then not. The light is one value of the
+   whole layer, so a line drawn again is lit as much as the others */
+@property --dl-lit { syntax: '<number>'; inherits: true; initial-value: 1; }
+.monaco-editor .dl-new { background: color-mix(in srgb, var(--accent) 30%, transparent); opacity: var(--dl-lit); }
+.monaco-editor .dl-new-bar::before { content: ''; position: absolute; left: 0; width: 3px; height: 100%; background: var(--accent); opacity: var(--dl-lit); }
+.monaco-editor .dl-new-cut::after { opacity: var(--dl-lit); }
+@media (prefers-reduced-motion: no-preference) {
+  [data-dl-lit] .view-overlays, [data-dl-lit] .margin-view-overlays { animation: dl-lit 1.6s ease-out forwards; }
+}
+@keyframes dl-lit { from, 35% { --dl-lit: 1; } to { --dl-lit: 0; } }

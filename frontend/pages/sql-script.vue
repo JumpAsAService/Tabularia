@@ -10,7 +10,7 @@
 // group's cell.
 //
 // /sql-script?id=N opens a script; /sql-script?project=P starts a new one in folder P.
-import { computed, defineAsyncComponent, h, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, h, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import {
@@ -39,8 +39,12 @@ import { useSaved } from '~/composables/useSaved'
 import CodeGhost from '~/components/ui/CodeGhost.vue'
 import { carryGhost, ghostRun, ghostSelectedText, type GhostState } from '~/composables/codeGhost'
 import { warmMonaco } from '~/composables/useMonaco'
+import { byHand } from '~/composables/lastPress'
 
 definePageMeta({ layout: 'shell' })
+
+/** Under the top bar, with some air. */
+const DESK_TOP = 62
 
 // Monaco weighs a few MB: loaded with the editor, not with the page
 const SqlEditor = defineAsyncComponent({
@@ -51,7 +55,7 @@ const SqlEditor = defineAsyncComponent({
     inheritAttrs: false,
     setup(_: unknown, { attrs, expose }: { attrs: Record<string, unknown>; expose: (api: object) => void }) {
       const ghost = ref<{ state: () => GhostState | undefined } | null>(null)
-      const text = () => String(attrs.modelValue ?? '')
+      const text = () => String((attrs.version as { sql: string } | null)?.sql ?? attrs.modelValue ?? '')
       const selection = () => ghost.value?.state()?.selection
       expose({ runText: () => ghostSelectedText(text(), selection()) || text(), insert() {}, flash() {}, markError() {}, focus() {} })
       onBeforeUnmount(() => carryGhost(ghost.value?.state()))
@@ -162,6 +166,8 @@ async function load() {
   result.value = null
   runError.value = ''
   outdated.value = ''
+  looks++
+  releaseDesk()
   if (scriptId.value == null) {
     detail.value = null
     sql.value = `${t('sqlScript.starter')}\nSELECT *\nFROM `
@@ -192,7 +198,10 @@ async function save() {
   const content = { sql: sql.value, engine: connectionId.value == null ? engine.value : null, connection_id: connectionId.value, output }
   try {
     if (scriptId.value != null) {
-      apply(await api.update(scriptId.value, { name: n, description: description.value.trim(), content }))
+      const d = await api.update(scriptId.value, { name: n, description: description.value.trim(), content })
+      const typed = sql.value // what was written while it was being saved is not taken away
+      apply(d)
+      if (typed !== content.sql) sql.value = typed
       await loadVersions()
       tellSaved()
       toast.success(t('sqlScript.saved', { name: n }))
@@ -504,17 +513,74 @@ async function loadVersions() {
   try { versions.value = await api.versions(scriptId.value) } catch { versions.value = [] }
 }
 
+// a version never changes: read once, already while the pointer rests on its button
+const read = new Map<string, Promise<string>>()
+function versionSql(version: number): Promise<string> {
+  const key = `${scriptId.value}/${version}`
+  let asked = read.get(key)
+  if (!asked) {
+    asked = api.version(scriptId.value!, version).then((c) => c.sql)
+    read.set(key, asked)
+    asked.catch(() => read.delete(key)) // asked again next time
+  }
+  return asked
+}
+
+let looks = 0 // the last look asked for: a late answer is not shown over it
 async function viewVersion(v: SqlScriptVersion) {
   if (scriptId.value == null) return
+  const mine = ++looks
   if (v.current) {
     viewing.value = null
     return
   }
   try {
-    viewing.value = { version: v.version, sql: (await api.version(scriptId.value, v.version)).sql }
+    const text = await versionSql(v.version)
+    if (mine !== looks) return // another one was asked for meanwhile, or this one left
+    viewing.value = { version: v.version, sql: text }
+    bringDesk()
   } catch (e) {
-    toast.error(errMessage(e))
+    if (mine === looks) toast.error(errMessage(e))
   }
+}
+function backToMine() {
+  looks++
+  viewing.value = null
+  nextTick(() => editorRef.value?.focus())
+}
+
+// The versions are at the end of a long column, the code at its beginning: while a version is
+// looked at (or was just restored) the code comes beside them, and stays there until the page is
+// scrolled back to where it stands.
+const desk = ref<HTMLElement | null>(null)
+const deskPlace = ref<HTMLElement | null>(null)
+const beside = ref(false)
+let placeSeen: IntersectionObserver | null = null
+function bringDesk() {
+  const place = deskPlace.value
+  if (!place || place.getBoundingClientRect().top >= DESK_TOP) return
+  const comes = !beside.value
+  if (comes) {
+    beside.value = true
+    placeSeen = new IntersectionObserver(([e]) => { if (e!.isIntersecting) releaseDesk() }, { rootMargin: `-${DESK_TOP}px 0px 0px` })
+    placeSeen.observe(place)
+  }
+  nextTick(() => {
+    const el = desk.value
+    if (!el) return
+    // one column (a narrow window): nothing to stand beside, the page goes to the code
+    if (el.getBoundingClientRect().bottom < DESK_TOP * 2) {
+      releaseDesk()
+      window.scrollTo({ top: window.scrollY + place.getBoundingClientRect().top - DESK_TOP, behavior: byHand() ? 'smooth' : 'auto' })
+    } else if (comes && byHand()) {
+      el.animate([{ transform: 'translateY(-36px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 240, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' })
+    }
+  })
+}
+function releaseDesk() {
+  placeSeen?.disconnect()
+  placeSeen = null
+  beside.value = false
 }
 
 async function restore(version: number) {
@@ -524,7 +590,9 @@ async function restore(version: number) {
   restoring.value = version
   try {
     apply(await api.restore(scriptId.value, version))
+    looks++
     viewing.value = null
+    bringDesk()
     await loadVersions()
     toast.success(t('sqlScript.restored', { n: version }))
   } catch (e) {
@@ -535,10 +603,7 @@ async function restore(version: number) {
 }
 
 // what the editor shows: the SQL being edited, or the version looked at
-const editorText = computed({
-  get: () => (viewing.value ? viewing.value.sql : sql.value),
-  set: (v: string) => { if (!viewing.value) sql.value = v },
-})
+const editorText = computed(() => viewing.value?.sql ?? sql.value)
 
 // ── keys and leaving ─────────────────────────────────────────────────────────
 function onKey(e: KeyboardEvent) {
@@ -566,6 +631,7 @@ onMounted(() => {
 })
 onUnmounted(() => {
   pageGone = true
+  releaseDesk()
   controller?.abort()
   document.removeEventListener('keydown', onKey)
   window.removeEventListener('beforeunload', onBeforeUnload)
@@ -646,24 +712,26 @@ watch(() => route.query.id, (id) => {
           {{ foreignConnection?.name ? $t('sqlScript.cannotRun', { name: foreignConnection.name }) : $t('sqlScript.connectionGoneNote') }}
         </p>
         <p v-else-if="!canEdit" class="note small" role="note">{{ $t('sqlScript.readOnly') }}</p>
-        <div v-if="viewing" class="viewing" role="status">
-          <History :size="14" />
-          <span>{{ $t('sqlScript.viewingVersion', { n: viewing.version }) }}</span>
-          <button v-if="canEdit" type="button" class="mini" :disabled="restoring != null" @click="restore(viewing.version)">
-            <RotateCcw :size="12" /> {{ $t('sqlScript.restore') }}
-          </button>
-          <button type="button" class="mini" @click="viewing = null"><X :size="12" /> {{ $t('sqlScript.backToCurrent') }}</button>
+        <div ref="deskPlace" class="desk-place" aria-hidden="true" />
+        <div ref="desk" class="desk" :class="{ beside }">
+          <div class="card editor">
+            <SqlEditor
+              ref="editorRef"
+              v-model="sql"
+              :tables="editorTables"
+              :version="viewing"
+              @run="run"
+            >
+              <template #version>
+                <button v-if="canEdit && viewing" type="button" class="mini" :disabled="restoring != null" @click="restore(viewing.version)">
+                  <RotateCcw :size="12" /> {{ $t('sqlScript.restore') }}
+                </button>
+                <button type="button" class="mini" @click="backToMine"><X :size="12" /> {{ $t('codeDiff.mine') }}</button>
+              </template>
+            </SqlEditor>
+          </div>
+          <p class="muted small keys">{{ $t('sqlScript.keys') }}</p>
         </div>
-        <div class="card editor">
-          <SqlEditor
-            ref="editorRef"
-            v-model="editorText"
-            :tables="editorTables"
-            :read-only="!!viewing"
-            @run="run"
-          />
-        </div>
-        <p class="muted small keys">{{ $t('sqlScript.keys') }}</p>
 
         <div class="card result" :class="{ old: !!result && !running && !!outdated }" aria-live="polite">
           <RunLine :on="running" :failed="!!runError" :stopped="halted" />
@@ -853,7 +921,7 @@ watch(() => route.query.id, (id) => {
               </div>
               <div class="muted small">{{ fmtx.dateTime(v.created_at) }}<template v-if="v.created_by"> · {{ v.created_by }}</template></div>
               <div class="vacts">
-                <button v-if="!v.current" type="button" class="mini" @click="viewVersion(v)">{{ $t('sqlScript.viewVersion') }}</button>
+                <button v-if="!v.current" v-intent="() => { versionSql(v.version).catch(() => {}) }" type="button" class="mini" :aria-pressed="viewing?.version === v.version" @click="viewVersion(v)">{{ $t('sqlScript.viewVersion') }}</button>
                 <button v-if="canEdit && !v.current" type="button" class="mini" :disabled="restoring != null" @click="restore(v.version)">
                   <LoaderCircle v-if="restoring === v.version" :size="12" class="spin" /><RotateCcw v-else :size="12" />
                   {{ $t('sqlScript.restore') }}
@@ -895,12 +963,19 @@ watch(() => route.query.id, (id) => {
 .tag.unsaved { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 45%, var(--border)); }
 .err { color: var(--danger); }
 .work { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
-.main { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.main { display: flex; flex-direction: column; gap: 10px; min-width: 0; align-self: stretch; }
 .side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .card { border: 1px solid var(--border-soft); border-radius: var(--radius); padding: 12px 14px; background: var(--panel); display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .card h2 { margin: 0; font-size: 13.5px; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
 .editor { padding: 0; height: clamp(220px, 40vh, 520px); resize: vertical; overflow: hidden; }
 .keys { margin: -4px 0 0; }
+.desk-place { margin-bottom: -10px; } /* takes no room: only where the code stands */
+.desk { display: flex; flex-direction: column; gap: 10px; }
+.desk.beside { position: sticky; top: 62px; z-index: 5; }
+/* nothing of the results shows over it, or through its line of keys */
+.desk.beside::before { content: ''; position: absolute; inset: -10px 0 auto; height: 10px; background: var(--bg); }
+.desk.beside .keys { visibility: hidden; }
+.desk.beside .editor { box-shadow: var(--shadow-2); }
 .rline { font-weight: 400; display: inline-flex; align-items: center; gap: 5px; }
 .rok { flex: none; color: var(--accent-2); }
 .result { min-height: 120px; position: relative; }
@@ -921,10 +996,7 @@ watch(() => route.query.id, (id) => {
 @keyframes refused { 20% { transform: translateX(-6px); } 45% { transform: translateX(5px); } 70% { transform: translateX(-3px); } 85% { transform: translateX(2px); } }
 .result :deep(.datagrid) { max-height: 52vh; overflow: auto; }
 .note { margin: 0; padding: 8px 10px; border-radius: var(--radius-control); background: var(--bg-soft); border: 1px solid var(--border); }
-.viewing { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: var(--radius-control); font-size: 12.5px;
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); background: var(--bg-soft); }
-.viewing span { flex: 1; }
-.viewing .mini, .vacts .mini, .exports .mini { display: inline-flex; align-items: center; gap: 4px; }
+.vacts .mini, .exports .mini { display: inline-flex; align-items: center; gap: 4px; }
 .exports { margin-left: auto; display: inline-flex; gap: 6px; }
 .field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--muted); }
 .field textarea { resize: vertical; font: inherit; color: var(--text); }

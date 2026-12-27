@@ -11,6 +11,10 @@
 // Python is checked by Ruff in the gateway when typing pauses (undefined names, syntax
 // errors, unused imports: underlined); a failed last run marks the line it stopped at,
 // until that file changes, and its log is at the bottom.
+//
+// What changes the code from outside is seen in it (composables/textDiffLight.ts): a proposal
+// applied or taken back lights the lines it wrote, and a version looked at (`compare`) has the
+// lines that differ from one's own text marked.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -25,6 +29,9 @@ import { useTheme } from '~/composables/useTheme'
 import { languageOf, loadMonaco, type MonacoApi } from '~/composables/useMonaco'
 import { handOverGhost, type GhostState } from '~/composables/codeGhost'
 import CodeGhost from '~/components/ui/CodeGhost.vue'
+import DiffStrip from '~/components/scripting/DiffStrip.vue'
+import { lineDiff } from '~/composables/lineDiff'
+import { codeLight, diffBlocks, writeText, type CodeLight, type DiffCount } from '~/composables/textDiffLight'
 import { suggest, variableReference, type CompletionContext } from '~/composables/scriptCompletions'
 import { useAi, type AiStatus, type ScriptProposal } from '~/composables/useAi'
 import ScriptAssistant, { type ScriptFileChange, type ScriptInputColumns } from '~/components/scripting/ScriptAssistant.vue'
@@ -49,6 +56,9 @@ const props = defineProps<{
   // one file and nothing else: a notebook's marimo file. No list of files, no last run,
   // no assistant (it writes scripts, not notebooks)
   single?: boolean
+  // the files are those of this version, and `compare` those of one's own text now
+  version?: number
+  compare?: ScriptFile[] | null
 }>()
 const emit = defineEmits<{
   (e: 'update', patch: { files: ScriptFile[]; entrypoint: string }): void
@@ -95,6 +105,7 @@ function modelFor(file: ScriptFile): Monaco.editor.ITextModel {
       const f = local.value.find((x) => x.path === file.path)
       if (f) {
         f.content = model!.getValue()
+        light?.unlight()
         push()
         clearRunMarker(f.path)
         scheduleLint(f.path)
@@ -214,9 +225,56 @@ function show(path: string) {
   // chosen before the editor is there: the code shown is that file's, and it opens on it
   current.value = path
   if (!editor.value) return
-  editor.value.setModel(modelFor(file))
+  const model = modelFor(file)
+  const before = editor.value.getModel()
+  if (before !== model) {
+    // each file is found again where it was left
+    for (const [at, m] of models) if (m === before) views.set(at, editor.value.saveViewState())
+    light?.clear()
+    editor.value.setModel(model)
+    const view = views.get(path)
+    if (view) editor.value.restoreViewState(view)
+  }
   editor.value.updateOptions({ tabSize: language.value === 'r' ? 2 : 4 })
   editor.value.focus()
+  if (before !== model) markVersion(path)
+  tellTouched(path)
+}
+
+// ── what a proposal wrote, and what a version differs in ─────────────────────
+let light: CodeLight | null = null
+const views = new Map<string, Monaco.editor.ICodeEditorViewState | null>()
+// the files a proposal changed and nobody has opened since: what each was, and what it became
+const touched = ref<Record<string, { was: string; now: string }>>({})
+
+/** Lights what a proposal wrote in the file just opened, unless it was edited since. */
+function tellTouched(path: string) {
+  const change = touched.value[path]
+  if (!change || !light) return
+  const { [path]: _, ...rest } = touched.value
+  touched.value = rest
+  if (local.value.find((f) => f.path === path)?.content === change.now) light.tell(lineDiff(change.was, change.now))
+}
+
+const versionCount = ref<DiffCount | null>(null)
+const versionAt = ref(-1)
+const versionLine = ref<number>()
+const ownText = (path: string) => props.compare?.find((f) => f.path === path)?.content
+const differs = (f: ScriptFile) => !!props.compare && ownText(f.path) !== f.content
+const missing = computed(() => (props.compare ?? []).filter((f) => !local.value.some((x) => x.path === f.path)).map((f) => f.path))
+function markVersion(path: string) {
+  if (!props.compare || !light) return
+  const diff = lineDiff(ownText(path) ?? '', local.value.find((f) => f.path === path)?.content ?? '')
+  light.mark(diff)
+  versionCount.value = { added: diff.added, removed: diff.removed, blocks: diff.whole ? 0 : diffBlocks(diff).length, whole: !!diff.whole }
+  versionAt.value = -1
+}
+function goDifference(way: 1 | -1) {
+  const n = versionCount.value?.blocks
+  if (!light || !n) return
+  versionAt.value = versionAt.value < 0 ? light.nearest(way) : (versionAt.value + way + n) % n
+  light.go(versionAt.value)
+  versionLine.value = editor.value?.getPosition()?.lineNumber
 }
 
 // ── the files ────────────────────────────────────────────────────────────────
@@ -312,6 +370,7 @@ onMounted(async () => {
 // a new one is added, a removed one dropped with its model.
 function changeFiles(changes: ScriptFileChange[], entrypoint: string) {
   const m = monaco.value
+  const old = new Map(local.value.map((f) => [f.path, f.content]))
   for (const c of changes) {
     if (c.content === null) {
       local.value = local.value.filter((f) => f.path !== c.path)
@@ -322,10 +381,7 @@ function changeFiles(changes: ScriptFileChange[], entrypoint: string) {
     const mine = local.value.find((x) => x.path === c.path)
     const model = models.get(c.path)
     if (mine && model && m) {
-      // a stop before and after: Ctrl+Z takes back this change, and only this
-      model.pushStackElement()
-      model.pushEditOperations([], [{ range: model.getFullModelRange(), text: c.content }], () => null)
-      model.pushStackElement()
+      writeText(model, c.content)
     } else if (mine) {
       mine.content = c.content
     } else {
@@ -336,7 +392,14 @@ function changeFiles(changes: ScriptFileChange[], entrypoint: string) {
   entry.value = has(entrypoint) ? entrypoint : has(entry.value) ? entry.value : (local.value[0]?.path ?? '')
   push(true)
   lintAll()
-  const first = changes.find((c) => c.content !== null)?.path
+  // each file it wrote waits to be opened with its new lines lit; those taken away wait no more
+  const wrote = changes.filter((c) => c.content !== null && old.get(c.path) !== c.content).map((c) => c.path)
+  touched.value = Object.fromEntries([
+    ...Object.entries(touched.value).filter(([path]) => has(path) && !wrote.includes(path)),
+    ...wrote.map((path) => [path, { was: old.get(path) ?? '', now: local.value.find((f) => f.path === path)!.content }]),
+  ])
+  // the file one is reading, when it is among them: nothing to look for elsewhere
+  const first = wrote.includes(current.value) ? current.value : wrote[0] ?? changes.find((c) => c.content !== null)?.path
   if (first) nextTick(() => show(first))
   else if (!has(current.value)) nextTick(() => (entry.value ? show(entry.value) : editor.value?.setModel(null)))
 }
@@ -443,6 +506,7 @@ onMounted(async () => {
       quickSuggestions: { other: true, comments: false, strings: true },
     })
     registerCompletions(m)
+    light = codeLight(m, editor.value, () => host.value)
     // every file at once: the list marks the problems of the modules not opened yet
     const picked = ghost.value?.state() // before the editor takes the page's selection for itself
     for (const f of local.value) modelFor(f)
@@ -476,6 +540,7 @@ onBeforeUnmount(() => {
   clearTimeout(timer)
   for (const x of lintTimers.values()) clearTimeout(x)
   for (const d of disposables) d.dispose()
+  light?.dispose()
   editor.value?.dispose()
   for (const model of models.values()) model.dispose()
   models.clear()
@@ -515,6 +580,8 @@ onBeforeUnmount(() => {
               <button type="button" class="file" :title="f.path" @click="show(f.path)">
                 <Play v-if="f.path === entry" :size="11" class="entry" :aria-label="$t('scripting.editor.runsThis')" />
                 <span>{{ f.path }}</span>
+                <span v-if="touched[f.path] || differs(f)" class="news" :title="$t(touched[f.path] ? 'codeDiff.touched' : 'codeDiff.differs')">
+                  <span class="sr-only">{{ $t(touched[f.path] ? 'codeDiff.touched' : 'codeDiff.differs') }}</span></span>
                 <span v-if="problems[f.path]?.errors" class="problems errors"
                       :title="$t('scripting.editor.problems', { errors: problems[f.path]!.errors, warnings: problems[f.path]!.warnings })">
                   {{ problems[f.path]!.errors }}</span>
@@ -545,6 +612,8 @@ onBeforeUnmount(() => {
 
       <!-- the code, and the last run's log under it -->
       <div class="middle">
+        <DiffStrip v-if="compare && version != null" class="against" :version="version" :count="versionCount" :at="versionAt" :line="versionLine"
+                   :missing="missing" @go="goDifference" />
         <div class="code" data-own-escape>
           <div v-if="loadError" class="state error">{{ loadError }}</div>
           <div v-else-if="!local.length" class="state muted">{{ $t('scripting.editor.noFiles') }}</div>
@@ -621,6 +690,7 @@ onBeforeUnmount(() => {
   </Modal>
 </template>
 
+<style src="~/assets/diff-light.css"></style>
 <style scoped>
 .environment { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); margin-right: 8px; }
 .environment .offline { display: inline-flex; align-items: center; gap: 4px; color: var(--warning); }
@@ -638,6 +708,8 @@ ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: col
 .file { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: flex-start; gap: 5px; border: 0; background: none; padding: 5px 6px; text-align: left;
   font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; color: var(--text); cursor: pointer; min-height: 0; }
 .file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file .news { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent-hi); }
+.against { flex: none; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: var(--radius-control); }
 .entry { color: var(--accent-2); flex: none; }
 .file-actions { display: none; }
 .files li:hover .file-actions, .files li:focus-within .file-actions { display: inline-flex; }

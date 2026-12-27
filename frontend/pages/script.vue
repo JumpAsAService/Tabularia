@@ -805,6 +805,8 @@ const unavailable = computed(() => {
       :entrypoint="viewing ? viewing.entrypoint : content?.entrypoint ?? ''"
       :tabularia-variables="editorVariables"
       :read-only="!canEdit || !!viewing"
+      :version="viewing?.version"
+      :compare="viewing ? content?.files : null"
       :inputs="assistantInputs"
       :last-run="viewing ? null : editorLastRun"
       output="optional"
