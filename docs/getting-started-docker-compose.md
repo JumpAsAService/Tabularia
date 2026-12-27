@@ -222,7 +222,7 @@ after `up` returns.
 |---|---|---|
 | Tabularia | http://localhost:3000 | the administrator you create at the first visit |
 | Gateway (API) | http://localhost:8000 | through the app's sign-in, or an API token |
-| Grafana | http://localhost:3001 | read-only without signing in; `admin` / `admin` to edit (`GRAFANA_ADMIN_*` in `.env`). The same dashboards are in the app, under Administration → Monitoring |
+| Grafana | http://localhost:3001 | read-only without signing in; `admin` / `admin` to edit (`GRAFANA_ADMIN_*` in `.env`). Not needed for the app’s own Administration → Monitoring page, which links to it |
 | MinIO console | http://localhost:9001 | `minioadmin` / `minioadmin` (`STORAGE__ACCESS_KEY` / `STORAGE__SECRET_KEY`) |
 
 ## 5. Create the administrator

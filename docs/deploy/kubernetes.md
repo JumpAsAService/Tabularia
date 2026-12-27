@@ -144,6 +144,11 @@ the release and of the users' code, their state, CPU and memory, and the warning
 read with read-only rights in those namespaces (no logs, no exec); CPU and memory need
 metrics-server.
 
+**Administration → Monitoring** shows memory, processor, jobs, run durations, previews and
+storage over time. It is off by default: `monitoring.enabled: true` installs a store (one pod,
+one volume), or `monitoring.queryUrl` points at your Prometheus. See
+[Monitoring](../integrations/monitoring.md#kubernetes).
+
 **Users' code** (`scripts.enabled`, `containers.enabled`) runs as Jobs in namespaces of
 its own, never in the release's. The gateway (`…-scaler`) and the orchestrator
 (`…-orchestrator`) are the only pods with a Kubernetes API token, and only the

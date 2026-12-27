@@ -1,19 +1,21 @@
 # Monitoring
 
-Tabularia's engine publishes Prometheus metrics on `/metrics`, every service answers a
-health check, and the **Administration** menu has the pages an operator watches: a
-Grafana dashboard under **Monitoring**, run and preview timings under **Performance**,
-the live **Queue**, the **Workers** and, on Kubernetes, the **Cluster**. The Docker
-Compose development stack ships a complete monitoring stack; the Helm chart deploys
-none, so that you point the monitoring you already run at Tabularia.
+**Administration → Monitoring** shows how the installation is doing, now and over the last
+30 days: memory, processor, jobs, run durations, previews and storage. It is a page of
+Tabularia: on Kubernetes one setting turns it on (memory and processor also need
+metrics-server). What it measures is published as Prometheus metrics for the monitoring you
+already run, every service
+answers a health check, and the **Administration** menu has the other pages an operator
+watches: run and preview timings under **Performance**, the live **Queue**, the **Workers**
+and, on Kubernetes, the **Cluster**.
 
 ## At a glance
 
 | What | Where | Who |
 |---|---|---|
-| Prometheus metrics | `GET /metrics` on the engine API (port 8000) | no sign-in; kept off the public network (below) |
+| Memory, processor, jobs, runs, previews, storage over time | **Administration → Monitoring** | administrators and observers |
+| Prometheus metrics | `GET /metrics` on the engine API (port 8000) and on the orchestrator's metrics port (9464) | no sign-in; kept off the public network (below) |
 | Health checks | gateway `GET /health`, engine `GET /healthcheck/`, frontend `GET /login` | probes, load balancers |
-| Grafana dashboard | **Administration → Monitoring** (embedded) | administrators and observers; **«Open Grafana»** for administrators |
 | Run, preview and warehouse timings | **Administration → Performance** | administrators and observers |
 | Jobs running and waiting | **Administration → Queue** | read: administrators and observers; **«Stop»**: administrators |
 | Processes per worker | **Administration → Workers** | read: administrators and observers; change: administrators |
@@ -22,9 +24,181 @@ none, so that you point the monitoring you already run at Tabularia.
 | Application logs | standard output of every container | your log collector |
 | Audit log | **Audit**, and forwarded to a SIEM | see [Audit log to Splunk](../siem-splunk.md) |
 
-## How it works
+## The Monitoring page
 
-### The engine's metrics
+On top, four numbers: memory and processor in use, each with a bar against what there is,
+the jobs running and waiting, and the runs of the period that failed. Under them,
+one chart each, all over the same period and read with one crosshair:
+
+| Chart | What it shows |
+|---|---|
+| Memory | Memory by service, stacked: the runs (workers and users' code), the previews, ClickHouse, the data services (PostgreSQL, Valkey or Redis, MinIO or another storage) and the rest, with the line of what there is |
+| Processor | CPU in use, as a share of what there is, or in cores when that is not known |
+| Jobs | Jobs running and waiting, as the Queue page counts them |
+| Run durations | Median and 95th percentile of the successful runs, by when they finished (compactions are left out) |
+| Previews | 95th percentile of the preview durations, by engine |
+| Storage | Size of `datasets`, `cache`, `raw` and `out` in the bucket |
+
+The period is the last hour, 24 hours, 7 days or 30 days. The page reads again every
+15 seconds for the last hour and every minute for the other periods, never while its tab
+is hidden; it can be paused, and says how long ago it was read.
+
+The line of what there is comes from the machine (Docker Compose, or a cluster where every
+pod is on one node) or, on several nodes, from the sum of the containers' limits, only when
+every container has one. Otherwise there is no line.
+
+The history is in a Prometheus-compatible store; the runs are read from Tabularia's
+database, so they are exact and include those made before the monitoring was turned on.
+The browser never talks to the store: the gateway asks it a fixed list of queries. Right
+after it is turned on, the charts with no point yet say that the measures are being
+collected. When the store does not answer, the page says so, keeps what it had and tries
+again.
+
+With no store set, the page says what to do; with only a Grafana set
+(`NUXT_PUBLIC_GRAFANA_URL`), it embeds that Grafana.
+
+## Kubernetes
+
+### Turn it on
+
+```bash
+helm upgrade tabularia infrastructure/helm/tabularia --namespace tabularia \
+  --values my-values.yaml --set monitoring.enabled=true
+```
+
+`my-values.yaml` is the values file you installed with. Write `monitoring: { enabled: true }`
+in it too, or the next upgrade without `--set` turns it off again.
+
+It is off by default because it needs a volume, and an upgrade must not ask for one by
+itself. It installs one store, [VictoriaMetrics](https://victoriametrics.com/), as one pod
+with one volume. It asks for 25m of CPU and 64 MiB of memory, is limited to 256 MiB, and
+its volume is 2 GiB, of the cluster's default storage class
+(`monitoring.storage.storageClassName` names another). It keeps 30 days, has no Ingress,
+and only the gateway reaches it. Its image comes from Docker Hub, and `image.registry` does not
+apply to it: with a registry of your own, set `monitoring.image.repository`.
+
+Turning `monitoring.enabled` off again removes the store **and its volume**, history
+included, as `helm uninstall` does.
+
+The page shows 30 days at most. To keep the history longer, for a Grafana on the same data,
+raise the retention and the volume with it (the storage class must allow a volume to grow):
+
+```yaml
+monitoring:
+  enabled: true
+  retention: 90d
+  storage:
+    size: 6Gi
+```
+
+### Memory and processor need metrics-server
+
+The memory and the CPU of the pods come from
+[metrics-server](https://github.com/kubernetes-sigs/metrics-server), which managed clusters
+usually have already (`kubectl top pods` answers when it is there). Without it the two
+numbers on top and the Memory and Processor charts stay empty; jobs, runs, previews and
+storage are shown all the same. The same happens with `clusterView.enabled: false`, since
+Tabularia then reads no pods.
+
+PostgreSQL, Valkey, the storage or a ClickHouse in a namespace next to Tabularia's are
+counted only if you name it (the namespace must exist; the chart creates there a Role that
+reads its pods):
+
+```yaml
+monitoring:
+  extraNamespaces: [tabularia-deps]
+```
+
+Services outside the cluster are not measured.
+
+### You already run a Prometheus
+
+Give its address, and nothing is installed:
+
+```yaml
+monitoring:
+  queryUrl: "http://prometheus-server.monitoring:9090"   # without /api/v1/
+```
+
+`monitoring.enabled` and `monitoring.queryUrl` together are refused. Your Prometheus must
+collect two things, both with `/metrics` as the path:
+
+| What | Where | What it gives the page |
+|---|---|---|
+| The engine | its Service, port 8000 | previews, cache, storage |
+| The orchestrator | its metrics Service, port 9464 (the chart creates it, with or without its own store) | memory, processor, jobs |
+
+[Examples](#examples) has the scrape jobs and the network rule. A Prometheus that asks for a sign-in works with the user and password in
+the address (`https://user:password@…`), which is not kept as a secret of the chart: use it
+only on networks you trust.
+
+The RAM badge of the top bar is separate: it needs `monitoring.nodeExporterUrl`, your
+node-exporter's `/metrics`.
+
+## Docker Compose
+
+The stack in `infrastructure/docker-compose.yml` has everything already, and the page works
+with nothing to set:
+
+| Service | Role |
+|---|---|
+| `victoriametrics` | Prometheus-compatible store and scraper, every 15 seconds, 3 months of retention. No port on the host. |
+| `cadvisor` | CPU, memory, disk and network per container: with no Kubernetes to ask, the page's memory and processor come from here. |
+| `grafana` | Dashboards on http://localhost:3001, user `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` (`admin` / `admin` by default). |
+| `celery-exporter` | Celery task metrics, from the broker. |
+| `node-exporter` | The host: CPU, memory, disk, load. Also the source of the RAM badge. |
+
+The scrape targets are in `infrastructure/monitoring/scrape.yml`.
+
+## Grafana, on the same data
+
+Tabularia does not need Grafana and the chart installs none. If you want your own
+dashboards, point a Grafana at the same store: your Prometheus, or the chart's store (its
+network policy lets in the gateway only, so a Grafana needs a rule of its own). Docker
+Compose already has one, with its data source and the dashboard *Tabularia — Overview*
+provisioned from `infrastructure/grafana/`. Where `NUXT_PUBLIC_GRAFANA_URL`
+(`frontend.publicGrafanaUrl` in the chart) is set, the Monitoring page keeps a link to it
+for administrators.
+
+To use that dashboard in another Grafana, import
+`infrastructure/grafana/dashboards/dataprep.json` with its uid, `dataprep-overview`, and
+give your Prometheus-type data source the uid `victoriametrics` (or replace it in the file).
+Its container and Celery panels are written for the names of the Compose stack.
+
+The Compose Grafana lets anonymous visitors view the dashboards: its port is bound to
+`127.0.0.1`, and if you open the stack to others, close it or put an authenticating proxy
+in front of it. A proxy with forward authentication can ask the gateway's
+`GET /auth/observer` (`/api/auth/observer` with the chart's ingress), which answers `204`
+to administrators and observers, from the session cookie, and `401` or `403` to everyone
+else.
+
+## The metrics
+
+### The orchestrator's
+
+The process that does the background work (`APP__ROLE` `orchestrator` or `all`) publishes
+`GET /metrics` on a port of its own, `MONITORING__METRICS_LISTEN` (empty: off; the chart and
+Compose set `:9464`), so that the public API never serves it.
+
+| Metric | Labels | Meaning |
+|---|---|---|
+| `tabularia_memory_bytes` | `namespace`, `component` | Memory of the pods, summed by component |
+| `tabularia_cpu_cores` | `namespace`, `component` | CPU of the pods, in cores |
+| `tabularia_pods` | `namespace`, `component`, `phase` | Pods by phase |
+| `tabularia_pod_restarts` | `namespace`, `component` | Restarts of the containers of the pods there are now |
+| `tabularia_capacity_memory_bytes`, `tabularia_capacity_cpu_cores` | `source` | What there is: `machine` or `limits` (above); otherwise absent |
+| `tabularia_jobs` | `state` | Jobs `running` and `waiting` |
+| `tabularia_workers` | | Workers online |
+| `tabularia_runs_last_hour` | `status` | Runs finished in the last hour, for alerts |
+| `tabularia_collector_up` | `collector` | 1 when that source (`kubernetes`, `queue`, `runs`) answered at this read |
+
+`component` is the `app.kubernetes.io/component` label for the pods of the release,
+`user-code` for those in the namespaces of scripts and containers, and the image's name for
+any other pod, so no series is born at every new pod. Several orchestrators report the same
+figures: aggregate them with `max`. A source that does not answer leaves its metrics out
+and does not stop the others.
+
+### The engine's
 
 The engine API (the `backend` service in Compose, the `engine` Deployment of the chart)
 exposes `GET /metrics` in the Prometheus text format. It is one of two paths the engine
@@ -63,14 +237,9 @@ tasks running per worker, task durations, outcomes, queue length. The queues are
 with documents), `preview` (the previews of the editor and the Viewer) and `maintenance`
 (the periodic clean-up). `celery`, the queue of the releases up to 1.5, stays empty.
 
-### The pages in the interface
+## The other pages
 
-- **Monitoring** embeds the Grafana dashboard *Tabularia — Overview* in kiosk mode,
-  refreshed every 10 seconds: preview p50 and p95 by engine, previews per minute by
-  outcome, where the preview time goes, cache hits and misses, Celery tasks running,
-  run durations, storage growth by prefix, memory per container, and which scrape
-  targets are up.
-- **Performance** needs no metrics stack: it reads the run history (a window of 1 to
+- **Performance** needs no metrics store: it reads the run history (a window of 1 to
   90 days, at most 20,000 runs), the preview counters in Valkey and, when the external
   ClickHouse engine is configured, the heaviest queries of its `query_log`. The *wait*
   column is the time between launch and a worker taking the run: when it grows, the
@@ -93,7 +262,7 @@ with documents), `preview` (the previews of the editor and the Viewer) and `main
 
 ***Queue** while a flow group refreshes two datasources: one worker has both slots busy, the jobs show their id, worker and time, and **Stop**.*
 
-### Health checks
+## Health checks
 
 | Service | Request | Answers |
 |---|---|---|
@@ -105,7 +274,7 @@ with documents), `preview` (the previews of the editor and the Viewer) and `main
 The workers and `beat` have no HTTP endpoint: watch them through the Queue page, the
 Celery exporter or the state of their pods.
 
-### Logs
+## Logs
 
 Every process writes its log to standard output at the `INFO` level: collect it with
 whatever already collects your containers' logs. What a Script or Container node printed,
@@ -114,82 +283,31 @@ and the engine's full traceback of a failed run, are kept with the run and shown
 default; the run itself stays). The audit log is a different thing, kept in the
 database and forwarded to a SIEM if you want: [Audit log to Splunk](../siem-splunk.md).
 
-## Docker Compose: everything included
-
-The development stack in `infrastructure/docker-compose.yml` runs:
-
-| Service | Role |
-|---|---|
-| `victoriametrics` | Prometheus-compatible store and scraper, every 15 seconds, 3 months of retention. No port on the host. |
-| `grafana` | Dashboards on http://localhost:3001, user `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` (`admin` / `admin` by default). |
-| `celery-exporter` | Celery task metrics, from the broker. |
-| `cadvisor` | CPU, memory, disk and network per container. |
-| `node-exporter` | The host: CPU, memory, disk, load. Also the source of the RAM badge. |
-
-The scrape targets are in `infrastructure/monitoring/scrape.yml`; Grafana's data source
-and the dashboard are provisioned from `infrastructure/grafana/`. Grafana lets
-anonymous visitors view the dashboards (that is what lets the Monitoring page embed it
-without a second sign-in): the port is bound to `127.0.0.1`, and if you open the stack
-to others, close it or put an authenticating proxy in front of it.
-
-## Kubernetes: bring your own
-
-The chart deploys no Prometheus, Grafana, exporter or `ServiceMonitor`: a cluster usually
-runs its own. Two features of the interface depend on them and stay quiet without them:
-
-| Feature | Without monitoring | To turn it on |
-|---|---|---|
-| RAM badge | not shown | `monitoring.nodeExporterUrl`: your node-exporter's `/metrics` |
-| Monitoring page | says there is no Grafana, with links to Performance, Queue and Cluster | `frontend.publicGrafanaUrl`: Grafana as the browser reaches it, with the dashboard imported (below) |
-
-To use the dashboard of the Compose stack in your Grafana:
-
-1. Import `infrastructure/grafana/dashboards/dataprep.json` and keep its uid,
-   `dataprep-overview`: the Monitoring page opens `/d/dataprep-overview/…` on the Grafana
-   you set.
-2. Its panels use a Prometheus-type data source with the uid `victoriametrics`: give
-   your data source that uid, or replace it in the file before importing.
-3. Allow embedding (`GF_SECURITY_ALLOW_EMBEDDING=true`), and make the dashboard visible
-   to the people who open the page. The page frames only the site and
-   `NUXT_PUBLIC_GRAFANA_URL`, through the frontend's Content-Security-Policy.
-
-The memory panels match the container names of Compose and the Celery panels need a
-Celery exporter: on a cluster, edit them for your pod names, or deploy
-`danihodovic/celery-exporter` with `CE_BROKER_URL` pointing at the same Valkey or Redis
-as Tabularia.
-
-If Grafana is served on the same host as Tabularia, a proxy with forward authentication
-can let only administrators and observers through: the gateway's `GET /auth/observer`
-(under the API prefix, `/api/auth/observer` with the chart's ingress) answers `204` to
-them, from the session cookie, and `401` or `403` to everyone else.
-
 ## Examples
 
-### Scrape the engine on Kubernetes
+### Scrape with your Prometheus
 
-A Prometheus job that finds the engine pods by their labels, assuming the release is
-installed in the namespace `tabularia`:
+Two jobs for a release named `tabularia` in the namespace `tabularia`:
 
 ```yaml
 scrape_configs:
   - job_name: tabularia-engine
-    metrics_path: /metrics
-    kubernetes_sd_configs:
-      - role: pod
-        namespaces:
-          names: [tabularia]
-    relabel_configs:
-      - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_component]
-        regex: engine
-        action: keep
-      - source_labels: [__meta_kubernetes_pod_container_port_name]
-        regex: http
-        action: keep
+    static_configs:
+      - targets: ["tabularia-engine.tabularia:8000"]
+  - job_name: tabularia-orchestrator
+    honor_labels: true
+    static_configs:
+      - targets: ["tabularia-metrics.tabularia:9464"]
 ```
 
-The chart's network policy (`networkPolicy.enabled`, on by default) lets only
-Tabularia's own pods reach the engine. A Prometheus in another namespace needs a rule of
-its own, here for a namespace called `monitoring`:
+`honor_labels: true` (`honorLabels: true` in a ServiceMonitor) keeps the `namespace` the
+orchestrator publishes, the one of the pods it measured: without it a Prometheus that labels
+its targets renames it `exported_namespace`. The page reads both; your own queries and
+alerts are simpler with one.
+
+The chart's network policy (`networkPolicy.enabled`, on by default) lets only Tabularia's
+own pods reach the engine. A Prometheus in another namespace needs a rule of its own, here
+for a namespace called `monitoring`:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -213,8 +331,9 @@ spec:
           port: 8000
 ```
 
-The rule opens the engine's port, not only `/metrics`; the engine still refuses every
-other path without the gateway's internal token.
+The rule opens the engine's port, not only `/metrics`; the engine still refuses every other
+path without the gateway's internal token. The orchestrator's metrics port needs no rule of
+the chart's: add one only if your cluster denies incoming traffic by default.
 
 ### Queries and alerts
 
@@ -233,8 +352,7 @@ max(rate(dataprep_preview_duration_ms_count{outcome="error"}[5m])) * 60
 max by (prefix) (dataprep_storage_bytes)
 ```
 
-Two alerting rules, for the engine going away and for previews slower than 10 seconds
-at the p95 for a quarter of an hour:
+Alerting rules. The store the chart installs evaluates none: they are for your Prometheus.
 
 ```yaml
 groups:
@@ -245,6 +363,25 @@ groups:
         for: 2m
         annotations:
           summary: "The Tabularia engine API is not answering its /metrics"
+      - alert: TabulariaOrchestratorDown
+        expr: absent(tabularia_collector_up)
+        for: 5m
+        annotations:
+          summary: "No metrics from the Tabularia orchestrator"
+      - alert: TabulariaNoWorkers
+        expr: max(tabularia_workers) == 0
+        for: 5m
+        annotations:
+          summary: "No Tabularia worker is online"
+      - alert: TabulariaJobsWaiting
+        expr: max(tabularia_jobs{state="waiting"}) > 0
+        for: 30m
+        annotations:
+          summary: "Tabularia jobs have been waiting for half an hour"
+      - alert: TabulariaFailedRuns
+        expr: max(tabularia_runs_last_hour{status="FAILURE"}) > 0
+        annotations:
+          summary: "A Tabularia run failed in the last hour"
       - alert: TabulariaSlowPreviews
         expr: |
           histogram_quantile(0.95,
@@ -263,36 +400,47 @@ gateway and engine Services):
 curl -s http://gateway:8000/health          # {"status":"ok"}
 curl -s http://backend:8000/healthcheck/    # {"status":"healthy"}
 curl -s http://backend:8000/metrics | grep '^dataprep_storage_bytes'
+curl -s http://gateway:9464/metrics | grep '^tabularia_jobs'
 ```
 
 ## Permissions
 
-- The Monitoring, Performance, Queue and Cluster pages, and the Workers section, are
-  shown to administrators and observers only, and the gateway refuses their data to
-  everyone else. Observers read; stopping a job, changing the workers and the
-  **«Open Grafana»** link are for administrators.
-- `/metrics` and the health checks ask for no sign-in. In Compose the engine publishes
-  no port on the host; on Kubernetes its Service is `ClusterIP` and the network policy
-  limits who reaches it. Keep it that way: the metrics name the engines, the request
-  paths and the size of the bucket.
+- The Monitoring, Performance, Queue and Cluster pages, and the Workers section, are shown
+  to administrators and observers only, and the gateway refuses their data to everyone
+  else. Observers read; stopping a job, changing the workers and the **«Open Grafana»** link
+  are for administrators.
+- Both `/metrics` and the health checks ask for no sign-in. Neither the engine nor the
+  orchestrator's metrics port is published: in Compose they have no port on the host, on
+  Kubernetes their Services are `ClusterIP`. Keep it that way: the metrics name the engines,
+  the request paths, the components and the size of the bucket.
+- The store asks for no sign-in either. The chart lets only the gateway reach it.
+- On Kubernetes the orchestrator reads the pods with read-only rights, those of the
+  **Cluster** page.
 - The RAM badge needs only a signed-in user: it is a health indicator, not data.
 
 ## Limits
 
-- The gateway exposes no metrics of its own; its health is `/health`, and what it does
-  is in the run history (Performance) and the audit log.
-- The chart ships no monitoring component, `ServiceMonitor` or `PodMonitor`.
-- The dashboard's container and Celery panels are written for the Compose stack.
+- No alerts, logs, zoom or export on the page, and no history of a single pod (the
+  **Cluster** page has the pods as they are now). Alerts are for your Prometheus.
+- The periods are fixed: the page goes back 30 days at most, even when the store keeps more.
+- The page does not tell installations apart: a Prometheus that collects more than one
+  Tabularia mixes their figures.
+- The chart's store is one pod with one volume: while it restarts, nothing is collected and
+  the page says that the store does not answer.
+- The store keeps by time, not by size: if you raise the retention, raise the volume.
+- The gateway publishes no request metrics of its own; its health is `/health`, and what it
+  does is in the run history (Performance) and the audit log.
+- The chart ships no `ServiceMonitor` or `PodMonitor`.
 - `dataprep_cache_hits` and `dataprep_cache_misses` only grow but are exposed as gauges:
   `rate()` works on them; a Valkey that loses its data resets them.
 - The preview counters behind Performance and `dataprep_preview_*` live in Valkey: they
-  cover every worker of the installation, and start again from zero if Valkey loses
-  its data. For history over time, keep the scraped series in your metrics store.
+  cover every worker of the installation, and start again from zero if Valkey loses its
+  data. The history over time is what the store has kept.
 
 ## Related
 
 - [Integrations](README.md)
-- [Configuration reference](../configuration.md#monitoring): `MONITORING__*`,
+- [Configuration reference](../configuration.md#compose-and-helm-only): `MONITORING__*`,
   `METRICS__STORAGE_STATS_INTERVAL_SECONDS`, `NUXT_PUBLIC_GRAFANA_URL`
 - [Kubernetes and Helm](../deploy/kubernetes.md)
 - [Settings from the panel](../engine-settings.md)

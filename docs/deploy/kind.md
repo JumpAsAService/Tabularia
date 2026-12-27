@@ -489,6 +489,9 @@ $(sed 's/^/      /' "$WORK/ca.crt")
     origin: http://notebooks.localhost:8080
 containers:
   enabled: true
+monitoring:
+  enabled: true
+  extraNamespaces: [tabularia-deps]
 EOF
 ```
 
@@ -508,6 +511,10 @@ What some of them do:
   editors open (step 10): a second host of the ingress, towards the gateway alone.
   Browsers find `notebooks.localhost` on this computer by themselves, without DNS or
   `/etc/hosts`; `origin` adds kind's port 8080.
+- `monitoring.enabled` installs the small store behind **Administration → Monitoring**
+  (one pod, a 2 GiB volume; memory and processor come from the metrics-server of step 4).
+  `monitoring.extraNamespaces` counts PostgreSQL, Valkey and MinIO there too. See
+  [Monitoring](../integrations/monitoring.md).
 - `containers.enabled` creates the namespaces where the Container nodes run,
   `tabularia-containers` and `tabularia-containers-dev`, at the `baseline` Pod Security
   level.
@@ -546,7 +553,8 @@ the chart service next to the worker), after a minute or two, press Ctrl+C and o
 **Administration → Cluster** shows, refreshed every three seconds, the pods of Tabularia
 and, from step 10, the Jobs of the scripts and containers while they run, each linked to
 the flow or script that started it: their state, restarts, CPU and memory against their
-limits, and the cluster's warning events.
+limits, and the cluster's warning events. **Administration → Monitoring** shows the same
+installation over time: the charts fill after a minute or two.
 
 ## 10. Python and R scripts
 

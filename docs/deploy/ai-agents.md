@@ -248,6 +248,11 @@ kubectl wait --for=condition=Available deployment --all --namespace tabularia --
 The schedules run in UTC. If the person wants their own time zone, add
 `app: { timezone: Europe/Rome }` (theirs) to `values.yaml` and run the `helm upgrade` again.
 
+If they want **Administration → Monitoring** (memory, processor, jobs and runs over time; one more
+pod and a 2 GiB volume), add `monitoring: { enabled: true, extraNamespaces: [tabularia-deps] }` to
+`values.yaml`, install metrics-server as in step 4 of the [kind guide](kind.md#4-the-cluster), and
+run the `helm upgrade` again.
+
 **Check:** the sign-in works. This prints `200` and nothing secret:
 
 ```bash

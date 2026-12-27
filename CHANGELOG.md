@@ -8,6 +8,15 @@ exposes at `/system/info` and in the app's settings menu.
 Development on `main` for the next release. 1.5 is the current line; the long-term support
 line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 
+- **Administration → Monitoring is a page of Tabularia, on Kubernetes too.** Memory and processor by service, jobs,
+  run durations, previews and storage, now and over the last 30 days, for administrators and observers. With the Helm
+  chart it is turned on by `monitoring.enabled=true`, which installs a store of one pod and one volume, or by
+  `monitoring.queryUrl` with a Prometheus you already run; Docker Compose has it with nothing to set. It is off by
+  default in the chart, needs no migration, and memory and processor need metrics-server. Until it is on, the page
+  says what to set; before, on Kubernetes, it was an empty frame looking for Grafana on the reader's own computer. See
+  [Monitoring](docs/integrations/monitoring.md).
+- **The orchestrator publishes Prometheus metrics** of pods, jobs, workers and recent runs, on a port of its own
+  (`MONITORING__METRICS_LISTEN`), which the public API never serves.
 - **The Assistant's questions are back in the conversation.** In 1.5.6 the card with the choices the Assistant asks
   about was drawn over the list of the datasources, one letter per line, and could not be read. The «Ask» button of
   the semantic models had shrunk to nothing for the same reason: a style of the flow assistant's drawing reached
@@ -21,9 +30,6 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 - **Administration → Cluster shows the pods while the metrics are not there.** With a metrics-server installed and
   not up yet, or whose image could not be downloaded, the page gave an error in the place of the pods. Now only the
   memory and the processor are missing.
-- **Administration → Monitoring says when there is no Grafana.** On Kubernetes, where the chart installs none, the
-  page was an empty frame looking for Grafana on the reader's own computer. It now says so, and points at
-  **Performance**, **Queue** and **Cluster**. `NUXT_PUBLIC_GRAFANA_URL` is empty by default; Docker Compose sets it.
 
 ## 1.5.6 «Augustus» — 2026-12-27
 

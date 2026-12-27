@@ -498,6 +498,33 @@ system library from the Ubuntu archives, so its build needs internet access. Mor
 [Kubernetes](kubernetes.md#statistical-models) and
 [Statistical models](../capabilities/models.md#turning-a-group-on-administrators).
 
+## Step 12 — Optional: the Monitoring page
+
+**Administration → Monitoring** shows memory, processor, jobs, run durations, previews and
+storage over the last 30 days. It needs one more small program, which keeps the history on
+minikube's disk, and minikube's metrics-server for the memory and the processor:
+
+```bash
+minikube addons enable metrics-server
+```
+
+In `my-values.yaml`, add at the end (the lines start at the left margin, as written):
+
+```yaml
+monitoring:
+  enabled: true
+  extraNamespaces: [tabularia-deps]
+```
+
+Then apply it:
+
+```bash
+helm upgrade tabularia infrastructure/helm/tabularia --namespace tabularia --values my-values.yaml --wait --timeout 20m
+```
+
+Open the page after a minute or two: the charts fill as the measures arrive. More:
+[Monitoring](../integrations/monitoring.md).
+
 ## Every day
 
 **Stop**: press Ctrl+C in the window of the `port-forward`, then:
@@ -520,7 +547,7 @@ Wait for the pods as in step 8 (`kubectl get pods --namespace tabularia`), run t
 **See what runs**: **Administration → Cluster** in Tabularia shows its pods, and the
 scripts and containers while they run, refreshed every three seconds: their state,
 restarts, CPU and memory, and the warning events. CPU and memory need minikube's
-metrics-server, turned on once:
+metrics-server, turned on once (step 12):
 
 ```bash
 minikube addons enable metrics-server

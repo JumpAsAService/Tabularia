@@ -22,7 +22,7 @@ that explains it.
 | OpenLineage | Tell an external catalog (Marquez, DataHub, OpenMetadata…) what every run read and wrote: flows, refreshes, SQL and saved scripts, flow groups and their cells, containers, notebook sessions. | `OPENLINEAGE__URL` or `OPENLINEAGE__FILE` | [OpenLineage](../openlineage.md) |
 | Single sign-on | Sign in through an OIDC provider (Keycloak, Microsoft Entra ID…), with its groups or roles mapped onto Tabularia's groups. | `OIDC__*` variables, `oidc.*` in the Helm chart | [Single sign-on with Keycloak](../sso-keycloak.md), [SSO and group mapping](../design/sso-group-mapping.md) |
 | SIEM | Forward every audit log entry to Splunk through the HTTP Event Collector, within seconds. | **Administration → SIEM** | [Audit log to Splunk](../siem-splunk.md) |
-| Monitoring | Prometheus metrics, health checks, a Grafana dashboard, the Performance, Queue and Cluster pages. | Included in Docker Compose; your own stack on Kubernetes | [Monitoring](monitoring.md) |
+| Monitoring | The Monitoring page (memory, processor, jobs, runs, previews, storage over time), Prometheus metrics, health checks, the Performance, Queue and Cluster pages. | Included in Docker Compose; `monitoring.enabled` in the Helm chart, or your own Prometheus | [Monitoring](monitoring.md) |
 | Data connections | Read from and write to databases, SFTP servers, S3 buckets, HTTP APIs, SharePoint and SMTP servers. | **Connections**, in a folder | [Connections](../connections/README.md) |
 | Container registries | Run images from Harbor, GitHub, GitLab, Docker Hub or a cloud registry as steps of a flow (Kubernetes). | **Administration → Container registries** | [Container registries](../container-registries.md) |
 

@@ -162,7 +162,7 @@ export default {
       { name: 'Data catalogues', text: 'OpenLineage events to Marquez, DataHub or any collector: names, schemas, queries and paths, never rows.' },
       { name: 'SIEM', text: 'Every audit entry forwarded to Splunk’s HTTP Event Collector, nothing skipped while Splunk is down.' },
       { name: 'Single sign-on', text: 'Any OIDC provider (Keycloak, Microsoft Entra ID, Okta, Auth0…), verified against Keycloak; identity-provider groups map onto Tabularia groups by name.' },
-      { name: 'Monitoring', text: 'VictoriaMetrics and Grafana dashboards: task durations, cache hit rate, storage growth, preview latency.' },
+      { name: 'Monitoring', text: 'A page with memory, processor, jobs, run durations, previews and storage, up to 30 days back; on Kubernetes one setting turns it on. Prometheus metrics for your own monitoring too.' },
       { name: 'An AI assistant, optional', text: 'Any OpenAI-compatible endpoint, including one you host; an administrator decides which models may be used.' },
     ],
     pictureAlt: 'A Tabularia flow in Marquez: the datasources it read on the left, the flow job in the middle, the datasource it published on the right, each with its columns.',
