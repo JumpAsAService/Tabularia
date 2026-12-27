@@ -1,2 +1,25 @@
 export default {
+  // the week of a schedule and of the planned load (components/ui/WeekStrip.vue)
+  weekStrip: {
+    days: 'Días de la semana',
+    time: 'Hora de lanzamiento',
+    loadLabel: 'Carga prevista, día por hora',
+    alone: 'ningún otro lanzamiento en esta hora',
+    company: '{n} lanzamiento más en esta hora | {n} lanzamientos más en esta hora',
+    companyUpTo: 'hasta {n} lanzamiento más en esta hora | hasta {n} lanzamientos más en esta hora',
+    crowded: 'hora cargada',
+    launches: '{n} lanzamiento | {n} lanzamientos',
+    free: 'nada previsto',
+    peak: '{peak} en el mismo minuto, {cap} a la vez',
+    perWeek: '{n} lanzamiento por semana | {n} lanzamientos por semana',
+    choose: 'Pulsa una hora para lanzar cada día a esa hora',
+    lastDay: 'Hace falta al menos un día',
+    others: 'Flujos y fuentes de datos que puedes ver',
+    othersWithThis: 'Flujos y fuentes de datos que puedes ver, este incluido',
+    mine: 'Esta programación',
+    over: 'Por encima de la capacidad',
+    noLoad: 'No se pudo leer la carga prevista',
+    stale: 'La carga de abajo se leyó antes: {error}',
+    hint: 'Escribe una expresión o elige una de abajo',
+  },
 }

@@ -1,2 +1,25 @@
 export default {
+  // the week of a schedule and of the planned load (components/ui/WeekStrip.vue)
+  weekStrip: {
+    days: 'Wochentage',
+    time: 'Startzeit',
+    loadLabel: 'Geplante Auslastung nach Tag und Stunde',
+    alone: 'kein weiterer Start in dieser Stunde',
+    company: '{n} weiterer Start in dieser Stunde | {n} weitere Starts in dieser Stunde',
+    companyUpTo: 'bis zu {n} weiterer Start in dieser Stunde | bis zu {n} weitere Starts in dieser Stunde',
+    crowded: 'volle Stunde',
+    launches: '{n} Start | {n} Starts',
+    free: 'nichts geplant',
+    peak: '{peak} in derselben Minute, {cap} gleichzeitig möglich',
+    perWeek: '{n} Start pro Woche | {n} Starts pro Woche',
+    choose: 'Eine Stunde anklicken, um täglich zu dieser Zeit zu starten',
+    lastDay: 'Mindestens ein Tag ist nötig',
+    others: 'Flows und Datenquellen, die Sie sehen können',
+    othersWithThis: 'Flows und Datenquellen, die Sie sehen können, diese Planung inbegriffen',
+    mine: 'Dieser Zeitplan',
+    over: 'Über der Kapazität',
+    noLoad: 'Die geplante Auslastung konnte nicht gelesen werden',
+    stale: 'Die Auslastung unten wurde zuvor gelesen: {error}',
+    hint: 'Einen Ausdruck schreiben oder unten einen wählen',
+  },
 }

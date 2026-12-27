@@ -615,6 +615,7 @@ async function saveSchedule(cron: string) {
     :title="scheduleFor?.name ?? ''"
     :subtitle="$t('datasources.scheduleSubtitle')"
     :current="scheduleFor?.refresh_schedule ?? null"
+    counted
     :busy="savingSchedule"
     @save="saveSchedule"
     @cancel="scheduleFor = null"

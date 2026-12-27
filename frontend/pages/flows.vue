@@ -442,6 +442,7 @@ const smtpConnections = ref<{ id: number; name: string }[]>([])
 // ── Scheduling (shared dialog) ───────────────────────────────────────────────
 const scheduleFor = ref<FlowSummary | null>(null)
 const savingSchedule = ref(false)
+const plannedLoad = ref<{ reload: () => void } | null>(null)
 async function saveSchedule(cron: string, productionEngine?: string, notify?: { emails: string; connectionId: number }) {
   if (!scheduleFor.value) return
   savingSchedule.value = true
@@ -450,6 +451,7 @@ async function saveSchedule(cron: string, productionEngine?: string, notify?: { 
     items.value = items.value.map((x) => (x.id === updated.id ? { ...x, ...updated } : x))
     toast.success(cron.trim() ? t('flows.scheduleSuccess', { cron: updated.run_schedule }) : t('flows.scheduleDisabled'))
     scheduleFor.value = null
+    plannedLoad.value?.reload()
   } catch (e) {
     toast.error(errMessage(e))
   } finally {
@@ -494,7 +496,7 @@ async function saveSchedule(cron: string, productionEngine?: string, notify?: { 
   />
 
   <!-- the schedules' forecast load: critical time slots (collisions) -->
-  <ScheduleLoad />
+  <ScheduleLoad ref="plannedLoad" />
 
   <p v-if="error" class="err">{{ error }}</p>
   <SkeletonRows v-else-if="loading" :rows="5" />
@@ -617,6 +619,7 @@ async function saveSchedule(cron: string, productionEngine?: string, notify?: { 
     :title="scheduleFor?.name ?? ''"
     :subtitle="$t('flows.scheduleSubtitle')"
     :current="scheduleFor?.run_schedule ?? null"
+    counted
     :busy="savingSchedule"
     :engines="availableEngines"
     :production-engine="scheduleFor?.production_engine ?? null"

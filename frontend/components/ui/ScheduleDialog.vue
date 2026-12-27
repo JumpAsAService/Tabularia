@@ -1,12 +1,17 @@
 <script setup lang="ts">
 // Reusable scheduling (cron) dialog: datasource refresh and flow runs. It shows the
 // cron's live text description (crontab.guru style) through
-// cronstrue, in the language of the interface.
+// cronstrue, in the language of the interface, and its week under it (WeekStrip.vue): where its
+// launches fall, beside what is planned already.
 import { ref, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { CalendarClock, X } from 'lucide-vue-next'
 import cronstrue from 'cronstrue/i18n'
 import { useDialogA11y } from '~/composables/useDialogA11y'
+import type { ScheduleLoad } from '~/composables/useApi'
+import { cronWeek } from '~/composables/cronWeek'
+import { byHand } from '~/composables/lastPress'
+import { LOAD_WEEK, lastLoad, readLoad } from '~/composables/scheduleLoad'
 
 const { t, locale } = useI18n()
 // cronstrue's locale for each language of the interface (same codes today; the
@@ -18,6 +23,7 @@ const props = defineProps<{
   title: string // the object's name (datasource/flow)
   subtitle?: string // what the schedule does
   current: string | null // the current cron (for prefill and to show "Disable")
+  counted?: boolean // `current` is in the planned load already: flows and datasources, the kinds the server counts
   busy?: boolean
   // (flows only) engines selectable for the scheduled runs + the current choice; when
   // missing the selector does not show (datasources)
@@ -58,6 +64,19 @@ const cronInput = ref('')
 // the first opening
 const tz = ref('UTC')
 let tzLoaded = false
+
+// ── The week ──
+const load = ref<ScheduleLoad | null>(null)
+const loadFailed = ref(false)
+/** The expression the server has counted in the load, as it was at the opening: closing, `current` goes first. */
+const inLoad = ref<string | null>(null)
+async function readWeek() {
+  load.value = lastLoad(LOAD_WEEK)
+  loadFailed.value = false
+  try { load.value = await readLoad(LOAD_WEEK, api) } catch { loadFailed.value = true; load.value = null }
+}
+/** Its own launches cannot be taken away from the load when their expression has no week. */
+const countsItself = computed(() => !!inLoad.value && !cronWeek(inLoad.value))
 watch(
   () => props.open,
   async (o) => {
@@ -66,6 +85,8 @@ watch(
     prodEngine.value = props.productionEngine ?? ''
     notifyTo.value = props.notifyEmails ?? ''
     notifyConn.value = props.notifyConnectionId ?? props.smtpConnections?.[0]?.id ?? 0
+    inLoad.value = props.counted ? props.current : null
+    void readWeek()
     if (!tzLoaded) {
       tzLoaded = true
       try { tz.value = (await api.appInfo()).timezone } catch { /* fallback UTC */ }
@@ -89,6 +110,12 @@ const cronDescription = computed<{ text: string; ok: boolean }>(() => {
     return { text: t('scheduleDialog.invalidCron'), ok: false }
   }
 })
+
+/**
+ * An expression whose week is not the whole story (a day of the month, a form only the server reads)
+ * has none here. One that is not finished keeps the strip: it is being written.
+ */
+const hasWeek = computed(() => !cronDescription.value.ok || !cronInput.value.trim() || !!cronWeek(cronInput.value))
 </script>
 
 <template>
@@ -120,14 +147,27 @@ const cronDescription = computed<{ text: string; ok: boolean }>(() => {
           :placeholder="$t('scheduleDialog.cronPlaceholder')"
           @keyup.enter="emit('save', cronInput, prodChoice(), notifyChoice())"
         />
-        <p v-if="cronDescription.text" class="sd-desc" :class="{ bad: !cronDescription.ok }">
-          {{ cronDescription.ok ? '↳ ' : '' }}{{ cronDescription.text }}
+        <p class="sd-desc" :class="{ bad: !cronDescription.ok, muted: !cronDescription.text }">
+          <template v-if="cronDescription.text">{{ cronDescription.ok ? '↳ ' : '' }}{{ cronDescription.text }}</template>
+          <template v-else>{{ $t('weekStrip.hint') }}</template>
         </p>
         <div class="sd-presets">
           <button v-for="p in CRON_PRESETS" :key="p.cron" class="preset" @click="cronInput = p.cron">
             {{ p.label }}
           </button>
         </div>
+
+        <ExpandBody :instant="!byHand()">
+          <div v-if="hasWeek" class="sd-week">
+            <WeekStrip :load="load" :cron="cronInput" :counted="inLoad" @change="cronInput = $event" />
+            <p class="sd-legend">
+              <span><i class="mine" /> {{ $t('weekStrip.mine') }}</span>
+              <span v-if="loadFailed">{{ $t('weekStrip.noLoad') }}</span>
+              <span v-else><i class="others" /> {{ $t(countsItself ? 'weekStrip.othersWithThis' : 'weekStrip.others') }}</span>
+              <span v-if="!loadFailed"><i class="over" /> {{ $t('weekStrip.over') }}</span>
+            </p>
+          </div>
+        </ExpandBody>
 
         <template v-if="engines?.length">
           <label class="sd-engine-label">{{ $t('scheduleDialog.engineLabel') }}</label>
@@ -173,7 +213,7 @@ const cronDescription = computed<{ text: string; ok: boolean }>(() => {
   display: flex; align-items: center; justify-content: center; z-index: 2000;
 }
 .sd-card {
-  width: min(440px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto;
+  width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto;
   background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
   box-shadow: var(--shadow-2); padding: 18px 20px; display: flex; flex-direction: column; gap: 8px;
 }
@@ -185,9 +225,19 @@ label { font-size: 12px; color: var(--muted); }
 input { font-family: ui-monospace, monospace; }
 .sd-desc { font-size: 12.5px; margin: 2px 0 0; color: var(--accent-2); font-weight: 500; }
 .sd-desc.bad { color: var(--danger); }
+.sd-desc.muted { color: var(--muted); font-weight: 400; }
 .sd-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .sd-engine-label { margin-top: 8px; }
 .preset { font-size: 12px; padding: 4px 9px; }
+.sd-week { margin-top: 8px; }
+.sd-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 6px 0 0; font-size: 11.5px; color: var(--muted); }
+.sd-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sd-legend i { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.sd-legend .mine { width: 5px; border-radius: 2.5px; background: var(--accent); }
+.sd-legend .others { background: var(--muted); opacity: 0.62; }
+.sd-legend .over { border: 1.5px solid var(--danger); }
+/* on a low window the fields and the buttons come first */
+@media (max-height: 640px) { .sd-week { display: none; } }
 .sd-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
 .sd-spacer { flex: 1; }
 </style>
