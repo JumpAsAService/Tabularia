@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { isSuperseded } from '~/composables/usePreviewSlots'
-import { reactive, computed, watch, ref, onUpdated } from 'vue'
+import { reactive, computed, watch, ref, shallowRef, nextTick, onBeforeUnmount, onUpdated } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Info, X, Calendar, Play, GripVertical, Search, ArrowUpNarrowWide, ArrowDownWideNarrow, ChevronUp, ChevronDown } from 'lucide-vue-next'
 import type { ColumnInfo } from '~/composables/useApi'
 import { typedValue, typedValueText } from '~/composables/typedValue'
+import { keyNames, platformIsMac } from '~/composables/appKeys'
 import { byHand } from '~/composables/lastPress'
+import { createHandSort, handIndex } from '~/composables/handSort'
 import { rowKey } from '~/composables/rowKeys'
 import {
   OP_SPECS,
@@ -40,6 +42,8 @@ const emit = defineEmits<{
   (e: 'preview'): void // MANUAL preview (SQL node): not on every key
 }>()
 const { t } = useI18n()
+const keys = keyNames(platformIsMac())
+const moveKeys = keys.chord(keys.shift, '↑ ↓')
 
 const spec = computed<FieldSpec[]>(() => OP_SPECS[props.opType] ?? [])
 const leftNames = computed(() => props.inputColumns.map((c) => c.name))
@@ -93,8 +97,6 @@ const joinRows = reactive<{ left: string; right: string }[]>([])
 const sortRows = reactive<{ column: string; desc: boolean }[]>([])
 // reorder: the columns' current order (drag-and-drop)
 const reorderCols = reactive<string[]>([])
-const dragIndex = ref<number | null>(null)
-const dropped = ref<string | null>(null) // the column just dropped: it is where the hand left it
 
 // the stored type of a column, as the engine reports it ('' while unknown)
 function dtypeOf(column: string | undefined): string {
@@ -106,14 +108,84 @@ let lastEmitted = ''
 const paramsKey = (p: Record<string, any> | null | undefined) => JSON.stringify({ ...(p ?? {}), id: undefined })
 
 // The rows a press adds, takes away or moves make room for each other (`v-rows`). A form rebuilt
-// (another node, Undo) has other rows, not rows that moved: it stands there at once.
+// (another node, Undo) has other rows, not rows that moved: it stands there at once. Nor does a
+// row put down by hand move the others: they had made room already (composables/handSort.ts).
 let rebuilt = false
-onUpdated(() => { rebuilt = false })
-const slides = (held: string | null = null) => ({ way: byHand() && !rebuilt ? 0 as const : null, held })
+let landed = false
+onUpdated(() => { rebuilt = landed = false })
+const slides = () => ({ way: byHand() && !rebuilt && !landed ? 0 as const : null })
+
+// ── Rows put in order by hand ───────────────────────────────────────────────
+function putInPlace<T>(rows: T[], from: number, to: number) {
+  const [moved] = rows.splice(from, 1)
+  rows.splice(to, 0, moved!)
+}
+/** said to a screen reader, which sees no row move */
+const placeSaid = ref('')
+const tellPlace = (name: string, to: number, total: number) => { placeSaid.value = t('handSort.place', { name, n: to + 1, total }) }
+const columnHand = createHandSort({
+  rows: '.reorder-row',
+  drop(from, to) {
+    landed = true
+    putInPlace(reorderCols, from, to)
+    tellPlace(reorderCols[to]!, to, reorderCols.length)
+    emitUpdate()
+  },
+})
+// the numbers of the sort follow the hand: the row held over the first place says 1
+const sortHeld = shallowRef<{ from: number; to: number } | null>(null)
+const sortHand = createHandSort({
+  rows: '.sortrow',
+  over: (held) => { sortHeld.value = held },
+  drop(from, to) {
+    landed = true
+    putInPlace(sortRows, from, to)
+    tellPlace(sortRows[to]!.column || t('paramForm.columnPlaceholder'), to, sortRows.length)
+    emitUpdate()
+  },
+})
+onBeforeUnmount(() => { clearTimeout(carrying); columnHand.stop(); sortHand.stop() })
+
+// The same by the keyboard: ↑ and ↓ walk the columns (one stop of Tab for all of them), with Shift
+// they carry the one in focus. A key held down goes on; the node hears of it when it is let go.
+const stopAt = ref('')
+const reorderStop = computed(() => (reorderCols.includes(stopAt.value) ? stopAt.value : reorderCols[0]))
+let carrying: ReturnType<typeof setTimeout> | undefined
+function onReorderKey(e: KeyboardEvent, i: number) {
+  if (e.ctrlKey || e.metaKey || e.altKey) return
+  const last = reorderCols.length - 1
+  const to = e.key === 'ArrowUp' ? i - 1 : e.key === 'ArrowDown' ? i + 1 : e.key === 'Home' ? 0 : e.key === 'End' ? last : null
+  if (to === null) return
+  e.preventDefault()
+  e.stopPropagation()
+  if (to < 0 || to > last || to === i) return
+  const row = e.currentTarget as HTMLElement
+  if (!e.shiftKey) return focusRow([...row.parentElement!.children][to] as HTMLElement)
+  putInPlace(reorderCols, i, to)
+  tellPlace(reorderCols[to]!, to, reorderCols.length)
+  clearTimeout(carrying)
+  carrying = undefined
+  if (e.repeat) carrying = setTimeout(onReorderRelease, 250)
+  else emitUpdate()
+  void nextTick(() => focusRow(row))
+}
+function onReorderRelease() {
+  if (!carrying) return
+  clearTimeout(carrying)
+  carrying = undefined
+  emitUpdate()
+}
+function focusRow(row: HTMLElement | undefined) {
+  row?.focus({ preventScroll: true })
+  row?.scrollIntoView({ block: 'nearest' })
+}
 
 // rebuilds the local state from the params when the node/operation changes
 function rebuild() {
   rebuilt = true
+  clearTimeout(carrying)
+  columnHand.stop()
+  sortHand.stop()
   lastEmitted = paramsKey(props.params) // the form now shows these: Redo after Undo differs again
   for (const k of Object.keys(state)) delete state[k]
   castRows.length = renameRows.length = fillRows.length = aggRows.length = exprRows.length = joinRows.length = 0
@@ -205,19 +277,10 @@ function syncReorder() {
   const basis = reorderCols.length ? [...reorderCols] : (Array.isArray(props.params?.columns) ? props.params.columns : [])
   const kept = basis.filter((c: string) => all.includes(c))
   const added = all.filter((c) => !kept.includes(c))
+  if (added.length || kept.length !== reorderCols.length) columnHand.stop()
   reorderCols.splice(0, reorderCols.length, ...kept, ...added)
 }
 watch(leftNames, () => { if (props.opType === 'reorder') syncReorder() })
-
-function dropReorder(target: number) {
-  const from = dragIndex.value
-  dragIndex.value = null
-  if (from === null || from === target) return
-  const [moved] = reorderCols.splice(from, 1)
-  dropped.value = moved!
-  reorderCols.splice(target, 0, moved)
-  emitUpdate()
-}
 
 // ── Picker of the distinct values for in/not_in ──────────────────────────────
 const IN_OPERATORS = new Set(['in', 'not_in'])
@@ -423,9 +486,17 @@ function removeSort(i: number) {
 function moveSort(i: number, by: number) {
   const j = i + by
   if (j < 0 || j >= sortRows.length) return
-  const [moved] = sortRows.splice(i, 1)
-  sortRows.splice(j, 0, moved)
+  const arrow = document.activeElement as HTMLElement | null
+  putInPlace(sortRows, i, j)
+  tellPlace(sortRows[j]!.column || t('paramForm.columnPlaceholder'), j, sortRows.length)
   emitUpdate()
+  // the arrow pressed keeps the focus, which a row that changes place loses; at the end of the
+  // list it is the other arrow, the only one left
+  void nextTick(() => {
+    if (!arrow?.closest('.mv')) return
+    const now = (arrow as HTMLButtonElement).disabled ? arrow.parentElement?.querySelector<HTMLElement>('.mv:enabled') : arrow
+    if (now && document.activeElement !== now) now.focus({ preventScroll: true })
+  })
 }
 function flipSort(r: { desc: boolean }) { r.desc = !r.desc; emitUpdate() }
 
@@ -708,34 +779,41 @@ const STRATEGY_OPTIONS = Object.entries(STRATEGY_LABELS).map(([value, label]) =>
         <span v-if="!leftNames.length || !rightNames.length" class="muted">{{ joinOnDiag }}</span>
       </div>
 
-      <!-- reorder: a draggable list of columns (drag to reorder) -->
-      <div v-else-if="f.control === 'reorder'" v-rows="slides(dropped)" class="reorder">
+      <!-- reorder: the columns in order, put in place by hand or with Shift+↑ ↓ -->
+      <template v-else-if="f.control === 'reorder'">
+      <div v-rows="slides()" class="reorder" role="listbox" :aria-label="$t(f.label)" @keyup="onReorderRelease">
         <div
           v-for="(name, i) in reorderCols"
           :key="name"
           :data-key="name"
           class="reorder-row"
-          :class="{ dragging: dragIndex === i }"
-          draggable="true"
-          @dragstart="dragIndex = i"
-          @dragend="dragIndex = null"
-          @dragenter.prevent
-          @dragover.prevent
-          @drop="dropReorder(i)"
+          role="option"
+          :aria-selected="false"
+          :aria-posinset="i + 1"
+          :aria-setsize="reorderCols.length"
+          aria-keyshortcuts="Shift+ArrowUp Shift+ArrowDown"
+          :tabindex="name === reorderStop ? 0 : -1"
+          @focus="stopAt = name"
+          @keydown="onReorderKey($event, i)"
+          @pointerdown="columnHand.take"
         >
-          <GripVertical :size="13" class="reorder-grip" />
-          <span>{{ name }}</span>
+          <span class="grip" data-grip aria-hidden="true"><GripVertical :size="13" /></span>
+          <span class="reorder-name">{{ name }}</span>
         </div>
         <template v-if="!reorderCols.length">
           <span v-if="columnsLoading" class="sk" style="width: 130px" aria-busy="true" />
           <span v-else class="muted">{{ $t('paramForm.noColumnsAvailable') }}</span>
         </template>
       </div>
+      <p v-if="reorderCols.length > 1" class="sqlhint">{{ $t('handSort.hint', { keys: moveKeys }) }}</p>
+      <p class="sr-only" role="status">{{ placeSaid }}</p>
+      </template>
 
       <!-- sort: columns in order, a direction each -->
       <div v-else-if="f.control === 'sortlist'" v-rows="slides()" class="rows">
         <div v-for="(r, i) in sortRows" :key="rowKey(r)" class="row sortrow">
-          <span class="sortn" aria-hidden="true">{{ i + 1 }}</span>
+          <span v-if="sortRows.length > 1" class="grip" data-grip aria-hidden="true" :title="$t('handSort.grip')" @pointerdown="sortHand.take"><GripVertical :size="13" /></span>
+          <span class="sortn" aria-hidden="true">{{ handIndex(i, sortHeld) + 1 }}</span>
           <Select
             :model-value="r.column"
             :options="columnSelectOptions()"
@@ -762,6 +840,7 @@ const STRATEGY_OPTIONS = Object.entries(STRATEGY_LABELS).map(([value, label]) =>
         </div>
         <button type="button" @click="addSort">{{ $t('paramForm.sortAdd') }}</button>
         <p v-if="sortRows.length > 1" class="sqlhint">{{ $t('paramForm.sortHint') }}</p>
+        <p class="sr-only" role="status">{{ placeSaid }}</p>
       </div>
 
       <!-- group_by: column/function/alias rows -->
@@ -819,25 +898,45 @@ label { font-size: 12px; color: var(--muted); }
 .row .x { padding: 2px 8px; }
 .jarrow { color: var(--muted); flex-shrink: 0; font-size: 13px; }
 /* sort: priority number, direction toggle, move arrows */
-.sortrow > :deep(*:nth-child(2)) { flex: 1; min-width: 0; }
+.sortrow > :deep(.sortn + *) { flex: 1; min-width: 0; }
 .sortn { flex-shrink: 0; width: 14px; text-align: right; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .dirbtn { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; min-width: 8.6em; padding: 4px 8px; font-size: 12px; white-space: nowrap; }
 .dirbtn svg { color: var(--accent); }
 .moves { display: flex; flex-direction: column; flex-shrink: 0; }
 .moves .mv { padding: 0 4px; line-height: 0; border-radius: 4px; }
 .moves .mv:disabled { opacity: 0.3; cursor: default; }
-/* reorder: a draggable list of columns */
-.reorder { display: flex; flex-direction: column; gap: 3px; max-height: 260px; overflow-y: auto; }
+/* a list put in order by hand (composables/handSort.ts): the room round the rows is for the one in
+   the hand, a little larger than its place, which the list would cut */
+.reorder {
+  display: flex; flex-direction: column; gap: 3px; max-height: 268px;
+  margin: -4px -6px; padding: 4px 6px; overflow-x: hidden; overflow-y: auto; overflow-anchor: none;
+}
+.reorder[data-sorting="free"] { overflow: visible; }
 .reorder-row {
-  display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+  display: flex; align-items: center; gap: 8px; padding: 6px 8px; flex-shrink: 0;
   background: var(--bg-soft); border: 1px solid var(--border); border-radius: 7px;
-  font-size: 13px; color: var(--text); cursor: grab; user-select: none;
-  transition: border-color 0.12s, opacity 0.12s;
+  font-size: 13px; color: var(--text); cursor: grab; user-select: none; -webkit-user-select: none;
+  transition: border-color 0.12s, scale var(--dur-1) ease-out, box-shadow var(--dur-1) ease-out;
 }
 .reorder-row:hover { border-color: var(--accent); }
-.reorder-row:active { cursor: grabbing; }
-.reorder-row.dragging { opacity: 0.45; border-style: dashed; border-color: var(--accent); }
-.reorder-grip { color: var(--muted); flex-shrink: 0; }
+.reorder-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.reorder-name { min-width: 0; overflow-wrap: anywhere; }
+.grip { display: inline-flex; flex-shrink: 0; color: var(--muted); touch-action: none; position: relative; }
+.grip::after { content: ""; position: absolute; inset: -9px -8px; }
+.sortrow { position: relative; border-radius: var(--radius-control); transition: scale var(--dur-1) ease-out, box-shadow var(--dur-1) ease-out; }
+.sortrow .grip { cursor: grab; margin-right: -2px; }
+.sortrow .grip:hover { color: var(--accent); }
+/* in the hand: off the sheet, over the others; the sort's row, which has no ground of its own, takes one */
+.reorder-row[data-held], .sortrow[data-held] { scale: 1.02; }
+[data-held], [data-settling] { position: relative; z-index: 2; }
+.reorder-row[data-held] { border-color: var(--accent); box-shadow: var(--hand-shadow); }
+.sortrow[data-held], .sortrow[data-settling] { background: var(--panel); }
+.sortrow[data-held] { box-shadow: 0 0 0 5px var(--panel), 0 0 0 6px var(--accent), var(--hand-shadow); }
+.paramform { --hand-shadow: 0 10px 22px -6px color-mix(in srgb, #000 45%, transparent); }
+@media (prefers-reduced-motion: reduce) {
+  .reorder-row, .sortrow { transition: border-color 0.12s; }
+  .reorder-row[data-held], .sortrow[data-held] { scale: none; }
+}
 .exprrow { display: flex; flex-direction: column; gap: 4px; }
 .exprrow textarea { font-family: ui-monospace, monospace; font-size: 12px; resize: vertical; }
 .exprhead { display: flex; gap: 4px; align-items: center; }
@@ -850,4 +949,8 @@ label { font-size: 12px; color: var(--muted); }
 .previewbtn { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; flex-shrink: 0; }
 .sqlblock kbd { font-family: ui-monospace, monospace; font-size: 10.5px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 3px; padding: 0 4px; }
 .sqlblock code { font-family: ui-monospace, monospace; font-size: 11.5px; }
+</style>
+
+<style>
+html[data-handsort], html[data-handsort] * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }
 </style>
