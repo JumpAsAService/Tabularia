@@ -86,7 +86,7 @@ const aim = computed(() => {
 </script>
 
 <template>
-  <div class="ask" aria-hidden="true" :style="{ '--near': near }">
+  <div class="ask-layer" aria-hidden="true" :style="{ '--near': near }">
     <Transition name="ask">
       <div v-if="drawn" class="ask-all" :class="{ landing, on: landing?.on }" data-testid="assistant-sketch">
         <svg class="ask-threads">
@@ -121,7 +121,7 @@ const aim = computed(() => {
 
 <style>
 /* Not scoped: the nodes and the edges that will go answer too (`data-ask`, useAssistantSketch.ts). */
-.ask, .ask-all { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
+.ask-layer, .ask-all { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
 .ask-over, .ask-at, .ask-aim { position: absolute; left: 0; top: 0; z-index: 990; }
 
 /* a node that is not there yet: the same shape, on paper */

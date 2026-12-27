@@ -669,6 +669,9 @@ watch(draft, grow, { flush: 'post' })
 /* ── rail ─────────────────────────────────────────────────────────────── */
 .rail { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); background: var(--panel); }
 .rail[open] { overflow: hidden; }
+/* what a <details> holds sits in a box of its own: that one gives the list the height left, and it scrolls */
+.rail::details-content { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+@supports not selector(::details-content) { .rail[open] { overflow-y: auto; } }
 .rail-head { display: flex; align-items: center; gap: 7px; padding: 14px 14px 6px; font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0.05em; text-transform: uppercase; list-style: none; cursor: default; }
 .rail-head::-webkit-details-marker { display: none; }
 .rail-lead { margin: 0; padding: 0 14px 10px; font-size: 12px; line-height: 1.4; }
@@ -753,7 +756,7 @@ watch(draft, grow, { flush: 'post' })
   .rail-list { max-height: 220px; }
   .stream { padding-inline: 16px; }
   .composer { padding-inline: 16px; position: sticky; bottom: 0; }
-  .talk-head { padding-inline: 16px; }
+  .talk-head { flex-wrap: wrap; padding-inline: 16px; }
   .hint { margin-left: 0; }
 }
 /* under 760px the shell narrows the padding to 16px 14px */

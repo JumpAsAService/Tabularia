@@ -8,6 +8,13 @@ exposes at `/system/info` and in the app's settings menu.
 Development on `main` for the next release. 1.5 is the current line; the long-term support
 line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 
+- **The Assistant's questions are back in the conversation.** In 1.5.6 the card with the choices the Assistant asks
+  about was drawn over the list of the datasources, one letter per line, and could not be read. The «Ask» button of
+  the semantic models had shrunk to nothing for the same reason: a style of the flow assistant's drawing reached
+  both.
+- **The list of the datasources beside the Assistant scrolls.** With more datasources than the panel is high, the
+  last ones could be reached only by filtering. On a phone the page is no longer wider than the screen.
+
 ## 1.5.6 «Augustus» — 2026-12-27
 
 An interface that answers at once and shows what it is doing: pages remembered, one palette for everything,
