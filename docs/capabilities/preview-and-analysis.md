@@ -17,7 +17,7 @@ access to the folder can reopen. Nothing in either place changes the data.
 | Charts | Bars, Lines, Area, Pie, Treemap, Scatter, Bars and line, Waterfall, Funnel, Heatmap, KPI, Gauge, Bullet, aggregated on all rows | The same |
 | Download | **Download this node's data**: CSV or Excel | **CSV** and **Excel** of the current view: the table as built |
 | Kept | With the flow | As a **saved view** in a folder |
-| Step cache | Yes | No: every **Apply** reads the datasource |
+| Step cache | Yes | No: a change or **Refresh** reads the datasource |
 
 ## Previewing each step of a flow
 
@@ -235,7 +235,10 @@ table. On a chip the arrows move along the area, **Shift** with an arrow moves t
 **r**, **c**, **m** send it to another area and **Del** removes it. In a table of rows as
 they are, **Shift+← →** move the column and **Del** on its name removes it.
 
-Then build the rest of the view in the side panel and press **Apply**:
+Then build the rest of the view in the side panel. The table follows each change by itself
+(Enter applies at once); **Refresh** reads the datasource again. The filters wait for **Apply**
+instead on an engine billed by what it reads (BigQuery), after an answer slower than 3 seconds,
+and once you have stopped one.
 
 - **Filters**: =, ≠, >, ≥, <, ≤, between, contains, starts with, in (a,b,…), not in,
   is null, is not null. Dates and times get a calendar.
@@ -284,7 +287,7 @@ in **Sample / Private tables**, with one row per product category and month:
 
 1. Open **Analysis → Viewer**, choose `Margin by Category and Month` and press **Add all**
    (the table starts empty; every field goes to **Rows**).
-2. **Filters**: `margine_pct` < `30`, then **Apply**. The table lists the months in
+2. **Filters**: `margine_pct` < `30`. The table lists the months in
    which a category earned less than 30% of its revenue.
 3. **Computed fields**: `ricavo_al_kg` = `round(ricavo / chili, 2)`, revenue per kilo.
 4. Remove the filter, press **Clear**, and drag `categoria` onto **Rows**, `anno_mese`

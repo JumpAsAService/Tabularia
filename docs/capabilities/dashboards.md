@@ -42,10 +42,11 @@ click in Explore, or a link someone sent you, after signing in.
 
 ### Parameters
 
-The bar at the top holds the dashboard's parameters. Choose values and press **Apply**: the
-tiles read the data again with them, and the address holds them. A list can follow another:
-in Sales overview, choose an **Area** and the **Agent** list holds only the agents of that
-area, before you press **Apply**.
+The bar at the top holds the dashboard's parameters. A value chosen in a list, a yes or no and
+a date apply by themselves; text and numbers on Enter or **Apply**. The tiles read the data
+again with them, and the address holds them. Where a read takes over 3 seconds, and on a share
+link, nothing applies until you press **Apply**. A list can follow another: in Sales overview,
+choose an **Area** and the **Agent** list holds only the agents of that area.
 
 ![The parameters of Sales overview: Area set to Nord-Ovest, and the Agent list open with the agents of that area in alphabetical order](../media/guide/dashboards/parameters-agents-follow-area.png)
 
@@ -259,7 +260,7 @@ then, never at a keystroke, and it needs EDIT on the folder.
 |---|---|
 | **What it reads** | the title and the numbers of the tiles it reads, as the screen writes them: a KPI's value and change, a chart's categories and series, a table's groups and totals, a matrix's page, what is chosen by a click, with your instruction, in the dashboard's language |
 | **What it never reads** | a row. A table's detail rows and a scatter that is not aggregated stay out, though the screen shows them. A tile with only those is left out, and with nothing left no call is made: the panel says so. It has no tool to query with |
-| **When it writes** | on opening, on **Apply** and on a refresh by hand, if those numbers have no comment; on a PDF or an image, always on the numbers of that document. A hundred people on one dashboard make one call |
+| **When it writes** | on opening, when new values are applied and on a refresh by hand, if those numbers have no comment; on a PDF or an image, always on the numbers of that document. A hundred people on one dashboard make one call |
 | **After a click** | the old text goes, and **Comment this view** writes one for that view. **Back** brings the old one back, with no call |
 | **A screen that refreshes by itself** | at most one call every `AI__COMMENT_MIN_SECONDS` (an hour): until then the old text stays and says the time of the numbers it speaks of |
 | **Who pays** | whoever causes the call, under the daily ceilings: the author of a schedule for a [Pushmail cell](../pushmail.md#ai-comments). A read-only API token and an observer cause no call, and read what is kept |

@@ -42,8 +42,9 @@ A row's commands (rename, duplicate, move, delete, and the ones of its kind) are
 **⋯** menu, also on right click. Explore works from the keyboard: `/` puts the cursor in
 the filter, ↑ ↓ move between rows (**Home** and **End**, or Ctrl/⌘+↑ and ↓, go to the first
 and the last), Enter opens, Backspace or Alt+↑ goes up a folder, **F2** or `r` renames,
-**Shift+F10** or `m` opens the row's menu, **Del** (⌘+⌫ on a Mac) deletes after the usual
-confirmation, `h` opens and closes a flow's run history, `n` opens **New**; each folder is
+**Shift+F10** or `m` opens the row's menu, **Del** (⌘+⌫ on a Mac) deletes (what nothing uses
+at once, with six seconds to **Undo**; [the rest asks first](capabilities/trash.md#deleting)),
+the space bar opens a quick look, `h` opens and closes a flow's run history, `n` opens **New**; each folder is
 a step of the browser's history.
 A datasource opens in a side panel with its columns, its first rows and its contract, and
 leads on to the Viewer or to a new flow that starts from it (Ctrl/⌘ or the middle click
@@ -64,11 +65,13 @@ canvas). Outside a text field:
 | `,` and `.` | The previous and the next sub-tab of the page: the sections of Administration, Table and Chart in the editor and the Viewer, the status filter of Runs, the kind filter of Explore, the tabs of a data API. |
 | `/` | The page's own search box (Explore's filter, a list's search), or the search of the top bar where the page has none. |
 | `?` | The list of keys. **Esc** closes it. |
+| **Ctrl+K** (**⌘K**) | Searches the objects, places and commands of the app; it works in a field too, but not in a code editor. |
 
 A row of tabs or of choices is one stop of the **Tab** key: ← and → move along it (Enter
-picks a tab; in a filter the arrow chooses at once). No key acts while you type in a field
-or in a code editor, nor with a dialog or a menu open, and none uses Ctrl, ⌘ or Alt with a
-letter, which belong to the browser and the system. Every action has a way that needs no
+picks a tab; in a filter the arrow chooses at once). The single keys above do not act while
+you type in a field or in a code editor, nor with a dialog or a menu open. Ctrl, ⌘ and Alt
+with a letter are left to the browser and the system, but for Ctrl/⌘+K, Ctrl/⌘+Z (takes back
+a delete) and Alt+N (the newest notice, also F8). Every action has a way that needs no
 function key and no Home, End, Del or Menu key: on a Mac the list shows that way, with ⌘,
 ⌥, ⇧, ⌫ and ↩.
 

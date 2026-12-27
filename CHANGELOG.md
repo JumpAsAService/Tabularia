@@ -11,6 +11,50 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 - **«Copy» works on a plain http address too.** A browser gives its clipboard only to a page served over
   https, so on an address of the company's network a share link, an API token or a command was not copied
   and most buttons said nothing. Every copy button now goes through the older way when it has to.
+- **Pages come sooner, and a page opened again is there at once.** The top bar stays while the pages change
+  under it; what the tab last read of a list, a folder, the Home, the runs calendar, a dashboard or a report is
+  shown at the first frame and read again behind (a dashboard says the time of its numbers). Only the language
+  in use is downloaded, and scripts and styles travel compressed (gzip, Brotli): the first page weighed 3.4 MB
+  without a proxy that compressed it. A skeleton shows only after 120 ms.
+- **Ctrl+K (⌘K) searches and acts, from every page.** One palette finds the objects of every folder, the places
+  of the app and its commands (new flow, theme, language, engine); Tab on an object offers to run it in
+  production, show it in its folder or copy its link. Press **g** and pause, and the bar shows which letter
+  leads where. A menu of the bar, once open, passes to the next when the pointer rests on its button.
+- **Deleting no longer always asks first.** In Explore and Flows, what nothing uses and has no schedule leaves
+  the list at the key or the click, and **Undo** or Ctrl/⌘+Z takes it back for six seconds. Folders,
+  connections, datasources, anything scheduled or used by something else, a report or dashboard with a live
+  share link, a published semantic model, and a data API or stream consumer past its draft still ask; a
+  refused delete puts the row back and says why. Rename, move, star and Run answer the click, and come back
+  with the reason if refused; an object can also be dragged onto a folder. The space bar opens a quick look
+  into a row of Explore, Flows or Datasources.
+- **Runs follow you from page to page.** What you start (a flow, an import, a script, a group, a model) is a
+  ring in the bar until it ends, and a notice says how it ended if its page is no longer there. The Runs page
+  keeps what is running on top and refreshes by itself; a short run is seen to end as it ends. **Run** on a
+  script answers the click and keeps the last rows until the new ones come.
+- **Notices can be acted on, and wait while you read them.** A toast may carry a button («Undo», «Open»); its
+  time stands still under the pointer, with the keyboard in it or with the tab hidden; an error stays until
+  closed. Alt+N (or F8) reaches the newest.
+- **Filters and parameters apply by themselves.** In the Viewer the table follows the filters as they are
+  written, and **Refresh** takes the place of **Apply**. On dashboards and reports a choice in a list, a yes or
+  no and a date apply at once; text and numbers wait for Enter. The button is still needed on share links, on
+  a dashboard slower than 3 s or a report slower than 2 s, and in the Viewer on an engine billed by what it
+  reads (BigQuery), after an answer slower than 3 s and once you have stopped one.
+- **A dashboard shows what changed.** Charts move from the old numbers to the new ones on the same axis, the
+  tiles that an update changed are marked with the time, and **E** (or the button in its corner) grows a tile
+  to fill the window.
+- **The flow editor opens at once, and helps the hand.** A saved flow reopens as it was left. A thread pulled
+  from a node shows where it may go (**c** from the keyboard); a step can be dragged into a link, or taken out
+  with its neighbours joined (**Shift+Delete**); nodes line up as they are moved; files dropped on the canvas
+  become sources; a double click (Enter) goes into a node and Esc comes back. A run is seen on the nodes it
+  goes through, and the cached steps of a chain are a strip to walk over the table.
+- **Tables do more, and wide ones are light.** A click on a header sorts (**s**) in the Viewer and in the
+  results of a datasource, a SQL script or the assistant; **Profile** (**p**) draws each column's shape under
+  its name, and in the Viewer dragging it filters; **/** finds a column. Past 40 columns only those in view
+  are drawn.
+- **The assistant keeps working while you are elsewhere.** A ring in the bar says when the answer is ready or
+  waits for you; scrolling up to read is no longer pulled back down.
+- **The lineage is a map you travel.** The graph is read once, so centre, direction and depth answer at once;
+  a double click recentres, and the map says when it was read.
 
 ## 1.5.5 «Augustus» — 2026-12-24
 

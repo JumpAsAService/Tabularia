@@ -18,8 +18,13 @@ an administrator can put it back **as it was**. After those days it is gone for 
 
 ## Deleting
 
-Nothing changes in how an object is deleted, or in who may. The dialog that asks for
-confirmation says for how many days an administrator can restore it.
+Who may delete does not change. In Explore and in Flows, an object that nothing uses and that
+has no schedule leaves the list without a question: for six seconds **Undo** (or Ctrl/⌘+Z)
+takes it back, and only then is it deleted. Folders, connections, datasources, anything
+scheduled or used by something else, a report or dashboard with a live share link, a published
+semantic model, and a data API or stream consumer that is not a draft still ask. The dialog that asks for confirmation says for how
+many days an administrator can restore it. A deletion the server refuses (something still uses
+the object) puts the row back and says why.
 
 From that moment the object is deleted for everything in Tabularia: it is in no list, search or
 selector, its schedule does not run, a data API stops answering, a share link no longer opens,
