@@ -102,7 +102,8 @@ import { useSemanticPreview } from '~/composables/useSemanticPreview'
 import { slideBoard, spotsOf } from '~/composables/boardSlide'
 import { lastSeen, readAhead, readSeen } from '~/composables/lastSeen'
 import { flushDeletesNamed, flushPendingDeletes, isDeleting, usePendingDelete } from '~/composables/pendingDelete'
-import { ASK_AFTER_MS, alwaysAsks } from '~/composables/deleteRules'
+import { ASK_AFTER_MS, alwaysAsks, sharedOut } from '~/composables/deleteRules'
+import { useShareLinks } from '~/composables/shareLinks'
 import { optimistic, refusedStatus, shakeNo, withChanges } from '~/composables/optimistic'
 import { tint } from '~/composables/tint'
 import { moveRows } from '~/composables/rowsSlide'
@@ -134,6 +135,7 @@ import {
 
 const api = useProjects()
 const coreApi = useApi()
+const shareLinks = useShareLinks()
 const { preferredEngine, defaultEngine } = usePreferredEngine()
 const flowsApi = useFlows()
 const runsApi = useRuns()
@@ -1338,21 +1340,26 @@ const CONFIRM_KEY: Record<Kind, string> = {
   stream: 'projectBrowser.confirmDeleteStreamConsumer',
   connection: 'projectBrowser.confirmDeleteConnection',
 }
-type Deps = 'loading' | 'failed' | 'untracked' | Partial<Record<DependentType, number>>
+type Deps = 'loading' | 'failed' | 'untracked' | 'shared' | Partial<Record<DependentType, number>>
 const delAsk = ref<{ row: Row; deps: Deps; busy: boolean; after?: () => void } | null>(null)
 const delCancel = ref<HTMLButtonElement | null>(null)
 
-// What uses an object, asked of the lineage graph. The row the keyboard or the menu is on is asked
+// What uses an object, asked of the lineage graph; for a report or a dashboard, which it does not
+// follow, of its share links. The row the keyboard or the menu is on is asked
 // ahead, so that «Delete» takes it away at once; an answer is good for a few seconds only.
 const depsAsked = new Map<string, { at: number; answer: Promise<Deps> }>()
 const DEPS_FRESH_MS = 15_000
+const shareable = (kind: Kind) => (kind === 'report' || kind === 'dashboard' ? kind : null)
 function depsOf(row: Row): Promise<Deps> {
   const lt = lineageType(row.kind)
-  if (!lt) return Promise.resolve('untracked')
+  const shared = shareable(row.kind)
+  if (!lt && !shared) return Promise.resolve('untracked')
   const hit = depsAsked.get(rowKey(row))
   if (hit && Date.now() - hit.at < DEPS_FRESH_MS) return hit.answer
-  const answer: Promise<Deps> = coreApi.lineage({ type: lt, id: row.id, direction: 'both', depth: 1 })
-    .then((g) => dependentsOf(g, g.center ?? ''), () => { depsAsked.delete(rowKey(row)); return 'failed' as const })
+  const asked: Promise<Deps> = shared
+    ? shareLinks.of(shared, row.id).then(sharedOut)
+    : coreApi.lineage({ type: lt!, id: row.id, direction: 'both', depth: 1 }).then((g) => dependentsOf(g, g.center ?? ''))
+  const answer = asked.catch((): Deps => { depsAsked.delete(rowKey(row)); return 'failed' as const })
   depsAsked.set(rowKey(row), { at: Date.now(), answer })
   return answer
 }
@@ -1373,21 +1380,21 @@ async function removeRow(row: Row, after?: () => void) {
     // a slow answer does not leave the key unanswered: the question opens, and names who uses it later
     deps = await Promise.race([depsOf(row), new Promise<null>((done) => setTimeout(done, ASK_AFTER_MS, null))])
     doomed.value.delete(key)
-    const used = deps === null || deps === 'failed' || (typeof deps === 'object' && Object.values(deps).some((n) => n))
+    const used = deps === null || deps === 'failed' || deps === 'shared' || (typeof deps === 'object' && Object.values(deps).some((n) => n))
     if (!used) {
       leaveList(row)
       after?.()
       return
     }
   }
-  const lt = lineageType(row.kind)
-  const ask = { row, deps: deps ?? ((lt ? 'loading' : 'untracked') as Deps), busy: false, after }
+  const known = !!lineageType(row.kind) || !!shareable(row.kind)
+  const ask = { row, deps: deps ?? ((known ? 'loading' : 'untracked') as Deps), busy: false, after }
   delAsk.value = ask
   // after the dialog's own focus on its card (useDialogA11y): the safe choice is the default
   setTimeout(() => delCancel.value?.focus(), 0)
-  if (!lt || deps) return
-  const known = await depsOf(row)
-  if (delAsk.value?.row === row) delAsk.value = { ...delAsk.value, deps: known }
+  if (!known || deps) return
+  const users = await depsOf(row)
+  if (delAsk.value?.row === row) delAsk.value = { ...delAsk.value, deps: users }
 }
 
 /** The row slides out and the keyboard goes to the one that takes its place. */
@@ -1425,6 +1432,7 @@ const depsText = computed(() => {
   if (!a) return ''
   if (a.deps === 'loading') return t('projectBrowser.depsLoading')
   if (a.deps === 'failed') return t('projectBrowser.depsFailed')
+  if (a.deps === 'shared') return t('projectBrowser.depsShared')
   if (a.deps === 'untracked') return t(a.row.kind === 'folder' ? 'projectBrowser.depsFolder' : 'projectBrowser.depsUntracked')
   const counts = a.deps
   const parts = DEPENDENT_TYPES.filter((k) => counts[k]).map((k) => t(`projectBrowser.depKind_${k}`, { n: counts[k] }, counts[k]!))
@@ -1434,7 +1442,7 @@ const depsText = computed(() => {
 })
 const depsUsed = computed(() => {
   const d = delAsk.value?.deps
-  return !!d && typeof d === 'object' && Object.values(d).some((n) => n)
+  return d === 'shared' || !!d && typeof d === 'object' && Object.values(d).some((n) => n)
 })
 
 // something came back from the trash into this folder (or a folder came back): the tree and the

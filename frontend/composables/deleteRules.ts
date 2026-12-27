@@ -18,6 +18,13 @@ export function alwaysAsks({ kind, raw }: DeleteFacts): boolean {
   return false
 }
 
+/** What the share links of a report or a dashboard say: one that opens, or may again, is somebody
+ *  outside who leans on it; and only who manages the folder is told of them. */
+export function sharedOut(s: { can_manage: boolean; links: { state: string }[] }): 'shared' | 'failed' | 'untracked' {
+  if (!s.can_manage) return 'failed'
+  return s.links.some((l) => l.state !== 'expired' && l.state !== 'revoked') ? 'shared' : 'untracked'
+}
+
 // ── Who has to wait for the deletions, and what calls one off ──
 
 /** What a write takes for itself that an object waiting to be deleted may still hold: a name

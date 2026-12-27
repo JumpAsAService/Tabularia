@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createDeleteQueue } from '../composables/deleteQueue.ts'
-import { alwaysAsks, nameTaken, opensObject } from '../composables/deleteRules.ts'
+import { alwaysAsks, nameTaken, opensObject, sharedOut } from '../composables/deleteRules.ts'
 
 function harness() {
   const hidden = new Set(), said = [], refused = [], settled = []
@@ -72,6 +72,14 @@ test('the question stays where the app cannot be sure', () => {
   assert.equal(alwaysAsks({ kind: 'stream', raw: { state: 'draft' } }), false)
   assert.equal(alwaysAsks({ kind: 'semantic', raw: { published_version: 2 } }), true)
   assert.equal(alwaysAsks({ kind: 'bayes', raw: { uses: 1 } }), true)
+})
+
+test('a report or dashboard someone outside opens is not deleted without a question', () => {
+  const says = (states, can_manage = true) => sharedOut({ can_manage, links: states.map((state) => ({ state })) })
+  for (const state of ['active', 'waiting', 'locked']) assert.equal(says(['revoked', state]), 'shared', state)
+  assert.equal(says([]), 'untracked')
+  assert.equal(says(['revoked', 'expired']), 'untracked')
+  assert.equal(says([], false), 'failed') // the links are not shown to who does not manage the folder
 })
 
 test('the wiring: hidden rows, the hidden tab, the sign-out', () => {

@@ -2715,6 +2715,7 @@ export default {
     "depsLoading": "Comprobando qué lo usa…",
     "depsFailed": "No se pudo comprobar qué lo usa.",
     "depsUntracked": "No se registra qué usa este tipo de objeto.",
+    "depsShared": "Alguien de fuera lo abre con un enlace compartido, que deja de funcionar con él.",
     "depsFolder": "Solo se puede eliminar una carpeta vacía: si aún contiene algo, no se elimina nada y se indica qué mover antes.",
     "depsNone": "Ningún flujo, grupo de flujos o script conocido lo usa.",
     "depsUsedBy": "Usado por {list}.",

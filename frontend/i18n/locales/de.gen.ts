@@ -2715,6 +2715,7 @@ export default {
     "depsLoading": "Prüfe, was es verwendet…",
     "depsFailed": "Was es verwendet, ließ sich nicht prüfen.",
     "depsUntracked": "Was diese Art von Objekt verwendet, wird nicht erfasst.",
+    "depsShared": "Jemand außerhalb öffnet es über einen Freigabelink, der damit nicht mehr funktioniert.",
     "depsFolder": "Nur ein leerer Ordner kann gelöscht werden: Enthält er noch etwas, wird nichts gelöscht und Sie erfahren, was zuerst zu verschieben ist.",
     "depsNone": "Kein bekannter Flow, keine Flow-Gruppe und kein Skript verwendet es.",
     "depsUsedBy": "Verwendet von {list}.",

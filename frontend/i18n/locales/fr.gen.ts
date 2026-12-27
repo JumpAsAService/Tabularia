@@ -2715,6 +2715,7 @@ export default {
     "depsLoading": "Vérification de ce qui l'utilise…",
     "depsFailed": "Impossible de vérifier ce qui l'utilise.",
     "depsUntracked": "Ce qui utilise ce type d'objet n'est pas suivi.",
+    "depsShared": "Quelqu'un à l'extérieur l'ouvre avec un lien de partage, qui cesse de fonctionner avec lui.",
     "depsFolder": "Seul un dossier vide peut être supprimé : s'il contient encore quelque chose, rien n'est supprimé et on vous indique quoi déplacer d'abord.",
     "depsNone": "Aucun flux, groupe de flux ou script connu ne l'utilise.",
     "depsUsedBy": "Utilisé par {list}.",

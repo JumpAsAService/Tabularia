@@ -2744,6 +2744,7 @@ export default {
     "depsLoading": "Checking what uses it…",
     "depsFailed": "What uses it could not be checked.",
     "depsUntracked": "What uses this kind of object is not tracked.",
+    "depsShared": "Someone outside opens it with a share link, which stops with it.",
     "depsFolder": "Only an empty folder can be deleted: if it still holds something, nothing is deleted and you are told what to move out first.",
     "depsNone": "No flow, flow group or script is known to use it.",
     "depsUsedBy": "Used by {list}.",
