@@ -792,6 +792,12 @@ optgroup { font-style: normal; color: var(--muted); }
   pointer-events: none;
 }
 .git-band svg { flex: none; color: var(--accent); }
+.git-band + .also-open { margin-top: 42px; }
+/* what else stands at the top of the canvas makes room for the band and for the pill */
+.git-band ~ .canvas .enter-back { top: 42px; }
+.also-open ~ .canvas .enter-back { top: 52px; }
+.git-band + .also-open ~ .canvas .enter-back { top: 84px; }
+.app > .git-band ~ .canvas > .canvas-keys { top: 40px; }
 
 .app {
   display: grid;
