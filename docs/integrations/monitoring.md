@@ -140,7 +140,7 @@ runs its own. Two features of the interface depend on them and stay quiet withou
 | Feature | Without monitoring | To turn it on |
 |---|---|---|
 | RAM badge | not shown | `monitoring.nodeExporterUrl`: your node-exporter's `/metrics` |
-| Monitoring page | an empty frame | `frontend.publicGrafanaUrl`: Grafana as the browser reaches it, with the dashboard imported (below) |
+| Monitoring page | says there is no Grafana, with links to Performance, Queue and Cluster | `frontend.publicGrafanaUrl`: Grafana as the browser reaches it, with the dashboard imported (below) |
 
 To use the dashboard of the Compose stack in your Grafana:
 

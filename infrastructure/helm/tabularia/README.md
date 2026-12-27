@@ -34,8 +34,8 @@ depend on them, and both degrade quietly rather than breaking:
 
 | Feature | Without monitoring | To restore it |
 |---|---|---|
-| RAM badge in the UI | disappears (`/system/memory` answers 503) | point `monitoring.nodeExporterUrl` at your node-exporter |
-| Monitoring tab (superusers) | iframe stays blank | set `frontend.publicGrafanaUrl`, and provision the dashboards yourself |
+| RAM badge in the UI | disappears (`/system/memory` answers 404) | point `monitoring.nodeExporterUrl` at your node-exporter |
+| Monitoring tab (administrators and observers) | says there is no Grafana | set `frontend.publicGrafanaUrl`, and provision the dashboards yourself |
 
 ## Building the images
 

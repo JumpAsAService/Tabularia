@@ -21,7 +21,7 @@ export default defineNuxtConfig({
       // default bucket on the storage
       bucket: process.env.NUXT_PUBLIC_BUCKET || 'data-prep',
       // Grafana as the browser sees it (the Monitoring tab's iframe, admin only)
-      grafanaUrl: process.env.NUXT_PUBLIC_GRAFANA_URL || 'http://localhost:3001',
+      grafanaUrl: process.env.NUXT_PUBLIC_GRAFANA_URL || '', // empty: the Monitoring page says there is none
       // the source of what is running, as the AGPL asks: who offers a changed version points it
       // at their own
       sourceUrl: process.env.NUXT_PUBLIC_SOURCE_URL || 'https://github.com/JumpAsAService/Tabularia',

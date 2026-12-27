@@ -1,9 +1,10 @@
 <script setup lang="ts">
 // Monitoring: the Grafana dashboard "Tabularia — Overview" embedded in kiosk mode (no
 // Grafana chrome, only the panels). Requires GF_SECURITY_ALLOW_EMBEDDING + anonymous
-// Viewer (see docker-compose).
+// Viewer (see docker-compose). Without a Grafana (the Helm chart installs none) the page
+// says so and points at the pages that need none.
 import { computed, watchEffect } from 'vue'
-import { ExternalLink } from 'lucide-vue-next'
+import { Activity, ExternalLink } from 'lucide-vue-next'
 
 definePageMeta({ layout: 'shell' })
 
@@ -27,10 +28,22 @@ const dashboardUrl = computed(
     `?orgId=1&kiosk&theme=dark&refresh=10s`,
 )
 const grafanaHome = computed(() => config.public.grafanaUrl)
+const PAGES = [
+  { to: '/performance', label: 'nav.performance' },
+  { to: '/queue', label: 'nav.queue' },
+  { to: '/cluster', label: 'nav.cluster' },
+]
 </script>
 
 <template>
-  <template v-if="canSee">
+  <div v-if="canSee && !grafanaHome" class="none">
+    <Activity :size="22" class="none-icon" />
+    <p class="none-title">{{ $t('monitoring.noneTitle') }}</p>
+    <p class="muted">{{ $t('monitoring.noneHint') }}</p>
+    <p class="none-links"><NuxtLink v-for="p in PAGES" :key="p.to" :to="p.to">{{ $t(p.label) }}</NuxtLink></p>
+    <p v-if="canWrite" class="muted small">{{ $t('monitoring.noneSetup') }} <code>frontend.publicGrafanaUrl</code></p>
+  </div>
+  <template v-else-if="canSee">
     <div class="mon-head">
       <p class="muted">
         {{ $t('monitoring.liveMetrics') }}
@@ -49,6 +62,22 @@ const grafanaHome = computed(() => config.public.grafanaUrl)
 </template>
 
 <style scoped>
+.none {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 22px 24px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  max-width: 560px;
+}
+.none p { margin: 0; }
+.none-icon { color: var(--muted); }
+.none-title { font-weight: 600; font-size: 15px; }
+.none .none-links { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 6px 0; }
+.none .small { font-size: 12.5px; }
 .mon-head {
   display: flex;
   align-items: center;

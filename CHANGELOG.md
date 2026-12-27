@@ -21,6 +21,9 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 - **Administration → Cluster shows the pods while the metrics are not there.** With a metrics-server installed and
   not up yet, or whose image could not be downloaded, the page gave an error in the place of the pods. Now only the
   memory and the processor are missing.
+- **Administration → Monitoring says when there is no Grafana.** On Kubernetes, where the chart installs none, the
+  page was an empty frame looking for Grafana on the reader's own computer. It now says so, and points at
+  **Performance**, **Queue** and **Cluster**. `NUXT_PUBLIC_GRAFANA_URL` is empty by default; Docker Compose sets it.
 
 ## 1.5.6 «Augustus» — 2026-12-27
 

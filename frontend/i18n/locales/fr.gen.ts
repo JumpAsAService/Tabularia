@@ -2438,7 +2438,10 @@ export default {
   "monitoring": {
     "dashboardTitle": "Grafana — Aperçu Data Prep",
     "liveMetrics": "Métriques en direct de la pile (VictoriaMetrics + Grafana), actualisation automatique 10s.",
-    "openGrafana": "Ouvrir Grafana"
+    "openGrafana": "Ouvrir Grafana",
+    "noneTitle": "Il n’y a pas encore de suivi dans le temps ici",
+    "noneHint": "Cette page affiche les graphiques de Grafana, et aucun Grafana n’est relié à cette installation. La durée des exécutions, les tâches en attente et l’état des pods sont dans :",
+    "noneSetup": "Pour relier un Grafana que vous avez déjà, dans les valeurs du chart Helm :"
   },
   "nodePanel": {
     "cacheSkipped": "L'étape amont dépasse le plafond du cache ({n} lignes) et est recalculée à chaque aperçu. Mettez un échantillon de développement sur la source, ou un filtre plus en amont.",
