@@ -30,6 +30,7 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass
 
@@ -166,6 +167,13 @@ class MatViewStore:
         digest = hmac.new(self._secret(), sid.encode(), hashlib.sha256).hexdigest()
         return f"{self.prefix}{digest[:32]}"
 
+    def _on_server(self, ctx, db: str) -> list[tuple[str, float]]:
+        """The copies there are in the database, with those left half made: (name, time of the DDL). The names are
+        matched whole. The database is the administrator's, and a table of theirs may begin as ours do: it must
+        never be taken for an orphan and dropped."""
+        ours = re.compile(re.escape(self.prefix) + r"[0-9a-f]{32}(_tmp_[0-9a-f]{8})?")
+        return [(name, mtime) for name, mtime in ctx.matview_list(db, self.prefix) if ours.fullmatch(name)]
+
     def _qualified(self, table: str) -> str:
         return f"{_qi(self.cfg.matview_database)}.{_qi(table)}"
 
@@ -203,7 +211,7 @@ class MatViewStore:
                 return None
             # cap on the live copies: beyond it, s3() stays (no error)
             try:
-                live = len(ctx.matview_list(db, self.prefix))
+                live = len(self._on_server(ctx, db))
             except Exception:
                 live = 0
             if live >= MAX_TABLES:
@@ -258,7 +266,7 @@ class MatViewStore:
                     self._unpin(group)  # this run has no copy: the last one is of data that is gone
                     return
                 try:
-                    live = len(ctx.matview_list(db, self.prefix))
+                    live = len(self._on_server(ctx, db))
                 except Exception:
                     live = 0
                 if live >= MAX_TABLES:
@@ -284,7 +292,7 @@ class MatViewStore:
         if not self.server:
             raise ValueError("the default server's copies are dropped by its sweep only")
         db = self.cfg.matview_database
-        tables = [name for name, _ in ctx.matview_list(db, self.prefix)]
+        tables = [name for name, _ in self._on_server(ctx, db)]
         for name in tables:
             ctx.matview_drop(db, name)
         try:
@@ -337,7 +345,7 @@ class MatViewStore:
             return removed
         known = {self.table_name(s) for s in known_raw}
         try:
-            server = ctx.matview_list(db, self.prefix)
+            server = self._on_server(ctx, db)
         except Exception:
             server = []
         for name, mtime in server:

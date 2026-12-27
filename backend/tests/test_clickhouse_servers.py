@@ -260,7 +260,7 @@ def test_two_entries_on_one_database_do_not_sweep_each_other():
         assert store.evict(ctx, 1800) == 0
     assert sorted(ctx.tables) == tables
     # and what is an orphan of one goes away with its sweep only
-    ctx.tables["_mvs_nightly_deadbeef"] = time.time() - 10_000
+    ctx.tables["_mvs_nightly_" + "0" * 32] = time.time() - 10_000
     assert [s.evict(ctx, 1800) for s in (stores[0], stores[2], stores[1])] == [0, 0, 1]
 
 
@@ -359,14 +359,15 @@ def test_removing_a_server_drops_its_copies_or_says_where_they_are_left(monkeypa
 
     assert drop_copies("nightly") == {"dropped": 0}
     _started_with(nightly=_row(transport="s3", database="work"))
-    ctx = FakeCtx(rows=0, existing=("_mvs_nightly_a", "_mvs_nightly_a_tmp_1", "_mvs_night_a", "_mv_a"))
+    a = "a" * 32
+    ctx = FakeCtx(rows=0, existing=(f"_mvs_nightly_{a}", f"_mvs_nightly_{a}_tmp_0123abcd", "_mvs_nightly_sales", f"_mvs_night_{a}", f"_mv_{a}"))
     ctx.cleanup = lambda: None
     monkeypatch.setattr(clickhouse_engine, "ClickHouseContext", lambda *a, **k: ctx)
     monkeypatch.setattr(ClickHouseEngine, "_client", lambda self: object())
     monkeypatch.setattr("app.utils.get_storage_service", FakeStorage)
     monkeypatch.setattr(clickhouse_engine, "StepCache", lambda storage: _Cache())
     assert drop_copies("nightly") == {"dropped": 2}
-    assert sorted(ctx.tables) == ["_mv_a", "_mvs_night_a"]
+    assert sorted(ctx.tables) == [f"_mv_{a}", f"_mvs_night_{a}", "_mvs_nightly_sales"]
 
     def off(self):
         raise RuntimeError("refused for s3gr3ta-notte")

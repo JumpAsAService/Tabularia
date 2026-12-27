@@ -24,7 +24,7 @@ def test_orphan_sweep_is_skipped_when_the_registry_is_unreadable():
     store = MatViewStore(BrokenRedis(), _cfg(materialize_ttl_seconds=100))
     ctx = FakeCtx(rows=0)
     import time as _t
-    ctx.tables["_mv_viva"] = _t.time() - 5000  # an old DDL, but in use
+    ctx.tables["_mv_" + "a" * 32] = _t.time() - 5000  # an old DDL, but in use
 
     assert store.evict(ctx, 100) == 0
     assert ctx.dropped == [], "con il registro illeggibile non si droppa NIENTE"
@@ -34,9 +34,9 @@ def test_orphan_sweep_still_works_when_the_registry_is_readable():
     store = MatViewStore(FakeRedis(), _cfg(materialize_ttl_seconds=100))
     ctx = FakeCtx(rows=0)
     import time as _t
-    ctx.tables["_mv_orfana"] = _t.time() - 5000
+    ctx.tables["_mv_" + "0" * 32] = _t.time() - 5000
     assert store.evict(ctx, 100) == 1
-    assert ctx.dropped == ["_mv_orfana"]
+    assert ctx.dropped == ["_mv_" + "0" * 32]
 
 
 def test_a_registered_table_is_never_treated_as_an_orphan():
@@ -132,7 +132,7 @@ def test_orphans_are_swept_even_with_materialization_off(monkeypatch):
     eng.storage = None
     eng.matviews = MatViewStore(FakeRedis(), eng.cfg)
     ctx = FakeCtx(rows=0)
-    ctx.tables["_mv_deadbeef_tmp_1234abcd"] = time.time() - 10_000  # orphaned, well beyond the TTL
+    ctx.tables["_mv_" + "0" * 32 + "_tmp_1234abcd"] = time.time() - 10_000  # orphaned, well beyond the TTL
     ctx.cleanup = lambda: None
     monkeypatch.setattr(eng, "_client", lambda: object())
     monkeypatch.setattr(ce, "ClickHouseContext", lambda *a, **k: ctx)

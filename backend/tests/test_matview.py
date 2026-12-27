@@ -190,16 +190,28 @@ def test_evict_keeps_tables_still_in_use():
     assert ctx.dropped == []
 
 
+OLD, FRESH = "0" * 32, "f" * 32  # as table_name makes them
+
+
 def test_evict_drops_old_orphans_but_spares_fresh_ones():
     store = _store(_cfg(materialize_ttl_seconds=100))
     ctx = FakeCtx(rows=0)
     # two _mv_ tables the registry does not know (Valkey emptied, or a crash)
-    ctx.tables[f"{TABLE_PREFIX}vecchia"] = time.time() - 500
-    ctx.tables[f"{TABLE_PREFIX}fresca"] = time.time()  # perhaps being made now
+    ctx.tables[f"{TABLE_PREFIX}{OLD}"] = time.time() - 500
+    ctx.tables[f"{TABLE_PREFIX}{FRESH}"] = time.time()  # perhaps being made now
     removed = store.evict(ctx, 100)
-    assert f"{TABLE_PREFIX}vecchia" in ctx.dropped
-    assert f"{TABLE_PREFIX}fresca" not in ctx.dropped
+    assert f"{TABLE_PREFIX}{OLD}" in ctx.dropped
+    assert f"{TABLE_PREFIX}{FRESH}" not in ctx.dropped
     assert removed == 1
+
+
+def test_a_table_of_the_administrator_is_never_an_orphan():
+    """The database is theirs, often `default`: a name that begins as ours do is not enough to drop a table for ever."""
+    theirs = [f"{TABLE_PREFIX}{end}" for end in ("sales", OLD[1:], OLD + "0", OLD + "_backup", OLD + "_tmp_1", OLD.replace("0", "G"))]
+    ctx = FakeCtx(rows=0, existing=theirs)
+    ctx.tables = {name: time.time() - 5000 for name in [*theirs, f"{TABLE_PREFIX}{OLD}_tmp_0123abcd"]}
+    assert _store(_cfg(materialize_ttl_seconds=100)).evict(ctx, 100) == 1
+    assert ctx.dropped == [f"{TABLE_PREFIX}{OLD}_tmp_0123abcd"]
 
 
 # ── the copy inherits the sort keys ─────────────────────────
