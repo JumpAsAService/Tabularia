@@ -14,6 +14,9 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   both.
 - **The list of the datasources beside the Assistant scrolls.** With more datasources than the panel is high, the
   last ones could be reached only by filtering. On a phone the page is no longer wider than the screen.
+- **Administration → Cluster shows the pods while the metrics are not there.** With a metrics-server installed and
+  not up yet, or whose image could not be downloaded, the page gave an error in the place of the pods. Now only the
+  memory and the processor are missing.
 
 ## 1.5.6 «Augustus» — 2026-12-27
 

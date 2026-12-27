@@ -364,6 +364,10 @@ func cvNamespace(ctx context.Context, ns string) (cvNamespaceResult, error) {
 		go func() {
 			defer wg.Done()
 			v, got, err := cvGetAPI(ctx, p)
+			var ke *kube.Error
+			if i == 1 && errors.As(err, &ke) {
+				err = nil // metrics-server installed and not up (503): its figures are missing, not the pods
+			}
 			mu.Lock()
 			defer mu.Unlock()
 			answers[i] = answer{v, got}

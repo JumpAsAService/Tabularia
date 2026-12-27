@@ -1,9 +1,15 @@
 package api
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/scriptcfg"
 )
 
 func loads(t *testing.T, s string) any {
@@ -124,5 +130,41 @@ func TestCVSort(t *testing.T) {
 	items = []any{"a", "b", "c"}
 	if err := cvSort(items, []any{int64(3), 1.5, false}, false); err != nil || !pyjson.Equal(items, []any{"c", "b", "a"}) {
 		t.Errorf("numbers: %v %v", items, err)
+	}
+}
+
+// metrics-server registers its API and may not be up (its image does not come, the cluster has
+// just started): the pods are shown all the same. The pods' own failure is the namespace's.
+func TestNamespaceWithoutMetrics(t *testing.T) {
+	pods, metrics := 200, 503
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		status, body := 200, `{"items": []}`
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/apis/metrics.k8s.io/"):
+			status, body = metrics, `{"items": [{"metadata": {"name": "p"}, "containers": [{"usage": {"cpu": "5m", "memory": "10Mi"}}]}]}`
+		case strings.HasSuffix(r.URL.Path, "/pods"):
+			status, body = pods, `{"items": [{"metadata": {"name": "p"}}]}`
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	token := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(token, []byte("test-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(scriptcfg.Reload) // after the environment is back
+	t.Setenv("KUBERNETES__API_URL", srv.URL)
+	t.Setenv("KUBERNETES__TOKEN_FILE", token)
+	scriptcfg.Reload()
+	for _, c := range []struct {
+		pods, metrics, seen int
+		usage, fails        bool
+	}{{200, 200, 1, true, false}, {200, 404, 1, false, false}, {200, 503, 1, false, false}, {503, 200, 0, false, true}} {
+		pods, metrics = c.pods, c.metrics
+		out, err := cvNamespace(t.Context(), "ns")
+		if err != nil || len(out.pods) != c.seen || out.hasUsage != c.usage || (out.err != "") != c.fails {
+			t.Errorf("%+v: %d pods, usage %v, error %q %v", c, len(out.pods), out.hasUsage, out.err, err)
+		}
 	}
 }
