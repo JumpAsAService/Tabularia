@@ -44,5 +44,6 @@ test('the page: a press moves, Esc and keys change at once, and the screen is as
   assert.match(page, /screenAfter\(travel \? WALL_IN_MS : 0, askFullScreen\)/)
   assert.match(page, /e\.key === 'Escape' && wall\.value\) leaveWall\(true, false\)/)
   assert.match(page, /leaveWall\(!grid\.value\?\.shut\(\), false\)/)
+  assert.match(page, /if \(travel\) document\.querySelector\('\.topbar'\)\?\.animate/)
   assert.match(read('../components/dashboard/DashboardGrid.vue'), /defineExpose\(\{ shut, travel \}\)/)
 })

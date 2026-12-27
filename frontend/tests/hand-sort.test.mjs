@@ -7,7 +7,7 @@ import { register } from 'node:module'
 import { readFileSync } from 'node:fs'
 
 register('./alias-hooks.mjs', import.meta.url)
-const { BOUNCE_PX, SETTLE_MS, handIndex, handPlace, handPull, handRest, handSettle, handShift, handStretch } = await import('../composables/handSort.ts')
+const { BOUNCE_PX, SETTLE_MS, createHandSort, handIndex, handPlace, handPull, handRest, handSettle, handShift, handStretch } = await import('../composables/handSort.ts')
 const form = readFileSync(new URL('../components/ui/ParamForm.vue', import.meta.url), 'utf8')
 
 /** Rows of these heights, 4px apart, the first at 100. */
@@ -101,4 +101,102 @@ test('the columns are put in order by the keyboard too, with one stop of Tab', (
   assert.match(form, /:tabindex="name === reorderStop \? 0 : -1"/)
   assert.match(form, /aria-keyshortcuts="Shift\+ArrowUp Shift\+ArrowDown"/)
   assert.match(form, /if \(e\.repeat\) carrying = setTimeout\(onReorderRelease, 250\)\n  else emitUpdate\(\)/)
+})
+
+/** Just enough of a page for the hand: a list of rows 30px tall, 4px apart, whose animations end when told to. */
+function page(names) {
+  const heard = {}
+  const doc = { documentElement: { dataset: {} }, body: null, activeElement: null }
+  doc.body = doc.activeElement = { name: 'body' }
+  const list = { dataset: {}, scrollHeight: 100, clientHeight: 100, parentElement: null, rows: [], querySelectorAll: () => [...list.rows] }
+  const going = new Set()
+  const row = (name) => {
+    const el = {
+      name, dataset: {}, style: { translate: '' }, parentElement: list, isConnected: true,
+      closest: (s) => (s === '.row' || s === '[data-grip]' ? el : null),
+      contains: (x) => x === el,
+      focus: () => { doc.activeElement = el },
+      blur: () => { if (doc.activeElement === el) doc.activeElement = doc.body },
+      setPointerCapture() {}, releasePointerCapture() {},
+      getAnimations: () => [],
+      animate: () => { const a = { playState: 'running', cancel: () => going.delete(a) }; going.add(a); return a },
+      getBoundingClientRect: () => ({ top: 100 + list.rows.indexOf(el) * 34 + (parseFloat(el.style.translate.split(' ')[1]) || 0), height: 30 }),
+    }
+    return el
+  }
+  list.rows = names.map(row)
+  const globals = {
+    document: doc,
+    window: {
+      innerHeight: 800, matchMedia: () => ({ matches: false }), getSelection: () => null,
+      addEventListener: (type, fn) => { heard[type] = fn }, removeEventListener: (type) => { delete heard[type] },
+    },
+    getComputedStyle: (el) => ({ transform: 'none', translate: el.style?.translate || 'none' }),
+    requestAnimationFrame: () => 1, cancelAnimationFrame() {},
+  }
+  const before = Object.fromEntries(Object.keys(globals).map((k) => [k, globalThis[k]]))
+  Object.assign(globalThis, globals)
+  const pointer = (y, more) => ({ button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse', clientY: y, timeStamp: y, ...more })
+  return {
+    doc, list,
+    order: () => list.rows.map((r) => r.name).join(''),
+    row: (name) => list.rows.find((r) => r.name === name),
+    /** the press gives the focus after `pointerdown`, as a browser does */
+    press(hand, name, y) { const target = this.row(name); hand.take(pointer(y, { target })); target.focus() },
+    move: (y) => heard.pointermove?.(pointer(y)),
+    async up(y) { heard.pointerup?.(pointer(y, { buttons: 0 })); await null; await null },
+    key(key, more) { const e = { key, taken: false, preventDefault() {}, stopPropagation() { this.taken = true }, ...more }; heard.keydown?.(e); return e.taken },
+    land: () => { for (const a of [...going]) { going.delete(a); a.playState = 'finished'; a.onfinish?.() } },
+    leave: () => Object.assign(globalThis, before),
+  }
+}
+const handOn = (p) => createHandSort({ rows: '.row', drop: (from, to) => { p.list.rows.splice(to, 0, ...p.list.rows.splice(from, 1)) } })
+
+test('a row taken while another lands leaves no mark on it, which would stay over the others', async () => {
+  const p = page(['a', 'b', 'c', 'd', 'e'])
+  try {
+    const hand = handOn(p)
+    p.press(hand, 'b', 149); p.move(190); await p.up(190)
+    assert.equal(p.order(), 'acbde')
+    assert.ok('settling' in p.row('b').dataset)
+    p.press(hand, 'e', 251); p.move(245)
+    assert.ok(!('settling' in p.row('b').dataset), 'taken while it was landing')
+    await p.up(245)
+    p.land()
+    assert.deepEqual(p.list.rows.filter((r) => 'settling' in r.dataset || 'held' in r.dataset), [])
+    assert.ok(!('sorting' in p.list.dataset))
+  } finally { p.leave() }
+})
+
+test('no key reaches a list with a row in the hand, but Undo does', async () => {
+  const p = page(['a', 'b', 'c', 'd'])
+  try {
+    const hand = handOn(p)
+    p.press(hand, 'b', 149)
+    assert.equal(p.key('ArrowDown', { shiftKey: true }), false, 'pressed, not yet in the hand')
+    // that key put «b» after «c»: the hand takes the order it finds as it lifts
+    p.list.rows.splice(2, 0, ...p.list.rows.splice(1, 1))
+    p.move(183)
+    for (const key of ['ArrowDown', 'Home', 'Enter', 'Delete']) assert.equal(p.key(key), true, key)
+    assert.equal(p.key('z', { ctrlKey: true }), false)
+    await p.up(183)
+    assert.equal(p.order(), 'acdb')
+  } finally { p.leave() }
+})
+
+test('a drag gives nobody the focus: Esc still stops the preview it started', async () => {
+  const p = page(['a', 'b', 'c'])
+  try {
+    const hand = handOn(p)
+    p.press(hand, 'a', 115); p.move(150); await p.up(150)
+    assert.equal(p.doc.activeElement, p.doc.body)
+    // a press alone gives it (then Shift+arrow), and a row that had it keeps it
+    p.press(hand, 'c', 183); await p.up(183)
+    assert.equal(p.doc.activeElement.name, 'c')
+    p.press(hand, 'c', 183); p.move(140); await p.up(140)
+    assert.equal(p.doc.activeElement.name, 'c')
+  } finally { p.leave() }
+  // from the keyboard the focus stays on the column, and there Esc is the preview's too
+  const editor = readFileSync(new URL('../components/FlowEditor.vue', import.meta.url), 'utf8')
+  assert.match(editor, /!el\.closest\('\.grid, \.canvas, \.reorder'\)\) return\n    e\.preventDefault\(\)\n    cancelPreview\(\)/)
 })

@@ -83,6 +83,33 @@ test('the schedule being changed is not company for itself', () => {
   assert.equal(weekLoad(null).length, 168)
 })
 
+test('the others are not blamed for a full minute this schedule is part of', () => {
+  const own = cronWeek('0 7 * * 1'), at = (cells, collisions = []) => weekLoad({ ...LOAD(cells), collisions }, own)[7]
+  const over = (minute, count) => ({ weekday: 0, hour: 7, minute, count, queued: count - 2, schedules: [] })
+  // it and two more at 07:00, one at 07:40: moved away, nobody waits; back there, it would
+  for (const known of [[over(0, 3)], []]) assert.deepEqual(at([[0, 7, 4, 3, true]], known), { count: 3, peak: 2, critical: false, crowded: true })
+  // it and one more at 07:00, one at 07:40: there is room for it
+  assert.deepEqual(at([[0, 7, 3, 2]]), { count: 2, peak: 1, critical: false, crowded: false })
+  // three others at 07:40 wait without it as well, and the minute of the server says it
+  assert.deepEqual(at([[0, 7, 4, 3, true]], [over(40, 3)]), { count: 3, peak: 3, critical: true, crowded: true })
+  // it is alone, or beside one that is never in its minute
+  assert.deepEqual(at([[0, 7, 1, 1]]), { count: 0, peak: 0, critical: false, crowded: false })
+  assert.deepEqual(at([[0, 7, 2, 1]]), { count: 1, peak: 1, critical: false, crowded: false })
+})
+
+test('the strip is there for every expression: the field one writes in never moves', () => {
+  const dialog = read('components/ui/ScheduleDialog.vue'), strip = read('components/ui/WeekStrip.vue')
+  assert.match(dialog, /<div class="sd-week">\s+<WeekStrip /)
+  assert.match(strip, /weekless \? \$t\('weekStrip\.noWeek'\)/)
+})
+
+test('a press on the week leaves the focus on the column, for the arrows, and its sentence is no hour', () => {
+  const strip = read('components/ui/WeekStrip.vue')
+  assert.match(strip, /@mousedown="placeable && \$event\.preventDefault\(\)"/)
+  assert.match(strip, /nextTick\(\(\) => column\.value\?\.focus\(/)
+  assert.match(strip, /\.ws-note \{[^}]*pointer-events: none/)
+})
+
 test('an hour is busy when the workers are all taken in one of its minutes', () => {
   const hours = weekLoad(LOAD([[0, 6, 5, 3, true], [1, 6, 2, 2], [2, 6, 2, 1]]))
   assert.deepEqual([hours[6].critical, hours[30].critical, hours[54].critical], [true, false, false])

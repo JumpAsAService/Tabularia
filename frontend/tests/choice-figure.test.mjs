@@ -81,6 +81,16 @@ test('it plays for a choice of the person’s, never for Undo or another node', 
   assert.equal(read('components/ui/NodePanel.vue').match(/\) writePicks\+\+; emit\('update'/g).length, 2)
 })
 
+test('what goes out can be read, and no sentence moves what is below', () => {
+  const s = read('components/ui/ChoiceFigure.vue')
+  // the ground of a row that goes out goes, never its words
+  assert.doesNotMatch(s, /\.cf-row\.out[^{]*\{[^}]*opacity/)
+  assert.match(s, /\.cf-row\.out :is\(i, b:not\(\.hit\)\) \{ color: var\(--danger-text\); background-color: transparent;/)
+  // every sentence of its kind keeps the room, unseen and unsaid
+  assert.match(s, /<p v-for="s in sayings" :key="s" class="cf-room" aria-hidden="true">/)
+  assert.match(s, /\.cf-room \{ visibility: hidden; \}/)
+})
+
 for (const lang of ['en', 'it', 'fr', 'de', 'es']) {
   test(`every choice has its words in ${lang}`, async () => {
     const { default: messages } = await import(`../i18n/locales/${lang}.panels.ts`)

@@ -74,22 +74,20 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 
 test('asked, told one after the other, then one light to what failed', async () => {
   const { marks, seen, lights } = await marksOf()
-  marks.ask(both)
+  const first = marks.ask(both)
   assert.deepEqual(seen(), ['a asked', 'b asked'])
-  marks.tell([{ ...both[0], outcome: outcome(1, false), turn: 0 }, { ...both[1], outcome: outcome(2, false), turn: 1 }])
+  marks.tell(first, [{ ...both[0], outcome: outcome(1, false), turn: 0 }, { ...both[1], outcome: outcome(2, false), turn: 1 }])
   assert.deepEqual(seen(), ['a failed', 'b asked'])
   await wait(260)
   assert.deepEqual(seen(), ['a failed', 'b failed'])
   assert.deepEqual(lights, [['a', 'b']])
   assert.deepEqual([...marks.hits], ['a', 'b'])
   // one asked by itself: the light goes to it, not to what had failed before
-  marks.ask([both[0]])
-  marks.tell([{ ...both[0], outcome: outcome(1, false), turn: 0 }])
+  marks.tell(marks.ask([both[0]]), [{ ...both[0], outcome: outcome(1, false), turn: 0 }])
   assert.deepEqual([...marks.hits], ['b'])
   await wait(200)
   assert.deepEqual(lights.slice(1), [['a']])
-  marks.ask(both)
-  marks.tell([])
+  marks.tell(marks.ask(both), [])
   await wait(200)
   assert.equal(lights.length, 2, 'no answer, no light')
 })
@@ -97,8 +95,7 @@ test('asked, told one after the other, then one light to what failed', async () 
 test('a sign goes when its node changes, or anything before it, and does not come back', async () => {
   const { marks, seen, change, now } = await marksOf({ still: true })
   const was = now.value
-  marks.ask(both)
-  marks.tell(both.map((x, i) => ({ ...x, outcome: outcome(x.id, false), turn: i })))
+  marks.tell(marks.ask(both), both.map((x, i) => ({ ...x, outcome: outcome(x.id, false), turn: i })))
   assert.deepEqual(seen(), ['a failed', 'b failed'], 'under reduced motion, at once')
   await change('c')
   assert.equal(seen().length, 2)
@@ -114,21 +111,40 @@ test('the canvas has gone past the draft the tests ran on: nothing is said of wh
   const old = canvas()
   old.nodes.find((n) => n.id === 'b').data.v = 7
   const { marks, seen } = await marksOf({ still: true, saved: JSON.stringify(old) })
-  marks.ask(both)
-  marks.tell(both.map((x, i) => ({ ...x, outcome: outcome(x.id, false), turn: i })))
+  marks.tell(marks.ask(both), both.map((x, i) => ({ ...x, outcome: outcome(x.id, false), turn: i })))
   assert.deepEqual(seen(), ['a failed'])
 })
 
 test('the tests could not run: the signs are what they were', async () => {
   const { marks, seen } = await marksOf({ still: true })
-  marks.ask(both)
-  marks.tell([{ ...both[0], outcome: outcome(1, false), turn: 0 }])
+  marks.tell(marks.ask(both), [{ ...both[0], outcome: outcome(1, false), turn: 0 }])
   assert.deepEqual(seen(), ['a failed'], 'one that did not answer waits no longer')
-  marks.ask(both)
-  marks.tell([])
+  marks.tell(marks.ask(both), [])
   assert.deepEqual(seen(), ['a failed'])
   marks.forget(1)
   assert.deepEqual(seen(), [])
+})
+
+test('the tests are asked again before the first answer is here: it is let go when it comes', async () => {
+  const { marks, seen, change } = await marksOf({ still: true })
+  const answers = (passed) => both.map((x, i) => ({ ...x, outcome: outcome(x.id, passed), turn: i }))
+  const old = marks.ask(both)
+  await change('s')
+  const now = marks.ask(both)
+  assert.equal(marks.tell(old, answers(true)), false, 'before the newer one')
+  assert.deepEqual(seen(), ['a asked', 'b asked'], 'still waiting for the newer one')
+  assert.equal(marks.tell(now, answers(false)), true)
+  assert.equal(marks.tell(old, answers(true)), false, 'after it')
+  assert.deepEqual(seen(), ['a failed', 'b failed'])
+  // it could not run: nothing is taken from those that wait
+  const next = marks.ask(both)
+  marks.tell(now, [])
+  assert.deepEqual(seen(), ['a asked', 'b asked'])
+  marks.tell(next, answers(true))
+  // a publication ran them meanwhile
+  const late = marks.ask(both)
+  await marks.refused([outcome(1), outcome(2, false)], null, () => true)
+  assert.equal(marks.tell(late, answers(true)), false)
 })
 
 test('a stopped publication: the signs under its window, the light once it is closed, and one only', async () => {
@@ -177,7 +193,16 @@ test('nothing is written in the flow, and no node knows', () => {
   const run = panel.slice(panel.indexOf('async function run('))
   assert.ok(run.indexOf('props.beforeRun()') < run.indexOf('props.canvas.ask('))
   assert.ok(run.indexOf('props.canvas.ask(') < run.indexOf('flowsApi.runTests('))
-  assert.match(run, /catch \(e\) \{\n\s+props\.canvas\.tell\(\[\]\)/)
+  assert.match(run, /catch \(e\) \{\n\s+props\.canvas\.tell\(round, \[\]\)/)
+  // an answer that is late says nothing, in a toast neither
+  assert.match(run, /if \(!props\.canvas\.tell\(round, [^\n]*\) return\n/)
+})
+
+test('what failed can be put away with Esc, and a test that is deleted lights nothing', () => {
+  const marks = read('components/ui/TestMarks.vue')
+  assert.match(marks, /if \(e\.key !== 'Escape' \|\| e\.defaultPrevented\) return\n\s+e\.preventDefault\(\)\n\s+open\.value = null/)
+  assert.match(marks, /onBeforeUnmount\(\(\) => document\.removeEventListener\('keydown', putAway\)\)/)
+  assert.match(read('components/FlowTestsPanel.vue'), /tests\.value = tests\.value\.filter\(\(v\) => v\.id !== x\.id\)\n\s+point\(null\)/)
 })
 
 test('without motion nothing turns, grows or shakes', () => {

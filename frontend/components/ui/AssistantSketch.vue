@@ -33,7 +33,7 @@ const over = computed(() => {
   if (!d) return []
   const ids = new Set([...d.beats.keys(), ...d.changed, ...d.gone, ...d.warned])
   return [...ids].flatMap((id) => {
-    if (props.sketch.sketchOf(id)) return []
+    if (props.sketch.sketchOf(id) || d.covered.has(id)) return []
     const b = boxOf(id)
     if (!b) return []
     const beat = d.beats.get(id)
@@ -167,7 +167,10 @@ const aim = computed(() => {
 }
 .ask-sign.warned { --sign: var(--warning); }
 .ask-sign.gone { --sign: var(--danger); }
-.canvas .vue-flow__node[data-ask="gone"] { opacity: 0.35; transition: opacity 0.22s ease-out; }
+.canvas .vue-flow__node[data-ask] { opacity: 0.35; transition: opacity 0.22s ease-out; }
+/* another step is drawn in its place: it makes room, and a chosen node would lie over the drawing */
+.canvas .vue-flow__node[data-ask="covered"] { opacity: 0; transition-duration: 0.14s; pointer-events: none !important; }
+.canvas .vue-flow__edge[data-ask="covered"] { opacity: 0; transition: opacity 0.14s ease-out; }
 .canvas .vue-flow__edge[data-ask="cut"] { --edge: color-mix(in srgb, var(--muted) 30%, transparent); }
 .canvas .vue-flow__edge[data-ask="cut"] .vue-flow__edge-path { stroke-dasharray: 3 6; animation: none; }
 

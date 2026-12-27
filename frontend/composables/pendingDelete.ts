@@ -96,8 +96,13 @@ function opened(address: string) {
 }
 let watched = false
 
-const onHidden = () => { if (document.visibilityState === 'hidden') queue.flush(true) }
-const onPageHide = () => { queue.flush(true) }
+/** The page may be going: all that waits is sent now, a group's rows that wait for their turn too. */
+function sendAll() {
+  turn.rush()
+  return queue.flush(true)
+}
+const onHidden = () => { if (document.visibilityState === 'hidden') sendAll() }
+const onPageHide = () => { sendAll() }
 function onKey(e: KeyboardEvent) {
   if (e.defaultPrevented || e.key.toLowerCase() !== 'z' || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return
   // a field's own undo, a dialog's keys, another page's editor: not ours
@@ -112,8 +117,6 @@ function listen(on: boolean) {
   if (on === listening) return
   listening = on
   const to = on ? 'addEventListener' : 'removeEventListener'
-  document[to]('visibilitychange', onHidden)
-  window[to]('pagehide', onPageHide)
   document[to]('keydown', onKey as EventListener)
 }
 
@@ -126,6 +129,9 @@ export function usePendingDelete() {
   const mine: Kit = { toast, t: t as Kit['t'], apiFetch, why: (e) => errMessage(e) }
   if (!watched && import.meta.client) {
     watched = true
+    // for good, not only while a notice is up: a group is still being sent after its notice has gone
+    document.addEventListener('visibilitychange', onHidden)
+    window.addEventListener('pagehide', onPageHide)
     useRouter().afterEach((to) => { if (queue.waiting().length) opened(to.fullPath) })
   }
 
@@ -136,7 +142,8 @@ export function usePendingDelete() {
     madeAt = window.location.pathname
     const group = some.length > 1 ? `group ${++groups}` : undefined
     queue.add(...some.map((d): Deletion => {
-      const ask = (leaving: boolean) => mine.apiFetch(`/${PATHS[d.kind]}/${d.id}`, { method: 'DELETE', keepalive: leaving })
+      // keepalive always: the tab may be closed while it is on its way, or right after its turn has come
+      const ask = () => mine.apiFetch(`/${PATHS[d.kind]}/${d.id}`, { method: 'DELETE', keepalive: true })
       return {
         key: `${d.kind}-${d.id}`,
         kind: d.kind,
@@ -144,7 +151,7 @@ export function usePendingDelete() {
         name: d.name,
         group,
         // the page is going: there is no waiting for a turn
-        send: (leaving) => (group && !leaving ? turn(() => ask(false)) : ask(leaving)),
+        send: (leaving) => (group && !leaving ? turn(ask) : ask()),
         back: d.back,
         done: d.done,
       }
@@ -164,7 +171,7 @@ export function showDeleted() {
   for (const key of [...hidden]) if (!queue.has(key)) hidden.delete(key)
 }
 /** Before signing out: everything waiting is sent while the session still holds. */
-export const flushPendingDeletes = () => queue.flush(true)
+export const flushPendingDeletes = () => sendAll()
 /** Another person in the tab. */
 export function resetPendingDeletes() {
   queue.drop()

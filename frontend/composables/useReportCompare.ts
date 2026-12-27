@@ -4,7 +4,7 @@
 // components/report/ReportCompare.vue's.
 import { computed, ref, shallowRef } from 'vue'
 import { errMessage } from '~/composables/useApi'
-import { compareParams, compareState, hasAiComment } from '~/composables/reportCompare'
+import { compareParams, compareState, drawingStore, hasAiComment } from '~/composables/reportCompare'
 import type { ReportDefinition, ReportParams, ReportScreen, ReportState } from '~/composables/useReports'
 
 /** off; on: compared; closing: the line going back to its edge; wiping: a restore took,
@@ -16,9 +16,10 @@ export interface CompareDrawing { pages: string[]; definition: ReportDefinition 
 export interface CompareSources {
   definitionOf: (version: number) => Promise<ReportDefinition>
   draw: (def: ReportDefinition, params: ReportParams, state: ReportState | null, signal: AbortSignal) => Promise<ReportScreen>
-  /** today's pages read just now (rendered again if they are not); false: they cannot be */
+  /** today's pages read just now, for the values asked (rendered again if they are not); false:
+   *  they cannot be */
   todayIsFresh: () => Promise<boolean>
-  today: () => { definition: ReportDefinition; applied: ReportParams; state: ReportState }
+  today: () => { definition: ReportDefinition; applied: ReportParams; state: ReportState; readAt: number }
   /** why a comparison cannot be made, in the reader's words */
   words: { comment: () => string; today: () => string }
 }
@@ -28,10 +29,9 @@ export function useReportCompare(src: CompareSources) {
   const version = ref<number | null>(null)
   const drawing = shallowRef<CompareDrawing | null>(null)
   const refused = ref<Record<number, string>>({})
-  const refreshing = ref(false) // today's pages rendered again for the comparison itself
   const byKeyboard = ref(false)
   const active = computed(() => phase.value === 'on')
-  const kept = new Map<string, CompareDrawing>()
+  const store = drawingStore<CompareDrawing>()
   let controller: AbortController | null = null
   // a restore that took: the sheet is wiped and the report drawn again, both to be waited for
   let wiped = false
@@ -54,13 +54,12 @@ export function useReportCompare(src: CompareSources) {
     const { [n]: _, ...others } = refused.value
     refused.value = others
     try {
-      refreshing.value = true
-      let fresh: boolean
-      try { fresh = await src.todayIsFresh() } finally { if (controller === mine) refreshing.value = false }
+      const fresh = await src.todayIsFresh()
       if (gone()) return
       if (!fresh) return refuse(n, src.words.today())
       const today = src.today()
       const asked = JSON.stringify([n, today.applied, today.state])
+      const kept = store.of(today.readAt)
       let found = kept.get(asked)
       if (!found) {
         const definition = await src.definitionOf(n)
@@ -88,7 +87,6 @@ export function useReportCompare(src: CompareSources) {
   function end(keyboard = false) {
     if (phase.value !== 'on') return
     call()
-    refreshing.value = false
     byKeyboard.value = keyboard
     phase.value = 'closing'
   }
@@ -120,9 +118,9 @@ export function useReportCompare(src: CompareSources) {
   /** The drawer is gone, or the report is: the drawings go with it. */
   function forget() {
     end()
-    kept.clear()
+    store.clear()
     refused.value = {}
   }
 
-  return { phase, version, drawing, refused, refreshing, byKeyboard, active, start, end, wipe, lineDone, todayLanded, off, forget }
+  return { phase, version, drawing, refused, byKeyboard, active, start, end, wipe, lineDone, todayLanded, off, forget }
 }

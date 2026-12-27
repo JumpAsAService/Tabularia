@@ -340,6 +340,8 @@ function begin(e: PointerEvent, w: HomeWidget, kind: 'move' | 'resize') {
 }
 function onMove(e: PointerEvent) {
   if (!g) return
+  // let go where the page could not hear it (over another window, a native menu): nothing is held any more
+  if (!(e.buttons & 1)) { cancelHand(); return }
   if (Math.hypot(e.clientX - g.x, e.clientY - g.y) >= 1) g.moved = true
   g.x = e.clientX
   g.y = e.clientY

@@ -4,11 +4,12 @@
 /** How many requests of one group are on their way together. */
 export const AT_ONCE = 4
 
-/** Lets `most` jobs run together; the others wait for their turn, in order. */
+/** Lets `most` jobs run together; the others wait for their turn, in order. `rush` ends the waiting:
+ *  every one starts now (the page is going, and a later turn would never come). */
 export function takeTurns(most = AT_ONCE) {
   let going = 0
   const waiting: (() => void)[] = []
-  return async function turn<T>(job: () => Promise<T>): Promise<T> {
+  async function turn<T>(job: () => Promise<T>): Promise<T> {
     if (going >= most) await new Promise<void>((go) => waiting.push(go))
     else going++
     try {
@@ -18,6 +19,35 @@ export function takeTurns(most = AT_ONCE) {
       if (next) next() // its place goes straight to the next one
       else going--
     }
+  }
+  turn.rush = () => {
+    going += waiting.length
+    for (const go of waiting.splice(0)) go()
+  }
+  return turn
+}
+
+/**
+ * The notices of what was moved, and what each «Undo» may still take back: a row that has been moved
+ * again is no longer an older notice's to touch, and a notice left with none goes (`drop`).
+ */
+export function createMoveLog(drop: (notice: number) => void) {
+  const said = new Map<number, Set<string>>()
+  return {
+    /** These rows have been moved: `say` shows the notice (0: there is none), whose «Undo» asks the set what is still its own. */
+    moved(keys: readonly string[], say: (own: ReadonlySet<string>) => number) {
+      for (const [notice, own] of [...said]) {
+        const had = own.size
+        for (const k of keys) own.delete(k)
+        if (had && !own.size) { said.delete(notice); drop(notice) }
+      }
+      const own = new Set(keys)
+      const notice = say(own)
+      if (notice) said.set(notice, own)
+    },
+    /** The notice is gone. */
+    forget(notice: number) { said.delete(notice) },
+    size: () => said.size,
   }
 }
 

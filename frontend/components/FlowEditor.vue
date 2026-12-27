@@ -71,6 +71,7 @@ import { computeAutoLayout } from '~/composables/useFlowLayout'
 import { useRunSteps } from '~/composables/useRunSteps'
 import { nodeOfRun } from '~/composables/flowRunSteps'
 import { useAssistantSketch } from '~/composables/useAssistantSketch'
+import { canvasNodeKind } from '~/composables/assistantDraft'
 import TestMarks from '~/components/ui/TestMarks.vue'
 import { useTestMarks } from '~/composables/useTestMarks'
 import { useSketchWords } from '~/composables/useSketchWords'
@@ -2954,12 +2955,12 @@ function onKeydown(e: KeyboardEvent) {
   // Esc, from a field of the node one went into: back to the canvas (a preview being computed there is stopped first)
   if (e.key === 'Escape' && !runDialogOpen.value && nodeEnter.escape(e, !!computingNodeId.value)) return
   if (typingInAField() || runDialogOpen.value) return
-  // Esc stops a preview being computed, from the preview or the canvas (the radial menu, a
-  // dialog, a popover and an open Select take their own Esc first)
+  // Esc stops a preview being computed, from the preview, the canvas or the columns being put in
+  // order (the radial menu, a dialog, a popover and an open Select take their own Esc first)
   if (e.key === 'Escape') {
     if (e.defaultPrevented || !computingNodeId.value) return
     const el = document.activeElement as HTMLElement | null
-    if (el && el !== document.body && !el.closest('.grid, .canvas')) return
+    if (el && el !== document.body && !el.closest('.grid, .canvas, .reorder')) return
     e.preventDefault()
     cancelPreview()
     return
@@ -4205,7 +4206,7 @@ const assistantSketch = useAssistantSketch(flowStore, canvasEl, {
   busy: (id) => runSteps.steps.has(id) || (nodeWork.at.has(id) && nodeWork.at.get(id)!.failed === undefined),
   slide: (moves) => slideNodes(moves),
 })
-const onOrDrawn = (id: string) => !!(findNode(id) || assistantSketch.sketchOf(id))
+const assistantNodeKind = (id: string) => { const n = findNode(id); return n ? canvasNodeKind(n) : assistantSketch.sketchOf(id) ? 'drawn' : null }
 const sketchWords = useSketchWords((id) => datasources.value.find((d) => d.id === id))
 const sketchName = (id: string) => { const s = assistantSketch.sketchOf(id); return s ? sketchWords(s).title : nodeName(id) }
 function revealSketch(id: string) {
@@ -4878,7 +4879,7 @@ async function pollTask(id: string) {
       <FileGhost :drag="fileDrag" />
       <LinkPicker ref="linkPicker" :link="link" :flow="flowStore" :name="nodeFullName" :kind="inputKind" @pick="linkNodes" @reveal="(id: string) => revealNode(id, true)" @close="focusNodeOf(canvasEl, $event)" />
       <RunFollow :run="runSteps" :camera="camera" :name="nodeName" />
-      <AssistantAway :sketch="assistantSketch" :camera="camera" :name="sketchName" :quiet="runSteps.live.value" />
+      <AssistantAway :sketch="assistantSketch" :camera="camera" :name="sketchName" :quiet="runSteps.live.value" @close="canvasEl?.focus({ preventScroll: true })" />
       <NodeEnterBack :inside="nodeEnter" />
     </div>
 
@@ -4919,7 +4920,7 @@ async function pollTask(id: string) {
         :selected-id="assistantSelection"
         :snapshot="serializeCanvas"
         :counters="assistantCounters"
-        :on-canvas="onOrDrawn"
+        :node-kind="assistantNodeKind"
         @apply="applyAssistant"
         @working="assistantSketch.follow"
         @point="assistantSketch.pointed.value = $event"

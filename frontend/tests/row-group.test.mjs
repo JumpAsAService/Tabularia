@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { NONE_PICKED, keepPicked, pickNext } from '../composables/useSelection.ts'
-import { AT_ONCE, byReason, deleteWaves, rowAfter, takeTurns, together } from '../composables/rowGroup.ts'
+import { AT_ONCE, byReason, createMoveLog, deleteWaves, rowAfter, takeTurns, together } from '../composables/rowGroup.ts'
 import { keyCommand } from '../composables/exploreList.ts'
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
@@ -50,6 +50,43 @@ test('at most four requests together, in order, and a refusal does not hold the 
   assert.equal(most, AT_ONCE)
   assert.deepEqual(began, [...began].sort((a, b) => a - b))
   assert.deepEqual(out, [null, 1, 2, null, 4, 5, null, 7, 8, null, 10])
+})
+
+test('a page that is going does not leave anyone waiting for a turn', async () => {
+  const turn = takeTurns(2)
+  const began = [], ends = []
+  const jobs = Array.from({ length: 6 }, (_, i) => turn(() => new Promise((r) => { began.push(i); ends.push(r) })))
+  await tick()
+  assert.deepEqual(began, [0, 1])
+  turn.rush()
+  await tick()
+  assert.deepEqual(began, [0, 1, 2, 3, 4, 5])
+  ends.forEach((end) => end())
+  await Promise.all(jobs)
+  // and the count is right again after: two at a time
+  const later = Array.from({ length: 3 }, (_, i) => turn(() => new Promise((r) => { began.push(`later ${i}`); ends.push(r) })))
+  await tick()
+  assert.deepEqual(began.slice(6), ['later 0', 'later 1'])
+  ends.slice(6).forEach((end) => end())
+  await tick()
+  ends.at(-1)()
+  await Promise.all(later)
+})
+
+test('every move keeps its own «Undo», and an older one does not touch what has been moved again', () => {
+  const dropped = [], own = {}
+  const log = createMoveLog((id) => { dropped.push(id); log.forget(id) })
+  const say = (id) => (mine) => { own[id] = mine; return id }
+  log.moved(['a', 'b'], say(1))
+  log.moved(['c', 'd'], say(2))
+  assert.deepEqual([dropped, [...own[1]], [...own[2]]], [[], ['a', 'b'], ['c', 'd']])
+  log.moved(['b'], say(3)) // one of the first two goes on elsewhere
+  assert.deepEqual([dropped, [...own[1]]], [[], ['a']])
+  log.moved(['a', 'c'], () => 0) // taken back: there is no notice for it
+  assert.deepEqual([dropped, [...own[2]], log.size()], [[1], ['d'], 2])
+  log.forget(2)
+  log.moved(['d'], say(4))
+  assert.deepEqual([dropped, log.size()], [[1], 2])
 })
 
 test('the answers of a group land together, the refusals with them', async () => {
@@ -102,8 +139,26 @@ test('the wiring: the list and the cards, the bar, one notice, nothing that outl
   assert.match(b, /watch\(\[q, kindFilter\], \(\) => \{ if \(!group\.carrying\.value\) group\.clear\(\) \}\)/)
   assert.match(b, /if \(group\.has\(rowKey\(row\)\)\) \{ removeGroup\(\); return \}/)
   const g = read('composables/useRowGroup.ts')
-  assert.equal(g.match(/toast\.success\(t\('rowPick\.moved'/g).length, 1)
+  assert.equal(g.match(/toast\.success\(says/g).length, 1)
+  assert.doesNotMatch(g, /key: 'moved/) // a second move does not take the place, and the «Undo», of the first
   assert.match(g, /watch\(host\.here, \(now\) => \{ if \(!carrying\.value && now !== home\) clear\(\) \}\)/)
   // Firefox does not pass a press with Shift on from a label: the box is a bare checkbox
   assert.doesNotMatch(read('components/explore/PickBox.vue'), /<label/)
+})
+
+test('what the review found stays fixed', () => {
+  const b = read('components/ProjectBrowser.vue'), g = read('composables/useRowGroup.ts')
+  // the folder they go to, opened meanwhile, is not emptied of what has just arrived
+  assert.match(g, /if \(arriving \|\| \(row\.kind !== 'folder' && host\.here\.value === target\)\) return/)
+  assert.match(b, /if \(row\.kind !== 'folder' && currentId\.value === target\) return/)
+  // «here» is said only of the folder on the page
+  assert.match(g, /host\.here\.value === from\) tellRefused\(refused, 'rowPick\.notMoved'\)/)
+  // Esc and the bar's x call off the check on its way, and the keyboard is not left on a bar that has gone
+  assert.match(b, /@clear="group\.letGo\(\)"/)
+  assert.match(g, /if \(mineToDo !== round\) return/)
+  assert.match(b, /if \(!doomed\.value\.delete\(key\)\) return/)
+  // a finger on the icon opens the row: the box it does not see takes no press until something is picked
+  assert.match(read('components/explore/PickBox.vue'), /@media \(any-pointer: coarse\) \{\n  \.pickbox \{ pointer-events: none; \}/)
+  // where there is no room for both, the notices stand above the bar
+  assert.match(read('components/ui/SelectionBar.vue'), /html\[data-selbar\] \.toasts \{ translate:/)
 })

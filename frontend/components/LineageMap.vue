@@ -417,6 +417,21 @@ const frames = () => new Promise<void>((done) => requestAnimationFrame(() => req
 /** Room for the panel, when there is one. */
 const roomFor = (w: number) => w - (props.selected ? PANEL_W : 0)
 
+/** Whether all of `ids` are in view, clear of the panel. */
+function holds(ids: string[]): boolean {
+  if (!root.value) return false
+  const { x: left, y: top, zoom } = viewport.value
+  const w = roomFor(root.value.clientWidth)
+  const h = root.value.clientHeight
+  return ids.every((id) => {
+    const p = findNode(id)?.position
+    if (!p) return false
+    const x = p.x * zoom + left
+    const y = p.y * zoom + top
+    return x >= 8 && y >= 8 && x + LINEAGE_NODE_W * zoom <= w - 8 && y + LINEAGE_NODE_H * zoom <= h - 8
+  })
+}
+
 /** The camera goes where all of `ids` are seen (`ifHidden`: only if they are not already, large
  *  enough to be read). True once it is there and has drawn them; false when a hand took the canvas
  *  or something else was asked. At once after a key or with reduced motion. */
@@ -429,12 +444,7 @@ async function goTo(ids: string[], { ms, ifHidden }: { ms?: number; ifHidden?: b
   const w = root.value.clientWidth
   const h = root.value.clientHeight
   const now = { ...viewport.value }
-  const seen = now.zoom >= 0.5 && points.every((p) => {
-    const x = p.x * now.zoom + now.x
-    const y = p.y * now.zoom + now.y
-    return x >= 8 && y >= 8 && x + LINEAGE_NODE_W * now.zoom <= roomFor(w) - 8 && y + LINEAGE_NODE_H * now.zoom <= h - 8
-  })
-  if (ifHidden && seen) return true
+  if (ifHidden && now.zoom >= 0.5 && holds(ids)) return true
   const aim = lineageFit(points, roomFor(w), h)
   let end!: (there: boolean) => void
   const done = new Promise<boolean>((resolve) => { end = resolve })
@@ -518,7 +528,7 @@ function onKey(e: KeyboardEvent) {
   emit('select', n, true)
 }
 defineExpose({
-  goTo, light, settled, inOrder,
+  goTo, light, settled, inOrder, holds,
   viewNow: (): LineageView => ({ x: viewport.value.x, y: viewport.value.y, zoom: viewport.value.zoom }),
   focusNode(id: string) {
     const el = nodeEl(id)

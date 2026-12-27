@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { bornOnArrival, BIRTH_POINTS, seriesLeftOut } from '../composables/chartSnapshot.ts'
+import { bornOnArrival, BIRTH_POINTS, onNewPreview, seriesLeftOut } from '../composables/chartSnapshot.ts'
 
 const panel = readFileSync(new URL('../components/ui/ChartPanel.vue', import.meta.url), 'utf8')
 const arrival = { from: 'line', to: 'pie', picked: 'pie', rows: 6, reduced: false }
@@ -29,4 +29,18 @@ test('the drawing reads nothing of the controls but the gauge’s scale', () => 
     const reads = drawing.match(new RegExp(`\\b${live}\\.value`, 'g'))
     assert.equal(reads, null, `${live}.value in the drawing`)
   }
+})
+
+// the editor: whatever is under the chart belongs to the node that was selected when it was asked
+test('another preview asks again or clears, whatever the chart shows', () => {
+  const next = { manual: false, columns: 4, first: false, sameQuestion: true }
+  assert.equal(onNewPreview(next), 'ask', 'drawn, on its way or refused: all three are the node before')
+  assert.equal(onNewPreview({ ...next, columns: 0 }), 'clear', 'a node with no preview')
+  assert.equal(onNewPreview({ ...next, sameQuestion: false }), 'keep', 'the changed controls ask by themselves')
+  assert.equal(onNewPreview({ ...next, first: true }), 'keep')
+  assert.equal(onNewPreview({ ...next, manual: true, columns: 0 }), 'keep', 'the Viewer asks by itself')
+})
+
+test('a drawing with no size is not photographed', () => {
+  assert.match(panel, /!canvas\?\.width \|\| !canvas\.height\) return/)
 })

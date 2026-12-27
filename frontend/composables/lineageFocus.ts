@@ -72,23 +72,26 @@ export function lineageFocusOf(item: LineageItem, graph: LineageGraph, center: s
   return make(
     [...cause.nodes].filter((id) => drawn.has(id)),
     graph.edges.map(lineageEdgeKey).filter((k) => cause.edges.has(k)),
-    cause.flows.map((f) => f.flow.id).filter((id) => drawn.has(id)), 'warning', true,
+    cause.runs.map((r) => r.node.id).filter((id) => drawn.has(id)), 'warning', true,
   )
 }
 
 // ── where old data begins ──
-export interface LineageCulprit {
-  /** the flow to run again */
-  flow: LineageNode
-  /** what it reads that changed since, the newest first */
+export interface LineageRerun {
+  /** the flow to run again (or the script, the SQL, the model that writes what comes next) */
+  node: LineageNode
+  /** changed: `sources` were refreshed after its last run, which went well.
+   *  failed: that run did not go well, the graph does not say when the last good one was, and
+   *  `sources` is everything it reads: one of them at least.
+   *  running: it is at work, or in the queue: nothing to say of it until it ends.
+   *  after: nothing it reads has changed yet, but it will once those before it have run */
+  why: 'changed' | 'failed' | 'running' | 'after'
+  /** the newest first */
   sources: LineageNode[]
-  /** they all changed after its last run. false: that run did not go well, the graph does not say
-   *  when the last good one was, and `sources` is everything it reads: one of them at least */
-  sure: boolean
 }
 export interface LineageCause {
-  /** each before those that come after it along the data */
-  flows: LineageCulprit[]
+  /** all that has to run again for the object to be up to date, each after those it waits for */
+  runs: LineageRerun[]
   /** from what changed down to the object asked about */
   nodes: Set<string>
   edges: Set<string>
@@ -98,54 +101,70 @@ export interface LineageCause {
 const DATA = new Set(['read', 'publish', 'write'])
 const time = (at: unknown) => (at ? new Date(String(at)).getTime() : 0)
 
+const GOING = new Set(['PENDING', 'STARTED'])
+
 /**
- * Why `id` is stale. The gateway says «source» of a flow that read something refreshed after its
- * last good run, and «upstream» of all that follows from it: so up through what is stale, to those
- * flows. There may be more than one. In the WHOLE graph, not in what is drawn. null: not stale, or
- * the graph does not say.
+ * Why `id` is stale, and what there is to run again: the flows it began at, and after them every one
+ * between them and the object, or it would still be stale. The gateway says «source» of a flow that
+ * read something refreshed after its last good run, and «upstream» of all that follows from it: so
+ * up through what is stale, to those flows. There may be more than one. In the WHOLE graph, not in
+ * what is drawn. null: not stale, or the graph does not say.
  */
 export function lineageCause(graph: LineageGraph, id: string): LineageCause | null {
   const byId = new Map(graph.nodes.map((n) => [n.id, n]))
   if (!byId.get(id)?.meta?.stale) return null
   const into = new Map<string, LineageEdge[]>()
+  const writes = new Set<string>()
   for (const e of graph.edges) {
     if (!DATA.has(e.kind)) continue
+    if (e.kind === 'publish') writes.add(e.source)
     const list = into.get(e.target)
     if (list) list.push(e)
     else into.set(e.target, [e])
   }
+  const isItsOwn = (flow: string, read: LineageNode) => !!into.get(read.id)?.some((e) => e.source === flow)
+  function origin(n: LineageNode): LineageRerun {
+    const status = n.meta?.last_run_status
+    if (GOING.has(status)) return { node: n, why: 'running', sources: [] }
+    const why = status === 'SUCCESS' ? 'changed' : 'failed'
+    const read = (into.get(n.id) ?? []).filter((e) => e.kind === 'read').map((e) => byId.get(e.source))
+      .filter((s): s is LineageNode => s?.type === 'datasource' && !!s.meta?.refreshed_at)
+      .filter((s) => why === 'failed' || time(s.meta!.refreshed_at) > time(n.meta?.last_run_at))
+      .sort((a, b) => time(b.meta!.refreshed_at) - time(a.meta!.refreshed_at))
+    // a flow that adds to a table it also reads finds it newer than its own start each time: that is
+    // its doing, not the cause, unless there is no other
+    const others = read.filter((s) => !isItsOwn(n.id, s))
+    return { node: n, why, sources: others.length ? others : read }
+  }
+
   const nodes = new Set([id])
   const edges = new Map<string, LineageEdge>()
-  const found: LineageCulprit[] = []
-  const queue = [id]
-  const visited = new Set(queue)
-  for (let i = 0; i < queue.length; i++) {
-    const at = queue[i]!
+  const runs: LineageRerun[] = []
+  // up from the object, each once; whether old data comes down from there. An edge that closes a
+  // circle is left out: what follows from a flow is not what it waits for
+  const from = new Map<string, boolean | 'open'>()
+  function climb(at: string): boolean {
+    from.set(at, 'open')
     const n = byId.get(at)!
-    if (n.meta?.stale_reason === 'source') {
-      const read = (into.get(at) ?? []).filter((e) => e.kind === 'read').map((e) => byId.get(e.source))
-        .filter((s): s is LineageNode => s?.type === 'datasource' && !!s.meta?.refreshed_at)
-        .sort((a, b) => time(b.meta!.refreshed_at) - time(a.meta!.refreshed_at))
-      const since = read.filter((s) => time(s.meta!.refreshed_at) > time(n.meta?.last_run_at))
-      const sure = n.meta?.last_run_status === 'SUCCESS' && since.length > 0
-      const sources = sure ? since : read
-      found.push({ flow: n, sources, sure })
-      for (const s of sources) nodes.add(s.id)
-      for (const e of into.get(at) ?? []) if (e.kind === 'read' && sources.some((s) => s.id === e.source)) edges.set(lineageEdgeKey(e), e)
-    }
+    let old = n.meta?.stale_reason === 'source'
+    const run = old ? origin(n) : null
     for (const e of into.get(at) ?? []) {
-      if (!byId.get(e.source)?.meta?.stale) continue
+      const known = from.get(e.source)
+      const comes = byId.get(e.source)?.meta?.stale && known !== 'open' && (known ?? climb(e.source))
+      if (!comes && (isItsOwn(at, byId.get(e.source)!) || e.kind !== 'read' || !run?.sources.some((s) => s.id === e.source))) continue
       edges.set(lineageEdgeKey(e), e)
       nodes.add(e.source)
-      if (visited.has(e.source)) continue
-      visited.add(e.source)
-      queue.push(e.source)
+      old = true
     }
+    if (run) runs.push(run)
+    else if (old && (n.type === 'flow' || writes.has(at))) runs.push({ node: n, why: 'after', sources: [] })
+    from.set(at, old)
+    return old
   }
-  if (!found.length) return null
+  if (!climb(id)) return null
   const step = runWave([...edges].map(([key, e]) => ({ id: key, source: e.source, target: e.target }))).nodes
-  found.sort((a, b) => (step.get(a.flow.id) ?? 0) - (step.get(b.flow.id) ?? 0) || a.flow.label.localeCompare(b.flow.label))
-  return { flows: found, nodes, edges: new Set(edges.keys()) }
+  runs.sort((a, b) => (step.get(a.node.id) ?? 0) - (step.get(b.node.id) ?? 0) || a.node.label.localeCompare(b.node.label))
+  return { runs, nodes, edges: new Set(edges.keys()) }
 }
 
 /** How many hops from one to the other, whichever way the edges go; null: not joined. */

@@ -73,6 +73,13 @@ td > .pickbox { margin-top: -8.5px; } /* where it would stand in the line, and a
 }
 .pick-soft .pickbox, .pick-soft .pickable .asname > .kicon { transition: opacity var(--dur-1) ease-out; }
 .pickable .asname.renaming > .kicon { opacity: 1 !important; }
+/* a finger has no «under the pointer» to be shown the box first: what it touches there is still the icon,
+   which opens the row, until something is picked (the row's menu has «Select») */
+@media (any-pointer: coarse) {
+  .pickbox { pointer-events: none; }
+  .picking .pickable .pickbox { pointer-events: auto; }
+}
+@media (any-pointer: coarse) and (hover: hover) { .pickable:hover .pickbox { pointer-events: auto; } }
 /* a finger needs more room than the name's icon has */
 @media (hover: none) { .pickbox { width: 40px; margin-left: -16px; } .pickbox::before { left: 16px; } .pickbox::after { left: 21.25px; } }
 

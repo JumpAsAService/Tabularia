@@ -15,6 +15,10 @@ const props = defineProps<{
   line?: number
   /** files of one's own text the version does not have */
   missing?: string[]
+  /** the version has more than one file: what is said is of the one open */
+  file?: boolean
+  /** how many of the others differ too */
+  elsewhere?: number
 }>()
 const emit = defineEmits<{ (e: 'go', way: 1 | -1): void }>()
 const { t } = useI18n()
@@ -34,12 +38,13 @@ const none = computed(() => props.count && !props.count.whole && !props.count.bl
       <span>{{ none ? `v${version}` : $t('codeDiff.against', { n: version }) }}</span>
       <template v-if="count">
         <span v-if="count.whole" class="muted">{{ $t('codeDiff.whole') }}</span>
-        <span v-else-if="none" class="muted">{{ $t('codeDiff.same') }}</span>
+        <span v-else-if="none" class="muted">{{ $t(file ? 'codeDiff.sameFile' : 'codeDiff.same') }}</span>
         <template v-else>
           <b v-if="count.added" class="more"><span aria-hidden="true">+</span>{{ $t('codeDiff.added', { n: count.added }, count.added) }}</b>
           <b v-if="count.removed" class="less"><span aria-hidden="true">−</span>{{ $t('codeDiff.removed', { n: count.removed }) }}</b>
         </template>
       </template>
+      <span v-if="elsewhere" class="also">{{ $t('codeDiff.elsewhere', { n: elsewhere }, elsewhere) }}</span>
       <span v-if="missing?.length" class="muted">{{ $t('codeDiff.missing', { files: missing.join(', ') }) }}</span>
     </p>
     <span class="sr-only" aria-live="polite">{{ said }}</span>
@@ -61,6 +66,7 @@ const none = computed(() => props.count && !props.count.whole && !props.count.bl
 .dsay b > span { margin-right: 2px; }
 .more { color: var(--accent-2); }
 .less { color: var(--danger-text); }
+.also::before { content: "·"; margin-right: 10px; color: var(--muted); }
 .dgo { display: inline-flex; align-items: center; gap: 4px; }
 .dplace { min-width: 84px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dstrip :deep(.mini) { display: inline-flex; align-items: center; gap: 4px; }

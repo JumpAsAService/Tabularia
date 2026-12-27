@@ -7,7 +7,7 @@ import { register } from 'node:module'
 import { readFileSync } from 'node:fs'
 
 register('./alias-hooks.mjs', import.meta.url)
-const { assistantDraft, awayAt, freePlace, nodeOfCall, readCanvas } = await import('../composables/assistantDraft.ts')
+const { assistantDraft, awayAt, canvasKinds, canvasNodeKind, freePlace, nodeOfCall, readCanvas } = await import('../composables/assistantDraft.ts')
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 
 const source = { id: 'source', type: 'source', position: { x: 0, y: 120 }, data: { datasourceId: 7, parquetKey: 'k' } }
@@ -62,6 +62,38 @@ test('a node of the canvas: at work, changed, to go; one that is not there is no
   assert.deepEqual([lost.sketches.length, lost.beats.size, lost.at], [0, 0, null])
   // a refusal of what was already there takes nothing back
   assert.equal(assistantDraft(sent, [call('c1', 'connect', { from_node: 'source', to_node: 'op-1', input: 'right' }, 'error')]).links.length, 0)
+})
+
+test('a step put where another was taken away: the old one and its edges make room; elsewhere it only stands back', () => {
+  const canvas = { nodes: [...sent.nodes, step('op-2', 515, 120)], edges: [...sent.edges, edge('op-1', 'op-2')] }
+  const off = call('c1', 'remove_node', { node: 'op-2' })
+  assert.deepEqual([...assistantDraft(canvas, [off]).covered], [])
+  const put = (state, node) => call('c2', 'add_step', { after: 'op-1', operation: 'sort', params: {} }, state, node)
+  for (const c of [put('run'), put('ok', 'op-3')]) {
+    const d = assistantDraft(canvas, [off, c])
+    assert.deepEqual([[...d.covered], [...d.gone]], [['op-2', 'op-1-left-op-2'], ['op-2']])
+  }
+  assert.equal(assistantDraft(canvas, [off, put('error')]).covered.size, 0, 'refused: nothing stands there')
+  assert.equal(assistantDraft(canvas, [off, call('c2', 'add_output', { after: 'source', datasource_name: 'x' })]).covered.size, 0)
+})
+
+test('a name is not enough to know a node: another may have it now', () => {
+  const kinds = canvasKinds(JSON.stringify(sent))
+  assert.equal(kinds.get('op-1'), canvasNodeKind(sent.nodes[1]))
+  assert.notEqual(kinds.get('op-1'), canvasNodeKind({ ...sent.nodes[1], data: { opType: 'sort' } }))
+  assert.equal(kinds.get('op-3'), undefined)
+  // a turn that goes on speaks of what is drawn, an applied one of its version, any other of the canvas it was asked about
+  const panel = read('components/FlowAssistant.vue')
+  assert.match(panel, /const undecided = \(turn: Turn\) => turn\.outcome === 'pending' \|\| \(turn\.streaming && !turn\.outcome\)/)
+  assert.match(panel, /undecided\(turn\) \? undefined : turn\.outcome === 'applied' \? turn\.change\?\.definition : turn\.sent/)
+  // the line lights its node for as long as it speaks of it, and is let go with it
+  assert.equal(panel.match(/emit\('point'/g).length, 1)
+  assert.match(panel, /emit\('point', id\)\n\s+if \(!id\) line\.value = null/)
+})
+
+test('the nod at the edge does not take the focus away with it', () => {
+  assert.match(read('components/ui/AssistantAway.vue'), /@before-leave="leave"/)
+  assert.match(read('components/FlowEditor.vue'), /<AssistantAway [^\n]*@close="canvasEl\?\.focus\(\{ preventScroll: true \}\)"/)
 })
 
 test('the place, the line’s node, the nod at the edge', () => {

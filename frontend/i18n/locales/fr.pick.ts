@@ -18,6 +18,7 @@ export default {
     withMore: 'et un autre | et {n} autres',
     moved: '{n} déplacé dans « {folder} » | {n} déplacés dans « {folder} »',
     notMoved: '{names} est resté ici : {why} | {n} sont restés ici ({names}) : {why}',
+    notMovedIn: '{names} est resté dans « {folder} » : {why} | {n} sont restés dans « {folder} » ({names}) : {why}',
     goingMany: '{n} va être supprimé | {n} vont être supprimés',
     undoLast: 'Annuler le dernier | Annuler les {n} derniers',
     notDeleted: '{names} n’a pas été supprimé : {why} | {n} n’ont pas été supprimés ({names}) : {why}',
@@ -30,4 +31,6 @@ export default {
     shiftX: 'Maj+X',
     key: 'Sélectionne la ligne, ou toutes jusqu’à celle-ci',
   },
+  // the guided tour on a page that is slow to come (components/tour/TourHost.vue)
+  tourWait: { coming: 'la page arrive' },
 }

@@ -80,3 +80,8 @@ test('the removed widget is a picture: the real one has gone, and the focus with
   assert.match(src, /ghost\.inert = true/)
   assert.match(page, /\.map\(homeGhost\)/)
 })
+
+test('a release the page did not hear lets go of the widget at the next move', () => {
+  const page = readFileSync(new URL('../pages/index.vue', import.meta.url), 'utf8')
+  assert.match(page, /if \(!\(e\.buttons & 1\)\) \{ cancelHand\(\); return \}/)
+})

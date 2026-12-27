@@ -12,6 +12,7 @@ import type { AssistantOnCanvas } from '~/composables/useAssistantSketch'
 import type { CanvasCamera } from '~/composables/useCanvasCamera'
 
 const props = defineProps<{ sketch: AssistantOnCanvas; camera: CanvasCamera; name: (id: string) => string; quiet: boolean }>()
+const emit = defineEmits<{ (e: 'close'): void }>()
 const { t } = useI18n()
 const { viewport, dimensions, getViewport } = useVueFlow()
 
@@ -31,12 +32,14 @@ function go() {
   props.camera.following.value = true
   show()
 }
+/** Pressed, or no longer of use, it goes: the focus it has goes to the canvas, not to the top of the page. */
+const leave = (el: Element) => { if (el.contains(document.activeElement)) emit('close') }
 watch(at, () => { if (props.camera.following.value && !props.quiet) show() })
 watch(props.sketch.working, (on) => { if (!on && !props.quiet) props.camera.following.value = false })
 </script>
 
 <template>
-  <Transition name="ask-away">
+  <Transition name="ask-away" @before-leave="leave">
     <div v-if="away" class="ask-away" data-camera :style="{ left: `${away.x}px`, top: `${away.y}px`, '--dx': `${Math.cos(away.turn * Math.PI / 180) * -10}px`, '--dy': `${Math.sin(away.turn * Math.PI / 180) * -10}px` }">
       <button type="button" class="ask-away-btn" :class="away.side" data-testid="assistant-away" :title="t('assistantWork.awayHint')" @click="go">
         <Sparkles :size="13" aria-hidden="true" />

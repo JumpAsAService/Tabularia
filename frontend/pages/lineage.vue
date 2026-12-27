@@ -287,9 +287,15 @@ const { health, cause, tooBig, focus, pressed, place, kinds, point, unpoint, pre
 const drawn = computed(() => new Set(shownNodes.value.map((n) => n.id)))
 async function onPress(item: LineageItem) {
   await press(item)
-  if (pressed.value !== item) return
-  if (item.kind === 'health') said.value = t('lineageWhy.saidAll', { what: t(`lineageWhy.${item.of}`, { n: health.value[item.of].length }, health.value[item.of].length) })
-  else if (item.kind === 'cause' && cause.value) said.value = t('lineageWhy.saidCause', { names: cause.value.flows.map((f) => f.flow.label).join(', ') })
+  if (pressed.value !== item || place.value.at) return // let go, or an arrow has said where one is
+  if (item.kind === 'health') {
+    const ids = health.value[item.of]
+    const what = t(`lineageWhy.${item.of}`, { n: ids.length }, ids.length)
+    // too many for the farthest zoom, or a hand has stopped the camera: what is not in view is not said to be
+    said.value = map.value?.holds(ids) ? t('lineageWhy.saidAll', { what }) : ids.length > 1 ? t('lineageWhy.saidMany', { what }) : what
+  } else if (item.kind === 'cause' && cause.value) {
+    said.value = t('lineageWhy.saidCause', { names: cause.value.runs.filter((r) => r.why !== 'after').map((r) => r.node.label).join(', ') })
+  }
 }
 function onStep(by: 1 | -1) {
   const n = step(by)
@@ -599,7 +605,7 @@ function nodeIcon(t: string) {
           </div>
           <LineageCause
             v-if="selected.meta?.stale" :node="selected" :cause="cause" :too-big="tooBig" :drawn="drawn"
-            :pressed="pressed?.kind === 'cause'" @show="onPress({ kind: 'cause', of: selected.id })" @open="openNode" @center="onCenterCause"
+            :node-meta="NODE_META" :pressed="pressed?.kind === 'cause'" @show="onPress({ kind: 'cause', of: selected.id })" @open="openNode" @center="onCenterCause"
           />
           <div v-else-if="selected.meta?.never_run" class="ln-detail-warn never"><AlertTriangle :size="13" /> {{ $t('lineage.neverRun') }}</div>
           <div v-else-if="selected.restricted" class="ln-detail-warn restr"><AlertTriangle :size="13" /> {{ $t('lineage.unresolvedRef') }} · {{ restrictedLabel(selected) }}</div>

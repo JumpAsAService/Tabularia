@@ -390,7 +390,8 @@ function problemOf(e: any): Problem {
   return { kind: 'other', message }
 }
 
-async function renderScreen(after?: () => string) {
+/** `forCompare`: asked by the comparison itself, which then stays. */
+async function renderScreen(after?: () => string, forCompare = false) {
   if (reportId.value == null) return
   controller?.abort()
   const key = keyHere()
@@ -401,7 +402,7 @@ async function renderScreen(after?: () => string) {
   problem.value = null
   waiting.value = false
   // other pages are coming: what they were compared with no longer answers them
-  if (!compare.refreshing.value) compare.end()
+  if (!forCompare) compare.end()
   const params = toParams(chosen.value)
   const started = Date.now()
   try {
@@ -600,16 +601,38 @@ const compare = useReportCompare({
   definitionOf: (n) => api.version(reportId.value!, n),
   draw: (def, params, state, signal) => design.preview(reportId.value!, def as any, params, state, signal),
   async todayIsFresh() {
+    await catchUp()
     if (from.value || busy.value) {
       await new Promise<void>((done) => {
         const stop = watch([busy, from], () => { if (!busy.value && !from.value) { stop(); done() } })
       })
-    } else if (Date.now() - readAt > FRESH_MS) await renderScreen()
-    return !from.value && !outdated.value && !problem.value && !!pageCount.value
+    } else if (Date.now() - readAt > FRESH_MS) await renderScreen(undefined, true)
+    // nothing on its way, and the pages are those of the values asked
+    return !from.value && !busy.value && !outdated.value && !problem.value && !!pageCount.value
+      && JSON.stringify(applied.value) === JSON.stringify(toParams(chosen.value))
   },
-  today: () => ({ definition: detail.value!.content, applied: applied.value, state: viewState.value }),
+  today: () => ({ definition: detail.value!.content, applied: applied.value, state: viewState.value, readAt }),
   words: { comment: () => t('reportCompare.noComment'), today: () => t('reportCompare.noToday') },
 })
+// saved elsewhere while this page was open: «today» is that version, so the report is read
+// again, whole, before anything is compared with it
+let catching: Promise<void> | null = null
+const catchUp = () => (catching ??= readIfSaved().finally(() => { catching = null }))
+async function readIfSaved() {
+  const id = reportId.value!
+  const d = await api.get(id)
+  if (left || reportId.value !== id || !detail.value || d.current_version === detail.value.current_version) return
+  const [params, list] = await Promise.all([api.parameters(id), api.versions(id)])
+  if (left || reportId.value !== id) return
+  detail.value = d
+  parameters.value = params
+  versions.value = list
+  formFromUrl()
+  viewState.value = { items: {} }
+  // a value the new version asks for and has not got: the page says so
+  if (missingRequired(chosen.value).length) showPages()
+  else await renderScreen(undefined, true)
+}
 const comparing = computed(() => compare.phase.value !== 'off')
 const cannotCompare = computed(() => hasAiComment(detail.value?.content))
 const compareRef = ref<InstanceType<typeof ReportCompare> | null>(null)
@@ -623,19 +646,32 @@ function glide() {
   if (glided) clearTimeout(glided)
   glided = setTimeout(() => { gliding.value = false }, 500)
 }
+// the controls of the app's bar that are under the drawer: out of the Tab order while it is not modal
+let covered: HTMLElement[] = []
+function uncover() {
+  for (const el of covered) el.inert = false
+  covered = []
+}
 function makeRoom() {
+  uncover()
   const el = rvEl.value
   const drawer = drawerEl.value
   if (!el || !drawer || !comparing.value) return
+  const edge = window.innerWidth - drawer.offsetWidth
+  covered = [...document.querySelectorAll<HTMLElement>('.topbar a[href], .topbar button')]
+    .filter((c) => !c.inert && c.getBoundingClientRect().right > edge)
+  for (const c of covered) c.inert = true
   room.value = Math.max(0, Math.round(el.getBoundingClientRect().right + room.value - (window.innerWidth - drawer.offsetWidth - 14)))
 }
 watch(comparing, (on) => {
   glide()
   if (on) nextTick(makeRoom)
-  else room.value = 0
+  else { room.value = 0; uncover() }
 })
 const compareButton = (n: number) => drawerEl.value?.querySelector<HTMLElement>(`[data-compare="${n}"]`)
 function onCompare(v: ReportVersion, e: MouseEvent) {
+  // the second click of a double one would take back what the first asked
+  if (e.detail > 1) return
   if (compare.active.value && compare.version.value === v.version) return stopComparing(e.detail === 0)
   announce.value = ''
   compare.start(v.version, e.detail === 0)
@@ -650,7 +686,16 @@ function compareReady() {
   announce.value = t('reportCompare.ready', { n: compare.version.value })
   if (compare.byKeyboard.value) compareRef.value?.focus()
 }
-watch(versionsOpen, (open) => { if (!open) compare.forget() })
+watch(versionsOpen, (open) => {
+  if (open) return
+  compare.forget()
+  // a restore's wipe may still be on the sheet: the room goes back with the drawer all the same
+  if (comparing.value) { glide(); room.value = 0; uncover() }
+})
+// however it ended, what was said of the line beside the sheet no longer holds
+watch(() => compare.active.value, (on) => {
+  if (!on && announce.value === t('reportCompare.ready', { n: compare.version.value })) announce.value = t('reportCompare.closed')
+}, { flush: 'sync' })
 // no pages at all (a render refused, a value missing): nothing to lay a version over
 watch(() => !!problem.value || waiting.value, (none) => { if (none) compare.off() })
 const peerOfToday = computed(() => (compare.drawing.value && comparing.value
@@ -666,7 +711,10 @@ async function openVersions() {
   versionsOpen.value = true
   if (reportId.value == null) return
   versionsError.value = ''
-  try { versions.value = await api.versions(reportId.value) } catch (e) { versionsError.value = errMessage(e) }
+  try { versions.value = await api.versions(reportId.value) } catch (e) { versionsError.value = errMessage(e); return }
+  const current = versions.value?.find((v) => v.current)?.version
+  // best effort here: «Compare» asks again, and says why it cannot
+  if (detail.value && current != null && current !== detail.value.current_version) catchUp().catch(() => {})
 }
 async function restore(v: ReportVersion) {
   if (reportId.value == null || restoring.value != null || !detail.value?.editable) return
@@ -710,6 +758,7 @@ onBeforeUnmount(() => {
   controller?.abort()
   if (choicesTimer) clearTimeout(choicesTimer)
   if (glided) clearTimeout(glided)
+  uncover()
   compare.forget()
   window.removeEventListener('resize', makeRoom)
   document.removeEventListener('keydown', onKey)
@@ -728,7 +777,7 @@ const notesOpen = ref(false)
 
 <template>
   <component :is="host ? 'div' : AppShell" v-bind="host ? { class: 'hosted' } : { fluid: true }">
-    <div ref="rvEl" class="rv" :style="room ? { marginRight: `${room}px` } : undefined">
+    <div ref="rvEl" class="rv" :class="{ beside: comparing }" :style="room ? { marginRight: `${room}px` } : undefined">
       <!-- a report that is not there, or not for this person: the same answer -->
       <div v-if="notFound" class="gone" role="alert">
         <FileChartColumn :size="28" aria-hidden="true" />
@@ -982,6 +1031,14 @@ const notesOpen = ref(false)
   display: flex; flex-direction: column; gap: 10px; min-height: 0;
   height: calc(100dvh - 52px - 44px); min-height: 460px;
 }
+/* a version beside today's: the sheet is what is looked at, so the values take one short band */
+.rv.beside .desc { display: none; }
+.rv.beside :deep(.pbar) { align-items: center; padding: 6px 10px; gap: 6px 14px; }
+.rv.beside :deep(.pf) { flex-direction: row; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; }
+.rv.beside :deep(.pf > .sel-trigger), .rv.beside :deep(.pf > .ms), .rv.beside :deep(.pf > input) { width: 150px; }
+.rv.beside :deep(.pf .run) { bottom: -3px; }
+.rv.beside :deep(.pmsg) { display: none; }
+.rv.beside :deep(.pact) { padding-top: 0; }
 .page-head { position: relative; display: flex; align-items: center; gap: 12px; min-width: 0; }
 .status.from { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .status.outdated { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; min-width: 0; color: var(--warning); white-space: nowrap; }
@@ -1072,11 +1129,11 @@ const notesOpen = ref(false)
 .versions li.compared { box-shadow: inset 3px 0 0 var(--accent); background: var(--tint-accent); }
 .cmpbtn[aria-pressed='true'] { border-color: var(--accent); color: var(--accent-hi); }
 .refused { overflow-wrap: anywhere; }
-/* no room for a sheet beside the drawer */
-@media (max-width: 759px) { .vacts .cmpbtn { display: none; } }
 .vtop { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
 .vacts { display: flex; gap: 6px; margin-top: 4px; }
 .vacts .mini { display: inline-flex; align-items: center; gap: 4px; }
+/* no room for a sheet beside the drawer (after the rule above, which it has to beat) */
+@media (max-width: 899px), (max-height: 619px) { .vacts .cmpbtn { display: none; } }
 .tag {
   font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; padding: 1px 7px;
   border-radius: var(--radius-control); background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);

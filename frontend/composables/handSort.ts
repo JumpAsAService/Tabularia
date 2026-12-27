@@ -122,6 +122,8 @@ interface Hand {
   all: HTMLElement[]
   from: number
   to: number
+  /** the focus was in the row before it was pressed */
+  focused: boolean
   /** where it was pressed, and where the pointer is */
   pressed: number
   y: number
@@ -168,6 +170,8 @@ export function createHandSort({ rows, over, drop }: HandSortOptions) {
     play(el, [{ translate: at(from) }, { translate: at(to) }], { duration: ROOM_MS, easing: EASE }, done)
   }
 
+  const rowsOf = (list: HTMLElement) => [...list.querySelectorAll<HTMLElement>(`:scope > ${rows}`)]
+
   /** On `pointerdown` of a row, or of its grip. */
   function take(e: PointerEvent) {
     if (hand || e.button !== 0 || e.ctrlKey) return
@@ -175,16 +179,20 @@ export function createHandSort({ rows, over, drop }: HandSortOptions) {
     const row = target.closest<HTMLElement>(rows)
     const list = row?.parentElement
     if (!row || !list || (e.pointerType === 'touch' && !target.closest('[data-grip]'))) return
-    const all = [...list.querySelectorAll<HTMLElement>(`:scope > ${rows}`)]
+    const all = rowsOf(list)
     const from = all.indexOf(row)
     if (all.length < 2) return
-    hand = { id: e.pointerId, row, list, all, from, to: from, pressed: e.clientY, y: e.clientY, lifted: false, base: 0, boxes: [], scrollers: [], stretch: STRETCH_PX, calm: calm(), trail: [] }
+    hand = { id: e.pointerId, row, list, all, from, to: from, focused: row.contains(document.activeElement), pressed: e.clientY, y: e.clientY, lifted: false, base: 0, boxes: [], scrollers: [], stretch: STRETCH_PX, calm: calm(), trail: [] }
     listen(true)
     // caught while it was still landing: it stops under the hand
     if (Math.abs(dyOf(row)) > 0.5) lift(hand)
   }
 
   function lift(h: Hand) {
+    // a key may have changed the order between the press and here
+    h.all = rowsOf(h.list)
+    h.from = h.to = h.all.indexOf(h.row)
+    if (h.from < 0) return end()
     const seen = h.all.map(dyOf)
     for (const el of h.all) still(el)
     h.boxes = h.all.map((el) => { const r = el.getBoundingClientRect(); return { top: r.top, height: r.height } })
@@ -194,7 +202,8 @@ export function createHandSort({ rows, over, drop }: HandSortOptions) {
     h.lifted = true
     // the ones still sliding from the change before go on
     h.all.forEach((el, i) => { if (i !== h.from && seen[i]) glide(el, 0, h.calm, seen[i]) })
-    delete h.row.dataset.settling
+    // nothing lands any more: the row put down just before was stopped too, and would stay over the others
+    for (const el of h.all) delete el.dataset.settling
     h.row.dataset.held = ''
     h.list.dataset.sorting = h.scrollers[0]?.el === h.list ? '' : 'free'
     document.documentElement.dataset.handsort = ''
@@ -293,8 +302,8 @@ export function createHandSort({ rows, over, drop }: HandSortOptions) {
     const middles = () => h.all.map((el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2 })
     const before = middles()
     const now = getComputedStyle(h.row)
-    const look = { boxShadow: now.boxShadow, scale: now.scale, borderColor: now.borderColor }
-    const focus = h.row.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null
+    const look = { boxShadow: now.boxShadow, scale: now.scale, borderColor: now.borderColor, backgroundColor: now.backgroundColor }
+    const focus = h.focused && h.row.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null
     bare(h)
     h.row.dataset.settling = ''
     end()
@@ -351,15 +360,19 @@ export function createHandSort({ rows, over, drop }: HandSortOptions) {
     delete document.documentElement.dataset.handsort
     if (h?.lifted) {
       try { h.row.releasePointerCapture(h.id) } catch { /* released by the browser already */ }
+      // the press gave the row the focus: it was to carry it, and Esc is the editor's again (it stops the preview)
+      if (!h.focused && document.activeElement === h.row) h.row.blur()
       over?.(null)
     }
   }
 
+  /** The keyboard has nothing to do on a row in the hand (Shift+arrow would change the order under
+      it); what goes with Ctrl or Cmd is not for the list, and Undo lets the row go by itself. */
   function onKey(e: KeyboardEvent) {
-    if (e.key !== 'Escape' || !hand?.lifted) return
+    if (!hand?.lifted || e.ctrlKey || e.metaKey || e.altKey) return
     e.preventDefault()
     e.stopPropagation()
-    cancel()
+    if (e.key === 'Escape') cancel()
   }
   const onLost = () => cancel()
 

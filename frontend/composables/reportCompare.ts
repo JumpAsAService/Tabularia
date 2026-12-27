@@ -63,3 +63,21 @@ export function sweepEase(t: number): number {
   }
   return bez(lo, 0, 1)
 }
+
+/** The versions' drawings, good for one reading of today's pages: read again (the data may have
+ *  moved), the old side is drawn again too, or a change of data would pass for one of version. */
+export function drawingStore<T>() {
+  const kept = new Map<string, T>()
+  let reading: number | null = null
+  return {
+    of(readAt: number): Map<string, T> {
+      if (readAt !== reading) kept.clear()
+      reading = readAt
+      return kept
+    },
+    clear: () => kept.clear(),
+  }
+}
+
+/** A line resting on an edge, where another version's place would be out of sight. */
+export const atEdge = (at: number) => at <= 0.02 || at >= 0.98

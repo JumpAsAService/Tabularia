@@ -53,14 +53,15 @@ export function useTestMarks(act: {
     for (const q of rest) { clearTimeout(q.timer); if (q.must) q.run() }
   }
 
-  /** These tests run now, on the saved draft. */
-  function ask(tests: AskedTest[]) {
+  /** These tests run now, on the saved draft. Gives the round they are of, for `tell`. */
+  function ask(tests: AskedTest[]): number {
     settle()
     round++
     due = []
     base = readTested(act.saved())
     asked.clear()
     for (const x of tests) asked.set(x.id, x)
+    return round
   }
   function land(x: AskedTest & { outcome: TestOutcome }) {
     asked.delete(x.id)
@@ -71,15 +72,20 @@ export function useTestMarks(act: {
     told.set(x.id, { id: x.id, node: x.node, outcome: x.outcome, part })
     if (testMarks(told.values(), asked.values()).find((m) => m.node === x.node)?.state === 'passed') tick([x.node])
   }
-  /** They have answered (`turn`: their place in the list), or could not: then nothing is said. */
-  function tell(answers: (AskedTest & { outcome: TestOutcome; turn: number })[]) {
-    if (gone) return
+  /**
+   * They have answered (`turn`: their place in the list), or could not: then nothing is said. False when the
+   * tests have been asked again since, here or by a publication: this answer is of an older draft, and is let go.
+   */
+  function tell(of: number, answers: (AskedTest & { outcome: TestOutcome; turn: number })[]): boolean {
+    if (of !== round) return false
+    if (gone) return true
     const still = document.hidden || reducedMotion()
     const heard = new Set(answers.map((x) => x.id))
     for (const id of [...asked.keys()]) if (!heard.has(id)) asked.delete(id)
     for (const x of answers) if (still || !x.turn) land(x); else later(() => land(x), x.turn * TEST_TURN_MS, true)
     const failed = answers.filter((x) => !x.outcome.passed).map((x) => x.node)
     if (!still && failed.length) later(() => strike(failed), Math.max(0, ...answers.map((x) => x.turn)) * TEST_TURN_MS + LIGHT_AFTER_MS)
+    return true
   }
   /** The light goes to every node that has just failed, once, all together. */
   function strike(nodes: string[]) {

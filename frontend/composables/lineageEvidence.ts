@@ -16,6 +16,8 @@ export interface LineageCamera {
   goTo: (ids: string[], o?: { ms?: number; ifHidden?: boolean }) => Promise<boolean>
   /** the light that goes along what is in focus, and leaves its rings */
   light: (travel: boolean) => void
+  /** whether all of them are in view now */
+  holds: (ids: string[]) => boolean
   /** left to right and down, as one reads the map */
   inOrder: (ids: string[]) => string[]
   settled: () => Promise<boolean>
@@ -53,10 +55,29 @@ export function useLineageEvidence(o: {
   })
 
   let rest: ReturnType<typeof setTimeout> | undefined
+  // What is let go may take buttons away, and another comes under a pointer that has not moved: the
+  // browser says it has entered it. It is pointed at only once the pointer moves.
+  let entered: { item: LineageItem | null; x?: number; y?: number } | null = null
+  function stand() {
+    if (!entered) document.addEventListener('pointermove', onMove, true)
+    entered = { item: null }
+  }
+  function onMove(e: PointerEvent) {
+    // some browsers say «moved» too, at the same place
+    if (!entered || (entered.item && e.clientX === entered.x && e.clientY === entered.y)) return
+    const { item } = entered
+    walk()
+    if (item) point(item, e)
+  }
+  function walk() {
+    entered = null
+    document.removeEventListener('pointermove', onMove, true)
+  }
   /** The pointer came over something, or left (null). A finger does not rest: it presses. */
   function point(item: LineageItem | null, e?: PointerEvent) {
     clearTimeout(rest)
     if (e?.pointerType === 'touch') return
+    if (entered) { entered = { item, x: e?.clientX, y: e?.clientY }; return }
     rest = setTimeout(() => { pointed.value = item }, LINEAGE_REST_MS)
   }
   function unpoint() {
@@ -83,6 +104,7 @@ export function useLineageEvidence(o: {
   }
   function release() {
     unpoint()
+    if (pressed.value) stand()
     pressed.value = null
     now.value = null
   }
@@ -126,7 +148,7 @@ export function useLineageEvidence(o: {
     }
   }, { flush: 'post' })
 
-  onBeforeUnmount(() => clearTimeout(rest))
+  onBeforeUnmount(() => { clearTimeout(rest); if (entered) walk() })
   /** The kinds of edges there are to show. */
   const kinds = computed(() => new Set<string>(graph.value.edges.map((e) => e.kind)))
   return { health, cause, tooBig, focus, pressed, place, kinds, point, unpoint, press, release, step }

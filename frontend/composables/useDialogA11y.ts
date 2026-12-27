@@ -66,6 +66,8 @@ export function useDialogA11y(
     if ((e.target as HTMLElement | null)?.closest?.('[data-own-escape]')) return
 
     if (e.key === 'Escape') {
+      // a panel beside the page: a dialog opened over it, from the page, takes Esc alone
+      if (opts.modal?.() === false && [...openDialogs].pop() !== self) return
       // a Select (or another pop-up element) open inside the dialog closes by itself: closing
       // the whole dialog here threw away what had been written
       if ((e.target as HTMLElement | null)?.closest?.('[aria-haspopup][aria-expanded="true"], [role="combobox"][aria-expanded="true"]')) return

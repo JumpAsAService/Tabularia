@@ -18,6 +18,7 @@ export default {
     withMore: 'y otro más | y otros {n}',
     moved: '{n} movido a «{folder}» | {n} movidos a «{folder}»',
     notMoved: '{names} sigue aquí: {why} | {n} siguen aquí ({names}): {why}',
+    notMovedIn: '{names} sigue en «{folder}»: {why} | {n} siguen en «{folder}» ({names}): {why}',
     goingMany: 'Se va a eliminar {n} | Se van a eliminar {n}',
     undoLast: 'Deshacer el último | Deshacer los últimos {n}',
     notDeleted: '{names} no se ha eliminado: {why} | {n} no se han eliminado ({names}): {why}',
@@ -30,4 +31,6 @@ export default {
     shiftX: 'Mayús+X',
     key: 'Selecciona la fila, o todas hasta esta',
   },
+  // the guided tour on a page that is slow to come (components/tour/TourHost.vue)
+  tourWait: { coming: 'la página está llegando' },
 }

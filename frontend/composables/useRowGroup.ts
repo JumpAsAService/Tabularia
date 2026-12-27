@@ -9,7 +9,7 @@ import { ASK_AFTER_MS, alwaysAsks, mayBeUsed, type Deps } from '~/composables/de
 import { byHand } from '~/composables/lastPress'
 import { optimistic, shakeNo } from '~/composables/optimistic'
 import { flushDeletesNamed, flushPendingDeletes, usePendingDelete } from '~/composables/pendingDelete'
-import { byReason, deleteWaves, rowAfter, takeTurns, together } from '~/composables/rowGroup'
+import { byReason, createMoveLog, deleteWaves, rowAfter, takeTurns, together } from '~/composables/rowGroup'
 import { tint } from '~/composables/tint'
 import { useSelection } from '~/composables/useSelection'
 import { useToast } from '~/composables/useToast'
@@ -28,6 +28,8 @@ export interface RowGroupHost<R extends GroupRow> {
   stores: Record<string, { api: { update: (id: number, body: any) => Promise<unknown>; remove: (id: number) => Promise<unknown> }; list: Ref<any[]> }>
   folderName: (id: number) => string
   rowEl: (key: string) => HTMLElement | null
+  /** the row the keyboard was on last, if it is still there; or the first one */
+  lastRow: () => string | null
   /** puts the keyboard on a row */
   activate: (key: string) => void
   /** right before the list changes */
@@ -48,9 +50,14 @@ const WAVE_MS = 16
 const EASE = 'cubic-bezier(0.16, 1, 0.3, 1)' // --ease-out
 const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
+// the app's, as the notices are: they stay while one goes to another page and back
+let dropNotice: (id: number) => void = () => {}
+export const moveLog = createMoveLog((id) => dropNotice(id))
+
 export function useRowGroup<R extends GroupRow>(host: RowGroupHost<R>) {
   const { t } = useI18n()
   const toast = useToast()
+  dropNotice = toast.dismiss
   const { deleteLater } = usePendingDelete()
   const keyOf = (r: R) => `${r.kind}-${r.id}`
   const homeOf = (r: R): number | null => (r.kind === 'folder' ? r.raw.parent_id : r.raw.project_id)
@@ -86,6 +93,15 @@ export function useRowGroup<R extends GroupRow>(host: RowGroupHost<R>) {
     soft.value = byHand()
     sel.clear()
     if (tell) toast.say(t('rowPick.cleared'))
+  }
+  /** «Esc», or the bar's x: the picked ones are let go, and what was about to happen to them does not. */
+  function letGo() {
+    const held = !!document.activeElement?.closest('.selbar')
+    for (const r of rows.value) host.doomed.value.delete(keyOf(r)) // one alone is the list's own check
+    if (checking.value) stopChecking()
+    clear()
+    // the bar goes with the keyboard on it: it carries on from a row
+    if (held) nextTick(() => { const key = host.lastRow(); if (key) host.activate(key) })
   }
   /** What a gesture on a row is about: the row, or all the picked ones when it is one of them. */
   const groupOf = (row: R): R[] => (sel.has(keyOf(row)) ? rows.value : [row])
@@ -132,10 +148,11 @@ export function useRowGroup<R extends GroupRow>(host: RowGroupHost<R>) {
     })
   }
   type Refused = { row: R; why: string }
-  function tellRefused(refused: Refused[], message: 'rowPick.notMoved' | 'rowPick.notDeleted') {
+  /** `stayed`: the folder they are still in, when it is not the one on the page. */
+  function tellRefused(refused: Refused[], message: 'rowPick.notMoved' | 'rowPick.notMovedIn' | 'rowPick.notDeleted', stayed = '') {
     if (!refused.length) return
     for (const r of byReason(refused.map((x) => ({ name: x.row.name, why: x.why })))) {
-      toast.error(t(message, { n: r.names.length, names: r.names.join(', '), why: r.why }, r.names.length))
+      toast.error(t(message, { n: r.names.length, names: r.names.join(', '), why: r.why, folder: stayed }, r.names.length))
     }
     nextTick(() => { for (const x of refused) shakeNo(host.rowEl(keyOf(x.row))) })
   }
@@ -173,7 +190,8 @@ export function useRowGroup<R extends GroupRow>(host: RowGroupHost<R>) {
         await host.stores[row.kind].api.update(row.id, row.kind === 'folder' ? { parent_id: target } : { project_id: target })
       })),
       done: () => {
-        if (arriving) return
+        // the folder they go to is on the page, or was opened meanwhile: it is read again below, and its rows stay
+        if (arriving || (row.kind !== 'folder' && host.here.value === target)) return
         const { list } = host.stores[row.kind]
         list.value = row.kind === 'folder'
           ? list.value.map((p) => (p.id === row.id ? { ...p, parent_id: target } : p))
@@ -192,23 +210,36 @@ export function useRowGroup<R extends GroupRow>(host: RowGroupHost<R>) {
     else if (arriving && refused.some((x) => x.row.kind === 'folder')) place(refused.map((x) => x.row).filter((r) => r.kind === 'folder'), from, false)
     if (moved.some((r) => r.kind === 'folder')) host.treeChanged()
     if (moved.length && host.here.value === target) host.reload()
-    tellRefused(refused, 'rowPick.notMoved')
+    if (host.here.value === from) tellRefused(refused, 'rowPick.notMoved')
+    else tellRefused(refused, 'rowPick.notMovedIn', from == null ? t('projectBrowser.rootCrumb') : host.folderName(from))
     if (!moved.length) return
     const folder = host.folderName(target)
+    const says = moved.length === 1 ? t('projectBrowser.movedTo', { name: moved[0].name, folder }) : t('rowPick.moved', { n: moved.length, folder }, moved.length)
     // taken back into the folder one is looking at: they are there, lit
-    if (back && host.here.value === target) { toast.say(t('rowPick.moved', { n: moved.length, folder }, moved.length)); return }
-    toast.success(t('rowPick.moved', { n: moved.length, folder }, moved.length), {
-      key: 'moved group',
-      // folders that were at the top level cannot be put back there (the gateway reads «no parent» as «not given»)
-      action: !back && from != null
-        ? { label: t('pendingDelete.undo'), run: () => { move(moved.map((r) => ({ ...r, raw: { ...r.raw, ...(r.kind === 'folder' ? { parent_id: target } : { project_id: target }) } })), from, true) } }
-        : { label: t('toastLive.openFolder'), run: () => { navigateTo(`/explore?folder=${target}`) } },
+    if (back && host.here.value === target) { moveLog.moved(moved.map(keyOf), () => { toast.say(says); return 0 }); return }
+    const now = moved.map((r) => ({ ...r, raw: { ...r.raw, ...(r.kind === 'folder' ? { parent_id: target } : { project_id: target }) } }))
+    moveLog.moved(now.map(keyOf), (own) => {
+      const notice: number = toast.success(says, {
+        onClose: () => moveLog.forget(notice),
+        // folders that were at the top level cannot be put back there (the gateway reads «no parent» as «not given»)
+        action: !back && from != null
+          ? { label: t('pendingDelete.undo'), run: () => { move(now.filter((r) => own.has(keyOf(r))), from, true) } }
+          : { label: t('toastLive.openFolder'), run: () => { navigateTo(`/explore?folder=${target}`) } },
+      })
+      return notice
     })
   }
 
   // ── Deleting ──
   const ask = shallowRef<GroupAsk<R> | null>(null)
   const checking = ref(false)
+  let round = 0 // the check on its way: one that was called off answers to nobody
+  let asked: R[] = []
+  function stopChecking() {
+    round++
+    checking.value = false
+    for (const r of asked) host.doomed.value.delete(keyOf(r))
+  }
 
   /** What nothing leans on leaves at once, as one; for the others there is one question that names them. */
   async function remove(which: R[]) {
@@ -217,13 +248,15 @@ export function useRowGroup<R extends GroupRow>(host: RowGroupHost<R>) {
     checking.value = true
     const turn = takeTurns()
     const quick = which.filter((r) => !alwaysAsks(r))
+    const mineToDo = ++round
+    asked = quick
     for (const r of quick) host.doomed.value.add(keyOf(r))
     const known = new Map<R, Deps | null>()
     await Promise.all(quick.map((r) => turn(async () => {
       known.set(r, await Promise.race([host.depsOf(r), new Promise<null>((done) => setTimeout(done, ASK_AFTER_MS, null))]))
     })))
-    for (const r of quick) host.doomed.value.delete(keyOf(r))
-    checking.value = false
+    if (mineToDo !== round) return
+    stopChecking()
     const free = quick.filter((r) => !mayBeUsed(known.get(r)!))
     const kept = which.filter((r) => !free.includes(r))
     if (free.length) leaveTogether(free, !kept.length)
@@ -298,7 +331,7 @@ export function useRowGroup<R extends GroupRow>(host: RowGroupHost<R>) {
   }
 
   return {
-    keys: sel.keys, size: sel.size, has: sel.has, rows, pickable, pick, clear, groupOf, soft,
+    keys: sel.keys, size: sel.size, has: sel.has, rows, pickable, pick, clear, letGo, groupOf, soft,
     carrying, carry, choosing, targets, blocked, move,
     ask, checking, remove, confirm, cancel: () => { ask.value = null },
   }

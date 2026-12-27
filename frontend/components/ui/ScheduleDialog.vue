@@ -10,7 +10,6 @@ import cronstrue from 'cronstrue/i18n'
 import { useDialogA11y } from '~/composables/useDialogA11y'
 import type { ScheduleLoad } from '~/composables/useApi'
 import { cronWeek } from '~/composables/cronWeek'
-import { byHand } from '~/composables/lastPress'
 import { LOAD_WEEK, lastLoad, readLoad } from '~/composables/scheduleLoad'
 
 const { t, locale } = useI18n()
@@ -110,12 +109,6 @@ const cronDescription = computed<{ text: string; ok: boolean }>(() => {
     return { text: t('scheduleDialog.invalidCron'), ok: false }
   }
 })
-
-/**
- * An expression whose week is not the whole story (a day of the month, a form only the server reads)
- * has none here. One that is not finished keeps the strip: it is being written.
- */
-const hasWeek = computed(() => !cronDescription.value.ok || !cronInput.value.trim() || !!cronWeek(cronInput.value))
 </script>
 
 <template>
@@ -157,17 +150,17 @@ const hasWeek = computed(() => !cronDescription.value.ok || !cronInput.value.tri
           </button>
         </div>
 
-        <ExpandBody :instant="!byHand()">
-          <div v-if="hasWeek" class="sd-week">
-            <WeekStrip :load="load" :cron="cronInput" :counted="inLoad" @change="cronInput = $event" />
-            <p class="sd-legend">
-              <span><i class="mine" /> {{ $t('weekStrip.mine') }}</span>
-              <span v-if="loadFailed">{{ $t('weekStrip.noLoad') }}</span>
-              <span v-else><i class="others" /> {{ $t(countsItself ? 'weekStrip.othersWithThis' : 'weekStrip.others') }}</span>
-              <span v-if="!loadFailed"><i class="over" /> {{ $t('weekStrip.over') }}</span>
-            </p>
-          </div>
-        </ExpandBody>
+        <!-- always there, also for an expression that has no week: the dialog is in the middle of the page,
+             and taking the strip away would move the field one is writing in -->
+        <div class="sd-week">
+          <WeekStrip :load="load" :cron="cronInput" :counted="inLoad" @change="cronInput = $event" />
+          <p class="sd-legend">
+            <span><i class="mine" /> {{ $t('weekStrip.mine') }}</span>
+            <span v-if="!loadFailed"><i class="over" /> {{ $t('weekStrip.over') }}</span>
+            <span v-if="loadFailed" class="load">{{ $t('weekStrip.noLoad') }}</span>
+            <span v-else class="load"><i class="others" /> {{ $t(countsItself ? 'weekStrip.othersWithThis' : 'weekStrip.others', { n: LOAD_WEEK }) }}</span>
+          </p>
+        </div>
 
         <template v-if="engines?.length">
           <label class="sd-engine-label">{{ $t('scheduleDialog.engineLabel') }}</label>
@@ -232,6 +225,8 @@ input { font-family: ui-monospace, monospace; }
 .sd-week { margin-top: 8px; }
 .sd-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 6px 0 0; font-size: 11.5px; color: var(--muted); }
 .sd-legend span { display: inline-flex; align-items: center; gap: 6px; }
+/* a line of its own, read or not: the answer of the server moves nothing */
+.sd-legend .load { flex-basis: 100%; }
 .sd-legend i { width: 10px; height: 10px; border-radius: 3px; flex: none; }
 .sd-legend .mine { width: 5px; border-radius: 2.5px; background: var(--accent); }
 .sd-legend .others { background: var(--muted); opacity: 0.62; }

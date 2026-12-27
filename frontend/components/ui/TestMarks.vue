@@ -5,7 +5,7 @@
 // words under the pointer or the focus; pressed, it opens the test in the panel.
 //
 // It lies over the nodes, in the canvas' own coordinates: no node has to know that tests exist.
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useVueFlow } from '@vue-flow/core'
 import { TestTubeDiagonal } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
@@ -35,6 +35,14 @@ const aim = computed(() => (pointed.value ? boxOf(pointed.value) : null))
 const MOST = 3
 const open = ref<string | null>(null)
 watch(marks, (now) => { if (!now.some((m) => m.node === open.value && m.state === 'failed')) open.value = null }) // gone from under the pointer
+// it lies over nodes one may want to read: Esc puts it away, and the pointer and the focus stay where they are
+function putAway(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || e.defaultPrevented) return
+  e.preventDefault()
+  open.value = null
+}
+watch(() => !!open.value, (is) => { if (is) document.addEventListener('keydown', putAway); else document.removeEventListener('keydown', putAway) })
+onBeforeUnmount(() => document.removeEventListener('keydown', putAway))
 function wrong(o: TestOutcome): string[] {
   const found = (words: string, f?: string) => (f ? `${words} — ${t('flowTests.found', { found: f })}` : words)
   return [
@@ -44,11 +52,13 @@ function wrong(o: TestOutcome): string[] {
   ]
 }
 /** Over the sign, or to its left, where under it or to its right the canvas ends (or the map covers it). */
-function side(b: { x: number; y: number; height: number }) {
+function side(b: { x: number; y: number; width: number; height: number }) {
   const { x, y, zoom } = viewport.value
   const right = b.x * zoom + x, foot = (b.y + b.height) * zoom + y
   const { width, height } = dimensions.value
-  return { over: foot > height - (right > width - 520 ? 270 : 150), back: right > width - 320 }
+  const map = right > width - 520 && foot > height - 270
+  // to the left only if there is room for it there
+  return { over: map || foot > height - 150, back: (map || right > width - 320) && (b.x + b.width) * zoom + x > 300 }
 }
 </script>
 

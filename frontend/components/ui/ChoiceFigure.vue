@@ -10,6 +10,7 @@ import { ChevronDown, RotateCcw } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import ExpandBody from '~/components/ui/ExpandBody.vue'
 import { byHand } from '~/composables/lastPress'
+import { JOIN_HOWS } from '~/composables/useFlowModel'
 import {
   FIGURE_COMING, FIGURE_LEFT, FIGURE_RIGHT, FIGURE_TABLE,
   figureJoin, figureSum, figureWrite, joinCount, joinLines, writeCount, writeRemoves,
@@ -31,6 +32,7 @@ const lines = ref(joinLines('inner'))
 watch(how, (now) => { if (now !== 'cross') lines.value = joinLines(now) }, { immediate: true })
 const removed = computed(() => writeRemoves(mode.value))
 const says = computed(() => t(props.kind === 'join' ? `choiceFigure.join.${how.value}` : `choiceFigure.write.${mode.value}`))
+const sayings = computed(() => (props.kind === 'join' ? JOIN_HOWS : ['append', 'replace', 'delete_insert']).map((c) => t(`choiceFigure.${props.kind}.${c}`)))
 
 /** `before`: the two tables as they are; `after`: what the choice makes of them. */
 const phase = ref<'before' | 'after'>('after')
@@ -106,7 +108,7 @@ function fold() {
           <div v-else class="cf-draw write" :class="{ takes: removed.length }">
             <span class="cf-name t">{{ $t('choiceFigure.there') }}</span>
             <span class="cf-name c">{{ $t('choiceFigure.coming') }}</span>
-            <span v-for="(r, i) in FIGURE_TABLE" :key="r.key" class="cf-row t" :class="{ out: removed.includes(r.key) }" :style="{ '--line': i }"><b :class="{ hit: mode === 'delete_insert' && removed.includes(r.key) }">{{ r.key }}</b><i>{{ r.text }}</i><i class="n">{{ r.n }}</i></span>
+            <span v-for="(r, i) in FIGURE_TABLE" :key="r.key" class="cf-row t" :class="{ out: removed.includes(r.key), keyed: mode === 'delete_insert' }" :style="{ '--line': i }"><b :class="{ hit: mode === 'delete_insert' && removed.includes(r.key) }">{{ r.key }}</b><i>{{ r.text }}</i><i class="n">{{ r.n }}</i></span>
             <template v-for="(r, i) in FIGURE_COMING" :key="r.key">
               <span class="cf-slot" :style="{ '--line': FIGURE_TABLE.length + i }" />
               <span class="cf-row c" :style="{ '--line': FIGURE_TABLE.length + i }"><b :class="{ hit: mode === 'delete_insert' && removed.includes(r.key) }">{{ r.key }}</b><i>{{ r.text }}</i><i class="n">{{ r.n }}</i></span>
@@ -116,7 +118,11 @@ function fold() {
         </div>
       </div>
     </ExpandBody>
-    <p class="cf-says" aria-live="polite">{{ says }}</p>
+    <!-- the longest of the sentences keeps the room, at any width: no choice moves what is below -->
+    <div class="cf-says">
+      <p v-for="s in sayings" :key="s" class="cf-room" aria-hidden="true">{{ s }}</p>
+      <p aria-live="polite">{{ says }}</p>
+    </div>
   </div>
 </template>
 
@@ -129,7 +135,9 @@ function fold() {
 .cf-fold:hover, .cf-again:hover { color: var(--text); }
 .cf-chev { transition: rotate var(--dur-2) var(--ease-out); }
 .cf-chev.shut { rotate: -90deg; }
-.cf-says { margin: 0; min-height: 2.9em; /* two lines, so that no choice moves what is below */ font-size: 12px; line-height: 1.45; color: var(--muted); }
+.cf-says { display: grid; font-size: 12px; line-height: 1.45; color: var(--muted); }
+.cf-says p { grid-area: 1 / 1; min-width: 0; margin: 0; }
+.cf-room { visibility: hidden; }
 
 .cf-stage {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px;
@@ -191,9 +199,14 @@ function fold() {
 .cf-name.c, .cf-slot { left: 112px; }
 .cf-slot { width: 96px; box-sizing: border-box; border: 1px dashed var(--border); border-radius: 4px; }
 [data-phase="before"] .cf-row.c { translate: 112px 0; transition-delay: 0s; }
-[data-phase="after"] .cf-row.out { opacity: 0.42; scale: 0.97; }
-.cf-row.out i { color: var(--danger-text); text-decoration: line-through; }
-[data-phase="before"] .cf-row.out i { color: var(--text); text-decoration: none; }
+/* what goes out is what one must read: its ground goes and a line is drawn across it, the words stay */
+[data-phase="after"] .cf-row.out { scale: 0.97; }
+.cf-row.t i, .cf-row.t b { transition: color 0.16s ease-out, background-color 0.16s ease-out, border-color 0.16s ease-out; }
+[data-phase="after"] .cf-row.out :is(i, b:not(.hit)) { color: var(--danger-text); background-color: transparent; border-color: color-mix(in srgb, var(--danger) 30%, transparent); }
+.cf-row.t::after { content: ''; position: absolute; inset: calc(50% - 0.5px) 4px auto; height: 1px; background: color-mix(in srgb, var(--danger-text) 80%, transparent); transform-origin: 0 50%; scale: 0 1; transition: scale 0.18s var(--cf-go); }
+/* the key it goes for stays whole: it is the same as the one that arrives */
+.cf-row.keyed::after { left: 26px; }
+[data-phase="after"] .cf-row.out::after { scale: 1; }
 
 .cf-count { flex: 1; display: flex; flex-direction: column; align-items: center; min-width: 54px; color: var(--muted); font-size: 11px; line-height: 1.25; transition: opacity 0.16s ease-out 0.24s; }
 .cf-count small { font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -202,8 +215,8 @@ function fold() {
 
 /* back to the start quickly: it is the way there that says something */
 [data-phase="before"] :is(.cf-half, .cf-pair, .cf-row, .cf-name) { transition-duration: 0.15s; }
-[data-still], [data-still] * { transition: none !important; }
+[data-still], [data-still] *, [data-still] *::after { transition: none !important; }
 @media (prefers-reduced-motion: reduce) {
-  .cf-stage *, .cf-chev { transition-property: opacity !important; transition-delay: 0s !important; }
+  .cf-stage *, .cf-stage *::after, .cf-chev { transition-property: opacity !important; transition-delay: 0s !important; }
 }
 </style>

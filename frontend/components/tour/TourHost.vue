@@ -8,7 +8,9 @@
 // to an anchor of the same page the hole travels, and the card comes when it has landed; when the page
 // changes the hole shuts, the veil stays, and it opens on the new anchor once that is there and still.
 // From the keyboard, and under reduced motion, everything is in its last place at once.
-// An anchor that does not come in time is not a stop: the step stands as a card at the centre.
+// An anchor that does not come in time is not a stop: the step stands as a card at the centre. It stands
+// there after a second already, and goes to its place when the page has come: nobody is left in the dark
+// with no word and no way out.
 //
 // It is not modal: the app under it stays clickable, and its own keys go on working. A page the
 // person reaches by themselves ends the tour (what step it was is remembered, and the settings menu
@@ -40,7 +42,8 @@ const announce = ref('')
 const aside = ref(false) // a dialog or a menu of the app is open: the tour is not drawn
 
 const still = ref(false) // this step was asked for with a key, or motion is reduced: nothing travels
-const going = ref(false) // the card of the step before is fading: it still takes a second «Next»
+const going = ref(false) // the card of the step before is fading: a press on it does not fall on the page below
+const early = ref(false) // the card stands at the centre while its page is still coming
 
 const step = tour.current
 const isFirst = computed(() => step.value?.id === 'welcome')
@@ -53,6 +56,7 @@ const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matc
 const POLL_MS = 50 // while the anchor is looked for
 const POLL_SETTLED_MS = 250 // once the step stands: the anchor is only followed
 const WAIT_MS = 6000 // a page that is slow to arrive: after this the step is a card at the centre
+const EARLY_MS = 1000 // with nothing to light yet: the card comes first, at the centre
 const WAIT_OPTIONAL_MS = 1500 // a step that is only there when the page has its anchor
 const BEST_MS = 400 // for the best anchor, when a worse one is there already (a list before its row)
 const STAY_MS = 250 // on the same page the light waits this long on the old anchor for the new one
@@ -71,6 +75,7 @@ let box: TourBox | null = null // where that one is, in the window
 let ahead: { box: TourBox; until: number } | null = null // where it will be when the page has scrolled to it
 let hurry = false // the next step was asked for with a key
 let goingTimer: ReturnType<typeof setTimeout> | undefined
+let earlyTimer: ReturnType<typeof setTimeout> | undefined
 let fresh = false // the tour has just started: its first card takes the focus
 let returnTo: HTMLElement | null = null // where the focus was when it started
 
@@ -181,6 +186,7 @@ function stopWatching() {
   if (!import.meta.client) return
   if (timer) clearTimeout(timer)
   timer = undefined
+  clearTimeout(earlyTimer)
   if (frame) cancelAnimationFrame(frame)
   frame = 0
   window.removeEventListener('resize', schedule)
@@ -245,8 +251,17 @@ async function settle(mine: number) {
   try { await show(mine) } finally { if (settling === mine) settling = 0 }
 }
 
+/** The page is slow: the step is told meanwhile, and the light goes on being waited for. Not over a question of the app. */
+function comeEarly(mine: number) {
+  if (mine !== token || ready.value || settling === mine) return
+  if (overlayOpen()) { earlyTimer = setTimeout(() => comeEarly(mine), POLL_SETTLED_MS); return }
+  early.value = true
+  void settle(mine)
+}
+
 async function show(mine: number) {
   const quick = still.value
+  const there = ready.value // it came early: only its place changes, the focus stays where the person has it
   if (target) bring(target, !quick)
   aim = target
   measure('glide')
@@ -262,6 +277,7 @@ async function show(mine: number) {
   seat('still') // the card's own size is known now
   going.value = false
   ready.value = true
+  if (there) return
   // The card takes the focus (a dialog's name and description are then read out) unless the person
   // has put it somewhere of their own meanwhile: then the step is only announced.
   const first = fresh
@@ -277,11 +293,13 @@ async function enter(s: TourStep) {
   stopWatching()
   still.value = hurry || reduced()
   hurry = false
-  // the card goes; for a moment a second press on it is still a «Next», and the light goes on from where it is
+  // the card goes; for a moment it still takes the presses, or they would fall on the page below
   clearTimeout(goingTimer)
   going.value = !still.value && (ready.value || going.value)
   if (going.value) goingTimer = setTimeout(() => { going.value = false }, TOUR_CARD_MS)
   ready.value = false
+  early.value = false
+  if (s.anchors.length && !s.optional) earlyTimer = setTimeout(() => comeEarly(mine), EARLY_MS)
   target = null
   ahead = null
   let moved = !aim // the light has to open, on a page that may still be settling
@@ -325,7 +343,7 @@ async function enter(s: TourStep) {
     if (s.anchors.length) {
       // the best anchor may come after a worse one (a node after its canvas): the spotlight moves on
       target = pick(s)
-      if (!ready.value) {
+      if (!ready.value || early.value) {
         if (target) {
           // a page that has just come is still finding its place: the light opens on what stands still
           if (moved && settling !== mine) bring(target, false)
@@ -333,10 +351,14 @@ async function enter(s: TourStep) {
           found ||= performance.now()
           const since = performance.now() - found
           const stands = !moved || sameBox(seen, now) || since > STEADY_MS
-          if (stands && (isBest(s, target) || since > BEST_MS)) void settle(mine)
+          if (stands && (isBest(s, target) || since > BEST_MS) && settling !== mine) {
+            early.value = false
+            void settle(mine)
+          }
           seen = now
         } else if (performance.now() - started > limit) {
           if (s.optional) { hurry = still.value; tour.passOver(); return }
+          early.value = false
           void settle(mine)
         } else if (aim && (!boxOf(aim) || performance.now() - started > STAY_MS)) {
           moved = true
@@ -344,13 +366,15 @@ async function enter(s: TourStep) {
         }
       } else aim = target
     } else if (!ready.value) void settle(mine)
-    if (ready.value) {
+    if (ready.value && !early.value) {
       if (!pressed && performance.now() - started < WAIT_MS) pressed = press(s)
       measure('glide')
+    }
+    if (ready.value) {
       // back from behind a menu or a dialog that has closed: the card finds its place, and has the focus again if nobody else does
       if (was && !aside.value) void nextTick(() => { seat('still'); if (focusIsFree()) cardEl.value?.focus({ preventScroll: true }) })
     }
-    timer = setTimeout(tick, ready.value ? POLL_SETTLED_MS : POLL_MS)
+    timer = setTimeout(tick, ready.value && !early.value ? POLL_SETTLED_MS : POLL_MS)
   }
   tick()
 }
@@ -364,7 +388,7 @@ watch(step, (s, old) => {
   // The tour is over. The card goes, and a focus that was on it would fall on nothing: it goes back
   // where it was when the tour started, or to the gear, whose menu is where the tour is found again.
   const had = !!cardEl.value?.contains(document.activeElement)
-  token++; stopWatching(); ready.value = false; aside.value = false; target = null
+  token++; stopWatching(); ready.value = false; early.value = false; aside.value = false; target = null
   clearTimeout(goingTimer); going.value = false; shown.value = null; hurry = false
   aim = null; box = null; way = null; ahead = null
   if (painting) cancelAnimationFrame(painting)
@@ -398,12 +422,25 @@ function onCardKey(e: KeyboardEvent) {
   else tour.back()
 }
 
-/** «Next» and «Back». A button pressed with a key is like the arrows: at once, and not before the step is there. */
+/**
+ * «Next» and «Back». A button pressed with a key is like the arrows: at once, and not before the step is
+ * there. The second press of a double click is not another «Next»: a step would go by unseen.
+ */
 function turn(e: MouseEvent, go: () => void) {
+  if (e.detail > 1) return
   const key = e.detail === 0
   if (key && !ready.value) return
   hurry = key
+  turnedAt = performance.now()
   go()
+}
+let turnedAt = -Infinity
+const DOUBLE_MS = 600
+/** The card may have gone elsewhere under a double click: its second press is not one on the page below either. */
+function secondPress(e: MouseEvent) {
+  if (e.detail < 2 || performance.now() - turnedAt > DOUBLE_MS) return
+  e.preventDefault()
+  e.stopPropagation()
 }
 
 // Esc from the app below leaves the tour too, but only when nothing else is using it: a focus on the page
@@ -453,6 +490,8 @@ onMounted(() => {
   mql.addEventListener('change', onNarrow)
   tour.narrow.value = mql.matches
   document.addEventListener('keydown', onDocKey)
+  window.addEventListener('click', secondPress, true)
+  window.addEventListener('dblclick', secondPress, true)
   void maybeAutostart()
 })
 onBeforeUnmount(() => {
@@ -462,6 +501,8 @@ onBeforeUnmount(() => {
   if (painting) cancelAnimationFrame(painting)
   mql?.removeEventListener('change', onNarrow)
   document.removeEventListener('keydown', onDocKey)
+  window.removeEventListener('click', secondPress, true)
+  window.removeEventListener('dblclick', secondPress, true)
 })
 </script>
 
@@ -484,7 +525,7 @@ onBeforeUnmount(() => {
           :style="{ left: `${pos.x}px`, top: `${pos.y}px` }"
           @keydown="onCardKey"
         >
-          <p class="tour-count">{{ t('tour.progress', { n: shown.n, total: shown.total }) }}</p>
+          <p class="tour-count">{{ t('tour.progress', { n: shown.n, total: shown.total }) }}<span v-if="early" class="tour-coming" role="status"> · {{ t('tourWait.coming') }}</span></p>
           <h2 :id="`tour-title-${shown.id}`">{{ t(`tour.steps.${shown.id}.title`) }}</h2>
           <p :id="`tour-text-${shown.id}`" class="tour-text">{{ t(`tour.steps.${shown.id}.text`) }}</p>
           <div class="tour-actions">
@@ -528,6 +569,9 @@ onBeforeUnmount(() => {
 @keyframes tour-card-in { from { opacity: 0; transform: translate(var(--out)); } }
 .tour-card:focus { outline: none; }
 .tour-count { margin: 0 0 6px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tour-coming { animation: tour-coming 1.6s ease-in-out infinite alternate; }
+@keyframes tour-coming { to { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .tour-coming { animation: none; } }
 .tour-card h2 { margin: 0 0 6px; font-size: 15px; font-weight: 600; line-height: 1.3; }
 .tour-text { margin: 0; font-size: 13px; line-height: 1.55; }
 .tour-actions { display: flex; align-items: center; gap: 8px; margin-top: 14px; }

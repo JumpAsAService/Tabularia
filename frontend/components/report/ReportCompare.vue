@@ -7,7 +7,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChevronsLeftRight } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
-import { snapAt, stepAt, sweepEase } from '~/composables/reportCompare'
+import { atEdge, snapAt, stepAt, sweepEase } from '~/composables/reportCompare'
 import type { CompareDrawing, ComparePhase } from '~/composables/useReportCompare'
 import type { PageMm } from '~/composables/useReports'
 import ReportPages from '~/components/report/ReportPages.vue'
@@ -84,6 +84,8 @@ watch(() => props.today, (el, before) => {
 
 // another version: its place is empty until it is drawn, never the one before under its name
 watch(() => props.drawing, () => { drawn.value = false })
+// asked with the line on an edge: back to the middle, or nothing would show that it was
+watch(() => props.version, () => { if (line.value && atEdge(at.value)) go(0.5, SWEEP_MS) })
 
 // the pages in view painted: a sheet swept in before them would come in blank
 async function painted() {
@@ -170,7 +172,8 @@ function onWheel(e: WheelEvent) {
   props.today?.scrollBy({ left: e.deltaX, top: e.deltaY * (e.deltaMode === 1 ? 16 : 1) })
 }
 
-const percent = computed(() => Math.round((1 - at.value) * 100))
+// the slider's value is where the line is: the arrow to the right raises it, Home is its least
+const percent = computed(() => Math.round(at.value * 100))
 onMounted(() => { gutter.value = props.today ? props.today.offsetWidth - props.today.clientWidth : 0 })
 onBeforeUnmount(() => {
   props.today?.removeEventListener('scroll', follow)
@@ -186,7 +189,7 @@ defineExpose({ focus: () => handle.value?.focus({ preventScroll: true }) })
   <div
     ref="root"
     class="cmp"
-    :class="{ dragging, fresh: atOnce }"
+    :class="{ dragging, fresh: atOnce, wiping: phase === 'wiping' }"
     :style="{ '--at': at, '--gut': `${gutter}px` }"
   >
     <!-- the version's place while it is drawn: the right of the line, or of the middle -->
@@ -255,6 +258,9 @@ defineExpose({ focus: () => handle.value?.focus({ preventScroll: true }) })
 .tag.left { left: 10px; }
 .tag.right { right: calc(var(--gut) + 10px); border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); }
 .tag.away { opacity: 0; }
+/* restored: once the sheet is covered, the line and its names have nothing left to say */
+.wiping .rail, .wiping .tag { opacity: 0; transition: opacity 0.14s ease 0.2s; }
+.wiping .bar { pointer-events: none; }
 
 .rail { position: absolute; inset: 0 var(--gut) 0 0; transform: translateX(calc(var(--at) * 100%)); }
 /* not shown yet, but in place: the first sweep starts from where it stands */

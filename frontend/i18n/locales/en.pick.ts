@@ -18,6 +18,7 @@ export default {
     withMore: 'and one more | and {n} more',
     moved: '{n} moved to “{folder}” | {n} moved to “{folder}”',
     notMoved: '{names} is still here: {why} | {n} are still here ({names}): {why}',
+    notMovedIn: '{names} is still in “{folder}”: {why} | {n} are still in “{folder}” ({names}): {why}',
     goingMany: '{n} will be deleted | {n} will be deleted',
     undoLast: 'Undo the last | Undo the last {n}',
     notDeleted: '{names} was not deleted: {why} | {n} were not deleted ({names}): {why}',
@@ -30,4 +31,6 @@ export default {
     shiftX: 'Shift+X',
     key: 'Selects the row, or all of them up to this one',
   },
+  // the guided tour on a page that is slow to come (components/tour/TourHost.vue)
+  tourWait: { coming: 'the page is on its way' },
 }

@@ -930,13 +930,14 @@ label { font-size: 12px; color: var(--muted); }
 .sortrow { position: relative; border-radius: var(--radius-control); transition: scale var(--dur-1) ease-out, box-shadow var(--dur-1) ease-out; }
 .sortrow .grip { cursor: grab; margin-right: -2px; }
 .sortrow .grip:hover { color: var(--accent); }
-/* in the hand: off the sheet, over the others; the sort's row, which has no ground of its own, takes one */
+/* in the hand: off the sheet, over the others, and nearer to the light (on a dark theme the shadow
+   alone does not show); the sort's row, which has no ground of its own, takes one */
 .reorder-row[data-held], .sortrow[data-held] { scale: 1.02; }
 [data-held], [data-settling] { position: relative; z-index: 2; }
-.reorder-row[data-held] { border-color: var(--accent); box-shadow: var(--hand-shadow); }
-.sortrow[data-held], .sortrow[data-settling] { background: var(--panel); }
-.sortrow[data-held] { box-shadow: 0 0 0 5px var(--panel), 0 0 0 6px var(--accent), var(--hand-shadow); }
-.paramform { --hand-shadow: 0 10px 22px -6px color-mix(in srgb, #000 45%, transparent); }
+.reorder-row[data-held] { border-color: var(--accent); background: var(--hand-ground); box-shadow: var(--hand-shadow); }
+.sortrow[data-settling] { background: var(--panel); }
+.sortrow[data-held] { background: var(--hand-ground); box-shadow: 0 0 0 5px var(--hand-ground), 0 0 0 6px var(--accent), var(--hand-shadow); }
+.paramform { --hand-shadow: 0 10px 22px -6px color-mix(in srgb, #000 45%, transparent); --hand-ground: color-mix(in srgb, #fff 9%, var(--panel)); }
 @media (prefers-reduced-motion: reduce) {
   .reorder-row, .sortrow { transition: border-color 0.12s; }
   .reorder-row[data-held], .sortrow[data-held] { scale: none; }

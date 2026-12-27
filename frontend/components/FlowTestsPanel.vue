@@ -81,21 +81,23 @@ function adopt(outcomes: TestOutcome[]) {
 async function run(testId?: number) {
   if (props.flowId === null || running.value !== null) return
   running.value = testId ?? 'all'
+  let round = 0
   try {
     if (props.beforeRun && !(await props.beforeRun())) return // the draft is not saved: the tests would run on an older one
-    props.canvas.ask(tests.value.filter((x) => testId === undefined || x.id === testId).map((x) => ({ id: x.id, node: x.node_id })))
+    round = props.canvas.ask(tests.value.filter((x) => testId === undefined || x.id === testId).map((x) => ({ id: x.id, node: x.node_id })))
     const out = await flowsApi.runTests(props.flowId, testId)
     adopt(out)
     // top to bottom, as the list is; past the tenth they come with it
     const ran = new Set(out.map((o) => o.test_id))
     const inOrder = tests.value.filter((x) => ran.has(x.id))
     told.value = new Map(inOrder.map((x, i) => [x.id, Math.min(i, 9)]))
-    props.canvas.tell(inOrder.map((x) => ({ id: x.id, node: x.node_id, outcome: x.last_outcome!, turn: told.value.get(x.id)! })))
+    // this panel was closed and opened meanwhile, and they run again: the newer round is the one that speaks
+    if (!props.canvas.tell(round, inOrder.map((x) => ({ id: x.id, node: x.node_id, outcome: x.last_outcome!, turn: told.value.get(x.id)! })))) return
     const failed = out.filter((o) => !o.passed).length
     if (failed) toast.error(t('flowTests.someFailed', { n: failed }, failed))
     else toast.success(t('flowTests.allPassed', { n: out.length }, out.length))
   } catch (e) {
-    props.canvas.tell([])
+    props.canvas.tell(round, [])
     toast.error(errMessage(e))
   } finally {
     running.value = null
@@ -212,6 +214,7 @@ async function remove(x: FlowTestOut) {
     await flowsApi.deleteTest(x.id)
     props.canvas.forget(x.id)
     tests.value = tests.value.filter((v) => v.id !== x.id)
+    point(null) // Firefox does not say that the focus has left a row that is taken away
     if (form.value?.id === x.id) form.value = null
   } catch (e) {
     toast.error(errMessage(e))

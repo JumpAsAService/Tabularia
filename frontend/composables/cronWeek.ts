@@ -104,6 +104,17 @@ export interface HourLoad {
 }
 
 /**
+ * The most launches of the others in one minute of a `cell` where `own` fires too. Over the capacity
+ * the server names the minutes, and the answer is exact. Under it, whether `own` was in the fullest
+ * minute is not said: the lower number then, the others are never blamed for what is its own.
+ */
+function peakOfOthers(load: ScheduleLoad, cell: ScheduleLoad['cells'][number], own: CronWeek): number {
+  const over = load.collisions.filter((c) => c.weekday === cell.weekday && c.hour === cell.hour)
+  if (over.length) return Math.max(...over.map((c) => c.count - (own.minutes.includes(c.minute) ? 1 : 0)))
+  return Math.max(1, cell.peak_concurrent - 1)
+}
+
+/**
  * The 168 hours of the week (day × 24 + hour), less the launches of `own`: the schedule being
  * changed, when the server has counted it, is not company for itself.
  */
@@ -112,9 +123,9 @@ export function weekLoad(load: ScheduleLoad | null, own: CronWeek | null = null)
   if (!load) return hours
   const cap = load.worker_capacity
   for (const cell of load.cells) {
-    const mine = own?.days.includes(cell.weekday) && own.hours.includes(cell.hour) ? own.minutes.length : 0
-    const count = Math.max(0, cell.count - mine)
-    const peak = Math.min(count, cell.peak_concurrent)
+    const mine = own?.days.includes(cell.weekday) && own.hours.includes(cell.hour) ? own : null
+    const count = Math.max(0, cell.count - (mine?.minutes.length ?? 0))
+    const peak = Math.min(count, mine ? peakOfOthers(load, cell, mine) : cell.peak_concurrent)
     hours[cell.weekday * 24 + cell.hour] = { count, peak, critical: peak > cap, crowded: count > 0 && peak >= cap }
   }
   return hours

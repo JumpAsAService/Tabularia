@@ -876,6 +876,14 @@ function refuseRow(key: string, message: string) {
   toast.error(message)
   nextTick(() => shakeNo(rowEl(key)))
 }
+/** A row that could not be moved is still in its folder: «here» only when that is the one on the page. */
+function refuseMove(row: Row, e: unknown) {
+  const from: number | null = row.kind === 'folder' ? row.raw.parent_id : row.raw.project_id
+  const why = errMessage(e)
+  refuseRow(rowKey(row), from === currentId.value
+    ? t('optimistic.notMoved', { name: row.name, why })
+    : t('rowPick.notMovedIn', { n: 1, names: row.name, why, folder: from == null ? t('projectBrowser.rootCrumb') : folderName(from) }, 1))
+}
 
 /** `dragged`: moved with the pointer — the keyboard stays where it is, and the toast takes it back. */
 async function moveRow(row: Row, target: number | null, dragged = false) {
@@ -901,6 +909,8 @@ async function moveRow(row: Row, target: number | null, dragged = false) {
       await store.api.update(row.id, row.kind === 'folder' ? { parent_id: target } : { project_id: target })
     },
     done: () => {
+      // where it goes was opened meanwhile: it is read again below, and the row stays
+      if (row.kind !== 'folder' && currentId.value === target) return
       if (row.kind !== 'folder') store.list.value = store.list.value.filter((x: Kept) => x.id !== row.id)
       else {
         projects.value = projects.value.map((p) => (p.id === row.id ? { ...p, parent_id: target } : p))
@@ -917,7 +927,7 @@ async function moveRow(row: Row, target: number | null, dragged = false) {
     // opened while the server was answering: what was read for it then did not have the row
     if (currentId.value === target) loadFolder(target, { quiet: !loading.value })
     movedSay(row, target, dragged)
-  } else refuseRow(key, t('optimistic.notMoved', { name: row.name, why: errMessage(sent.error) }))
+  } else refuseMove(row, sent.error)
 }
 
 /** The row appears in the folder on screen at once, and leaves again if the server says no. */
@@ -948,19 +958,23 @@ async function bringRow(row: Row, target: number | null, dragged: boolean) {
     return
   }
   if (row.kind === 'folder' || currentId.value === target) put(was, false)
-  refuseRow(key, t('optimistic.notMoved', { name: row.name, why: errMessage(sent.error) }))
+  refuseMove(row, sent.error)
 }
 
 function movedSay(row: Row, target: number | null, dragged: boolean) {
   const folder = target == null ? t('projectBrowser.rootCrumb') : projects.value.find((p) => p.id === target)?.name ?? `#${target}`
   const from = row.kind === 'folder' ? row.raw.parent_id : row.raw.project_id
   const moved: Row = { ...row, raw: { ...row.raw, ...(row.kind === 'folder' ? { parent_id: target } : { project_id: target }) } }
-  toast.success(t('projectBrowser.movedTo', { name: row.name, folder }), {
-    key: `moved ${rowKey(row)}`, // one notice an object: an older «Undo» of the same one would mislead
-    // a folder that was at the top level cannot be put back there (moveRow): no «Undo» to offer
-    action: dragged && from != null
-      ? { label: t('pendingDelete.undo'), run: () => moveRow(moved, from, false) }
-      : { label: t('toastLive.openFolder'), run: () => navigateTo(target == null ? '/explore' : `/explore?folder=${target}`) },
+  // one notice an object, its last one: an older «Undo», of its own or of a group it went with, would mislead
+  moveLog.moved([rowKey(row)], () => {
+    const notice: number = toast.success(t('projectBrowser.movedTo', { name: row.name, folder }), {
+      onClose: () => moveLog.forget(notice),
+      // a folder that was at the top level cannot be put back there (moveRow): no «Undo» to offer
+      action: dragged && from != null
+        ? { label: t('pendingDelete.undo'), run: () => moveRow(moved, from, false) }
+        : { label: t('toastLive.openFolder'), run: () => navigateTo(target == null ? '/explore' : `/explore?folder=${target}`) },
+    })
+    return notice
   })
 }
 
@@ -1423,7 +1437,7 @@ async function removeRow(row: Row, after?: () => void) {
     doomed.value.add(key)
     // a slow answer does not leave the key unanswered: the question opens, and names who uses it later
     deps = await Promise.race([depsOf(row), new Promise<null>((done) => setTimeout(done, ASK_AFTER_MS, null))])
-    doomed.value.delete(key)
+    if (!doomed.value.delete(key)) return // called off meanwhile, with Esc
     if (!mayBeUsed(deps)) {
       leaveList(row)
       after?.()
@@ -1494,6 +1508,10 @@ const group = useRowGroup<Row>({
   stores: STORES,
   folderName: (id) => folderName(id),
   rowEl: (key) => rowEl(key),
+  lastRow: () => {
+    const list = navRows.value.map(rowKey)
+    return activeKey.value && list.includes(activeKey.value) ? activeKey.value : list[0] ?? null
+  },
   activate: (key) => { if (byHand()) { quietFocus(key); activeKey.value = key } else activate(key) },
   rowMotion,
   leaving: (rows) => { if (rows.some((r) => r.kind === 'flow' && r.id === expandedFlowId.value)) expandedFlowId.value = null },
@@ -1532,10 +1550,7 @@ function endGroupMove() {
     if (group.size.value && activeKey.value) activate(activeKey.value)
   })
 }
-function moveGroupTo(folder: number) {
-  if (group.rows.value.length === 1) moveRow(group.rows.value[0], folder, true)
-  else group.move(group.rows.value, folder)
-}
+const moveGroupTo = (folder: number) => group.move(group.rows.value, folder)
 function removeGroup() {
   if (group.blocked.value.delete) return
   if (group.rows.value.length === 1) removeRow(group.rows.value[0])
@@ -2020,7 +2035,7 @@ function onKey(e: KeyboardEvent) {
     case 'unpick':
       if (!group.size.value) return
       e.preventDefault()
-      group.clear()
+      group.letGo()
       return
     case 'history':
       if (!row || !rowActions(rowFacts(row)).some((a) => a.id === 'history')) return
@@ -2765,7 +2780,7 @@ watch(currentId, () => { q.value = ''; kindFilter.value = null; settingsOpen.val
       <TrashList v-if="seesTrash && state !== 'loading'" :folder="currentId" :can-write="isSuper" :version="trashVersion" @restored="trashRestored" />
     </section>
 
-    <SelectionBar :count="group.size.value" :busy="group.checking.value" @clear="group.clear()">
+    <SelectionBar :count="group.size.value" :busy="group.checking.value" @clear="group.letGo()">
       <Select
         v-if="group.choosing.value" class="movesel" :model-value="null" :options="group.targets.value" searchable auto-open
         :placeholder="$t('projectBrowser.moveToPlaceholder')" @update:model-value="(v: any) => moveGroupTo(v)" @close="endGroupMove"

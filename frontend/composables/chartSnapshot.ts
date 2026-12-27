@@ -12,6 +12,16 @@ export function bornOnArrival(a: { from: string | null; to: string; picked: stri
   return !a.reduced && a.from !== null && a.from !== a.to && a.picked === a.to && a.rows > 0 && a.rows <= BIRTH_POINTS
 }
 
+/** What a new preview under the chart asks of it (the editor: another node, or the same one after a change;
+ *  the Viewer is `manual` and asks by itself). `clear`: the node has no columns, so what is drawn, on its way
+ *  or refused is another node's. `ask`: same columns and same controls, which alone would ask nothing: the
+ *  drawing, the request in flight or the error are still the one before's. */
+export function onNewPreview(a: { manual: boolean; columns: number; first: boolean; sameQuestion: boolean }): 'clear' | 'ask' | 'keep' {
+  if (a.manual) return 'keep'
+  if (!a.columns) return 'clear'
+  return !a.first && a.sameQuestion ? 'ask' : 'keep'
+}
+
 /** How many series past the `keep` slots a stratified drawing leaves out. */
 export function seriesLeftOut(rows: Record<string, unknown>[], by: string, keep: number): number {
   return by ? Math.max(0, new Set(rows.map((r) => String(r[by]))).size - keep) : 0

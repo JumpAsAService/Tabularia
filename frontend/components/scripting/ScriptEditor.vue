@@ -31,7 +31,7 @@ import { handOverGhost, type GhostState } from '~/composables/codeGhost'
 import CodeGhost from '~/components/ui/CodeGhost.vue'
 import DiffStrip from '~/components/scripting/DiffStrip.vue'
 import { lineDiff } from '~/composables/lineDiff'
-import { codeLight, diffBlocks, writeText, type CodeLight, type DiffCount } from '~/composables/textDiffLight'
+import { codeLight, diffBlocks, firstDiffering, writeText, type CodeLight, type DiffCount } from '~/composables/textDiffLight'
 import { suggest, variableReference, type CompletionContext } from '~/composables/scriptCompletions'
 import { useAi, type AiStatus, type ScriptProposal } from '~/composables/useAi'
 import ScriptAssistant, { type ScriptFileChange, type ScriptInputColumns } from '~/components/scripting/ScriptAssistant.vue'
@@ -73,7 +73,7 @@ const scripting = useScriptingEditor()
 const language = computed<'python' | 'r'>(() => props.environment.language)
 const local = ref<ScriptFile[]>(props.files.map((f) => ({ ...f })))
 const entry = ref(props.entrypoint || local.value[0]?.path || '')
-const current = ref(entry.value || local.value[0]?.path || '')
+const current = ref((props.compare && firstDiffering(local.value, props.compare, entry.value)) || entry.value || local.value[0]?.path || '')
 const loading = ref(true)
 const loadError = ref('')
 const completions = ref<Record<string, string[]>>({})
@@ -237,7 +237,7 @@ function show(path: string) {
   }
   editor.value.updateOptions({ tabSize: language.value === 'r' ? 2 : 4 })
   editor.value.focus()
-  if (before !== model) markVersion(path)
+  if (before !== model) markVersion(path, !views.has(path))
   tellTouched(path)
 }
 
@@ -261,13 +261,21 @@ const versionAt = ref(-1)
 const versionLine = ref<number>()
 const ownText = (path: string) => props.compare?.find((f) => f.path === path)?.content
 const differs = (f: ScriptFile) => !!props.compare && ownText(f.path) !== f.content
+/** The other files the version changes: the strip speaks of the one open. */
+const elsewhere = computed(() => local.value.filter((f) => f.path !== current.value && differs(f)).length)
 const missing = computed(() => (props.compare ?? []).filter((f) => !local.value.some((x) => x.path === f.path)).map((f) => f.path))
-function markVersion(path: string) {
+/** `first`: the file opens now, at its first difference and not at line 1. */
+function markVersion(path: string, first: boolean) {
   if (!props.compare || !light) return
   const diff = lineDiff(ownText(path) ?? '', local.value.find((f) => f.path === path)?.content ?? '')
   light.mark(diff)
   versionCount.value = { added: diff.added, removed: diff.removed, blocks: diff.whole ? 0 : diffBlocks(diff).length, whole: !!diff.whole }
   versionAt.value = -1
+  if (first && !loading.value) toFirst()
+}
+/** Goes to the first difference, when none is in view. */
+function toFirst() {
+  if (props.compare && light && !light.sees()) goDifference(1)
 }
 function goDifference(way: 1 | -1) {
   const n = versionCount.value?.blocks
@@ -519,6 +527,7 @@ onMounted(async () => {
     if (!editor.value) return
     editor.value.focus() // show() asked while the editor was still hidden
     if (was) handOverGhost(editor.value, { ...was, selection: was.selection ?? picked?.selection ?? null })
+    if (!was?.top && !was?.selection && !picked?.selection) toFirst()
   } catch (e) {
     loading.value = false
     loadError.value = t('scripting.editor.loadFailed')
@@ -613,7 +622,7 @@ onBeforeUnmount(() => {
       <!-- the code, and the last run's log under it -->
       <div class="middle">
         <DiffStrip v-if="compare && version != null" class="against" :version="version" :count="versionCount" :at="versionAt" :line="versionLine"
-                   :missing="missing" @go="goDifference" />
+                   :missing="missing" :file="local.length > 1 || missing.length > 0" :elsewhere="elsewhere" @go="goDifference" />
         <div class="code" data-own-escape>
           <div v-if="loadError" class="state error">{{ loadError }}</div>
           <div v-else-if="!local.length" class="state muted">{{ $t('scripting.editor.noFiles') }}</div>

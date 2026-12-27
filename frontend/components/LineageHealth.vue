@@ -50,9 +50,9 @@ watch(() => props.pressed, (is, was) => {
       </button>
       <Transition name="lh-steps">
         <span v-if="r.on && r.n > 1" class="lh-steps">
-          <button :aria-label="$t('lineageWhy.prev')" :title="$t('lineageWhy.prev')" @click="emit('step', -1)"><ChevronLeft :size="14" /></button>
+          <button :aria-label="$t('lineageWhy.prev')" :title="$t('lineageWhy.prev')" class="lh-step" @click="emit('step', -1)"><ChevronLeft :size="14" /></button>
           <span class="lh-place">{{ place.at ? $t('lineageWhy.place', { i: place.at, n: place.of }) : $t('lineageWhy.all') }}</span>
-          <button :aria-label="$t('lineageWhy.next')" :title="$t('lineageWhy.next')" @click="emit('step', 1)"><ChevronRight :size="14" /></button>
+          <button :aria-label="$t('lineageWhy.next')" :title="$t('lineageWhy.next')" class="lh-step" @click="emit('step', 1)"><ChevronRight :size="14" /></button>
         </span>
       </Transition>
     </div>
@@ -84,5 +84,10 @@ watch(() => props.pressed, (is, was) => {
 .lh-steps-enter-active { transition: opacity var(--dur-2) ease-out, transform var(--dur-2) var(--ease-out); }
 .lh-steps-enter-from { opacity: 0; transform: translateX(6px); }
 .lh-steps-leave-active { display: none; }
+/* brutal frames every button: here one frame holds a count with its arrows */
+:root[data-finish="brutal"] .ln-block.lh { gap: 6px; }
+:root[data-finish="brutal"] .lh-row { margin: 0; border-radius: 0; box-shadow: inset 0 0 0 1px var(--text); }
+:root[data-finish="brutal"] .lh-row.on { box-shadow: inset 0 0 0 2px var(--text); }
+:root[data-finish="brutal"] .lh-row :is(.lh-count, .lh-step) { border-color: transparent; }
 @media (prefers-reduced-motion: reduce) { .lh-steps-enter-from { transform: none; } }
 </style>

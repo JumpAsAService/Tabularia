@@ -75,3 +75,11 @@ test('one veil for the whole tour: a step does not take it off, and the hole shu
   assert.match(host, /if \(here\.path !== want\.pathname\) \{ moved = true; shut\(\) \}/)
   assert.doesNotMatch(host, /transition:[^;]*(left|top|width|height)/)
 })
+
+test('a double click is one «Next»; on a slow page the card comes first and the light after', () => {
+  assert.match(host, /function turn\([^)]*\) => void\) \{\n\s*if \(e\.detail > 1\) return/)
+  assert.match(host, /window\.addEventListener\('click', secondPress, true\)/) // nor does it fall on the page below
+  assert.match(host, /if \(s\.anchors\.length && !s\.optional\) earlyTimer = setTimeout/) // an optional step may not be there at all
+  assert.match(host, /if \(overlayOpen\(\)\) \{ earlyTimer/) // never over a question of the app
+  assert.match(host, /if \(there\) return/) // the focus is not taken a second time
+})

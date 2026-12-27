@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs'
 
 register('./alias-hooks.mjs', import.meta.url)
 const { lineDiff } = await import('../composables/lineDiff.ts')
-const { diffBlocks, lineEdits, mostlyChanged, sharedLines, writeText } = await import('../composables/textDiffLight.ts')
+const { diffBlocks, lineEdits, mostlyChanged, sharedLines, firstDiffering, writeText } = await import('../composables/textDiffLight.ts')
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 
 /** Applies edits as an editor does: all at once, on the text as it was. */
@@ -76,6 +76,31 @@ test('a rewrite too long to compare says so', () => {
   const body = (tag) => Array.from({ length: 2100 }, (_, i) => `${tag}${i}`).join('\n')
   assert.equal(lineDiff(body('a'), body('b')).whole, true)
   assert.equal('whole' in lineDiff('a', 'b'), false)
+})
+
+test('a version opens on the file that runs when it differs, else on the first that does', () => {
+  const files = (o) => Object.entries(o).map(([path, content]) => ({ path, content }))
+  const own = files({ 'main.py': '1', 'lib/a.py': '1', 'lib/b.py': '1' })
+  assert.equal(firstDiffering(files({ 'main.py': '2', 'lib/a.py': '2', 'lib/b.py': '1' }), own, 'main.py'), 'main.py')
+  assert.equal(firstDiffering(files({ 'main.py': '1', 'lib/b.py': '2', 'lib/a.py': '2' }), own, 'main.py'), 'lib/a.py')
+  assert.equal(firstDiffering(files({ 'main.py': '1', 'new.py': '' }), own, 'main.py'), 'new.py')
+  assert.equal(firstDiffering(own, own, 'main.py'), undefined)
+  // «the same as your text» is said of a script of one file only
+  assert.match(read('components/scripting/DiffStrip.vue'), /file \? 'codeDiff\.sameFile' : 'codeDiff\.same'/)
+})
+
+test('the error of a run marks the text that was sent, not the one there now', () => {
+  const editor = read('components/sql/SqlEditor.vue')
+  assert.match(editor, /sent = \{ text: runText\(\), line: from, model, version: model\.getVersionId\(\) \}/)
+  // two models never typed in have the same version number
+  assert.match(editor, /model !== sent\.model \|\| model\.getVersionId\(\) !== sent\.version\) return/)
+})
+
+test('beside the versions the code brings its result along', () => {
+  const page = read('pages/sql-script.vue')
+  const desk = page.slice(page.indexOf('<div ref="desk"'), page.indexOf('</section>', page.indexOf('<div ref="desk"')))
+  assert.match(desk, /class="card result"/)
+  assert.match(page, /\.desk\.beside \{[^}]*max-height: calc\(100vh - 86px\)/)
 })
 
 test('one\'s own SQL waits in its own model while a version is looked at, with its undo and its scroll', () => {

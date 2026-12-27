@@ -833,6 +833,8 @@ function leaveWall(focusBack = true, moving = !!motionPress()) {
   wall.value = false
   inBrowserFullScreen = false
   screenAfter(travel ? WALL_OUT_MS : 0, exitFullScreen)
+  // the app's bar, which the wall covered, comes back with the rest and not all at once
+  if (travel) document.querySelector('.topbar')?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: WALL_OUT_MS, easing: 'ease-out' })
   nextTick(() => {
     if (focusBack) enterBtn.value?.focus()
     travel?.()

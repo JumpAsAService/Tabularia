@@ -48,6 +48,14 @@ export function sharedLines(diff: LineDiff): Map<number, number> {
   return new Map(diff.lines.filter((l) => l.kind === 'same').map((l) => [l.before!, l.after!]))
 }
 
+/** The file a version opens on: the one that runs when it differs from one's own, else the first
+ *  that does. Undefined: they are all the same. */
+export function firstDiffering(files: { path: string; content: string }[], own: { path: string; content: string }[], entry: string): string | undefined {
+  const mine = new Map(own.map((f) => [f.path, f.content]))
+  const differ = files.filter((f) => mine.get(f.path) !== f.content).map((f) => f.path).sort((a, b) => a.localeCompare(b))
+  return differ.includes(entry) ? entry : differ[0]
+}
+
 /** Most of a long text changed: a tint on every line would say nothing, the margin is enough. */
 export function mostlyChanged(diff: LineDiff): boolean {
   const changed = diff.added + diff.removed
@@ -371,6 +379,8 @@ export function codeLight(m: MonacoApi, editor: Monaco.editor.IStandaloneCodeEdi
     for (const z of zones) for (const node of [z.zone.domNode, z.zone.marginDomNode!]) node.classList.toggle('dl-here', z.gone === b.gone)
     reach(b)
   }
+  /** Whether one of the marked differences is in view, or there is none to see. */
+  const sees = () => !blocks.length || blocks.some(inView)
   /** The difference one would go to first from what is in view: the next one, or the one before. */
   function nearest(way: 1 | -1): number {
     const from = editor.getScrollTop()
@@ -381,7 +391,7 @@ export function codeLight(m: MonacoApi, editor: Monaco.editor.IStandaloneCodeEdi
   }
 
   return {
-    places, hold, glide, settle, clear, mark, tell, unlight, go, nearest,
+    places, hold, glide, settle, clear, mark, tell, unlight, go, nearest, sees,
     dispose() {
       settle()
       clearTimeout(litTimer)

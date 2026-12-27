@@ -37,7 +37,7 @@ import { AGG_LABELS } from '~/composables/useFlowModel'
 import { useChartTheme } from '~/composables/useChartTheme'
 import KpiCard from '~/components/ui/KpiCard.vue'
 import RunLine from '~/components/ui/RunLine.vue'
-import { BIRTH_MS, bornOnArrival, seriesLeftOut } from '~/composables/chartSnapshot'
+import { BIRTH_MS, bornOnArrival, onNewPreview, seriesLeftOut } from '~/composables/chartSnapshot'
 import { reducedMotion } from '~/composables/useNodeSlide'
 import { draggedField, endFieldDrag, fieldDragOf } from '~/composables/fieldDrag'
 import {
@@ -422,15 +422,22 @@ async function refreshOne(seq: number, q: Question) {
 watch(
   () => props.columns,
   (cols, before) => {
-    if (!cols.length) return
     const asked = JSON.stringify(askedNow())
-    if (!cols.some((c) => c.name === xCol.value)) xCol.value = props.manual ? '' : cols[0].name
-    for (const r of [yCol, byCol, xNumCol, yNumCol, y2Col, trendCol]) {
-      if (r.value && !cols.some((c) => c.name === r.value)) r.value = ''
+    if (cols.length) {
+      if (!cols.some((c) => c.name === xCol.value)) xCol.value = props.manual ? '' : cols[0].name
+      for (const r of [yCol, byCol, xNumCol, yNumCol, y2Col, trendCol]) {
+        if (r.value && !cols.some((c) => c.name === r.value)) r.value = ''
+      }
     }
-    // another preview (the editor: another node, or the same one after a change) with the same
-    // columns: what is drawn is the one before's. The Viewer asks again itself (`refresh`)
-    if (before && !props.manual && drawn.value && asked === JSON.stringify(askedNow())) void refresh()
+    const then = onNewPreview({ manual: !!props.manual, columns: cols.length, first: !before,
+                                sameQuestion: asked === JSON.stringify(askedNow()) })
+    if (then === 'ask') void refresh()
+    if (then !== 'clear') return
+    ++refreshSeq // an answer still on its way is thrown away
+    drawn.value = null
+    loading.value = false
+    error.value = ''
+    picked = null
   },
   { immediate: true },
 )
@@ -809,6 +816,14 @@ function drawing() {
   }
 }
 
+// what the drawing leaves out, said above it
+const note = computed(() => {
+  if (droppedSeries.value) return t('chartPanel.droppedSeries', { n: droppedSeries.value })
+  if (capped.value) return t('chartPanel.largestCells', { n: HEAT_CELLS })
+  if (notDrawn.value && !nothingToDraw.value) return t('chartPanel.notDrawn', { n: notDrawn.value }, notDrawn.value)
+  return ''
+})
+
 // ── from the old drawing to the new ──
 // a change of kind fades the old one at once; other changes only if the answer is slow to come
 const turning = computed(() => !!drawn.value && drawn.value.type !== chartType.value)
@@ -824,7 +839,8 @@ watch(drawn, (next) => {
   if (!next?.born) return
   const host = plotEl.value
   const canvas = drawEl.value?.querySelector('canvas')
-  if (!host || !canvas) return
+  // a drawing with no height (a panel drawn shut) has no picture to keep: drawImage would throw
+  if (!host || !canvas?.width || !canvas.height) return
   const ghost = document.createElement('canvas')
   ghost.width = canvas.width
   ghost.height = canvas.height
@@ -864,44 +880,44 @@ watch(drawn, (next) => {
       <button class="mini cp-refresh" :title="$t('chartPanel.refresh')" :aria-label="$t('chartPanel.refresh')" @click="refresh"><RefreshCw :size="13" /></button>
     </div>
 
-    <TransitionGroup tag="div" class="controls" :name="byPointer ? 'cp-ctl' : 'cp-now'">
+    <TransitionGroup tag="div" class="controls" :class="{ xy: isScatter }" :name="byPointer ? 'cp-ctl' : 'cp-now'">
       <span v-if="!isOne" key="x" class="cgrp">
         <label>{{ isScatter ? $t('chartPanel.point') : 'X' }}</label>
-        <Select v-model="xCol" :options="allCols" class="csel" :placeholder="manual ? $t('chartPanel.columnPlaceholder') : undefined" />
+        <Select v-model="xCol" :title="xCol || undefined" :options="allCols" class="csel" :placeholder="manual ? $t('chartPanel.columnPlaceholder') : undefined" />
       </span>
 
-      <span v-if="isScatter" key="sx" class="cgrp">
+      <span v-if="isScatter" key="sx" class="cgrp two">
         <label>X</label>
-        <Select v-model="xFunc" :options="funcOptions(true)" class="fsel" />
-        <Select v-model="xNumCol" :options="numericCols" :placeholder="$t('chartPanel.numericColumnPlaceholder')" class="csel" />
+        <Select v-model="xFunc" :title="AGG_LABELS[xFunc] ?? xFunc" :options="funcOptions(true)" class="fsel" />
+        <Select v-model="xNumCol" :title="xNumCol || undefined" :options="numericCols" :placeholder="$t('chartPanel.numericColumnPlaceholder')" class="csel" />
       </span>
-      <span v-if="isScatter" key="sy" class="cgrp">
+      <span v-if="isScatter" key="sy" class="cgrp two">
         <label>Y</label>
-        <Select v-model="yFunc" :options="funcOptions(true)" class="fsel" />
-        <Select v-model="yNumCol" :options="numericCols" :placeholder="$t('chartPanel.numericColumnPlaceholder')" class="csel" />
+        <Select v-model="yFunc" :title="AGG_LABELS[yFunc] ?? yFunc" :options="funcOptions(true)" class="fsel" />
+        <Select v-model="yNumCol" :title="yNumCol || undefined" :options="numericCols" :placeholder="$t('chartPanel.numericColumnPlaceholder')" class="csel" />
       </span>
 
       <span v-if="!isScatter" key="f" class="cgrp">
         <label>f</label>
-        <Select v-model="func" :options="funcOptions()" class="fsel" />
+        <Select v-model="func" :title="AGG_LABELS[func] ?? func" :options="funcOptions()" class="fsel" />
       </span>
       <span v-if="!isScatter && needsY" key="y" class="cgrp">
         <label>Y</label>
-        <Select v-model="yCol" :options="yOptions" :placeholder="$t('chartPanel.numericColumnPlaceholder')" class="csel" />
+        <Select v-model="yCol" :title="yCol || undefined" :options="yOptions" :placeholder="$t('chartPanel.numericColumnPlaceholder')" class="csel" />
       </span>
 
       <!-- the second measure: the combo's line, the bullet's target -->
-      <span v-if="usesY2" key="y2" class="cgrp">
+      <span v-if="usesY2" key="y2" class="cgrp two" :class="{ long: needsY2 }">
         <label>{{ y2Label }}</label>
-        <Select v-model="func2" :options="funcOptions()" class="fsel" :aria-label="`${y2Label}: f`" />
-        <Select v-if="needsY2" v-model="y2Col" :options="numericCols" :placeholder="$t('chartPanel.numericColumnPlaceholder')" class="csel"
+        <Select v-model="func2" :title="AGG_LABELS[func2] ?? func2" :options="funcOptions()" class="fsel" :aria-label="`${y2Label}: f`" />
+        <Select v-if="needsY2" v-model="y2Col" :title="y2Col || undefined" :options="numericCols" :placeholder="$t('chartPanel.numericColumnPlaceholder')" class="csel"
                 :aria-label="`${y2Label}: Y`" />
       </span>
 
       <span v-if="supportsBy" key="by" class="cgrp">
         <label>by</label>
         <Select
-          v-model="byCol"
+          v-model="byCol" :title="byCol || undefined"
           :options="chartType === 'heatmap' ? allCols.filter((c) => c !== xCol) : [{ value: '', label: '—' }, ...allCols.filter((c) => c !== xCol)]"
           class="csel"
         />
@@ -909,7 +925,7 @@ watch(drawn, (next) => {
 
       <span v-if="chartType === 'kpi'" key="trend" class="cgrp">
         <label>{{ $t('chartPanel.trend') }}</label>
-        <Select v-model="trendCol" :options="[{ value: '', label: '—' }, ...allCols]" class="csel" :aria-label="$t('chartPanel.trend')" />
+        <Select v-model="trendCol" :title="trendCol || undefined" :options="[{ value: '', label: '—' }, ...allCols]" class="csel" :aria-label="$t('chartPanel.trend')" />
       </span>
 
       <label v-if="chartType === 'gauge'" key="min" class="numf">{{ $t('chartPanel.min') }}
@@ -928,12 +944,10 @@ watch(drawn, (next) => {
       </span>
     </TransitionGroup>
 
-    <div ref="plotEl" class="plot" :class="{ 'cp-dragging': !!dragging }">
+    <div ref="plotEl" class="plot" :class="{ 'cp-dragging': !!dragging, noted: !!note }">
       <RunLine :on="loading" />
       <span class="sr-only" role="status">{{ loading ? $t('chartPanel.computingFullDataset') : '' }}</span>
-      <p v-if="droppedSeries" class="cp-note">{{ $t('chartPanel.droppedSeries', { n: droppedSeries }) }}</p>
-      <p v-else-if="capped" class="cp-note">{{ $t('chartPanel.largestCells', { n: HEAT_CELLS }) }}</p>
-      <p v-else-if="notDrawn && !nothingToDraw" class="cp-note">{{ $t('chartPanel.notDrawn', { n: notDrawn }, notDrawn) }}</p>
+      <p v-if="note" class="cp-note" :title="note">{{ note }}</p>
       <!-- a field being dragged: its two places on the chart, over what is drawn -->
       <div v-if="dragging" class="cp-drop">
         <div
@@ -976,18 +990,28 @@ watch(drawn, (next) => {
 </template>
 
 <style scoped>
-.chartpanel { display: flex; flex-direction: column; height: 100%; gap: 6px; }
+.chartpanel { display: flex; flex-direction: column; height: 100%; gap: 6px; container-type: inline-size; }
 .kinds { display: flex; align-items: flex-start; gap: 8px; }
 .cp-refresh { margin-left: auto; }
-/* one row of a fixed height: where the room is little the pickers narrow instead of going to a
-   second row (below that, on a phone, they wrap) */
+/* one row of a fixed height, the pickers narrowing as far as they can still be read; a panel too narrow
+   for that (below) has two rows, always, so that changing kind does not move the drawing */
 .controls { display: flex; align-items: center; gap: 10px; min-height: 30px; position: relative; }
-.cgrp, .numf { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 auto; }
+.cgrp, .numf { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 92px; }
+.cgrp.two { min-width: 170px; }
+.cgrp.two.long { min-width: 210px; }
 .cgrp > label, .numf { font-size: 11px; color: var(--muted); white-space: nowrap; }
 .controls .csel { width: auto; min-width: 0; max-width: 180px; padding: 4px 8px; font-size: 12px; }
-.controls .fsel { width: auto; min-width: 0; max-width: 110px; padding: 4px 8px; font-size: 12px; }
+/* a function's name is short and stays whole: the columns' pickers are the ones that narrow */
+.controls .fsel { width: auto; flex: 0 0 auto; max-width: 110px; padding: 4px 8px; font-size: 12px; }
 .topn { width: 64px; min-width: 48px; padding: 4px 8px; font-size: 12px; }
-@media (max-width: 900px) { .controls { flex-wrap: wrap; } }
+@container (max-width: 719px) {
+  .controls { flex-wrap: wrap; align-content: flex-start; row-gap: 6px; min-height: 66px; }
+  .cgrp, .numf { flex: 1 1 96px; min-width: 0; max-width: 220px; }
+  .cgrp.two, .cgrp.two.long { flex-basis: 200px; min-width: 0; max-width: 320px; }
+  .controls .csel { flex: 1 1 0; }
+  /* the scatter's two pairs take a row each with a neighbour, and leave its picker room to be read */
+  .controls.xy .cgrp:not(.two) { flex-basis: 120px; }
+}
 /* a kind chosen with the pointer: the pickers that stay slide to their place, the new ones fade in */
 .cp-ctl-move { transition: transform 0.18s var(--ease-out); }
 .cp-ctl-enter-active { transition: opacity 0.12s ease-out; }
@@ -1011,10 +1035,14 @@ button.mini { padding: 4px 8px; }
 .cp-draw.before.turning.keys { transition: none; }
 .cp-wait { animation: cp-late 0.12s ease-out 0.3s both; }
 @keyframes cp-late { from { opacity: 0; } }
+/* the note has a strip of its own above the drawing: laid over it, it hid the legend. It comes and goes with
+   the drawing it speaks of, and nothing outside the plot moves */
 .plot > .cp-note {
-  position: absolute; top: 0; right: 0; z-index: 1; margin: 0; max-width: 45%; padding: 1px 6px; font-size: 11px;
-  color: var(--muted); background: var(--panel); border-radius: var(--radius-control);
+  position: absolute; top: 0; left: 0; right: 0; margin: 0; font-size: 11px; line-height: 16px; text-align: right;
+  color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+.plot.noted > .cp-draw { height: calc(100% - 18px); margin-top: 18px; }
+.plot.noted > .run-line { top: 0; }
 @media (prefers-reduced-motion: reduce) { .cp-ctl-move { transition: none; } }
 /* a field dragged over the chart: its two places, in the report designer's drop language
    (a dashed accent outline, tinted under the pointer) */

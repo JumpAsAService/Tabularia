@@ -9,7 +9,7 @@
 //
 // Only `transform` and `opacity` move, and only for the pointer: a key, or reduced motion, changes
 // everything at once (composables/lastPress.ts).
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { TriangleAlert } from 'lucide-vue-next'
 import type { ScheduleLoad } from '~/composables/useApi'
@@ -43,6 +43,8 @@ const time = computed(() => onlyTime(week.value))
 /** Nothing written yet: a press on the week is the first answer, every day at that time. */
 const blank = computed(() => plans.value && !props.cron!.trim())
 const placeable = computed(() => time.value !== null || blank.value)
+/** Not finished yet, or not the same every week (a day of the month): the strip steps back and says so. */
+const weekless = computed(() => plans.value && !week.value && !blank.value)
 const lit = computed(() => new Set(week.value?.days))
 /** Fires several times a day: what lights up is the hour, from its first minute to its last. */
 const many = computed(() => (week.value && time.value === null ? week.value : null))
@@ -114,7 +116,8 @@ function press(e: PointerEvent) {
   pointed.value = null
   field.value!.setPointerCapture(e.pointerId)
   if (!onIt) moveTo(quarterAt(along(e.clientX - MIDDLE)))
-  column.value?.focus({ preventScroll: true })
+  // for the arrows, once it is there; the press itself gives the focus to nothing (@mousedown)
+  void nextTick(() => column.value?.focus({ preventScroll: true }))
   window.addEventListener('keydown', escape, true)
 }
 function move(e: PointerEvent) {
@@ -212,7 +215,7 @@ const summary = computed(() => DAYS.value.map((name, d) => {
 
 <template>
   <div
-    class="ws" :class="{ plan: plans, still, fresh, held: holding, dragging: hand !== null, settle: letGo, placeable }"
+    class="ws" :class="{ plan: plans, still, fresh, held: holding, dragging: hand !== null, settle: letGo, placeable, weekless }"
     :style="{ '--at': hand ?? place / 1440 }"
   >
     <div v-if="plans" class="ws-days" role="group" :aria-label="$t('weekStrip.days')">
@@ -227,7 +230,7 @@ const summary = computed(() => DAYS.value.map((name, d) => {
     <div
       ref="field" class="ws-field"
       :tabindex="plans ? undefined : 0" :role="plans ? undefined : 'group'" :aria-label="plans ? undefined : $t('weekStrip.loadLabel')"
-      @pointerenter="measure" @pointerdown="press" @pointermove="move" @pointerup="release" @pointercancel="giveBack"
+      @pointerenter="measure" @pointerdown="press" @mousedown="placeable && $event.preventDefault()" @pointermove="move" @pointerup="release" @pointercancel="giveBack"
       @pointerleave="leave" @keydown="!plans && walk($event)" @blur="leave"
     >
       <div ref="cells" class="ws-cells" aria-hidden="true">
@@ -250,7 +253,7 @@ const summary = computed(() => DAYS.value.map((name, d) => {
           <TriangleAlert v-if="company?.crowded" :size="12" /><b>{{ clockTime(time ?? place) }}</b><span v-if="companyText">{{ companyText }}</span>
         </p>
         <p class="ws-note" :class="{ off: time !== null }">
-          {{ many ? $t('weekStrip.perWeek', { n: weekFirings(many) }, weekFirings(many)) : blank ? $t('weekStrip.choose') : '' }}
+          {{ many ? $t('weekStrip.perWeek', { n: weekFirings(many) }, weekFirings(many)) : blank ? $t('weekStrip.choose') : weekless ? $t('weekStrip.noWeek') : '' }}
         </p>
       </template>
 
@@ -292,7 +295,8 @@ const summary = computed(() => DAYS.value.map((name, d) => {
 .ws-field { position: relative; container-type: inline-size; height: calc(var(--row) * 7); border-radius: var(--radius-small); }
 .placeable .ws-field { cursor: pointer; touch-action: pan-y; }
 .dragging .ws-field { cursor: grabbing; }
-.ws-cells { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); grid-auto-rows: var(--row); height: 100%; }
+.ws-cells { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); grid-auto-rows: var(--row); height: 100%; transition: opacity 150ms ease-out; }
+.weekless .ws-cells { opacity: 0.45; }
 .ws-cells i { position: relative; border: 1px solid transparent; border-radius: 4px; background: var(--panel-2) padding-box; }
 .ws-cells i::before { content: ""; position: absolute; inset: 0; border-radius: 3px; background: var(--ink); opacity: var(--load); transition: opacity 250ms ease-out; }
 .plan .ws-cells i::before { opacity: calc(var(--load) * 0.62); }
@@ -343,7 +347,7 @@ const summary = computed(() => DAYS.value.map((name, d) => {
 .dragging .ws-say { cursor: grabbing; border-color: var(--accent); }
 .ws-say.warn { border-color: var(--warning); }
 .ws-say.warn svg { color: var(--warning); flex: none; }
-.ws-note { position: absolute; left: 0; top: -24px; margin: 0; font-size: 11.5px; line-height: 18px; color: var(--muted); transition: opacity 120ms ease-out; }
+.ws-note { position: absolute; left: 0; top: -24px; margin: 0; font-size: 11.5px; line-height: 18px; color: var(--muted); pointer-events: none; transition: opacity 120ms ease-out; }
 .ws-note.off { opacity: 0; }
 
 .ws-ghost {
@@ -372,7 +376,7 @@ const summary = computed(() => DAYS.value.map((name, d) => {
 /* it was not there: it comes in its own place */
 .fresh .ws-col, .fresh .ws-say { transition-property: opacity; }
 /* a key, or what the page does by itself */
-.ws.still :is(.ws-col, .ws-say, .ws-note, .ws-mark, .ws-cells b, .ws-day) { transition: none; }
+.ws.still :is(.ws-col, .ws-say, .ws-note, .ws-mark, .ws-cells, .ws-cells b, .ws-day) { transition: none; }
 @media (prefers-reduced-motion: reduce) {
   .ws :is(.ws-col, .ws-say, .ws-note, .ws-day) { transition: opacity 120ms ease-out; }
   .ws :is(.ws-mark, .ws-cells b) { transform: none !important; transition: opacity 120ms ease-out; }

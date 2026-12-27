@@ -7,7 +7,7 @@
 // The canvas sent is compared with the canvas at the end of the turn: if the user
 // changed it meanwhile, the assistant's version is not applied over their work without
 // asking.
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlertTriangle, Check, CircleAlert, LoaderCircle, Plus, Send, ShieldCheck, Sparkles, Square, Trash2, Undo2 } from 'lucide-vue-next'
 import { aiModelLabel, aiModelOptions, aiProviderOf, aiProviders, useAi, type AiDone, type AiStatus, type AiTable, type AiUsage, type FlowSettingChange } from '~/composables/useAi'
@@ -20,7 +20,7 @@ import Select from '~/components/ui/Select.vue'
 import AiSpeaker from '~/components/ui/AiSpeaker.vue'
 import JumpToBottom from '~/components/agent/JumpToBottom.vue'
 import { isEndKey, onWayBack, useStickToBottom } from '~/composables/useStickToBottom'
-import { nodeOfCall } from '~/composables/assistantDraft'
+import { canvasKinds, nodeOfCall } from '~/composables/assistantDraft'
 import type { AssistantTurn } from '~/composables/useAssistantSketch'
 
 const props = defineProps<{
@@ -34,8 +34,8 @@ const props = defineProps<{
   snapshot: () => string
   /** The editor's id counters. */
   counters: () => Record<string, number>
-  /** This node is on the canvas, or drawn there by the turn that goes on. */
-  onCanvas: (id: string) => boolean
+  /** What this node of the canvas is (`canvasNodeKind`), or `drawn` by the turn that goes on; null: there is none. */
+  nodeKind: (id: string) => string | null
 }>()
 const emit = defineEmits<{
   (e: 'apply', change: { definition: string; touched: string[] }): void
@@ -327,11 +327,27 @@ function settingLine(c: FlowSettingChange): string {
   return t('flowAssistant.settingLine', { node: c.node, key: c.key ?? '', before: settingValue(c.before), after: settingValue(c.after) })
 }
 
-/** The node a line speaks of, when it can be shown. */
-function shownNode(s: Step): string | null {
+/** Still at work, or waiting for the person to choose: what it speaks of is what is drawn. */
+const undecided = (turn: Turn) => turn.outcome === 'pending' || (turn.streaming && !turn.outcome)
+/** The nodes each turn left behind it: those of its version once applied, else those there were. A conversation
+    read again does not know which it was, and shows none. */
+const leftBy = computed(() => new Map(turns.value.flatMap((turn) => {
+  const canvas = undecided(turn) ? undefined : turn.outcome === 'applied' ? turn.change?.definition : turn.sent
+  return canvas ? [[turn, canvasKinds(canvas)] as const] : []
+})))
+/** The node a line speaks of, when it can be shown: that one, not another that has its name now. */
+function shownNode(turn: Turn, s: Step): string | null {
   const id = nodeOfCall(s)
-  return id && props.onCanvas(id) ? id : null
+  const now = id && props.nodeKind(id)
+  return now && (undecided(turn) || leftBy.value.get(turn)?.get(id) === now) ? id : null
 }
+// the line under the pointer or the focus. A line can stop being a button under them, and not every browser says
+// that they have left it: with its node gone the line is let go, and does not light it if it comes back
+const line = shallowRef<{ turn: Turn; step: Step } | null>(null)
+watch(() => line.value && shownNode(line.value.turn, line.value.step), (id) => {
+  emit('point', id)
+  if (!id) line.value = null
+})
 onBeforeUnmount(() => emit('working', null))
 
 function stepLabel(s: Step): string {
@@ -421,15 +437,15 @@ function stepLabel(s: Step): string {
                 <CircleAlert v-else-if="s.state === 'error'" :size="12" class="fa-ico" />
                 <Check v-else :size="12" class="fa-ico" />
                 <button
-                  v-if="shownNode(s)"
+                  v-if="shownNode(turn, s)"
                   class="fa-where"
                   type="button"
-                  :title="$t('assistantWork.show', { name: shownNode(s) })"
-                  @pointerenter="emit('point', shownNode(s))"
-                  @pointerleave="emit('point', null)"
-                  @focus="emit('point', shownNode(s))"
-                  @blur="emit('point', null)"
-                  @click="emit('reveal', shownNode(s)!)"
+                  :title="$t('assistantWork.show', { name: shownNode(turn, s) })"
+                  @pointerenter="line = { turn, step: s }"
+                  @pointerleave="line = null"
+                  @focus="line = { turn, step: s }"
+                  @blur="line = null"
+                  @click="emit('reveal', shownNode(turn, s)!)"
                 >{{ stepLabel(s) }}</button>
                 <span v-else>{{ stepLabel(s) }}</span>
                 <button

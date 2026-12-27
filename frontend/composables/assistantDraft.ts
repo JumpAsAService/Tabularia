@@ -54,12 +54,16 @@ export interface AssistantDraft {
   /** nodes and edges of the canvas that will go */
   gone: Set<string>
   cut: Set<string>
+  /** of those that will go, the nodes a drawn step already stands on, and their edges */
+  covered: Set<string>
   /** where it is working, or was a moment ago */
   at: string | null
 }
 
 const STEP_X = 230
 const STEP_Y = 150
+/** Nearer than this two cards touch. */
+const CARD = { width: 200, height: 90 }
 
 /** (x, y), moved down until no top-level node sits there: `free_position` of the gateway. */
 export function freePlace(taken: { x: number; y: number }[], x: number, y: number): { x: number; y: number } {
@@ -78,7 +82,7 @@ export function readCanvas(text: string): SentCanvas {
 
 export function assistantDraft(canvas: SentCanvas, calls: readonly DraftCall[]): AssistantDraft {
   const out: AssistantDraft = {
-    sketches: [], links: [], beats: new Map(), changed: new Set(), warned: new Set(), gone: new Set(), cut: new Set(), at: null,
+    sketches: [], links: [], beats: new Map(), changed: new Set(), warned: new Set(), gone: new Set(), cut: new Set(), covered: new Set(), at: null,
   }
   const nodes = canvas.nodes.map((n) => ({ ...n }))
   const real = new Set(nodes.map((n) => n.id))
@@ -198,8 +202,22 @@ export function assistantDraft(canvas: SentCanvas, calls: readonly DraftCall[]):
       }
     }
   }
+  // a step taken away and another put in its place: the two cannot be read one over the other
+  for (const n of canvas.nodes) {
+    if (!out.gone.has(n.id) || n.parentNode) continue
+    const { x = 0, y = 0 } = n.position ?? {}
+    if (!out.sketches.some((s) => !s.broken && Math.abs(s.x - x) < CARD.width && Math.abs(s.y - y) < CARD.height)) continue
+    out.covered.add(n.id)
+    for (const e of canvas.edges) if (e.source === n.id || e.target === n.id) out.covered.add(e.id)
+  }
   return out
 }
+
+/** What a node is, to tell it from another that has taken its name: a turn that was not applied leaves its names to the next. */
+export const canvasNodeKind = (n: { type?: string; data?: any }) => `${n.type ?? ''} ${n.data?.opType ?? ''}`
+
+/** The nodes of a canvas, each with what it is. */
+export const canvasKinds = (definition: string) => new Map(readCanvas(definition).nodes.map((n) => [n.id, canvasNodeKind(n)]))
 
 /** The node a line of the assistant's list speaks of. */
 export function nodeOfCall(call: Pick<DraftCall, 'name' | 'args' | 'node'>): string | null {

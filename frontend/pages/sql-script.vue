@@ -550,17 +550,21 @@ function backToMine() {
 }
 
 // The versions are at the end of a long column, the code at its beginning: while a version is
-// looked at (or was just restored) the code comes beside them, and stays there until the page is
-// scrolled back to where it stands.
+// looked at (or was just restored) the code comes beside them with its result, which would else run
+// on out of sight, and both stay there until the page is scrolled back to where they stand.
 const desk = ref<HTMLElement | null>(null)
 const deskPlace = ref<HTMLElement | null>(null)
 const beside = ref(false)
+/** The column as tall as it was: beside the versions the result is cut to the window, and a page that
+ *  got shorter would take them from under the pointer. */
+const mainTall = ref(0)
 let placeSeen: IntersectionObserver | null = null
 function bringDesk() {
   const place = deskPlace.value
   if (!place || place.getBoundingClientRect().top >= DESK_TOP) return
   const comes = !beside.value
   if (comes) {
+    mainTall.value = desk.value?.parentElement?.offsetHeight ?? 0
     beside.value = true
     placeSeen = new IntersectionObserver(([e]) => { if (e!.isIntersecting) releaseDesk() }, { rootMargin: `-${DESK_TOP}px 0px 0px` })
     placeSeen.observe(place)
@@ -569,7 +573,7 @@ function bringDesk() {
     const el = desk.value
     if (!el) return
     // one column (a narrow window): nothing to stand beside, the page goes to the code
-    if (el.getBoundingClientRect().bottom < DESK_TOP * 2) {
+    if (el.getBoundingClientRect().top < 0) {
       releaseDesk()
       window.scrollTo({ top: window.scrollY + place.getBoundingClientRect().top - DESK_TOP, behavior: byHand() ? 'smooth' : 'auto' })
     } else if (comes && byHand()) {
@@ -581,6 +585,7 @@ function releaseDesk() {
   placeSeen?.disconnect()
   placeSeen = null
   beside.value = false
+  mainTall.value = 0
 }
 
 async function restore(version: number) {
@@ -707,7 +712,7 @@ watch(() => route.query.id, (id) => {
     <SkeletonRows v-else-if="loading" :rows="5" />
 
     <div v-else class="work">
-      <section class="main">
+      <section class="main" :style="mainTall ? { minHeight: `${mainTall}px` } : undefined">
         <p v-if="cannotRun" class="note small" role="note">
           {{ foreignConnection?.name ? $t('sqlScript.cannotRun', { name: foreignConnection.name }) : $t('sqlScript.connectionGoneNote') }}
         </p>
@@ -731,37 +736,37 @@ watch(() => route.query.id, (id) => {
             </SqlEditor>
           </div>
           <p class="muted small keys">{{ $t('sqlScript.keys') }}</p>
-        </div>
 
-        <div class="card result" :class="{ old: !!result && !running && !!outdated }" aria-live="polite">
-          <RunLine :on="running" :failed="!!runError" :stopped="halted" />
-          <h2><Table2 :size="15" /> {{ $t('sqlScript.result') }}
-            <span v-if="running" class="muted small rline">
-              <RunClock :key="runSince" :since="runSince" /><span class="sr-only">{{ $t('runNow.running') }}</span>
-            </span>
-            <span v-else-if="resultLine && !outdated && !runError" class="muted small rline arrived"><CopyMark done :size="13" class="rok" />{{ resultLine }}</span>
-            <span v-if="result && !runError" class="exports">
-              <button type="button" class="mini" :disabled="running || !!exporting || cannotRun" :title="$t('sqlScript.exportCsvTitle')" @click="exportResult('csv')">
-                <LoaderCircle v-if="exporting === 'csv'" :size="12" class="spin" /><Download v-else :size="12" /> CSV
-              </button>
-              <button type="button" class="mini" :disabled="running || !!exporting || cannotRun" :title="$t('sqlScript.exportExcelTitle')" @click="exportResult('xlsx')">
-                <LoaderCircle v-if="exporting === 'xlsx'" :size="12" class="spin" /><FileSpreadsheet v-else :size="12" /> Excel
-              </button>
-            </span>
-          </h2>
-          <template v-if="result && !running && outdated">
-            <p v-if="runError" class="refused" role="alert"><CircleX :size="15" aria-hidden="true" /><span>{{ runError }}</span></p>
-            <p class="oldnote"><TriangleAlert :size="13" aria-hidden="true" />{{ $t(outdated === 'failed' ? 'runNow.oldFailed' : 'runNow.oldStopped', { when: resultWhen }) }} · {{ resultLine }}</p>
-          </template>
-          <DataGrid
-            v-if="running || result || runError"
-            :result="result"
-            :loading="running"
-            :stale="running && !!result"
-            :error="result ? '' : runError"
-            sortable="whole"
-          />
-          <p v-else class="muted small">{{ $t('sqlScript.noResult') }}</p>
+          <div class="card result" :class="{ old: !!result && !running && !!outdated }" aria-live="polite">
+            <RunLine :on="running" :failed="!!runError" :stopped="halted" />
+            <h2><Table2 :size="15" /> {{ $t('sqlScript.result') }}
+              <span v-if="running" class="muted small rline">
+                <RunClock :key="runSince" :since="runSince" /><span class="sr-only">{{ $t('runNow.running') }}</span>
+              </span>
+              <span v-else-if="resultLine && !outdated && !runError" class="muted small rline arrived"><CopyMark done :size="13" class="rok" />{{ resultLine }}</span>
+              <span v-if="result && !runError" class="exports">
+                <button type="button" class="mini" :disabled="running || !!exporting || cannotRun" :title="$t('sqlScript.exportCsvTitle')" @click="exportResult('csv')">
+                  <LoaderCircle v-if="exporting === 'csv'" :size="12" class="spin" /><Download v-else :size="12" /> CSV
+                </button>
+                <button type="button" class="mini" :disabled="running || !!exporting || cannotRun" :title="$t('sqlScript.exportExcelTitle')" @click="exportResult('xlsx')">
+                  <LoaderCircle v-if="exporting === 'xlsx'" :size="12" class="spin" /><FileSpreadsheet v-else :size="12" /> Excel
+                </button>
+              </span>
+            </h2>
+            <template v-if="result && !running && outdated">
+              <p v-if="runError" class="refused" role="alert"><CircleX :size="15" aria-hidden="true" /><span>{{ runError }}</span></p>
+              <p class="oldnote"><TriangleAlert :size="13" aria-hidden="true" />{{ $t(outdated === 'failed' ? 'runNow.oldFailed' : 'runNow.oldStopped', { when: resultWhen }) }} · {{ resultLine }}</p>
+            </template>
+            <DataGrid
+              v-if="running || result || runError"
+              :result="result"
+              :loading="running"
+              :stale="running && !!result"
+              :error="result ? '' : runError"
+              sortable="whole"
+            />
+            <p v-else class="muted small">{{ $t('sqlScript.noResult') }}</p>
+          </div>
         </div>
       </section>
 
@@ -971,10 +976,15 @@ watch(() => route.query.id, (id) => {
 .keys { margin: -4px 0 0; }
 .desk-place { margin-bottom: -10px; } /* takes no room: only where the code stands */
 .desk { display: flex; flex-direction: column; gap: 10px; }
-.desk.beside { position: sticky; top: 62px; z-index: 5; }
-/* nothing of the results shows over it, or through its line of keys */
+/* the code and its result in one window: the result has what the code leaves, and scrolls in it */
+.desk.beside { position: sticky; top: 62px; z-index: 5; max-height: calc(100vh - 86px); }
+.desk.beside > .keys { flex: none; }
+.desk.beside > .editor { flex: 0 1 auto; min-height: 220px; }
+.desk.beside > .result { flex: 0 1000 auto; min-height: 160px; }
+.desk.beside > .result > :not(.refused, .datagrid) { flex: none; }
+.desk.beside .refused { min-height: 42px; overflow-y: auto; }
+/* the notes over the code pass behind it */
 .desk.beside::before { content: ''; position: absolute; inset: -10px 0 auto; height: 10px; background: var(--bg); }
-.desk.beside .keys { visibility: hidden; }
 .desk.beside .editor { box-shadow: var(--shadow-2); }
 .rline { font-weight: 400; display: inline-flex; align-items: center; gap: 5px; }
 .rok { flex: none; color: var(--accent-2); }

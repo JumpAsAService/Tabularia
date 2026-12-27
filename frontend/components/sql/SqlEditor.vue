@@ -62,7 +62,7 @@ function insert(text: string) {
 // the lines sent light up; the line an error names stays marked until the SQL changes
 let lit: Monaco.editor.IEditorDecorationsCollection | null = null
 let failed: Monaco.editor.IEditorDecorationsCollection | null = null
-let sent: { text: string; line: number; version: number } | null = null
+let sent: { text: string; line: number; model: Monaco.editor.ITextModel; version: number } | null = null
 let litTimer: ReturnType<typeof setTimeout> | undefined
 
 function marks(from: number, to: number, kind: string): Monaco.editor.IModelDeltaDecoration[] {
@@ -78,7 +78,7 @@ function flash() {
   const from = some ? sel.startLineNumber : 1
   const to = !some ? model.getLineCount()
     : sel.endColumn === 1 && sel.endLineNumber > from ? sel.endLineNumber - 1 : sel.endLineNumber
-  sent = { text: runText(), line: from, version: model.getVersionId() }
+  sent = { text: runText(), line: from, model, version: model.getVersionId() }
   failed?.clear()
   lit?.clear()
   lit = editor.createDecorationsCollection(marks(from, to, 'sql-ran'))
@@ -86,10 +86,11 @@ function flash() {
   litTimer = setTimeout(() => lit?.clear(), 450)
 }
 
-/** Marks the line the error of the last run names, if the SQL is still the one sent. */
+/** Marks the line the error of the last run names, if the SQL is still the one sent: not one's own
+ *  text for the error of a version, nor the other way round. */
 function markError(message: string) {
   const model = editor?.getModel()
-  if (!editor || !model || !sent || model.getVersionId() !== sent.version) return
+  if (!editor || !model || !sent || model !== sent.model || model.getVersionId() !== sent.version) return
   const line = errorLine(message, sent.text, sent.line)
   if (line == null) return
   lit?.clear()
@@ -254,6 +255,8 @@ function look(version: { sql: string }, was?: Was) {
     : kept?.has(line) ? was.lines.get(kept.get(line)!) : undefined)
   light.hold(from, was)
   light.glide(from, (line) => ownPlace(was, before?.shared, line), (line) => was.between.has(line))
+  // nothing of what it changes is in view: it would look the same as before
+  if (!light.sees()) go(1)
 }
 
 /** Back to one's own SQL, as it was left. */

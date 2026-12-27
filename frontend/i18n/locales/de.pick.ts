@@ -18,6 +18,7 @@ export default {
     withMore: 'und ein weiteres | und {n} weitere',
     moved: '{n} Objekt nach „{folder}“ verschoben | {n} Objekte nach „{folder}“ verschoben',
     notMoved: '{names} ist noch hier: {why} | {n} sind noch hier ({names}): {why}',
+    notMovedIn: '{names} ist noch in „{folder}“: {why} | {n} sind noch in „{folder}“ ({names}): {why}',
     goingMany: '{n} wird gelöscht | {n} werden gelöscht',
     undoLast: 'Letztes rückgängig | Die letzten {n} rückgängig',
     notDeleted: '{names} wurde nicht gelöscht: {why} | {n} wurden nicht gelöscht ({names}): {why}',
@@ -30,4 +31,6 @@ export default {
     shiftX: 'Umschalt+X',
     key: 'Wählt die Zeile aus, oder alle bis zu dieser',
   },
+  // the guided tour on a page that is slow to come (components/tour/TourHost.vue)
+  tourWait: { coming: 'die Seite wird geladen' },
 }

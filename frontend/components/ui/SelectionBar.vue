@@ -2,7 +2,7 @@
 // What is picked in a list, and what can be done with it: a bar that comes up at the foot of the
 // page while something is. How many, then the list's own commands (the slot), then the way out.
 // From the keyboard it is there at once. It steps aside while the picked rows are in the hand.
-import { ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { X } from 'lucide-vue-next'
 import { byHand } from '~/composables/lastPress'
 
@@ -19,6 +19,11 @@ watch(() => props.count, (now, was) => {
   // the number goes the way it changes: up when one more is picked
   if (was && hand.value) num.value?.animate([{ transform: `translateY(${now > was ? 8 : -8}px)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 160, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' })
 }, { flush: 'pre' })
+// said to the page: where the window has no room for both, the notices stand above the bar (the style below)
+const tell = () => { document.documentElement.toggleAttribute('data-selbar', props.count > 0) }
+onMounted(tell)
+watch(() => props.count > 0, tell)
+onBeforeUnmount(() => document.documentElement.removeAttribute('data-selbar'))
 </script>
 
 <template>
@@ -78,4 +83,12 @@ watch(() => props.count, (now, was) => {
   .selbar-leave-to { transform: none; }
   :global(html[data-rowdrag] .selbar) { transform: none; }
 }
+</style>
+<style>
+/* the bar is 48px tall and stands in the middle, the notices take 448px at the right: they would lie on its commands */
+@media (max-width: 1240px) {
+  .toasts { transition: translate var(--dur-3) var(--ease-out); }
+  html[data-selbar] .toasts { translate: 0 calc(-38px - max(18px, env(safe-area-inset-bottom))); }
+}
+@media (max-width: 1240px) and (prefers-reduced-motion: reduce) { .toasts { transition: none; } }
 </style>

@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { compareParams, compareState, hasAiComment, snapAt, stepAt, sweepEase } from '../composables/reportCompare.ts'
+import { atEdge, compareParams, compareState, drawingStore, hasAiComment, snapAt, stepAt, sweepEase } from '../composables/reportCompare.ts'
 
 const table = (id, columns) => ({ id, type: 'table', columns })
 const def = (items, parameters = [], header = []) => ({
@@ -63,4 +63,39 @@ test('the viewer: a reading view, a restore that wipes only once accepted, a dra
   const over = read('../components/report/ReportCompare.vue')
   assert.match(over, /<div v-if="drawing" class="then" inert/)
   assert.match(over, /prefers-reduced-motion: reduce/)
+})
+
+test('the drawings of the versions are good for one reading of today’s pages', () => {
+  const store = drawingStore()
+  store.of(1000).set('v1', 'drawn')
+  assert.equal(store.of(1000).get('v1'), 'drawn')
+  assert.equal(store.of(2000).get('v1'), undefined)
+  store.of(2000).set('v1', 'again')
+  store.clear()
+  assert.equal(store.of(2000).size, 0)
+  assert.match(read('../composables/useReportCompare.ts'), /const kept = store\.of\(today\.readAt\)/)
+})
+
+test('a line on an edge is brought back for another version', () => {
+  assert.equal(atEdge(0), true)
+  assert.equal(atEdge(1), true)
+  assert.equal(atEdge(0.5), false)
+  assert.match(read('../components/report/ReportCompare.vue'), /if \(line\.value && atEdge\(at\.value\)\) go\(0\.5, SWEEP_MS\)/)
+})
+
+test('only its own render leaves a comparison on, and the two sides answer the same question', () => {
+  const page = read('../pages/report.vue')
+  assert.match(page, /if \(!forCompare\) compare\.end\(\)/)
+  assert.equal(page.match(/renderScreen\(undefined, true\)/g).length, 2)
+  assert.match(page, /!busy\.value[\s\S]{0,120}JSON\.stringify\(applied\.value\) === JSON\.stringify\(toParams\(chosen\.value\)\)/)
+  // saved elsewhere: the report is read again before «today» is compared
+  assert.match(page, /async todayIsFresh\(\) \{\s*\n\s*await catchUp\(\)/)
+})
+
+test('a dialog opened over the drawer takes Esc alone; «Compare» is not offered without room', () => {
+  assert.match(read('../composables/useDialogA11y.ts'), /opts\.modal\?\.\(\) === false && \[\.\.\.openDialogs\]\.pop\(\) !== self\) return/)
+  const page = read('../pages/report.vue')
+  // after the rule that shows the row's buttons, or it loses to it
+  assert.ok(page.indexOf('.vacts .cmpbtn { display: none; }') > page.indexOf('.vacts .mini { display: inline-flex'))
+  assert.match(page, /if \(e\.detail > 1\) return/)
 })

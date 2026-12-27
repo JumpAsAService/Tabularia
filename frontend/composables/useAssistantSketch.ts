@@ -86,17 +86,18 @@ export function useAssistantSketch(flow: VueFlowStore, root: Ref<HTMLElement | n
 
   // ── on the canvas' own elements ──
   const cardOf = (id: string) => root.value?.querySelector<HTMLElement>(`.vue-flow__node[data-id="${CSS.escape(id)}"] :is(.node, .foreach-box)`)
-  function mark(of: string, ids: ReadonlySet<string> | undefined, as: string) {
+  function mark(of: string, ids: ReadonlySet<string> | undefined, as: string, covered: ReadonlySet<string> | undefined) {
     for (const el of root.value?.querySelectorAll<HTMLElement>(`${of}[data-ask]`) ?? []) if (!ids?.has(el.dataset.id ?? '')) delete el.dataset.ask
     for (const id of ids ?? []) {
       const el = root.value?.querySelector<HTMLElement>(`${of}[data-id="${CSS.escape(id)}"]`)
-      if (el && el.dataset.ask !== as) el.dataset.ask = as
+      const now = covered?.has(id) ? 'covered' : as
+      if (el && el.dataset.ask !== now) el.dataset.ask = now
     }
   }
   const shaken = new Set<string>()
   watch(draft, (now) => void nextTick(() => {
-    mark('.vue-flow__node', now?.gone, 'gone')
-    mark('.vue-flow__edge', now?.cut, 'cut')
+    mark('.vue-flow__node', now?.gone, 'gone', now?.covered)
+    mark('.vue-flow__edge', now?.cut, 'cut', now?.covered)
     if (!now) return shaken.clear()
     for (const [id, beat] of now.beats) {
       if (beat.state !== 'error' || shaken.has(beat.call)) continue
@@ -141,7 +142,7 @@ export function useAssistantSketch(flow: VueFlowStore, root: Ref<HTMLElement | n
     }
     if (moves.length) act.slide(moves)
     landing.value = {
-      draft: { ...from, sketches: mine, links: from.links.filter((l) => l.state !== 'broken'), beats: new Map(), changed: new Set(), warned: new Set(), gone: new Set(), cut: new Set(), at: null },
+      draft: { ...from, sketches: mine, links: from.links.filter((l) => l.state !== 'broken'), beats: new Map(), changed: new Set(), warned: new Set(), gone: new Set(), cut: new Set(), covered: new Set(), at: null },
       late: wait, on: false,
     }
     // each card is held as it is drawn, before it has been seen, and let go once Vue Flow has measured them all

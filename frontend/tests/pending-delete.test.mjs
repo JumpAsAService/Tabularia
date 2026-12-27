@@ -85,8 +85,9 @@ test('a report or dashboard someone outside opens is not deleted without a quest
 test('the wiring: hidden rows, the hidden tab, the sign-out', () => {
   const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
   const pending = read('composables/pendingDelete.ts')
-  assert.match(pending, /visibilityState === 'hidden'\) queue\.flush\(true\)/)
-  assert.match(pending, /keepalive: leaving/)
+  assert.match(pending, /visibilityState === 'hidden'\) sendAll\(\)/)
+  assert.match(pending, /function sendAll\(\) \{\n\s*turn\.rush\(\)\n\s*return queue\.flush\(true\)/)
+  assert.match(pending, /keepalive: true/)
   assert.match(read('components/ProjectBrowser.vue'), /out\.filter\(\(r\) => !isDeleting\(/)
   assert.match(read('composables/useAuth.ts'), /await flushPendingDeletes\(\)[\s\S]*auth\/logout/)
 })
