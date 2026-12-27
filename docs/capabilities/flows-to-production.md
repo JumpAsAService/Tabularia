@@ -64,6 +64,8 @@ A **test** is a small example the flow must get right. It holds:
 
 The **Tests** panel under the canvas runs them on the draft in seconds. **Publish** runs them all
 first: if one fails, the draft is not published, and the dialog says which test failed and why.
+Each node checked carries a mark on the canvas: green for a moment, or a red cross that says which
+rule was not met and opens the test, and stays until the node or one before it changes.
 An administrator may publish all the same with a reason, which is kept on the version and in the
 audit log.
 

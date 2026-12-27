@@ -46,6 +46,12 @@ and the last), Enter opens, Backspace or Alt+↑ goes up a folder, **F2** or `r`
 at once, with six seconds to **Undo**; [the rest asks first](capabilities/trash.md#deleting)),
 the space bar opens a quick look, `h` opens and closes a flow's run history, `n` opens **New**; each folder is
 a step of the browser's history.
+
+**Several rows at once.** Under the pointer a row's icon becomes a box; Shift takes the rows in
+between. From the keyboard it is `x`, and **Shift+X** for a range; on a phone, **Select** in the
+row's menu. A bar says how many are picked and offers **Move** and **Delete**; dragging one of them
+onto a folder takes them all. A move ends in one notice with one **Undo**.
+
 A datasource opens in a side panel with its columns, its first rows and its contract, and
 leads on to the Viewer or to a new flow that starts from it (Ctrl/⌘ or the middle click
 opens it in the Viewer, in a new tab).

@@ -189,7 +189,8 @@ other flows, the Viewer and the assistant can read.
 
 **Create** the first time, then **Save** (Ctrl+S): a save that changes the SQL, the
 engine, the connection or the datasource is a new version. **Versions** on the side lists them; *View*
-shows an older one read-only, *Restore* makes it the newest. Old versions beyond
+shows an older one read-only, against your own text: the lines it adds are green, those only your text has
+are red, and the arrows go from one difference to the next. *Restore* makes it the newest. Old versions beyond
 `ORCHESTRATOR__VERSIONS_KEPT` are pruned, the current one never.
 
 | On the script's folder | You can |

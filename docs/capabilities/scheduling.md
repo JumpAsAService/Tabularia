@@ -35,7 +35,17 @@ compaction are scheduled as cells of a flow group.
 Each opens the same dialog: the cron expression, its meaning in words as you type
 («At 06:30, Monday through Friday»), four presets («Every 15 min», «Every hour»,
 «Every night (03:00)», «Every Monday (06:00)») and the time zone the times are read in.
-**Disable** removes the schedule. For a flow the dialog also has:
+**Disable** removes the schedule.
+
+Under the expression there is **its week**, seven days by twenty-four hours: in grey what is
+planned already (the flows and datasources you may see), in colour this schedule. A launch that
+fires once a day is a column: drag it, a quarter of an hour at a time, or click an hour; the label
+above it says how many other launches are in that hour, and turns to a warning when the hour is
+crowded. A click on a day's name takes the day out or puts it back. The expression and its words
+follow. From the keyboard, the column takes the arrows. An expression with a day of the month or a
+month has no week: the field and the words are all there is.
+
+For a flow the dialog also has:
 
 - **Engine for scheduled runs**: the production engine; «same as development» by
   default. Flow groups run their flows on it too.
@@ -43,9 +53,9 @@ Each opens the same dialog: the cron expression, its meaning in words as you typ
   scheduled run fails after one that succeeded, once for as long as the flow stays
   broken; runs started by hand never send it.
 
-![The schedule dialog of the flow Top 20 Products by Revenue: cron 30 5 * * *, At 05:30, the presets, the engine for scheduled runs and the failure notice to data-team@example.com](../media/guide/scheduling/schedule-dialog.png)
+![The schedule dialog of the flow Top 20 Products by Revenue: cron 30 5 * * *, At 05:30, the presets, the week with a column at half past five on every day, and the engine for scheduled runs](../media/guide/scheduling/schedule-dialog.png)
 
-*The dialog of a flow, as in step 2 of the example below: cron `30 5 * * *`, the production engine, and **Tell me if it fails** with an address and an SMTP connection.*
+*The dialog of a flow of the example below: cron `30 5 * * *`, its week over the two other launches planned, and the production engine. **Tell me if it fails** comes under it once there is an SMTP connection.*
 
 A flow can be scheduled only when it has something to run (an Output, a refresh or a
 run-flow node), a flow group when it has at least one cell, a saved script when it has
@@ -142,7 +152,8 @@ machines' clocks must agree within `ORCHESTRATOR__DEAD_AFTER_SECONDS`.
 The **Flows** tab shows the **Schedule load**: a day-by-hour heat map of the flows and
 datasource imports scheduled over the next days, with the minutes where more jobs start
 together than the workers can carry (`SCHEDULING__WORKER_CAPACITY`). Spread the crowded
-ones by a few minutes: `5 3 * * *` instead of `0 3 * * *`.
+ones by a few minutes: `5 3 * * *` instead of `0 3 * * *`. The dialog of a schedule shows the same
+week while you choose the time.
 
 ## Example: a nightly chain with the sample data
 

@@ -63,7 +63,29 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 - **The assistant keeps working while you are elsewhere.** A ring in the bar says when the answer is ready or
   waits for you; scrolling up to read is no longer pulled back down.
 - **The lineage is a map you travel.** The graph is read once, so centre, direction and depth answer at once;
-  a double click recentres, and the map says when it was read.
+  a double click recentres, and the map says when it was read. A count of the health line («3 failed») is a
+  button that frames those objects and walks through them; on stale data the panel names the flows to run
+  again and the sources that changed, and **Show where it comes from** lights the way from the source.
+- **A schedule is seen, and moved by hand.** Under the cron expression there is its week, hour by hour, over
+  what is planned already: a daily launch is dragged to another time, a day is taken out with a click, and the
+  expression rewrites itself. It says how many other launches share the hour, and when the hour is crowded.
+- **Several rows of Explore at once.** A row's icon is its box under the pointer (**x** from the keyboard,
+  Shift for a range, «Select» in the menu on a phone); a bar offers **Move** and **Delete**, the rows picked
+  are dragged onto a folder as a pile, and one **Undo** takes back the whole move.
+- **An old version is compared before it is restored.** On a report, **Compare** draws the version with today's
+  data under a line that is pulled across the page. In a SQL script, **View** colours the lines that a version
+  adds and those it lacks, with arrows from one difference to the next, and so does a proposal of the assistant.
+- **The flow assistant works on the canvas.** Each step it tries appears as an outline in the place it will
+  have; a refused one goes away, and at the end the outlines become nodes. Stop leaves the flow as it was.
+- **The tests of a flow answer on the nodes they check**, with a mark that says how many failed and opens the
+  test; it stays until the node, or one before it, changes.
+- **Choices show what they do.** The kind of a join and the write mode of an output play a small example on a
+  few rows; the kinds of join are now in the five languages. Under the Viewer's filters a bar says how many
+  rows they leave.
+- **Nothing jumps.** A dashboard grows to the full screen tile by tile, and asking for its PDF no longer moves
+  it; a chart that changes kind keeps the old drawing, dimmed, until the new numbers are there; a dialog grows
+  with its fields; the guided tour's light travels from step to step. In «Reorder columns» and in a sort the
+  real row is taken in hand (arrows and Shift+arrow from the keyboard), and so is a widget of the Home.
 
 ## 1.5.5 «Augustus» — 2026-12-24
 

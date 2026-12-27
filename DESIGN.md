@@ -362,8 +362,22 @@ Overlays arrive and leave instead of popping, through shared CSS transitions in 
 | A dashboard's new numbers | marks and value axis together, frame by frame (250ms; a first drawing grows, 350ms); not past 300 points or four charts | `dashboardMorph.ts` |
 | A tile grown to the window | from its place (220ms) and back (150ms) | `dashboardExpand.ts` |
 | Lineage recentred | what stays slides with the camera (300ms), the new comes out of its neighbour | `lineageTravel.ts` |
+| Lineage pointed at | the objects of a count light and the rest dims (120ms); a light goes down the way from the source to the stale object | `lineageFocus.ts`, `lineageEvidence.ts` |
+| A row, a widget in the hand | the real one rises and stays under the pointer, the others make room (200ms); it settles with a spring that has the hand's speed (300ms), a widget glides to its place (180ms); Esc takes it home | `handSort.ts`, `homeHand.ts` |
+| Several rows in the hand | they gather under it as a pile with their number, and go back if it is left nowhere | `rowGroup.ts`, `rowDrag.ts` |
+| A dashboard to the full screen | each tile from where it was to its place (280ms) and back (200ms); the browser's own full screen comes after | `dashboardWall.ts` |
+| A chart that changes kind | the old drawing stays, dimmed, until the answer; the new one is born from its own zero | `chartSnapshot.ts` |
+| A dialog whose fields change | its box grows (220ms) or shortens (180ms) with what stays in it; only for the pointer | `dialogSize.ts` (`resizes`) |
+| The hour of a schedule | the column follows the hand by quarters of an hour, or goes to the new time (240ms) | `WeekStrip.vue`, `cronWeek.ts` |
+| The assistant's steps | outlines on the canvas, a light round the one being tried; they land as nodes one after another (180ms each) | `useAssistantSketch.ts` |
+| A flow's tests | a mark at the foot of each node checked, 40ms apart, then one red light to those that failed; green leaves after 4s | `useTestMarks.ts` |
+| A text beside another | the common lines slide to make room (220ms); after a restore the changed lines stay lit 1.6s | `textDiffLight.ts` |
+| A choice that acts on rows | a small example plays once and rests on the result | `choiceFigure.ts` |
+| The tour's light | the dark stays still, the light travels to the next anchor (320ms); if the page changes it closes and opens again there | `tourLight.ts` |
 
 The files are in `composables/`.
+
+`dialogSize.ts` animates the real height of the card (in «From database» the width too): the one exception, with a detail that opens under its row, to «`transform` and `opacity` only», because a translation would send the footer down and back. What the hand holds is written with `translate`, never through Vue, one write a frame. Nothing here runs at rest: a page nobody touches has no animation going.
 
 ## Components
 
@@ -420,7 +434,7 @@ One listener for the whole app (`components/ui/AppKeys.vue`, mounted in `app.vue
 
 **The palette** (`CommandPalette.vue`): Ctrl+K (⌘K on a Mac), from every page and from a field, except inside the code editor, where it starts the editor's own chords. Tab on an object lists what can be done with it, Ctrl/⌘+Enter opens in a new tab.
 
-**Elsewhere.** Ctrl/⌘+Z takes back a delete still waiting, on the page where it was made and outside fields. Alt+N or F8 reaches the newest toast. The space bar opens a quick look into a row of Explore, Flows or Datasources (Shift+Space steps into it). On a data grid `s` sorts where the grid can, `p` shows the columns' shapes, `/` finds a column in a table wider than its box. On a dashboard `e` grows the tile under the pointer or the focus.
+**Elsewhere.** Ctrl/⌘+Z takes back a delete still waiting, on the page where it was made and outside fields. Alt+N or F8 reaches the newest toast. The space bar opens a quick look into a row of Explore, Flows or Datasources (Shift+Space steps into it). On a data grid `s` sorts where the grid can, `p` shows the columns' shapes, `/` finds a column in a table wider than its box. On a dashboard `e` grows the tile under the pointer or the focus. In Explore `x` picks the row and Shift+X a range. In «Reorder columns» the arrows walk and Shift+arrow moves the column.
 
 **When they rest.** Never while typing (inputs, textareas, selects, contenteditable, Monaco, CodeMirror, `.nokey`, an ARIA textbox or combobox), never with Ctrl, ⌘ or Alt, never with a dialog, a menu or a Select open. They take the key in the capture phase, before the page's own handlers.
 

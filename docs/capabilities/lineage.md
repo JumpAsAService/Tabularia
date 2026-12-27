@@ -70,6 +70,18 @@ to the datasources the flow publishes and to the flows that read those (**Stale
 inherited**). The cure is to run the chain again, in order: a [flow
 group](flow-groups.md) does exactly that, on a schedule.
 
+The panel of a stale object says why: the flows to run again, and the sources that were refreshed
+after them, each with **Open**. **Show where it comes from** lights the way on the map, from the
+source to the object. The comparison is with the start of the flow's last run, so a source
+refreshed while the flow was running is listed too. Past 1,500 objects the cause is not looked for,
+and the panel says so.
+
+### From a count to the objects
+
+The counts of the health line («3 failed», «13 with old data»), the names upstream and downstream in the
+panel and the entries of the legend are buttons. Resting the pointer on one lights its objects and
+dims the rest; pressing a count frames them all, and the arrows go from one to the next («1 of 3»).
+
 ### What you may see
 
 The graph is built from the objects you may read. An object you may not read still

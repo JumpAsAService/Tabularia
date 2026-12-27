@@ -26,6 +26,10 @@ semantic model, and a data API or stream consumer that is not a draft still ask.
 many days an administrator can restore it. A deletion the server refuses (something still uses
 the object) puts the row back and says why.
 
+Several objects can be deleted together, in Explore ([several rows](../concepts.md#folders-and-permissions)):
+those nothing uses leave at once, with one **Undo**; the others are listed in one dialog that says
+who uses them.
+
 From that moment the object is deleted for everything in Tabularia: it is in no list, search or
 selector, its schedule does not run, a data API stops answering, a share link no longer opens,
 and its name is free in the folder. What pointed at it by its id (a flow group's cell that ran

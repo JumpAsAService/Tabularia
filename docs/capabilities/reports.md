@@ -470,8 +470,9 @@ The other buttons: **Copy API link** (the address a script downloads the report 
 with the values on screen that are not the defaults, so a default such as
 `{today-30}` keeps moving with the calendar, and the same as a Python or a curl
 example), the **versions** (every save; who may
-edit restores an older one, which becomes the newest), and **Edit**, which opens the
-designer for who may edit. A report that cannot be rendered says why in words: a value
+edit restores an older one, which becomes the newest; **Compare** draws it first with today's
+data, under a line that is pulled across the page: today on the left, that version on the right),
+and **Edit**, which opens the designer for who may edit. A report that cannot be rendered says why in words: a value
 that does not fit, a dataset you may not read, too much data, too many pages, the time
 limit.
 
