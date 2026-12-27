@@ -9,5 +9,12 @@ import lineage from '~/i18n/locales/it.lineage'
 import assist from '~/i18n/locales/it.assist'
 import camera from '~/i18n/locales/it.camera'
 import ribbon from '~/i18n/locales/it.ribbon'
+import work from '~/i18n/locales/it.work'
+import panels from '~/i18n/locales/it.panels'
+import view from '~/i18n/locales/it.view'
+import week from '~/i18n/locales/it.week'
+import read from '~/i18n/locales/it.read'
+import code from '~/i18n/locales/it.code'
+import pick from '~/i18n/locales/it.pick'
 
-export default { ...base, ...gen, ...shell, ...explore, ...canvas, ...grid, ...board, ...lineage, ...assist, ...camera, ...ribbon }
+export default { ...base, ...gen, ...shell, ...explore, ...canvas, ...grid, ...board, ...lineage, ...assist, ...camera, ...ribbon, ...work, ...panels, ...view, ...week, ...read, ...code, ...pick }
