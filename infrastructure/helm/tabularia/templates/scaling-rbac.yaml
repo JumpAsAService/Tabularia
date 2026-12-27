@@ -12,7 +12,8 @@ Kubernetes API. Every other pod keeps the chart's account, without a token.
   containers namespaces only.
 - Administration → Cluster (clusterView.enabled): the Role below, to read the pods,
   their metrics and the events of this namespace; the scripts' and containers' Roles
-  read theirs.
+  read theirs. With it, monitoring.extraNamespaces: a Role in each, to read the pods and
+  their metrics (Administration → Monitoring), without the events.
 - Administration → Settings (settingsRollout.enabled): the Roles below, to read the pods
   of this namespace (both accounts) and evict them (the orchestrator's only, which runs
   the rollout), one at a time, when a setting read at start changes (gateway
@@ -102,6 +103,39 @@ roleRef:
   name: {{ $full }}-cluster-view
 subjects:
   {{- include "tabularia.kubeApiSubjects" . | nindent 2 }}
+{{- /* the release's namespace in the name: two installations may measure the same database's */}}
+{{- $monitoring := printf "%s-monitoring-%s" $full .Release.Namespace }}
+{{- range (.Values.monitoring.extraNamespaces | default list | uniq) }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $monitoring }}
+  namespace: {{ . }}
+  labels:
+    {{- include "tabularia.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $monitoring }}
+  namespace: {{ . }}
+  labels:
+    {{- include "tabularia.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $monitoring }}
+subjects:
+  {{- include "tabularia.kubeApiSubjects" $ | nindent 2 }}
+{{- end }}
 {{- end }}
 {{- if .Values.settingsRollout.enabled }}
 {{- $full := include "tabularia.fullname" . }}

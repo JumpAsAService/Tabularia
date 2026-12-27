@@ -31,6 +31,22 @@ NOTE: networkPolicy is disabled. The engine API is reachable from any pod in the
 cluster, and the workers can connect anywhere the cluster can reach. See
 README.md → Known limits before going to production.
 {{- end }}
+{{- $m := .Values.monitoring }}
+{{- if or $m.enabled $m.queryUrl }}
+
+Administration → Monitoring reads {{ if $m.enabled }}the store of this release, "{{ include "tabularia.fullname" . }}-metrics-store"
+(volume {{ $m.storage.size }}, history {{ $m.retention }}); the first points show about a minute after it starts{{ else }}monitoring.queryUrl. That store must collect /metrics of the Services
+"{{ include "tabularia.fullname" . }}-metrics:9464" and "{{ include "tabularia.fullname" . }}-engine:{{ .Values.service.gatewayPort }}"{{ end }}.
+Memory and CPU need {{ if not .Values.clusterView.enabled }}clusterView.enabled, which is off, and {{ end }}metrics-server in the cluster.
+{{- else }}
+
+Administration → Monitoring keeps no history: set monitoring.enabled (one pod and one
+volume), or monitoring.queryUrl for a Prometheus you already run.
+{{- end }}
+{{- if and $m.extraNamespaces (not .Values.clusterView.enabled) }}
+
+NOTE: monitoring.extraNamespaces has no effect while clusterView.enabled is false.
+{{- end }}
 {{- if .Values.oidc.enabled }}
 
 NOTE: single sign-on is enabled. Admission is open by default — everyone the

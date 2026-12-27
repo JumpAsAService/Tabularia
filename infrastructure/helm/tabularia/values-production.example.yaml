@@ -115,7 +115,15 @@ previewWorker:
 
 frontend:
   replicaCount: 2
-  publicGrafanaUrl: https://grafana.example.com
+
+# The history behind Administration → Monitoring: one pod and one 2 GiB volume (it needs a
+# StorageClass, and metrics-server for memory and CPU). With a Prometheus of your own:
+# enabled: false and queryUrl: http://prometheus.monitoring:9090 (README → Administration →
+# Monitoring says what it must collect).
+monitoring:
+  enabled: true
+  # the namespaces of a database or a storage installed in this cluster, to measure them too
+  extraNamespaces: []
 
 ingress:
   enabled: true

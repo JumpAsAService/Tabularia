@@ -27,15 +27,26 @@ instance: the queues and keys have fixed names, and two installations sharing th
 each other's tasks. And one release per namespace: the namespaces of the users' code
 are named after the release's namespace.
 
-**Neither is the monitoring stack.** The compose file ships VictoriaMetrics,
-Grafana, cAdvisor, node-exporter and a Celery exporter for local work; in a
-cluster you almost certainly already run your own. Two things in the product
-depend on them, and both degrade quietly rather than breaking:
+**Neither are Grafana and the exporters** the compose file ships for local work
+(cAdvisor, node-exporter, a Celery exporter); in a cluster you almost certainly
+already run your own. The history behind Administration → Monitoring is the one part
+the chart can install, off by default. Two things in the product depend on them, and
+both degrade quietly rather than breaking:
 
-| Feature | Without monitoring | To restore it |
+| Feature | Without | To have it |
 |---|---|---|
 | RAM badge in the UI | disappears (`/system/memory` answers 404) | point `monitoring.nodeExporterUrl` at your node-exporter |
-| Monitoring tab (administrators and observers) | says there is no Grafana | set `frontend.publicGrafanaUrl`, and provision the dashboards yourself |
+| Administration → Monitoring (administrators and observers) | says what to do, and names the pages that need nothing | `monitoring.enabled`, or `monitoring.queryUrl` for a store you already run ([below](#administration--monitoring)) |
+
+## What the cluster needs
+
+| What | For | Without it |
+|---|---|---|
+| An ingress controller | the interface's address | reach it with `kubectl port-forward` |
+| A network plugin that enforces NetworkPolicy (Calico, Cilium…) | keeping the engine API and the users' code apart | the policies have no effect |
+| metrics-server | CPU and memory in Administration → Cluster and → Monitoring, and the CPU autoscalers | those figures are missing and those autoscalers do nothing; the rest works |
+| A StorageClass (the default one, or `monitoring.storage.storageClassName`) | the volume of `monitoring.enabled`, the only one this chart asks for | the store's pod stays *Pending*; nothing else waits for it |
+| KEDA | scaling the workers on their queues (`autoscaling.keda`) | use the CPU autoscalers |
 
 ## Building the images
 
@@ -159,7 +170,7 @@ the same image. What tells them apart is one variable, `APP__ROLE`.
 | Deployment | Role | What it does | Scale with |
 |---|---|---|---|
 | `…-gateway` | `api` | answers requests; the Ingress points here | `gateway.replicas`, or `gateway.autoscaling` |
-| `…-orchestrator` | `orchestrator` | fires the schedules, executes the flows, reconciles runs, cleans up; no Service, nothing calls it | `gateway.orchestrator.replicas` |
+| `…-orchestrator` | `orchestrator` | fires the schedules, executes the flows, reconciles runs, cleans up; nothing calls it, its only Service is the one of its metrics port | `gateway.orchestrator.replicas` |
 
 **Requests.** The gateway is a Go program (from 1.4.0) and uses every core its pod is
 given. Measured on 2 CPUs, one replica answers 7,600 requests a second on `/auth/me` and
@@ -207,6 +218,7 @@ itself, so one small pod is enough.
 | Gateway | freely | see above |
 | Orchestrator | freely | one is enough, a second is for failover; see above |
 | Beat | **no** | see above |
+| Metrics store (`monitoring.enabled`) | **no** | one pod, its volume belongs to one at a time |
 
 ### Autoscaling
 
@@ -466,8 +478,9 @@ whole site, which counts pages and assets and hurts an office behind one NAT.
 
 **The engine API** has no Ingress and must never get one. The NetworkPolicy (on
 by default; it needs a CNI that enforces it) admits only the gateway, the
-orchestrator and the workers, and every request must carry the gateway's
-internal token, derived from the Fernet key. Each role's environment also loses the
+orchestrator, the workers and the chart's metrics store, and every request but
+the health check and `/metrics` must carry the gateway's internal token, derived
+from the Fernet key. Each role's environment also loses the
 secrets it has no use for: the engine roles never see the session key or the metadata
 password, the gateway never sees the storage or warehouse keys ([Secrets](#secrets)
 lists them).
@@ -499,6 +512,56 @@ pod metrics and `list` events; the scripts' and containers' Roles read their pod
 metrics too. Nothing cluster-wide, no logs, no exec: for those, a Kubernetes client.
 CPU and memory need metrics-server in the cluster (most managed clusters have it;
 `minikube addons enable metrics-server`; on kind, docs/deploy/kind.md).
+
+## Administration → Monitoring
+
+The page shows memory, CPU, jobs, run durations, previews and storage, now and over the
+last 30 days. The runs come from PostgreSQL; the rest from a Prometheus-compatible store,
+which the gateway alone asks, with a fixed list of queries. Two ways to have one:
+
+- **The chart's**: `monitoring.enabled: true` installs VictoriaMetrics, one pod
+  (`<release>-tabularia-metrics-store`) with one volume. It needs a StorageClass.
+- **Yours**: leave `enabled` false and set `monitoring.queryUrl`, the address up to and not
+  including `/api/v1/` (`http://prometheus.monitoring:9090`). Both together are refused.
+
+```yaml
+monitoring:
+  enabled: true
+  extraNamespaces: [databases]   # optional: the namespace of a PostgreSQL, a MinIO, a ClickHouse
+```
+
+Memory and CPU come from metrics-server, read by the orchestrator with the rights of
+Administration → Cluster: without metrics-server or with `clusterView.enabled: false` those
+two charts stay empty, and the others work. These values:
+
+| Value | Default | What |
+|---|---|---|
+| `monitoring.enabled` | `false` | Install the store |
+| `monitoring.queryUrl` | empty | Or the address of yours. It is not kept as a secret: with a user and a password in it, only on networks you trust |
+| `monitoring.extraNamespaces` | `[]` | Other namespaces whose pods are measured. They must exist, and whoever installs the release must be able to create Roles there: one that reads the pods and their metrics, nothing else, for the gateway's and the orchestrator's accounts. No effect without `clusterView.enabled` |
+| `monitoring.scrapeInterval` | `30s` | How often the measures are collected, `1m` at most |
+| `monitoring.retention` | `30d` | How long they are kept; the page shows 30 days at most |
+| `monitoring.image.repository`, `.tag` | `victoriametrics/victoria-metrics`, `v1.158.0` | The full name: `image.registry` does not apply, `image.pullSecrets` does |
+| `monitoring.storage.size`, `.storageClassName` | `2Gi`, empty (the cluster's default) | The volume |
+| `monitoring.resources`, `.nodeSelector`, `.tolerations`, `.affinity` | 25m CPU, 64Mi; limit 256Mi | The store's pod |
+| `monitoring.nodeExporterUrl` | empty | The RAM badge of the top bar, apart from all this |
+
+**With a Prometheus of yours**, collect `/metrics` of two Services, which exist whatever
+these values say:
+
+| Service | Port | Publishes |
+|---|---|---|
+| `<release>-tabularia-metrics` | 9464 | memory, CPU and pods by component, jobs, runs |
+| `<release>-tabularia-engine` | 8000 (`service.gatewayPort`) | previews, cache, storage |
+
+The orchestrator takes up to 8 seconds to answer: leave the timeout at 10, and
+keep the labels it publishes (`honorLabels: true` in a ServiceMonitor). The engine is
+behind a NetworkPolicy: write one more that lets your Prometheus in, on port 8000.
+
+The store has no sign-in, so it has no Ingress, and its NetworkPolicy admits only the
+gateway: a Grafana of yours that reads it needs a policy too, on port 8428. Turning
+`monitoring.enabled` off, or uninstalling the release, deletes its volume claim and the
+history with it; nothing else in Tabularia depends on it.
 
 ## Database backups
 

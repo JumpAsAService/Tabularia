@@ -10,7 +10,8 @@ each scales on its own:
 
   orchestrator   does the background work (APP__ROLE=orchestrator): fires the
                  schedules, executes the flows, reconciles runs, cleans up. It
-                 has no Service: nothing calls it. Several can run; they share
+                 has no Service but the one of its metrics port (monitoring.yaml):
+                 nothing else calls it. Several can run; they share
                  the work through the database — a schedule slot and a flow
                  execution are each taken by exactly one, and a flow never has
                  two executions running.
@@ -124,6 +125,10 @@ spec:
           ports:
             - name: http
               containerPort: 8000
+            {{- if eq .role "orchestrator" }}
+            - name: metrics
+              containerPort: 9464
+            {{- end }}
           env:
             # What this process does. Set here and not in the shared ConfigMap:
             # it is the one setting that differs between the two workloads.
@@ -159,6 +164,24 @@ spec:
             {{- if $.Values.clusterView.enabled }}
             - name: KUBERNETES__CLUSTER_VIEW
               value: "true"
+            {{- end }}
+            {{- if eq .role "orchestrator" }}
+            # what it measures (Administration → Monitoring), on a port of its own that the
+            # public API never serves: templates/monitoring.yaml collects it
+            - name: MONITORING__METRICS_LISTEN
+              value: ":9464"
+            {{- if and $.Values.clusterView.enabled $.Values.monitoring.extraNamespaces }}
+            - name: MONITORING__EXTRA_NAMESPACES
+              value: {{ join "," (uniq $.Values.monitoring.extraNamespaces) | quote }}
+            {{- end }}
+            {{- else if $.Values.monitoring.enabled }}
+            # the store Administration → Monitoring reads: the chart's
+            - name: MONITORING__QUERY_URL
+              value: {{ printf "http://%s-metrics-store:8428" (include "tabularia.fullname" $) | quote }}
+            {{- else if $.Values.monitoring.queryUrl }}
+            # the store Administration → Monitoring reads: yours
+            - name: MONITORING__QUERY_URL
+              value: {{ $.Values.monitoring.queryUrl | quote }}
             {{- end }}
             # which pods are the release's (Administration → Settings names them, and restarts
             # them with settingsRollout: scaling-rbac.yaml), and where

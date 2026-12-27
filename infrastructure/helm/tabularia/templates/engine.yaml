@@ -4,7 +4,7 @@ Data plane HTTP API.
 NEVER expose this outside the cluster. It has no users of its own and holds
 storage credentials that can read the whole bucket. Two locks keep it to the
 gateway: the NetworkPolicy (on by default) admits only the gateway, the
-orchestrator and the workers; and every request must carry the gateway's
+orchestrator, the workers and the chart's metrics store; and every request must carry the gateway's
 internal token, derived from the Fernet key (only /healthcheck and /metrics
 answer without it). There is deliberately no Ingress for it.
 

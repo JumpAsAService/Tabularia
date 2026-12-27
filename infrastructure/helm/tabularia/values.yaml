@@ -517,11 +517,50 @@ backup:
   region: ""              # empty = externalServices.storage.region
   timeoutSeconds: 3600    # the longest a dump and its upload may take
 
-# The RAM badge in the UI reads a node-exporter. This chart does not deploy one
-# (see README → What this chart does not deploy). Leave it empty and the badge
-# simply disappears; point it at your cluster's node-exporter to bring it back.
+# Administration → Monitoring: memory, CPU, jobs, run durations, previews and storage over
+# the last 30 days. The history is in a Prometheus-compatible store: the chart installs one
+# (`enabled`), or you name yours (`queryUrl`); with neither the page says what to do. The
+# measures are published in any case: the orchestrator's on the Service
+# <release>-tabularia-metrics:9464, the engine API's on its own, both /metrics.
+# README → Administration → Monitoring.
 monitoring:
+  # The RAM badge in the UI reads a node-exporter. This chart does not deploy one
+  # (see README → What this chart does not deploy). Leave it empty and the badge
+  # simply disappears; point it at your cluster's node-exporter to bring it back.
   nodeExporterUrl: ""     # e.g. http://node-exporter.monitoring:9100/metrics
+
+  # Install the store: one pod and one volume. Off by default, so that an upgrade never
+  # asks for a volume by itself. It needs a StorageClass, and metrics-server for memory
+  # and CPU (as Administration → Cluster). Only the gateway reaches it (networkPolicy).
+  enabled: false
+  # Or the address of a store you already run, up to and not including /api/v1/, that
+  # collects the two Services above: http://prometheus.monitoring:9090. Leave `enabled`
+  # false then: both together are refused. It is not kept as a secret.
+  queryUrl: ""
+  # Other namespaces whose pods are measured too: a database, a storage or a ClickHouse
+  # installed next to Tabularia. They must exist: a Role that reads their pods and pod
+  # metrics (nothing else) is created in each, for the gateway's and the orchestrator's
+  # accounts. Only with clusterView.enabled: without it Tabularia reads no pods at all,
+  # and this list has no effect.
+  extraNamespaces: []
+
+  # From here on, the chart's store only (`enabled`).
+  scrapeInterval: 30s     # whole seconds, 1m at most
+  retention: 30d          # the page shows no more than 30 days
+  # The full name: image.registry does not apply to it. With a registry of your own:
+  # registry.example.com/victoria-metrics
+  image:
+    repository: victoriametrics/victoria-metrics
+    tag: v1.158.0
+  storage:
+    size: 2Gi
+    storageClassName: ""  # empty = the cluster's default StorageClass
+  resources:
+    requests: { cpu: 25m, memory: 64Mi }
+    limits: { memory: 256Mi }
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
 
 # Any other setting from infrastructure/.env.example that has no value of its own
 # in this file, by its variable name. It goes into the shared ConfigMap, so every
@@ -797,7 +836,9 @@ frontend:
   # the API from another host of the same domain (then list the UI's origin in
   # app.corsOrigins and set auth.cookieDomain).
   publicApiBase: ""
-  publicGrafanaUrl: ""    # optional, powers the Monitoring tab iframe
+  # Optional, a Grafana of yours: a link in Administration → Monitoring, or the page itself
+  # when `monitoring` has no store.
+  publicGrafanaUrl: ""
   # Where «Source code» in the menu leads. Empty = the project's repository. If you run a
   # changed version for others, the AGPL asks you to offer its source: point this at yours.
   publicSourceUrl: ""
@@ -986,8 +1027,8 @@ streams:
 # of GKE/EKS/AKS when switched on); on one that does not, it is inert. The
 # engine also refuses any caller without the gateway's internal token, derived
 # from the Fernet key — a second lock behind the network, not instead of it.
-# A Prometheus in another namespace that scrapes the engine's /metrics needs a
-# rule of its own.
+# A Prometheus of yours that scrapes the engine's /metrics needs a rule of its own
+# (the chart's store, monitoring.enabled, has its own already).
 networkPolicy:
   enabled: true
   # Extra CIDRs the workers must reach: your databases, object storage, IdP.

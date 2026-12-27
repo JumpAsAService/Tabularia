@@ -1,0 +1,195 @@
+{{/*
+The history behind Administration → Monitoring (docs/specs/monitoring.md): with
+monitoring.enabled, a Prometheus-compatible store in one pod with one volume, that also
+collects the measures. Off by default: it needs a volume. Whoever already runs a store
+sets monitoring.queryUrl instead, and nothing of this file but the Service below is made.
+
+The store has no sign-in: the NetworkPolicy lets only the gateway in, it has no Ingress,
+and it holds no Secret and no Kubernetes token.
+*/}}
+{{- $m := .Values.monitoring }}
+{{- if and $m.enabled $m.queryUrl }}
+{{- fail "monitoring.enabled installs a store and monitoring.queryUrl names yours: set one of them, not both" }}
+{{- end }}
+{{- /* The orchestrator's metrics port. Always, also without the store: for whoever
+collects it with a Prometheus of their own. */}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "tabularia.fullname" . }}-metrics
+  labels:
+    {{- include "tabularia.labels" . | nindent 4 }}
+    app.kubernetes.io/component: orchestrator
+spec:
+  type: ClusterIP
+  ports:
+    - port: 9464
+      targetPort: metrics
+      name: metrics
+  selector:
+    app.kubernetes.io/name: {{ include "tabularia.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: orchestrator
+{{- if $m.enabled }}
+{{- $name := printf "%s-metrics-store" (include "tabularia.fullname" .) }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "tabularia.labels" . | nindent 4 }}
+    app.kubernetes.io/component: metrics-store
+data:
+  scrape.yml: |
+    {{- include "tabularia.scrapeConfig" . | nindent 4 }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "tabularia.labels" . | nindent 4 }}
+    app.kubernetes.io/component: metrics-store
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- with $m.storage.storageClassName }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $m.storage.size }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "tabularia.labels" . | nindent 4 }}
+    app.kubernetes.io/component: metrics-store
+spec:
+  # One pod, and the old one stops first: the volume belongs to one at a time.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "tabularia.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: metrics-store
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include "tabularia.scrapeConfig" . | sha256sum }}
+      labels:
+        {{- include "tabularia.labels" . | nindent 8 }}
+        app.kubernetes.io/component: metrics-store
+    spec:
+      {{- include "tabularia.imagePullSecrets" . | nindent 6 }}
+      serviceAccountName: {{ include "tabularia.serviceAccountName" . }}
+      # whatever serviceAccount.automountToken says: the store never asks Kubernetes anything
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: metrics-store
+          image: {{ printf "%s:%s" $m.image.repository $m.image.tag | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          args:
+            - -storageDataPath=/storage
+            - -retentionPeriod={{ $m.retention }}
+            - -promscrape.config=/etc/metrics-store/scrape.yml
+          ports:
+            - name: http
+              containerPort: 8428
+          # Room for reading the data again after a pod that did not stop cleanly.
+          startupProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            {{- toYaml $m.resources | nindent 12 }}
+          volumeMounts:
+            - name: storage
+              mountPath: /storage
+            - name: config
+              mountPath: /etc/metrics-store
+              readOnly: true
+      volumes:
+        - name: storage
+          persistentVolumeClaim:
+            claimName: {{ $name }}
+        - name: config
+          configMap:
+            name: {{ $name }}
+      {{- with $m.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $m.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $m.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "tabularia.labels" . | nindent 4 }}
+    app.kubernetes.io/component: metrics-store
+spec:
+  type: ClusterIP     # no sign-in: never NodePort or LoadBalancer for this one
+  ports:
+    - port: 8428
+      targetPort: http
+      name: http
+  selector:
+    app.kubernetes.io/name: {{ include "tabularia.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: metrics-store
+{{- if .Values.networkPolicy.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-ingress
+  labels:
+    {{- include "tabularia.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "tabularia.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: metrics-store
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ include "tabularia.name" . }}
+              app.kubernetes.io/instance: {{ .Release.Name }}
+              app.kubernetes.io/component: gateway
+      ports:
+        - protocol: TCP
+          port: 8428
+{{- end }}
+{{- end }}

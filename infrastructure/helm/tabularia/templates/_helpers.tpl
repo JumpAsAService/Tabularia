@@ -750,3 +750,36 @@ pods take connections on, and what the gateway hands the pods.
   value: {{ join "," . | quote }}
 {{- end }}
 {{- end -}}
+
+
+{{/*
+What the metrics store collects (templates/monitoring.yaml). The targets are the Services
+and not the pods, so that a new pod does not start new series; every replica behind one
+reports the same figures.
+*/}}
+{{- define "tabularia.scrapeConfig" -}}
+{{- $interval := toString .Values.monitoring.scrapeInterval -}}
+{{- /* the page looks back 90 seconds for the last measure: a longer interval would leave holes */ -}}
+{{- if not (regexMatch `^([1-9]|[1-5][0-9]|60)s$|^1m$` $interval) -}}
+{{- fail (printf "monitoring.scrapeInterval must be a whole number of seconds, one minute at most (30s, 1m), not %q" $interval) -}}
+{{- end -}}
+{{- /* the orchestrator answers within 8 seconds; a timeout may not pass the interval */ -}}
+{{- $timeout := "10s" -}}
+{{- if and (hasSuffix "s" $interval) (lt (trimSuffix "s" $interval | atoi) 10) -}}
+{{- $timeout = $interval -}}
+{{- end -}}
+global:
+  scrape_interval: {{ $interval }}
+  scrape_timeout: {{ $timeout }}
+scrape_configs:
+  # memory, CPU and pods, the queue, the runs
+  - job_name: tabularia-orchestrator
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["{{ include "tabularia.fullname" . }}-metrics:9464"]
+  # previews, cache, storage
+  - job_name: tabularia-engine
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["{{ include "tabularia.fullname" . }}-engine:{{ .Values.service.gatewayPort }}"]
+{{- end -}}

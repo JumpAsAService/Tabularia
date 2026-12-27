@@ -12,6 +12,10 @@ scrape_configs:
     static_configs:
       - targets: ["backend:8000"]
 
+  - job_name: gateway           # Go gateway: jobs, workers, runs (a port of its own)
+    static_configs:
+      - targets: ["gateway:9464"]
+
   - job_name: celery            # Celery tasks: active, durations, outcomes, queue
     static_configs:
       - targets: ["celery-exporter:9808"]

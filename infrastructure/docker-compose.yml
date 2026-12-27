@@ -183,6 +183,10 @@ services:
       # who may report the client's address (X-Forwarded-For): FORWARDED_ALLOW_IPS in
       # .env, as for the Python gateway's server
       - GATEWAY_GO__FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1}
+      # Administration → Monitoring: what this process measures, on a port of its own (never
+      # published on the host: VictoriaMetrics scrapes it), and the store the page reads
+      - MONITORING__METRICS_LISTEN=:9464
+      - MONITORING__QUERY_URL=${MONITORING__QUERY_URL-http://victoriametrics:8428}
     volumes:
       - keys:/var/lib/tabularia/keys
     depends_on:
@@ -537,7 +541,8 @@ services:
     image: victoriametrics/victoria-metrics:v1.103.0
     container_name: dataprep-victoriametrics
     restart: unless-stopped
-    # no port on the host — Grafana queries it inside the network
+    # no port on the host — the gateway (Administration → Monitoring) and Grafana query it
+    # inside the network
     volumes:
       - vm_data:/vmdata
       - ./monitoring/scrape.yml:/etc/vm/scrape.yml:ro
