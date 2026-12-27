@@ -16,6 +16,7 @@ import DashboardTile from '~/components/dashboard/DashboardTile.vue'
 import TileExpand from '~/components/dashboard/TileExpand.vue'
 import { slideBoard, spotsOf } from '~/composables/boardSlide'
 import { asksToGrow } from '~/composables/dashboardExpand'
+import { wallTravel } from '~/composables/dashboardWall'
 import type { KindCtx } from '~/composables/chartKinds'
 import { GRID_GAP_PX, GRID_ROW_PX, MEDIUM_FROM_PX, WIDE_FROM_PX, columnsOf, gridWidth, placeTiles, type GridWidth } from '~/composables/dashboardGrid'
 import type { ClickSide, ClickValue, TileClick } from '~/composables/dashboardClicks'
@@ -65,7 +66,9 @@ function shut(): boolean {
   closed()
   return true
 }
-defineExpose({ shut })
+/** Read before the dashboard goes to the wall, or comes back; what it gives moves the tiles after. */
+const travel = (ms: number) => (board.value ? wallTravel(board.value, TILES, ms) : null)
+defineExpose({ shut, travel })
 function onKey(e: KeyboardEvent) {
   if (!props.expandable || large.value || !asksToGrow(e) || document.querySelector('[aria-modal="true"]')) return
   const tile = document.activeElement?.closest?.<HTMLElement>('[data-tile]') ?? board.value?.querySelector<HTMLElement>('[data-tile]:hover')

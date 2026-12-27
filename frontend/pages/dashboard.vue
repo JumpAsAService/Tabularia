@@ -62,6 +62,8 @@ import { useViewerHost } from '~/composables/viewerHost'
 import { useShareLinks } from '~/composables/shareLinks'
 import { SLOW_DASHBOARD_MS, applyAfter, createAutoApply, formAfter, valuesToApply, type ParamControl } from '~/composables/reportAutoApply'
 import { pageGoing } from '~/composables/pageGoing'
+import { motionPress } from '~/composables/lastPress'
+import { WALL_IN_MS, WALL_OUT_MS } from '~/composables/dashboardWall'
 
 const { t, locale } = useI18n()
 const route = useRoute()
@@ -777,28 +779,68 @@ const exitBtn = ref<HTMLButtonElement | null>(null)
 const enterBtn = ref<HTMLButtonElement | null>(null)
 const grid = ref<InstanceType<typeof DashboardGrid> | null>(null)
 let inBrowserFullScreen = false
-async function enterWall() {
-  wall.value = true
-  nextTick(() => exitBtn.value?.focus())
-  // the page covers the window either way; where the browser agrees, the screen too
+// for a press, the tiles travel between the two (composables/dashboardWall.ts) and the rest fades;
+// Esc, a key and reduced motion change at once
+const root = ref<HTMLElement | null>(null)
+const passing = ref<'' | 'coming' | 'going'>('')
+let passingTimer: ReturnType<typeof setTimeout> | null = null
+let screenTimer: ReturnType<typeof setTimeout> | null = null // the browser's own full screen, after the travel
+function pass(how: 'coming' | 'going' | '', ms = 0) {
+  if (passingTimer) clearTimeout(passingTimer)
+  if (root.value) root.value.style.overflow = ''
+  passing.value = how
+  passingTimer = how ? setTimeout(() => pass(''), ms) : null
+}
+function screenAfter(ms: number, change: () => void) {
+  if (screenTimer) clearTimeout(screenTimer)
+  screenTimer = ms ? setTimeout(change, ms) : null
+  if (!ms) change()
+}
+// the page covers the window either way; where the browser agrees, the screen too
+async function askFullScreen() {
   try {
     await document.documentElement.requestFullscreen?.()
-    inBrowserFullScreen = !!document.fullscreenElement
+    inBrowserFullScreen = wall.value && !!document.fullscreenElement
+    if (!wall.value) exitFullScreen() // left while the browser was deciding
   } catch { /* the window it is */ }
 }
-function leaveWall(focusBack = true) {
-  wall.value = false
+function exitFullScreen() {
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
+}
+function enterWall() {
+  const travel = motionPress() ? grid.value?.travel(WALL_IN_MS) : null
+  pass(travel ? 'coming' : '', WALL_IN_MS)
+  wall.value = true
+  nextTick(() => {
+    exitBtn.value?.focus()
+    if (!travel) return
+    // tiles on their way up reach below the window: no scroll bar for that, where the wall has none
+    const box = root.value
+    if (box && box.scrollHeight <= box.clientHeight) box.style.overflow = 'hidden'
+    travel()
+  })
+  // asked once the tiles are there: the browser's switch would cover their way (the press still counts)
+  screenAfter(travel ? WALL_IN_MS : 0, askFullScreen)
+}
+function leaveWall(focusBack = true, moving = !!motionPress()) {
+  if (!wall.value) return
+  const travel = moving ? grid.value?.travel(WALL_OUT_MS) : null
+  pass(travel ? 'going' : '', WALL_OUT_MS)
+  wall.value = false
   inBrowserFullScreen = false
-  if (focusBack) nextTick(() => enterBtn.value?.focus())
+  screenAfter(travel ? WALL_OUT_MS : 0, exitFullScreen)
+  nextTick(() => {
+    if (focusBack) enterBtn.value?.focus()
+    travel?.()
+  })
 }
 function onFullScreenChange() {
   if (!inBrowserFullScreen || document.fullscreenElement) return
   // Esc is the browser's here, and never reaches the large tile: it goes too, and the focus goes to it
-  leaveWall(!grid.value?.shut())
+  leaveWall(!grid.value?.shut(), false)
 }
 function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape' && wall.value) leaveWall()
+  if (e.key === 'Escape' && wall.value) leaveWall(true, false)
 }
 
 // ── the page's life ──────────────────────────────────────────────────────────
@@ -816,6 +858,8 @@ onBeforeUnmount(() => {
   stopRefreshing()
   comments.stop()
   if (choicesTimer) clearTimeout(choicesTimer)
+  if (passingTimer) clearTimeout(passingTimer)
+  if (screenTimer) clearTimeout(screenTimer)
   document.removeEventListener('visibilitychange', onVisibility)
   document.removeEventListener('fullscreenchange', onFullScreenChange)
   document.removeEventListener('keydown', onKey)
@@ -825,7 +869,7 @@ onBeforeUnmount(() => {
 
 <template>
   <component :is="host ? 'div' : AppShell" v-bind="host ? { class: 'hosted' } : { fluid: true }">
-    <div class="dv" :class="{ wall }">
+    <div ref="root" class="dv" :class="[passing, { wall }]">
       <!-- a dashboard that is not there, or not for this person: the same answer -->
       <div v-if="notFound" class="gone" role="alert">
         <LayoutDashboard :size="28" aria-hidden="true" />
@@ -1037,9 +1081,13 @@ onBeforeUnmount(() => {
 .loading { color: var(--muted); }
 
 /* the wall: the window to itself, no menu, the title and the time of the last update */
-.dv.wall {
-  position: fixed; inset: 0; z-index: 200; padding: 14px 16px; overflow: auto; box-sizing: border-box; background: var(--bg);
-}
+.dv.wall { position: fixed; inset: 0; z-index: 200; padding: 14px 16px; overflow: auto; box-sizing: border-box; }
+/* the ground is under the tiles and apart from them: it covers the page while they are already whole */
+.dv.wall::before { content: ""; position: fixed; inset: 0; z-index: -1; background: var(--bg); }
+.dv.coming::before { animation: wall-fade 0.12s linear both; }
+.dv.coming .head { animation: wall-fade 0.15s 0.07s var(--ease-out) both; }
+.dv.going > :not(.board) { animation: wall-fade 0.15s var(--ease-out) both; }
+@keyframes wall-fade { from { opacity: 0; } }
 .wall .when { font-size: 13px; }
 .leave { opacity: 0.6; }
 .leave:hover, .leave:focus-visible { opacity: 1; }
