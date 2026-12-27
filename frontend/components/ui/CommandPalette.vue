@@ -29,6 +29,7 @@ import { goHome, growFrom, whereItIs } from '~/composables/paletteMotion'
 import { PALETTE_COMMANDS, PALETTE_MIN, byKind, findCommands, litAfter, litMeant, litParts, litStep, recentHit } from '~/composables/paletteRows'
 import { errMessage } from '~/composables/useApi'
 import { useConfirm } from '~/composables/useConfirm'
+import { copyText } from '~/composables/useCopyText'
 import { useDialogA11y } from '~/composables/useDialogA11y'
 import { useFormat } from '~/composables/useFormat'
 import { usePalette, type PaletteAsk } from '~/composables/usePalette'
@@ -373,12 +374,8 @@ async function goTo(to: string) {
 }
 function newTab(to: string) { window.open(router.resolve(to).href, '_blank', 'noopener') }
 async function copyLink(to: string) {
-  try {
-    await navigator.clipboard.writeText(new URL(router.resolve(to).href, location.href).href)
-    toast.success(t('palette.copied'))
-  } catch {
-    toast.error(t('palette.copyFailed')) // a page not served over https has no clipboard
-  }
+  if (await copyText(new URL(router.resolve(to).href, location.href).href)) toast.success(t('palette.copied'))
+  else toast.error(t('palette.copyFailed'))
 }
 async function runFlow(h: SearchHit) {
   if (!(await confirmAction(t('palette.runAsk', { name: h.name })))) return
