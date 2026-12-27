@@ -377,7 +377,7 @@ ConfigMaps or Secrets from an existing `.env`, check that no value carries a com
 | `ENGINE__BUCKET` | ✓ | | the gateway's own copy of the bucket name; it compares it against the bucket in every request and rejects a mismatch with 403. It **must equal** `STORAGE__BUCKET`, so the chart and the compose file both derive it from the same single value — set it by hand only if you know why |
 | `ENGINE__SETTINGS_PANEL` | ✓ | | Administration → Settings may change about a hundred settings of the gateway and the engine at runtime (docs/engine-settings.md); the ones read at start are applied by restarting their pods one at a time (`settingsRollout.enabled`). `false` keeps the environment the only source (`engine.settingsPanel`) |
 | `REDIS__HOST`, `REDIS__PORT`, `REDIS__DB` | | ✓ | broker and cache index |
-| `STORAGE__ENDPOINT`, `STORAGE__ACCESS_KEY`, `STORAGE__SECRET_KEY` *secret*, `STORAGE__BUCKET`, `STORAGE__REGION` | | ✓ | object storage |
+| `STORAGE__ENDPOINT`, `STORAGE__ACCESS_KEY`, `STORAGE__SECRET_KEY` *secret*, `STORAGE__BUCKET`, `STORAGE__REGION` | | ✓ | object storage. The bucket must be for Tabularia alone: it deletes what is old under its own folders, `exports/` (after an hour) and `cache/` among them, whoever wrote it |
 | `CELERY__WORKER_CONCURRENCY` | | ✓ | per worker pod |
 | `EXPORT__MAX_ROWS` | | ✓ | rows a CSV download may have (default 5,000,000; `0` = no cap): the browser holds the whole file in memory |
 | `CACHE__TTL_SECONDS`, `CACHE__SWEEP_INTERVAL_SECONDS` | | ✓ | step cache lifetime and sweep cadence |
