@@ -32,6 +32,8 @@ import LinkPicker from '~/components/ui/LinkPicker.vue'
 import ScriptNode from '~/components/nodes/ScriptNode.vue'
 import RunSteps from '~/components/ui/RunSteps.vue'
 import RunFollow from '~/components/ui/RunFollow.vue'
+import AssistantSketch from '~/components/ui/AssistantSketch.vue'
+import AssistantAway from '~/components/ui/AssistantAway.vue'
 import NodeEnterBack from '~/components/ui/NodeEnterBack.vue'
 import ContainerNode from '~/components/nodes/ContainerNode.vue'
 import ModelNode from '~/components/nodes/ModelNode.vue'
@@ -68,6 +70,8 @@ import { usePopover } from '~/composables/usePopover'
 import { computeAutoLayout } from '~/composables/useFlowLayout'
 import { useRunSteps } from '~/composables/useRunSteps'
 import { nodeOfRun } from '~/composables/flowRunSteps'
+import { useAssistantSketch } from '~/composables/useAssistantSketch'
+import { useSketchWords } from '~/composables/useSketchWords'
 import { useCanvasCamera } from '~/composables/useCanvasCamera'
 import { viewOn } from '~/composables/canvasCamera'
 import { useNodeEnter } from '~/composables/useNodeEnter'
@@ -1371,12 +1375,14 @@ function applyAssistant(change: { definition: string; touched: string[] }) {
   invalidateStats()
   const touched = change.touched.filter((id) => findNode(id))
   const added = touched.filter((id) => !existing.has(id))
-  // what is new is built in front of the person, from its first step to its last; then all that
-  // was touched glows
-  let built = 0
-  if (added.length && canvasEl.value && !reducedMotion()) {
-    const fresh = getEdges.value.filter((e) => !linked.has(e.id))
-    built = buildFlow(canvasEl.value, runWave(fresh), { nodes: added, edges: fresh.map((e) => e.id) })
+  // what was drawn while the assistant worked becomes its nodes where it is; what is new and was
+  // not is built in front of the person, from its first step to its last; then all that was touched glows
+  const drawn = assistantSketch.land(added)
+  const rest = added.filter((id) => !drawn.ids.has(id))
+  let built = drawn.ms
+  if (rest.length && canvasEl.value && !reducedMotion()) {
+    const fresh = getEdges.value.filter((e) => !linked.has(e.id) && !drawn.ids.has(e.target))
+    built = Math.max(built, buildFlow(canvasEl.value, runWave(fresh), { nodes: rest, edges: fresh.map((e) => e.id) }))
   }
   glowOn(touched, built)
   const last = touched[touched.length - 1]
@@ -4189,6 +4195,20 @@ const workingEdges = computed<Set<string>>(() => {
 const runSteps = useRunSteps(flowStore, canvasEl, {
   flowId: () => flowId.value, runs: runsApi, broke: (id, error) => fail([id], error),
 })
+// The assistant's turn while it goes on, drawn over the canvas and never in it (composables/useAssistantSketch.ts)
+const assistantSketch = useAssistantSketch(flowStore, canvasEl, {
+  busy: (id) => runSteps.steps.has(id) || (nodeWork.at.has(id) && nodeWork.at.get(id)!.failed === undefined),
+  slide: (moves) => slideNodes(moves),
+})
+const onOrDrawn = (id: string) => !!(findNode(id) || assistantSketch.sketchOf(id))
+const sketchWords = useSketchWords((id) => datasources.value.find((d) => d.id === id))
+const sketchName = (id: string) => { const s = assistantSketch.sketchOf(id); return s ? sketchWords(s).title : nodeName(id) }
+function revealSketch(id: string) {
+  const box = findNode(id) ? null : assistantSketch.boxOf(id)
+  if (!box) return revealNode(id)
+  camera.stay()
+  if (!camera.seen(box)) void camera.goTo(viewOn(box, paneSize.value, getViewport().zoom), 300)
+}
 /** The node a run launched here ends at: its Output, or the last step of a flow without one. */
 const runEnd = (nodeId = '') => nodeId || (outputNodes().length ? '' : leafNodeId(getNodes.value, getEdges.value))
 watch(workingEdges, (now) => {
@@ -4741,6 +4761,7 @@ async function pollTask(id: string) {
           <SpliceThread :open="splice.open.value" />
           <FlowGuides :lines="splice.open.value ? null : guides.lines.value" />
           <LinkThread :link="link" :name="nodeName" :kind="inputKind" />
+          <AssistantSketch :sketch="assistantSketch" :words="sketchWords" />
           <RunSteps :run="runSteps" />
         </template>
         <template #node-source="props">
@@ -4836,6 +4857,7 @@ async function pollTask(id: string) {
       <FileGhost :drag="fileDrag" />
       <LinkPicker ref="linkPicker" :link="link" :flow="flowStore" :name="nodeFullName" :kind="inputKind" @pick="linkNodes" @reveal="(id: string) => revealNode(id, true)" @close="focusNodeOf(canvasEl, $event)" />
       <RunFollow :run="runSteps" :camera="camera" :name="nodeName" />
+      <AssistantAway :sketch="assistantSketch" :camera="camera" :name="sketchName" :quiet="runSteps.live.value" />
       <NodeEnterBack :inside="nodeEnter" />
     </div>
 
@@ -4876,7 +4898,11 @@ async function pollTask(id: string) {
         :selected-id="assistantSelection"
         :snapshot="serializeCanvas"
         :counters="assistantCounters"
+        :on-canvas="onOrDrawn"
         @apply="applyAssistant"
+        @working="assistantSketch.follow"
+        @point="assistantSketch.pointed.value = $event"
+        @reveal="revealSketch"
       />
       <NodePanel
         v-show="!aiReady || rightTab === 'node'"

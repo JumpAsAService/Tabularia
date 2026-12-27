@@ -7,7 +7,7 @@
 // The canvas sent is compared with the canvas at the end of the turn: if the user
 // changed it meanwhile, the assistant's version is not applied over their work without
 // asking.
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlertTriangle, Check, CircleAlert, LoaderCircle, Plus, Send, ShieldCheck, Sparkles, Square, Trash2, Undo2 } from 'lucide-vue-next'
 import { aiModelLabel, aiModelOptions, aiProviderOf, aiProviders, useAi, type AiDone, type AiStatus, type AiTable, type AiUsage, type FlowSettingChange } from '~/composables/useAi'
@@ -20,6 +20,8 @@ import Select from '~/components/ui/Select.vue'
 import AiSpeaker from '~/components/ui/AiSpeaker.vue'
 import JumpToBottom from '~/components/agent/JumpToBottom.vue'
 import { isEndKey, onWayBack, useStickToBottom } from '~/composables/useStickToBottom'
+import { nodeOfCall } from '~/composables/assistantDraft'
+import type { AssistantTurn } from '~/composables/useAssistantSketch'
 
 const props = defineProps<{
   /** The tab is open: the disclosure and the conversation wait for it. */
@@ -32,8 +34,17 @@ const props = defineProps<{
   snapshot: () => string
   /** The editor's id counters. */
   counters: () => Record<string, number>
+  /** This node is on the canvas, or drawn there by the turn that goes on. */
+  onCanvas: (id: string) => boolean
 }>()
-const emit = defineEmits<{ (e: 'apply', change: { definition: string; touched: string[] }): void }>()
+const emit = defineEmits<{
+  (e: 'apply', change: { definition: string; touched: string[] }): void
+  /** The turn that has started, to be followed on the canvas while it changes; null when there is none to follow. */
+  (e: 'working', turn: AssistantTurn | null): void
+  /** The node of the line under the pointer or the focus. */
+  (e: 'point', node: string | null): void
+  (e: 'reveal', node: string): void
+}>()
 
 const { t } = useI18n()
 const { confirmAction } = useConfirm()
@@ -53,6 +64,8 @@ interface Step {
 }
 interface Turn {
   question: string
+  /** The canvas it was asked about. */
+  sent?: string
   model?: string
   text: string
   steps: Step[]
@@ -125,6 +138,7 @@ function args(raw: unknown): Record<string, any> {
 
 async function loadLatest() {
   turns.value = []
+  emit('working', null)
   chatId.value = null
   if (props.flowId == null) return
   try {
@@ -171,9 +185,10 @@ async function send(text?: string) {
   if (!message || busy.value || !ready.value) return
   const sent = props.snapshot()
   settlePending()
-  const turn = reactive<Turn>({ question: message, model: model.value, text: '', steps: [], streaming: true })
+  const turn = reactive<Turn>({ question: message, sent, model: model.value, text: '', steps: [], streaming: true })
   let paragraphBreak = false
   turns.value.push(turn)
+  emit('working', turn)
   draft.value = ''
   busy.value = true
   controller = new AbortController()
@@ -288,6 +303,7 @@ function stop() {
 function reset() {
   if (busy.value) return
   turns.value = []
+  emit('working', null)
   chatId.value = null
   nextTick(() => input.value?.focus())
 }
@@ -310,6 +326,13 @@ function settingLine(c: FlowSettingChange): string {
   if (c.removed) return t('flowAssistant.settingRemoved', { node: c.node, operation: c.operation })
   return t('flowAssistant.settingLine', { node: c.node, key: c.key ?? '', before: settingValue(c.before), after: settingValue(c.after) })
 }
+
+/** The node a line speaks of, when it can be shown. */
+function shownNode(s: Step): string | null {
+  const id = nodeOfCall(s)
+  return id && props.onCanvas(id) ? id : null
+}
+onBeforeUnmount(() => emit('working', null))
 
 function stepLabel(s: Step): string {
   const a = s.args
@@ -397,7 +420,18 @@ function stepLabel(s: Step): string {
                 <AlertTriangle v-else-if="s.state === 'warn'" :size="12" class="fa-ico" />
                 <CircleAlert v-else-if="s.state === 'error'" :size="12" class="fa-ico" />
                 <Check v-else :size="12" class="fa-ico" />
-                <span>{{ stepLabel(s) }}</span>
+                <button
+                  v-if="shownNode(s)"
+                  class="fa-where"
+                  type="button"
+                  :title="$t('assistantWork.show', { name: shownNode(s) })"
+                  @pointerenter="emit('point', shownNode(s))"
+                  @pointerleave="emit('point', null)"
+                  @focus="emit('point', shownNode(s))"
+                  @blur="emit('point', null)"
+                  @click="emit('reveal', shownNode(s)!)"
+                >{{ stepLabel(s) }}</button>
+                <span v-else>{{ stepLabel(s) }}</span>
                 <button
                   v-if="s.table"
                   class="fa-link"
@@ -516,6 +550,11 @@ function stepLabel(s: Step): string {
   padding: 0; border: 0; background: transparent; box-shadow: none; color: var(--accent-hi); font-size: 12px;
   text-decoration: underline; text-underline-offset: 2px;
 }
+.fa-where {
+  min-width: 0; margin: -2px -5px; padding: 2px 5px; border: 0; border-radius: 5px; background: transparent; box-shadow: none;
+  color: inherit; font-size: inherit; font-weight: inherit; line-height: inherit; text-align: left; overflow-wrap: anywhere;
+}
+.fa-where:is(:hover, :focus-visible) { background: var(--panel-2); color: var(--text); box-shadow: none; }
 .fa-link:hover { color: var(--text); box-shadow: none; }
 .fa-table { margin: 4px 0 2px 17px; border: 1px solid var(--border); border-radius: var(--radius-control); overflow: hidden; }
 .fa-table :deep(.datagrid) { max-height: 220px; overflow: auto; }
