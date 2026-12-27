@@ -19,6 +19,9 @@ import { useI18n } from 'vue-i18n'
 import { useFormat } from '~/composables/useFormat'
 import { useLineageReading } from '~/composables/lineageReading'
 import { lineageSubgraph, lineageImpact, LINEAGE_LOCAL_MAX, type LineageView } from '~/composables/lineageGraph'
+import { useLineageEvidence, type LineageCamera } from '~/composables/lineageEvidence'
+import { lineageHops, type LineageItem } from '~/composables/lineageFocus'
+import { byHand } from '~/composables/lastPress'
 
 definePageMeta({ layout: 'shell', fluid: true })
 
@@ -159,14 +162,6 @@ const shownEdges = computed(() => {
   return graph.value.edges.filter((e) => ids.has(e.source) && ids.has(e.target))
 })
 
-// problems in the graph shown: staleness + unresolved references
-const problems = computed(() => {
-  const stale = shownNodes.value.filter((n) => n.meta?.stale).length
-  const restricted = shownNodes.value.filter((n) => n.restricted).length
-  const neverRun = shownNodes.value.filter((n) => n.meta?.never_run).length
-  const failed = shownNodes.value.filter((n) => n.meta?.last_run_status === 'FAILURE').length
-  return { stale, restricted, neverRun, failed, total: stale + restricted + failed }
-})
 /** The graph as drawn, after the kind filters, and the view it is for. */
 const shown = computed(() => ({
   graph: { nodes: shownNodes.value, edges: shownEdges.value },
@@ -204,10 +199,10 @@ onMounted(() => {
 onBeforeUnmount(() => document.removeEventListener('visibilitychange', onVisible))
 
 // ── moving the centre, and going back ──
-const map = ref<{ viewNow: () => LineageView; focusNode: (id: string) => boolean } | null>(null)
+const map = ref<(LineageCamera & { viewNow: () => LineageView; focusNode: (id: string) => boolean }) | null>(null)
 const readButton = ref<HTMLButtonElement | null>(null)
 /** A step back: an object, or (type null) the whole graph as it was looked at. */
-type Step = { type: CenterType; id: number; label: string } | { type: null; view?: LineageView }
+type Step = ({ type: CenterType; id: number; label: string } | { type: null; view?: LineageView }) & { set?: () => void }
 const trail = ref<Step[]>([])
 const stepName = (s: Step) => (s.type ? s.label : t('lineage.wholeGraph'))
 function pick(n: LineageNode) {
@@ -227,6 +222,7 @@ async function goBack(e: MouseEvent) {
   const last = trail.value.pop()
   if (!last) return
   selected.value = null
+  last.set?.()
   restore.value = last.type ? null : last.view ?? null
   showingAll.value = !last.type
   centerType.value = last.type
@@ -254,7 +250,13 @@ function showAll() {
 // ── the panel ──
 const detail = ref<HTMLElement | null>(null)
 let openedAt = 0
-async function onSelect(n: LineageNode, byKey: boolean) {
+/** A motion is for the pointer: after a key the panel is there, or gone, at once. */
+const panelMoves = ref(false)
+/** What opened the panel from beside the map: the focus goes back there. */
+let opener: HTMLElement | null = null
+async function onSelect(n: LineageNode, byKey: boolean, from: HTMLElement | null = null) {
+  opener = from
+  panelMoves.value = !byKey
   selected.value = n
   openedAt = byKey ? 0 : performance.now()
   if (!byKey) return
@@ -264,14 +266,78 @@ async function onSelect(n: LineageNode, byKey: boolean) {
 function closeDetail() {
   const id = selected.value?.id
   const inside = detail.value?.contains(document.activeElement)
+  panelMoves.value = byHand()
   selected.value = null
-  if (inside && id) map.value?.focusNode(id)
+  if (!inside) return
+  if (opener?.isConnected) opener.focus()
+  else if (id) map.value?.focusNode(id)
 }
 /** A slow double click: the panel is there by the second one, which still means the node under it. */
 function onPanelClick(e: MouseEvent) {
   if (e.detail < 2 || !selected.value || performance.now() - openedAt > 600) return
   e.stopPropagation()
   onRecenter(selected.value)
+}
+
+// ── from a count, a name or a line of the legend to its place on the map (composables/lineageEvidence.ts) ──
+const { health, cause, tooBig, focus, pressed, place, kinds, point, unpoint, press, release, step } = useLineageEvidence({
+  shown, full, center: centerNodeId, selected, camera: map,
+  follow: (n) => { selected.value = n },
+})
+const drawn = computed(() => new Set(shownNodes.value.map((n) => n.id)))
+async function onPress(item: LineageItem) {
+  await press(item)
+  if (pressed.value !== item) return
+  if (item.kind === 'health') said.value = t('lineageWhy.saidAll', { what: t(`lineageWhy.${item.of}`, { n: health.value[item.of].length }, health.value[item.of].length) })
+  else if (item.kind === 'cause' && cause.value) said.value = t('lineageWhy.saidCause', { names: cause.value.flows.map((f) => f.flow.label).join(', ') })
+}
+function onStep(by: 1 | -1) {
+  const n = step(by)
+  if (n) said.value = t('lineageWhy.saidStep', { i: place.value.at, n: place.value.of, name: n.label })
+}
+/** A neighbour's name: its place on the map, or why it has none there. */
+const hiddenWhy = (n: LineageNode) => (drawn.value.has(n.id) ? ''
+  : t('lineageWhy.hidden', { name: n.label, type: NODE_META.value[n.type]?.label ?? n.type, show: t('lineage.show') }))
+function onNeighbour(n: LineageNode, e: MouseEvent) {
+  if (!drawn.value.has(n.id)) { said.value = hiddenWhy(n); return }
+  unpoint()
+  release()
+  onSelect(n, !byHand(), e.currentTarget as HTMLElement)
+  map.value?.goTo([n.id], { ifHidden: true })
+}
+/** The culprit is not on the map: the map goes to it, wide enough to hold also what was asked about. */
+function onCenterCause(n: LineageNode) {
+  const asked = selected.value
+  const hops = asked && full.value ? lineageHops(full.value, n.id, asked.id) : null
+  const was = { direction: direction.value, depth: depth.value, types: enabledTypes.value }
+  const before = trail.value.length
+  pick(n)
+  if (trail.value.length === before) return
+  // the button leaves once its flow is in sight
+  if (!byHand()) detail.value?.focus({ preventScroll: true })
+  if (!enabledTypes.value.has(n.type)) toggleType(n.type)
+  if (direction.value === 'upstream') direction.value = 'both'
+  if (hops && hops > depth.value) depth.value = Math.min(8, hops)
+  // the way back finds the map as it was
+  trail.value[trail.value.length - 1]!.set = () => { direction.value = was.direction; depth.value = was.depth; enabledTypes.value = was.types }
+}
+/** Esc, wherever one is on the page: first what is pressed, then the choice. */
+function onEsc(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || e.defaultPrevented) return
+  const at = e.target as HTMLElement
+  if (at !== document.body && !page.value?.contains(at)) return
+  if (at instanceof HTMLInputElement && at.type === 'text') return
+  if (pressed.value) release()
+  else if (selected.value) closeDetail()
+}
+const page = ref<HTMLElement | null>(null)
+onMounted(() => document.addEventListener('keydown', onEsc))
+onBeforeUnmount(() => document.removeEventListener('keydown', onEsc))
+/** A press on the empty canvas lets everything go. */
+function onDeselect() {
+  release()
+  panelMoves.value = byHand()
+  selected.value = null
 }
 
 // what a screen reader is told when the view or its reading changes
@@ -368,7 +434,7 @@ function nodeIcon(t: string) {
 </script>
 
 <template>
-  <div class="lineage">
+  <div ref="page" class="lineage">
     <div class="page-head">
       <h1><Share2 :size="18" /> {{ $t('lineage.title') }}</h1>
       <span class="muted sub">{{ $t('lineage.subtitle') }}</span>
@@ -420,28 +486,30 @@ function nodeIcon(t: string) {
         <div v-if="centerNodeId && !behind" class="ln-block">
           <label class="ln-label">{{ $t('lineage.upstream') }} <span class="muted">({{ upstream.length }})</span></label>
           <div class="ln-neigh">
-            <span v-for="n in upstream" :key="n.id" class="ln-chip" :class="`c-${n.type}`">
-              <component :is="nodeIcon(n.type)" :size="11" /> {{ n.label }}
-            </span>
+            <button
+              v-for="n in upstream" :key="n.id" class="ln-chip" :class="`c-${n.type}`"
+              :aria-disabled="!drawn.has(n.id)" :title="hiddenWhy(n) || undefined"
+              @pointerenter="drawn.has(n.id) && point({ kind: 'way', of: n.id }, $event)" @pointerleave="point(null, $event)" @click="onNeighbour(n, $event)"
+            >
+              <component :is="nodeIcon(n.type)" :size="11" /> <span>{{ n.label }}</span>
+            </button>
             <span v-if="!upstream.length" class="muted empty">{{ $t('lineage.none') }}</span>
           </div>
           <label class="ln-label" style="margin-top: 10px">{{ $t('lineage.downstream') }} <span class="muted">({{ downstream.length }})</span></label>
           <div class="ln-neigh">
-            <span v-for="n in downstream" :key="n.id" class="ln-chip" :class="`c-${n.type}`">
-              <component :is="nodeIcon(n.type)" :size="11" /> {{ n.label }}
-            </span>
+            <button
+              v-for="n in downstream" :key="n.id" class="ln-chip" :class="`c-${n.type}`"
+              :aria-disabled="!drawn.has(n.id)" :title="hiddenWhy(n) || undefined"
+              @pointerenter="drawn.has(n.id) && point({ kind: 'way', of: n.id }, $event)" @pointerleave="point(null, $event)" @click="onNeighbour(n, $event)"
+            >
+              <component :is="nodeIcon(n.type)" :size="11" /> <span>{{ n.label }}</span>
+            </button>
             <span v-if="!downstream.length" class="muted empty">{{ $t('lineage.none') }}</span>
           </div>
         </div>
 
-        <!-- health / problems in the graph shown -->
-        <div v-if="!behind && (problems.total || problems.neverRun)" class="ln-block ln-problems">
-          <label class="ln-label"><AlertTriangle :size="12" /> {{ $t('lineage.health') }}</label>
-          <span v-if="problems.failed" class="ln-prob restr"><AlertTriangle :size="12" /> {{ $t('lineageMap.failedRuns', { n: problems.failed }, problems.failed) }}</span>
-          <span v-if="problems.stale" class="ln-prob stale"><Clock :size="12" /> {{ $t('lineage.staleItems', { n: problems.stale }) }}</span>
-          <span v-if="problems.neverRun" class="ln-prob never"><AlertTriangle :size="12" /> {{ $t('lineage.neverRunItems', { n: problems.neverRun }) }}</span>
-          <span v-if="problems.restricted" class="ln-prob restr"><AlertTriangle :size="12" /> {{ $t('lineage.unresolvedRefs', { n: problems.restricted }) }}</span>
-        </div>
+        <!-- the health of the graph shown -->
+        <LineageHealth v-if="!behind" :health="health" :pressed="pressed" :place="place" @point="point" @press="onPress" @step="onStep" />
 
         <!-- filters by kind -->
         <div class="ln-block">
@@ -464,9 +532,15 @@ function nodeIcon(t: string) {
         <div class="ln-block">
           <label class="ln-label">{{ $t('lineage.relationships') }}</label>
           <div class="ln-legend">
-            <span v-for="(m, k) in EDGE_META" :key="k" class="ln-leg">
+            <button
+              v-for="(m, k) in EDGE_META" :key="k" class="ln-leg" :class="{ none: graph.nodes.length && !kinds.has(String(k)), on: pressed?.kind === 'edges' && pressed.of === k }"
+              :aria-pressed="pressed?.kind === 'edges' && pressed.of === k" :aria-disabled="!kinds.has(String(k))"
+              :title="kinds.has(String(k)) || !graph.nodes.length ? undefined : $t('lineageWhy.noEdges', { name: m.label })"
+              @pointerenter="kinds.has(String(k)) && point({ kind: 'edges', of: String(k) }, $event)" @pointerleave="point(null, $event)"
+              @click="kinds.has(String(k)) && onPress({ kind: 'edges', of: String(k) })"
+            >
               <i class="edge" :style="{ background: m.color, borderTop: m.dashed ? `2px dashed ${m.color}` : 'none' }" /> {{ m.label }}
-            </span>
+            </button>
           </div>
         </div>
       </aside>
@@ -482,11 +556,12 @@ function nodeIcon(t: string) {
           :shown="shown"
           :center-id="centerNodeId"
           :selected="selected"
+          :focus="focus"
           :node-meta="NODE_META"
           :edge-meta="EDGE_META"
           :folder-name="folderName"
           @select="onSelect"
-          @deselect="selected = null"
+          @deselect="onDeselect"
           @recenter="onRecenter"
         />
 
@@ -505,7 +580,8 @@ function nodeIcon(t: string) {
         <p class="ln-said" role="status">{{ said }}</p>
 
         <!-- the selected node's detail panel -->
-        <div v-if="selected" ref="detail" class="ln-detail" role="region" tabindex="-1" :aria-label="selected.label" @click.capture="onPanelClick" @keydown.esc="closeDetail">
+        <Transition name="ln-panel" :css="panelMoves">
+        <div v-if="selected" ref="detail" class="ln-detail" role="region" tabindex="-1" :aria-label="selected.label" @click.capture="onPanelClick">
           <button class="ln-detail-x" :title="$t('lineage.close')" :aria-label="$t('lineage.close')" @click="closeDetail"><X :size="14" /></button>
           <div class="ln-detail-head">
             <component :is="nodeIcon(selected.type)" :size="16" :style="{ color: NODE_META[selected.type]?.color }" />
@@ -517,9 +593,14 @@ function nodeIcon(t: string) {
 
           <div v-if="selected.meta?.stale" class="ln-detail-warn stale">
             <Clock :size="13" />
-            <span v-if="selected.meta?.stale_reason === 'upstream'">{{ $t('lineage.staleInheritedDetail') }}</span>
+            <span v-if="cause">{{ $t('lineageWhy.old') }}</span>
+            <span v-else-if="selected.meta?.stale_reason === 'upstream'">{{ $t('lineage.staleInheritedDetail') }}</span>
             <span v-else>{{ $t('lineage.staleDetail') }}</span>
           </div>
+          <LineageCause
+            v-if="selected.meta?.stale" :node="selected" :cause="cause" :too-big="tooBig" :drawn="drawn"
+            :pressed="pressed?.kind === 'cause'" @show="onPress({ kind: 'cause', of: selected.id })" @open="openNode" @center="onCenterCause"
+          />
           <div v-else-if="selected.meta?.never_run" class="ln-detail-warn never"><AlertTriangle :size="13" /> {{ $t('lineage.neverRun') }}</div>
           <div v-else-if="selected.restricted" class="ln-detail-warn restr"><AlertTriangle :size="13" /> {{ $t('lineage.unresolvedRef') }} · {{ restrictedLabel(selected) }}</div>
 
@@ -606,6 +687,7 @@ function nodeIcon(t: string) {
             <button v-if="canOpen(selected)" class="primary" @click="openNode(selected)"><ExternalLink :size="13" /> {{ $t('lineage.open') }}</button>
           </div>
         </div>
+        </Transition>
       </div>
     </div>
   </div>
@@ -667,10 +749,14 @@ function nodeIcon(t: string) {
 
 .ln-neigh { display: flex; flex-wrap: wrap; gap: 5px; }
 .ln-chip {
-  display: inline-flex; align-items: center; gap: 4px;
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
   font-size: 11px; padding: 2px 8px; border-radius: 999px;
   background: var(--panel-2); border: 1px solid var(--border);
 }
+.ln-chip svg { flex-shrink: 0; }
+.ln-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ln-side .ln-chip:not([aria-disabled='true']):hover { border-color: var(--accent); }
+.ln-chip[aria-disabled='true'] { opacity: 0.5; border-style: dashed; cursor: default; box-shadow: none; }
 .ln-chip.c-flow { border-color: rgba(79, 140, 255, 0.4); }
 .ln-chip.c-datasource { border-color: rgba(110, 231, 183, 0.4); }
 .ln-chip.c-connection { border-color: rgba(167, 139, 250, 0.4); }
@@ -686,8 +772,16 @@ function nodeIcon(t: string) {
 .ln-chip.c-email_sink { border-color: rgba(248, 113, 113, 0.4); }
 .empty { font-size: 12px; }
 
-.ln-legend { display: flex; flex-direction: column; gap: 5px; }
-.ln-leg { display: inline-flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--muted); }
+.ln-legend { display: flex; flex-direction: column; margin: 0 -6px; }
+.ln-leg {
+  justify-content: flex-start; gap: 7px; padding: 3px 6px; font-size: 11.5px; color: var(--muted);
+  background: transparent; border-color: transparent;
+}
+.ln-leg:not([aria-disabled='true']):hover { background: var(--panel-2); color: var(--text); border-color: transparent; box-shadow: none; }
+.ln-leg.on { background: var(--tint-accent); color: var(--text); }
+.ln-leg:active { transform: none; }
+.ln-leg[aria-disabled='true'] { cursor: default; border-color: transparent; box-shadow: none; }
+.ln-leg.none { opacity: 0.5; }
 .ln-leg i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 .ln-leg i.edge { width: 16px; height: 2px; border-radius: 0; }
 
@@ -700,13 +794,6 @@ function nodeIcon(t: string) {
 .ln-filter i { width: 9px; height: 9px; border-radius: 3px; display: inline-block; }
 .ln-filter.off { opacity: 0.4; text-decoration: line-through; }
 
-/* health / problems */
-.ln-problems { gap: 6px; }
-.ln-prob { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
-.ln-prob.stale { color: color-mix(in srgb, #d97706 var(--enc-text-mix), var(--text)); }
-.ln-prob.never { color: var(--muted); }
-.ln-prob.restr { color: var(--danger); }
-
 /* detail panel */
 .ln-detail {
   position: absolute; top: 12px; right: 12px; z-index: 8;
@@ -714,7 +801,11 @@ function nodeIcon(t: string) {
   background: var(--panel); border: 1px solid var(--border);
   border-radius: 11px; box-shadow: var(--shadow-2);
   padding: 14px; display: flex; flex-direction: column; gap: 10px;
+  max-height: calc(100% - 24px); overflow-y: auto;
 }
+.ln-panel-enter-active { transition: opacity 180ms ease-out, transform 180ms var(--ease-out); }
+.ln-panel-leave-active { transition: opacity 120ms ease-out, transform 120ms ease-out; pointer-events: none; }
+.ln-panel-enter-from, .ln-panel-leave-to { opacity: 0; transform: translateX(12px); }
 .ln-detail-x { position: absolute; top: 8px; right: 8px; padding: 4px 6px; }
 .ln-detail-head { display: flex; align-items: flex-start; gap: 9px; padding-right: 20px; }
 .ln-detail-name { font-size: 13.5px; font-weight: 700; line-height: 1.25; }
@@ -723,6 +814,7 @@ function nodeIcon(t: string) {
   display: flex; align-items: center; gap: 7px;
   font-size: 11.5px; padding: 7px 9px; border-radius: var(--radius-control); line-height: 1.3;
 }
+.ln-detail-warn svg { flex-shrink: 0; }
 .ln-detail-warn.stale { color: color-mix(in srgb, #d97706 var(--enc-text-mix), var(--text)); background: rgba(217, 119, 6, 0.12); }
 .ln-detail-warn.never { color: var(--muted); background: var(--panel-2); }
 .ln-detail-warn.restr { color: var(--danger); background: rgba(255, 107, 107, 0.12); }
@@ -777,6 +869,6 @@ function nodeIcon(t: string) {
 .ln-back-leave-to { opacity: 0; }
 @media (prefers-reduced-motion: reduce) {
   .ln-spin { animation: none; }
-  .ln-back-enter-from { transform: none; }
+  .ln-back-enter-from, .ln-panel-enter-from, .ln-panel-leave-to { transform: none; }
 }
 </style>

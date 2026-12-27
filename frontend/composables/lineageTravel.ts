@@ -16,7 +16,7 @@ export function useLineageTravel() {
   let frame = 0
   let step: ((k: number) => void) | null = null
   /** `paint(k)` draws the share `k` of the way; `paint(1)` is the arrival. */
-  function travel(paint: (k: number) => void) {
+  function travel(paint: (k: number) => void, ms = LINEAGE_TRAVEL_MS) {
     // already under way: go on moving, a depth dragged tick after tick must not stand still
     let waited = step !== null
     cancelAnimationFrame(frame)
@@ -31,9 +31,9 @@ export function useLineageTravel() {
       if (waited) {
         elapsed += last ? Math.min(50, now - last) : 16
         t0 ||= now
-        if (now - t0 > LINEAGE_TRAVEL_MS * 2) elapsed = LINEAGE_TRAVEL_MS
+        if (now - t0 > ms * 2) elapsed = ms
         last = now
-        const k = lineageEase(elapsed / LINEAGE_TRAVEL_MS)
+        const k = lineageEase(elapsed / ms)
         paint(k)
         if (k >= 1) {
           step = null

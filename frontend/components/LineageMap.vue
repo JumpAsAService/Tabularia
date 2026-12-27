@@ -12,7 +12,7 @@ import { AlertTriangle, Clock, X } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import type { LineageGraph, LineageNode } from '~/composables/useApi'
 import { useFormat } from '~/composables/useFormat'
-import { playWave, spreadFrom } from '~/composables/flowWave'
+import { playWave, runWave, spreadFrom } from '~/composables/flowWave'
 import { byHand } from '~/composables/lastPress'
 import {
   lineageLayout, lineageFit, lineageViewAt, lineageLevel, lineageTerritories, lineageEdgeKey,
@@ -20,6 +20,7 @@ import {
   LINEAGE_NODE_W, LINEAGE_NODE_H,
 } from '~/composables/lineageGraph'
 import { createLineageClick } from '~/composables/lineageClick'
+import type { LineageFocus } from '~/composables/lineageFocus'
 import { lineageNameSpots, type LineageName, type LineageSpot } from '~/composables/lineageNames'
 import { useLineageTravel, LINEAGE_TRAVEL_MS, LINEAGE_LIVE_MAX, LINEAGE_EASE_CSS } from '~/composables/lineageTravel'
 
@@ -29,6 +30,8 @@ const props = defineProps<{
   shown: { graph: LineageGraph; key: string; view?: LineageView | null; refit?: number }
   centerId: string | null
   selected: LineageNode | null
+  /** what is brought forward instead of the chosen node's path (composables/lineageEvidence.ts) */
+  focus: LineageFocus | null
   nodeMeta: Record<string, { label: string; icon: any; color: string }>
   edgeMeta: Record<string, { label: string; color: string; dashed?: boolean }>
   folderName: (folder: number) => string | undefined
@@ -100,20 +103,24 @@ function placeNames() {
     return card && text ? [{ key: id, text, of: card, width: widthOf(text) }] : []
   }
   const hubs = [...degree].filter(([id, n]) => n >= 3 && id !== props.centerId).sort((a, b) => b[1] - a[1]).slice(0, 4)
+  // what is brought forward says its name first, when it is not half the map
+  const forward = props.focus ? [...(props.focus.lit ? props.focus.nodes : props.focus.ring)] : []
   const wanted: LineageName[] = [
-    ...(props.centerId ? of(props.centerId) : []),
+    ...(props.focus?.now ? of(props.focus.now) : []),
+    ...(forward.length <= 16 ? forward.filter((id) => id !== props.focus!.now).flatMap(of) : []),
+    ...(props.centerId && !forward.includes(props.centerId) ? of(props.centerId) : []),
     ...[...lands.value].sort((a, b) => b.count - a.count).flatMap((l) => {
       const text = props.folderName(l.folder)
       return text ? [{ key: l.key, text, of: rect(l), width: widthOf(text) }] : []
     }),
-    ...hubs.flatMap(([id]) => of(id)),
+    ...hubs.filter(([id]) => !forward.includes(id)).flatMap(([id]) => of(id)),
   ]
   names.value = lineageNameSpots(wanted, [...cards.values()], 15, -x, root.value.clientWidth - x)
     .map((s) => ({ ...s, x: s.x / zoom, y: s.y / zoom, w: s.w / zoom, h: s.h / zoom }))
 }
 // again at each step of the names' size, after a journey, and when the folders' paths arrive
 const inv = ref('1')
-watch([inv, level, travelling, lands, () => lands.value.map((l) => props.folderName(l.folder)).join()], () => placeNames(), { flush: 'post' })
+watch([inv, level, travelling, lands, () => props.focus, () => lands.value.map((l) => props.folderName(l.folder)).join()], () => placeNames(), { flush: 'post' })
 watch(() => [viewport.value.x, viewport.value.y, viewport.value.zoom] as const, ([x, y, zoom]) => {
   level.value = lineageLevel(zoom, level.value)
   const at = `translate(${x}px, ${y}px) scale(${zoom})`
@@ -226,6 +233,7 @@ function draw() {
   if (!ready || !root.value) return
   const { graph, key } = props.shown
   opening.cancel() // a panel still waiting was asked of the view before
+  trip?.end(false)
   const goal = lineageLayout(graph)
   const layout = new Map(goal)
   // a journey out of or into thousands of objects is not seen, and costs seconds
@@ -351,23 +359,137 @@ function onReady() {
 }
 watch(() => props.shown, draw)
 
-// The chosen node's path: what it comes from and what follows from it stay as they are, the rest
-// steps back. The path is lit outwards from the node, one step at a time, once (composables/flowWave.ts).
+// What stays as it is while the rest steps back: what is in focus beside the map, or else the chosen
+// node's path, what it comes from and what follows from it. That path is lit outwards from the node,
+// one step at a time, once (composables/flowWave.ts).
 // Written on what Vue Flow holds: made again, the nodes would lose where they were dragged.
-watch([() => props.selected, nodes, edges], async ([n], [before]) => {
+/** the rings the light has already come to, of the focus of this key */
+let reached = new Set<string>()
+let reachedOf = ''
+let rings: ReturnType<typeof setTimeout>[] = []
+const MARKS = / ln-(off|ring|now)(?= |$)/g
+function mark() {
+  const f = props.focus
+  if (reachedOf !== (f?.key ?? '')) {
+    reachedOf = f?.key ?? ''
+    reached = new Set()
+    rings.forEach(clearTimeout)
+  }
+  const all = edges.value.map(({ id, source, target }) => ({ id, source, target }))
+  const n = props.selected
+  const path = !f && n && nodes.value.some((x) => x.id === n.id) ? spreadFrom(all, n.id) : null
+  const keep = f ?? path
+  const write = (el: { class?: unknown } | undefined, marks: string) => {
+    if (!el) return
+    const was = String(el.class ?? '')
+    const is = was.replace(MARKS, '') + marks
+    if (is !== was) el.class = is
+  }
+  for (const { id } of nodes.value) {
+    const ring = !!f?.ring.has(id) && (!f.lit || reached.has(id))
+    write(findNode(id), `${keep && !keep.nodes.has(id) ? ' ln-off' : ''}${ring ? ' ln-ring' : ''}${ring && f!.now === id ? ' ln-now' : ''}`)
+  }
+  for (const { id } of all) write(findEdge(id), keep && !keep.edges.has(id) ? ' ln-off' : '')
+  return path
+}
+/** A ring that goes out keeps its colour. */
+const tone = ref<LineageFocus['tone']>('accent')
+watch(() => props.focus?.tone, (t) => { if (t) tone.value = t }, { immediate: true })
+/** the node whose path has been lit, or was chosen under something else in focus */
+let litFor: string | null = null
+watch([() => props.selected?.id ?? null, () => props.focus, nodes, edges], async ([id]) => {
   wave?.stop()
   await nextTick() // Vue Flow has the graph as it is now
-  const all = edges.value.map(({ id, source, target }) => ({ id, source, target }))
-  const path = n && nodes.value.some((x) => x.id === n.id) ? spreadFrom(all, n.id) : null
-  const mark = (el: { class?: unknown } | undefined, off: boolean) => {
-    if (el) el.class = `${String(el.class ?? '').replace(' ln-off', '')}${off ? ' ln-off' : ''}`
-  }
-  for (const { id } of nodes.value) mark(findNode(id), !!path && !path.nodes.has(id))
-  for (const { id } of all) mark(findEdge(id), !!path && !path.edges.has(id))
-  if (path && n !== before && root.value && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  const path = mark()
+  if (id !== (props.selected?.id ?? null) || litFor === id) return
+  litFor = id
+  // a camera on its way there comes first
+  if (!path || (trip && !(await trip.done)) || props.focus || props.selected?.id !== id) return
+  if (root.value && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     wave = playWave(root.value, path, 'var(--accent)')
   }
 }, { flush: 'post' })
+
+// ── asked from beside the map (composables/lineageEvidence.ts) ──
+/** The camera's own journey, and who waits for its end. */
+let trip: { done: Promise<boolean>; end: (there: boolean) => void } | null = null
+const frames = () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+/** Room for the panel, when there is one. */
+const roomFor = (w: number) => w - (props.selected ? PANEL_W : 0)
+
+/** The camera goes where all of `ids` are seen (`ifHidden`: only if they are not already, large
+ *  enough to be read). True once it is there and has drawn them; false when a hand took the canvas
+ *  or something else was asked. At once after a key or with reduced motion. */
+async function goTo(ids: string[], { ms, ifHidden }: { ms?: number; ifHidden?: boolean } = {}): Promise<boolean> {
+  await nextTick() // a panel that opens with this takes its room
+  const points = ids.flatMap((id) => { const n = findNode(id); return n ? [n.position] : [] })
+  if (!points.length || !root.value) return false
+  trip?.end(false) // from where it is, not from where it was going
+  arrive() // the graph's own journey, instead, has to end: its nodes would stay half way
+  const w = root.value.clientWidth
+  const h = root.value.clientHeight
+  const now = { ...viewport.value }
+  const seen = now.zoom >= 0.5 && points.every((p) => {
+    const x = p.x * now.zoom + now.x
+    const y = p.y * now.zoom + now.y
+    return x >= 8 && y >= 8 && x + LINEAGE_NODE_W * now.zoom <= roomFor(w) - 8 && y + LINEAGE_NODE_H * now.zoom <= h - 8
+  })
+  if (ifHidden && seen) return true
+  const aim = lineageFit(points, roomFor(w), h)
+  let end!: (there: boolean) => void
+  const done = new Promise<boolean>((resolve) => { end = resolve })
+  const mine = { done, end: (there: boolean) => { if (trip === mine) trip = null; end(there) } }
+  trip = mine
+  held = false
+  const there = () => { heading = null; frames().then(() => mine.end(true)) }
+  // through thousands of objects, each frame draws those that come in sight: seconds, not a journey
+  if (!byHand() || document.hidden || nodes.value.length > VIRTUAL_PAST * 4) {
+    setViewport(aim)
+    there()
+  } else {
+    heading = aim
+    travel((k) => {
+      if (held || trip !== mine) return mine.end(false)
+      setViewport(lineageViewAt(now, aim, k, w, h))
+      if (k >= 1) there()
+    }, ms)
+  }
+  return done
+}
+
+/** The light goes down what is in focus, from where it begins, and leaves a ring round what has to
+ *  be looked at as it comes to it. Without `travel` the rings alone. */
+function light(travel: boolean) {
+  const f = props.focus
+  if (!f?.lit || !root.value) return
+  const all = edges.value.filter((e) => f.edges.has(e.id)).map(({ id, source, target }) => ({ id, source, target }))
+  wave?.stop()
+  rings.forEach(clearTimeout)
+  const way = runWave(all)
+  if (!travel || !all.length || !byHand() || document.hidden) {
+    reached = new Set(f.ring)
+    mark()
+    return
+  }
+  // what it left the last time goes out: it comes again
+  reached = new Set()
+  mark()
+  wave = playWave(root.value, way, `var(--${f.tone})`)
+  rings = [...f.ring].map((id) => setTimeout(() => { reached.add(id); mark() }, wave!.step * (way.nodes.get(id) ?? 0) + 60))
+}
+/** Once nothing is on its way any more. */
+function settled(): Promise<boolean> {
+  if (trip) return trip.done
+  if (!travelling.value) return frames().then(() => true)
+  return new Promise((done) => {
+    const stop = watch(travelling, (on) => { if (!on) { stop(); frames().then(() => done(true)) } })
+  })
+}
+/** Left to right, and down each column. */
+function inOrder(ids: string[]) {
+  const at = new Map(ids.map((id) => [id, laid.get(id) ?? { x: 0, y: 0 }]))
+  return [...ids].sort((a, b) => at.get(a)!.x - at.get(b)!.x || at.get(a)!.y - at.get(b)!.y)
+}
 
 const nodeAt = (ev: any): LineageNode | undefined => ev?.node?.data?.node
 // the panel waits out a double click (composables/lineageClick.ts); from the keyboard it is there at once
@@ -387,7 +509,6 @@ function onPane() {
 }
 /** Enter or Space on a focused node does what a click does. */
 function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape') return emit('deselect')
   if (e.key !== 'Enter' && e.key !== ' ') return
   const id = (e.target as HTMLElement).closest?.('.vue-flow__node')?.getAttribute('data-id')
   const n = props.shown.graph.nodes.find((x) => x.id === id)
@@ -397,6 +518,7 @@ function onKey(e: KeyboardEvent) {
   emit('select', n, true)
 }
 defineExpose({
+  goTo, light, settled, inOrder,
   viewNow: (): LineageView => ({ x: viewport.value.x, y: viewport.value.y, zoom: viewport.value.zoom }),
   focusNode(id: string) {
     const el = nodeEl(id)
@@ -414,13 +536,15 @@ function onDragging() {
 }
 onBeforeUnmount(() => {
   wave?.stop()
+  trip?.end(false)
+  rings.forEach(clearTimeout)
   opening.cancel()
   clearTimeout(settle)
 })
 </script>
 
 <template>
-  <div ref="root" class="ln-map" :data-zoom="level" :class="{ 'ln-travelling': travelling }" @keydown="onKey" @wheel.capture.passive="hold" @pointerdown.capture="hold">
+  <div ref="root" class="ln-map" :data-zoom="level" :class="[{ 'ln-travelling': travelling, 'ln-focus': focus }, `tone-${tone}`]" @keydown="onKey" @wheel.capture.passive="hold" @pointerdown.capture="hold">
     <div ref="landsEl" class="ln-lands" aria-hidden="true">
       <div v-for="l in lands" :key="l.key" class="ln-land" :style="{ left: `${l.x}px`, top: `${l.y}px`, width: `${l.w}px`, height: `${l.h}px` }" />
     </div>
@@ -508,6 +632,24 @@ onBeforeUnmount(() => {
 :deep(.ln-node), :deep(.vue-flow__edge) { transition: opacity var(--dur-3) ease-out; }
 :deep(.ln-node.ln-off:not(:hover)) { opacity: 0.35; }
 :deep(.vue-flow__edge.ln-off) { opacity: 0.18; }
+/* asked from beside the map, it answers as quickly as the pointer goes from one thing to the next */
+.ln-focus :deep(.ln-node), .ln-focus :deep(.vue-flow__edge) { transition-duration: 120ms; }
+.ln-focus :deep(.ln-node.ln-restricted:not(.ln-off)) { opacity: 1; }
+/* its ways are drawn heavier, the light on them too: from far a thin line is not followed */
+.ln-focus :deep(.vue-flow__edge:not(.ln-off) .vue-flow__edge-path) { stroke-width: calc(2.4px * var(--inv)) !important; }
+.ln-focus :deep(.wave-path) { stroke-width: calc(4px * var(--inv)); }
+/* the ring round what is looked for: only its opacity moves, and from far it keeps its width on screen */
+.tone-danger { --ring: var(--danger); }
+.tone-warning { --ring: var(--warning); }
+.tone-muted { --ring: var(--muted); }
+.tone-accent { --ring: var(--accent); }
+.ln-card::after {
+  content: ""; position: absolute; inset: -1px -1px -1px -3px; border-radius: inherit; pointer-events: none;
+  box-shadow: 0 0 0 calc(2px * var(--inv)) var(--ring), 0 0 calc(16px * var(--inv)) calc(2px * var(--inv)) color-mix(in srgb, var(--ring) 45%, transparent);
+  opacity: 0; transition: opacity 120ms ease-out;
+}
+:deep(.ln-node.ln-ring) .ln-card::after { opacity: 0.75; }
+:deep(.ln-node.ln-now) .ln-card::after { opacity: 1; }
 
 .ln-ic { flex-shrink: 0; color: var(--muted); transition: transform var(--dur-2) var(--ease-out), color var(--dur-2) ease-out; }
 .ln-txt { display: flex; flex-direction: column; min-width: 0; flex: 1; text-align: left; line-height: 1.25; transition: opacity var(--dur-2) ease-out; }
