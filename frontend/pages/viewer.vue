@@ -40,6 +40,8 @@ import FieldShelf, { type ShelfChip } from '~/components/viewer/FieldShelf.vue'
 import AskState from '~/components/viewer/AskState.vue'
 import KeptNotice from '~/components/viewer/KeptNotice.vue'
 import SeenAge from '~/components/viewer/SeenAge.vue'
+import RowsLeft from '~/components/viewer/RowsLeft.vue'
+import { rowsLeft } from '~/composables/rowsLeft'
 import { draggedField, endFieldDrag, fieldDragOf, fieldDragOutside, startFieldDrag, type FieldDragPayload } from '~/composables/fieldDrag'
 import {
   baseKeyOf, chartSlotOf, countNeeded, defaultFunc, fieldOffShelves, keepKnownShelves, MEASURE_FUNCS, measureAliases,
@@ -299,7 +301,7 @@ function dropRows() {
   pivotShown.value = false
   tableCols.value = []
   rowCount.value = { state: 'none' }
-  countedKey = null
+  countedKey.value = null
   heldSort = null
   shownBase.value = null
   shownAgg.value = ''
@@ -832,15 +834,15 @@ async function fetchRows(why: 'columns' | 'apply' | 'live' | 'sort') {
     }
     if (!res.truncated) {
       rowCount.value = { state: 'done', rows: res.rows.length, over: false }
-      countedKey = key
+      countedKey.value = key
       profileSoon(seq, why)
     } else if (known?.count) {
       rowCount.value = { state: 'done', ...known.count }
-      countedKey = key
+      countedKey.value = key
       profileSoon(seq, why)
     } else if (gridSortAsks(true, tableSort.value, sort)) {
       rowCount.value = { state: 'none' } // asked again at once, in the order pressed meanwhile: counted then
-    } else if (countNeeded(countedKey, key, why === 'columns' || why === 'sort' ? 'columns' : 'apply') || rowCount.value.state !== 'done') {
+    } else if (countNeeded(countedKey.value, key, why === 'columns' || why === 'sort' ? 'columns' : 'apply') || rowCount.value.state !== 'done') {
       // the real count, after the rows and apart from them: once per filters, not per column
       void countRows(ds, ops0, seq, key, eng, why)
     } else {
@@ -983,7 +985,13 @@ async function applyAgg(steps: Operation[], why: 'apply' | 'live' | 'sort') {
 // adding a column never asks it again.
 const rowCount = ref<RowCount>({ state: 'none' })
 const countError = ref('') // why the rows were not counted
-let countedKey: string | null = null
+const countedKey = ref<string | null>(null) // the filters the count was made for
+// the bar under the filters: what they leave of the datasource's rows
+const filteredLeft = computed(() => rowsLeft({
+  count: rowCount.value, counted: countedKey.value, key: baseKey.value, total: selectedDs.value?.rows ?? null,
+  filtered: baseOps.value.some((o) => o.type === 'filter'),
+  off: view.value === 'chart' || pivotShown.value || mode.value !== 'detail',
+}))
 let countAsk: { ds: DatasourceInfo; ops: Operation[]; key: string; engine: string } | null = null
 async function countRows(ds: DatasourceInfo, ops: Operation[], seq: number, key: string, eng: string, why = 'apply') {
   countAsk = { ds, ops, key, engine: eng }
@@ -993,7 +1001,7 @@ async function countRows(ds: DatasourceInfo, ops: Operation[], seq: number, key:
     const c = await previewSlots.count({ bucket: ds.bucket, input_key: ds.key, operations: ops, engine: eng, no_cache: true }, 'count')
     if (seq === applySeq) {
       rowCount.value = { state: 'done', rows: c.rows, over: c.over }
-      countedKey = key
+      countedKey.value = key
       memory.learn(key, { count: { rows: c.rows, over: c.over } })
     }
   } catch (e) {
@@ -1747,7 +1755,7 @@ onMounted(async () => {
     <!-- panel of the on-the-fly transformations -->
     <aside class="cfg" @input.capture="onTyping" @keydown.enter="onCfgEnter">
       <div
-        v-rows="byHand() ? 0 : null"
+        v-rows="{ way: byHand() ? 0 : null, items: ':scope > :not(.rl)' }"
         class="cfg-sec vw-filters"
         :class="{ over: overFilters, armed: !!draggedField }"
         @dragover="onFiltersOver"
@@ -1776,6 +1784,7 @@ onMounted(async () => {
         </div>
         <!-- the filters that do not apply by themselves say why, where they are written -->
         <p v-if="needsApply && manualWhy" class="muted small vw-why" role="status">{{ whyText }}</p>
+        <RowsLeft :key="selectedDs.id" :left="filteredLeft" />
       </div>
 
       <div v-rows="byHand() ? 0 : null" class="cfg-sec">
