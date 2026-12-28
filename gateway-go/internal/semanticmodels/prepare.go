@@ -273,8 +273,11 @@ func PrepareAsk(ctx context.Context, env Env, m *Model, ask Ask) (*Prepared, err
 		if len(flat.Layout) > 0 && string(flat.Layout) != "null" {
 			wide["layout"] = flat.Layout // the one the run used: the copy the engine finds is the one the run built
 		}
+		if flat.Rows != nil {
+			wide["rows"] = *flat.Rows
+		}
 		req["flat"] = wide
-		// the aggregates the same run wrote: the engine picks the smallest that covers the question, or none
+		// the aggregates the same run wrote: the engine picks the one that costs least of those that cover the question, or none
 		if len(flat.Aggregates) > 0 {
 			offered := make([]map[string]any, 0, len(flat.Aggregates))
 			for _, a := range flat.Aggregates {

@@ -12,7 +12,7 @@ A part is kept once however many measures use it (`SUM([sales.amount])` in three
 The parts are found from the measures with the same expansion a question uses, so the file that was written
 and the question that reads it agree on which column is which, by the model alone (the published version).
 
-What is read. A question is asked of the smallest aggregate that COVERS it, and is rebuilt from the parts:
+What is read. A question is asked of an aggregate that COVERS it (which one: paths.py), and is rebuilt from the parts:
 sums and counts are added up, minima and maxima taken again, an average is the sum of the sums over the sum
 of the counts, and the arithmetic around the aggregates is computed after, as always. The answer is the one
 the tables give (the tests compare the two on every engine). What makes an aggregate unable to answer:
@@ -262,36 +262,55 @@ def covers(model: Model, ag: Aggregate, question: Any, rules: list | None, colum
     return True
 
 
-def choose(model: Model, offered: Any, question: Any, rules: list | None, read_schema: Any) -> AggInput | None:
-    """The smallest of the aggregates the gateway offers (`[{name, bucket, key, rows?}]`, those written from the
-    version being asked) that covers the question; None: read the tables. `read_schema(source)` is the engine's
-    read of a file's columns: a file that is gone or does not read is passed over, never an error."""
-    if not model.aggregates or not isinstance(offered, list):
-        return None
-    candidates = []
+@dataclass(frozen=True)
+class Offered:
+    """An aggregate the gateway offers that covers the question: `rows` None when the run did not say."""
+
+    aggregate: Aggregate
+    bucket: str
+    key: str
+    rows: int | None
+
+
+def covering(model: Model, offered: Any, question: Any, rules: list | None) -> list[Offered]:
+    """The aggregates the gateway offers (`[{name, bucket, key, parts, grain?, rows?}]`, those written from the version
+    being asked) that cover the question, from the smallest. `grain` is said of those the run worked out by itself
+    (suggest.py); the author's are found in the model by name."""
+    if not isinstance(offered, list) or not offered:
+        return []
+    out = []
     signature = parts_signature(model)
     for o in offered:
         if not (isinstance(o, dict) and o.get("bucket") and o.get("key")) or o.get("parts") != signature:
             continue
-        ag = model.aggregate(str(o.get("name")))
+        name, grain = str(o.get("name")), o.get("grain")
+        if isinstance(grain, list) and all(isinstance(g, str) for g in grain):
+            ag: Aggregate | None = Aggregate(name, tuple(grain))
+        else:
+            ag = model.aggregate(name)
         if ag is None or not ag.grain or not covers(model, ag, question, rules):
             continue
         rows = o.get("rows")
-        candidates.append((rows if isinstance(rows, int) and not isinstance(rows, bool) else float("inf"), len(ag.grain), ag.name, ag, o))
-    candidates.sort(key=lambda c: c[:3])
-    for _, _, _, ag, o in candidates:
-        source = {"bucket": o["bucket"], "key": o["key"]}
-        try:
-            columns = read_schema(source).columns
-        except Exception as e:  # noqa: BLE001 — a file that cannot be read is a reason to read the tables, said in the log
-            from app.semantic.service import _not_the_interruption
+        out.append(Offered(ag, o["bucket"], o["key"], rows if isinstance(rows, int) and not isinstance(rows, bool) else None))
+    out.sort(key=lambda c: (float("inf") if c.rows is None else c.rows, len(c.aggregate.grain), c.aggregate.name))
+    return out
 
-            _not_the_interruption(e)
-            logger.info("semantic aggregate %s not read: %s", ag.name, e)
-            continue
-        if covers(model, ag, question, rules, columns):
-            return AggInput(ag.name, source["bucket"], source["key"], ag.grain, columns, {p.key: p for p in stored_parts(model)})
-    return None
+
+def opened(model: Model, found: Offered, question: Any, rules: list | None, read_schema: Any) -> AggInput | None:
+    """The aggregate with the columns its file really holds. `read_schema(source)` is the engine's read of them; a file that
+    is gone, does not read or lacks a column is None (another table answers), never an error."""
+    ag = found.aggregate
+    try:
+        columns = read_schema({"bucket": found.bucket, "key": found.key}).columns
+    except Exception as e:  # noqa: BLE001 — a file that cannot be read is a reason to read another table, said in the log
+        from app.semantic.service import _not_the_interruption
+
+        _not_the_interruption(e)
+        logger.info("semantic aggregate %s not read: %s", ag.name, e)
+        return None
+    if not covers(model, ag, question, rules, columns):
+        return None
+    return AggInput(ag.name, found.bucket, found.key, ag.grain, columns, {p.key: p for p in stored_parts(model)})
 
 
 def substitute(node: ex.Node, mapping: dict[str, ex.Node]) -> ex.Node:

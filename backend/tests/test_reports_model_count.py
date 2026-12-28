@@ -106,7 +106,9 @@ def test_the_count_is_told_what_the_wide_table_s_copy_is_and_asks_bigquery_once(
 
     monkeypatch.setattr(world.engine, "count_rows", count_rows)
     monkeypatch.setattr(world.engine, "preview", preview)
-    monkeypatch.setattr(service, "_wide_hints", lambda payload, plan: {"sort_keys": ["Regione"], "indexes": {"minmax": [], "bloom": []}})
+    real_compile = service.compile_payload
+    monkeypatch.setattr(service, "compile_payload", lambda *a, **k: {
+        **real_compile(*a, **k), "hints": {"sort_keys": ["Regione"], "indexes": {"minmax": [], "bloom": []}}})
     rcount.count(spec(world, ATTRIBUTES, ["Ricavi"]), 1000)
     assert seen["count"] == [{"sort_keys": ["Regione"], "indexes": {"minmax": [], "bloom": []}}]  # the copy it was told of
     assert seen["ask"].count(rcount.PREVIEW_ROWS) == 1  # a short preview, apart from the count (whose own reads are of one row)

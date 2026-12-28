@@ -85,7 +85,7 @@ from app.semantic import aggregates as semagg
 from app.semantic import check as semcheck
 from app.semantic import context as semcontext
 from app.semantic import formulas, sqltext
-from app.semantic.layout import layout as wide_layout
+from app.semantic.layout import aggregate_order, layout as wide_layout
 from app.semantic.model import DATE_LEVELS, TAKES, Model, ModelError, NameGone, NoRowsVisible, Schema
 
 MAX_LIMIT = 10_000
@@ -2090,10 +2090,10 @@ def compile_aggregate(model: Model, schemas: dict[str, Schema | None], sources: 
     names = [*by, *(p.column for p in parts)]
     ops.append({"type": "select", "params": {"columns": names}})
     # sorted like the wide table is: the grain's columns the wide table is sorted by first, in its order, then
-    # the others in the grain's order. An aggregate is small: only its order is kept, there is no copy of it.
-    first = [c for c in (flat_plan.layout or {}).get("order_by", []) if c in by]
-    ordered = [*first, *(c for c in by if c not in first)]
+    # the others in the grain's order. A server that keeps copies sorts its copy the same, with no indexes: it is small.
+    ordered = aggregate_order(by, (flat_plan.layout or {}).get("order_by", []))
     if b.engine != "bigquery":  # as the wide table: see compile_flatten
         ops.append({"type": "sort", "params": {"by": ordered, "descending": [False] * len(ordered)}})
     columns = [Column(n, kind_name(b.kinds[n])) for n in by] + [Column(p.column, kind_name(kinds[p.column])) for p in parts]
-    return Plan(bucket, key, ops, columns, tables, None, b.warnings, name, semagg.parts_signature(model))
+    return Plan(bucket, key, ops, columns, tables, None, b.warnings, name, semagg.parts_signature(model),
+                layout={"order_by": ordered, "minmax": [], "bloom": []})

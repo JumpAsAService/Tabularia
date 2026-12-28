@@ -481,6 +481,9 @@ func (d *Deps) semanticAggregateChains(ctx context.Context, def *semanticmodels.
 				InputKey   string          `json:"input_key"`
 				Operations json.RawMessage `json:"operations"`
 				Parts      string          `json:"parts"`
+				Layout     struct {
+					OrderBy []string `json:"order_by"`
+				} `json:"layout"`
 			} `json:"plan"`
 		}
 		if err := json.Unmarshal(raw, &compiled); err != nil || compiled.Empty || compiled.Plan.InputKey != wideKey || compiled.Plan.Parts == "" || len(compiled.Plan.Operations) == 0 {
@@ -491,13 +494,14 @@ func (d *Deps) semanticAggregateChains(ctx context.Context, def *semanticmodels.
 			return nil, nil, fmt.Errorf("the engine's compilation of the aggregate «%s»: %v", a.Name, err)
 		}
 		key := fmt.Sprintf("semantic/%d/%s-%d.parquet", modelID, stamp, i)
-		side = append(side, pyjson.Object{{Key: "name", Value: a.Name}, {Key: "input_key", Value: compiled.Plan.InputKey},
-			{Key: "output_key", Value: key}, {Key: "operations", Value: operations}})
-		grain := make([]any, len(a.Grain))
-		for g, name := range a.Grain {
-			grain[g] = name
+		file := pyjson.Object{{Key: "name", Value: a.Name}, {Key: "input_key", Value: compiled.Plan.InputKey},
+			{Key: "output_key", Value: key}, {Key: "operations", Value: operations}}
+		if len(compiled.Plan.Layout.OrderBy) > 0 {
+			// how the file is sorted: a server that keeps a copy of it sorts the copy the same
+			file = append(file, pyjson.KV{Key: "order_by", Value: anyList(compiled.Plan.Layout.OrderBy)})
 		}
-		written = append(written, pyjson.Object{{Key: "name", Value: a.Name}, {Key: "grain", Value: grain}, {Key: "key", Value: key},
+		side = append(side, file)
+		written = append(written, pyjson.Object{{Key: "name", Value: a.Name}, {Key: "grain", Value: anyList(a.Grain)}, {Key: "key", Value: key},
 			{Key: "parts", Value: compiled.Plan.Parts}})
 	}
 	return side, written, nil

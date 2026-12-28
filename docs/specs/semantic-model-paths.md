@@ -48,7 +48,8 @@ In order, in the one task that writes the model:
    the aggregates' together. The pins of the run before go back to the normal cycle and expire unread.
 
 An aggregate's copy has no smallest size: a few rows on the server still save the round trips to the storage. The
-models' copies have a ceiling of their own (256 on a server), apart from the viewer's 32.
+models' copies have a ceiling of their own (256 on a server), apart from the viewer's 32. A wide table under the setting's
+smallest size leaves its aggregates on their files too.
 
 ## Which path a question takes
 
@@ -56,20 +57,22 @@ models' copies have a ceiling of their own (256 on a server), apart from the vie
 [Aggregates](semantic-models.md#aggregates-what-was-decided), unchanged) and the wide table.
 
 1. No aggregate covers it: the wide table.
-2. The smallest one that covers it is on the server and has at most 65,536 rows: that one. Nothing could save a time
-   anyone would see.
-3. Otherwise the two smallest and the wide table are weighed. The weight is the rows to read: the server's estimate,
-   after the primary key and the indexes, for a copy; every row for a file, five times over and with 200,000 added,
-   which is what the storage's round trips and the parquet's decoding cost in the measures above. The lightest answers.
-4. An estimate that fails or takes more than a second is not an error: the smallest aggregate answers, as before.
+2. The smallest one that covers it is on the server and has at most a million rows, or the question filters nothing: that
+   one. What another table could save is less than finding it out would cost.
+3. Otherwise that one and the wide table are weighed. The weight is the rows to read: for a copy the server's estimate,
+   after the primary key and the indexes; for a file every row, five times over and with 200,000 added, which is what the
+   storage's round trips and the parquet's decoding cost in the measures above. The lighter answers. The larger aggregates are
+   not weighed: they are sorted alike, and what a filter spares of one it spares of the smallest.
+4. An estimate that fails or takes more than a second is not an error: the copy counts whole.
 
-An estimate is remembered by the text it was asked with. The copies never change once made, so it stays true, and a
+An estimate costs a question about 17 ms (three short round trips), so the second is asked for only when the first leaves a
+doubt. An estimate is remembered by the text it was asked with. The copies never change once made, so it stays true, and a
 dashboard's key and its read take the same path.
 
 The engines with no copies (DuckDB, chDB, BigQuery) keep the rule there was: the smallest aggregate that covers.
 
-`explain` answers `path`: the table chosen, and for every candidate its rows, the weight and whether it is on the
-server.
+`explain` answers `path`: the smallest aggregate and the wide table, each with its rows, its weight when it was needed,
+whether it is on the server and which one was chosen.
 
 ## Automatic aggregates
 

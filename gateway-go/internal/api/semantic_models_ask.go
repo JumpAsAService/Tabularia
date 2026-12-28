@@ -137,8 +137,11 @@ type semanticAnswerOut struct {
 	Chain       json.RawMessage         `json:"chain,omitempty"`
 	// Aggregate is the aggregate the answer was read from (only with `explain`, as the chain is); absent when
 	// the tables were read.
-	Aggregate string         `json:"aggregate,omitempty"`
-	As        *semanticAsOut `json:"as,omitempty"`
+	Aggregate string `json:"aggregate,omitempty"`
+	// Path is the tables a materialized model could have answered from, as the engine weighed them, with the one it chose
+	// (only with `explain`): [{aggregate, rows, on_server, weight, chosen}], `aggregate` null for the wide table.
+	Path json.RawMessage `json:"path,omitempty"`
+	As   *semanticAsOut  `json:"as,omitempty"`
 }
 
 // semanticCheckIn is the body of a check: Version is "draft" (the default) or the number of a version.
@@ -726,6 +729,7 @@ func (s *smAsk) answer() {
 		Warnings  []json.RawMessage `json:"warnings"`
 		Chain     json.RawMessage   `json:"chain"`
 		Aggregate string            `json:"aggregate"`
+		Path      json.RawMessage   `json:"path"`
 	}
 	if err := json.Unmarshal(raw, &ans); err != nil {
 		s.failed(fmt.Errorf("the engine's answer: %w: %.200s", err, raw))
@@ -746,7 +750,7 @@ func (s *smAsk) answer() {
 		Datasources: seen, Version: s.version, Engine: s.engineName, As: s.asAs}
 	s.aggregate = ans.Aggregate
 	if s.in.Explain {
-		out.Chain, out.Aggregate = ans.Chain, ans.Aggregate
+		out.Chain, out.Aggregate, out.Path = ans.Chain, ans.Aggregate, ans.Path
 	}
 	s.audit("success")
 	server.JSON(w, http.StatusOK, out)

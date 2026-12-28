@@ -344,7 +344,7 @@ def test_a_failure_of_the_build_never_raises_when_pinning_and_lets_the_old_copy_
 
 
 def test_a_cap_full_of_pins_is_freed_by_the_run_that_cannot_pin():
-    from app.engine.matview import MAX_TABLES
+    from app.engine.matview import MAX_MODEL_TABLES as MAX_TABLES
 
     store = _store()
     ctx = FakeCtx(rows=5_000_000)
@@ -461,3 +461,75 @@ def test_the_viewers_context_has_no_layout_so_its_copy_follows_the_viewers_setti
     quiet = FakeCtx(rows=5_000_000)
     assert off.resolve(quiet, SRC, viewer.sort_keys, viewer.indexes) is None
     assert quiet.counts == 0 and quiet.built == []
+
+
+# ── a model's aggregates ─────────────────────────────────────────────────────
+NONE = {"minmax": [], "bloom": []}
+
+
+def _src(name: str) -> DataSource:
+    return DataSource(bucket="data-prep", key=f"semantic/7/{name}.parquet")
+
+
+def test_the_copies_of_the_aggregates_are_pinned_with_the_wide_tables_and_replaced_with_it():
+    store = _store()
+    ctx = FakeCtx(rows=5_000_000)
+    first = [store.keep(ctx, _src(n), ["Region"], NONE, min_rows=0) for n in ("r1-0", "r1-1", "r1-2")]
+    store.pin(ctx, SRC, ["Region"], INDEXES, "g")
+    store.pin_members("g", first)
+    assert store._pinned() == {store._sid(SRC, ["Region"], INDEXES), *first}
+    # the next run has one aggregate less: nothing of the first run stays pinned, and nothing is dropped under a question
+    second = [store.keep(ctx, _src(n), ["Region"], NONE, min_rows=0) for n in ("r2-0", "r2-1")]
+    store.pin_members("g", second)
+    assert store._pinned() == {store._sid(SRC, ["Region"], INDEXES), *second} and ctx.dropped == []
+
+
+def test_the_copy_of_an_aggregate_has_no_smallest_size_and_is_not_counted():
+    store = _store()
+    ctx = FakeCtx(rows=12)
+    assert store.keep(ctx, _src("a"), ["Region"], NONE, min_rows=0) and ctx.counts == 0
+    assert store.keep(ctx, _src("wide"), ["Region"], INDEXES) is None and ctx.counts == 1  # the wide table has its setting's
+
+
+def test_a_copy_kept_and_never_pinned_expires():
+    store = _store()
+    ctx = FakeCtx(rows=5_000_000)
+    sid = store.keep(ctx, SRC, ["Region"], INDEXES)
+    assert store.has(SRC, ["Region"], INDEXES) and store._pinned() == set()
+    store.redis.zadd(ATIME_ZSET, {sid: time.time() - 100_000})
+    assert store.evict(ctx, 1800) == 1 and not store.has(SRC, ["Region"], INDEXES)
+
+
+def test_the_models_copies_do_not_take_the_viewers_places():
+    from app.engine.matview import MAX_TABLES
+
+    store = _store()
+    ctx = FakeCtx(rows=5_000_000)
+    for i in range(MAX_TABLES):
+        store.keep(ctx, _src(f"a{i}"), ["Region"], NONE, min_rows=0)
+    assert store.resolve(ctx, DataSource(bucket="b", key="datasets/1/v.parquet")) is not None
+
+
+def test_a_wide_table_nobody_reads_stays_while_its_aggregates_are_read():
+    from app.engine.matview import PINNED_MAX_IDLE_SECONDS
+
+    store = _store()
+    ctx = FakeCtx(rows=5_000_000)
+    wide = store.pin(ctx, SRC, ["Region"], INDEXES, "g")
+    agg = store.keep(ctx, _src("a"), ["Region"], NONE, min_rows=0)
+    store.pin_members("g", [agg])
+    store.redis.zadd(ATIME_ZSET, {wide: time.time() - 2 * PINNED_MAX_IDLE_SECONDS})
+    assert store.evict(ctx, 1800) == 0 and store._pinned() == {wide, agg}
+
+
+def test_a_build_that_failed_is_not_tried_again_by_the_same_run():
+    store = _store()
+
+    class Boom(FakeCtx):
+        def matview_build(self, *a, **k):
+            self.built.append("tried")
+            raise RuntimeError("no grant")
+
+    ctx = Boom(rows=5_000_000)
+    assert store.keep(ctx, SRC, ["Region"], INDEXES) is None
+    assert store.pin(ctx, SRC, ["Region"], INDEXES, "g") is None and ctx.built == ["tried"]

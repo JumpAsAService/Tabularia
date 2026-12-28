@@ -76,6 +76,9 @@ class FakeRedis:
     def sadd(self, key, member):
         self.sets[key].add(member)
 
+    def scard(self, key):
+        return len(self.smembers(key))
+
     def smembers(self, key):
         return set(self.sets[key])
 

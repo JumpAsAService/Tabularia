@@ -352,10 +352,13 @@ def materialize_step_task(self, engine: str, bucket: str, key: str, operations: 
             pass
 
 
-def _write_side_outputs(engine_impl, bucket: str, specs: list[dict[str, Any]], main_key: str) -> list[dict[str, Any]]:
+def _write_side_outputs(engine_impl, bucket: str, specs: list[dict[str, Any]], main_key: str,
+                        copy: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Each side output written by the engine, streamed to its file as the output is. All or none: when one fails,
     the output and the side files already written are taken off the storage (nothing points at them), and the
-    error goes on up."""
+    error goes on up. `copy`: the output has a copy on the engine's server, and those made from it read that."""
+    # nothing is kept in the step cache then: no other chain ever starts from this run's own table
+    from_copy: dict[str, Any] = {"copy": copy, "use_cache": False} if copy else {}
     written: list[dict[str, Any]] = []
     current = ""
     try:
@@ -365,6 +368,7 @@ def _write_side_outputs(engine_impl, bucket: str, specs: list[dict[str, Any]], m
                 source=DataSource(bucket=bucket, key=spec["input_key"]),
                 operations=spec["operations"],
                 destination=DataSource(bucket=bucket, key=current),
+                **(from_copy if spec["input_key"] == main_key else {}),
             )
             written.append({"name": spec.get("name", ""), "key": current, "rows": result.rows_written})
     except BaseException:
@@ -415,9 +419,10 @@ def transform_data_task(
     engine, when it keeps copies on a server, builds and pins its copy now, sorted and indexed so (see
     semantic/layout.py and engine/matview.py). Best effort: a copy that cannot be made never fails the run.
 
-    `side_outputs` (`[{name, input_key, output_key, operations}]`): more files the same task writes, each from its
+    `side_outputs` (`[{name, input_key, output_key, operations, order_by}]`): more files the same task writes, each from its
     own chain over the same bucket (the aggregates of a semantic model). They are written after the output and
     answered as `side_outputs: [{name, key, rows}]`; one that fails fails the task, and none stays on the storage.
+    With `copy` they are computed from the server's copy of the output and get a copy each, sorted by `order_by`.
 
     `publish_parts` (`{key, manifest_key, mode, keys, compact_to, sort_keys}`): the Output
     publishes into its datasource by `append` or `delete_insert` (docs/specs/delete-insert.md):
@@ -470,7 +475,11 @@ def transform_data_task(
     }
 
     if side_outputs:
-        out["side_outputs"] = _write_side_outputs(engine_impl, bucket, side_outputs, output_key)
+        # a server that keeps a copy of the wide table makes it now: the aggregates cost it a fraction of what they do
+        # from the file. It is pinned at the end, when the output is delivered
+        keep = getattr(engine_impl, "keep_copy", None)
+        ready = bool(copy and keep is not None and keep(DataSource(bucket=bucket, key=output_key), copy))
+        out["side_outputs"] = _write_side_outputs(engine_impl, bucket, side_outputs, output_key, copy if ready else None)
 
     if publish_parts:
         from app.engine import parts_write
@@ -627,7 +636,8 @@ def transform_data_task(
     pin = getattr(engine_impl, "pin_copy", None)
     if copy and pin is not None:
         try:
-            pin(DataSource(bucket=bucket, key=output_key), copy)
+            others = [(DataSource(bucket=bucket, key=s["output_key"]), s["order_by"]) for s in side_outputs or [] if s.get("order_by")]
+            pin(DataSource(bucket=bucket, key=output_key), copy, **({"others": others} if others else {}))
         except Exception as e:  # noqa: BLE001 - the table is written: the first question builds the copy instead
             logger.warning("the server's copy of %s was not made: %s", output_key, e)
 

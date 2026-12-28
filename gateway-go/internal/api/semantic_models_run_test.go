@@ -957,6 +957,9 @@ func TestAModelWritesItsAggregatesBesideTheTableAndAsksThemWhileTheyAreFromTheVe
 	if ops, isList := one["operations"].([]any); !isList || len(ops) == 0 {
 		t.Errorf("the chain of an aggregate is %T, not a list", one["operations"])
 	}
+	if fmt.Sprint(one["order_by"]) != "[Cliente]" {
+		t.Errorf("how the aggregate's copy is to be sorted: %v", one["order_by"])
+	}
 	// until the run closes the files are not offered
 	w.ask(w.viewer, m.ID, map[string]any{"measures": []string{"Ricavi"}})
 	if w.eng.last(t, "/semantic/query").Body["aggregates"] != nil {
@@ -988,6 +991,9 @@ func TestAModelWritesItsAggregatesBesideTheTableAndAsksThemWhileTheyAreFromTheVe
 	if lay, _ := flat["layout"].(map[string]any); lay == nil || fmt.Sprint(lay["order_by"]) != "[Regione Data ordine]" {
 		t.Errorf("the layout given with the table: %v", flat["layout"])
 	}
+	if fmt.Sprint(flat["rows"]) != "3" {
+		t.Errorf("the rows of the table: %v", flat["rows"])
+	}
 	o := offered[0].(map[string]any)
 	if o["name"] != "per cliente" || o["parts"] != "sig-1" || o["key"] != first[0].Key || o["bucket"] == "" || fmt.Sprint(o["rows"]) != "42" {
 		t.Errorf("the aggregate offered: %v", o)
@@ -1011,12 +1017,12 @@ func TestAModelWritesItsAggregatesBesideTheTableAndAsksThemWhileTheyAreFromTheVe
 	// explain says which was read, and the answer without it does not
 	w.eng.on(func(a semanticAsked) (int, string) {
 		if a.Path == "/semantic/query" {
-			return 200, `{"columns": [], "rows": [], "truncated": false, "warnings": [], "tables": [], "aggregate": "per cliente", "chain": [{"type": "group_by"}]}`
+			return 200, `{"columns": [], "rows": [], "truncated": false, "warnings": [], "tables": [], "aggregate": "per cliente", "chain": [{"type": "group_by"}], "path": [{"aggregate": "per cliente", "rows": 42, "on_server": true, "weight": null, "chosen": true}]}`
 		}
 		return w.eng.defaults(a)
 	})
 	explained := w.call(w.editor, http.MethodPost, w.path(m.ID, "/query"), map[string]any{"measures": []string{"Ricavi"}, "explain": true})
-	if !strings.Contains(explained.Body.String(), `"aggregate":"per cliente"`) {
+	if !strings.Contains(explained.Body.String(), `"aggregate":"per cliente"`) || !strings.Contains(explained.Body.String(), `"path":[{`) {
 		t.Errorf("explain: %s", explained.Body)
 	}
 	if plain := w.call(w.viewer, http.MethodPost, w.path(m.ID, "/query"), map[string]any{"measures": []string{"Ricavi"}}); strings.Contains(plain.Body.String(), "aggregate") {

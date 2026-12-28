@@ -24,7 +24,8 @@ from app.semantic import compile as semcompile
 from app.semantic import model as semmodel
 from app.semantic import sqltext
 from app.semantic.compile import RuleValues
-from app.semantic.layout import layout as wide_layout
+from app.semantic import paths as sempaths
+from app.semantic.layout import aggregate_order, layout as wide_layout
 from app.semantic.model import Model, ModelError, NoRowsVisible, Schema
 
 logger = logging.getLogger(__name__)
@@ -175,6 +176,7 @@ def _flat(payload: dict) -> dict | None:
     if not (isinstance(flat, dict) and flat.get("bucket") and flat.get("key") and isinstance(flat.get("columns"), list)):
         raise ModelError("«flat» is the materialized table: {bucket, key, columns: [{name, dtype}]}")
     return {"bucket": flat["bucket"], "key": flat["key"], "layout": _recorded_layout(flat.get("layout")),
+            "rows": flat.get("rows") if isinstance(flat.get("rows"), int) and not isinstance(flat.get("rows"), bool) else None,
             "columns": {c["name"]: str(c.get("dtype") or "") for c in flat["columns"] if isinstance(c, dict) and "name" in c}}
 
 
@@ -236,8 +238,7 @@ def compile_payload(payload: dict, engines: Engines = default_engines, question:
             question = question.long_form(min(question.limit * MAX_PIVOT_COLUMNS, MAX_PIVOT_LONG_ROWS))
     try:
         rules = resolve_rules(payload, model, engine_impl, engine)
-        chosen = semagg.choose(model, payload.get("aggregates"), question, rules,
-                                lambda src: _aggregate_schema(engine_impl, engine, src))
+        chosen, hints, path = _choose_path(payload, model, question, rules, engine_impl, engine, flat, now)
         if chosen is None and not flat:
             tables = _tables(payload, model)
         schemas = {} if flat or chosen else resolve_schemas(tables, engine_impl)
@@ -246,7 +247,36 @@ def compile_payload(payload: dict, engines: Engines = default_engines, question:
     except NoRowsVisible:
         return {"empty": True, "plan": None, "columns": _typed_empty_columns(payload, model, question, engine_impl, engine, flat, now),
                 "warnings": [_no_rows()]}
-    return {"empty": False, "plan": plan.to_json()}
+    return {"empty": False, "plan": plan.to_json(), "hints": hints, "path": path}
+
+
+def _choose_path(payload: dict, model: Model, question: semcompile.Question, rules: list[RuleValues] | None, engine_impl: Any,
+                 engine: str, flat: dict | None, now: datetime) -> tuple[semagg.AggInput | None, dict, list[dict]]:
+    """The table of the materialized model that answers the question for the least (paths.py): the aggregate, or None for the
+    wide table; what the engine is told to find its copy; and the tables weighed, for `explain`."""
+    order = _flat_layout(model, flat)["order_by"] if flat else []
+    # an engine that keeps no copies is told nothing about an aggregate
+    copies = hasattr(engine_impl, "has_copy")
+    small = None
+    for found in semagg.covering(model, payload.get("aggregates"), question, rules):
+        agg = semagg.opened(model, found, question, rules, lambda src: _aggregate_schema(engine_impl, engine, src))
+        if agg is not None:
+            small = sempaths.Path(agg, found.rows, DataSource(bucket=agg.bucket, key=agg.key),
+                                  {"sort_keys": aggregate_order(agg.grain, order), "indexes": {"minmax": [], "bloom": []}} if copies else {})
+            break
+    wide = sempaths.Path(None, flat["rows"], DataSource(bucket=flat["bucket"], key=flat["key"]), _wide_hints(model, flat)) if flat else None
+
+    def chain(path: sempaths.Path) -> dict:
+        return semcompile.compile_question(model, {}, {}, question, engine=engine, now=now, rules=rules, flat=flat, agg=path.agg).to_json()
+
+    selective = bool(question.filters) or any(not r.star for r in rules or [])
+    if small is None or (wide is not None and not sempaths.aggregate_answers(engine_impl, small, wide, selective, chain)):
+        taken = wide
+    else:
+        taken = small
+    if taken is None:
+        return None, {}, []
+    return taken.agg, taken.hints, [p.to_json(p is taken) for p in (small, wide) if p is not None]
 
 
 MAX_REPORT_FORMAT = 64  # a report's format (app/reports/definition.py): the model's own may be longer
@@ -295,23 +325,24 @@ def describe_payload(payload: dict, engines: Engines = default_engines) -> dict:
     return {"columns": columns, "warnings": plan.warnings}
 
 
-def _wide_hints(payload: dict, plan: dict) -> dict:
+def _flat_layout(model: Model, flat: dict) -> dict:
+    """The layout the run used for the wide table, as it recorded it; only a run from before it was recorded has it worked
+    out again, from the columns."""
+    if flat.get("layout") is not None:
+        return flat["layout"]
+    columns = []
+    for name, dtype in flat["columns"].items():
+        kind = sqltext.kind_of_dtype(dtype)
+        if kind is not None:
+            columns.append({"name": name, "kind": semcompile.kind_name(kind)})
+    return wide_layout(model, columns)
+
+
+def _wide_hints(model: Model, flat: dict) -> dict:
     """What an engine is told about a question that reads the wide table the run wrote: the order it was written in
     and the indexes the server's copy of it has (layout.py). The same layout the run worked out from the same model, so
-    the copy a question asks for is the one the run built. Nothing for a question over the tables or over an aggregate:
-    there is no copy of those."""
-    flat = _flat(payload)
-    if flat is None or plan.get("aggregate"):
-        return {}
-    # the layout the run used, as it is; only a run from before it was recorded has it worked out again, from the columns
-    wide = flat.get("layout")
-    if wide is None:
-        columns = []
-        for name, dtype in flat["columns"].items():
-            kind = sqltext.kind_of_dtype(dtype)
-            if kind is not None:
-                columns.append({"name": name, "kind": semcompile.kind_name(kind)})
-        wide = wide_layout(semmodel.parse(payload.get("model")), columns)
+    the copy a question asks for is the one the run built."""
+    wide = _flat_layout(model, flat)
     if not wide["order_by"] and not wide["minmax"] and not wide["bloom"]:
         return {}
     return {"sort_keys": wide["order_by"], "indexes": {"minmax": wide["minmax"], "bloom": wide["bloom"]}}
@@ -381,7 +412,7 @@ def _empty_frame(cols: list[dict]) -> Any:
 def query_payload(payload: dict, engines: Engines = default_engines) -> dict:
     """POST /semantic/query: compiles the question and runs it as a preview is run. The answer:
     {columns: [{name, kind, format}], rows, truncated, warnings, tables} and, only when the request has
-    `explain: true`, `chain` (the operations, with the tables' sources and the rules' values in them: for
+    `explain: true`, `path` (the tables a materialized model could be read from, weighed: paths.py) and `chain` (the operations, with the tables' sources and the rules' values in them: for
     whoever may see the model's own tables, never for the person the rows are shown to)."""
     if not isinstance(payload, dict) or payload.get("question") is None:
         raise ModelError("A query is a question: {measures, attributes, filters, sort, limit}")
@@ -399,13 +430,15 @@ def query_payload(payload: dict, engines: Engines = default_engines) -> dict:
         return out
     plan = compiled["plan"]
     engine = semcompile.check_engine(payload.get("engine"))
-    result = _ask(engines(engine), plan, limit=question.limit, use_cache=False, **_wide_hints(payload, plan))
+    result = _ask(engines(engine), plan, limit=question.limit, use_cache=False, **compiled["hints"])
     out = {"columns": plan["columns"], "rows": result.rows, "truncated": bool(result.truncated),
            "warnings": plan["warnings"], "tables": plan["tables"]}
     if plan.get("aggregate"):
         out["aggregate"] = plan["aggregate"]  # said only when an aggregate was read, as `chain` is only with `explain`
     if explain:
         out["chain"] = plan["operations"]
+        if compiled["path"]:
+            out["path"] = compiled["path"]
     return out
 
 
@@ -438,7 +471,7 @@ def _query_pivot(payload: dict, question: semcompile.Question, engines: Engines)
     if found["empty"]:
         return no_rows(found)
     plan = found["plan"]
-    seen = _ask(engine_impl, plan, limit=MAX_PIVOT_COLUMNS + 1, use_cache=False, **_wide_hints(payload, plan))
+    seen = _ask(engine_impl, plan, limit=MAX_PIVOT_COLUMNS + 1, use_cache=False, **found["hints"])
     if len(seen.rows) > MAX_PIVOT_COLUMNS:
         raise ModelError(f"The columns «{'», «'.join(question.columns)}» have more than {MAX_PIVOT_COLUMNS} distinct combinations, "
                          f"that is more than {MAX_PIVOT_COLUMNS} new columns (maximum {MAX_PIVOT_COLUMNS}). Are these the right columns?")
@@ -458,7 +491,7 @@ def _query_pivot(payload: dict, question: semcompile.Question, engines: Engines)
     if compiled["empty"]:
         return no_rows(compiled)
     plan = compiled["plan"]
-    long = _ask(engine_impl, plan, limit=long_limit, use_cache=False, **_wide_hints(payload, plan))
+    long = _ask(engine_impl, plan, limit=long_limit, use_cache=False, **compiled["hints"])
 
     # 3. one row for each group (they come together: the rows are sorted by the rows' attributes first)
     groups: dict[tuple, list[dict]] = {}
@@ -501,6 +534,8 @@ def _query_pivot(payload: dict, question: semcompile.Question, engines: Engines)
         out["aggregate"] = plan["aggregate"]
     if explain:
         out["chain"] = plan["operations"]
+        if compiled["path"]:
+            out["path"] = compiled["path"]
     return out
 
 
@@ -810,7 +845,7 @@ def count_frame(payload: dict, cap: int, seconds: float, head: int = 20, engines
     """A dataset's question counted, for the designer's dialog: the same compile as `query_frame` (the chain ends with the cap's
     own limit, so that the count sees `cap` + 1 rows at most), then the first `head` rows and, apart, the rows counted up to
     `cap` by the engine (`count_rows`: it stops at the cap and sends no row), so that `cap` + 1 rows are never held in memory
-    to be counted. Both reads are told what the wide table's copy is (`_wide_hints`), as a question's are. On BigQuery, which
+    to be counted. Both reads are told what the table's copy is (`hints`), as a question's are. On BigQuery, which
     charges for the bytes a query scans, the question is asked once, up to the cap, and counted on what came back."""
     import inspect
     import uuid
@@ -834,7 +869,7 @@ def count_frame(payload: dict, cap: int, seconds: float, head: int = 20, engines
             plan = compiled["plan"]
             name = semcompile.check_engine(payload.get("engine"))
             engine = engines(name)
-            hints = _wide_hints(payload, plan)
+            hints = compiled["hints"]
             framed = "frame" in inspect.signature(engine.preview).parameters
             extra: dict[str, Any] = {"frame": True} if framed else {}
             if name == "bigquery":
@@ -944,7 +979,7 @@ def query_frame(payload: dict, cap: int, seconds: float, engines: Engines | None
                                    no_rows_visible=True)
             plan = compiled["plan"]
             engine = engines(semcompile.check_engine(payload.get("engine")))
-            args: dict[str, Any] = {"limit": question.limit, "use_cache": False, **_wide_hints(payload, plan)}
+            args: dict[str, Any] = {"limit": question.limit, "use_cache": False, **compiled["hints"]}
             framed = "frame" in inspect.signature(engine.preview).parameters
             if framed:
                 args["frame"] = True

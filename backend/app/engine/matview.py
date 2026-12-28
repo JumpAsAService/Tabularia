@@ -56,6 +56,7 @@ SMALL_SET = "dataprep:matview:small"  # the unpruned SET of earlier releases: de
 # until the group pins another one.
 PINNED_HASH = "dataprep:matview:pinned"
 FAILED_ZSET = "dataprep:matview:failed"  # ZSET: source id -> when it last failed
+MODELS_SET = "dataprep:matview:models"  # SET: of the source ids with a table, those that are copies of a model's tables
 # After a failure, a wait before trying again: without it EVERY preview starts the
 # copy of the whole dataset again (a missing grant, a full disk, a worker killed by
 # the timeout) and the viewer stays SLOWER for ever than before the feature existed.
@@ -64,6 +65,9 @@ FAILURE_BACKOFF_SECONDS = 600
 # the keys makes distinct copies of the same data. The TTL alone is not enough to
 # protect the shared server's disk.
 MAX_TABLES = 32
+# The models' copies (a wide table and its aggregates each) are counted apart: twenty tiles' worth of a model must not
+# take the viewer's places, nor the other way round.
+MAX_MODEL_TABLES = 256
 # A pinned copy that nobody has read for this long is let go: the model it belonged to may be deleted, be live again
 # or run on another engine, and nothing else would ever say so. It goes back to the normal cycle of the TTL.
 PINNED_MAX_IDLE_SECONDS = 7 * 24 * 3600
@@ -84,7 +88,7 @@ def clean_indexes(indexes) -> dict[str, list[str]]:
 
 
 def is_model_copy(indexes) -> bool:
-    """A copy asked for with a layout (even an empty one) is the wide table of a semantic model: it follows its own
+    """A copy asked for with a layout (even an empty one) is a table of a semantic model: it follows its own
     setting (`materialize_model_min_rows`), not the viewer's. The viewer never has a layout."""
     return isinstance(indexes, dict)
 
@@ -100,11 +104,13 @@ class RegistryKeys:
     small_set: str
     pinned_hash: str
     failed_zset: str
+    models_set: str
 
     @classmethod
     def of(cls, server: str | None) -> "RegistryKeys":
         end = f"@{server}" if server else ""
-        return cls(*(key + end for key in (INDEX_SET, ATIME_ZSET, SMALL_ZSET, SMALL_SET, PINNED_HASH, FAILED_ZSET)))
+        return cls(*(key + end for key in (INDEX_SET, ATIME_ZSET, SMALL_ZSET, SMALL_SET, PINNED_HASH, FAILED_ZSET,
+                                                 MODELS_SET)))
 
 
 class MatViewStore:
@@ -211,7 +217,7 @@ class MatViewStore:
                 return None
             # cap on the live copies: beyond it, s3() stays (no error)
             try:
-                live = len(self._on_server(ctx, db))
+                live = len(self._on_server(ctx, db)) - self._model_copies()
             except Exception:
                 live = 0
             if live >= MAX_TABLES:
@@ -239,52 +245,78 @@ class MatViewStore:
         next preview reads the parquet or builds it again instead of failing."""
         self._forget(self._sid(source, sort_keys, indexes))
 
-    def pin(self, ctx, source, sort_keys, indexes, group: str) -> None:
-        """Builds the copy of `source` now, as `resolve` would at the first question, and pins it to `group`: it
-        is exempt from the TTL until the group pins another copy (a model's next run). The copy it replaces is
-        not dropped (a question may be reading it this moment): it goes back to the normal cycle and expires
-        after the TTL of inactivity. The same rules as `resolve` (switched on, above the threshold, under the
-        cap) and the same best effort: nothing is raised, but an interruption."""
+    def keep(self, ctx, source, sort_keys, indexes, min_rows: int | None = None) -> str | None:
+        """Builds and registers the copy of a model's table now, without pinning it: `pin` does that once the run is
+        delivered, and one never pinned expires as any copy does. The answer is its source id, or None when there is
+        none: switched off, below `min_rows` (the setting's when not given; 0 = any size), over the models' cap, or
+        failed. Best effort: nothing is raised, but an interruption."""
         cfg = self.cfg
-        if not cfg.materialize_models_enabled or not group:
-            return
-        min_rows = cfg.materialize_model_min_rows
+        if not cfg.materialize_models_enabled:
+            return None
+        min_rows = cfg.materialize_model_min_rows if min_rows is None else min_rows
         sid = self._sid(source, sort_keys, indexes)
         db = cfg.matview_database
         table = self.table_name(sid)
         try:
             known = self._known(sid)
             if known is None:
-                return  # the registry does not answer: nothing could be recorded
+                return None  # the registry does not answer: nothing could be recorded
             if known and ctx.matview_exists(db, table):
                 self._touch(sid)
-            else:
-                self._forget(sid)
-                rows = ctx.matview_count(source)
-                if rows < min_rows:
-                    self._mark_small(sid)
-                    self._unpin(group)  # this run has no copy: the last one is of data that is gone
-                    return
-                try:
-                    live = len(self._on_server(ctx, db))
-                except Exception:
-                    live = 0
-                if live >= MAX_TABLES:
-                    logger.warning("matview: %d copies there already (cap %d), not pinning %s", live, MAX_TABLES, sid)
-                    self._unpin(group)  # the last copy is of data that is gone, and would hold a place of the cap for ever
-                    return
-                ctx.matview_build(db, table, source, sort_keys, indexes)
-                self._mark(sid)
-                logger.info("materialized and pinned the source %s in %s (%d rows)", sid, table, rows)
-            self._pin(group, sid)
-        except Exception as e:  # best effort, as resolve: the first question builds the copy instead
+                return sid
+            if self._failed_recently(sid):
+                return None  # the same run tried a moment ago (it asks before its aggregates, and again at its end)
+            self._forget(sid)
+            if min_rows > 0 and ctx.matview_count(source) < min_rows:
+                self._mark_small(sid)
+                return None
+            if self._model_copies() >= MAX_MODEL_TABLES:
+                logger.warning("matview: %d copies of models there already, not making one of %s", MAX_MODEL_TABLES, sid)
+                return None
+            ctx.matview_build(db, table, source, sort_keys, indexes)
+            self._mark(sid, model=True)
+            logger.info("materialized the model's table %s in %s", sid, table)
+            return sid
+        except Exception as e:  # best effort, as resolve: the questions read the parquet
             from app.engine.query_tag import was_interrupted
 
             if was_interrupted(e):
                 raise
             self._mark_failed(sid)
+            logger.warning("the copy of %s failed: %s", sid, e)
+            return None
+
+    def pin(self, ctx, source, sort_keys, indexes, group: str) -> str | None:
+        """Builds the copy of `source` (`keep`) and pins it to `group`: it is exempt from the TTL until the group pins
+        another one (a model's next run). The copy it replaces is not dropped (a question may be reading it this moment): it
+        goes back to the normal cycle and expires after the TTL of inactivity. With no copy the group is let go: the
+        last one is of data that is gone, and would hold a place of the cap for ever."""
+        if not self.cfg.materialize_models_enabled or not group:
+            return None
+        sid = self.keep(ctx, source, sort_keys, indexes)
+        if sid is None:
             self._unpin(group)
-            logger.warning("pinning the copy of %s failed: %s", sid, e)
+        else:
+            self._pin(group, sid)
+        return sid
+
+    def pin_members(self, group: str, sids: list[str]) -> None:
+        """Pins the copies of the other tables of the group's run (a model's aggregates), and lets go of the ones the run
+        before had and this one has not."""
+        members = {f"{group}#{i}": sid for i, sid in enumerate(sids)}
+        for member, sid in members.items():
+            self._pin(member, sid)
+        try:
+            held = list(self.redis.hgetall(self.keys.pinned_hash))
+        except redis.RedisError:
+            return
+        for member in held:
+            if member.startswith(f"{group}#") and member not in members:
+                self._unpin(member)
+
+    def has(self, source, sort_keys=None, indexes=None) -> bool:
+        """Whether a copy is registered: the registry's word alone, the server is not asked."""
+        return self._is_known(self._sid(source, sort_keys, indexes))
 
     def drop_all(self, ctx) -> int:
         """Every copy of an additional server that is being removed, and its registry. It raises when the server does
@@ -388,9 +420,14 @@ class MatViewStore:
                 self.redis.delete(self.keys.pinned_hash)
                 return
             cutoff = time.time() - PINNED_MAX_IDLE_SECONDS
-            for group, sid in self.redis.hgetall(self.keys.pinned_hash).items():
-                atime = self.redis.zscore(self.keys.atime_zset, sid)
-                if atime is None or atime < cutoff:
+            pins = self.redis.hgetall(self.keys.pinned_hash)
+            # a model's tables live together: the wide one stays while only its aggregates are read
+            read: dict[str, float] = {}
+            for group, sid in pins.items():
+                model = group.split("#", 1)[0]
+                read[model] = max(read.get(model, 0.0), self.redis.zscore(self.keys.atime_zset, sid) or 0.0)
+            for group in pins:
+                if read[group.split("#", 1)[0]] < cutoff:
                     self.redis.hdel(self.keys.pinned_hash, group)
         except redis.RedisError:
             pass
@@ -426,8 +463,16 @@ class MatViewStore:
             return  # another group holds it too
         self._touch(sid)
 
-    def _mark(self, sid: str) -> None:
+    def _model_copies(self) -> int:
         try:
+            return int(self.redis.scard(self.keys.models_set))
+        except redis.RedisError:
+            return 0
+
+    def _mark(self, sid: str, model: bool = False) -> None:
+        try:
+            if model:
+                self.redis.sadd(self.keys.models_set, sid)
             self.redis.sadd(self.keys.index_set, sid)
             self.redis.zadd(self.keys.atime_zset, {sid: time.time()})
             self.redis.zrem(self.keys.small_zset, sid)
@@ -445,6 +490,7 @@ class MatViewStore:
         try:
             self.redis.srem(self.keys.index_set, sid)
             self.redis.zrem(self.keys.atime_zset, sid)
+            self.redis.srem(self.keys.models_set, sid)
         except redis.RedisError:
             pass
 
@@ -461,6 +507,9 @@ class MatViewStore:
                 self.redis.zadd(self.keys.atime_zset, {sid: now})  # adopted into the TTL cycle
             for sid in in_zset - in_set:
                 self.redis.zrem(self.keys.atime_zset, sid)
+            for sid in set(self.redis.smembers(self.keys.models_set)) - in_set:
+                if not self.redis.sismember(self.keys.index_set, sid):  # read again: one just made has both
+                    self.redis.srem(self.keys.models_set, sid)
             # a pin of a copy that is not in the registry any more (dropped, or forgotten after a failure)
             for group, sid in self.redis.hgetall(self.keys.pinned_hash).items():
                 # read again: a pin written since the snapshot is another one, and stays

@@ -97,3 +97,11 @@ def layout(model: Model, columns: Iterable[Any]) -> dict[str, list[str]]:
     return {"order_by": order,
             "minmax": [c for c, t in indexes if t == "minmax"],
             "bloom": [c for c, t in indexes if t == "bloom"]}
+
+
+def aggregate_order(grain: Iterable[str], wide_order: Iterable[str]) -> list[str]:
+    """The sort order of an aggregate: the columns of its grain the wide table is sorted by, in that order, then the others.
+    The run that writes it and the question that looks for its copy work it out alike."""
+    by = list(grain)
+    first = [c for c in wide_order if c in by]
+    return [*first, *(c for c in by if c not in first)]

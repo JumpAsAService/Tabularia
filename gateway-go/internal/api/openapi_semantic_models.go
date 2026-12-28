@@ -123,7 +123,7 @@ func init() {
 				"and names no table. The draft reads with the caller's own rights. The caller's login, e-mail and groups reach the engine for " +
 				"the row rules (a group named like an e-mail is not sent). `warnings` carry those of the engine and the keys that repeat in the part of `last_check` that looked at what is asked (the published version's, or the very draft's). When the caller does not read every table of a published version only the engine's words about the model and the question are passed on. " +
 				"A published version in `materialized` mode is asked over the table its last run wrote when that table was written from this very version (and the model's authority still reads it); otherwise over the model's own tables. " +
-				"When the model has aggregates written by that same run, the engine answers from the smallest one that covers the question (the same figures, much faster), and `explain` says which one in `aggregate`. " +
+				"When the model has aggregates written by that same run, the engine answers from the table that costs least among the smallest one that covers the question and the wide table (the same figures, much faster): `explain` says which aggregate in `aggregate`, and in `path` what was weighed. " +
 				"`datasources` lists those read that the caller may see. The answer is never cached (`Cache-Control: private, no-store`).",
 			Body: semanticAskIn{},
 			Responses: []apidocs.Resp{apidocs.OK(semanticAnswerOut{}),
@@ -200,7 +200,7 @@ func init() {
 				"and EDIT on the output's folder; the tables are read, and the table written, with the rights of the caller. Only the published version is written " +
 				"(409 when there is none, 422 when it is not `materialized`). A model with row rules is written only in a folder whose readers all have «*» on every rule " +
 				"(422 naming who would see too much). The keys of the dimensions are checked first: a key that repeats is a warning on the run, which still writes. " +
-				"When the version has aggregates, the same run writes one file for each, beside the table, from the same engine (all or none), and records where they are; questions then read the smallest that covers them. " +
+				"When the version has aggregates, the same run writes one file for each, beside the table, from the same engine (all or none), and records where they are; questions then read whichever costs least of those that cover them. " +
 				"One run at a time per model (409). Answers 202 with the run, which `GET /runs/{run_id}` and `.../runs` follow.",
 			Responses: []apidocs.Resp{{Code: 202, Description: "The run was started", Body: semanticRunOut{}},
 				apidocs.Err(403, "No RUN on the model's folder, or no EDIT on the output's folder"), notFound,

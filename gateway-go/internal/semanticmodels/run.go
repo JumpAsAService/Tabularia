@@ -236,6 +236,8 @@ type Flat struct {
 	Aggregates []RunAggregate
 	// Layout is the one the run recorded for the table, as the engine said it; empty for a run that recorded none.
 	Layout json.RawMessage
+	// Rows are the table's, as the run counted them: what it costs to read against an aggregate. Nil when not known.
+	Rows *int64
 }
 
 // FlatFor finds the wide table a published version of a model may be asked over: the datasource the
@@ -264,9 +266,9 @@ func FlatFor(ctx context.Context, c *perm.Checker, q perm.Querier, m *Model, ver
 	}
 	var script *string
 	var status string
-	var model *int64
-	err = q.QueryRow(ctx, `SELECT status, semantic_model_id, script FROM runs WHERE id = $1 AND kind = 'semantic'`, *run).
-		Scan(&status, &model, &script)
+	var model, rows *int64
+	err = q.QueryRow(ctx, `SELECT status, semantic_model_id, script, rows_written FROM runs WHERE id = $1 AND kind = 'semantic'`, *run).
+		Scan(&status, &model, &script, &rows)
 	if isNoRows(err) {
 		return nil, nil
 	}
@@ -284,5 +286,5 @@ func FlatFor(ctx context.Context, c *perm.Checker, q perm.Querier, m *Model, ver
 	if !ok {
 		return nil, nil
 	}
-	return &Flat{Source: src, Columns: cols, Aggregates: rec.Aggregates, Layout: rec.Layout}, nil
+	return &Flat{Source: src, Columns: cols, Aggregates: rec.Aggregates, Layout: rec.Layout, Rows: rows}, nil
 }

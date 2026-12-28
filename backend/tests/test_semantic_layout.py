@@ -100,7 +100,7 @@ def test_an_aggregate_is_sorted_by_the_wide_tables_columns_first(storage):
     plan = w.compile(form="flatten")["plan"]
     wide = "semantic/wide.parquet"
     plan = w.compile(form="aggregate", aggregate="A", wide={"bucket": plan["bucket"], "key": wide})["plan"]
-    assert plan["layout"] is None  # an aggregate is small: it has an order, no copy
+    assert plan["layout"] == {"order_by": ["Data ordine", "Regione"], "minmax": [], "bloom": []}  # its copy has no indexes
     assert plan["operations"][-1] == {"type": "sort", "params": {"by": ["Data ordine", "Regione"], "descending": [False, False]}}
 
 

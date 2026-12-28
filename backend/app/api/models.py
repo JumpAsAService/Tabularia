@@ -66,6 +66,8 @@ class SideOutput(BaseModel):
     input_key: str
     output_key: str
     operations: list[TransformOperation]
+    # how the file is sorted: its copy on a server that keeps one is sorted the same (semantic/layout.aggregate_order)
+    order_by: list[Annotated[str, Field(min_length=1, max_length=300)]] = Field(default_factory=list, max_length=64)
 
 
 class PublishParts(BaseModel):

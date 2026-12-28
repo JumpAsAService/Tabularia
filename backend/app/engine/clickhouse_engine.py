@@ -413,6 +413,10 @@ class ClickHouseContext(DescribedChain):
         # None for the viewer, which has no layout: a dict, even an empty one, marks the copy of a model's table
         # (matview.is_model_copy), which follows the models' own setting and is never built by a question
         self.indexes = clean_indexes(indexes) if indexes is not None else None
+        # the root source and the copy it is read from, once known: a chain that reads the same table again (a share
+        # of a total, a year to date) reads the copy again
+        self._root: DataSource | None = None
+        self._root_table: str | None = None
         # where the ROOT source was read from: the MergeTree copy covers a narrow
         # case (the viewer's root, above the threshold, use_cache=False, transport
         # s3), so the NORMAL case stays s3(). Without this, a `query=5000ms` in the
@@ -697,15 +701,24 @@ class ClickHouseContext(DescribedChain):
     def scan(self, source: DataSource, root: bool = False) -> str:
         if self.cfg.transport == "push":
             return self._push(source)
+        # a model's table with a copy: the storage is not even asked whether the file is there
+        if self.allow_matview and self._root_table and source == self._root:
+            return f"SELECT * FROM {self._root_table}"
+        copied = root and self.allow_matview and self.matviews is not None
+        if copied and self.indexes is not None:
+            table = self.matviews.resolve(self, source, self.sort_keys, self.indexes)
+            if table:
+                self.root_source = "matview"
+                self._root, self._root_table = source, table
+                return f"SELECT * FROM {table}"
         if not _source_exists(self.storage, source):
             raise SourceNotFoundError(source.bucket, source.key)
         # only the viewer's root SOURCE (not the cache blobs, not the join sides):
         # when it is large, it is read from the MergeTree copy instead of s3()
-        if root and self.allow_matview and self.matviews is not None:
+        if copied and self.indexes is None:
             table = self.matviews.resolve(self, source, self.sort_keys, self.indexes)
             if table:
-                if root:
-                    self.root_source = "matview"
+                self.root_source = "matview"
                 return f"SELECT * FROM {table}"
         if root:
             self.root_source = "s3" if self.cfg.transport != "push" else "push"
@@ -866,6 +879,16 @@ class ClickHouseContext(DescribedChain):
 
 
 _was_interrupted = was_interrupted  # defined in query_tag: the task uses it too
+
+
+_ESTIMATE_MAX_SECONDS = 1  # a choice between two tables is not worth more
+
+
+def _copy_layout(copy: dict | None) -> tuple[list[str] | None, dict | None]:
+    """The sort order and the indexes of a model's copy, from the run's `copy` argument."""
+    if copy is None:
+        return None, None
+    return copy.get("order_by"), {"minmax": copy.get("minmax"), "bloom": copy.get("bloom")}
 
 
 from contextlib import contextmanager
@@ -1292,20 +1315,23 @@ class ClickHouseEngine(DeferredStepCache, Engine):
                 self._materialize(ctx, source, ops)
             # includes resolving the materialized copy: when this time is high, the
             # copy is being CREATED now (the first time, or after a drop)
-            sql = self._sql_from_cache(ctx, source, ops, hashes, record=True, use_cache=use_cache)
-            _t = _phase("sql", _t)
             # an aggregated result is counted while its rows go by (rows_with_total_sql): the
             # count the Viewer and the editor ask next is then remembered, not computed again.
             # Not for a profile's sample, which is not the chain's own result.
             with_total = not sampling and _ends_in_aggregation(ops)
 
-            def _rows_sql(chain: str) -> str:
+            def _answer() -> bytes:
+                nonlocal _t
+                chain = self._sql_from_cache(ctx, source, ops, hashes, record=True, use_cache=use_cache)
+                if ctx.root_source == "matview" and indexes is not None:
+                    ctx.settings.pop("max_threads", None)  # raised to hide the storage's latency: a model's copy has none
+                _t = _phase("sql", _t)
                 if with_total:
-                    return rows_with_total_sql(chain, ctx.columns_of(chain), limit + 1)
-                return f"SELECT * FROM ({chain}) LIMIT {limit + 1}"
+                    return ctx.parquet_bytes(rows_with_total_sql(chain, ctx.columns_of(chain), limit + 1))
+                return ctx.parquet_bytes(f"SELECT * FROM ({chain}) LIMIT {limit + 1}")
 
             try:
-                raw = ctx.parquet_bytes(_rows_sql(sql))
+                raw = _answer()
             except EngineError as e:
                 if ctx.root_source != "matview" or not _is_unknown_table(e):
                     raise
@@ -1314,8 +1340,7 @@ class ClickHouseEngine(DeferredStepCache, Engine):
                 logger.warning("preview: the materialized copy of %s vanished, reading the parquet", source.key)
                 self.matviews.discard(source, sort_keys, indexes)
                 ctx.allow_matview = False
-                sql = self._sql_from_cache(ctx, source, ops, hashes, record=True, use_cache=use_cache)
-                raw = ctx.parquet_bytes(_rows_sql(sql))
+                raw = _answer()
             _t = _phase("query", _t)
             # cross-engine standard: NAIVE datetime (a UTC instant), not "+00:00"
             df = naive_utc(pl.read_parquet(io.BytesIO(raw))) if raw else pl.DataFrame()
@@ -1388,16 +1413,20 @@ class ClickHouseEngine(DeferredStepCache, Engine):
         operations: list[Operation] | list[dict[str, Any]],
         destination: DataSource,
         use_cache: bool = True,
+        copy: dict | None = None,
     ) -> RunResult:
+        """`copy`: the source is a model's table with a copy on the server, kept as it says (see `keep_copy`): it is read
+        in place of the file, and the file is when it is gone."""
         ops = _coerce_ops(operations)
         client = self._client()
-        ctx = ClickHouseContext(client, self.storage, self.cfg, [], cache=self._step_cache())
+        order, indexes = _copy_layout(copy)
+        ctx = ClickHouseContext(client, self.storage, self.cfg, [], cache=self._step_cache(), matviews=self.matviews,
+                                allow_matview=copy is not None, sort_keys=order, indexes=indexes)
         threads = self._scan_max_threads(ctx)
         if threads:
             ctx.settings["max_threads"] = threads
         try:
             hashes = plan_hashes(self._source_id(source), [op.model_dump() for op in ops])
-            sql = self._sql_from_cache(ctx, source, ops, hashes, record=True, use_cache=use_cache)
             cache_dest = None
             if use_cache and ops and not self.cache.has(hashes[-1]):
                 cache_dest = DataSource(bucket=self.cache.bucket, key=self.cache.object_key(hashes[-1]))
@@ -1405,7 +1434,21 @@ class ClickHouseEngine(DeferredStepCache, Engine):
             # the chain runs once, on the destination; the cache copy comes AFTER, and
             # only if the output fits under the cap (a gigabyte output is not worth a
             # second write)
-            local = self._write(ctx, sql, destination)
+            def _written() -> str | None:
+                sql = self._sql_from_cache(ctx, source, ops, hashes, record=True, use_cache=use_cache)
+                if ctx.root_source == "matview":
+                    ctx.settings.pop("max_threads", None)  # raised to hide the storage's latency: there is none
+                return self._write(ctx, sql, destination)
+
+            try:
+                local = _written()
+            except EngineError as e:
+                if ctx.root_source != "matview" or not _is_unknown_table(e):
+                    raise
+                logger.warning("run: the copy of %s vanished, reading the parquet", source.key)
+                self.matviews.discard(source, order, indexes)
+                ctx.allow_matview = False
+                local = _written()
             rows_written, columns = self._describe_object(ctx, destination, local)
             if cache_dest is not None and self._cache_output_allowed(rows_written):
                 if local is None:
@@ -1421,24 +1464,63 @@ class ClickHouseEngine(DeferredStepCache, Engine):
             # connection drops the validation in _client() replaces it.
 
     # ── Upkeep of the viewer's copies (called by the beat task) ───────────────
-    def pin_copy(self, destination: DataSource, copy: dict) -> None:
-        """Builds the server's copy of a table a run has just written, sorted and indexed as `copy` says
-        ({"order_by", "minmax", "bloom", "group"}), and pins it, so the first question finds it ready and it
-        lives until the group's next run replaces it (matview.py). Best effort: a run is never failed by it."""
+    def keep_copy(self, source: DataSource, copy: dict) -> bool:
+        """Builds the server's copy of a model's wide table a run has just written, sorted and indexed as `copy` says
+        ({"order_by", "minmax", "bloom", "group"}), so that the run computes the model's aggregates from it. It is not
+        pinned: the output is not delivered yet (`pin_copy` does it at the end). Whether there is one. Best effort."""
+        order, indexes = _copy_layout(copy)
+        return bool(self._with_copies(source, lambda ctx: self.matviews.keep(ctx, source, order, indexes)))
+
+    def pin_copy(self, destination: DataSource, copy: dict, others: list[tuple[DataSource, list[str]]] | None = None) -> None:
+        """Pins the copy of a model's wide table (built now, if it is not there), so the first question finds it ready
+        and it lives until the group's next run replaces it (matview.py), and with it those of the run's `others` (its
+        aggregates, each with its order), whatever their size. A wide table too small for a copy leaves them all on
+        their files. Best effort: a run is never failed by it."""
+        order, indexes = _copy_layout(copy)
+        group = str(copy.get("group") or "")
+
+        def pin(ctx):
+            made = []
+            if self.matviews.pin(ctx, destination, order, indexes, group) is not None:
+                made = [self.matviews.keep(ctx, src, by, clean_indexes(None), min_rows=0) for src, by in others or []]
+            if group:
+                self.matviews.pin_members(group, [sid for sid in made if sid is not None])
+
+        self._with_copies(destination, pin)
+
+    def has_copy(self, source: DataSource, sort_keys: list[str] | None = None, indexes: dict | None = None) -> bool:
+        """Whether a copy of a model's table is registered: a word from the registry, the server is not asked."""
+        return self.cfg.materialize_models_enabled and not self._as_ai() and self.matviews.has(source, sort_keys, indexes)
+
+    def estimate_rows(self, source: DataSource, operations: list, sort_keys: list[str] | None = None,
+                      indexes: dict | None = None) -> int | None:
+        """The rows the server would read to answer the chain from the copy of `source`, after its primary key and its
+        indexes: `EXPLAIN ESTIMATE`, which reads no data. None when the copy is not there."""
+        ctx = ClickHouseContext(self._client(), self.storage, self.cfg, [], matviews=self.matviews,
+                                allow_matview=not self._as_ai(), sort_keys=sort_keys, cache=self._step_cache(), indexes=indexes)
+        ctx.settings["max_execution_time"] = _ESTIMATE_MAX_SECONDS
+        try:
+            sql = self._sql_from_cache(ctx, source, _coerce_ops(operations), [], use_cache=False)
+            if ctx.root_source != "matview":
+                return None
+            return int(ctx.scalar(f"SELECT sum(rows) FROM (EXPLAIN ESTIMATE {sql})") or 0)
+        finally:
+            ctx.cleanup()
+
+    def _with_copies(self, source: DataSource, work):
         try:
             if self.cfg.transport != "s3" or self._as_ai():
-                return
-            client = self._client()
-            ctx = ClickHouseContext(client, self.storage, self.cfg, [], cache=self._step_cache())
+                return None
+            ctx = ClickHouseContext(self._client(), self.storage, self.cfg, [], cache=self._step_cache())
             try:
-                self.matviews.pin(ctx, destination, copy.get("order_by"),
-                                  {"minmax": copy.get("minmax"), "bloom": copy.get("bloom")}, str(copy.get("group") or ""))
+                return work(ctx)
             finally:
                 ctx.cleanup()  # the client stays with the thread (see _client)
         except Exception as e:  # noqa: BLE001 - the copy is an extra: the run has written its table already
             if _was_interrupted(e):
                 raise
-            logger.warning("the copy of %s could not be pinned: %s", destination.key, e)
+            logger.warning("the copy of %s could not be made: %s", source.key, e)
+            return None
 
     def evict_matviews(self) -> int:
         """Drops the expired and orphaned materialized tables. A no-op only when ClickHouse
