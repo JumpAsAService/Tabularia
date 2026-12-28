@@ -110,7 +110,7 @@ Put the address in the first line, change the name or the port if step 1 said so
 ADMIN_EMAIL='<administrator e-mail>'
 CLUSTER=tabularia-local
 PORT=8080
-VERSION=1.5.8
+VERSION=1.5.9
 
 umask 077
 mkdir "$HOME/tabularia-local" && cat > "$HOME/tabularia-local/env" <<END

@@ -279,8 +279,8 @@ runs the deploy; the product changes are in `CHANGELOG.md`.
      writer holds a row group in memory outside DuckDB's limit, some 20 bytes a cell, so up to about
      200 MB.
    - **Images:** the usual five change; `tabularia-stream` is still not published.
-   **New in 1.5.8:** no migration and no new variable (chart 2.13.1, where only the images change). It
-   carries security corrections: upgrade when you can.
+   **New in 1.5.9:** no migration and no new variable (chart 2.13.2, where only the images change). It
+   carries security corrections: upgrade when you can. 1.5.8 was never published: from 1.5.7 come here.
    - **Connections:** changing the host, port or user of a database, SMTP or S3 connection, or making its
      encryption weaker, needs the password typed again. A script that does it through the API without the
      password now gets a 422.
