@@ -698,9 +698,9 @@ test('the client asks and checks on the routes of the gateway, with the body as 
 })
 
 // ── the page ──
-test('the designer asks the draft of a model that can be edited, and the published version otherwise', () => {
+test('the designer asks the draft of a model that can be edited unless told otherwise, and the published version else', () => {
   const page = read('../pages/semantic-models/[id].vue')
-  assert.match(page, /editable\.value \? 'draft' : 'published'/)
+  assert.match(page, /editable\.value && !\(askPublished\.value && canAskPublished\.value\) \? 'draft' : 'published'/)
   assert.match(page, /base_hash: baseHash\.value/)
   assert.match(page, /api\.check\(id, \{ version: 'draft', keys: true \}\)/)
   assert.match(page, /import \{ useI18n \} from 'vue-i18n'/)

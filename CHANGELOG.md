@@ -30,7 +30,7 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   as on a live one and as the guide says.
 - **A materialized semantic model answers by the shortest path.** On an external ClickHouse the run keeps a copy of the
   model's aggregates on the server beside the one of its table, and a question reads whichever costs it least; «Show
-  chain» says what could answer and what did. On every engine, each run may choose and write up to 8 aggregates by
+  chain» says what could answer and what did, once the designer asks the published version, a choice it now has. On every engine, each run may choose and write up to 8 aggregates by
   itself, from what the model was asked in the last 30 days: on by default when a model becomes materialized, a
   switch beside the aggregates, off for the models there are. Semantic models stay a work in progress, off by default.
 - **The kind of a join is chosen on two circles.** A click on the left, on the shared area or on the right keeps those

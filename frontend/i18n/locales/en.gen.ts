@@ -10352,6 +10352,8 @@ export default {
     "askStopped": "The question was stopped. Ask it again with «Ask».",
     "askingDraft": "Asking the saved draft: an edit is tried here before it is published.",
     "askingPublished": "Asking the published version, the one consumers use.",
+    "askThePublished": "Ask the published version",
+    "askTheDraft": "Ask the draft",
     "behind": "There are changes not saved yet: this answer does not have them.",
     "showChain": "Show chain",
     "hideChain": "Hide chain",

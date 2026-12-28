@@ -591,10 +591,14 @@ const askError = ref('')
 const wantChain = ref(false)
 let controller: AbortController | null = null
 let askTimer: ReturnType<typeof setTimeout> | null = null
-const version = computed<'draft' | 'published'>(() => (editable.value ? 'draft' : 'published'))
+// who edits may ask the published version too: it is the one that reads the model's table and its aggregates
+const askPublished = ref(false)
+const canAskPublished = computed(() => editable.value && detail.value?.published_version != null)
+const version = computed<'draft' | 'published'>(() => (editable.value && !(askPublished.value && canAskPublished.value) ? 'draft' : 'published'))
+watch(askPublished, () => void ask())
 const unpublished = computed(() => !editable.value && detail.value != null && detail.value.published_version == null)
 // the answer lacks what is not saved, except where the cards are
-const behind = computed(() => editable.value && dirty.value && (modelDirty.value || textDirty.value))
+const behind = computed(() => version.value === 'draft' && editable.value && dirty.value && (modelDirty.value || textDirty.value))
 // «ask as»: offered to whoever edits a model that has row rules (the saved one: that is what is asked)
 const askAs = ref<SmAskAs | null>(null)
 const canAskAs = computed(() => askAsOffered(detail.value?.model ?? {}, editable.value))
@@ -660,9 +664,9 @@ function stopAsk() {
   void api.cancelQuery(id, version.value === 'draft' ? 'draft' : 'published').catch(() => {})
 }
 
-/** Ask now: with changes not saved yet, they are saved first (the draft is what is asked). */
+/** Ask now: with changes not saved yet, they are saved first (when the draft is what is asked). */
 async function askNow() {
-  if (editable.value && dirty.value && !(await save())) return
+  if (version.value === 'draft' && dirty.value && !(await save())) return
   await ask()
 }
 
@@ -1064,7 +1068,7 @@ const published = computed(() => detail.value?.published_version ?? null)
         </aside>
         <section class="band centre" :aria-label="$t('semanticDesigner.questionBand')">
           <SmQuestion v-model:question="question" :model="model" :answer="answer" :loading="asking" :error="askError" :unpublished="unpublished" :behind="behind"
-                      :can-explain="editable" :version="version" :key-hint="askHint" :kind-of="kindOf"
+                      :can-explain="editable" :version="version" :can-ask-published="canAskPublished" @update:version="askPublished = $event === 'published'" :key-hint="askHint" :kind-of="kindOf"
                       :can-ask-as="canAskAs" :ask-as="askAs" :find-ask-as="findAskAs" @update:ask-as="askAs = $event" @ask="askNow" @stop="stopAsk" @explain="explain" />
         </section>
       </div>

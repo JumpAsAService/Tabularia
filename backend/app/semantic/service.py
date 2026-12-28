@@ -276,6 +276,8 @@ def _choose_path(payload: dict, model: Model, question: semcompile.Question, rul
         taken = small
     if taken is None:
         return None, {}, []
+    if small is None and copies and payload.get("explain"):
+        wide.on_server = bool(engine_impl.has_copy(wide.source, **wide.hints))  # nothing was weighed: only to be said
     return taken.agg, taken.hints, [p.to_json(p is taken) for p in (small, wide) if p is not None]
 
 

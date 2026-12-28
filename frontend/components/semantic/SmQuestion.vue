@@ -31,6 +31,8 @@ const props = defineProps<{
   canExplain: boolean
   /** which version is asked: the draft (EDIT) or the published one */
   version: 'draft' | 'published'
+  /** the version asked can be chosen (EDIT, and there is a published one) */
+  canAskPublished?: boolean
   keyHint: string
   kindOf: (attribute: string) => ValueKind
   /** «ask as» is offered (EDIT, and the model has row rules to try) */
@@ -43,6 +45,7 @@ const emit = defineEmits<{
   (e: 'ask'): void
   (e: 'stop'): void
   (e: 'explain', on: boolean): void
+  (e: 'update:version', v: 'draft' | 'published'): void
   (e: 'update:askAs', v: SmAskAsValue | null): void
 }>()
 
@@ -93,6 +96,7 @@ const chainText = computed(() => (props.answer?.chain ? JSON.stringify(props.ans
         <template v-if="version === 'draft'">{{ $t('semanticDesigner.askingDraft') }}</template>
         <template v-else>{{ $t('semanticDesigner.askingPublished') }}</template>
         <template v-if="behind"> · <span class="late"><CircleAlert :size="12" aria-hidden="true" /> {{ $t('semanticDesigner.behind') }}</span></template>
+        <button v-if="canAskPublished" type="button" class="link" data-ask-version @click="emit('update:version', version === 'draft' ? 'published' : 'draft')">{{ version === 'draft' ? $t('semanticDesigner.askThePublished') : $t('semanticDesigner.askTheDraft') }}</button>
         <button v-if="canExplain && answer" type="button" class="link" :aria-pressed="showChain" @click="toggleChain">{{ showChain ? $t('semanticDesigner.hideChain') : $t('semanticDesigner.showChain') }}</button>
       </p>
 
@@ -141,6 +145,7 @@ const chainText = computed(() => (props.answer?.chain ? JSON.stringify(props.ans
 .asband { margin: 0; display: flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid color-mix(in srgb, var(--warning) 50%, var(--border)); border-radius: var(--radius-control); background: var(--bg-soft); color: var(--warning); font-weight: 600; overflow-wrap: anywhere; }
 .late { color: var(--warning); display: inline-flex; align-items: center; gap: 4px; }
 .link { border: 0; background: transparent; box-shadow: none; color: var(--accent-hi); font-size: 12px; padding: 0 0 0 8px; margin-left: auto; }
+.link + .link { margin-left: 4px; }
 .link:hover { box-shadow: none; text-decoration: underline; text-underline-offset: 2px; }
 .state { border: 1px solid var(--border-soft); border-radius: var(--radius); padding: 22px 18px; background: var(--bg-soft); display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 .state.bad { flex-direction: row; gap: 8px; align-items: flex-start; color: var(--danger-text); border-color: color-mix(in srgb, var(--danger) 50%, var(--border)); overflow-wrap: anywhere; }

@@ -299,7 +299,8 @@ click a year to see its months, a month to see its days. For a date added before
 inspector of the attribute has **Add its hierarchy**.
 
 It asks **the draft as it was saved**, so an edit is tried before it is published, and it says
-when the page holds changes that the answer does not have. A model you can only read shows the
+when the page holds changes that the answer does not have. **Ask the published version** asks what the
+consumers ask instead: that is the one that reads a materialized model's table and its aggregates. A model you can only read shows the
 published version. An answer cut at 1,000 groups says that more exist. While a question runs,
 **Ask** becomes **Stop**: it stops the question on the engine too, not only on the page (a newer
 question stops the one before by itself).
@@ -322,7 +323,8 @@ repeats does not refuse it.
 ## Draft, publishing and versions
 
 Editing changes the **draft**; **Publish** freezes a **version** and points the model at it. What
-consumers, schedules and flow groups use is the published version; the designer asks the draft. A
+consumers, schedules and flow groups use is the published version; the designer asks the draft, unless
+it is told to ask the published version. A
 model never published is asked only in the designer.
 
 - The page says «Draft changed after v3» when the draft differs from what is published.
@@ -536,8 +538,8 @@ read than a larger aggregate. The answer is the same either way. An aggregate co
   attribute to filter.
 
 A question that is none of these is not an error: it is read from the tables. **Explain** (the
-designer's «Show chain») says which tables could answer and which was read, and the audit of the question too. The draft
-is never answered from an aggregate.
+designer's «Show chain», with **Ask the published version**) says which tables could answer and which was
+read, and the audit of the question too. The draft is never answered from an aggregate.
 
 The files are written by the engine as the table is, never through the gateway and never all in
 memory, and each one is worked out **from the wide table** the same run has just written: an aggregate

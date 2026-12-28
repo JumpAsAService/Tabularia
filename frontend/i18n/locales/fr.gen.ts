@@ -10352,6 +10352,8 @@ export default {
     "askStopped": "La question a été arrêtée. Posez-la de nouveau avec «Demander».",
     "askingDraft": "Interroge le brouillon enregistré : une modification s'essaie ici avant d'être publiée.",
     "askingPublished": "Interroge la version publiée, celle que les consommateurs utilisent.",
+    "askThePublished": "Interroger la version publiée",
+    "askTheDraft": "Interroger le brouillon",
     "behind": "Des modifications ne sont pas enregistrées : cette réponse ne les contient pas.",
     "showChain": "Afficher la chaîne",
     "hideChain": "Masquer la chaîne",

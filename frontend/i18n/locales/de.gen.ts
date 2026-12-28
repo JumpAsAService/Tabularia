@@ -10352,6 +10352,8 @@ export default {
     "askStopped": "Die Frage wurde angehalten. Stellen Sie sie mit «Fragen» erneut.",
     "askingDraft": "Gefragt wird der gespeicherte Entwurf: Eine Änderung wird hier vor der Veröffentlichung ausprobiert.",
     "askingPublished": "Gefragt wird die veröffentlichte Version, die auch die Nutzer verwenden.",
+    "askThePublished": "Die veröffentlichte Version fragen",
+    "askTheDraft": "Den Entwurf fragen",
     "behind": "Es gibt ungespeicherte Änderungen: Diese Antwort enthält sie nicht.",
     "showChain": "Kette anzeigen",
     "hideChain": "Kette ausblenden",

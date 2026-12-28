@@ -2,6 +2,7 @@
 // follows a rename or a removal, where their problems are shown, what the designer says of each (written for the
 // published version or not) and the words in the five languages.
 // Run: npm test
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
@@ -124,9 +125,20 @@ test('the aggregates a run chose are those of the last successful run of the pub
 
 test('the words of the automatic aggregates and of the path are in every language', () => {
   for (const [lang, all] of Object.entries(langs)) {
-    for (const k of ['autoAggregates', 'autoAggregatesHelp', 'autoAggregatesNext', 'autoAggregatesNone', 'pathTitle', 'pathTable', 'pathRows', 'pathServer', 'pathWeight', 'pathChosen']) {
+    for (const k of ['autoAggregates', 'autoAggregatesHelp', 'autoAggregatesNext', 'autoAggregatesNone', 'pathTitle', 'pathTable', 'pathRows', 'pathServer', 'pathWeight', 'pathChosen', 'askThePublished', 'askTheDraft']) {
       assert.ok(all.semanticDesigner[k], `${lang}: ${k}`)
     }
     assert.equal(all.semanticDesigner.pathRows.split('|').length, 3, lang)
   }
+})
+
+// The draft is never read from the table, so it has no path: without this choice nobody could see one in the designer
+// (who only reads asks the published version, and has no «Show chain»).
+test('who edits a published model can ask its published version, the one that has a path to show', () => {
+  const page = readFileSync(new URL('../pages/semantic-models/[id].vue', import.meta.url), 'utf8')
+  const panel = readFileSync(new URL('../components/semantic/SmQuestion.vue', import.meta.url), 'utf8')
+  assert.match(page, /canAskPublished = computed\(\(\) => editable\.value && detail\.value\?\.published_version != null\)/)
+  assert.match(page, /version = computed<[^>]+>\(\(\) => \(editable\.value && !\(askPublished\.value && canAskPublished\.value\) \? 'draft' : 'published'\)\)/)
+  assert.match(page, /:can-ask-published="canAskPublished" @update:version="askPublished = \$event === 'published'"/)
+  assert.match(panel, /v-if="canAskPublished"[^>]*data-ask-version/)
 })

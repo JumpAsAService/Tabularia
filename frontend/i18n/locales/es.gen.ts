@@ -10352,6 +10352,8 @@ export default {
     "askStopped": "La pregunta se detuvo. Vuelva a hacerla con «Preguntar».",
     "askingDraft": "Se pregunta al borrador guardado: un cambio se prueba aquí antes de publicarlo.",
     "askingPublished": "Se pregunta a la versión publicada, la que usan los consumidores.",
+    "askThePublished": "Preguntar a la versión publicada",
+    "askTheDraft": "Preguntar al borrador",
     "behind": "Hay cambios sin guardar: esta respuesta no los tiene.",
     "showChain": "Mostrar cadena",
     "hideChain": "Ocultar cadena",

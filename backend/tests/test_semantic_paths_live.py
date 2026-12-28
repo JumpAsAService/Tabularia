@@ -154,6 +154,9 @@ def test_every_path_gives_the_same_answer_and_none_reads_a_file(engine, monkeypa
         monkeypatch.undo()
         seen = statements(engine, monkeypatch)
     assert w.asked(QUESTIONS[0])["aggregate"] == "coarse"
+    # with no aggregate to weigh against, the wide table is still said to be on the server
+    alone = w.query(QUESTIONS[0], flat=w.flat, explain=True)["path"]
+    assert [(p["aggregate"], p["on_server"], p["chosen"]) for p in alone] == [(None, True, True)]
 
 
 def test_the_automatic_aggregates_are_written_from_the_copy_and_kept_with_it(engine, monkeypatch):

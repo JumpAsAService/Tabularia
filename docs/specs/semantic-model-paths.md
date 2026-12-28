@@ -130,7 +130,8 @@ model, the aggregates' too. The threshold itself is for the wide table.
 1. Copies of the aggregates, and aggregates made from the wide table's copy.
 2. The choice of the path, and `path` in `explain`.
 3. Automatic aggregates: engine, gateway.
-4. The designer: the switch, the automatic aggregates that were written, the path in «Show chain».
+4. The designer: the switch, the automatic aggregates that were written, the path in «Show chain», and the choice to ask
+   the published version (the draft is never read from the table, so it has no path to show).
 5. A trial on a cluster of its own, with an external ClickHouse, on Chromium and Firefox.
 
 ## Tests
