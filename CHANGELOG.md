@@ -8,6 +8,11 @@ exposes at `/system/info` and in the app's settings menu.
 Development on `main` for the next release. 1.5 is the current line; the long-term support
 line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 
+## 1.5.8 «Augustus» — 2026-12-28
+
+Security corrections, a faster and more talkative semantic model, and less waiting on the engines. No migration and no
+new setting; the chart is 2.13.1. Upgrading is recommended to everyone on 1.5.
+
 - **The first rows of a datasource in parts are the first parts' rows on an external ClickHouse.** With parts smaller
   than the rows a preview asks for, the preview could show a later part's rows in their place; a server that computes on
   one thread could write any result in another order, sorted ones included, without losing a row. Seen on ClickHouse
@@ -30,16 +35,29 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   as on a live one and as the guide says.
 - **A materialized semantic model answers by the shortest path.** On an external ClickHouse the run keeps a copy of the
   model's aggregates on the server beside the one of its table, and a question reads whichever costs it least; «Show
-  chain» says what could answer and what did, once the designer asks the published version, a choice it now has. On every engine, each run may choose and write up to 8 aggregates by
-  itself, from what the model was asked in the last 30 days: on by default when a model becomes materialized, a
-  switch beside the aggregates, off for the models there are. Semantic models stay a work in progress, off by default.
+  chain» says what could answer and what did, once the designer asks the published version, a choice it now has. On
+  every engine, each run may choose and write up to 8 aggregates by itself, from what the model was asked in the last 30
+  days: on by default when a model becomes materialized, a switch beside the aggregates, off for the models there are.
+  Semantic models stay a work in progress, off by default.
+- **A hierarchy of a semantic model opens under its value.** In the Question tab a press on a value keeps it where it is,
+  with its numbers, and opens under it what it is made of, level after level and as many values at a time as wanted;
+  before, the lower level took its place. Every number under it is the engine's answer. `TOTAL` with no names, under an
+  open value, is the total of that value, and the table says so.
+- **The page of a semantic model answers the hand.** The tables slide to their places with the view behind them; a join
+  pulled from a column shows the tables that can take it, takes the row under the pointer and says why another is
+  refused; what is chosen in the panel lights the columns it reads and their way to the facts; the diagram tells what a
+  check, a publication and a write did; the fields of a question are arranged by hand; «Show chain» draws the tables that
+  could answer and the one that was read. With reduced motion everything is there at once.
+- **Large pages answer sooner.** A style rule had everything inside an element worked out again at every change of it,
+  whatever the finish chosen.
 - **Semantic models: corrections.** «Keep mine and save over it» saves what is on screen even when nothing else was
   changed, so that a publication never carries a draft nobody looked at; saving a model no longer writes back a name
   or a description changed meanwhile by somebody else. A question asked of the published version is made with that
   version's names, and an edit of the draft no longer changes it. The copy of a materialized model with aggregates,
   and one imported without its table, can be asked and published. The runs tell the rows written and the reason of a
   failure to whoever sees the folder of the table. The files of a model deleted while it was being written are deleted
-  with it. The import window speaks the language of the page.
+  with it. The import window speaks the language of the page. A join dropped on a card that was scrolled ends on the
+  column under the pointer, not on another one, and while a question waits the page says whether it is running.
 - **The kind of a join is chosen on two circles.** A click on the left, on the shared area or on the right keeps those
   rows or leaves them out, and the kind of join is written under them; semi and cross have a button each. The small
   example with rows that was under the kind of a join, and under the write mode of an output, is gone.

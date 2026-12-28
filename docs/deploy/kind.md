@@ -116,9 +116,9 @@ Run every command in **the same terminal**: the steps keep values in shell varia
 ## 1. Get Tabularia and a working folder
 
 ```bash
-git clone --branch v1.5.7 https://github.com/JumpAsAService/Tabularia.git
+git clone --branch v1.5.8 https://github.com/JumpAsAService/Tabularia.git
 cd Tabularia
-export VERSION=1.5.7 WORK="$HOME/tabularia-kind"
+export VERSION=1.5.8 WORK="$HOME/tabularia-kind"
 mkdir -p "$WORK"
 ```
 

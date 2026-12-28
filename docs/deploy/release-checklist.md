@@ -279,6 +279,17 @@ runs the deploy; the product changes are in `CHANGELOG.md`.
      writer holds a row group in memory outside DuckDB's limit, some 20 bytes a cell, so up to about
      200 MB.
    - **Images:** the usual five change; `tabularia-stream` is still not published.
+   **New in 1.5.8:** no migration and no new variable (chart 2.13.1, where only the images change). It
+   carries security corrections: upgrade when you can.
+   - **Connections:** changing the host, port or user of a database, SMTP or S3 connection, or making its
+     encryption weaker, needs the password typed again. A script that does it through the API without the
+     password now gets a 422.
+   - **Flow tests:** a test reads only what whoever runs it may read. One that names a datasource they
+     cannot see fails for them and says so.
+   - **Semantic models** (off by default): a model made materialized from this version on lets its runs write
+     up to 8 aggregates by themselves; the ones there are stay as they were. Going back to 1.5.7 needs nothing
+     for the rest, but 1.5.7 refuses a model that carries that switch, on or off: before going back set
+     those models to **Live** and publish them.
    **New in 1.5.7:** no migration (chart 2.13.0); going back to 1.5.6 needs nothing.
    - **Administration → Monitoring** has a history on Kubernetes too, off by default: `monitoring.enabled`
      installs a store with a volume, `monitoring.queryUrl` names a Prometheus of yours
