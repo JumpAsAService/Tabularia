@@ -4,17 +4,19 @@
 // «Colonne» (a hierarchy to «Righe»), or added with their button or Enter; a hierarchy's level in the rows goes down when a value of
 // it is clicked; the answer is a table below, with «Show chain» (what the engine ran) for whoever may see it.
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { useI18n } from 'vue-i18n'
 import { CircleAlert, LoaderCircle, Play, Square, UserRound, Users } from 'lucide-vue-next'
 import NodeSeconds from '~/components/nodes/NodeSeconds.vue'
+import ExpandBody from '~/components/ui/ExpandBody.vue'
 import DataGrid from '~/components/ui/DataGrid.vue'
 import SemanticQuestionPicker from '~/components/semantic/SemanticQuestionPicker.vue'
+import SmAnswerPath from '~/components/semantic/SmAnswerPath.vue'
 import SmAnswerTable from '~/components/semantic/SmAnswerTable.vue'
 import SmAskAs from '~/components/semantic/SmAskAs.vue'
 import {
   answerWarnings, canDrillDown, isAskable, noRowsVisible,
   type DrillValue, type PanelQuestion, type SmAskAs as SmAskAsValue, type SmModel, type ValueKind,
 } from '~/composables/semanticDesign'
+import { byHand } from '~/composables/lastPress'
 import { drillFrom, drillStep, type DrillMove } from '~/composables/semanticDrill'
 import { NODE_WORK_SLOW_MS } from '~/composables/nodeWork'
 import type { PreviewResult } from '~/composables/useApi'
@@ -60,7 +62,6 @@ const emit = defineEmits<{
   (e: 'update:askAs', v: SmAskAsValue | null): void
 }>()
 
-const { locale } = useI18n()
 const set = (q: PanelQuestion) => emit('update:question', q)
 
 // ── asking ──
@@ -127,6 +128,8 @@ function toggleChain() {
   emit('explain', showChain.value)
 }
 const chainText = computed(() => (props.answer?.chain ? JSON.stringify(props.answer.chain, null, 2) : ''))
+const stepsOpen = ref(false)
+watch(() => showChain.value && !!chainText.value, (there) => { if (!there) stepsOpen.value = false })
 </script>
 
 <template>
@@ -151,15 +154,18 @@ const chainText = computed(() => (props.answer?.chain ? JSON.stringify(props.ans
 
     <SmAskAs v-if="canAskAs && findAskAs" :model-value="askAs ?? null" :find="findAskAs" @update:model-value="emit('update:askAs', $event)" />
 
-    <div class="ans" :class="{ explained: showChain }" aria-live="polite">
+    <div class="ans" :class="{ explained: stepsOpen }" aria-live="polite">
       <p v-if="answer?.as" class="asband small" role="status" data-as-band><UserRound v-if="answer.as.kind === 'user'" :size="13" aria-hidden="true" /><Users v-else :size="13" aria-hidden="true" /> {{ $t('semanticDesigner.askedAs', { who: answer.as.label }) }}</p>
-      <p class="src small muted">
+      <div class="src small muted">
         <template v-if="version === 'draft'">{{ $t('semanticDesigner.askingDraft') }}</template>
         <template v-else>{{ $t('semanticDesigner.askingPublished') }}</template>
         <template v-if="behind"> · <span class="late"><CircleAlert :size="12" aria-hidden="true" /> {{ $t('semanticDesigner.behind') }}</span></template>
-        <button v-if="canAskPublished" type="button" class="link" data-ask-version @click="emit('update:version', version === 'draft' ? 'published' : 'draft')">{{ version === 'draft' ? $t('semanticDesigner.askThePublished') : $t('semanticDesigner.askTheDraft') }}</button>
         <button v-if="canExplain && (answer || showChain)" type="button" class="link" :aria-pressed="showChain" @click="toggleChain">{{ showChain ? $t('semanticDesigner.hideChain') : $t('semanticDesigner.showChain') }}</button>
-      </p>
+        <div v-if="canAskPublished" v-roving.slide.under class="mode" role="radiogroup" data-ask-version :aria-label="$t('semanticAsk.version')">
+          <button v-for="v in (['draft', 'published'] as const)" :key="v" type="button" role="radio" :aria-checked="version === v" :class="{ on: version === v }"
+                  :title="v === 'draft' ? $t('semanticDesigner.askTheDraft') : $t('semanticDesigner.askThePublished')" @click="version !== v && emit('update:version', v)">{{ $t(`semanticAsk.version_${v}`) }}</button>
+        </div>
+      </div>
 
       <div v-if="unpublished" class="state" role="status">
         <p class="big">{{ $t('semanticDesigner.unpublishedTitle') }}</p>
@@ -189,16 +195,16 @@ const chainText = computed(() => (props.answer?.chain ? JSON.stringify(props.ans
         <p v-if="answer?.truncated" class="wn small" role="status"><CircleAlert :size="13" aria-hidden="true" /> {{ $t('semanticDesigner.truncated', { n: answer.rows.length }) }}</p>
         <SmAnswerTable v-if="needsTable && answer" :columns="answer.columns" :rows="answer.rows" :drillable="drillable" :move="move" :busy="loading" class="grid" :class="{ halted: stopped }" @drill="onDrill" />
         <DataGrid v-else :result="grid" :loading="(loading || due) && !grid" :stale="loading && !!grid" soft :empty="$t('semanticDesigner.noGroups')" readable class="grid" :class="{ halted: stopped }" />
-        <ul v-if="showChain && answer?.path?.length" class="path small" data-path :aria-label="$t('semanticDesigner.pathTitle')">
-          <li v-for="p in answer.path" :key="p.aggregate ?? ''" :class="{ on: p.chosen }">
-            <span class="by">{{ p.aggregate ?? $t('semanticDesigner.pathTable') }}</span>
-            <span v-if="p.rows != null" class="muted">{{ $t('semanticDesigner.pathRows', { rows: p.rows.toLocaleString(locale) }, p.rows) }}</span>
-            <span v-if="p.on_server" class="muted">{{ $t('semanticDesigner.pathServer') }}</span>
-            <span v-if="p.weight != null" class="muted">{{ $t('semanticDesigner.pathWeight', { rows: p.weight.toLocaleString(locale) }) }}</span>
-            <strong v-if="p.chosen">{{ $t('semanticDesigner.pathChosen') }}</strong>
-          </li>
-        </ul>
-        <pre v-if="showChain && chainText" class="chain" tabindex="0" :aria-label="$t('semanticDesigner.showChain')">{{ chainText }}</pre>
+        <!-- it opens under the answer, which gives it its room -->
+        <ExpandBody :instant="!byHand()">
+          <div v-if="showChain && answer && (answer.path?.length || chainText)" class="how">
+            <SmAnswerPath v-if="answer.path?.length" :path="answer.path" :rows="answer.rows.length" :more="answer.truncated" :stale="loading || stopped" />
+            <details v-if="chainText" :open="!answer.path?.length" @toggle="stepsOpen = ($event.target as HTMLDetailsElement).open">
+              <summary>{{ $t('semanticAsk.steps') }}</summary>
+              <pre class="chain" tabindex="0" :aria-label="$t('semanticAsk.steps')">{{ chainText }}</pre>
+            </details>
+          </div>
+        </ExpandBody>
       </template>
     </div>
   </div>
@@ -220,7 +226,10 @@ const chainText = computed(() => (props.answer?.chain ? JSON.stringify(props.ans
 .asband { margin: 0; display: flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid color-mix(in srgb, var(--warning) 50%, var(--border)); border-radius: var(--radius-control); background: var(--bg-soft); color: var(--warning); font-weight: 600; overflow-wrap: anywhere; }
 .late { color: var(--warning); display: inline-flex; align-items: center; gap: 4px; }
 .link { border: 0; background: transparent; box-shadow: none; color: var(--accent-hi); font-size: 12px; padding: 0 0 0 8px; margin-left: auto; }
-.link + .link { margin-left: 4px; }
+.mode { position: relative; isolation: isolate; display: inline-grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--border); border-radius: var(--radius-control); overflow: hidden; margin-left: auto; }
+.link + .mode { margin-left: 10px; }
+.mode button { border: 0; border-radius: 0; background: transparent; box-shadow: none; padding: 2px 10px; font-size: 12px; color: var(--muted); }
+.mode button.on { background: var(--panel-2); color: var(--text); font-weight: 600; }
 .link:hover { box-shadow: none; text-decoration: underline; text-underline-offset: 2px; }
 .state { border: 1px solid var(--border-soft); border-radius: var(--radius); padding: 22px 18px; background: var(--bg-soft); display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 .state.bad { flex-direction: row; gap: 8px; align-items: flex-start; color: var(--danger-text); border-color: color-mix(in srgb, var(--danger) 50%, var(--border)); overflow-wrap: anywhere; }
@@ -232,12 +241,10 @@ const chainText = computed(() => (props.answer?.chain ? JSON.stringify(props.ans
 .small { font-size: 12px; }
 .grid { min-height: 120px; }
 .grid :deep(.datagrid) { max-height: 100%; }
-/* the answer keeps its room beside the chain: what does not fit scrolls with the page of the question */
+/* the steps are long: the answer keeps its room above them, and what does not fit scrolls with the page of the question */
 .explained { min-height: auto; flex: none; }
 .explained .grid { min-height: 0; max-height: 320px; flex: none; }
-.path { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.path li { display: flex; flex-wrap: wrap; gap: 0 12px; padding: 4px 10px; border-radius: var(--radius-small); color: var(--muted); }
-.path li.on { background: var(--tint-accent); color: var(--text); }
-.path .by { overflow-wrap: anywhere; min-width: 0; }
-.chain { margin: 0; padding: 10px 12px; max-height: 240px; overflow: auto; border: 1px solid var(--border-soft); border-radius: var(--radius-control); background: var(--bg-soft); font-size: 11.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.how { flex: none; display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--border-soft); }
+.how summary { font-size: 12px; color: var(--muted); cursor: pointer; width: fit-content; }
+.chain { margin: 6px 0 0; padding: 10px 12px; max-height: 240px; overflow: auto; border: 1px solid var(--border-soft); border-radius: var(--radius-control); background: var(--bg-soft); font-size: 11.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>
