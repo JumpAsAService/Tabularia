@@ -7,6 +7,7 @@ import { Plug, X, XCircle, LoaderCircle, KeyRound, ShieldCheck, ShieldAlert, Tri
 import CopyMark from '~/components/ui/CopyMark.vue'
 import { errMessage } from '~/composables/useApi'
 import { useDialogA11y } from '~/composables/useDialogA11y'
+import { addressMoved, weakerTls } from '~/composables/connectionSecret'
 import {
   useConnections,
   DB_TYPES,
@@ -475,6 +476,19 @@ function draft(): ConnectionDraft {
   }
 }
 
+// databases, SMTP and S3: another address, and for every kind a weaker encryption: the
+// stored password does not go there (the gateway refuses it too)
+const tlsWeaker = computed(() => {
+  const c = props.existing
+  return !!c && isEdit.value && c.has_password && dbType.value === c.db_type && weakerTls(c.db_type, c.extra, draft().extra ?? '{}')
+})
+const movedAway = computed(() => {
+  const c = props.existing
+  return !!c && isEdit.value && c.has_password && dbType.value === c.db_type &&
+    addressMoved(c, { host: host.value, port: port.value.trim() ? Number(port.value) : null, username: username.value })
+})
+const passwordAgain = computed(() => !password.value && (movedAway.value || tlsWeaker.value))
+
 // SFTP: a new host, port or user needs the secret typed again — a stored password
 // must not follow the connection to another server or account (the gateway refuses it too)
 const sftpMoved = computed(() => {
@@ -542,6 +556,7 @@ const incomplete = computed(
     (isSftp.value && sftpAuth.value === 'password' && !password.value && !(isEdit.value && props.existing?.has_password)) ||
     (isSftp.value && sftpAuth.value === 'key' && !privateKey.value.trim() && !(isEdit.value && props.existing?.has_private_key)) ||
     needsSecretAgain.value ||
+    passwordAgain.value ||
     // API: what the chosen authentication needs, and its secret (stored, or typed now)
     (isApi.value && apiAuth.value === 'api_key' && !keyName.value.trim()) ||
     (isApi.value && apiUsesUser.value && !username.value.trim()) ||
@@ -858,8 +873,12 @@ function confirm() {
               {{ isSp ? $t('sharepoint.secretLabel') : isS3 ? $t('connectionDialog.secretKeyLabel') : isMl ? $t(`mlflowConn.secret_${mlAuth}`) : isApi ? $t(`apiSource.secret_${apiAuth}`) : $t('connectionDialog.passwordLabel') }}
               <span v-if="isEdit" class="cd-hint">{{ $t('connectionDialog.passwordHintUnchanged') }}</span>
             </label>
-            <input v-model="password" type="password" autocomplete="new-password" />
+            <input v-model="password" type="password" autocomplete="new-password" :aria-describedby="passwordAgain ? 'cd-password-again' : undefined" />
           </div>
+          <p v-if="passwordAgain" id="cd-password-again" class="cd-hostkey none cd-wide" role="status">
+            <ShieldAlert :size="13" />
+            <span>{{ movedAway ? $t('connectionDialog.passwordAgainMoved') : $t('connectionDialog.passwordAgainWeaker') }}</span>
+          </p>
           <!-- SMTP has neither database nor schema: in their place the options that do not exist for
                the other kinds -->
           <template v-if="isSmtp">

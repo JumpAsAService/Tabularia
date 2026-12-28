@@ -12,6 +12,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/connpayload"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/dbtls"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/language"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/mlflowconn"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyd"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyd/gatewaymodels"
@@ -316,11 +317,27 @@ func strField(mv *pyd.ModelValue, name string) string {
 // trust on first use: the key a test shows is stored only once the user accepts it.
 func testConnection(d *Deps) authedFunc {
 	return func(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+		defer recoverURL(d, w)
 		conn, body, done := connectionWithBody(d, w, r, p, gatewaymodels.HostKeyAcceptance, true)
 		if done {
 			return
 		}
 		ctx, lang := r.Context(), requestLanguage(r)
+		// the options of the form, not saved, are tried with the stored password: as in an edit, it
+		// does not go out less protected than it was given to
+		if body != nil && conn.PasswordEncrypted != "" {
+			if extra := pyStr(body.Get("extra")); extra != nil && (dbtls.IsDB(conn.DBType) || conn.DBType == "kafka" || conn.DBType == "mlflow") {
+				if weakerTLS(conn, *extra) {
+					server.Refuse(w, unprocessable(weakerTLSDetail))
+					return
+				}
+				if (conn.DBType == "kafka" && kafkaMoved(conn, conn.Host, conn.Username, *extra)) ||
+					(conn.DBType == "mlflow" && mlflowMoved(conn, conn.Host, conn.Username, *extra) && mlflowconn.ParseOptions(*extra).Auth != "none") {
+					server.Refuse(w, unprocessable(secretKindDetail))
+					return
+				}
+			}
+		}
 		if conn.DBType == "mlflow" {
 			var extra *string
 			if body != nil {

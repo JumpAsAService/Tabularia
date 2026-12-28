@@ -873,6 +873,17 @@ func updateConnection(d *Deps) authedFunc {
 				return
 			}
 		}
+		// the stored password stays with the address it was given for: typed again, or taken away with an empty one
+		keepsStored := conn.PasswordEncrypted != "" && password == nil
+		addressChanged := addressMoved(conn, host, port, username)
+		if addressChanged && keepsStored {
+			server.Refuse(w, unprocessable(secretMovedDetail))
+			return
+		}
+		if extra != nil && conn.DBType != "gsheets" && keepsStored && weakerTLS(conn, *extra) {
+			server.Refuse(w, unprocessable(weakerTLSDetail))
+			return
+		}
 		if conn.DBType == "gsheets" {
 			port, username, dbSchema, extra = nil, nil, nil, nil
 			if password != nil {
@@ -1087,6 +1098,10 @@ func updateConnection(d *Deps) authedFunc {
 		}
 		if conn.DBType == "mlflow" {
 			updateDetail = mlflowAuditDetail(pyjson.Object{}, next.Extra)
+		}
+		if addressChanged {
+			// where it pointed and where it points now; an observer sees neither (audit.go, hiddenDetail)
+			updateDetail = append(updateDetail, pyjson.KV{Key: "host", Value: next.Host}, pyjson.KV{Key: "previous", Value: pyjson.Object{{Key: "host", Value: conn.Host}}})
 		}
 		audit.Record(ctx, d.DB, d.Log, audit.Event{Actor: &p.User, Action: "connection.update", TargetType: &kind, TargetID: &conn.ID,
 			TargetLabel: &next.Name, Detail: updateDetail})

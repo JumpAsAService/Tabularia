@@ -28,7 +28,7 @@ CONNECT on the connection's folder (see [Connections](README.md#the-connect-perm
 |---|---|
 | Host | Host name or IP address, as the engine's workers resolve it. |
 | Port | Empty = the type's default above. |
-| Username, Password | The database account. When editing, an empty password keeps the stored one. |
+| Username, Password | The database account. When editing, an empty password keeps the stored one; a new host, port or user, or a weaker encryption, needs it typed again. |
 | Database | The database to open. Trino calls it **Catalog**, Oracle **Service name**. |
 | Schema | Optional. Put in front of a table name written without one, so `ordini` reads as `vendite.ordini`. Oracle: the owner of the tables. |
 | Encryption (TLS) | Verify the server's certificate (the default), trust it, or no encryption: see [Encryption](#encryption-tls). |

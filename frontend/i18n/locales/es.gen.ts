@@ -2052,6 +2052,8 @@ export default {
     "dbCaLabel": "Autoridad de certificación (PEM)",
     "dbCaHint": "(opcional: la de tu empresa, si firmó el certificado del servidor)",
     "driverNotInstalledHint": "no instalado aquí",
+    "passwordAgainMoved": "La contraseña guardada se queda con el servidor para el que se dio: un host, puerto o usuario nuevos requieren escribirla de nuevo.",
+    "passwordAgainWeaker": "La contraseña guardada no viaja menos protegida que antes: un cifrado más débil u otra autoridad de certificación requieren escribirla de nuevo.",
     "driverNotInstalledTitle": "El controlador de SQL Server no está instalado en esta instalación",
     "driverNotInstalledBody": "Puede guardar la conexión, pero no se podrá probar ni importar hasta que quien gestiona Tabularia añada el controlador de Microsoft: las imágenes publicadas no lo incluyen, porque está bajo la licencia de Microsoft.",
     "driverNotInstalledLink": "Cómo añadir el controlador",

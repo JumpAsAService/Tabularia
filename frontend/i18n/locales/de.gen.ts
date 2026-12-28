@@ -2052,6 +2052,8 @@ export default {
     "dbCaLabel": "Zertifizierungsstelle (PEM)",
     "dbCaHint": "(optional: die Ihres Unternehmens, wenn sie das Serverzertifikat signiert hat)",
     "driverNotInstalledHint": "hier nicht installiert",
+    "passwordAgainMoved": "Das gespeicherte Passwort bleibt bei dem Server, für den es angegeben wurde: Ein neuer Host, Port oder Benutzer erfordert die erneute Eingabe.",
+    "passwordAgainWeaker": "Das gespeicherte Passwort wird nicht schwächer geschützt übertragen als bisher: Eine schwächere Verschlüsselung oder eine andere Zertifizierungsstelle erfordert die erneute Eingabe.",
     "driverNotInstalledTitle": "Der SQL-Server-Treiber ist in dieser Installation nicht installiert",
     "driverNotInstalledBody": "Sie können die Verbindung speichern, aber sie lässt sich weder testen noch importieren, bis der Betreiber von Tabularia den Treiber von Microsoft hinzufügt: Die veröffentlichten Images enthalten ihn nicht, weil er unter Microsofts Lizenz steht.",
     "driverNotInstalledLink": "So fügen Sie den Treiber hinzu",

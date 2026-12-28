@@ -2052,6 +2052,8 @@ export default {
     "dbCaLabel": "Autorité de certification (PEM)",
     "dbCaHint": "(facultatif : celle de votre entreprise, si elle a signé le certificat du serveur)",
     "driverNotInstalledHint": "non installé ici",
+    "passwordAgainMoved": "Le mot de passe enregistré reste lié au serveur pour lequel il a été donné : un nouvel hôte, port ou utilisateur demande de le saisir à nouveau.",
+    "passwordAgainWeaker": "Le mot de passe enregistré ne circule pas moins protégé qu'avant : un chiffrement plus faible ou une autre autorité de certification demande de le saisir à nouveau.",
     "driverNotInstalledTitle": "Le pilote SQL Server n'est pas installé dans cette installation",
     "driverNotInstalledBody": "Vous pouvez enregistrer la connexion, mais elle ne pourra être ni testée ni importée tant que la personne qui gère Tabularia n'aura pas ajouté le pilote de Microsoft : les images publiées ne l'incluent pas, car il est sous la licence de Microsoft.",
     "driverNotInstalledLink": "Comment ajouter le pilote",

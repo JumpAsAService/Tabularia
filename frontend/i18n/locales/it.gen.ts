@@ -2057,6 +2057,8 @@ export default {
     "dbCaLabel": "Certificato dell'autorità (PEM)",
     "dbCaHint": "(facoltativo: quello della tua azienda, se ha firmato il certificato del server)",
     "driverNotInstalledHint": "non installato qui",
+    "passwordAgainMoved": "La password salvata resta legata al server per cui è stata data: con un host, una porta o un utente nuovi va scritta di nuovo.",
+    "passwordAgainWeaker": "La password salvata non viaggia meno protetta di prima: con una cifratura più debole o un'altra autorità di certificazione va scritta di nuovo.",
     "driverNotInstalledTitle": "Il driver SQL Server non è installato in questa installazione",
     "driverNotInstalledBody": "Puoi salvare la connessione, ma non si potrà provarla né importare finché chi gestisce Tabularia non aggiunge il driver di Microsoft: le immagini pubblicate non lo includono, perché è sotto la licenza di Microsoft.",
     "driverNotInstalledLink": "Come aggiungere il driver",

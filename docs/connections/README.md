@@ -99,9 +99,18 @@ passphrase) or Google service account key is encrypted with Fernet under `SECURI
 The API never returns it: a connection says only `has_password` (and `has_private_key`
 for SFTP). It reaches the engine still encrypted, and the worker decrypts it only to
 open the connection. When you edit a connection, an empty password field keeps the
-stored secret. Moving an SFTP connection to another host, port or user, or an HTTP API
-connection to another host, needs the secret typed again: a stored secret never follows a
-connection to another server.
+stored secret. **A stored secret never follows a connection to another server**, because
+whoever may edit a connection does not necessarily know its password:
+
+- another host, port or user of a database, S3, SMTP or SFTP connection, or another
+  host of an HTTP API, MLflow or Kafka connection, needs the secret typed again;
+- so does a weaker encryption: none instead of encrypted, a certificate no longer
+  verified, or verified against another certificate authority. This holds for the
+  **Test connection** of a saved connection too, which tries the encryption chosen in
+  the form.
+
+The form says it and waits for the secret; the API answers 422. An API client that sends
+an empty `password` removes the stored one.
 
 Keep `SECURITY__FERNET_KEY` with your backups and never change it once connections are
 saved: without it they cannot be decrypted. See [Configuration](../configuration.md).

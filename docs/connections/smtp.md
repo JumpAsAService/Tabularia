@@ -23,7 +23,7 @@ domains**, the only limit on whom the connection can write to.
 | Field | Meaning |
 |---|---|
 | SMTP server, Port | `smtp.office365.com`, `587`. Empty port = 587. |
-| Username, Password | The account that signs in. Both empty: no sign-in, for a relay that accepts the engine's address. |
+| Username, Password | The account that signs in. Both empty: no sign-in, for a relay that accepts the engine's address. Editing, a new host, port or user, or no encryption, needs the password typed again. |
 | Sender address | The `From` address: `reports@example.com`. Nothing is sent without it. |
 | Sender name | Optional display name: `Tabularia Reports`. |
 | Encryption | **STARTTLS (587)**: a plain connection upgraded to TLS before signing in, the usual choice (Microsoft 365, Gmail with an app password). **SSL/TLS (465)**: TLS from the first byte. **None**: no encryption at all, the password included; only for a relay on a network you trust, or a test server. |

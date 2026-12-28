@@ -28,8 +28,8 @@ a Kafka connection can also be tested, its topics listed and a sample of a topic
 | Certificate authority | Optional, with TLS verified: your company's own authority (PEM), if it signed the brokers' certificates. |
 
 The password goes **only to the servers it was given for**: changing the servers, the user or
-the mechanism asks for it again. With **SASL without TLS** the password and the messages travel
-in clear, and the form says so.
+the mechanism, or choosing a weaker encryption, asks for it again. With **SASL without TLS** the
+password and the messages travel in clear, and the form says so.
 
 ## Test connection
 
