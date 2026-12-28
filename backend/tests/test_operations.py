@@ -9,6 +9,7 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from app.engine.base import DataSource
 from app.engine.context import OperationContext
 from app.engine.exceptions import EngineError
 from app.engine.operations import get_operation
@@ -200,6 +201,41 @@ def test_sql_blocks_file_reads():
             apply("sql", {"query": query})
     # a column whose name only contains one of them is no function
     assert apply("sql", {"query": "SELECT paese AS my_read_csv_count FROM self"}).columns == ["my_read_csv_count"]
+
+
+def test_sql_reads_and_writes_no_file_in_any_form(tmp_path):
+    # from Polars 2 a path in quotes is a table: the context's own switch refuses it (op_sql),
+    # wherever it stands. A new version of Polars that finds another way fails here
+    secret = tmp_path / "other.csv"
+    secret.write_text("a\nSECRET\n")
+    pl.DataFrame({"a": ["SECRET"]}).write_parquet(tmp_path / "other.parquet")
+    written = tmp_path / "written.csv"
+    for path in (secret, tmp_path / "other.parquet", tmp_path / "*.csv", "http://127.0.0.1:9/x.csv", "s3://bucket/x.parquet"):
+        for query in (f"SELECT * FROM '{path}'", f"FROM '{path}'", f"SELECT * FROM E'{path}'", f"SELECT * FROM self, '{path}'",
+                      f"SELECT * FROM self JOIN ('{path}') ON true", f"SELECT * FROM self WHERE paese IN (SELECT a FROM '{path}')",
+                      f"SELECT (SELECT max(a) FROM '{path}') AS m FROM self", f"WITH t AS (SELECT * FROM '{path}') SELECT * FROM t",
+                      f"SELECT paese FROM self UNION ALL SELECT a FROM '{path}'", f"EXPLAIN SELECT * FROM '{path}'",
+                      f"CREATE TABLE t AS SELECT * FROM '{path}'", f"COPY self FROM '{path}'"):
+            with pytest.raises(EngineError, match="reading files is disabled"):
+                apply("sql", {"query": query})
+    with pytest.raises(EngineError, match="writing files is disabled"):
+        apply("sql", {"query": f"COPY (SELECT * FROM self) TO '{written}'"})
+    assert not written.exists()
+    # a calculated column has no table to read from either
+    for expr in (f"(SELECT max(a) FROM '{secret}')", f"paese IN (SELECT a FROM '{secret}')"):
+        with pytest.raises(Exception) as said:
+            apply("compute", {"columns": [{"name": "x", "expr": expr}]})
+        assert "SECRET" not in str(said.value)
+    # a text in quotes that is no table stays a text
+    assert apply("sql", {"query": f"SELECT '{secret}' AS p FROM self"})["p"][0] == str(secret)
+
+
+def test_a_bucket_with_a_slash_is_no_source():
+    # read in place as s3://{bucket}/{key}, it hides a key's first folder from the gateway's checks
+    for bucket in ("data-prep/datasets", "/data-prep", "data-prep\\datasets"):
+        with pytest.raises(ValueError, match="no slash"):
+            DataSource(bucket=bucket, key="7/x.parquet")
+    assert DataSource(bucket="data-prep.v2_x", key="datasets/7/x.parquet").bucket == "data-prep.v2_x"
 
 
 def test_sql_empty_query_refused():

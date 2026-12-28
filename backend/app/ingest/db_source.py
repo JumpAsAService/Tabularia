@@ -409,10 +409,12 @@ _PG_SSLMODE = {"verify": "verify-full", "trust": "require", "none": "disable"}
 
 
 def _pg_uri(conn: DbConnectionSpec, ca_path: str | None = None) -> str:
+    # every part is quoted: libpq lets the parameters after `?` win over the address, and a
+    # database named `x?host=elsewhere` would take the password to another server
     uri = (
         f"postgresql://{_urlquote(conn.username, safe='')}:"
         f"{_urlquote(conn.resolve_password(), safe='')}@"
-        f"{conn.host}:{conn.port_or_default}/{conn.database}"
+        f"{_urlquote(conn.host.strip(), safe='[]:,')}:{conn.port_or_default}/{_urlquote(conn.database, safe='')}"
     )
     mode = conn.tls
     if mode in _PG_SSLMODE:

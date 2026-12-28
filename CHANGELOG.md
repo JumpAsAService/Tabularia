@@ -21,6 +21,11 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   output again, for the row count, the columns and the copy kept for the next previews. On DuckDB the first rows of a
   datasource in many parts open the parts they are in, not all of them, and the count after «Remove duplicates» on some
   columns reads those columns alone. Rows are handed to a database faster where it takes them one by one.
+- **Security: the saved password of a connection stays with its server.** A new host, port or user of a database, SMTP or
+  S3 connection needs the password typed again, as SFTP, API, MLflow and Kafka connections already did; so does a weaker
+  encryption, for every type. The form says it, the API answers 422. The name of a PostgreSQL database is only a name.
+- **Security: a SQL node on Polars reads its own tables only,** and writes none.
+- **Security: the tests of a flow read what whoever runs them may read,** as previews and runs do.
 - **The kind of a join is chosen on two circles.** A click on the left, on the shared area or on the right keeps those
   rows or leaves them out, and the kind of join is written under them; semi and cross have a button each. The small
   example with rows that was under the kind of a join, and under the write mode of an output, is gone.

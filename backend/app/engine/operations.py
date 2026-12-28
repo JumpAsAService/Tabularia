@@ -822,9 +822,10 @@ def op_compute(lf: pl.LazyFrame, params: dict[str, Any], ctx: OperationContext) 
 # Table functions that read FILES from the worker's disk: Polars SQL supports them,
 # but here they are FORBIDDEN — a query could read secrets or other people's parquet
 # (`SELECT * FROM read_csv('/app/.../secrets.toml')`). The only table available is
-# the node's input. The NAME is refused wherever it stands, not «name(»: Polars also
-# takes it quoted (`"read_csv"(…)`, `` `read_csv`(…) ``) and with a comment before its
-# parenthesis, and both read the file all the same.
+# the node's input. What refuses them is the SQLContext itself (op_sql), which also knows
+# the other ways: from Polars 2 a path in quotes is a table (`FROM '/tmp/x.csv'`, an http or
+# s3 address too), and COPY … TO writes one. This list only says it in our words: the NAME
+# is refused wherever it stands, quoted or with a comment before its parenthesis.
 _SQL_FILE_FUNCS = re.compile(r"\b(?:read|scan)_(?:csv|parquet|ipc|ndjson|json)\b", re.IGNORECASE)
 
 
@@ -837,8 +838,8 @@ def op_sql(lf: pl.LazyFrame, params: dict[str, Any], ctx: OperationContext) -> p
     `self` (alias `input`), and on the `tables` the operation brings (a SQL script on the
     catalog), each built as a join's right side. Polars SQL is an engine CLOSED over the frames in memory —
     no Python, no I/O — and stays LAZY (`SQLContext.execute` returns a LazyFrame →
-    streamable and cacheable), in line with the declarative engine. The table functions
-    that read files are blocked upstream.
+    streamable and cacheable), in line with the declarative engine. Reading and writing
+    files is switched off in the context: a new way Polars finds to do it is off as well.
     """
     query = str(_require(params, "query") or "").strip()
     if not query:
@@ -851,7 +852,8 @@ def op_sql(lf: pl.LazyFrame, params: dict[str, Any], ctx: OperationContext) -> p
     try:
         frames = {"self": lf, "input": lf}
         frames.update({name: _build_right(ref, ctx) for name, ref in table_names(params).items()})
-        result = pl.SQLContext(frames=frames).execute(polars_sql.floating_literals(query))
+        context = pl.SQLContext(frames=frames, allow_file_reads=False, allow_file_writes=False)
+        result = context.execute(polars_sql.floating_literals(query))
         result.collect_schema()  # validates syntax and columns AT ONCE (metadata, no data)
         return result
     except EngineError:

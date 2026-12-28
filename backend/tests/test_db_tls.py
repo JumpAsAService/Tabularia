@@ -425,3 +425,17 @@ def test_dbt_clickhouse_profile_follows_the_choice(tls, port, secure, unverified
     secure_line = next(x for x in files["profiles.yml"].splitlines() if x.strip().startswith("secure:"))
     assert f"'CLICKHOUSE_SECURE', '{secure}'" in secure_line
     assert ("      verify: false" in files["profiles.yml"]) is unverified
+
+
+def test_a_postgresql_database_name_does_not_move_the_connection():
+    # libpq lets the parameters after `?` win over the address: the name stays a name
+    for name in ("x?host=elsewhere.example&port=1", "x?sslmode=disable", "a/b", "plain", "àè #%"):
+        conn = ds.DbConnectionSpec(db_type="postgresql", host="db.example.com", port=5433, username="u@v", password="p:/?",
+                                database=name, extra={"tls": "verify"})
+        got = urlparse(ds._pg_uri(conn))
+        assert (got.hostname, got.port, unquote(got.path[1:])) == ("db.example.com", 5433, name)
+        assert got.query == "sslmode=verify-full&sslrootcert=system" and not got.fragment
+    odd = ds.DbConnectionSpec(db_type="postgresql", host="db.example.com?host=elsewhere", username="u", database="d")
+    assert "?" not in ds._pg_uri(odd)
+    v6 = ds.DbConnectionSpec(db_type="postgresql", host="[::1]", username="u", database="d")
+    assert urlparse(ds._pg_uri(v6)).hostname == "::1"

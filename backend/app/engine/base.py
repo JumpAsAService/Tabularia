@@ -23,6 +23,16 @@ class DataSource(BaseModel):
     bucket: str
     key: str
 
+    @field_validator("bucket")
+    @classmethod
+    def _a_bucket_only(cls, bucket: str) -> str:
+        """`data/datasets` is no bucket's name, yet read in place as s3://{bucket}/{key} it is
+        an address: a key's first folder hidden in the bucket, where the gateway's checks on
+        the keys do not look."""
+        if "/" in bucket or "\\" in bucket:
+            raise ValueError("a bucket's name has no slash")
+        return bucket
+
 
 class Operation(BaseModel):
     """One step of the flow: a type + its parameters."""
