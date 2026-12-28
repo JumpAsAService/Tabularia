@@ -65,8 +65,10 @@ const spoken = (v: unknown, c: SemanticAnswerColumn) => (v === null || v === und
 </template>
 
 <style scoped>
-.at { overflow: auto; border: 1px solid var(--border-soft); border-radius: var(--radius-control); min-height: 120px; max-height: 100%; background: var(--bg); transition: opacity var(--dur-2); }
-.at.busy { opacity: 0.6; }
+.at { overflow: auto; border: 1px solid var(--border-soft); border-radius: var(--radius-control); min-height: 120px; max-height: 100%; background: var(--bg); }
+/* as the data grid: an answer that comes at once dims nothing, and the header stays (what is read has not changed yet) */
+tbody { transition: opacity var(--dur-2); }
+.at.busy tbody { opacity: 0.65; transition-delay: 0.2s; }
 .at:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 table { border-collapse: separate; border-spacing: 0; font-size: 12.5px; min-width: 100%; }
 th, td { padding: 4px 10px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--border-soft); }

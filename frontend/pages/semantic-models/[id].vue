@@ -614,6 +614,13 @@ const outName = computed({
 // ── the question ─────────────────────────────────────────────────────────────
 const answer = ref<SemanticAnswer | null>(null)
 const asking = ref(false)
+// a change of the question is asked after a pause: until then nothing has been answered, and nothing says it has
+const due = ref(false)
+// the question was stopped: what is on screen is the answer of the one before it, or nothing
+const stopped = ref(false)
+// what the question on its way, and the last one answered, were asked with (a change that asks for the same is not asked again)
+let goingBody = ''
+let askedBody = ''
 const askError = ref('')
 const wantChain = ref(false)
 let controller: AbortController | null = null
@@ -643,8 +650,10 @@ watch(askAs, () => void ask())
 const columnType = computed(() => columnTypeIn(askedModel.value, datasources.value))
 const kindOf = (a: string) => attributeKind(askedModel.value, a, columnType.value)
 
-async function ask() {
+/** `ifNew`: only when it is not the question on screen, or on its way (a filter still without its value changes nothing). */
+async function ask(ifNew = false) {
   if (askTimer) { clearTimeout(askTimer); askTimer = null }
+  due.value = false
   const q = question.value
   if (!detail.value || unpublished.value) return
   // the right to edit was lost: the question is made over the draft, and would now go to the published
@@ -655,21 +664,33 @@ async function ask() {
     controller?.abort()
     controller = null
     asking.value = false
+    stopped.value = false
     answer.value = null
+    askedBody = ''
     askError.value = ''
     return
   }
+  // the model the question is made over is the SAVED one: its attributes' kinds are read from it
+  const saved = askedSaved.value
+  const body = buildAsk(q, saved, columnTypeIn(saved, datasources.value), { version: version.value, explain: wantChain.value && editable.value, as: canAskAs.value ? askAs.value : null })
+  const key = JSON.stringify({ ...body, explain: undefined })
+  if (ifNew && controller && key === goingBody) return
   controller?.abort()
+  if (ifNew && key === askedBody && (!body.explain || answer.value?.chain)) {
+    controller = null
+    asking.value = false
+    return
+  }
   const mine = (controller = new AbortController())
+  goingBody = key
   asking.value = true
+  stopped.value = false
   askError.value = ''
   try {
-    // the model the question is made over is the SAVED one: its attributes' kinds are read from it
-    const saved = askedSaved.value
-    const body = buildAsk(q, saved, columnTypeIn(saved, datasources.value), { version: version.value, explain: wantChain.value && editable.value, as: canAskAs.value ? askAs.value : null })
     const a = await api.query(id, body, mine.signal)
     if (controller !== mine) return
     answer.value = a
+    askedBody = key
   } catch (e: any) {
     const f = classifyFailure(e, errMessage)
     // an aborted question is one a newer one took the place of; a 409 of one nobody replaced is the model's
@@ -677,6 +698,7 @@ async function ask() {
     const what = askFailureAction(f, e?.name === 'AbortError' || mine.signal.aborted)
     if (what === 'ignore') return
     answer.value = null
+    askedBody = ''
     askError.value = f.message
     if (what === 'show-and-refresh') await refreshMeta()
   } finally {
@@ -687,15 +709,17 @@ async function ask() {
   }
 }
 
-/** Stop: the question running is let go here and stopped on the engine; its answer would be of a question
- * nobody waits for, so none is shown. */
+/** Stop: the question running is let go here and stopped on the engine. The answer that was being read stays,
+ * and is said to be the one before; a question still in its pause has nothing to stop on the engine. */
 function stopAsk() {
   if (askTimer) { clearTimeout(askTimer); askTimer = null }
-  controller?.abort()
+  due.value = false
+  if (!controller) return
+  controller.abort()
   controller = null
   asking.value = false
-  answer.value = null
-  askError.value = t('semanticDesigner.askStopped')
+  askedBody = ''
+  stopped.value = true
   void api.cancelQuery(id, version.value === 'draft' ? 'draft' : 'published').catch(() => {})
 }
 
@@ -710,14 +734,17 @@ async function askNow() {
 // and saving asks again (the draft's hash changes).
 watch(question, () => {
   if (askTimer) clearTimeout(askTimer)
+  due.value = false
   if (!isAskable(question.value)) { void ask(); return }
   if (version.value === 'draft' && modelDirty.value) return
-  askTimer = setTimeout(() => void ask(), 450)
+  due.value = true
+  askTimer = setTimeout(() => void ask(true), 450)
 }, { deep: true })
 watch(() => detail.value?.draft_hash, (h, was) => { if (was && h && h !== was) void ask() })
 function explain(on: boolean) {
   wantChain.value = on
-  void ask()
+  // put away, it is only not shown any more; and an answer that came with it is not asked again
+  if (on && !answer.value?.chain) void ask()
 }
 
 // ── the diagram: datasources, joins, tables ──────────────────────────────────
@@ -1143,7 +1170,7 @@ const published = computed(() => detail.value?.published_version ?? null)
           <SmFields :model="askedModel" @place="place" @place-hierarchy="placeLevels" />
         </aside>
         <section class="band centre" :aria-label="$t('semanticDesigner.questionBand')">
-          <SmQuestion v-model:question="question" :model="askedModel" :answer="answer" :loading="asking" :error="askError" :unpublished="unpublished" :behind="behind"
+          <SmQuestion v-model:question="question" :model="askedModel" :answer="answer" :loading="asking" :due="due" :stopped="stopped" :error="askError" :unpublished="unpublished" :behind="behind"
                       :can-explain="editable" :version="version" :can-ask-published="canAskPublished" @update:version="askPublished = $event === 'published'" :key-hint="askHint" :kind-of="kindOf"
                       :can-ask-as="canAskAs" :ask-as="askAs" :find-ask-as="findAskAs" @update:ask-as="askAs = $event" @ask="askNow" @stop="stopAsk" @explain="explain" />
         </section>

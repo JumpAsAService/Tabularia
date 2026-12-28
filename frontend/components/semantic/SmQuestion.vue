@@ -3,9 +3,10 @@
 // SemanticQuestionPicker (also the dataset dialog's): measures and attributes are dragged from the model to «Valori», «Righe» and
 // «Colonne» (a hierarchy to «Righe»), or added with their button or Enter; a hierarchy's level in the rows goes down when a value of
 // it is clicked; the answer is a table below, with «Show chain» (what the engine ran) for whoever may see it.
-import { computed, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { CircleAlert, LoaderCircle, Play, Square, UserRound, Users } from 'lucide-vue-next'
+import NodeSeconds from '~/components/nodes/NodeSeconds.vue'
 import DataGrid from '~/components/ui/DataGrid.vue'
 import SemanticQuestionPicker from '~/components/semantic/SemanticQuestionPicker.vue'
 import SmAnswerTable from '~/components/semantic/SmAnswerTable.vue'
@@ -14,6 +15,7 @@ import {
   answerWarnings, canDrillDown, drillDown, isAskable, noRowsVisible,
   type DrillValue, type PanelQuestion, type SmAskAs as SmAskAsValue, type SmModel, type ValueKind,
 } from '~/composables/semanticDesign'
+import { NODE_WORK_SLOW_MS } from '~/composables/nodeWork'
 import type { PreviewResult } from '~/composables/useApi'
 import type { SemanticAnswer, SemanticAskAsFound } from '~/composables/useSemanticModels'
 
@@ -22,6 +24,10 @@ const props = defineProps<{
   question: PanelQuestion
   answer: SemanticAnswer | null
   loading: boolean
+  /** the question has changed and is about to be asked */
+  due: boolean
+  /** the last question was stopped: the answer, if there is one, is of the one before */
+  stopped: boolean
   /** the words of a failed question */
   error: string
   /** the model was never published and this person cannot ask its draft */
@@ -52,6 +58,32 @@ const emit = defineEmits<{
 const { locale } = useI18n()
 const set = (q: PanelQuestion) => emit('update:question', q)
 
+// ── asking ──
+// an answer that comes at once changes no button: «Stop» is there for what takes longer, the seconds for what is slow
+const STOP_AFTER_MS = 200
+const canStop = ref(false)
+const slow = ref(false)
+const since = ref(0)
+const askButton = ref<HTMLButtonElement | null>(null)
+const stopButton = ref<HTMLButtonElement | null>(null)
+let timers: ReturnType<typeof setTimeout>[] = []
+const letGo = () => { timers.forEach(clearTimeout); timers = [] }
+watch(() => props.loading, (on) => {
+  letGo()
+  canStop.value = slow.value = false
+  if (!on) return
+  since.value = performance.now()
+  timers = [setTimeout(() => { canStop.value = true }, STOP_AFTER_MS), setTimeout(() => { slow.value = true }, NODE_WORK_SLOW_MS)]
+}, { immediate: true })
+onBeforeUnmount(letGo)
+// the two buttons share a place: the focus goes from the one that leaves to the one that comes
+watch(canStop, async (on) => {
+  const [leaves, comes] = on ? [askButton, stopButton] : [stopButton, askButton]
+  if (!leaves.value || document.activeElement !== leaves.value) return
+  await nextTick()
+  comes.value?.focus({ preventScroll: true })
+})
+
 // ── the answer ──
 const drillable = computed(() => props.question.rows.filter((r) => canDrillDown(props.question, props.model, r)))
 const onDrill = (column: string, value: DrillValue) => set(drillDown(props.question, props.model, column, value))
@@ -79,12 +111,18 @@ const chainText = computed(() => (props.answer?.chain ? JSON.stringify(props.ans
     <SemanticQuestionPicker :model="model" :question="question" :kind-of="kindOf" @update:question="set">
       <template #actions>
         <!-- a question that takes long is stopped here: on the engine too, not only left unread -->
-        <button v-if="loading" type="button" class="ask stop" data-stop @click="emit('stop')">
-          <LoaderCircle :size="13" class="spin" aria-hidden="true" /><Square :size="11" aria-hidden="true" /> {{ $t('semanticDesigner.stopAsking') }}
-        </button>
-        <button v-else type="button" class="ask" :disabled="!askable || unpublished" :title="keyHint" @click="emit('ask')">
-          <Play :size="13" /> {{ $t('semanticDesigner.ask') }}
-        </button>
+        <span class="asking">
+          <span v-if="slow" class="small muted"><NodeSeconds :since="since" /></span>
+          <!-- one place, as wide as the wider of the two: what is under the pointer does not move -->
+          <span class="swap">
+            <button ref="stopButton" type="button" class="ask stop" :class="{ away: !canStop }" :data-stop="loading || undefined" @click="emit('stop')">
+              <LoaderCircle :size="13" class="spin" aria-hidden="true" /><Square :size="11" aria-hidden="true" /> {{ $t('semanticDesigner.stopAsking') }}
+            </button>
+            <button ref="askButton" type="button" class="ask" :class="{ away: canStop }" :disabled="!askable || unpublished" :title="keyHint" @click="emit('ask')">
+              <Play :size="13" /> {{ $t('semanticDesigner.ask') }}
+            </button>
+          </span>
+        </span>
       </template>
     </SemanticQuestionPicker>
 
@@ -117,11 +155,17 @@ const chainText = computed(() => (props.answer?.chain ? JSON.stringify(props.ans
         <p class="big">{{ $t('semanticDesigner.noRowsVisible') }}</p>
         <p class="muted small">{{ $t('semanticDesigner.noRowsVisibleBody') }}</p>
       </div>
+      <!-- «no group answers» is said of an answer: before there is one, why there is none -->
+      <div v-else-if="stopped && !answer" class="state" role="status"><p class="muted small">{{ $t('semanticDesigner.askStopped') }}</p></div>
+      <div v-else-if="!answer && !loading && !due" class="state" role="status">
+        <p class="big">{{ behind ? $t('semanticAsk.saveToAsk') : $t('semanticAsk.notAsked') }}</p>
+      </div>
       <template v-else>
+        <p v-if="stopped" class="still small muted" role="status" data-still><Square :size="10" aria-hidden="true" /> {{ $t('semanticAsk.stillBefore') }}</p>
         <p v-for="(w, i) in warnings" :key="i" class="wn small"><CircleAlert :size="13" aria-hidden="true" /> {{ w.message ?? w.code }}</p>
         <p v-if="answer?.truncated" class="wn small" role="status"><CircleAlert :size="13" aria-hidden="true" /> {{ $t('semanticDesigner.truncated', { n: answer.rows.length }) }}</p>
-        <SmAnswerTable v-if="needsTable && answer" :columns="answer.columns" :rows="answer.rows" :drillable="drillable" :busy="loading" class="grid" @drill="onDrill" />
-        <DataGrid v-else :result="grid" :loading="loading && !grid" :stale="loading && !!grid" :empty="$t('semanticDesigner.noGroups')" readable class="grid" />
+        <SmAnswerTable v-if="needsTable && answer" :columns="answer.columns" :rows="answer.rows" :drillable="drillable" :busy="loading" class="grid" :class="{ halted: stopped }" @drill="onDrill" />
+        <DataGrid v-else :result="grid" :loading="(loading || due) && !grid" :stale="loading && !!grid" soft :empty="$t('semanticDesigner.noGroups')" readable class="grid" :class="{ halted: stopped }" />
         <ul v-if="showChain && answer?.path?.length" class="path small" data-path :aria-label="$t('semanticDesigner.pathTitle')">
           <li v-for="p in answer.path" :key="p.aggregate ?? ''" :class="{ on: p.chosen }">
             <span class="by">{{ p.aggregate ?? $t('semanticDesigner.pathTable') }}</span>
@@ -139,7 +183,14 @@ const chainText = computed(() => (props.answer?.chain ? JSON.stringify(props.ans
 
 <style scoped>
 .q { display: flex; flex-direction: column; min-height: 0; height: 100%; gap: 10px; padding: 12px 14px; min-width: 0; overflow: auto; }
-.ask { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+.asking { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; }
+.swap { display: inline-grid; }
+.ask { grid-area: 1 / 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.ask.away { visibility: hidden; }
+.still { margin: 0; display: flex; align-items: center; gap: 6px; animation: still-in var(--dur-2) ease-out; }
+@keyframes still-in { from { opacity: 0; } }
+/* an answer that is not of this question: as while the next one is on its way, without saying that one is */
+.halted :deep(tbody) { opacity: 0.65; }
 .ans { display: flex; flex-direction: column; gap: 8px; min-height: 0; flex: 1; }
 .src { margin: 0; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .asband { margin: 0; display: flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid color-mix(in srgb, var(--warning) 50%, var(--border)); border-radius: var(--radius-control); background: var(--bg-soft); color: var(--warning); font-weight: 600; overflow-wrap: anywhere; }

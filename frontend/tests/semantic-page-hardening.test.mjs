@@ -10,11 +10,9 @@ import { register } from 'node:module'
 register('./alias-hooks.mjs', import.meta.url)
 const D = await import('../composables/semanticDesign.ts')
 const M = await import('../composables/useSemanticModels.ts')
-const langs = {
-  en: (await import('../i18n/locales/en.gen.ts')).default, it: (await import('../i18n/locales/it.gen.ts')).default,
-  fr: (await import('../i18n/locales/fr.gen.ts')).default, de: (await import('../i18n/locales/de.gen.ts')).default,
-  es: (await import('../i18n/locales/es.gen.ts')).default,
-}
+// the whole of each language, as the app has it: the designer's words are in more than one file
+const langs = {}
+for (const l of ['en', 'it', 'fr', 'de', 'es']) langs[l] = (await import(`../i18n/catalogs/${l}.ts`)).default
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
 
 const detail = (over = {}) => ({ id: 1, editable: false, published_version: 2, model: { draft: true }, draft_hash: 'h', ...over })

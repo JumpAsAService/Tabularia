@@ -16,5 +16,6 @@ import week from '~/i18n/locales/es.week'
 import read from '~/i18n/locales/es.read'
 import code from '~/i18n/locales/es.code'
 import pick from '~/i18n/locales/es.pick'
+import smask from '~/i18n/locales/es.smask'
 
-export default { ...base, ...gen, ...shell, ...explore, ...canvas, ...grid, ...board, ...lineage, ...assist, ...camera, ...ribbon, ...work, ...panels, ...view, ...week, ...read, ...code, ...pick }
+export default { ...base, ...gen, ...shell, ...explore, ...canvas, ...grid, ...board, ...lineage, ...assist, ...camera, ...ribbon, ...work, ...panels, ...view, ...week, ...read, ...code, ...pick, ...smask }
