@@ -12,6 +12,15 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   than the rows a preview asks for, the preview could show a later part's rows in their place; a server that computes on
   one thread could write any result in another order, sorted ones included, without losing a row. Seen on ClickHouse
   24.8.
+- **The same when the data is pushed to an external ClickHouse that does not read the storage.** The preview of a large
+  datasource could begin at a row of the middle.
+- **An import from MySQL, MariaDB or Trino no longer fails on a column that starts empty.** A date, a number or a time
+  that was NULL in the first 50,000 rows stopped the import at its first value. The column now takes the type the
+  database declares; one that is NULL in every row does too, where it used to become text.
+- **Less waiting, with the same results.** On an external ClickHouse a run no longer asks the server to read its own
+  output again, for the row count, the columns and the copy kept for the next previews. On DuckDB the first rows of a
+  datasource in many parts open the parts they are in, not all of them, and the count after «Remove duplicates» on some
+  columns reads those columns alone. Rows are handed to a database faster where it takes them one by one.
 - **The kind of a join is chosen on two circles.** A click on the left, on the shared area or on the right keeps those
   rows or leaves them out, and the kind of join is written under them; semi and cross have a button each. The small
   example with rows that was under the kind of a join, and under the write mode of an output, is gone.

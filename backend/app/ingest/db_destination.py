@@ -53,6 +53,7 @@ import re
 import tempfile
 from typing import Iterator, Literal
 
+import polars as pl
 import pyarrow as pa
 import pyarrow.parquet as pq
 from pydantic import BaseModel, Field
@@ -872,11 +873,25 @@ def _plain_batches(batches: Iterator[pa.RecordBatch], schema: pa.Schema) -> Iter
         yield b if b.schema.equals(schema) else b.cast(schema)
 
 
+def _same_from_polars(t: pa.DataType) -> bool:
+    """Whether Polars makes of this type the very Python values PyArrow does (tests/test_db_destination.py compares
+    them), in a fifth of the time. Not a timestamp in nanoseconds (a pandas one here, whose last digits a driver may
+    keep), a date64, a decimal past 38 digits (Polars has none), a duration, a nested type: those go as they did."""
+    return (pa.types.is_boolean(t) or pa.types.is_integer(t) or pa.types.is_float32(t) or pa.types.is_float64(t)
+            or pa.types.is_string(t) or pa.types.is_large_string(t) or pa.types.is_binary(t) or pa.types.is_large_binary(t)
+            or pa.types.is_date32(t) or pa.types.is_decimal128(t)
+            or (pa.types.is_timestamp(t) and t.unit in ("ms", "us") and t.tz is None))
+
+
 def _row_chunks(batch: pa.RecordBatch, schema: pa.Schema, size: int) -> Iterator[list[tuple]]:
     """RecordBatch → lists of Python tuples (column order = schema)."""
     names = [f.name for f in schema]
+    whole = names and all(_same_from_polars(f.type) for f in schema)
     for start in range(0, batch.num_rows, size):
         piece = batch.slice(start, size)
+        if whole:
+            yield pl.from_arrow(pa.Table.from_batches([piece.select(names)])).rows()
+            continue
         cols = [piece.column(n).to_pylist() for n in names]
         yield list(zip(*cols)) if cols else []
 

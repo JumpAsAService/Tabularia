@@ -365,3 +365,51 @@ def test_sqlserver_writes_in_one_transaction_without_a_global_temporary_table(mo
     assert [e[2] for e in log if e[0] == "many"] == [10_000, 10_000, 5_000]
     assert log[-3][1] == "INSERT INTO [dbo].[vendite] ([a], [b]) VALUES (?, ?)"
     assert log[-2:] == ["EXEC sp_x", ("COMMIT", False)]  # one commit, outside autocommit
+
+
+# ── the rows handed to a driver ──────────────────────────────────────────────
+def _slow_rows(batch):
+    return list(zip(*[c.to_pylist() for c in batch.columns]))
+
+
+def _alike(a, b):
+    return type(a) is type(b) and (a == b or (a != a and b != b)) and str(a) == str(b)
+
+
+def test_the_rows_made_by_polars_are_pyarrows_to_the_type_of_every_value():
+    import datetime as dt
+    from decimal import Decimal
+
+    at = dt.datetime(2024, 3, 31, 1, 30, 5, 123456)
+    cases = [
+        (pa.bool_(), [True, False]), (pa.int8(), [-128, 127]), (pa.int64(), [-2**63, 2**63 - 1]), (pa.uint64(), [0, 2**64 - 1]),
+        (pa.float32(), [0.1, float("nan")]), (pa.float64(), [0.1, float("nan")]), (pa.float64(), [float("inf"), -0.0]),
+        (pa.string(), ["it's \\ \0", "😀 è"]), (pa.large_string(), ["", "x"]), (pa.binary(), [b"\x00\xff", b""]), (pa.large_binary(), [b"a", b"b"]),
+        (pa.date32(), [dt.date(1, 1, 1), dt.date(9999, 12, 31)]), (pa.timestamp("us"), [at, dt.datetime(1, 1, 1)]),
+        (pa.timestamp("ms"), [at.replace(microsecond=123000), dt.datetime(9999, 12, 31, 23, 59)]),
+        (pa.decimal128(38, 0), [Decimal(10**37), Decimal(-1)]), (pa.decimal128(20, 4), [Decimal("1.5000"), Decimal("-0.0001")]),
+        # and the ones Polars would change, or not take: they go the way they went
+        (pa.timestamp("ns"), [at, at]), (pa.timestamp("s"), [at.replace(microsecond=0)] * 2), (pa.date64(), [dt.date(2024, 1, 1)] * 2),
+        (pa.decimal256(50, 2), [Decimal("1.50"), Decimal("2.00")]), (pa.time64("us"), [dt.time(1, 2, 3, 4)] * 2),
+        (pa.duration("us"), [dt.timedelta(hours=-3)] * 2), (pa.list_(pa.int64()), [[1], []]),
+    ]
+    for t, values in cases:
+        batch = pa.record_batch([pa.array([*values, None], t), pa.array([1, 2, 3])], names=["v", "n"])
+        got = [r for chunk in _row_chunks(batch, batch.schema, 2) for r in chunk]
+        want = _slow_rows(batch)
+        assert len(got) == len(want) and all(type(r) is tuple for r in got), t
+        assert all(_alike(x, y) for a, b in zip(got, want) for x, y in zip(a, b)), (t, got, want)
+
+
+def test_a_date_python_cannot_hold_is_still_an_error_and_never_another_value():
+    batch = pa.record_batch([pa.array([4_000_000], pa.int32()).cast(pa.date32())], names=["d"])  # the year 12921
+    with pytest.raises(Exception):
+        _slow_rows(batch)
+    with pytest.raises(Exception):
+        list(_row_chunks(batch, batch.schema, 10))
+
+
+def test_the_columns_go_in_the_order_of_the_schema():
+    batch = pa.record_batch([pa.array([1]), pa.array(["x"])], names=["n", "s"])
+    schema = pa.schema([batch.schema.field("s"), batch.schema.field("n")])
+    assert list(_row_chunks(batch, schema, 10)) == [[("x", 1)]]
