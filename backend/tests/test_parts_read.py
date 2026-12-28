@@ -229,15 +229,96 @@ def test_duckdb_reads_the_parts_in_place(direct_engine, s3, s3_parts):
 
 @live
 def test_duckdb_in_place_meets_a_part_that_is_gone_when_a_query_reaches_it(direct_engine, s3, s3_parts):
-    """The files of a list are opened as the query reaches them: five rows are all in the first
-    part and are given; a count needs every part, and says which one is gone."""
+    """The files of a list are opened as the query reaches them, and five rows are all in the first part: the
+    first rows ask for every part all the same (parts.require_all), as a count, which needs them, says it."""
     _, several, keys = s3_parts
     s3.delete_object(several.bucket, keys[1])
-    assert direct_engine.preview(several, [], limit=5, use_cache=False).row_count == 5
+    for limit, ask in ((5, []), (100, []), (5, [{"type": "limit", "params": {"n": 3}}])):
+        with pytest.raises(parts.PartMissingError) as broken:
+            direct_engine.preview(several, ask, limit=limit, use_cache=False)
+        assert (broken.value.key, broken.value.part) == (several.key, keys[1])
     with pytest.raises(parts.PartMissingError) as broken:
         direct_engine.count_rows(several, [], at_most=100)
     assert (broken.value.key, broken.value.part) == (several.key, keys[1])
     assert several.bucket not in str(broken.value)  # the storage's own address stays out of the sentence
+
+
+@live
+def test_the_first_rows_of_many_parts_are_in_order_and_open_the_first_part_only(direct_engine, s3, monkeypatch):
+    bucket, folder = os.environ["S3_TEST_BUCKET"], f"zz-{uuid.uuid4().hex[:8]}"
+    table = pl.DataFrame({"id": range(12_000), "word": [f"w{i % 7}" for i in range(12_000)]})
+    pieces = [(f"datasets/{folder}/run-{i}/000000.parquet", table.slice(i * 1000, 1000)) for i in range(12)]
+    for key, df in pieces:
+        s3.put(df, key)
+    path = tempfile.mkstemp(suffix=".json")[1]
+    with open(path, "wb") as f:
+        f.write(manifest_of(pieces))
+    several = DataSource(bucket=bucket, key=f"datasets/{folder}/20261130T020000Z-0000000b.parts.json")
+    s3.upload_file(path, bucket, several.key)
+    os.remove(path)
+    heads = []
+    asks = s3.object_exists
+    monkeypatch.setattr(s3, "object_exists", lambda bucket, key: heads.append(key) or asks(bucket, key))
+    parts.require_all(s3, several, [key for key, _ in pieces])
+    assert heads == [], "one listing says it for all the parts"
+    keep = [{"type": "filter", "params": {"column": "word", "operator": "eq", "value": "w3"}}]
+    for limit in (10, 101, 501, 2500):
+        assert [r["id"] for r in direct_engine.preview(several, [], limit=limit, use_cache=False).rows] == list(range(limit))
+        got = [r["id"] for r in direct_engine.preview(several, keep, limit=limit, use_cache=False).rows]
+        assert got == list(range(3, 12_000, 7))[:limit]
+    sort = [{"type": "sort", "params": {"by": ["id"], "descending": True}}]
+    assert [r["id"] for r in direct_engine.preview(several, sort, limit=101, use_cache=False).rows] == list(range(11_999, 11_898, -1))
+
+
+def test_every_part_is_asked_once_a_minute_and_a_doubt_is_no_absence():
+    class Asked:
+        def __init__(self, answers):
+            self.answers, self.asked = answers, []
+
+        def object_exists(self, bucket, key):
+            self.asked.append(key)
+            answer = self.answers.get(key, True)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+    source, keys = DataSource(bucket="b", key="datasets/77/x.parts.json"), [f"datasets/77/{i}.parquet" for i in range(20)]
+    fine = Asked({keys[3]: ConnectionError("down")})
+    parts.require_all(fine, source, keys)
+    parts.require_all(fine, source, keys)
+    assert sorted(fine.asked) == sorted(keys)
+    parts.forget()
+    gone = Asked({keys[7]: False, keys[9]: False})
+    for _ in range(2):  # an absence is never remembered
+        with pytest.raises(parts.PartMissingError) as broken:
+            parts.require_all(gone, source, keys)
+        assert broken.value.part == keys[7]
+    assert len(gone.asked) == 40
+
+    class Lists(Asked):
+        """A storage that lists: what it shows is there, what it does not is asked for."""
+        folders: list = []
+        shows = keys[:12] + ["datasets/77/an-older-one.parquet"]
+
+        def list_objects(self, bucket, prefix=""):
+            self.folders = [*self.folders, prefix]
+            return [{"Key": k} for k in self.shows]
+
+    parts.forget()
+    lists = Lists({})
+    parts.require_all(lists, source, keys)
+    assert lists.folders == ["datasets/77/"] and sorted(lists.asked) == sorted(keys[12:])
+    parts.forget()
+    with pytest.raises(parts.PartMissingError) as broken:
+        parts.require_all(Lists({keys[15]: False}), source, keys)
+    assert broken.value.part == keys[15]
+    parts.forget()
+    apart = Lists({})  # parts with no folder in common: the whole bucket is never listed
+    parts.require_all(apart, source, ["a/1.parquet", "b/2.parquet"])
+    assert apart.folders == [] and sorted(apart.asked) == ["a/1.parquet", "b/2.parquet"]
+    parts.forget()
+    parts.require_all(Asked({}), DataSource(bucket="b", key="datasets/77/one.parquet"), ["datasets/77/one.parquet"])
+    parts.require_all(object(), source, keys)
 
 
 @live

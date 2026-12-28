@@ -19,9 +19,12 @@ from __future__ import annotations
 
 import functools
 import json
+import os
 import re
 import threading
+import time
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
@@ -207,6 +210,9 @@ def parse(key: str, raw: bytes) -> Manifest:
 # A manifest never changes (a new version is a new key), so a process remembers the last ones
 # it read: a preview with a join asks for the same list several times.
 _remembered: OrderedDict[tuple[str, str], Manifest] = OrderedDict()
+# the manifests whose parts were all there (require_all), and until when that is taken as said
+_found: dict[tuple[str, str], float] = {}
+_FOUND_SECONDS = 60.0
 _lock = threading.Lock()
 
 
@@ -214,12 +220,14 @@ def forget() -> None:
     """Empties what the process remembers (the tests')."""
     with _lock:
         _remembered.clear()
+        _found.clear()
 
 
 def forget_one(bucket: str, key: str) -> None:
     """Drops one manifest from what the process remembers: it is being deleted."""
     with _lock:
         _remembered.pop((bucket, key), None)
+        _found.pop((bucket, key), None)
 
 
 def not_found(error: Exception) -> bool:
@@ -349,6 +357,53 @@ def _still_there(storage, bucket: str, key: str) -> bool:
         return bool(asks(bucket, key))
     except Exception:  # noqa: BLE001 — the question could not be put: the engine's word stands
         return False
+
+
+def require_all(storage, source, keys: list[str]) -> None:
+    """Asks the storage whether every part is there and says the first that is not: one listing of their
+    folder, then a HEAD for each part it does not show (past its first thousand, or a storage that may
+    be read and not listed). For the first rows of a datasource: they come from the first parts, its count from the
+    manifest, and nobody would say that a part is gone until a run. What was found is remembered for a
+    minute: parts never change."""
+    asks = getattr(storage, "object_exists", None)
+    if asks is None or not is_manifest(source.key):
+        return
+    now = time.monotonic()
+    known = (source.bucket, source.key)
+    with _lock:
+        if _found.get(known, 0.0) > now:
+            return
+    listed = _listed(storage, source.bucket, keys)
+    unseen = [key for key in keys if key not in listed]
+    if unseen:
+        with ThreadPoolExecutor(max_workers=min(8, len(unseen)), thread_name_prefix="parts") as pool:
+            there = list(pool.map(lambda key: _may_be_there(asks, source.bucket, key), unseen))
+        for key, found in zip(unseen, there):
+            if not found:
+                raise PartMissingError(source.key, key)
+    with _lock:
+        if len(_found) >= _REMEMBERED:
+            _found.clear()
+        _found[known] = now + _FOUND_SECONDS
+
+
+def _listed(storage, bucket: str, keys: list[str]) -> set[str]:
+    """The keys of the folder the parts share, its first thousand. None of them, on any doubt."""
+    folder = os.path.commonprefix(keys).rpartition("/")[0]
+    lists = getattr(storage, "list_objects", None)
+    if not folder or lists is None:
+        return set()
+    try:
+        return {found["Key"] for found in lists(bucket, folder + "/")}
+    except Exception:  # noqa: BLE001 — each part is asked for instead
+        return set()
+
+
+def _may_be_there(asks, bucket: str, key: str) -> bool:
+    try:
+        return bool(asks(bucket, key))
+    except Exception:  # noqa: BLE001 — the question could not be put: the query that follows says what is wrong
+        return True
 
 
 def said_when_a_part_is_gone(method):

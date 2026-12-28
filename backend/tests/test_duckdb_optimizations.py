@@ -121,3 +121,43 @@ def test_the_route_gives_the_task_the_warm_up_only_when_asked(monkeypatch):
     routes.submit_transform_data_task(TransformDataRequest.model_validate({**body, "warm": True}))
     routes.submit_transform_data_task(TransformDataRequest.model_validate(body))
     assert seen[0].get("warm") is True and "warm" not in seen[1]  # an old worker is never given an argument it lacks
+
+
+def test_the_count_after_remove_duplicates_on_columns_is_the_rows_it_leaves(monkeypatch):
+    st = HeadStorage()
+    nan = float("nan")
+    src = upload_df(st, pl.DataFrame({
+        "k": ["a", "a", None, None, "b", "B", " a", ""] * 3, "x": [1.0, 1.0, nan, nan, 0.0, -0.0, None, None] * 3,
+        "n": list(range(24)),
+    }), "datasets/dup.parquet")
+    engine = DuckDBEngine(storage=st, cache=StepCache(st, redis_client=FakeRedis()))
+    unique = lambda *c: {"type": "unique", "params": {"subset": list(c)}}  # noqa: E731
+    keep = {"type": "filter", "params": {"column": "n", "operator": "ge", "value": 3}}
+    first = {"type": "limit", "params": {"n": 5}}
+    chains = [[unique("k")], [unique("x")], [unique("k", "x")], [unique("k", "k")], [unique("n")], [keep, unique("k", "x")],
+              [first, unique("k")], [unique("k"), unique("x")], [unique("k"), {"type": "sort", "params": {"by": ["n"]}}],
+              [unique("k"), {"type": "filter", "params": {"column": "n", "operator": "lt", "value": 3}}], [{"type": "unique", "params": {}}]]
+    for ops in chains:
+        rows = engine.preview(src, ops, limit=100, use_cache=False).row_count
+        assert engine.count_rows(src, ops, at_most=100) == rows, ops
+        assert engine.count_rows(src, ops, at_most=2) == min(rows, 3), ops
+
+
+def test_a_wrong_column_is_said_by_the_count_as_by_the_preview():
+    import pytest
+
+    st = HeadStorage()
+    src = upload_df(st, pl.DataFrame({"a": [1]}), "datasets/one.parquet")
+    engine = DuckDBEngine(storage=st, cache=StepCache(st, redis_client=FakeRedis()))
+    said = []
+    for ask in (lambda o: engine.preview(src, o, limit=5, use_cache=False), lambda o: engine.count_rows(src, o, at_most=5)):
+        with pytest.raises(Exception) as e:
+            ask([{"type": "unique", "params": {"subset": ["nope"]}}])
+        said.append((type(e.value), "nope" in str(e.value), "unique" in str(e.value)))
+    assert said[0] == said[1] and said[0][1]
+
+
+def test_the_first_rows_alone_are_read_without_the_late_materialization():
+    engine = DuckDBEngine(storage=HeadStorage(), cache=StepCache(HeadStorage(), redis_client=FakeRedis()))
+    off = [engine._connection([], whole_scan=w).execute("SELECT current_setting('disabled_optimizers')").fetchone()[0] for w in (False, True)]
+    assert off == ["late_materialization", ""]

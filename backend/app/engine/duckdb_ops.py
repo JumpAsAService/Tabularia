@@ -239,6 +239,8 @@ def op_unique(rel, params, a, ctx):
     subset = params.get("subset")
     if subset:
         part = ", ".join(_qi(c) for c in subset)
+        if ctx.counting:  # as many rows as there are keys: no other column is read, no row is numbered
+            return rel.query(a, f"SELECT DISTINCT {part} FROM {a}")
         # the first row of each group, in the data's order (as Polars keeps the first)
         return rel.query(a, f"SELECT * EXCLUDE ({_RN}) FROM {_numbered(a)} "
                             f"QUALIFY row_number() OVER (PARTITION BY {part} ORDER BY {_RN}) = 1")

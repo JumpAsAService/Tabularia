@@ -77,8 +77,13 @@ class DuckContext:
     source."""
 
     def __init__(self, con, storage, tmp: list[str], preview_limit: int | None = None, direct: bool = False,
-                 local_cache: bool = False):
+                 local_cache: bool = False, first_rows: bool = False):
         self.con = con
+        # only the first rows are asked (see _STREAMING): the files after the ones they are in are not opened
+        self.first_rows = first_rows
+        # only HOW MANY rows is asked: see `apply` and op_unique
+        self.only_count = False
+        self.counting = False
         # someone is waiting (a preview, a count, a profile): the files read are kept on the pod's
         # disk when it has a cache for them (engine/parquet_cache.py). A flow's run reads once and does not.
         self.local_cache = local_cache
@@ -121,6 +126,8 @@ class DuckContext:
         if kept is not None:
             rel = self.con.read_parquet(kept[0] if len(kept) == 1 else kept)
         elif addresses is not None:
+            if self.first_rows and len(keys) > 1:
+                parts.require_all(self.storage, source, keys)
             self._enable_direct()
             # by ranges: the footer, then only the columns and row groups the query needs
             try:
@@ -163,6 +170,7 @@ class DuckContext:
             # last operation of its chain. An sql node cut short in the middle handed a
             # sample to the group_by after it, and the preview showed wrong totals.
             self.limit_output = self.preview_limit if top and i == len(ops) - 1 else None
+            self.counting = self.only_count and top and i == len(ops) - 1
             try:
                 rel = fn(rel, params, self.uid("q"), self)
             except EngineError:
@@ -322,6 +330,15 @@ class DuckDBEngine(DeferredStepCache, Engine):
         # this child's share of memory and CPUs, not the container's; more threads when the
         # sources are read over the network (duckdb_budget: a thread waits for its request)
         duckdb_budget.apply(con, remote=self.direct and whole_scan)
+        if not whole_scan:
+            # For a LIMIT of some hundreds of rows DuckDB first finds WHICH rows, then reads their columns:
+            # to do so it opens every file of a list, and a datasource of 64 parts took 3 seconds to show
+            # its first rows, all in the first part. It pays under a sort, which is never here (_STREAMING).
+            # That a part is gone, which this said by the way, is asked in `scan` (parts.require_all)
+            try:
+                con.execute("SET disabled_optimizers = 'late_materialization'")
+            except duckdb.Error:  # a DuckDB without it
+                pass
         # the parquet footers of a file are read once per connection, not once per step of the chain
         try:
             con.execute("SET parquet_metadata_cache = true")
@@ -501,7 +518,8 @@ class DuckDBEngine(DeferredStepCache, Engine):
         tmp: list[str] = []
         con = self._connection(tmp, whole_scan=not stops_early(ops))
         try:
-            ctx = DuckContext(con, self.storage, tmp, preview_limit=limit + 1, direct=self.direct, local_cache=True)
+            ctx = DuckContext(con, self.storage, tmp, preview_limit=limit + 1, direct=self.direct, local_cache=True,
+                              first_rows=stops_early(ops))
             # materializes the PARENT: while one iterates on the last node's parameters,
             # the next previews start from its cache (Viewer: use_cache=False)
             if use_cache:
@@ -576,9 +594,11 @@ class DuckDBEngine(DeferredStepCache, Engine):
         tmp: list[str] = []
         con = self._connection(tmp)
         try:
-            if count_is_order_free(ops):
+            # a last «remove duplicates» on some columns: which row it keeps changes no count (op_unique)
+            if count_is_order_free(ops[:-1] if ops and ops[-1].type == "unique" else ops):
                 con.execute("SET preserve_insertion_order = false")  # see _ORDER_FREE
             ctx = DuckContext(con, self.storage, tmp, preview_limit=at_most + 1, direct=self.direct, local_cache=True)
+            ctx.only_count = True
             hashes = plan_hashes(self._source_id(source), [op.model_dump() for op in ops])
             try:
                 rel = self._rel_from_cache(ctx, source, ops, hashes, use_cache=use_cache)
@@ -609,7 +629,8 @@ class DuckDBEngine(DeferredStepCache, Engine):
         tmp: list[str] = []
         con = self._connection(tmp, whole_scan=not stops_early(ops))  # a profile reads a sample: the first rows
         try:
-            ctx = DuckContext(con, self.storage, tmp, preview_limit=sample, direct=self.direct, local_cache=True)
+            ctx = DuckContext(con, self.storage, tmp, preview_limit=sample, direct=self.direct, local_cache=True,
+                              first_rows=stops_early(ops))
             hashes = plan_hashes(self._source_id(source), [op.model_dump() for op in ops])
             try:
                 rel = self._rel_from_cache(ctx, source, ops, hashes, use_cache=use_cache).limit(sample)
