@@ -320,7 +320,8 @@ class ClickHouseExternalSettings(BaseModel):
     # from the parquet (a copy would not be faster). 0 = off. Best effort: a server
     # that refuses CREATE (a read-only grant), a full disk or a copy that does not fit
     # the 60 s cap leave the questions on s3(), with no error for the person asking.
-    # At most 32 copies live on the server together (matview.MAX_TABLES).
+    # The model's aggregates are copied with it, whatever their size. The models' copies are at
+    # most 256 (matview.MAX_MODEL_TABLES), counted apart from the viewer's 32.
     materialize_model_min_rows: int = 200_000
     # env: __QUERY_CACHE_SECONDS — how long ClickHouse's own query cache may serve again the
     # answer to a question of a semantic model (a dashboard that is drawn again, the same

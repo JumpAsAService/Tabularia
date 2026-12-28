@@ -28,6 +28,11 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 - **Security: the tests of a flow read what whoever runs them may read,** as previews and runs do.
 - **Security: «Ask as» and «Show chain» on a materialized semantic model are for whoever reads every table of the model,**
   as on a live one and as the guide says.
+- **A materialized semantic model answers by the shortest path.** On an external ClickHouse the run keeps a copy of the
+  model's aggregates on the server beside the one of its table, and a question reads whichever costs it least; «Show
+  chain» says what could answer and what did. On every engine, each run may choose and write up to 8 aggregates by
+  itself, from what the model was asked in the last 30 days: on by default when a model becomes materialized, a
+  switch beside the aggregates, off for the models there are. Semantic models stay a work in progress, off by default.
 - **The kind of a join is chosen on two circles.** A click on the left, on the shared area or on the right keeps those
   rows or leaves them out, and the kind of join is written under them; semi and cross have a button each. The small
   example with rows that was under the kind of a join, and under the write mode of an output, is gone.

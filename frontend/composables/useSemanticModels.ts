@@ -76,8 +76,8 @@ export interface SemanticRun {
   /** the published version it wrote */
   version: number | null
   warnings: SemanticWarning[]
-  /** the aggregate files a successful run wrote, with their rows */
-  aggregates?: { name: string, rows: number | null }[]
+  /** the aggregate files a successful run wrote, with their rows; `auto`: chosen by the run, the name is the grain */
+  aggregates?: { name: string, rows: number | null, auto?: boolean }[]
 }
 
 /** A published version in the list of versions: no model. */
@@ -185,6 +185,9 @@ export interface SemanticAnswer {
   version: number | null
   engine: string
   chain?: unknown
+  /** the tables of a materialized model that could answer, with the one that did: `aggregate` null is the materialized table,
+   * `weight` the rows about to be read, when they were weighed */
+  path?: { aggregate: string | null, rows: number | null, on_server: boolean, weight: number | null, chosen: boolean }[]
   as?: SemanticAnsweredAs
 }
 

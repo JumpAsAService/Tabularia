@@ -457,10 +457,12 @@ async function remove() {
 // Whether that version is materialized is read from it, not from the draft on screen (which may differ).
 const publishedMaterialized = ref(false)
 const publishedAggregates = ref<{ name: string, grain: string[] }[]>([])
+const publishedAuto = ref(false)
 async function loadPublishedMode(d: SemanticModelDetail) {
   if (d.published_version == null) {
     publishedMaterialized.value = false
     publishedAggregates.value = []
+    publishedAuto.value = false
     runs.value = []
     return
   }
@@ -468,7 +470,8 @@ async function loadPublishedMode(d: SemanticModelDetail) {
     const v = d.editable ? await api.version(id, d.published_version) : { model: d.model }
     publishedMaterialized.value = v.model?.mode === 'materialized'
     publishedAggregates.value = Array.isArray(v.model?.aggregates) ? v.model.aggregates : []
-  } catch { publishedMaterialized.value = false; publishedAggregates.value = [] }
+    publishedAuto.value = v.model?.auto_aggregates === true
+  } catch { publishedMaterialized.value = false; publishedAggregates.value = []; publishedAuto.value = false }
   if (publishedMaterialized.value) await loadRuns()
 }
 const runs = ref<SemanticRun[]>([])
@@ -988,7 +991,7 @@ const published = computed(() => detail.value?.published_version ?? null)
         <aside v-show="!narrow || drawer === 'panel'" class="band right" :class="{ drawer: narrow, dright: narrow }" :aria-label="$t('semanticDesigner.itemBand')">
           <button v-if="narrow" type="button" class="dclose" :aria-label="$t('semanticDesigner.closePanel')" @click="drawer = null"><X :size="15" /></button>
           <SmModelParts :model="model" :datasources="datasources" :problems="problems" :editable="editable" :selection="selection"
-                        :published-version="detail?.published_version ?? null" :published-aggregates="publishedAggregates" :runs="runs" @edit="onEdit" @select="selection = $event" />
+                        :published-version="detail?.published_version ?? null" :published-aggregates="publishedAggregates" :published-auto="publishedAuto" :runs="runs" @edit="onEdit" @select="selection = $event" />
           <div v-if="selection" ref="inspectorEl" class="insp">
             <div class="back"><button type="button" class="linkb" @click="selection = null">{{ $t('semanticDesigner.backToModel') }}</button></div>
             <SmInspector :model="model" :model-id="id" :datasources="datasources" :folder-of="folderOf" :selection="selection" :problems="problems" :editable="editable"

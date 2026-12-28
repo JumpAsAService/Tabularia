@@ -705,8 +705,20 @@ export type SmAggregateState =
   | { state: 'changed' }
   | { state: 'needsMaterialized' }
 
+type RunAggregates = { status: string, version: number | null, aggregates?: { name: string, rows: number | null, auto?: boolean }[] }
+
+export const setAutoAggregates = (m: SmModel, on: boolean): SmModel => ({ ...clone(m), auto_aggregates: on })
+
+/** The aggregates the last successful run chose by itself, their names being their grains; null when no run was asked to yet:
+ * the published version has the switch off (`asked`), or nothing has written it. */
+export function automaticAggregates(publishedVersion: number | null, asked: boolean, runs: RunAggregates[]): { name: string, rows: number | null }[] | null {
+  const last = runs.find((r) => r.status === 'SUCCESS')
+  if (!asked || !last || publishedVersion == null || last.version !== publishedVersion) return null
+  return (last.aggregates ?? []).filter((a) => a.auto)
+}
+
 export function aggregateState(
-  model: SmModel, publishedVersion: number | null, runs: { status: string, version: number | null, aggregates?: { name: string, rows: number | null }[] }[],
+  model: SmModel, publishedVersion: number | null, runs: RunAggregates[],
   aggregate: SmAggregate, published: SmAggregate[],
 ): SmAggregateState {
   if (model.mode !== 'materialized') return { state: 'needsMaterialized' }
@@ -715,7 +727,7 @@ export function aggregateState(
   if (!there) return { state: 'notPublished' }
   if (JSON.stringify([...there.grain].sort()) !== JSON.stringify([...aggregate.grain].sort())) return { state: 'changed' }
   const last = runs.find((r) => r.status === 'SUCCESS')
-  const hit = last && last.version === publishedVersion ? (last.aggregates ?? []).find((a) => a.name === aggregate.name) : undefined
+  const hit = last && last.version === publishedVersion ? (last.aggregates ?? []).find((a) => !a.auto && a.name === aggregate.name) : undefined
   return hit ? { state: 'written', version: publishedVersion, rows: hit.rows } : { state: 'toWrite', version: publishedVersion }
 }
 
@@ -752,7 +764,9 @@ export function setMode(m: SmModel, mode: 'live' | 'materialized', projectId: nu
   next.mode = mode
   if (mode === 'materialized') {
     next.materialized = { name: next.materialized?.name ?? '', project_id: next.materialized?.project_id ?? projectId }
-  }
+    // its run may choose aggregates by itself: on unless the author said no
+    next.auto_aggregates ??= true
+  } else if (next.auto_aggregates) delete next.auto_aggregates // a live version has no run to write them, and is refused with it
   return next
 }
 

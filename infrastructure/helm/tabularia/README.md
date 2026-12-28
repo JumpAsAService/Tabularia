@@ -391,7 +391,7 @@ model do not change. These values:
 |---|---|
 | `semantic.previewEnabled` | `false`. Switches the semantic models on; Administration → Settings does the same and its value wins |
 | `semantic.datasetMaxRows`, `semantic.datasetSeconds` | The most rows (1,000,000) and the seconds (120) a dashboard's or a report's dataset that asks a model may take |
-| `externalServices.clickhouse.materializeModelMinRows` | `200000`: on an external ClickHouse, the wide table of a materialized model is copied into a MergeTree table from this many rows. It needs `CREATE` on the database, and is best effort: a refusal leaves the questions reading the parquet. `0` = off |
+| `externalServices.clickhouse.materializeModelMinRows` | `200000`: on an external ClickHouse, the wide table of a materialized model is copied into a MergeTree table from this many rows, and the model's aggregates with it. It needs `CREATE` on the database, and is best effort: a refusal leaves the questions reading the parquet. `0` = off |
 | `externalServices.clickhouse.queryCacheSeconds` | `30`: how long ClickHouse's query cache may serve a model's answer again (servers 24.4 and newer). `0` = off |
 | `previewWorker.parquetCache.maxBytes` | `0` (off): a cap in bytes, never `4Gi`, for the parquet files the previews and the models' questions keep on the pod's disk; the chart mounts an `emptyDir` of the cap plus 1 GiB |
 

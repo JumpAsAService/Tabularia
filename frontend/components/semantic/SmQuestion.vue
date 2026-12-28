@@ -4,6 +4,7 @@
 // «Colonne» (a hierarchy to «Righe»), or added with their button or Enter; a hierarchy's level in the rows goes down when a value of
 // it is clicked; the answer is a table below, with «Show chain» (what the engine ran) for whoever may see it.
 import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { CircleAlert, LoaderCircle, Play, Square, UserRound, Users } from 'lucide-vue-next'
 import DataGrid from '~/components/ui/DataGrid.vue'
 import SemanticQuestionPicker from '~/components/semantic/SemanticQuestionPicker.vue'
@@ -45,6 +46,7 @@ const emit = defineEmits<{
   (e: 'update:askAs', v: SmAskAsValue | null): void
 }>()
 
+const { locale } = useI18n()
 const set = (q: PanelQuestion) => emit('update:question', q)
 
 // ── the answer ──
@@ -116,6 +118,15 @@ const chainText = computed(() => (props.answer?.chain ? JSON.stringify(props.ans
         <p v-if="answer?.truncated" class="wn small" role="status"><CircleAlert :size="13" aria-hidden="true" /> {{ $t('semanticDesigner.truncated', { n: answer.rows.length }) }}</p>
         <SmAnswerTable v-if="needsTable && answer" :columns="answer.columns" :rows="answer.rows" :drillable="drillable" :busy="loading" class="grid" @drill="onDrill" />
         <DataGrid v-else :result="grid" :loading="loading && !grid" :stale="loading && !!grid" :empty="$t('semanticDesigner.noGroups')" readable class="grid" />
+        <ul v-if="showChain && answer?.path?.length" class="path small" data-path :aria-label="$t('semanticDesigner.pathTitle')">
+          <li v-for="p in answer.path" :key="p.aggregate ?? ''" :class="{ on: p.chosen }">
+            <span class="by">{{ p.aggregate ?? $t('semanticDesigner.pathTable') }}</span>
+            <span v-if="p.rows != null" class="muted">{{ $t('semanticDesigner.pathRows', { rows: p.rows.toLocaleString(locale) }, p.rows) }}</span>
+            <span v-if="p.on_server" class="muted">{{ $t('semanticDesigner.pathServer') }}</span>
+            <span v-if="p.weight != null" class="muted">{{ $t('semanticDesigner.pathWeight', { rows: p.weight.toLocaleString(locale) }) }}</span>
+            <strong v-if="p.chosen">{{ $t('semanticDesigner.pathChosen') }}</strong>
+          </li>
+        </ul>
         <pre v-if="showChain && chainText" class="chain" tabindex="0" :aria-label="$t('semanticDesigner.showChain')">{{ chainText }}</pre>
       </template>
     </div>
@@ -141,5 +152,9 @@ const chainText = computed(() => (props.answer?.chain ? JSON.stringify(props.ans
 .small { font-size: 12px; }
 .grid { min-height: 120px; }
 .grid :deep(.datagrid) { max-height: 100%; }
+.path { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.path li { display: flex; flex-wrap: wrap; gap: 0 12px; padding: 4px 10px; border-radius: var(--radius-small); color: var(--muted); }
+.path li.on { background: var(--tint-accent); color: var(--text); }
+.path .by { overflow-wrap: anywhere; min-width: 0; }
 .chain { margin: 0; padding: 10px 12px; max-height: 240px; overflow: auto; border: 1px solid var(--border-soft); border-radius: var(--radius-control); background: var(--bg-soft); font-size: 11.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>

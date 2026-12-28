@@ -2,10 +2,11 @@
 // The sections of the semantic model that are not tables, beside the canvas: the measures, the hierarchies
 // and the row rules, each with its problems, a button to add one and one to remove it. An item is
 // opened in the inspector below by clicking it.
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { CircleAlert, Layers, ListTree, Plus, Ruler, ShieldCheck, X } from 'lucide-vue-next'
 import {
-  addAggregate, addHierarchy, addMeasure, addRowRule, aggregateState, aggregatesOf, hierarchiesOf, isSemiAdditive, measuresOf, problemsAt, removeAggregate, removeHierarchy, removeMeasure, removeRowRule, rowRulesOf, sameSel,
+  addAggregate, addHierarchy, addMeasure, addRowRule, aggregateState, aggregatesOf, automaticAggregates, hierarchiesOf, isSemiAdditive, measuresOf, problemsAt, removeAggregate, removeHierarchy, removeMeasure, removeRowRule, rowRulesOf, sameSel, setAutoAggregates,
   type SmDatasource, type SmModel, type SmSel,
 } from '~/composables/semanticDesign'
 import type { SemanticProblem, SemanticRun } from '~/composables/useSemanticModels'
@@ -20,13 +21,15 @@ const props = defineProps<{
   publishedVersion?: number | null
   /** the aggregates of the published version (the runs write those, not the draft's) */
   publishedAggregates?: { name: string, grain: string[] }[]
+  /** whether the published version lets its runs choose aggregates */
+  publishedAuto?: boolean
   runs?: SemanticRun[]
 }>()
 const emit = defineEmits<{
   (e: 'edit', model: SmModel, structural: boolean): void
   (e: 'select', sel: SmSel): void
 }>()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const dsName = (id: number | null | undefined) => props.datasources.find((d) => d.id === id)?.name ?? ''
 const edit = (m: SmModel, structural = false) => emit('edit', m, structural)
@@ -84,6 +87,8 @@ function stateText(a: { name: string, grain: string[] }): string {
   if (s.state === 'written') return s.rows == null ? t('semanticDesigner.aggregateWrittenUncounted', { version: s.version }) : t('semanticDesigner.aggregateWritten', { version: s.version, rows: s.rows }, s.rows)
   return s.version == null ? t('semanticDesigner.aggregateToWriteUnpublished') : t('semanticDesigner.aggregateToWrite', { version: s.version })
 }
+/** The aggregates the last run chose by itself; null before a run of the published version. */
+const automatic = computed(() => automaticAggregates(props.publishedVersion ?? null, !!props.publishedAuto, props.runs ?? []))
 const measureIndex = (name: string) => measuresOf(props.model).findIndex((x) => x.name === name)
 
 </script>
@@ -143,8 +148,26 @@ const measureIndex = (name: string) => measuresOf(props.model).findIndex((x) => 
           <p v-for="(p, j) in badge('aggregates', i)" :key="j" class="bad" role="alert">{{ p.message }}</p>
         </li>
       </ul>
-      <p v-if="!aggregatesOf(model).length" class="muted small">{{ $t('semanticDesigner.noAggregates') }}</p>
+      <p v-if="!aggregatesOf(model).length && !model.auto_aggregates" class="muted small">{{ $t('semanticDesigner.noAggregates') }}</p>
       <button v-if="editable" type="button" class="link" @click="newAggregate"><Plus :size="12" /> {{ $t('semanticDesigner.addAggregate') }}</button>
+      <template v-if="model.mode === 'materialized'">
+        <label class="auto">
+          <input type="checkbox" data-auto-aggregates :checked="!!model.auto_aggregates" :disabled="!editable" aria-describedby="sm-auto-help"
+                 @change="edit(setAutoAggregates(model, ($event.target as HTMLInputElement).checked), true)">
+          <span>{{ $t('semanticDesigner.autoAggregates') }}</span>
+        </label>
+        <p id="sm-auto-help" class="muted small">{{ $t('semanticDesigner.autoAggregatesHelp') }}</p>
+        <template v-if="model.auto_aggregates">
+          <p v-if="!automatic" class="muted small">{{ $t('semanticDesigner.autoAggregatesNext') }}</p>
+          <p v-else-if="!automatic.length" class="muted small">{{ $t('semanticDesigner.autoAggregatesNone') }}</p>
+          <ul v-else class="flat" data-auto-list :aria-label="$t('semanticDesigner.autoAggregates')">
+            <li v-for="a in automatic" :key="a.name" class="chosen">
+              <span class="by">{{ a.name }}</span>
+              <span v-if="a.rows != null" class="muted">{{ $t('semanticDesigner.pathRows', { rows: a.rows.toLocaleString(locale) }, a.rows) }}</span>
+            </li>
+          </ul>
+        </template>
+      </template>
     </section>
 
     <section class="grp" :aria-label="$t('semanticDesigner.rowRules')">
@@ -193,6 +216,9 @@ const measureIndex = (name: string) => measuresOf(props.model).findIndex((x) => 
 .badge { color: var(--danger); flex: none; }
 .state { flex-basis: 100%; margin: 0 0 2px 6px; font-size: 11px; line-height: 1.35; overflow-wrap: anywhere; }
 .bad { margin: 2px 0 2px 24px; font-size: 11.5px; color: var(--danger); line-height: 1.35; overflow-wrap: anywhere; }
+.auto { display: flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.chosen { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 10px; padding: 3px 6px; font-size: 11.5px; line-height: 1.4; }
+.chosen .by { overflow-wrap: anywhere; min-width: 0; }
 .link { border: 0; background: transparent; box-shadow: none; color: var(--accent-hi); font-size: 12px; padding: 2px 0; display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; }
 .link:hover { box-shadow: none; text-decoration: underline; text-underline-offset: 2px; }
 .small { font-size: 12px; margin: 0; line-height: 1.45; }

@@ -294,6 +294,8 @@ endpoint, data APIs, the assistant) come later, each with its own spec.
   (a model made before) offers a button that adds it. Nothing of this is in the gateway or the engine.
 - `aggregates`: `[{"name": "…", "grain": ["Regione", "Data ordine.year"]}]`, the model summed at a grain, written by
   the run of a materialized model and read by the questions it can answer (see «Aggregates»).
+- `auto_aggregates`: true when the run also chooses and writes aggregates by itself
+  ([semantic-model-paths.md](semantic-model-paths.md)); absent means no. Only for a materialized version.
 - `measures[].format`: the report formats; `description`, `certified` (a badge, set by
   whoever has EDIT) optional.
 - `mode`: `live` or `materialized`. `materialized` holds the output's name and folder;
@@ -859,7 +861,8 @@ question work out the same one without agreeing on anything.
   together, in the order of the model's attributes. The list called `bloom` is the text columns: the kind of index each gets is
   chosen on the server (below).
 - **The chains.** `compile_flatten` puts a `sort` before the final `select` and the plan says its `layout`. `compile_aggregate`
-  sorts by the grain's columns, those of `order_by` first. An aggregate is small: it has an order and no copy.
+  sorts by the grain's columns, those of `order_by` first. An aggregate has an order and no indexes, and
+  a copy whatever its size ([semantic-model-paths.md](semantic-model-paths.md)).
 - **A question** over the wide table (not over an aggregate, not over the live tables) gives `preview` the `order_by` as
   `sort_keys` and the indexes as `indexes`. Only the ClickHouse engine uses them (the others ignore them as they ignore
   `sort_keys`): the copy's identity is the source, the keys and the indexes, so a question finds the copy the run built.
@@ -882,8 +885,8 @@ question work out the same one without agreeing on anything.
   engine) goes back to the normal cycle. When the registry (Valkey) does not answer nothing is built and nothing is dropped:
   questions read `s3()`. A failure never fails the run, and the pin is made only once the output is really delivered (not for a
   contract that refused it); the first question builds the copy as before.
-- **Who is asked.** The gateway sends `copy` only for a ClickHouse run, the only engine with copies. An aggregate over the row
-  threshold may have the lazy copy of `resolve` as any source does, without indexes.
+- **Who is asked.** The gateway sends `copy` only for a ClickHouse run, the only engine with copies. The aggregates of the
+  same run are copied and pinned with the table ([semantic-model-paths.md](semantic-model-paths.md)).
 - **Not done: projections.** The aggregates do their work on every engine, not only on one.
 
 ## Materializing (piece 6): what the gateway decided
@@ -1092,7 +1095,8 @@ rows that answers in well under a second.
   `COUNTDISTINCT` only at the exact grain (no approximate counts without saying so).
   Semi-additive measures only when the grain holds their attributes. Row rules only when
   the grain holds the attribute each rule filters; otherwise the aggregate is not used.
-- **Later:** grains suggested from the questions the audit log records most.
+- **Grains the run chooses by itself**, from the questions the audit log records most:
+  [semantic-model-paths.md](semantic-model-paths.md).
 
 ### Aggregates: what was decided
 
@@ -1156,6 +1160,8 @@ record, `runs.script`, which already holds the version the run wrote.
 - The gateway offers `aggregates: [{name, bucket, key, rows}]` to `/semantic/query` with the `flat` it already sends; the engine
   chooses, because only it knows the formulas. The candidates are tried **smallest first** (by `rows`, then by the grain's size,
   then by name); one whose file cannot be read, or lacks a column, is passed over. None covers: the table is asked, as before.
+  On an engine that keeps copies on its server the first that covers is weighed against the wide table
+  ([semantic-model-paths.md](semantic-model-paths.md)).
 - **Covers**, exactly: (1) every attribute of the rows, the columns and the filters is a name of the grain, or a level of a date
   that is (the level is computed from the date: `Data.year` from `Data`); (2) for each row rule that is **not `*`** for the asker
   (an asker that is «ask as» too: the rules are the identity's they are read for), its attribute is itself in the grain; (3) each
@@ -1329,7 +1335,7 @@ The semantic models come out as a **preview**, switched off by default on an ins
   data APIs, the assistant. Each later, on the `query` route; the materialized table is usable by
   all of them already, as a datasource. Dashboards, reports and Pushmail do ask a model since 1.5.4:
   see [semantic-model-consumers.md](semantic-model-consumers.md).
-- **Aggregates of a live model**, and grains suggested from the audit log: later; see «Aggregates» above.
+- **Aggregates of a live model**: later; see «Aggregates» above.
 - **Time intelligence beyond `PREVIOUSYEAR`, `YTD` and `PREVIOUSYEAR(YTD(…))`**: other periods (month to date, quarter to date, a
   moving window, the last 12 months), a fiscal year (the year is the calendar year), and calculation groups (a variant such as «year
   to date» applied to many measures at once).

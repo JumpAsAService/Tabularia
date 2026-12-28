@@ -100,3 +100,33 @@ test('the words of the aggregates are in the five languages, with the same place
   assert.equal(langs.en.semanticDesigner.aggregateWritten.split('|').length, 3)
   assert.equal(typeof langs.en.semanticDesigner.aggregates, 'string')
 })
+
+test('a materialized model lets its runs choose aggregates unless the author said no, and a live one has no such word', () => {
+  const on = D.setMode(base(), 'materialized', 7)
+  assert.equal(on.auto_aggregates, true)
+  assert.equal('auto_aggregates' in D.setMode(on, 'live', 7), false, 'a live version is refused with it')
+  const off = D.setAutoAggregates(on, false)
+  assert.equal(on.auto_aggregates, true, 'the model given is untouched')
+  assert.equal(D.setMode(D.setMode(off, 'live', 7), 'materialized', 7).auto_aggregates, false, 'the author said no')
+})
+
+test('the aggregates a run chose are those of the last successful run of the published version, apart from the author\'s', () => {
+  const run = (version, status = 'SUCCESS') => ({ status, version, aggregates: [{ name: 'Area', rows: 3 }, { name: 'Area', rows: 9, auto: true }] })
+  assert.deepEqual(D.automaticAggregates(2, true, [run(2, 'FAILURE'), run(2)]).map((a) => a.rows), [9])
+  assert.equal(D.automaticAggregates(3, true, [run(2)]), null)
+  assert.equal(D.automaticAggregates(null, true, []), null)
+  assert.deepEqual(D.automaticAggregates(2, true, [{ status: 'SUCCESS', version: 2 }]), [])
+  assert.equal(D.automaticAggregates(2, false, [run(2)]), null, 'switched on in the draft: the published version did not ask for any')
+  const m = D.setMode(D.addAggregate(base(), 'Area', ['Area']), 'materialized', 7)
+  const onlyAuto = [{ status: 'SUCCESS', version: 2, aggregates: [{ name: 'Area', rows: 9, auto: true }] }]
+  assert.equal(D.aggregateState(m, 2, onlyAuto, D.aggregatesOf(m)[0], D.aggregatesOf(m)).state, 'toWrite')
+})
+
+test('the words of the automatic aggregates and of the path are in every language', () => {
+  for (const [lang, all] of Object.entries(langs)) {
+    for (const k of ['autoAggregates', 'autoAggregatesHelp', 'autoAggregatesNext', 'autoAggregatesNone', 'pathTitle', 'pathTable', 'pathRows', 'pathServer', 'pathWeight', 'pathChosen']) {
+      assert.ok(all.semanticDesigner[k], `${lang}: ${k}`)
+    }
+    assert.equal(all.semanticDesigner.pathRows.split('|').length, 3, lang)
+  }
+})

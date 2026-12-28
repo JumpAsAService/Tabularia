@@ -507,9 +507,20 @@ cell of a flow group) for the **published version**, and the group says for each
 version 3: 120 rows» or «To be written». A model published again makes the written ones stale until
 the next run, and then it is asked as before.
 
+**Let each run choose more.** You need not guess which grains are worth it. With this switch, on by
+default when a model becomes materialized, every run also writes up to 8 aggregates of its own
+choice: those that would save the most reading, given what the model was asked in the last 30 days in
+the designer, the dashboards, the reports and the API. Only the names of the measures and
+attributes are looked at, never the values of a filter nor who asked. A model nobody has asked yet
+starts from its main date, its hierarchies and its texts. Every run chooses again, so the
+tables follow the questions; the group lists the ones there are, each named after its grain. A
+table under 100,000 rows gets none, since it is fast as it is. If the choice fails the run does not.
+
 **Which one answers.** Automatically, with no choice to make: a question goes to the **smallest**
 written aggregate of the published version that covers it, else it reads the table or the
-tables as it always did. An aggregate covers a question when:
+tables as it always did. On an external ClickHouse, which keeps a copy of the table and of every
+aggregate, a question that filters weighs the two first: the sorted table can have fewer rows to
+read than a larger aggregate. The answer is the same either way. An aggregate covers a question when:
 
 - every attribute in the rows, the columns and the filters is in its grain (a date level is found
   when the grain holds the date itself);
@@ -525,7 +536,7 @@ tables as it always did. An aggregate covers a question when:
   attribute to filter.
 
 A question that is none of these is not an error: it is read from the tables. **Explain** (the
-designer's «Show chain») says which aggregate was read, and the audit of the question too. The draft
+designer's «Show chain») says which tables could answer and which was read, and the audit of the question too. The draft
 is never answered from an aggregate.
 
 The files are written by the engine as the table is, never through the gateway and never all in
@@ -700,7 +711,7 @@ Then **Publish**: a colleague with VIEW on the folder asks the same model withou
 
 - A question reads at most 10,000 groups; the designer shows 1,000.
 - A semi-additive list has up to 8 items.
-- A model has up to 20 aggregates, with up to 16 attributes in a grain; aggregates are written
+- A model has up to 20 aggregates, with up to 16 attributes in a grain, and up to 8 more chosen by each run; aggregates are written
   only by a materialized model.
 - A key that repeats inflates sums: **Verify** says where. (A bridge is the case where it is meant.)
 - A model has up to 4 many-to-many joins, with one bridge on a path.
@@ -769,8 +780,7 @@ that does not answer never makes a publication fail. The file is the export of t
 ## Not yet
 
 - **Time intelligence**: the other periods (month to date, a moving window, the last 12 months), a fiscal year and calculation groups.
-- **Aggregates for a live model** (they are written with the materialized table), and grains
-  suggested from the questions people ask most.
+- **Aggregates for a live model** (they are written with the materialized table).
 - **Consumers that ask a model in its own terms**: XMLA, the data APIs and the assistant.
   Dashboards, reports and Pushmail do: see [In dashboards and reports](#in-dashboards-and-reports).
 - Row-level security on datasources themselves (a table read by a flow or a notebook): it holds

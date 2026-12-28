@@ -663,7 +663,8 @@ started, by its label, it also needs to see its own queries:
 `GRANT SELECT(query_id, user, query, Settings) ON system.processes TO <clickhouse-user>;`.
 
 With those alone the Viewer reads the bucket's files at every query. To let it keep a
-copy of the datasets over five million rows inside ClickHouse, which is faster, also
+copy of the datasets over five million rows inside ClickHouse, which is faster, and the runs of
+the materialized semantic models a copy of their table and aggregates, also
 `GRANT CREATE TABLE, DROP TABLE, INSERT, SELECT ON tabularia.* TO <clickhouse-user>;`.
 
 **In the terminal**, the service and the user (replace every `<…>`), then the settings
