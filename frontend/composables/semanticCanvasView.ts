@@ -39,6 +39,8 @@ export interface SmCanvasView {
   removeLoose: (alias: string) => void
   /** the card was widened to this many pixels (the edge pulled, a drag ended) */
   resized: (alias: string, width: number) => void
+  /** the card's columns were scrolled this far (0: the card goes) */
+  scrolled: (alias: string, top: number) => void
   /** the «Join to…» menu of a column, opened at the button */
   joinMenu: (alias: string, column: string, at: HTMLElement) => void
 }

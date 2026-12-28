@@ -6,7 +6,7 @@
 // that is not joined yet (loose) has the last one only, a dashed border and a line that says how to join it.
 // The card is widened from its left and right edges.
 // What it shows comes from the canvas (SmCanvas.vue provides it): the node itself holds only an alias.
-import { computed, inject } from 'vue'
+import { computed, inject, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Handle, Position } from '@vue-flow/core'
 import { NodeResizer } from '@vue-flow/node-resizer'
@@ -29,6 +29,9 @@ const kindIcon = (dtype: string) => {
 }
 // only the left and right edges move: the height is the columns'
 const horizontalOnly = (_e: unknown, p: { direction: number[] }) => p.direction[1] === 0
+// the browser says it once a frame, before it is drawn: the joins go with their rows
+const onScroll = (e: Event) => canvas.scrolled(props.id, (e.currentTarget as HTMLElement).scrollTop)
+onBeforeUnmount(() => canvas.scrolled(props.id, 0))
 const usedText = (names: string[]) => t('semanticDesigner.colUsed', { name: names.join(', ') })
 </script>
 
@@ -66,7 +69,7 @@ const usedText = (names: string[]) => t('semanticDesigner.colUsed', { name: name
 
     <p v-if="v.loose && editable" class="smn-loose">{{ t('semanticDesigner.looseNote') }}</p>
 
-    <div class="smn-body nowheel">
+    <div class="smn-body nowheel" @scroll.passive="onScroll">
       <p v-if="v.loading" class="note"><LoaderCircle :size="12" class="spin" aria-hidden="true" /> {{ t('semanticDesigner.loadingColumns') }}</p>
       <p v-else-if="!v.columns.length" class="note">{{ v.gone ? t('semanticDesigner.datasourceGone') : t('semanticDesigner.noColumnsYet') }}</p>
       <div v-for="c in v.columns" :key="c.name" class="col" :class="{ used: c.used.length > 0, ed: editable }">

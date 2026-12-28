@@ -6,7 +6,7 @@
 // loose tables: on the canvas, out of the model, until a column is dragged between them and the model.
 // The model is the truth and this draws it: every gesture is told to the page, which changes the model.
 // Moving a card is a change of layout only (`layout`): it is no new question and clears no problem.
-import { computed, nextTick, onBeforeUnmount, provide, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, provide, ref, shallowReactive, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ConnectionMode, MarkerType, VueFlow, useVueFlow, type Connection, type ViewportTransform } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
@@ -20,6 +20,7 @@ import {
 } from '~/composables/semanticCanvas'
 import { boxesInView, cardMoves, lastSight } from '~/composables/semanticCanvasMotion'
 import { SM_CANVAS_VIEW, type SmNodeView } from '~/composables/semanticCanvasView'
+import { firstRow, rowFrom, scrollToRow } from '~/composables/semanticThread'
 import {
   addAttribute, attributesOf, canvasTables, columnsOfTable, fitWidth, MAX_TABLES, tablesOf, isDateType, isLoose, measuresOf, positionsOf, problemCounts, setPosition, setPositions, setWidth, tableDatasource,
   warningText, type SmDatasource, type SmModel, type SmPoint, type SmSel,
@@ -66,7 +67,7 @@ const FLOW_ID = 'sm-canvas'
 const root = ref<HTMLElement | null>(null)
 const {
   fitView, zoomIn, zoomOut, viewport, onNodeClick, onEdgeClick, onPaneClick, onNodeDragStop, onNodesChange, onConnect, getNodes, findNode, getSelectedNodes,
-  getSelectedEdges, addSelectedNodes, removeSelectedNodes, removeSelectedEdges, onNodesInitialized, onNodeDragStart, setViewport,
+  getSelectedEdges, addSelectedNodes, removeSelectedNodes, removeSelectedEdges, onNodesInitialized, onNodeDragStart, setViewport, updateNodeInternals,
 } = useVueFlow(FLOW_ID)
 
 // ── what each card says ──────────────────────────────────────────────────────
@@ -123,6 +124,33 @@ const views = computed(() => {
 
 // what a card shows: for a reader, the columns the model names of a datasource it does not read
 const shownColumns = (alias: string) => (views.value.get(alias)?.columns ?? []).map((c) => c.name)
+// a card of many columns scrolls: the first row in sight of each that has been scrolled
+const scrolls = shallowReactive(new Map<string, number>())
+/** Its columns are elsewhere on the canvas now: Vue Flow, which reads where the handles are when a card is
+ * drawn, is told to read them again, or a thread ends on the column that was there before. */
+function scrolled(alias: string, top: number) {
+  const first = firstRow(top)
+  if (first) scrolls.set(alias, first)
+  else scrolls.delete(alias)
+  updateNodeInternals([alias])
+}
+/** Its columns in sight: a thread to one that is not ends at the card's head. */
+const columnsInSight = (alias: string) => shownColumns(alias).filter((_, i, all) => rowFrom(i, all.length, scrolls.get(alias) ?? 0))
+/** The cards of a join scrolled to a pair of its keys: to that one when it was pointed at, else to the first
+ * where none is in sight. */
+function showKeys(alias: string, pair: number | null, smooth: boolean) {
+  const join = tablesOf(props.model).find((x) => x.alias === alias)?.join
+  if (!join) return
+  for (const [table, side] of [[join.from, 0], [alias, 1]] as const) {
+    const all = shownColumns(table)
+    const inSight = new Set(columnsInSight(table))
+    const keys = join.on.map((p) => p[side])
+    if (pair === null ? keys.some((c) => inSight.has(c)) : inSight.has(keys[pair] ?? '')) continue
+    const at = all.indexOf(keys[pair ?? 0] ?? '')
+    if (at >= 0) nodeEls([table])[0]?.querySelector('.smn-body')?.scrollTo({ top: scrollToRow(at), behavior: smooth ? 'smooth' : 'instant' })
+  }
+}
+
 const heightOf = (alias: string) => nodeHeight(shownColumns(alias).length, isLoose(props.model, alias))
 
 const at = computed(() => positionsFor(props.model, heightOf))
@@ -209,7 +237,10 @@ const badTables = computed(() => {
   ;(props.model.tables ?? []).forEach((x: { alias: string }, i: number) => { if (counts.value.get(`tables:${i}`)) s.add(x.alias) })
   return s
 })
-const edges = computed(() => joinEdges(props.model, facing.value, shownColumns).map((e) => {
+const wholeEdges = computed(() => joinEdges(props.model, facing.value, shownColumns))
+const edges = computed(() => joinEdges(props.model, facing.value, columnsInSight).map((e, i) => {
+  // its column is on the card, but scrolled out of sight: it ends at the card's head, drawn lighter
+  const aside = e.sourceHandle !== wholeEdges.value[i]!.sourceHandle || e.targetHandle !== wholeEdges.value[i]!.targetHandle
   const on = props.selection?.kind === 'join' && props.selection.key === e.table
   const classes = [on ? 'sel' : '', badTables.value.has(e.table) ? 'bad' : '', e.many ? 'many' : ''].filter(Boolean).join(' ')
   return {
@@ -221,7 +252,7 @@ const edges = computed(() => joinEdges(props.model, facing.value, shownColumns).
     selectable: true,
     focusable: true,
     ariaLabel: t(e.many ? 'semanticDesigner.edgeLabelMany' : 'semanticDesigner.edgeLabel', { join: e.label }),
-    class: classes,
+    class: aside ? `${classes} aside` : classes,
     // a many-to-many join is drawn thicker, with the infinity mark on it;
     // always named, empty when it is not: Vue Flow keeps a label an updated edge no longer mentions
     label: e.many ? '∞' : '',
@@ -256,7 +287,14 @@ onBeforeUnmount(() => { endView(); if (fitted) emit('view', { ...viewport.value 
 // ── selection ────────────────────────────────────────────────────────────────
 
 onNodeClick(({ node }) => emit('select', { kind: 'table', key: node.id }))
-onEdgeClick(({ edge }) => emit('select', { kind: 'join', key: edgeTable(edge.id) }))
+let pointed: string | null = null // the thread of a join that was pointed at, of the several it may have
+const pairOf = (id: string) => Number(id.slice(edgeTable(id).length + 1))
+onEdgeClick(({ edge }) => {
+  const key = edgeTable(edge.id)
+  if (props.selection?.kind === 'join' && props.selection.key === key) return showKeys(key, pairOf(edge.id), byHand())
+  pointed = edge.id
+  emit('select', { kind: 'join', key })
+})
 onPaneClick(() => { menuOpen.value = false; emit('select', null) })
 // Tab then Enter selects through Vue Flow's own keys: its selection is followed as a click is
 watch(() => (getSelectedNodes.value.length === 1 ? getSelectedNodes.value[0]!.id : null), (id) => {
@@ -268,6 +306,8 @@ watch(() => (getSelectedEdges.value.length === 1 ? getSelectedEdges.value[0]!.id
 watch(() => props.selection, (sel) => {
   const wantNode = sel?.kind === 'table' ? sel.key : null
   const wantEdge = sel?.kind === 'join' ? sel.key : null
+  if (wantEdge) showKeys(wantEdge, pointed && edgeTable(pointed) === wantEdge ? pairOf(pointed) : null, byHand())
+  pointed = null
   const edgesNow = getSelectedEdges.value.filter((e) => edgeTable(e.id) !== wantEdge)
   if (edgesNow.length) removeSelectedEdges(edgesNow)
   const now = getSelectedNodes.value.map((n) => n.id)
@@ -354,12 +394,18 @@ async function link(from: { table: string, column: string }, to: { table: string
   const made = r.table
   // the light goes along the join where it stays, not where it is on the way there
   void nextTick(() => onceThere(() => {
+    showKeys(made, null, false)
     const edge = edges.value.find((e) => edgeTable(e.id) === made)
     // the join is chosen, so already in the accent: a light of the same colour would not be seen on it
     if (edge) lightEdge(root.value, edge, 'color-mix(in srgb, var(--accent) 25%, var(--text))')
   }))
 }
 
+/** Vue Flow looks for the nearest handle, and counts those of the rows a card has scrolled out of sight. */
+const inSight = (c: Connection) => {
+  const column = parseHandle(c.targetHandle)?.column
+  return column == null || columnsInSight(c.target).includes(column)
+}
 onConnect((c: Connection) => {
   if (!props.editable) return
   const a = parseHandle(c.sourceHandle)
@@ -477,6 +523,7 @@ provide(SM_CANVAS_VIEW, {
   joinMenu,
   removeLoose: (alias) => emit('remove-table', alias, false),
   resized,
+  scrolled,
 })
 
 // ── help ─────────────────────────────────────────────────────────────────────
@@ -505,6 +552,7 @@ defineExpose({ fit })
       :multi-selection-key-code="null"
       :zoom-on-double-click="false"
       :connection-radius="28"
+      :is-valid-connection="inSight"
       :default-viewport="view ?? undefined"
       :min-zoom="0.2"
       :max-zoom="1.6"
@@ -597,6 +645,7 @@ defineExpose({ fit })
 .smc :deep(.vue-flow__edge.sel .vue-flow__edge-path), .smc :deep(.vue-flow__edge.selected .vue-flow__edge-path) { stroke: var(--accent); stroke-width: 2.6; }
 .smc :deep(.vue-flow__edge.bad .vue-flow__edge-path) { stroke: var(--danger); }
 .smc :deep(.vue-flow__edge.many .vue-flow__edge-path) { stroke-width: 3.5; }
+.smc :deep(.vue-flow__edge.aside .vue-flow__edge-path) { stroke-opacity: 0.6; }
 .smc :deep(.vue-flow__edge.many .vue-flow__edge-text) { fill: var(--text); font-size: 15px; font-weight: 600; }
 .smc :deep(.vue-flow__edge.many .vue-flow__edge-textbg) { fill: var(--bg); }
 .smc :deep(.vue-flow__edge:focus-visible) { outline: none; }
