@@ -600,6 +600,70 @@ type semanticRunAggregateOut struct {
 	Auto bool   `json:"auto,omitempty"`
 }
 
+// semanticRunFailedElsewhere is the error of a run for whoever does not see the folder of its table.
+const semanticRunFailedElsewhere = "The run failed. Whoever sees the folder of the model's table reads why"
+
+// semanticRunsHidden keeps, for the runs of one answer, whether the person sees the folder of each table.
+type semanticRunsHidden map[string]bool
+
+// semanticRunSeen is a run of a semantic model as this person may read it: whole for whoever sees the folder its table is
+// (or would be) in; for anybody else who sees the model, without what tells of the table: its rows and those of the
+// aggregates (they count over every row, which the row rules may hide from this person), its name and files, and the reason of
+// a failure, which may quote the data. Every answer that carries such a run goes through here. Any other run is as it is.
+func (q *request) semanticRunSeen(run *runRow, kept semanticRunsHidden) (*runRow, error) {
+	if run.Kind != semanticmodels.RunKind || (run.DatasourceID == nil && run.PublishProjectID == nil) {
+		return run, nil
+	}
+	of := fmt.Sprint(optInt64(run.DatasourceID), "/", optInt64(run.PublishProjectID))
+	hidden, known := kept[of]
+	if !known {
+		folder := run.PublishProjectID
+		if run.DatasourceID != nil {
+			var at int64
+			err := q.d.DB.QueryRow(q.ctx, `SELECT project_id FROM datasources WHERE id = $1`, *run.DatasourceID).Scan(&at)
+			if err != nil && !scNoRows(err) {
+				return nil, err
+			}
+			if err == nil {
+				folder = &at
+			}
+		}
+		hidden = true
+		if folder != nil {
+			sees, err := q.c.Has(q.ctx, *folder, perm.View)
+			if err != nil {
+				return nil, err
+			}
+			hidden = !sees
+		}
+		kept[of] = hidden
+	}
+	if !hidden {
+		return run, nil
+	}
+	x := *run
+	x.RowsWritten, x.DatasourceID, x.PublishName, x.ErrorDetail, x.OutputKey, x.InputKey = nil, nil, nil, nil, "", ""
+	if x.Error != nil {
+		said := semanticRunFailedElsewhere
+		x.Error = &said
+	}
+	if rec := semanticmodels.ParseRunRecord(run.Script); rec != nil {
+		told := semanticmodels.RunRecord{Version: rec.Version, Datasources: []int64{}, Warnings: rec.Warnings, Aggregates: []semanticmodels.RunAggregate{}}
+		for _, a := range rec.Aggregates {
+			told.Aggregates = append(told.Aggregates, semanticmodels.RunAggregate{Name: a.Name, Grain: []string{}, Auto: a.Auto})
+		}
+		raw, err := json.Marshal(told)
+		if err != nil {
+			return nil, err
+		}
+		script := string(raw)
+		x.Script = &script
+	} else {
+		x.Script = nil
+	}
+	return &x, nil
+}
+
 func semanticRunOf(run *runRow) semanticRunOut {
 	o := semanticRunOut{RunID: run.ID, Status: run.Status, TriggerType: run.TriggerType, StartedAt: isoPtr(&run.StartedAt),
 		FinishedAt: isoPtr(run.FinishedAt), Error: run.Error, Rows: run.RowsWritten, DatasourceID: run.DatasourceID,
@@ -693,7 +757,7 @@ func listSemanticModelRuns(d *Deps, w http.ResponseWriter, r *http.Request, p *a
 			}
 		}
 	}
-	emails, folders := map[int64]string{}, map[int64]int64{}
+	emails := map[int64]string{}
 	for _, run := range runs {
 		if run.LaunchedBy != nil {
 			if _, seen := emails[*run.LaunchedBy]; !seen {
@@ -708,42 +772,18 @@ func listSemanticModelRuns(d *Deps, w http.ResponseWriter, r *http.Request, p *a
 				}
 			}
 		}
-		if run.DatasourceID != nil {
-			if _, seen := folders[*run.DatasourceID]; !seen {
-				var folder int64
-				err := d.DB.QueryRow(ctx, `SELECT project_id FROM datasources WHERE id = $1`, *run.DatasourceID).Scan(&folder)
-				if err != nil && !scNoRows(err) {
-					fail(d, w, "semantic models: a run's datasource", err)
-					return
-				}
-				if err == nil {
-					folders[*run.DatasourceID] = folder
-				}
-			}
-		}
 	}
+	hidden := semanticRunsHidden{}
 	out := make([]semanticRunOut, 0, len(runs))
 	for _, run := range runs {
+		if run, err = q.semanticRunSeen(run, hidden); err != nil {
+			fail(d, w, "semantic models: a permission", err)
+			return
+		}
 		o := semanticRunOf(run)
 		if run.LaunchedBy != nil {
 			if e, has := emails[*run.LaunchedBy]; has {
 				o.LaunchedBy = &e
-			}
-		}
-		sees := false
-		if run.DatasourceID != nil {
-			if folder, has := folders[*run.DatasourceID]; has {
-				if sees, err = q.c.Has(ctx, folder, perm.View); err != nil {
-					fail(d, w, "semantic models: a permission", err)
-					return
-				}
-			}
-		}
-		if !sees {
-			o.Rows, o.DatasourceID = nil, nil
-			// the rows of an aggregate say how many groups the model has over every row, which rules may hide from a person
-			for i := range o.Aggregates {
-				o.Aggregates[i].Rows = nil
 			}
 		}
 		out = append(out, o)

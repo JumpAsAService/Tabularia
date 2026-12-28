@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -23,6 +24,10 @@ import (
 
 // ManagedPrefixes are MANAGED_PREFIXES: everything else cannot be addressed by the clients.
 var ManagedPrefixes = []string{"datasets/", "out/", "raw/", "cache/"}
+
+// aggregate is a file with the aggregates of a semantic model (`semantic/<model>/…`): never addressed by anybody, only by
+// the gateway for a question of the model.
+var aggregate = regexp.MustCompile(`^semantic/[0-9]+/`)
 
 func managed(s string) bool {
 	for _, p := range ManagedPrefixes {
@@ -93,14 +98,15 @@ func EnsureReadsPinned(ctx context.Context, c *perm.Checker, payload any, engine
 	return nil, nil
 }
 
-// CollectStorageKeys is collect_storage_keys: every string that looks like a managed key.
+// CollectStorageKeys is collect_storage_keys: every string that looks like a managed key, or like a file of a model's
+// aggregates (which no check lets through).
 func CollectStorageKeys(payload any) map[string]bool {
 	found := map[string]bool{}
 	var walk func(any)
 	walk = func(n any) {
 		switch x := n.(type) {
 		case string:
-			if managed(x) {
+			if managed(x) || aggregate.MatchString(x) {
 				found[x] = true
 			}
 		case map[string]any:
@@ -174,6 +180,13 @@ func ensureKeys(ctx context.Context, c *perm.Checker, q perm.Querier, user *auth
 	refuse func(key string) string) (*auth.Refusal, error) {
 	if len(keys) == 0 {
 		return nil, nil
+	}
+	// the files of a model's aggregates hold its values over every row: a question reads them, with its rules, and nobody else
+	// does, an administrator included
+	for _, k := range sortedKeys(keys) {
+		if aggregate.MatchString(k) {
+			return &auth.Refusal{Status: http.StatusForbidden, Detail: refuse(k)}, nil
+		}
 	}
 	// the table of a model with row rules is read directly only by whoever has «*» in them: an administrator is no exception
 	// (a barrier against accidents more than a boundary: they can change the model). It is asked after the rights on the key

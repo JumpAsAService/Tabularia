@@ -152,6 +152,13 @@ type semanticImportIn struct {
 	BaseHash *string `json:"base_hash"`
 }
 
+// semanticPlanPlace is what holds a reference: `facts`, `table`, `loose` (a table on the diagram, out of the model),
+// `row_rule` or `materialized`, and the name of the table or of the rule's attribute.
+type semanticPlanPlace struct {
+	Place string `json:"place"`
+	Name  string `json:"name,omitempty"`
+}
+
 // semanticPlanRef is one reference as the plan answers it.
 type semanticPlanRef struct {
 	Ref    string   `json:"ref"`
@@ -164,6 +171,8 @@ type semanticPlanRef struct {
 	Role string `json:"role,omitempty"`
 	// Where says what holds it in the model, in words
 	Where []string `json:"where"`
+	// Places are the same, for a page that says them in its own language
+	Places []semanticPlanPlace `json:"places"`
 	// Uses are the columns the model reads from it, and Missing those the matched datasource lacks (when its columns are known)
 	Uses         []string `json:"uses"`
 	Missing      []string `json:"missing"`
@@ -325,7 +334,7 @@ func (q *request) semanticLoad(in *semanticImportIn, parsed *semanticmodels.Pars
 		}
 		cands := l.allCand[r.Kind]
 		pr := semanticPlanRef{Ref: r.Ref, Kind: r.Kind, ID: label.ID, Name: label.Name, Folder: label.Folder, Role: r.Role,
-			Where: []string{}, Uses: uses[r.ID], Missing: []string{}, Candidates: cands}
+			Where: []string{}, Places: []semanticPlanPlace{}, Uses: uses[r.ID], Missing: []string{}, Candidates: cands}
 		if r.Kind == semanticmodels.KindFolder {
 			pr.Uses = []string{}
 		}
@@ -334,6 +343,7 @@ func (q *request) semanticLoad(in *semanticImportIn, parsed *semanticmodels.Pars
 		}
 		for _, s := range r.Sites {
 			pr.Where = append(pr.Where, s.Item)
+			pr.Places = append(pr.Places, semanticPlanPlace{Place: s.Place, Name: s.Name})
 		}
 		var m *catObj
 		if pick, said := in.Matches[r.Ref]; said {
@@ -516,7 +526,9 @@ func semanticRewritten(l *semanticLoaded) ([]byte, []semanticmodels.Problem, err
 		return nil, problems, nil
 	}
 	if leaveLive {
-		delete(l.parsed.Definition, "materialized")
+		for _, k := range semanticmodels.OnlyMaterialized {
+			delete(l.parsed.Definition, k)
+		}
 		l.parsed.Definition["mode"] = semanticmodels.ModeLive
 	}
 	raw, err := json.Marshal(l.parsed.Definition)

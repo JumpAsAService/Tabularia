@@ -39,6 +39,15 @@ const (
 	RoleMaterialized = "materialized"
 )
 
+// What in a model holds the id of an object (Site.Place).
+const (
+	PlaceFacts        = "facts"
+	PlaceTable        = "table"
+	PlaceLoose        = "loose"
+	PlaceRule         = "row_rule"
+	PlaceMaterialized = "materialized"
+)
+
 // Site is one place of the model's JSON that holds the id of an object.
 type Site struct {
 	// Path is where it is, as a problem says it (`tables[1].datasource_id`).
@@ -48,6 +57,9 @@ type Site struct {
 	Role string
 	// Item says in words what holds it, for a sentence.
 	Item string
+	// Place is what holds it as a page says it in its own language, and Name the table or the attribute it is about.
+	Place string
+	Name  string
 
 	m   map[string]any
 	key string
@@ -97,22 +109,22 @@ func object(v any) map[string]any {
 // not found by walking. A place with no id (a draft's mistake) is not listed.
 func Sites(def map[string]any) []*Site {
 	var out []*Site
-	add := func(m map[string]any, key, path, item, kind, role string) {
+	add := func(m map[string]any, key, path, item, kind, role, place, name string) {
 		if m == nil {
 			return
 		}
 		if id, ok := idOf(m[key]); ok {
-			out = append(out, &Site{Path: path, Kind: kind, ID: id, Role: role, Item: item, m: m, key: key})
+			out = append(out, &Site{Path: path, Kind: kind, ID: id, Role: role, Item: item, Place: place, Name: name, m: m, key: key})
 		}
 	}
 	if f := object(def["facts"]); f != nil {
-		add(f, "datasource_id", "facts.datasource_id", "The facts", KindDatasource, "")
+		add(f, "datasource_id", "facts.datasource_id", "The facts", KindDatasource, "", PlaceFacts, "")
 	}
 	if l, ok := def["tables"].([]any); ok {
 		for i, t := range l {
 			to := object(t)
 			alias, _ := to["alias"].(string)
-			add(to, "datasource_id", index("tables", i)+".datasource_id", "table «"+alias+"»", KindDatasource, "")
+			add(to, "datasource_id", index("tables", i)+".datasource_id", "table «"+alias+"»", KindDatasource, "", PlaceTable, alias)
 		}
 	}
 	if d := object(def["diagram"]); d != nil {
@@ -120,7 +132,7 @@ func Sites(def map[string]any) []*Site {
 			for i, t := range l {
 				to := object(t)
 				alias, _ := to["alias"].(string)
-				add(to, "datasource_id", index("diagram.loose", i)+".datasource_id", "table «"+alias+"» of the diagram", KindDatasource, "")
+				add(to, "datasource_id", index("diagram.loose", i)+".datasource_id", "table «"+alias+"» of the diagram", KindDatasource, "", PlaceLoose, alias)
 			}
 		}
 	}
@@ -129,11 +141,11 @@ func Sites(def map[string]any) []*Site {
 			ro := object(r)
 			attr, _ := ro["attribute"].(string)
 			add(object(ro["permissions"]), "datasource_id", index("row_rules", i)+".permissions.datasource_id",
-				"row rule on «"+attr+"»", KindDatasource, RolePermissions)
+				"row rule on «"+attr+"»", KindDatasource, RolePermissions, PlaceRule, attr)
 		}
 	}
 	if m := object(def["materialized"]); m != nil {
-		add(m, "project_id", "materialized.project_id", "The materialized table", KindFolder, RoleMaterialized)
+		add(m, "project_id", "materialized.project_id", "The materialized table", KindFolder, RoleMaterialized, PlaceMaterialized, "")
 	}
 	return out
 }

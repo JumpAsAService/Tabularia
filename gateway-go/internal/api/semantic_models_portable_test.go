@@ -252,9 +252,13 @@ type portablePlan struct {
 		DraftChanged bool   `json:"draft_changed"`
 	} `json:"existing"`
 	References []struct {
-		Ref          string   `json:"ref"`
-		Role         string   `json:"role"`
-		Where        []string `json:"where"`
+		Ref    string   `json:"ref"`
+		Role   string   `json:"role"`
+		Where  []string `json:"where"`
+		Places []struct {
+			Place string `json:"place"`
+			Name  string `json:"name"`
+		} `json:"places"`
 		Uses         []string `json:"uses"`
 		Missing      []string `json:"missing"`
 		ColumnsKnown bool     `json:"columns_known"`
@@ -319,6 +323,10 @@ func TestEachWayAReferenceIsMatched(t *testing.T) {
 	for _, r := range p.References {
 		if r.Ref == "datasource:9002" {
 			reading = r.Where
+			// the same places for the page to say in its own language, in the same order
+			if len(r.Places) != 2 || r.Places[0].Place != "table" || r.Places[0].Name != "customer" || r.Places[1].Name != "buyer" {
+				t.Errorf("the places: %+v", r.Places)
+			}
 		}
 	}
 	if !reflect.DeepEqual(reading, []string{"table «customer»", "table «buyer»"}) {
@@ -506,11 +514,19 @@ func TestAnImportRewritesTheFourPlacesAndWritesADraft(t *testing.T) {
 
 func TestLeavingTheMaterializedFolderMakesTheDraftLiveAndSaysSo(t *testing.T) {
 	w := newPortableWorld(t)
-	rec := w.importTo(w.editor, w.target, map[string]any{"file": w.foreign(nil), "mode": "new", "matches": map[string]any{"folder:9005": nil}})
+	rec := w.importTo(w.editor, w.target, map[string]any{"file": w.foreign(func(def map[string]any, _ map[string]map[string]any) {
+		def["auto_aggregates"] = true
+		def["aggregates"] = []any{map[string]any{"name": "a", "grain": []any{"Cliente"}}}
+	}), "mode": "new", "matches": map[string]any{"folder:9005": nil}})
 	w.status(rec.Body, http.StatusCreated, rec.Code)
 	def := portableDraft(t, rec)
-	if _, has := def["materialized"]; has || def["mode"] != "live" {
+	if def["mode"] != "live" {
 		t.Fatalf("a draft left live: %v", def)
+	}
+	for _, k := range []string{"materialized", "aggregates", "auto_aggregates"} { // a live model has none, and could not be published with them
+		if _, has := def[k]; has {
+			t.Errorf("a draft left live keeps %s: %v", k, def[k])
+		}
 	}
 	// a datasource cannot be left out: the model would not stand
 	rec = w.importTo(w.editor, w.target, map[string]any{"file": w.foreign(nil), "mode": "new", "matches": map[string]any{"datasource:9001": nil}})

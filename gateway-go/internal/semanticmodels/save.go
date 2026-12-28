@@ -402,6 +402,10 @@ func (s *Store) inTx(ctx context.Context, f func(pgx.Tx) error) error {
 	return err
 }
 
+// OnlyMaterialized are the keys of a definition that only a materialized model has: its output and the aggregates written
+// with it. A model turned live leaves them all, or it could be neither asked nor published.
+var OnlyMaterialized = []string{"materialized", "aggregates", "auto_aggregates"}
+
 // copyDraft is a duplicate's draft: the source's, live and with no output. A draft that does
 // not read as an object (it always does: it was checked when saved) is copied as it is.
 func copyDraft(draft string) string {
@@ -409,12 +413,13 @@ func copyDraft(draft string) string {
 	if err := json.Unmarshal([]byte(draft), &o); err != nil || o == nil {
 		return draft
 	}
-	if _, ok := o["materialized"]; !ok {
-		if mode, ok := o["mode"]; !ok || string(mode) == `"live"` {
-			return draft
-		}
+	before := len(o)
+	for _, k := range OnlyMaterialized {
+		delete(o, k)
 	}
-	delete(o, "materialized")
+	if mode, ok := o["mode"]; len(o) == before && (!ok || string(mode) == `"live"`) {
+		return draft
+	}
 	o["mode"] = json.RawMessage(`"live"`)
 	out, err := json.Marshal(o)
 	if err != nil {

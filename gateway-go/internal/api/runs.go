@@ -163,6 +163,22 @@ func (q *request) runsVisibility(args *[]any) (string, error) {
 		r, r, r, r, e, r, r, u), nil
 }
 
+// semanticRunsTold is the condition under which a run tells this person its error and its table: any run but one of a
+// semantic model whose table is in a folder they do not see (semanticRunSeen, in SQL).
+func (q *request) semanticRunsTold(args *[]any) (string, error) {
+	admin, err := q.c.IsAdmin(q.ctx)
+	if err != nil || admin {
+		return "", err
+	}
+	readable, err := q.c.Readable(q.ctx)
+	if err != nil {
+		return "", err
+	}
+	*args = append(*args, perm.Sorted(readable))
+	return fmt.Sprintf(` AND (r.kind <> 'semantic' OR (r.datasource_id IS NULL AND r.publish_project_id IS NULL)
+		OR coalesce(ds.project_id, r.publish_project_id) = ANY($%d))`, len(*args)), nil
+}
+
 // searchRuns is GET /runs (search_runs): the visible runs, paginated, filtered by state and
 // searched over all of them. It does not reconcile: a search has no effects.
 func (d *Deps) searchRuns(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
@@ -192,7 +208,13 @@ func (d *Deps) searchRuns(w http.ResponseWriter, r *http.Request, p *auth.Princi
 	if s, _ := text.(string); s != "" {
 		args = append(args, "%"+s+"%")
 		n := len(args)
-		where += fmt.Sprintf(` AND (r.error ILIKE $%[1]d OR r.error_detail ILIKE $%[1]d OR f.name ILIKE $%[1]d OR ds.name ILIKE $%[1]d
+		// what a run of a semantic model does not tell this person (semanticRunSeen) is not found by searching for it either
+		told, err := q.semanticRunsTold(&args)
+		if err != nil {
+			q.fail(err)
+			return
+		}
+		where += fmt.Sprintf(` AND (((r.error ILIKE $%[1]d OR r.error_detail ILIKE $%[1]d OR ds.name ILIKE $%[1]d)`+told+`) OR f.name ILIKE $%[1]d
 			OR g.name ILIKE $%[1]d OR ss.name ILIKE $%[1]d OR sq.name ILIKE $%[1]d OR sm.name ILIKE $%[1]d OR u.full_name ILIKE $%[1]d OR u.email ILIKE $%[1]d)`, n)
 	}
 	from := ` FROM runs r` + runJoins + ` LEFT JOIN users u ON r.launched_by = u.id`
@@ -208,7 +230,7 @@ func (d *Deps) searchRuns(w http.ResponseWriter, r *http.Request, p *auth.Princi
 		q.fail(err)
 		return
 	}
-	items := []RunSearchOut{}
+	items, found := []RunSearchOut{}, []*runRow{}
 	for rows.Next() {
 		var x runRow
 		var it RunSearchOut
@@ -218,13 +240,24 @@ func (d *Deps) searchRuns(w http.ResponseWriter, r *http.Request, p *auth.Princi
 			q.fail(err)
 			return
 		}
-		it.RunOut = x.out()
-		items = append(items, it)
+		items, found = append(items, it), append(found, &x)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		q.fail(err)
 		return
+	}
+	hidden := semanticRunsHidden{}
+	for i, run := range found {
+		seen, err := q.semanticRunSeen(run, hidden)
+		if err != nil {
+			q.fail(err)
+			return
+		}
+		if seen != run {
+			items[i].SourceName = nil
+		}
+		items[i].RunOut = seen.out()
 	}
 	server.JSON(w, http.StatusOK, Page[RunSearchOut]{Items: items, Total: total})
 }

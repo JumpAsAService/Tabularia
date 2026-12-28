@@ -1383,7 +1383,16 @@ func (d *Deps) getRun(w http.ResponseWriter, r *http.Request, p *auth.Principal)
 		q.fail(err)
 		return
 	}
-	server.JSON(w, http.StatusOK, runOut(run, progress))
+	seen, err := q.semanticRunSeen(run, semanticRunsHidden{})
+	if err != nil {
+		q.fail(err)
+		return
+	}
+	out := runOut(seen, progress)
+	if seen != run && out.Progress != nil {
+		out.Progress.Rows = nil
+	}
+	server.JSON(w, http.StatusOK, out)
 }
 
 // listRuns is GET /flows/{flow_id}/runs: the flow's last 50 runs, each reconciled.

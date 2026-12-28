@@ -430,10 +430,10 @@ func TestAModelThatIsNotUTF8OrHoldsANulIsRefused(t *testing.T) {
 
 func TestACopysDraftIsLiveWithNoOutputOfItsOwn(t *testing.T) {
 	var o map[string]any
-	if err := json.Unmarshal([]byte(copyDraft(`{"format":1,"mode":"materialized","materialized":{"name":"X","project_id":4}}`)), &o); err != nil {
+	if err := json.Unmarshal([]byte(copyDraft(`{"format":1,"mode":"materialized","materialized":{"name":"X","project_id":4},"aggregates":[],"auto_aggregates":true}`)), &o); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := o["materialized"]; ok || o["mode"] != "live" || o["format"] != float64(1) {
+	if len(o) != 2 || o["mode"] != "live" || o["format"] != float64(1) {
 		t.Errorf("the copy: %v", o)
 	}
 	for _, same := range []string{`{"format":1,"mode":"live"}`, `{"format":1}`, `not json`} {
