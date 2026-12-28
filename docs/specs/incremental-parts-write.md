@@ -68,9 +68,9 @@ The manifest is written last: a run that dies before leaves a part nobody lists,
 folder, which the gateway queues for deletion without the task's answer (the map).
 
 **The columns' types are the file's own**, as Parquet says them. A column that was all NULL when
-the datasource was first read is text (verified: the import turns a column with no type into
-text), and stays text: a later refresh that brings numbers in it is a change of type, refused
-like any other.
+the datasource was first read has the type the database declares, where the import knows it (MySQL,
+MariaDB and Trino since the release after 1.5.7), and is text otherwise. One that is text stays
+text: a later refresh that brings numbers in it is a change of type, refused like any other.
 
 ## The cursor's value
 

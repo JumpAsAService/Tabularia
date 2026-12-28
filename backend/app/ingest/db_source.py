@@ -963,7 +963,7 @@ def _dbapi_batches(cursor, batch_rows: int = BATCH_ROWS) -> Iterator[Any]:
         return
 
     first = _rows_to_table(rows, names, schema=None)
-    schema = _with_declared_decimals(_null_types_to_string(first.schema), _declared_decimals(cursor))
+    schema = _with_declared_decimals(_null_types_to_string(first.schema, _declared_types(cursor)), _declared_decimals(cursor))
     yield schema
     yield from first.cast(schema).to_batches()
 
@@ -998,6 +998,34 @@ def _declared_decimals(cursor) -> dict[str, tuple[int, int]]:
     return out
 
 
+# What the driver's Python values are inferred as, by the type the database declares: the type of a
+# column whose first batch is all NULL, the same it would have had with a value in it. A text, or a type
+# not here, stays the string it was.
+_MYSQL_TYPES = {
+    **dict.fromkeys((1, 2, 3, 8, 9, 13), pa.int64()),  # TINYINT … BIGINT, YEAR
+    4: pa.float64(), 5: pa.float64(), 10: pa.date32(), 11: pa.duration("us"),
+    7: pa.timestamp("us"), 12: pa.timestamp("us"),  # TIMESTAMP, DATETIME
+}
+_TRINO_TYPES = {
+    **dict.fromkeys(("tinyint", "smallint", "integer", "bigint"), pa.int64()),
+    "real": pa.float64(), "double": pa.float64(), "boolean": pa.bool_(), "date": pa.date32(), "timestamp": pa.timestamp("us"),
+}
+
+
+def _declared_types(cursor) -> dict[str, pa.DataType]:
+    """{column: type} of the columns whose type the database declares and is one of the above."""
+    fields = getattr(getattr(cursor, "_result", None), "fields", None)
+    if fields:
+        return {f.name: _MYSQL_TYPES[f.type_code] for f in fields if f.type_code in _MYSQL_TYPES}
+    out = {}
+    for d in cursor.description or []:
+        # Trino gives the type's name, «timestamp(6)» with its precision; one with a zone is not in the table
+        name = re.sub(r"\(\d+\)$", "", d[1].lower()) if len(d) > 1 and isinstance(d[1], str) else None
+        if name in _TRINO_TYPES:
+            out[d[0]] = _TRINO_TYPES[name]
+    return out
+
+
 def _with_declared_decimals(schema: pa.Schema, declared: dict[str, tuple[int, int]]) -> pa.Schema:
     """A declared DECIMAL column gets its declared precision, also when the first batch
     held only NULLs (typed as string by _null_types_to_string)."""
@@ -1026,16 +1054,17 @@ def _rows_to_table(rows, names: list[str], schema: pa.Schema | None) -> pa.Table
 _HELD_TYPES: contextvars.ContextVar[pa.Schema | None] = contextvars.ContextVar("db_source_held_types", default=None)
 
 
-def _null_types_to_string(schema: pa.Schema) -> pa.Schema:
-    """Columns all NULL in the first batch → string (the null type cannot hold real
-    values in the next batches), or the type the column has in the datasource the rows
-    are being added to, when there is one."""
+def _null_types_to_string(schema: pa.Schema, declared: dict[str, pa.DataType] | None = None) -> pa.Schema:
+    """Columns all NULL in the first batch (the null type cannot hold real values in the next
+    batches) → the type the column has in the datasource the rows are being added to, when there
+    is one; or the one the database declares: a date that is NULL in the first 50,000 rows made the
+    sync fail at the first real one; or string."""
     held = _HELD_TYPES.get()
 
     def typed(f: pa.Field) -> pa.Field:
         if not pa.types.is_null(f.type):
             return f
-        known = held.field(f.name).type if held is not None and f.name in held.names else pa.string()
+        known = held.field(f.name).type if held is not None and f.name in held.names else (declared or {}).get(f.name, pa.string())
         return pa.field(f.name, known)
 
     return pa.schema([typed(f) for f in schema])

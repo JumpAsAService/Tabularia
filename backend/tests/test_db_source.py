@@ -286,3 +286,36 @@ def test_a_clickhouse_temporal_handed_over_as_an_integer_is_read_as_before():
     assert _cast_ch_temporal(tenths, (pa.timestamp("us"), 1)).cast(pa.int64()).to_pylist() == [1774743000100000]
     days = pa.array([20541], type=pa.uint16())                # a Date
     assert _cast_ch_temporal(days, (pa.date32(), None)).cast(pa.int32()).to_pylist() == [20541]
+
+
+def test_a_column_null_through_the_whole_first_batch_takes_the_type_the_database_declares():
+    """The sync failed at the first real value («Inconsistent types»): the column had become text."""
+    import datetime as dt
+
+    day, at = dt.date(2024, 2, 29), dt.datetime(2024, 2, 29, 10, 30, 0, 5)
+    names = ["id", "day", "at", "stamp", "n", "x", "hour", "note"]
+    batches = lambda: [[(1, *[None] * 7)], [(2, day, at, at, 7, 0.5, dt.timedelta(hours=-3), "text")]]  # noqa: E731
+    fields = [_Field(n, code, 11, 0) for n, code in zip(names, (3, 10, 12, 7, 8, 5, 11, 253))]
+    gen = _dbapi_batches(_DecimalCursor(batches(), [(n, None) for n in names], fields), batch_rows=1)
+    schema = next(gen)
+    assert [f.type for f in schema] == [pa.int64(), pa.date32(), pa.timestamp("us"), pa.timestamp("us"), pa.int64(), pa.float64(),
+                                        pa.duration("us"), pa.string()]
+    # the types are the ones the values alone would have given
+    assert pa.Table.from_pylist([dict(zip(names, batches()[1][0]))]).schema == schema
+    assert [tuple(r.values()) for r in pa.Table.from_batches(list(gen), schema=schema).to_pylist()] == [batches()[0][0], batches()[1][0]]
+
+    said = ("integer", "date", "timestamp(6)", "timestamp(3) with time zone", "bigint", "double", "time(3)", "varchar(20)")
+    schema = next(_dbapi_batches(_DecimalCursor(batches(), list(zip(names, said))), batch_rows=1))
+    assert [f.type for f in schema] == [pa.int64(), pa.date32(), pa.timestamp("us"), pa.string(), pa.int64(), pa.float64(), pa.string(), pa.string()]
+
+
+def test_the_datasource_an_incremental_refresh_adds_to_has_the_last_word_on_a_null_column():
+    from app.ingest import db_source
+
+    token = db_source._HELD_TYPES.set(pa.schema([("day", pa.string())]))
+    try:
+        fields = [_Field("id", 3, 11, 0), _Field("day", 10, 10, 0)]
+        schema = next(_dbapi_batches(_DecimalCursor([[(1, None)]], [("id", None), ("day", None)], fields), batch_rows=1))
+    finally:
+        db_source._HELD_TYPES.reset(token)
+    assert schema.field("day").type == pa.string()

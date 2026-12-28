@@ -204,7 +204,9 @@ As specified, with what was learnt on the way:
   are read through a path that types a column from its first rows: one that is all NULL in the
   new rows came out as text, and the rows were refused as «not the datasource's» at every
   refresh. In an append, and only there, such a column takes the type it has in the
-  datasource. A whole import still types it as text, as before.
+  datasource, before the one the database declares. A whole import gives it the declared type
+  (since the release after 1.5.7; it was text, and the first value after 50,000 rows stopped the
+  import).
 - **Oracle: a whole second is compared as a `DATE`** (`TO_DATE(…)`), and only a value with a
   fraction as a `TIMESTAMP`: against a `TIMESTAMP` Oracle converts a `DATE` column, and no
   index on it serves.
