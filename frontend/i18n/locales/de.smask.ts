@@ -16,5 +16,18 @@ export default {
     path_lighter: 'Die materialisierte Tabelle wurde gelesen: Für diese Frage wiegt sie weniger als „{name}“.',
     path_chosen: 'Die materialisierte Tabelle wurde gelesen.',
     path_alone: 'Die materialisierte Tabelle wurde gelesen: Kein Aggregat deckt diese Frage ab.',
+    // the values of a hierarchy, opened in the answer (components/semantic/SmAnswerTable.vue)
+    openRow: '{value} öffnen',
+    closeRow: '{value} schließen',
+    closeAll: 'Alle schließen',
+    rowsUnder: '1 Zeile unter {value} | {n} Zeilen unter {value}',
+    rowFailed: '{value} ließ sich nicht öffnen.',
+    rowStopped: 'Angehalten, bevor die Zeilen da waren.',
+    rowEmpty: 'Keine Zeilen unter {value}.',
+    rowCut: 'Es gibt weitere: Die ersten {n} werden angezeigt.',
+    totalUnder: '{names}: Unter einem geöffneten Wert gilt die Summe für dessen Zeilen, nicht für die ganze Frage.',
+    retry: 'Erneut versuchen',
+    saveToOpen: 'Speichern Sie Ihre Änderungen, um die Zeilen zu öffnen.',
+    chainOf: 'Zu den Zeilen unter {value}',
   },
 }

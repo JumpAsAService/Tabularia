@@ -99,10 +99,22 @@ const cardOf = (node: HTMLElement | null) => node?.querySelector<HTMLElement>('.
 const pathOf = (root: Element, id: string) =>
   root.querySelector<SVGPathElement>(`.vue-flow__edge[data-id="${CSS.escape(id)}"] .vue-flow__edge-path`)
 
+const alight = new WeakMap<Element, () => void>()
+/** One light at a time on a diagram: who is about to light it puts out the one another has lit there, or is about to
+ * (`stop` is how one's own is put out, the same each time). */
+export function takeLight(root: Element, stop: () => void) {
+  const was = alight.get(root)
+  alight.set(root, stop)
+  if (was && was !== stop) was()
+}
+
 /** Lights the edges and the nodes in their order, in `color`. `stop` takes it all away at once (a drag starts). */
 export function playWave(root: Element, wave: Wave, color: string, quiet: ReadonlySet<string> = new Set(), times = 1): { step: number; stop: () => void } {
   const step = stepMs(wave.last)
   const going: { animation: Animation; copy?: Element }[] = []
+  // an edge whose nodes are moved, or on their way, takes its light with it
+  const copies = new Map<Node, Element>()
+  const moved = new MutationObserver((all) => { for (const { target } of all) copies.get(target)?.setAttribute('d', (target as Element).getAttribute('d') ?? '') })
   for (const [id, { at, back }] of wave.edges) {
     const path = pathOf(root, id)
     if (!path) continue
@@ -117,7 +129,9 @@ export function playWave(root: Element, wave: Wave, color: string, quiet: Readon
     const way = [{ strokeDashoffset: LIT }, { strokeDashoffset: -1 }]
     // its head reaches the other end as the node there lights up; its tail follows
     const animation = copy.animate(back ? way.reverse() : way, { duration: step * (1 + LIT), delay: at * step, fill: 'both' })
-    animation.onfinish = () => copy.remove()
+    copies.set(path, copy)
+    moved.observe(path, { attributeFilter: ['d'] })
+    animation.onfinish = () => { copy.remove(); copies.delete(path); if (!copies.size) moved.disconnect() }
     going.push({ animation, copy })
   }
   for (const [id, at] of wave.nodes) {
@@ -127,7 +141,7 @@ export function playWave(root: Element, wave: Wave, color: string, quiet: Readon
     const animation = (cardOf(node) ?? node)?.animate([{ offset: 0.25, boxShadow: lit }], { duration: 480, delay: at * step, easing: 'ease-out', iterations: times })
     if (animation) going.push({ animation })
   }
-  return { step, stop: () => { for (const { animation, copy } of going) { animation.cancel(); copy?.remove() } } }
+  return { step, stop: () => { moved.disconnect(); for (const { animation, copy } of going) { animation.cancel(); copy?.remove() } } }
 }
 
 /**
@@ -169,5 +183,8 @@ export function buildFlow(root: Element, wave: Wave, fresh: { nodes: string[]; e
 /** A connection just made by hand: a light goes along it from what it starts at, once it is drawn. */
 export function lightEdge(root: Element | null, edge: WaveEdge, color = 'var(--accent)') {
   if (!root || document.hidden || !byHand()) return
-  requestAnimationFrame(() => requestAnimationFrame(() => playWave(root, runWave([edge]), color, new Set([edge.source]))))
+  let light: ReturnType<typeof playWave> | null = null
+  let out = false
+  takeLight(root, () => { out = true; light?.stop() })
+  requestAnimationFrame(() => requestAnimationFrame(() => { if (!out) light = playWave(root, runWave([edge]), color, new Set([edge.source])) }))
 }

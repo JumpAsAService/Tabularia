@@ -464,13 +464,36 @@ at the grain the pivot is made from.
 
 **The hierarchies** are the model's, and the question asks for plain attributes; the Question tab
 makes them a way to go down. A hierarchy dragged to the rows (or added with its button, or Enter)
-puts its first level there and keeps a drill state in the page: the levels asked so far, each with
-the value chosen. A click on a value of that column asks `level = value` (a NULL as `is_null`;
-the value as the answer gave it, so a year stays a number and a date its ISO text) and puts the
-next level in the column's place; the last level goes no further. The path above the answer
-(`All › 2025 › 2`) goes back to any step: the filters of the steps below go and that level is
-shown again. These filters are the page's, kept apart from the person's own, and they are sent
-as ordinary filters: the engine sees none of this. The drill ends when the level leaves the rows.
+puts its first level there, and that is all the question knows of it. In the answer a value of that
+level opens: its row stays where it is, with its numbers, and the rows of the next level come under
+it; pressed again it closes. Any number of rows are open together, each level opens the next, the last
+one goes no further, and so does the one above a level that is spread in the columns.
+
+- **The rows under a value are a question of their own**, asked as any other: the attributes are the
+  levels the row has a value of and then the next level, last; the same measures, columns, version and
+  «ask as»; and as filters the person's own, the values on the way down (`level = value`, a NULL as
+  `is_null`, the value as the answer gave it) and the value of every other attribute of the row. Those
+  values are in the attributes too because `UNFILTERED(m)` takes off the filters on what is not grouped
+  by, and a name in `TOTAL(m, "A")` must be grouped by; with the next level last, the group above of
+  `PERCENT` and `RUNNING` is the row opened. A `TOTAL(m)` is of the rows of that value, not of the whole
+  question, and it is said under them. Nothing is worked out in the page from the rows on
+  screen: an average, a ratio, a distinct count or a semi-additive measure does not add up. With two
+  hierarchies in the rows, a row opened along one opens along the other.
+- **The order goes down with them**: a sort by the hierarchy's level is by the next level, a sort by a
+  measure stays; otherwise the usual order. With columns, the rows go under the combinations of the
+  answer above; one they do not have is empty.
+- **One at a time.** The gateway has one place for the questions of a person to a model, and a new one
+  stops the one running: the values opened are asked in line, after the question of the page. «Stop»
+  stops them all.
+- **What is open is state of the answer.** It is not in the question, nor in a dataset made of it. When
+  a filter, a measure, a column, the sort, the version or «ask as» changes, the values that the new
+  answer still has stay open and are asked again after it; until then their rows are dimmed (or gone,
+  when they were of another version or another person). When the rows change, everything is closed.
+- A value that fails says so under its row, with a way to try again; the table stays. A value with more
+  than the question's `limit` rows says that there are more. With changes not saved, nothing is opened
+  and the row says why. «Show chain» is of the question made last, and says of which row.
+
+The engine sees none of this.
 
 ## Compiling
 

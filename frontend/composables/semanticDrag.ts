@@ -3,18 +3,20 @@
 // drop, so what is dragged is kept here for the areas to say whether they take it. Clicking an item's
 // «add» button, or Enter on it, does the same without a pointer.
 import { ref } from 'vue'
+import type { PanelArea } from '~/composables/semanticDesign'
 
 export const SEMANTIC_DRAG_TYPE = 'application/x-tabularia-semantic'
 
-export interface SemanticDragged { kind: 'attribute' | 'measure' | 'hierarchy', name: string }
+/** `from`: the well it is taken from, when it is a chip of the question and not an item of the list. */
+export interface SemanticDragged { kind: 'attribute' | 'measure' | 'hierarchy', name: string, from?: PanelArea }
 
 export const draggedSemantic = ref<SemanticDragged | null>(null)
 
 export function startSemanticDrag(e: DragEvent, item: SemanticDragged) {
   draggedSemantic.value = item
+  // no plain text: let go a little too low, on the value of a filter, the name would be written into it
   e.dataTransfer?.setData(SEMANTIC_DRAG_TYPE, item.name)
-  e.dataTransfer?.setData('text/plain', item.name)
-  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy'
+  if (e.dataTransfer) e.dataTransfer.effectAllowed = item.from ? 'copyMove' : 'copy'
 }
 
 export function endSemanticDrag() {

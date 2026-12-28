@@ -1,61 +1,87 @@
-// Going down a hierarchy in the answer of a semantic model, and coming back (components/semantic/SmAnswerTable.vue): which
-// step was taken between two questions, and where the rows of the new answer come from. Pure: the table plays it.
-import { drillAt, drillDown, drillTo, type DrillValue, type PanelQuestion, type SmModel } from '~/composables/semanticDesign'
+// The rows of an answer when a value opens or closes (components/semantic/SmAnswerTable.vue): its rows come out from under it as
+// one sheet, joined to the ones below, which it pushes to their place; closing, the other way and quicker. Pure: where each row
+// goes from and to, and how far the table is scrolled for the row under the hand to stay there. The table reads the page and
+// plays it.
 
-export interface DrillMove {
-  hierarchy: string
-  /** 1 a value was opened, -1 back above it, 0 no hierarchy moved */
-  way: 1 | -1 | 0
-  /** the value opened; coming back, the one that was open on the level one comes back to */
-  value: DrillValue
-  /** the level the rows show after it: the column the value is in, coming back */
-  level: string
-}
-const STILL: DrillMove = { hierarchy: '', way: 0, value: null, level: '' }
+export const OPEN_MS = 200
+export const CLOSE_MS = 150
 
-/** The step from one question to the next. A hierarchy put in or taken off is no step: nothing was opened. */
-export function drillStep(was: PanelQuestion | null | undefined, now: PanelQuestion | null | undefined): DrillMove {
-  for (const d of now?.drills ?? []) {
-    const before = was?.drills.find((x) => x.hierarchy === d.hierarchy)?.path
-    if (!before) continue
-    const said = { hierarchy: d.hierarchy, level: d.level }
-    if (d.path.length < before.length) return { ...said, way: -1, value: before[d.path.length]!.value }
-    // another value of the same level, chosen while the first was still being opened, is a step too
-    const last = d.path.at(-1)
-    if (last && (d.path.length > before.length || last.value !== before.at(-1)!.value)) return { ...said, way: 1, value: last.value }
+export interface RowsView { top: number, bottom: number }
+/** A row where it is seen; `under` is the row it was opened under. One still on its way has how far it is `off` its
+ *  place, and how much of its top is `cut`. */
+export interface RowSpot { key: string, y: number, high: number, under: string | null, off?: number, cut?: number }
+/** Where a row starts and ends, seen from the place it has now (for one that goes, the place it had); `fade` 1 comes, -1 goes,
+ *  0 was there and stays. `cut`: how much of its top is hidden, from and to, while it is still behind the row it comes from. */
+export interface RowMove { y0: number, y1: number, fade: 1 | -1 | 0, cut?: [number, number] }
+
+export const rowSeen = (r: Pick<RowSpot, 'y' | 'high'>, view: RowsView) => r.y + r.high > view.top && r.y < view.bottom
+
+/** The rows of `list` that `other` does not have, by the row they follow that it has. */
+function groupsOf(list: RowSpot[], other: Map<string, RowSpot>) {
+  const out = new Map<string, RowSpot[]>()
+  let after = ''
+  for (const r of list) {
+    if (other.has(r.key)) after = r.key
+    else out.set(after, [...(out.get(after) ?? []), r])
   }
-  return STILL
+  return out
 }
 
-/** A press on a value of the answer on screen, which may be of an earlier question than the one being asked: the value is
- *  opened from the level the answer shows. The same question comes back when nothing changes. */
-export function drillFrom(q: PanelQuestion, m: SmModel, answered: PanelQuestion, column: string, value: DrillValue): PanelQuestion {
-  const shown = drillAt(answered, column)
-  const now = shown && q.drills.find((d) => d.hierarchy === shown.hierarchy)
-  if (!shown || !now) return q
-  const same = shown.path.every((s, i) => now.path[i] && now.path[i]!.value === s.value)
-  const step = now.path[shown.path.length]
-  if (!same || (step && step.value === value)) return q
-  return drillDown(step ? drillTo(q, m, now.hierarchy, shown.path.length) : q, m, column, value)
+/** The move of every row that has one, from the places `was` to the places `is`. Only what is seen moves, and never further than
+ *  the table shows: under a value with a thousand rows the ones below leave by the bottom edge, they do not fly. `going` is where
+ *  the rows that were on their way out are: opened again, they turn back from there. */
+export function rowMoves(was: RowSpot[], is: RowSpot[], view: RowsView, going = new Map<string, number>()): Map<string, RowMove> {
+  const out = new Map<string, RowMove>()
+  const before = new Map(was.map((r) => [r.key, r]))
+  const goes = groupsOf(was, new Map(is.map((r) => [r.key, r])))
+  const comes = groupsOf(is, before)
+  const within = (by: number) => Math.max(view.top - view.bottom, Math.min(view.bottom - view.top, by))
+  /** how far a group under `line` slides: the height of its rows, up to the last one the table shows. More rows of the answer
+   *  itself come from under none. */
+  const reach = (g: RowSpot[], line: number) => {
+    let far = 0
+    for (const r of g) if (r.under !== null && line + far < view.bottom) far += r.high
+    return far
+  }
+  let by: number | null = null
+  for (const r of is) {
+    const old = before.get(r.key)
+    if (!old) continue
+    const real = old.y - r.y
+    // how far its place has gone, whatever it had left to go
+    const shift = real - (old.off ?? 0)
+    const there = rowSeen(r, view)
+    const wasThere = rowSeen(old, view)
+    // a row that comes in or goes out of sight keeps to the ones above it, that are seen
+    if (by === null || (there && wasThere)) by = shift
+    if (there || wasThere) {
+      const move: RowMove = there ? { y0: wasThere ? real : within(by), y1: 0, fade: 0 } : { y0: real, y1: shift - within(by), fade: 0 }
+      // still behind the row it comes from, which may move too
+      const from = out.get(r.under ?? '')
+      if ((old.cut ?? 0) > 0) move.cut = [old.cut!, old.cut! + move.y0 - move.y1 - (from ? from.y0 - from.y1 : 0)]
+      if (Math.abs(move.y0 - move.y1) >= 1) out.set(r.key, move)
+    }
+    const gone = goes.get(r.key)
+    const come = comes.get(r.key)
+    const seenBy = by + (old.off ?? 0)
+    if (gone) {
+      const line = old.y + old.high
+      // all that is seen of them goes: less, of those that were still on their way in
+      const far = gone[0]!.under === null ? 0 : Math.max(0, ...gone.filter((g) => rowSeen(g, view)).map((g) => g.y + g.high - line))
+      for (const g of gone) if (rowSeen(g, view)) out.set(g.key, { y0: 0, y1: within(-by) - far, fade: -1, cut: [line - g.y, line - g.y + far] })
+      by += far
+    }
+    if (come) {
+      const line = r.y + r.high
+      const far = reach(come, line)
+      const from = going.has(come[0]!.key) ? going.get(come[0]!.key)! - come[0]!.y : within(seenBy) - far
+      for (const c of come) if (rowSeen(c, view)) out.set(c.key, { y0: from, y1: 0, fade: 1, cut: [line + within(seenBy) - c.y - from, line - c.y] })
+      by -= far
+    }
+  }
+  return out
 }
 
-/** The rows that move are all the ones in sight, or on a tall screen half of the table would fly and half be there already:
- *  from `from` up to `to`. `top` is where the first row is, `head` and `view` the ends of what is seen, `high` how high a row is. */
-export function rowsInSight(top: number, head: number, view: number, high: number): { from: number, to: number } {
-  const from = Math.max(0, Math.floor((head - top) / Math.max(1, high)))
-  return { from, to: Math.min(from + DRILL_ROWS, Math.max(from, Math.ceil((view - top) / Math.max(1, high)))) }
-}
-const DRILL_ROWS = 60
-export const DOWN_MS = 220
-export const UP_MS = 180
-const STAGGER_MS = 12
-const STAGGER_MAX_MS = 90
-const OPEN_PX = 28
-
-/** Where each row (at `ys`) starts from, seen from its place, and when. Down: all of them from the value pressed, at `y0`, one
- *  after another. Up: they open a little above and below the row one comes back to, together. */
-export function rowsFrom(ys: number[], y0: number, way: 1 | -1): { y: number, delay: number }[] {
-  return ys.map((y, i) => (way === 1
-    ? { y: y0 - y, delay: Math.min(i * STAGGER_MS, STAGGER_MAX_MS) }
-    : { y: Math.max(-OPEN_PX, Math.min(OPEN_PX, y0 - y)), delay: 0 }))
-}
+/** What lacks under the `content` for a table with `room` for so much of it to be scrolled down to `to`: rows closed at its end
+ *  would else drag the one just pressed from under the pointer. */
+export const roomLent = (to: number, room: number, content: number): number => (to > 0 ? Math.max(0, to + room - content) : 0)

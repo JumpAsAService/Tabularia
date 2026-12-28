@@ -23,13 +23,15 @@ export interface SmNodeView {
   /** on the canvas, not in the model: joined to nothing yet */
   loose: boolean
   columns: SmColumnView[]
-  problems: number
-  warning: string
-  selected: boolean
 }
 
 export interface SmCanvasView {
   node: (alias: string) => SmNodeView | undefined
+  selected: (alias: string) => boolean
+  /** the columns the element chosen reads, each with its place in the order they are named in */
+  turns: (alias: string) => ReadonlyMap<string, number> | undefined
+  problems: (alias: string) => number
+  warning: (alias: string) => string
   editable: () => boolean
   /** a column becomes an attribute (a date one with its levels) */
   addAttribute: (alias: string, column: string) => void

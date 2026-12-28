@@ -16,5 +16,18 @@ export default {
     path_lighter: 'La table matérialisée a été lue : pour cette question, elle pèse moins que « {name} ».',
     path_chosen: 'La table matérialisée a été lue.',
     path_alone: 'La table matérialisée a été lue : aucun agrégat ne couvre cette question.',
+    // the values of a hierarchy, opened in the answer (components/semantic/SmAnswerTable.vue)
+    openRow: 'Ouvrir {value}',
+    closeRow: 'Fermer {value}',
+    closeAll: 'Tout fermer',
+    rowsUnder: '1 ligne sous {value} | {n} lignes sous {value}',
+    rowFailed: '{value} ne s’est pas ouvert.',
+    rowStopped: 'Arrêté avant l’arrivée des lignes.',
+    rowEmpty: 'Aucune ligne sous {value}.',
+    rowCut: 'Il y en a d’autres : seules les {n} premières sont affichées.',
+    totalUnder: '{names} : sous une valeur ouverte, le total est celui de ses lignes, pas de toute la question.',
+    retry: 'Réessayer',
+    saveToOpen: 'Enregistrez vos modifications pour ouvrir les lignes.',
+    chainOf: 'Pour les lignes sous {value}',
   },
 }

@@ -1,5 +1,5 @@
-// The semantic model's question: attributes spread into columns, hierarchies in the rows that go down when a
-// value is clicked, and the header of an answer with columns. The pure parts, no screen here.
+// The semantic model's question: attributes spread into columns, hierarchies in the rows, and the header of an answer with
+// columns. What opens under a value of a hierarchy is of the answer: tests/semantic-tree.test.mjs. No screen here.
 // Run: npm test
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -92,119 +92,52 @@ test('the header is one line, or two when columns hold several measures', () => 
 })
 
 // ── hierarchies ──
-test('a hierarchy goes to the rows at its first level, hidden or not, and is drilled to nothing', () => {
+test('a hierarchy goes to the rows at its first level, hidden or not, and stays there', () => {
   const m = model()
   let q = D.placeField(base(), 'rows', 'Channel')
   q = D.placeHierarchy(q, m, 'Geography')
   assert.deepEqual(q.rows, ['Channel', 'Region'])
-  assert.deepEqual(q.drills, [{ hierarchy: 'Geography', level: 'Region', path: [] }])
-  assert.equal(D.canDrillDown(q, m, 'Region'), true)
-  assert.equal(D.canDrillDown(q, m, 'Channel'), false)
-  // a hierarchy of one level cannot go down
-  assert.equal(D.canDrillDown(D.placeHierarchy(base(), m, 'Short'), m, 'Channel'), false)
+  assert.deepEqual(q.drills, [{ hierarchy: 'Geography', level: 'Region' }])
   assert.equal(D.placeHierarchy(base(), m, 'Ghost').rows.length, 0)
-  // asked again it starts again, in the place it was
-  const down = D.drillDown(q, m, 'Region', 'North')
-  assert.deepEqual(D.placeHierarchy(down, m, 'Geography').rows, ['Channel', 'Region'])
-  assert.deepEqual(D.placeHierarchy(down, m, 'Geography').drills[0].path, [])
+  // added again it is there already: the same question, nothing to ask
+  assert.equal(D.placeHierarchy(q, m, 'Geography'), q)
+  assert.deepEqual(D.placeHierarchy(q, m, 'Geography', 0).rows, ['Region', 'Channel'])
 })
 
-test('going down replaces the level with the next and asks the chosen value, beside the person\'s own filters', () => {
+test('the question asks the first level and no value of it, whatever is open in the answer', () => {
   const m = model()
-  let q = D.placeField(D.placeHierarchy(D.placeField(base(), 'rows', 'Channel'), m, 'Geography'), 'rows', 'Id')
-  q = { ...q, filters: [{ attribute: 'Channel', op: '=', text: 'Web' }] }
-  q = D.drillDown(q, m, 'Region', 'North')
-  assert.deepEqual(q.rows, ['Channel', 'City', 'Id'])
-  assert.deepEqual(q.drills, [{ hierarchy: 'Geography', level: 'City', path: [{ level: 'Region', value: 'North' }] }])
-  assert.deepEqual(q.filters, [{ attribute: 'Channel', op: '=', text: 'Web' }])  // the person's filters are theirs
-  const ask = D.buildAsk(q, m, type, { version: 'draft' })
-  assert.deepEqual(ask.attributes, ['Channel', 'City', 'Id'])
-  assert.deepEqual(ask.filters, [{ attribute: 'Channel', op: '=', value: 'Web' }, { attribute: 'Region', op: '=', value: 'North' }])
-  q = D.drillDown(q, m, 'City', 'Turin')
-  assert.deepEqual(q.rows, ['Channel', 'Shop', 'Id'])
-  assert.deepEqual(D.buildAsk(q, m, type, { version: 'draft' }).filters.slice(1), [
-    { attribute: 'Region', op: '=', value: 'North' }, { attribute: 'City', op: '=', value: 'Turin' }])
-  // the last level goes no further
-  assert.equal(D.canDrillDown(q, m, 'Shop'), false)
-  assert.equal(D.drillDown(q, m, 'Shop', 'S1'), q)
-  // and a column that is no level does not drill
-  assert.equal(D.drillDown(q, m, 'Id', 3), q)
+  const q = { ...D.placeField(D.placeHierarchy(base(), m, 'Geography'), 'columns', 'Channel'), filters: [{ attribute: 'Id', op: '=', text: '7' }] }
+  const ask = D.buildAsk(q, m, type, { version: 'published' })
+  assert.deepEqual([ask.attributes, ask.columns, ask.filters], [['Region'], ['Channel'], [{ attribute: 'Id', op: '=', value: 7 }]])
 })
 
-test('the sort follows the level it was on, and a level already in the rows is not there twice', () => {
+test('the level taken from the rows, or moved to the columns, takes the hierarchy with it', () => {
   const m = model()
-  let q = { ...D.placeField(D.placeHierarchy(base(), m, 'Geography'), 'rows', 'City'), sort: { by: 'Region', direction: 'asc' } }
-  q = D.drillDown(q, m, 'Region', 'North')
-  assert.deepEqual(q.rows, ['City'])
-  assert.deepEqual(q.sort, { by: 'City', direction: 'asc' })
-  // a level that was a column goes out of the columns
-  const withCol = D.placeField(D.placeHierarchy(base(), m, 'Geography'), 'columns', 'City')
-  const down = D.drillDown(withCol, m, 'Region', 'North')
-  assert.deepEqual([down.rows, down.columns], [['City'], []])
+  const q = D.placeHierarchy(base(), m, 'Geography')
+  assert.deepEqual(D.dropField(q, 'rows', 'Region').drills, [])
+  assert.deepEqual(D.placeField(q, 'columns', 'Region').drills, [])
+  assert.deepEqual(D.placeField(q, 'columns', 'City').drills, q.drills, 'a level below may be a column')
 })
 
-test('the path goes back to any step: the filters below go and that level is shown again', () => {
+test('the filter of a value: a NULL on its own, a number as one even when written as text, a text of digits as text', () => {
   const m = model()
-  let q = D.placeHierarchy(base(), m, 'Geography')
-  q = D.drillDown(D.drillDown(q, m, 'Region', 'North'), m, 'City', 'Turin')
-  assert.deepEqual(D.drillTrail(q.drills[0]).map((c) => [c.depth, c.value, c.level]), [[0, undefined, undefined], [1, 'North', 'Region'], [2, 'Turin', 'City']])
-  const mid = D.drillTo(q, m, 'Geography', 1)
-  assert.deepEqual(mid.rows, ['City'])
-  assert.deepEqual(mid.drills[0], { hierarchy: 'Geography', level: 'City', path: [{ level: 'Region', value: 'North' }] })
-  assert.deepEqual(D.buildAsk(mid, m, type, { version: 'draft' }).filters, [{ attribute: 'Region', op: '=', value: 'North' }])
-  const top = D.drillTo(q, m, 'Geography', 0)
-  assert.deepEqual([top.rows, top.drills[0].path], [['Region'], []])
-  assert.equal('filters' in D.buildAsk(top, m, type, { version: 'draft' }), false)
-  // nowhere to go: the same question
-  assert.equal(D.drillTo(top, m, 'Geography', 0), top)
-  assert.equal(D.drillTo(q, m, 'Ghost', 0), q)
+  const f = (a, v) => D.valueFilter(m, a, v, type)
+  assert.deepEqual(f('Region', null), { attribute: 'Region', op: 'is_null' })
+  assert.deepEqual(f('Region', '007'), { attribute: 'Region', op: '=', value: '007' })
+  assert.deepEqual(f('Order date.year', 2025), { attribute: 'Order date.year', op: '=', value: 2025 })
+  assert.deepEqual(f('Order date.month', '5'), { attribute: 'Order date.month', op: '=', value: 5 })
+  assert.deepEqual(f('Order date.day', '2025-05-03'), { attribute: 'Order date.day', op: '=', value: '2025-05-03' })
+  assert.deepEqual(f('Region', ''), { attribute: 'Region', op: '=', value: '' }, 'an empty text is a value')
 })
 
-test('removing the level from the rows ends the drill, and the filters of its steps with it', () => {
+test('a hierarchy that begins with another level, or is gone, leaves the question; renamed levels are followed', () => {
   const m = model()
-  const q = D.drillDown(D.placeHierarchy(base(), m, 'Geography'), m, 'Region', 'North')
-  const gone = D.dropField(q, 'rows', 'City')
-  assert.deepEqual(gone.drills, [])
-  assert.equal('filters' in D.buildAsk(gone, m, type, { version: 'draft' }), false)
-  // moved to the columns, it is not a row any more either
-  assert.deepEqual(D.placeField(q, 'columns', 'City').drills, [])
-})
-
-test('a null is a filter on its own, a date level is asked with the kind it has', () => {
-  const m = model()
-  let q = D.placeHierarchy(base(), m, 'Geography')
-  q = D.drillDown(q, m, 'Region', null)
-  assert.deepEqual(D.buildAsk(q, m, type, { version: 'draft' }).filters, [{ attribute: 'Region', op: 'is_null' }])
-  let c = D.placeHierarchy(base(), m, 'Calendar')
-  c = D.drillDown(c, m, 'Order date.year', 2025)           // a number stays a number
-  c = D.drillDown(c, m, 'Order date.quarter', 2)
-  c = D.drillDown(c, m, 'Order date.month', '5')           // a number the answer wrote as text is sent as one
-  assert.deepEqual(c.rows, ['Order date.day'])
-  assert.deepEqual(D.buildAsk(c, m, type, { version: 'draft' }).filters, [
-    { attribute: 'Order date.year', op: '=', value: 2025 }, { attribute: 'Order date.quarter', op: '=', value: 2 },
-    { attribute: 'Order date.month', op: '=', value: 5 }])
-  assert.deepEqual(D.buildAsk(c, m, type, { version: 'draft' }).attributes, ['Order date.day'])
-  // the last level is a date: its value is the ISO text the answer gave
-  assert.equal(D.canDrillDown(c, m, 'Order date.day'), false)
-})
-
-test('a number in the text of a text attribute stays text', () => {
-  const m = model()
-  const q = D.drillDown(D.placeHierarchy(base(), m, 'Geography'), m, 'Region', '007')
-  assert.deepEqual(D.buildAsk(q, m, type, { version: 'draft' }).filters, [{ attribute: 'Region', op: '=', value: '007' }])
-})
-
-test('a drill of a hierarchy that changed, or whose level left the rows, leaves the question', () => {
-  const m = model()
-  const q = D.drillDown(D.placeHierarchy(base(), m, 'Geography'), m, 'Region', 'North')
+  const q = D.placeHierarchy(base(), m, 'Geography')
   assert.equal(D.pruneQuestion(q, m), q)
-  const changed = { ...m, hierarchies: [{ name: 'Geography', levels: ['Region', 'Shop', 'City'] }] }
-  assert.deepEqual(D.pruneQuestion(q, changed).drills, [])
+  assert.equal(D.pruneQuestion(q, { ...m, hierarchies: [{ name: 'Geography', levels: ['Region', 'Shop'] }] }), q)
+  assert.deepEqual(D.pruneQuestion(q, { ...m, hierarchies: [{ name: 'Geography', levels: ['City', 'Region'] }] }).drills, [])
   assert.deepEqual(D.pruneQuestion(q, { ...m, hierarchies: [] }).drills, [])
-  // its levels renamed: the drill follows
-  const r = D.renameInQuestion(q, 'Region', 'Area')
-  assert.deepEqual(r.drills[0].path, [{ level: 'Area', value: 'North' }])
-  assert.equal(D.renameInQuestion(q, 'City', 'Town').drills[0].level, 'Town')
+  assert.deepEqual(D.renameInQuestion(q, 'Region', 'Area').drills, [{ hierarchy: 'Geography', level: 'Area' }])
 })
 
 test('two hierarchies cannot show the same level in the rows', () => {
@@ -214,20 +147,12 @@ test('two hierarchies cannot show the same level in the rows', () => {
   assert.deepEqual(q.rows, ['Region'])
 })
 
-test('a drilled hierarchy beside columns: the steps and the columns are all asked', () => {
-  const m = model()
-  let q = D.placeField(D.placeHierarchy(base(), m, 'Geography'), 'columns', 'Channel')
-  q = D.drillDown(q, m, 'Region', 'North')
-  const ask = D.buildAsk(q, m, type, { version: 'published' })
-  assert.deepEqual([ask.attributes, ask.columns, ask.filters], [['City'], ['Channel'], [{ attribute: 'Region', op: '=', value: 'North' }]])
-})
-
 // ── the words ──
-test('every language has the words of the columns and the drill', () => {
+test('every language has the words of the columns and the hierarchies', () => {
   const read = (l) => readFileSync(new URL(`../i18n/locales/${l}.gen.ts`, import.meta.url), 'utf8')
   for (const l of ['en', 'it', 'de', 'fr', 'es']) {
     const text = read(l)
-    for (const k of ['columns', 'dropColumns', 'addToColumns', 'hierarchies', 'addHierarchyToRows', 'drillPath', 'drillAll', 'drillInto', 'columnsNeedMeasure', 'showMoreRows']) {
+    for (const k of ['columns', 'dropColumns', 'addToColumns', 'hierarchies', 'addHierarchyToRows', 'columnsNeedMeasure', 'showMoreRows']) {
       assert.ok(new RegExp(`\\n    "${k}": `).test(text), `${l}: ${k}`)
     }
   }

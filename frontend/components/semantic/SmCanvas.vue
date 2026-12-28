@@ -6,13 +6,14 @@
 // loose tables: on the canvas, out of the model, until a column is dragged between them and the model.
 // The model is the truth and this draws it: every gesture is told to the page, which changes the model.
 // Moving a card is a change of layout only (`layout`): it is no new question and clears no problem.
-import { computed, nextTick, onBeforeUnmount, provide, ref, shallowReactive, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, provide, ref, shallowReactive, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ConnectionMode, MarkerType, VueFlow, useVueFlow, type Connection, type ViewportTransform } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { CircleHelp, Cuboid, Maximize, Minus, PanelLeft, PanelRight, Plus, Wand2, X } from 'lucide-vue-next'
 import SmCanvasNode from '~/components/semantic/SmCanvasNode.vue'
 import SmDropGhost from '~/components/semantic/SmDropGhost.vue'
+import SmJoinThread from '~/components/semantic/SmJoinThread.vue'
 import RowMenu, { type RowMenuItem } from '~/components/ui/RowMenu.vue'
 import {
   NODE_W, QUICK_AGGREGATES, addColumnMeasure, attributesOfColumn, autoLayout, connectColumns, connectRefusal, edgeTable, freeSpot, joinEdges, joinTargets,
@@ -21,6 +22,7 @@ import {
 import { boxesInView, cardMoves, lastSight } from '~/composables/semanticCanvasMotion'
 import { SM_CANVAS_VIEW, type SmNodeView } from '~/composables/semanticCanvasView'
 import { firstRow, rowFrom, scrollToRow } from '~/composables/semanticThread'
+import { readsOf, type SmReads } from '~/composables/semanticReads'
 import {
   addAttribute, attributesOf, canvasTables, columnsOfTable, fitWidth, MAX_TABLES, tablesOf, isDateType, isLoose, measuresOf, positionsOf, problemCounts, setPosition, setPositions, setWidth, tableDatasource,
   warningText, type SmDatasource, type SmModel, type SmPoint, type SmSel,
@@ -28,6 +30,8 @@ import {
 import { buildFlow, lightEdge, runWave } from '~/composables/flowWave'
 import { byHand, motionPress } from '~/composables/lastPress'
 import { FIT_PADDING, useCardsOnTheirWay } from '~/composables/useCardsOnTheirWay'
+import { useJoinThread } from '~/composables/useJoinThread'
+import { LIGHT, useReadsLight } from '~/composables/useReadsLight'
 import { datasourceDragOf, draggedDatasource, endDatasourceDrag } from '~/composables/semanticDrag'
 import type { SemanticProblem, SemanticWarning } from '~/composables/useSemanticModels'
 
@@ -65,10 +69,11 @@ const toast = useToast()
 
 const FLOW_ID = 'sm-canvas'
 const root = ref<HTMLElement | null>(null)
+const flow = useVueFlow(FLOW_ID)
 const {
   fitView, zoomIn, zoomOut, viewport, onNodeClick, onEdgeClick, onPaneClick, onNodeDragStop, onNodesChange, onConnect, getNodes, findNode, getSelectedNodes,
   getSelectedEdges, addSelectedNodes, removeSelectedNodes, removeSelectedEdges, onNodesInitialized, onNodeDragStart, setViewport, updateNodeInternals,
-} = useVueFlow(FLOW_ID)
+} = flow
 
 // ── what each card says ──────────────────────────────────────────────────────
 
@@ -93,6 +98,10 @@ function namedColumns(alias: string): string[] {
 // the tables drawn: a loose one is the editor's work in progress, not part of the model a reader reads
 const drawn = () => canvasTables(props.model).filter((tb) => props.editable || !isLoose(props.model, tb.alias))
 
+/** What the element chosen reads: its columns are lit, and the joins from their tables to the facts. */
+const reads = computed(() => readsOf(props.model, props.selection))
+/** What a card says of its table. Its problems, its warning, whether it is chosen and which of its columns are
+ * read are asked one by one (`provide`, below): a choice or a check would have every card drawn again. */
 const views = computed(() => {
   const out = new Map<string, SmNodeView>()
   const tables = drawn()
@@ -100,7 +109,6 @@ const views = computed(() => {
     const tb = tables[i]
     const isFacts = props.model.facts?.alias === tb.alias
     const ds = datasourceOf(tb.alias)
-    const n = isFacts ? counts.value.get('facts:') : counts.value.get(`tables:${(props.model.tables ?? []).findIndex((x: { alias: string }) => x.alias === tb.alias)}`)
     out.set(tb.alias, {
       alias: tb.alias,
       // who only reads the model does not read its tables: said so, not «not available»
@@ -112,13 +120,12 @@ const views = computed(() => {
       // a datasource the person does not read: the columns the model itself names (joins, attributes)
       columns: (ds?.columns ?? namedColumns(tb.alias).map((name) => ({ name, dtype: '' })))
         .map((c) => ({ name: c.name, dtype: c.dtype, used: attributesOfColumn(props.model, tb.alias, c.name), isDate: isDateType(c.dtype) })),
-      problems: n ?? 0,
-      warning: (props.keyWarnings[tb.alias] ?? []).map(warningText).join(' '),
-      selected: props.selection?.kind === 'table' && props.selection.key === tb.alias,
     })
   }
   return out
 })
+const problemsOf = (alias: string) => counts.value.get(props.model.facts?.alias === alias ? 'facts:'
+  : `tables:${(props.model.tables ?? []).findIndex((x: { alias: string }) => x.alias === alias)}`) ?? 0
 
 // ── the drawing ──────────────────────────────────────────────────────────────
 
@@ -133,21 +140,37 @@ function scrolled(alias: string, top: number) {
   if (first) scrolls.set(alias, first)
   else scrolls.delete(alias)
   updateNodeInternals([alias])
+  thread.rowsMoved()
+  light.dim()
 }
 /** Its columns in sight: a thread to one that is not ends at the card's head. */
 const columnsInSight = (alias: string) => shownColumns(alias).filter((_, i, all) => rowFrom(i, all.length, scrolls.get(alias) ?? 0))
+/** The card scrolled to a column of its own; done once it is there. */
+function showRow(table: string, column: string, smooth: boolean): Promise<void> {
+  const body = nodeEls([table])[0]?.querySelector('.smn-body')
+  const at = shownColumns(table).indexOf(column)
+  if (!body || at < 0) return Promise.resolve()
+  body.scrollTo({ top: scrollToRow(at), behavior: smooth ? 'smooth' : 'instant' })
+  if (!smooth) return Promise.resolve()
+  // still for a moment is there, or was there already: how long a browser scrolls is its own affair
+  return new Promise((there) => {
+    const over = new AbortController()
+    const end = () => { over.abort(); clearTimeout(timer); there() }
+    let timer = setTimeout(end, 150)
+    body.addEventListener('scroll', () => { clearTimeout(timer); timer = setTimeout(end, 150) }, { passive: true, signal: over.signal })
+    body.addEventListener('scrollend', end, { signal: over.signal })
+  })
+}
 /** The cards of a join scrolled to a pair of its keys: to that one when it was pointed at, else to the first
  * where none is in sight. */
 function showKeys(alias: string, pair: number | null, smooth: boolean) {
   const join = tablesOf(props.model).find((x) => x.alias === alias)?.join
   if (!join) return
   for (const [table, side] of [[join.from, 0], [alias, 1]] as const) {
-    const all = shownColumns(table)
     const inSight = new Set(columnsInSight(table))
     const keys = join.on.map((p) => p[side])
     if (pair === null ? keys.some((c) => inSight.has(c)) : inSight.has(keys[pair] ?? '')) continue
-    const at = all.indexOf(keys[pair ?? 0] ?? '')
-    if (at >= 0) nodeEls([table])[0]?.querySelector('.smn-body')?.scrollTo({ top: scrollToRow(at), behavior: smooth ? 'smooth' : 'instant' })
+    showRow(table, keys[pair ?? 0] ?? '', smooth)
   }
 }
 
@@ -157,7 +180,7 @@ const at = computed(() => positionsFor(props.model, heightOf))
 const tableCount = computed(() => drawn().length)
 const shape = computed(() => JSON.stringify([props.editable, drawn().map((x) => [x.alias, at.value[x.alias]?.x, at.value[x.alias]?.y, widthOf(props.model, x.alias), views.value.get(x.alias)?.datasourceName])]))
 const { slideTo, slideNodes, finishSlide, facing, seen, viewTo, stopView, endView, glideView, along, leaving, placed, onceThere, handTakes } = useCardsOnTheirWay({ findNode, getNodes, viewport, setViewport }, root, () => props.model, at)
-onNodeDragStart(handTakes)
+onNodeDragStart(() => { light.drag(true); handTakes() })
 /** `from`: where the cards that are about to slide are seen. */
 const draw = (from?: ReadonlyMap<string, SmPoint>) => drawn().map((x) => ({
   id: x.alias,
@@ -232,17 +255,20 @@ function viewFor(fresh: string[], moved: string[], was: ReadonlyMap<string, SmPo
 }
 
 const MARK = 'color-mix(in srgb, var(--muted) 80%, var(--bg))'
+/** A join that is not on the way of what is chosen. */
+const FAINT = 'color-mix(in srgb, var(--muted) 34%, var(--bg))'
 const badTables = computed(() => {
   const s = new Set<string>()
   ;(props.model.tables ?? []).forEach((x: { alias: string }, i: number) => { if (counts.value.get(`tables:${i}`)) s.add(x.alias) })
   return s
 })
+const path = computed(() => new Set(reads.value?.joins))
 const wholeEdges = computed(() => joinEdges(props.model, facing.value, shownColumns))
 const edges = computed(() => joinEdges(props.model, facing.value, columnsInSight).map((e, i) => {
   // its column is on the card, but scrolled out of sight: it ends at the card's head, drawn lighter
   const aside = e.sourceHandle !== wholeEdges.value[i]!.sourceHandle || e.targetHandle !== wholeEdges.value[i]!.targetHandle
   const on = props.selection?.kind === 'join' && props.selection.key === e.table
-  const classes = [on ? 'sel' : '', badTables.value.has(e.table) ? 'bad' : '', e.many ? 'many' : ''].filter(Boolean).join(' ')
+  const classes = [on ? 'sel' : '', badTables.value.has(e.table) ? 'bad' : '', props.keyWarnings[e.table]?.length ? 'warn' : '', e.many ? 'many' : ''].filter(Boolean).join(' ')
   return {
     id: e.id,
     source: e.source,
@@ -252,13 +278,13 @@ const edges = computed(() => joinEdges(props.model, facing.value, columnsInSight
     selectable: true,
     focusable: true,
     ariaLabel: t(e.many ? 'semanticDesigner.edgeLabelMany' : 'semanticDesigner.edgeLabel', { join: e.label }),
-    class: aside ? `${classes} aside` : classes,
+    class: [classes, aside ? 'aside' : '', path.value.has(e.table) ? 'path' : ''].filter(Boolean).join(' '),
     // a many-to-many join is drawn thicker, with the infinity mark on it;
     // always named, empty when it is not: Vue Flow keeps a label an updated edge no longer mentions
     label: e.many ? '∞' : '',
     labelShowBg: e.many,
     ...(e.many ? { labelBgPadding: [3, 1] as [number, number], labelBgBorderRadius: 6 } : {}),
-    markerEnd: { type: MarkerType.ArrowClosed, color: on ? 'var(--accent)' : MARK, width: 16, height: 16 },
+    markerEnd: { type: MarkerType.ArrowClosed, color: on || path.value.has(e.table) ? 'var(--accent)' : path.value.size ? FAINT : MARK, width: 16, height: 16 },
   }
 }))
 
@@ -283,6 +309,33 @@ function fitAsked() {
 let fitted = !!props.view
 onNodesInitialized(() => { if (!fitted && getNodes.value.length) { fitted = true; void fit() } })
 onBeforeUnmount(() => { endView(); if (fitted) emit('view', { ...viewport.value }) })
+
+// ── what the element chosen reads ────────────────────────────────────────────
+
+const light = useReadsLight(root, {
+  model: () => props.model,
+  selection: () => props.selection,
+  reads: () => reads.value,
+  edges: () => wholeEdges.value,
+  show: showReads,
+  onceThere,
+})
+/** Each card scrolled to the first of its columns that is read, when it is out of sight; and the view goes to
+ * them, with the way to the facts, when not one of their cards is in it. */
+async function showReads({ columns, joins }: SmReads, smooth: boolean) {
+  const cards = [...columns.keys()].filter((a) => views.value.has(a))
+  const box = root.value?.getBoundingClientRect()
+  const middle = (alias: string) => { const b = boxOf(alias); return { ...b, x: b.x + b.width / 2, width: 0 } }
+  if (box && cards.length && !cards.some((a) => boxesInView([middle(a)], viewport.value, box))) {
+    const step = viewTo([...new Set([...cards, ...joins, ...(joins.length ? [props.model.facts?.alias] : [])])].filter((a) => views.value.has(a)).map(boxOf))
+    if (step && smooth) glideView(step)
+    else if (step) { stopView(); step(1) }
+  }
+  await Promise.all(cards.map((alias) => {
+    const first = [...columns.get(alias)!.keys()].find((c) => shownColumns(alias).includes(c))
+    return first && !columnsInSight(alias).includes(first) ? showRow(alias, first, smooth) : undefined
+  }))
+}
 
 // ── selection ────────────────────────────────────────────────────────────────
 
@@ -339,7 +392,7 @@ function moved(at: Record<string, SmPoint>) {
   }
   emit('layout', next)
 }
-onNodeDragStop(({ node }) => moved({ [node.id]: node.position }))
+onNodeDragStop(({ node }) => { light.drag(false); moved({ [node.id]: node.position }) })
 // a selected card moved with the arrow keys (Vue Flow's own keys): a move like a drag's, not lost at the next drawing
 onNodesChange((changes) => {
   if (!props.editable) return
@@ -366,6 +419,7 @@ function resized(alias: string, width: number) {
 
 function arrange() {
   if (!props.editable) return
+  light.stop()
   const to = autoLayout(props.model, heightOf)
   const boxes = getNodes.value.filter((n) => to[n.id]).map((n) => ({ id: n.id, ...to[n.id]!, width: n.dimensions.width, height: n.dimensions.height }))
   const slides = !!motionPress() && boxes.length > 0
@@ -397,7 +451,7 @@ async function link(from: { table: string, column: string }, to: { table: string
     showKeys(made, null, false)
     const edge = edges.value.find((e) => edgeTable(e.id) === made)
     // the join is chosen, so already in the accent: a light of the same colour would not be seen on it
-    if (edge) lightEdge(root.value, edge, 'color-mix(in srgb, var(--accent) 25%, var(--text))')
+    if (edge) lightEdge(root.value, edge, LIGHT)
   }))
 }
 
@@ -406,8 +460,18 @@ const inSight = (c: Connection) => {
   const column = parseHandle(c.targetHandle)?.column
   return column == null || columnsInSight(c.target).includes(column)
 }
+const thread = useJoinThread(flow, root, {
+  model: () => props.model,
+  begin: () => { menuOpen.value = false; light.stop(); handTakes() },
+  link: (from, to) => void link(from, to),
+})
+/** What is aimed at keeps its size when the canvas is seen from afar. */
+const near = computed(() => Math.round(Math.min(2.6, Math.max(1, 0.95 / viewport.value.zoom)) * 10) / 10)
+/** Said on the row pointed at alone: on the canvas, a step of the zoom would have the style of every card worked out again. */
+const nearRow = (e: PointerEvent) => (e.target as Element).closest<HTMLElement>('.col.ed')?.style.setProperty('--near', String(near.value))
+// two handles clicked one after the other; one pulled is the thread's, which knows the row it was let go on
 onConnect((c: Connection) => {
-  if (!props.editable) return
+  if (!props.editable || thread.pressed()) return
   const a = parseHandle(c.sourceHandle)
   const b = parseHandle(c.targetHandle)
   if (!a?.column || !b?.column) { toast.error(t('semanticDesigner.connectColumns')); return }
@@ -517,6 +581,10 @@ function joinMenu(alias: string, column: string, el: HTMLElement) {
 
 provide(SM_CANVAS_VIEW, {
   node: (alias) => views.value.get(alias),
+  selected: (alias) => props.selection?.kind === 'table' && props.selection.key === alias,
+  turns: (alias) => reads.value?.columns.get(alias),
+  problems: problemsOf,
+  warning: (alias) => (props.keyWarnings[alias] ?? []).map(warningText).join(' '),
   editable: () => props.editable,
   addAttribute: addColumnAttribute,
   measureMenu,
@@ -535,8 +603,8 @@ defineExpose({ fit })
 
 <template>
   <div
-    ref="root" class="smc" :class="{ over: over || (!!draggedDatasource && editable) }" @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop"
-    @keydown="onKeyDown" @wheel.capture.passive="stopView" @pointerdown.capture="stopView"
+    ref="root" class="smc" :class="{ over: over || (!!draggedDatasource && editable) }" :data-tracing="path.size ? '' : undefined" :data-hand="light.hand.value ? '' : undefined" @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop"
+    @keydown="onKeyDown" @wheel.capture.passive="stopView" @pointerdown.capture="stopView" @pointerover.passive="nearRow"
   >
     <VueFlow
       :id="FLOW_ID"
@@ -551,7 +619,7 @@ defineExpose({ fit })
       :selection-key-code="null"
       :multi-selection-key-code="null"
       :zoom-on-double-click="false"
-      :connection-radius="28"
+      :connection-radius="0"
       :is-valid-connection="inSight"
       :default-viewport="view ?? undefined"
       :min-zoom="0.2"
@@ -563,7 +631,9 @@ defineExpose({ fit })
       </template>
       <template #zoom-pane>
         <SmDropGhost ref="ghost" />
+        <SmJoinThread v-if="editable" :thread="thread" :near="near" />
       </template>
+      <template #connection-line />
       <Background :gap="17" :size="1.1" />
     </VueFlow>
 
@@ -641,7 +711,13 @@ defineExpose({ fit })
 .smc :deep(.vue-flow__node-sm) { height: auto !important; }
 .smc :deep(.vue-flow__node:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
 .smc :deep(.vue-flow__edge .vue-flow__edge-path) { stroke: var(--sm-edge); stroke-width: 1.5; transition: stroke var(--dur-hover); }
+/* its key repeats: the triangle on the card says it in words */
+.smc :deep(.vue-flow__edge.warn .vue-flow__edge-path) { stroke: var(--warning); }
 @media (hover: hover) and (pointer: fine) { .smc :deep(.vue-flow__edge:hover .vue-flow__edge-path) { stroke: var(--accent); } }
+/* the way from what is chosen to the facts, and the other joins behind it: in colour alone (each is as large as
+   the canvas: an opacity of its own would be a layer each) */
+.smc[data-tracing] :deep(.vue-flow__edge:not(.path):not(.bad)) { --sm-edge: color-mix(in srgb, var(--muted) 34%, var(--bg)); }
+.smc :deep(.vue-flow__edge.path .vue-flow__edge-path) { stroke: var(--accent); stroke-width: 2; }
 .smc :deep(.vue-flow__edge.sel .vue-flow__edge-path), .smc :deep(.vue-flow__edge.selected .vue-flow__edge-path) { stroke: var(--accent); stroke-width: 2.6; }
 .smc :deep(.vue-flow__edge.bad .vue-flow__edge-path) { stroke: var(--danger); }
 .smc :deep(.vue-flow__edge.many .vue-flow__edge-path) { stroke-width: 3.5; }
@@ -653,5 +729,4 @@ defineExpose({ fit })
 /* after the rules above, which would thin a many-to-many edge back to 2.6 when it is selected or has the focus */
 .smc :deep(.vue-flow__edge.many .vue-flow__edge-path), .smc :deep(.vue-flow__edge.many:focus-visible .vue-flow__edge-path) { stroke-width: 3.5; }
 .smc :deep(.vue-flow__edge.many.sel .vue-flow__edge-path), .smc :deep(.vue-flow__edge.many.selected .vue-flow__edge-path) { stroke-width: 4; }
-.smc :deep(.vue-flow__connection-path) { stroke: var(--accent); stroke-width: 1.8; stroke-dasharray: 5 4; }
 </style>

@@ -159,7 +159,7 @@ function followRemoval(e: MouseEvent) {
             <CircleAlert v-if="badge('aggregates', i).length" :size="13" class="badge" />
           </div>
           <button v-if="editable" type="button" class="ico" :aria-label="$t('semanticDesigner.removeAggregate') + ': ' + a.name" @click="dropAggregate(i)"><X :size="13" /></button>
-          <p class="state muted">{{ stateText(a) }}</p>
+          <p v-news="stateText(a)" class="state muted">{{ stateText(a) }}</p>
           <p v-for="(p, j) in badge('aggregates', i)" :key="j" class="bad" role="alert">{{ p.message }}</p>
         </li>
       </ul>

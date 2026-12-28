@@ -17,5 +17,6 @@ import read from '~/i18n/locales/fr.read'
 import code from '~/i18n/locales/fr.code'
 import pick from '~/i18n/locales/fr.pick'
 import smask from '~/i18n/locales/fr.smask'
+import smcanvas from '~/i18n/locales/fr.smcanvas'
 
-export default { ...base, ...gen, ...shell, ...explore, ...canvas, ...grid, ...board, ...lineage, ...assist, ...camera, ...ribbon, ...work, ...panels, ...view, ...week, ...read, ...code, ...pick, ...smask }
+export default { ...base, ...gen, ...shell, ...explore, ...canvas, ...grid, ...board, ...lineage, ...assist, ...camera, ...ribbon, ...work, ...panels, ...view, ...week, ...read, ...code, ...pick, ...smask, ...smcanvas }

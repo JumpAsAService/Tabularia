@@ -10,7 +10,7 @@ register('./alias-hooks.mjs', import.meta.url)
 const D = await import('../composables/semanticDatasets.ts')
 const { fieldOnTile, newTile } = await import('../composables/dashboardDesignModel.ts')
 const { emptyDefinition, problemsOf, totalChoices } = await import('../composables/reportDesignModel.ts')
-const { emptyQuestion, placeField } = await import('../composables/semanticDesign.ts')
+const { emptyQuestion, placeField, placeHierarchy } = await import('../composables/semanticDesign.ts')
 
 const attr = (name, type = 'string') => ({ name, type, model: { role: 'attribute' } })
 const measure = (name, reagg, type = 'float') => ({ name, type, model: { role: 'measure', reagg } })
@@ -143,6 +143,12 @@ test('a name in another script still tells two datasets apart, the same way each
   assert.equal(a, D.nameOfQuestion(source(['地域'], ['売上']), []))
   assert.notEqual(D.nameOfQuestion(source(['地域'], ['売上']), []), 'model') // and it is not the name of a dataset with no attributes
   assert.doesNotMatch(D.nameOfQuestion(source(['地域'], ['売上']), []), /_total$/)
+})
+
+test('a hierarchy in the wells is its first level in the dataset, and nothing that was opened', () => {
+  const model = { attributes: [{ name: 'Area', table: 'f', column: 'a' }, { name: 'Town', table: 'f', column: 't' }], measures: [{ name: 'Count', expression: 'COUNT()' }], hierarchies: [{ name: 'Places', levels: ['Area', 'Town'] }] }
+  const q = placeHierarchy({ ...emptyQuestion(), values: ['Count'] }, model, 'Places')
+  assert.deepEqual(D.sourceOfQuestion(7, q, model, () => 'Utf8'), { kind: 'semantic_model', model_id: 7, attributes: ['Area'], measures: ['Count'] })
 })
 
 test('a dataset is found again only when its calculated fields are the same too', () => {

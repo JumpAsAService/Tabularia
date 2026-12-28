@@ -70,9 +70,12 @@ test('the drawing is for the eye, the list for a screen reader; the version is o
   assert.match(path, /class="draw" aria-hidden="true"/)
   const panel = read('components/semantic/SmQuestion.vue')
   assert.match(panel, /class="mode" role="radiogroup" data-ask-version/)
-  assert.match(panel, /<SmAnswerPath v-if="answer\.path\?\.length"/)
+  assert.match(panel, /<SmAnswerPath v-if="read\.path\?\.length"/)
+  // the rows opened last have a path of their own, and it says whose it is
+  assert.match(panel, /const read = computed\(\(\) => opened\.value\?\.answer \?\? props\.answer\)/)
+  assert.match(panel, /v-if="readOf"[^>]*data-chain-of/)
   // with no path (the draft) what ran is there at once, not one more press away
-  assert.match(panel, /<details v-if="chainText" :open="!answer\.path\?\.length" @toggle=/)
+  assert.match(panel, /<details v-if="chainText" :open="!read\.path\?\.length" @toggle=/)
 })
 
 test('the steps of an answer do not take its room', () => {

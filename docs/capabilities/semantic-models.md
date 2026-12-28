@@ -290,12 +290,18 @@ Rows or in Columns, and the sort can only name attributes of the Rows. The limit
 the grid.
 
 **Hierarchies.** The list has a **Hierarchies** group: drag one to Rows (or use its plus button, or
-Enter): its first level goes there, even a hidden one. A value of that column is a button: a click
-keeps that value and shows the next level in its place, and the path above the answer (*All › 2025
-› 2*) goes back to any step. The clicked values are filters of the path, apart from the filters you
-add yourself. The last level goes no further, and a level of a date works like any other.
+Enter): its first level goes there, even a hidden one. In the answer a value of that level opens: a
+click (or the right arrow) shows the rows of the next level under it, a step in, and the row stays where
+it is with its own numbers; another click (or the left arrow) closes it. Open as many as you like, each
+level opens the next, and **Close all** closes them together. The numbers of the rows under a value are
+asked of the engine, never added up in the page, so averages and distinct counts are right at every
+level. A share (`PERCENT`) is of the value opened; a `TOTAL([Revenue])` there is the total of that
+value, not of the whole question, and a line under the rows says so. With another attribute in Rows,
+the rows under a value keep the one of their row. Change a filter, a measure, a column or the sort,
+and what is open stays open. The last level goes no further, and a level of a date works like any
+other.
 Every date comes with its hierarchy, year › month › day, named as the date: drag it to Rows and
-click a year to see its months, a month to see its days. For a date added before this, the
+open a year to see its months, a month to see its days. For a date added before this, the
 inspector of the attribute has **Add its hierarchy**.
 
 It asks **the draft as it was saved**, so an edit is tried before it is published, and it says

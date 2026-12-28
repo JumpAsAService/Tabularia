@@ -53,7 +53,7 @@ const isParam = (text: string) => PARAM.test(text.trim())
 
 /** The source `{kind: 'semantic_model', …}` of the question the wells make: the same filters and sort as asking the model, the
  *  parameters' `{name}` written as they are (a filter takes a value from the dashboard's or the report's parameters). A hierarchy
- *  drilled in the wells is its steps as filters, as when asking. No columns: a matrix is the element's. */
+ *  of the wells is its first level. No columns: a matrix is the element's. */
 export function sourceOfQuestion(
   modelId: number, q: PanelQuestion, model: SmModel, columnType: (alias: string, column: string) => string | undefined,
 ): ModelSource {

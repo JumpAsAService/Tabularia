@@ -76,6 +76,27 @@ export function followsSort(model: SmModel, name: string, seen: Set<string> = ne
   }
   return false
 }
+
+/** Whether a measure holds a total of a group wider than `levels` (`TOTAL(m)`, or a TOTAL or a PERCENT whose names leave one of
+ *  them out; in its formula, or in a measure it names). Under an opened value the engine is asked for that value alone, and such
+ *  a total is of its rows: the one of the whole question is not known there. */
+export function totalsBeyond(model: SmModel, name: string, levels: string[], seen: Set<string> = new Set()): boolean {
+  if (seen.has(name)) return false
+  seen.add(name)
+  const toks = highlightTokens(measuresOf(model).find((x) => x.name === name)?.expression ?? '').filter((t) => t.kind !== 'space')
+  return toks.some((t, i) => {
+    if (t.kind === 'field') return t.text.endsWith(']') && totalsBeyond(model, t.text.slice(1, -1).replaceAll(']]', ']'), levels, seen)
+    const fn = t.kind === 'fn' ? t.text.toUpperCase() : ''
+    if (fn !== 'TOTAL' && fn !== 'PERCENT') return false
+    const named: string[] = []
+    for (let j = i + 1, deep = 0; j < toks.length; j++) {
+      if (toks[j]!.text === '(') deep++
+      else if (toks[j]!.text === ')' && --deep === 0) break
+      else if (toks[j]!.kind === 'str' && deep === 1) named.push(toks[j]!.text.slice(1, -1).replaceAll('""', '"'))
+    }
+    return fn === 'PERCENT' && !named.length ? false : levels.some((l) => !named.includes(l))
+  })
+}
 export const hierarchiesOf = (m: SmModel): SmHierarchy[] => list(m, 'hierarchies')
 export const rowRulesOf = (m: SmModel): SmRowRule[] => list(m, 'row_rules')
 export const aggregatesOf = (m: SmModel): SmAggregate[] => list(m, 'aggregates')
@@ -872,13 +893,11 @@ export function splitValues(text: string): string[] {
 /** A filter of the panel: what is typed, not yet what is sent. */
 export interface PanelFilter { attribute: string, op: SemanticFilter['op'], text: string, to?: string }
 
-/** What a drill step remembers of the value clicked: the cell as the answer gave it. */
+/** A value of an attribute as an answer gives it. */
 export type DrillValue = string | number | boolean | null
-/** A step down a hierarchy: the level that was open and the value of it that was chosen. */
-export interface DrillStep { level: string, value: DrillValue }
-/** A hierarchy added to the rows: `level` is the level the rows show now (the one after the steps in
- * `path`), and each step of `path` is a filter `level = value` the question asks besides the person's own. */
-export interface PanelDrill { hierarchy: string, level: string, path: DrillStep[] }
+/** A hierarchy added to the rows: `level` is its first level, which is the row. What is opened under the values of it belongs to
+ * the answer on screen (composables/semanticTree.ts), not to the question: a dataset made of the question knows nothing of it. */
+export interface PanelDrill { hierarchy: string, level: string }
 
 /** The question the panel makes. */
 export interface PanelQuestion {
@@ -890,7 +909,7 @@ export interface PanelQuestion {
   columns: string[]
   filters: PanelFilter[]
   sort: { by: string, direction: 'asc' | 'desc' } | null
-  /** the hierarchies added to the rows, each at the level it is drilled to */
+  /** which hierarchy is in which row */
   drills: PanelDrill[]
 }
 
@@ -935,10 +954,7 @@ export function pruneQuestion(q: PanelQuestion, m: SmModel): PanelQuestion {
   const values = q.values.filter((x) => measures.has(x))
   const columns = q.columns.filter((a) => attrs.has(a) && !rows.includes(a))
   const filters = q.filters.filter((f) => attrs.has(f.attribute))
-  const drills = q.drills.filter((d) => {
-    const levels = hierarchyLevels(m, d.hierarchy)
-    return rows.includes(d.level) && levels[d.path.length] === d.level && d.path.every((s, i) => s.level === levels[i])
-  })
+  const drills = q.drills.filter((d) => rows.includes(d.level) && hierarchyLevels(m, d.hierarchy)[0] === d.level)
   const sorts = (n: string) => rows.includes(n) || (!columns.length && values.includes(n))
   const sort = q.sort && sorts(q.sort.by) ? q.sort : null
   const same = rows.length === q.rows.length && values.length === q.values.length && columns.length === q.columns.length
@@ -946,65 +962,26 @@ export function pruneQuestion(q: PanelQuestion, m: SmModel): PanelQuestion {
   return same ? q : { rows, values, columns, filters, sort, drills }
 }
 
-// ── hierarchies in the question: drilling down ───────────────────────────────
+// ── hierarchies in the question ──────────────────────────────────────────────
 
 export const hierarchyLevels = (m: SmModel, name: string): string[] => hierarchiesOf(m).find((h) => h.name === name)?.levels ?? []
 
-/** The hierarchy that shows `row` as its current level, if the rows have one. */
+/** The hierarchy that is in `row`, if one is. */
 export const drillAt = (q: PanelQuestion, row: string): PanelDrill | undefined => q.drills.find((d) => d.level === row)
 
-/** Whether a click on a value of the column `row` goes down: it is a hierarchy's level and not its last. */
-export function canDrillDown(q: PanelQuestion, m: SmModel, row: string): boolean {
-  const d = drillAt(q, row)
-  return !!d && d.path.length + 1 < hierarchyLevels(m, d.hierarchy).length
-}
-
-/** Adds a hierarchy to the rows at its first level, drilled to nothing (the first level of another
- * hierarchy, or the hierarchy itself again, is replaced: a row shows one level of one hierarchy). */
+/** Adds a hierarchy to the rows at its first level (the first level of another hierarchy is replaced: a row is of one hierarchy).
+ * The one that is there already stays where it is. */
 export function placeHierarchy(q: PanelQuestion, m: SmModel, name: string, at?: number): PanelQuestion {
   const first = hierarchyLevels(m, name)[0]
   if (!first) return q
   const again = q.drills.find((d) => d.hierarchy === name)
+  if (again?.level === first && at === undefined) return q
   const base: PanelQuestion = {
     ...q, rows: again ? q.rows.filter((r) => r !== again.level) : q.rows,
     drills: q.drills.filter((d) => d.hierarchy !== name && d.level !== first),
   }
   const placed = placeField(base, 'rows', first, again && at === undefined ? Math.min(q.rows.indexOf(again.level), base.rows.length) : at)
-  return { ...placed, drills: [...placed.drills, { hierarchy: name, level: first, path: [] }] }
-}
-
-/** Shows another level of a drilled hierarchy in the place of the one on screen, with the steps of `path`. */
-function showLevel(q: PanelQuestion, m: SmModel, d: PanelDrill, path: DrillStep[]): PanelQuestion {
-  const next = hierarchyLevels(m, d.hierarchy)[path.length]
-  const at = q.rows.indexOf(d.level)
-  if (!next || at < 0) return q
-  const rows = q.rows.map((r) => (r === d.level ? next : r)).filter((r, i) => r !== next || i === at)
-  return {
-    ...q, rows, columns: q.columns.filter((c) => c !== next),
-    sort: q.sort && q.sort.by === d.level ? { ...q.sort, by: next } : q.sort,
-    drills: q.drills.filter((x) => x === d || x.level !== next).map((x) => (x === d ? { ...d, level: next, path } : x)),
-  }
-}
-
-/** A click on `value` in the column of a drilled level: the filter `level = value`, and the next level in its place. */
-export function drillDown(q: PanelQuestion, m: SmModel, row: string, value: DrillValue): PanelQuestion {
-  const d = drillAt(q, row)
-  if (!d || !canDrillDown(q, m, row)) return q
-  return showLevel(q, m, d, [...d.path, { level: row, value }])
-}
-
-/** Back to `depth` steps (0: the top level, nothing chosen): the filters of the steps below go, that level is shown again. */
-export function drillTo(q: PanelQuestion, m: SmModel, hierarchy: string, depth: number): PanelQuestion {
-  const d = q.drills.find((x) => x.hierarchy === hierarchy)
-  if (!d || depth < 0 || depth >= d.path.length) return q
-  return showLevel(q, m, d, d.path.slice(0, depth))
-}
-
-/** The path above the answer, one list for each drilled hierarchy: «All» and a step for each value chosen; the
- * last item is where the rows are now (not a button), the ones before it go back. */
-export interface DrillCrumb { depth: number, value?: DrillValue, level?: string }
-export function drillTrail(d: PanelDrill): DrillCrumb[] {
-  return [{ depth: 0 }, ...d.path.map((s, i) => ({ depth: i + 1, value: s.value, level: s.level }))]
+  return { ...placed, drills: [...placed.drills, { hierarchy: name, level: first }] }
 }
 
 /** Columns spread the values of a measure: with columns and no measure there is nothing to ask. */
@@ -1021,6 +998,14 @@ export function readyFilters(q: PanelQuestion): PanelFilter[] {
   })
 }
 
+/** The filter that keeps one value an answer gave, as the answer gave it: a NULL has its own operator, a number written as text is
+ * sent as the number it is. */
+export function valueFilter(m: SmModel, attribute: string, value: DrillValue, columnType: (alias: string, column: string) => string | undefined): SemanticFilter {
+  if (value === null) return { attribute, op: 'is_null' }
+  const kind = attributeKind(m, attribute, columnType)
+  return { attribute, op: '=', value: typeof value === 'string' && (kind === 'number' || kind === 'boolean') ? coerceValue(value, kind) ?? value : value }
+}
+
 /** The body of the question the panel makes, over the draft or the published version. */
 export function buildAsk(
   q: PanelQuestion, m: SmModel, columnType: (alias: string, column: string) => string | undefined,
@@ -1035,15 +1020,6 @@ export function buildAsk(
     else if (n === 1) filters.push({ attribute: f.attribute, op: f.op, value: one(f.text) })
     else if (n === 2) filters.push({ attribute: f.attribute, op: f.op, values: [one(f.text), one(f.to ?? '')] })
     else filters.push({ attribute: f.attribute, op: f.op, values: splitValues(f.text).map(one) })
-  }
-  // the steps of a drilled hierarchy are filters of their own, after the person's
-  for (const d of q.drills ?? []) {
-    for (const step of d.path) {
-      if (step.value === null) { filters.push({ attribute: step.level, op: 'is_null' }); continue }
-      const kind = attributeKind(m, step.level, columnType)
-      const v = typeof step.value === 'string' && (kind === 'number' || kind === 'boolean') ? coerceValue(step.value, kind) ?? step.value : step.value
-      filters.push({ attribute: step.level, op: '=', value: v })
-    }
   }
   // with columns the answer is sorted by the rows' attributes only
   const columns = q.columns ?? []
@@ -1354,7 +1330,7 @@ export function hierarchyRenameOf(was: SmModel, now: SmModel): { from: string, t
   return null
 }
 
-/** The question after a hierarchy was renamed: the drill down it keeps its path. */
+/** The question after a hierarchy was renamed: it stays in its row. */
 export function renameHierarchyInQuestion(q: PanelQuestion, from: string, to: string): PanelQuestion {
   if (!q.drills.some((d) => d.hierarchy === from)) return q
   return { ...q, drills: q.drills.map((d) => (d.hierarchy === from ? { ...d, hierarchy: to } : d)) }
@@ -1368,6 +1344,6 @@ export function renameInQuestion(q: PanelQuestion, from: string, to: string): Pa
     rows: q.rows.map(r), values: q.values.map(r), columns: q.columns.map(r),
     filters: q.filters.map((f) => ({ ...f, attribute: r(f.attribute) })),
     sort: q.sort ? { ...q.sort, by: r(q.sort.by) } : null,
-    drills: q.drills.map((d) => ({ ...d, level: r(d.level), path: d.path.map((s) => ({ ...s, level: r(s.level) })) })),
+    drills: q.drills.map((d) => ({ ...d, level: r(d.level) })),
   }
 }

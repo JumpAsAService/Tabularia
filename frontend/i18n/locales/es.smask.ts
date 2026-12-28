@@ -16,5 +16,18 @@ export default {
     path_lighter: 'Se leyó la tabla materializada: para esta pregunta pesa menos que «{name}».',
     path_chosen: 'Se leyó la tabla materializada.',
     path_alone: 'Se leyó la tabla materializada: ningún agregado cubre esta pregunta.',
+    // the values of a hierarchy, opened in the answer (components/semantic/SmAnswerTable.vue)
+    openRow: 'Abrir {value}',
+    closeRow: 'Cerrar {value}',
+    closeAll: 'Cerrar todo',
+    rowsUnder: '1 fila bajo {value} | {n} filas bajo {value}',
+    rowFailed: '{value} no se ha abierto.',
+    rowStopped: 'Detenido antes de que llegaran las filas.',
+    rowEmpty: 'Ninguna fila bajo {value}.',
+    rowCut: 'Hay más: se muestran las {n} primeras.',
+    totalUnder: '{names}: bajo un valor abierto, el total es el de sus filas, no el de toda la pregunta.',
+    retry: 'Reintentar',
+    saveToOpen: 'Guarda los cambios para abrir las filas.',
+    chainOf: 'De las filas bajo {value}',
   },
 }

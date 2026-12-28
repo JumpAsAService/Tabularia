@@ -817,7 +817,7 @@ test('a date comes with its hierarchy, year › month › day, and goes with it'
   assert.equal(D.hierarchiesOf(D.addAttribute(full, { table: 'f', column: 'd', dates: true })).length, D.MAX_HIERARCHIES)
 })
 
-test('a hierarchy renamed keeps the drill down it', () => {
+test('a hierarchy renamed stays in its row', () => {
   const m = D.addAttribute(D.setFacts(D.emptyModel(), 1, 'f'), { table: 'f', column: 'order_date', name: 'Day', dates: true })
   const q = D.placeHierarchy(D.emptyQuestion(), m, 'Day')
   const next = D.patchHierarchy(m, 0, { name: 'Calendar' })

@@ -11,6 +11,7 @@ import { useI18n } from 'vue-i18n'
 import { Handle, Position } from '@vue-flow/core'
 import { NodeResizer } from '@vue-flow/node-resizer'
 import { CalendarDays, Check, CircleAlert, Columns3, Hash, Link2, LoaderCircle, Plus, Sigma, Table2, TriangleAlert, Type, X } from 'lucide-vue-next'
+import SmNodeStory from '~/components/semantic/SmNodeStory.vue'
 import { fieldKind } from '~/composables/reportDesignModel'
 import { SM_CANVAS_VIEW, type SmCanvasView } from '~/composables/semanticCanvasView'
 import { handleId } from '~/composables/semanticCanvas'
@@ -20,6 +21,11 @@ const props = defineProps<{ id: string }>()
 const { t } = useI18n()
 const canvas = inject(SM_CANVAS_VIEW) as SmCanvasView
 const v = computed(() => canvas.node(props.id))
+// one by one: a choice, or a check, draws again only the cards it says something new of
+const selected = computed(() => canvas.selected(props.id))
+const turns = computed(() => canvas.turns(props.id))
+const problems = computed(() => canvas.problems(props.id))
+const warning = computed(() => canvas.warning(props.id))
 const editable = computed(() => canvas.editable())
 const kindIcon = (dtype: string) => {
   // a column of a datasource the person does not read has no known type
@@ -39,7 +45,7 @@ const usedText = (names: string[]) => t('semanticDesigner.colUsed', { name: name
   <div
     v-if="v"
     class="smn"
-    :class="{ selected: v.selected, facts: v.isFacts, bad: v.problems > 0, loose: v.loose }"
+    :class="{ selected, facts: v.isFacts, bad: problems > 0, loose: v.loose }"
     :aria-label="t('semanticDesigner.nodeLabel', { alias: v.alias, datasource: v.datasourceName || '…' })"
   >
     <NodeResizer
@@ -49,6 +55,7 @@ const usedText = (names: string[]) => t('semanticDesigner.colUsed', { name: name
     <!-- the card's own handles: where an arc ends when its column is not on the card -->
     <Handle :id="handleId('l')" type="source" :position="Position.Left" class="own" :connectable="false" />
     <Handle :id="handleId('r')" type="source" :position="Position.Right" class="own" :connectable="false" />
+    <SmNodeStory :id="id" />
 
     <div class="smn-head">
       <Table2 :size="14" class="ic" aria-hidden="true" />
@@ -56,10 +63,10 @@ const usedText = (names: string[]) => t('semanticDesigner.colUsed', { name: name
       <span class="grow" />
       <span v-if="v.isFacts" class="tag">{{ t('semanticDesigner.facts') }}</span>
       <span
-        v-if="v.problems > 0" class="pb" role="img" :title="t('semanticDesigner.nodeProblems', { n: v.problems }, v.problems)"
-        :aria-label="t('semanticDesigner.nodeProblems', { n: v.problems }, v.problems)"
+        v-if="problems > 0" class="pb" role="img" :title="t('semanticDesigner.nodeProblems', { n: problems }, problems)"
+        :aria-label="t('semanticDesigner.nodeProblems', { n: problems }, problems)"
       ><CircleAlert :size="13" /></span>
-      <span v-if="v.warning" class="wb" role="img" :title="v.warning" :aria-label="v.warning"><TriangleAlert :size="13" /></span>
+      <span v-if="warning" class="wb" role="img" :title="warning" :aria-label="warning"><TriangleAlert :size="13" /></span>
       <button
         v-if="v.loose && editable" type="button" class="rm nodrag nokey" :title="t('semanticDesigner.looseRemove')"
         :aria-label="`${t('semanticDesigner.looseRemove')}: ${v.alias}`" @click.stop="canvas.removeLoose(v.alias)"
@@ -72,7 +79,7 @@ const usedText = (names: string[]) => t('semanticDesigner.colUsed', { name: name
     <div class="smn-body nowheel" @scroll.passive="onScroll">
       <p v-if="v.loading" class="note"><LoaderCircle :size="12" class="spin" aria-hidden="true" /> {{ t('semanticDesigner.loadingColumns') }}</p>
       <p v-else-if="!v.columns.length" class="note">{{ v.gone ? t('semanticDesigner.datasourceGone') : t('semanticDesigner.noColumnsYet') }}</p>
-      <div v-for="c in v.columns" :key="c.name" class="col" :class="{ used: c.used.length > 0, ed: editable }">
+      <div v-for="c in v.columns" :key="c.name" :data-column="c.name" class="col" :class="{ used: c.used.length > 0, ed: editable, read: turns?.has(c.name) }" :style="turns?.has(c.name) ? { '--turn': turns.get(c.name) } : undefined">
         <Handle :id="handleId('l', c.name)" type="source" :position="Position.Left" :connectable="editable" />
         <component :is="kindIcon(c.dtype)" :size="12" class="kic" aria-hidden="true" />
         <span class="nm" :title="c.dtype ? `${c.name} · ${c.dtype}` : c.name">{{ c.name }}</span>
@@ -122,6 +129,14 @@ const usedText = (names: string[]) => t('semanticDesigner.colUsed', { name: name
    drawn over anything else, whatever the width: the type, the mark and the buttons keep their size. */
 .col { position: relative; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 16px; box-sizing: border-box; min-width: 0; }
 .col:hover, .col:focus-within { background: var(--row-hover); }
+/* a column the element chosen reads: behind its words, from their side, one after the other */
+.col { isolation: isolate; }
+.col::before { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: color-mix(in srgb, var(--accent) 17%, transparent); box-shadow: inset 2px 0 0 var(--accent); opacity: 0; transition: opacity var(--dur-hover) ease-out; }
+.col.read::before { opacity: 1; transition: none; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-hand] .col.read::before { animation: sm-read 180ms var(--ease-out) calc(min(var(--turn), 5) * 40ms) backwards; }
+}
+@keyframes sm-read { from { clip-path: inset(0 100% 0 0); } }
 .kic { color: var(--muted); flex: none; }
 .nm { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; }
 .ty { flex: none; font-size: 10.5px; color: var(--muted); max-width: 84px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -138,15 +153,24 @@ const usedText = (names: string[]) => t('semanticDesigner.colUsed', { name: name
 .acts button:hover { color: var(--text); background: var(--panel-2); box-shadow: none; }
 .acts button:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 /* the handles sit inside the card: its body scrolls, and a scrolling body clips what sticks out of it */
-.smn :deep(.vue-flow__handle) { width: 9px; height: 9px; min-width: 0; min-height: 0; border: 1px solid var(--edge); background: var(--panel-2); opacity: 0.55; }
+.smn :deep(.vue-flow__handle) { min-width: 0; min-height: 0; }
 .smn :deep(.vue-flow__handle-left) { left: 3px; transform: translate(0, -50%); }
 .smn :deep(.vue-flow__handle-right) { right: 3px; left: auto; transform: translate(0, -50%); }
 .smn :deep(.vue-flow__handle.own) { opacity: 0; pointer-events: none; top: 20px; }
 .smn :deep(.vue-flow__handle-left.own) { left: -4px; transform: translate(0, -50%); }
 .smn :deep(.vue-flow__handle-right.own) { right: -4px; transform: translate(0, -50%); }
-.col:hover :deep(.vue-flow__handle), .col:focus-within :deep(.vue-flow__handle), .smn.selected :deep(.vue-flow__handle) { opacity: 1; }
+/* A row's dot is drawn, and grows, in a copy of itself: the handle's own size and place are what Vue Flow
+   reads. How faint it is is in its colours: there are two to a row, and an opacity each is a picture apart
+   each, put together again whenever something moves on the canvas. */
+.col :deep(.vue-flow__handle) { --dot: 55%; background: none !important; border-color: transparent !important; }
+.col :deep(.vue-flow__handle)::after {
+  content: ''; position: absolute; inset: -2px; border: 2px solid color-mix(in srgb, var(--bg) var(--dot), transparent); border-radius: inherit;
+  background: color-mix(in srgb, var(--accent) var(--dot), transparent) padding-box; transition: scale 0.12s var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) { .col :deep(.vue-flow__handle)::after { transition: none; } }
+.col:hover :deep(.vue-flow__handle), .col:focus-within :deep(.vue-flow__handle), .smn.selected .col :deep(.vue-flow__handle) { --dot: 100%; }
+.smn.selected :deep(.vue-flow__handle.own) { opacity: 1; }
 .col :deep(.vue-flow__handle-right) { cursor: crosshair; }
-.col :deep(.vue-flow__handle.connectingto), .col :deep(.vue-flow__handle.valid) { background: var(--accent); opacity: 1; }
 .col.used .nm { color: var(--text); }
 /* the resizer: only the two side edges, as thin lines that show when pointed at; they sit on the card's edge, outside its handles */
 .smn :deep(.smr-handle), .smn :deep(.smr-line.top), .smn :deep(.smr-line.bottom) { display: none; }

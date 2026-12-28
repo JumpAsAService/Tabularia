@@ -142,8 +142,8 @@ as that, with the division of the language: a zero or NULL denominator gives NUL
 **Example.** Rows `Anno, Regione`: `PERCENT([Ricavi])` is the region's share of its year
 (2025: Nord 150 of 190 = 0.789…); `PERCENT([Ricavi], "Regione")` is the year's share of the region's
 whole history (Nord 2025: 150 of 380). Rows `Regione` alone: the share of the whole (380 of 580).
-With the drill of the designer (a filter `Anno = 2025`, rows `Mese`), the parent is the filtered year, the
-natural reading.
+In the rows the designer opens under a value (rows `Anno, Mese`, a filter `Anno = 2025`), the parent is the
+year opened, the natural reading.
 
 **Compile, costs, refusals.** As `TOTAL` (the same branch; `PERCENT([Ricavi])` and `TOTAL([Ricavi], "Anno")`
 in a question grouped by `Anno, Regione` are one branch). A name that is no attribute of the question: as
@@ -157,9 +157,9 @@ attributes or their date levels). It is how a figure is compared with «everythi
 `Anno = 2026`, `[Ricavi] / UNFILTERED([Ricavi])` is the share of the year in the region's whole history.
 The **row rules are never taken off**: unfiltered is still «what the asker
 may see». A filter on an attribute that is in the grain is kept in the branch anyway (it cannot change
-the cell's value, and keeping it makes the branch smaller). The filters the designer's drill adds are
-ordinary filters and are taken off too: name the attributes (`UNFILTERED([Ricavi], "Regione")`) when only
-some must go; the designer's help says so.
+the cell's value, and keeping it makes the branch smaller). So are the values the designer opens a row
+with: each is an attribute of the question as well as a filter, and is never taken off, only the person's
+own filters are.
 
 **Example.** Rows `Regione`, filter `Anno = 2026`: `Ricavi` 200 / 160, `UNFILTERED([Ricavi])` 380 / 200.
 
@@ -489,8 +489,8 @@ do different things, and only the first reads formulas.
   measure in the list for «looks outside the cell». The reasons are the check's.
 - **Question tab.** A measure refused by the question shows the engine's sentence next to the measure, not
   as a generic error; `RUNNING`/`PREVIOUS` measures have the note «follows the sort»; «Show chain» prints the
-  branches; the drill's help says that the drill's filters count for `UNFILTERED` without names. The
-  `sort_by` attribute's order is the default for its drill.
+  branches. In the rows opened under a value, a `TOTAL` without names is of that value, and a line under them
+  says so. The `sort_by` attribute's order is the default there too.
 - All of it reached with Tab and Enter, Mac and ThinkPad routes, the five languages, Chrome and Firefox
   (the rules of every page).
 

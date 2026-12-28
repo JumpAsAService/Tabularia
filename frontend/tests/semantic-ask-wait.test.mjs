@@ -33,10 +33,23 @@ test('only the pause skips a question that asks for the same: whoever asks for i
 test('«Stop» keeps the answer that was being read and is no error; in the pause it stops nothing on the engine', () => {
   const stop = between(page, 'function stopAsk', '\n}\n')
   assert.doesNotMatch(stop, /answer\.value = |askError/)
-  assert.ok(stop.indexOf('if (!controller) return') < stop.indexOf('api.cancelQuery'))
+  assert.ok(stop.indexOf('if (!controller && !tree.waits.value) return') > 0)
+  assert.ok(stop.indexOf('tree.waits.value) return') < stop.indexOf('halt(version.value)'))
+  assert.match(page, /const halt = [^\n]*api\.cancelQuery\(id, v\)/)
+  // the rows of a value stopped while they came: the answer above them is the right one, and is not said to be the one before
+  // (unless the question had changed already, and was in its pause)
+  assert.match(stop, /tree\.stop\(\)\s+if \(controller \|\| paused\) \{[\s\S]*stopped\.value = true\s+\}/)
   assert.match(panel, /v-if="stopped"[^>]*role="status"[^>]*>[\s\S]{0,80}semanticAsk\.stillBefore/)
 })
 
-test('the chain put away asks nothing', () => {
-  assert.match(between(page, 'function explain', '\n}\n'), /if \(on && !answer\.value\?\.chain\) void ask\(\)/)
+test('the chain put away asks nothing, nor does one that came with its answer', () => {
+  const chain = between(page, 'function askChain', '\n}\n')
+  assert.match(chain, /if \(!wantChain\.value\) return/)
+  assert.match(chain, /answer\.value && !answer\.value\.chain\) void ask\(false, true\)/)
+})
+
+test('the rows of a value are waited for as an answer is: «Stop» after a moment, the seconds when they are slow', () => {
+  assert.match(panel, /const waiting = computed\(\(\) => props\.loading \|\| props\.tree\.waits\.value\)\nwatch\(waiting, /)
+  // but they dim nothing: the rows on screen are right
+  assert.match(panel, /<SmAnswerTable [^>]*:busy="loading"/)
 })

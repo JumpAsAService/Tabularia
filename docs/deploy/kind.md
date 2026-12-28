@@ -1292,8 +1292,9 @@ and see that *Orders* by *Order date.month* adds up to the number of orders in `
 channel, empty where a category was not sold through one; each row's cells, added up, give that
 category's *Revenue* in the question without columns. The date *Order date* came with its
 hierarchy, *Order date* (year › month › day, in the model's **Hierarchies**): drag it from the
-list in the Question tab into **Rows** and click a year in the answer to go down to its months,
-then a month to its days (the path above the answer, *All › 2026 › 3*, goes back up).
+list in the Question tab into **Rows** and click a year in the answer: its months open under it,
+and the year stays where it is with its own number. Click a month for its days, the year again to
+close it; *Revenue* of the months of a year adds up to the year's.
 
 **Days in their order.** Ask *Orders* by *Weekday*: the days come out alphabetically, Friday
 first. Add the attribute `calendar.giorno_settimana` (1 for Monday to 7 for Sunday) as *Weekday

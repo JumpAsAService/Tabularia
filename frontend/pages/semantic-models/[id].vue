@@ -31,7 +31,8 @@ import SemanticPreviewOff from '~/components/semantic/SemanticPreviewOff.vue'
 import { useTrashDays } from '~/composables/useTrash'
 import { dropDatasource, freeSpot, nodeHeight, positionsFor, widthOf } from '~/composables/semanticCanvas'
 import { datasourceDragOf } from '~/composables/semanticDrag'
-import { drillStep } from '~/composables/semanticDrill'
+import { useAnswerTree } from '~/composables/useAnswerTree'
+import type { TreeAsked } from '~/composables/semanticTree'
 import { enterPanel, panelWay, rowKeyOf } from '~/composables/semanticPanel'
 import { byHand, motionPress } from '~/composables/lastPress'
 import { tint } from '~/composables/tint'
@@ -44,7 +45,7 @@ import {
 } from '~/composables/semanticDesign'
 import {
   readableDetail, semanticRunLine, semanticStateKey, useSemanticModels,
-  type SemanticAnswer, type SemanticModelDetail, type SemanticProblem, type SemanticRun, type SemanticVersionListed, type SemanticWarning,
+  type SemanticAnswer, type SemanticAsk, type SemanticModelDetail, type SemanticProblem, type SemanticRun, type SemanticVersionListed, type SemanticWarning,
 } from '~/composables/useSemanticModels'
 import { FIRST_PAUSE_MS, nextPause } from '~/composables/waits'
 import ExpandBody from '~/components/ui/ExpandBody.vue'
@@ -60,6 +61,8 @@ import SmModelParts from '~/components/semantic/SmModelParts.vue'
 import SmQuestion from '~/components/semantic/SmQuestion.vue'
 import CopyMark from '~/components/ui/CopyMark.vue'
 import { useSaved } from '~/composables/useSaved'
+import { firstProblem, runSince, sameTables } from '~/composables/semanticStory'
+import { useSemanticStory } from '~/composables/useSemanticStory'
 
 definePageMeta({ layout: 'shell', fluid: true })
 
@@ -253,6 +256,7 @@ watch(warnedNow, (ws) => { keyWarnings.value = Object.fromEntries(keyWarningsByT
 // ── saving ───────────────────────────────────────────────────────────────────
 const busy = ref<'' | 'save' | 'check' | 'publish' | 'other'>('')
 const { saved, tellSaved } = useSaved()
+const { saved: justPublished, tellSaved: tellPublished } = useSaved(4000)
 const stale = ref<{ hash: string } | null>(null)
 
 /** Saves the draft. True when it is saved (or there was nothing to save). One save at a time: a
@@ -366,11 +370,35 @@ async function overwrite() {
   await save(true)
 }
 
+// ── what a check, a publication and a write tell on the diagram ───────────────
+const centreEl = ref<HTMLElement | null>(null)
+const story = useSemanticStory(() => centreEl.value?.querySelector<HTMLElement>('.smc') ?? null)
+// the model changes under it: the light goes, and with other tables the ticks go too
+watch(model, (now, was) => story.stop(sameTables(now, was)), { flush: 'sync' })
+watch(tab, () => story.stop())
+/** Verify or Publish found problems: the first that is about an element is opened, and its card says which it is.
+ * A save alone does not (Ctrl/Cmd+S is pressed while writing, and takes nobody elsewhere). */
+function openProblem() {
+  story.stop(false) // a tick of the check before is no longer true
+  const at = firstProblem(model.value, problems.value)
+  if (!at) return
+  selection.value = at
+  void story.drawn(() => story.wrong(at))
+}
+/** The save that Verify and Publish begin with. Refused for its problems, the first of them is opened. */
+async function savedFirst(): Promise<boolean> {
+  const had = problems.value
+  if (await save()) return true
+  if (problems.value !== had) openProblem()
+  return false
+}
+
 // ── check and publish ────────────────────────────────────────────────────────
 async function verify() {
   if (!editable.value || busy.value) return
-  if (!(await save())) return
+  if (!(await savedFirst())) return
   busy.value = 'check'
+  const sent = savedContent.value
   try {
     const r = await api.check(id, { version: 'draft', keys: true })
     problems.value = r.problems ?? []
@@ -379,10 +407,14 @@ async function verify() {
     if (problems.value.length) toast.error(t('semanticDesigner.checkProblems', { n: problems.value.length }, problems.value.length))
     else if ((r.warnings ?? []).length) toast.warning?.(t('semanticDesigner.checkWarnings', { n: r.warnings.length }, r.warnings.length))
     else toast.success(t('semanticDesigner.checkOk'))
+    // told on the diagram only if it is the one that was checked: the draft as it was saved, wherever its cards are now
+    if (modelDirty.value || savedContent.value !== sent) return
+    if (problems.value.length) openProblem()
+    else void story.drawn(() => story.checked(model.value, r.keys))
   } catch (e) {
     const f = classifyFailure(e, errMessage)
     noteRefusal(f)
-    if (f.kind === 'refused' && f.problems.length) problems.value = f.problems
+    if (f.kind === 'refused' && f.problems.length) { problems.value = f.problems; openProblem() }
     toast.error(f.message)
   } finally {
     busy.value = ''
@@ -393,7 +425,7 @@ async function publish() {
   if (!editable.value || busy.value) return
   // the draft was saved by someone else meanwhile: publishing would send out what this person has not seen
   if (stale.value) return
-  if (!(await save())) return
+  if (!(await savedFirst())) return
   busy.value = 'publish'
   problems.value = []
   try {
@@ -408,11 +440,14 @@ async function publish() {
     versions.value = await api.versions(id).catch(() => versions.value)
     await loadPublishedMode(d)
     toast.success(t('semanticModels.published', { name: d.name, version: d.published_version }))
+    tellPublished()
+    // changed while it went out, the diagram is not what was published
+    if (!modelDirty.value) void story.drawn(() => story.published(model.value))
     void ask()
   } catch (e) {
     const f = classifyFailure(e, errMessage)
     noteRefusal(f)
-    if (f.kind === 'refused') problems.value = f.problems
+    if (f.kind === 'refused') { problems.value = f.problems; openProblem() }
     else if (f.kind === 'stale') stale.value = { hash: f.hash }
     else if (f.kind === 'conflict') await refreshMeta()
     toast.error(f.message)
@@ -521,6 +556,10 @@ async function loadPublishedMode(d: SemanticModelDetail) {
 const runs = ref<SemanticRun[]>([])
 const lastRun = computed(() => runs.value[0] ?? null)
 const running = computed(() => lastRun.value != null && ['PENDING', 'STARTED'].includes(lastRun.value.status))
+// a run writes the PUBLISHED version: the joins on screen are said to be at work only when they are that version's
+const drawsRun = (w?: SemanticRun | null) => !!w && (w.version == null || w.version === detail.value?.published_version) && sameTables(model.value, publishedModel.value)
+// (a run still waiting for a worker writes nothing yet)
+const writing = computed(() => lastRun.value?.status === 'STARTED' && drawsRun(lastRun.value))
 const launching = ref(false)
 let following: number | null = null
 let pageGone = false
@@ -547,6 +586,9 @@ async function refreshNow() {
 async function follow(runId: number) {
   if (following === runId) return
   following = runId
+  const begun = runs.value.find((x) => x.run_id === runId)
+  const alias = String(publishedModel.value?.facts?.alias ?? '')
+  story.working(alias, runSince(begun?.started_at, performance.now(), Date.now()))
   let delay = FIRST_PAUSE_MS
   const since = Date.now()
   while (!pageGone && following === runId) {
@@ -555,7 +597,7 @@ async function follow(runId: number) {
     if (pageGone || following !== runId) return
     try { runs.value = await api.runs(id, 5) } catch (e) {
       // the model is gone, or no longer seen: asking again will not mend it
-      if (isFinalFailure(e)) { following = null; return }
+      if (isFinalFailure(e)) { following = null; story.written(alias, 'unknown', '', null); return }
       continue
     }
     if (pageGone) return // how it ends is told where one is now (RunsHost.vue)
@@ -563,6 +605,10 @@ async function follow(runId: number) {
     if (!w || w.status === 'SUCCESS' || w.status === 'FAILURE') {
       following = null
       const target = String(model.value.materialized?.name ?? '')
+      const how = w?.status === 'SUCCESS' ? 'ok' : w ? 'failed' : 'unknown'
+      const why = [t('semanticDesigner.runFailed', { name: target }), w?.error].filter(Boolean).join(': ')
+      const onScreen = drawsRun(w) ? model.value : null
+      void story.drawn(() => story.written(alias, how, why, onScreen))
       if (w?.status === 'SUCCESS') {
         toast.success(t('semanticDesigner.runSucceeded', { name: target }))
         // the first write makes the datasource: its link shows without reloading the page
@@ -639,6 +685,7 @@ const due = ref(false)
 const stopped = ref(false)
 // what the question on its way, and the last one answered, were asked with (a change that asks for the same is not asked again)
 let goingBody = ''
+let goingFor: TreeAsked | null = null
 let askedBody = ''
 const askError = ref('')
 const wantChain = ref(false)
@@ -669,8 +716,29 @@ watch(askAs, () => void ask())
 const columnType = computed(() => columnTypeIn(askedModel.value, datasources.value))
 const kindOf = (a: string) => attributeKind(askedModel.value, a, columnType.value)
 
-/** `ifNew`: only when it is not the question on screen, or on its way (a filter still without its value changes nothing). */
-async function ask(ifNew = false) {
+// a question stopped on the engine is stopped before the next one goes there, which has the same place
+let halting: Promise<unknown> = Promise.resolve()
+const halt = (v: 'draft' | 'published') => { halting = api.cancelQuery(id, v).catch(() => {}) }
+async function send(body: SemanticAsk, signal: AbortSignal) {
+  await halting
+  signal.throwIfAborted()
+  return api.query(id, body, signal)
+}
+// what is open under the rows of the answer: asked in the pauses of the question itself, which goes first
+const tree = useAnswerTree({
+  send, halt, held: () => asking.value || due.value, explain: () => wantChain.value && editable.value,
+  said: (e) => {
+    const f = classifyFailure(e, errMessage)
+    if (askFailureAction(f, false) === 'show-and-refresh') void refreshMeta()
+    return f.message
+  },
+})
+/** Why nothing opens: the draft saved is what is asked, and the page has changes it does not know. */
+const treeBlocked = computed(() => (lostEdit.value ? t('semanticDesigner.lostEdit') : version.value === 'draft' && modelDirty.value ? t('semanticAsk.saveToOpen') : ''))
+
+/** `ifNew`: only when it is not the question on screen, or on its way (a filter still without its value changes nothing).
+ *  `forChain`: it is the question on screen, asked for its chain. */
+async function ask(ifNew = false, forChain = false) {
   if (askTimer) { clearTimeout(askTimer); askTimer = null }
   due.value = false
   const q = question.value
@@ -686,33 +754,42 @@ async function ask(ifNew = false) {
     stopped.value = false
     answer.value = null
     answeredFor.value = null
+    tree.clear()
     askedBody = ''
     askError.value = ''
     return
   }
   // the model the question is made over is the SAVED one: its attributes' kinds are read from it
   const saved = askedSaved.value
-  const body = buildAsk(q, saved, columnTypeIn(saved, datasources.value), { version: version.value, explain: wantChain.value && editable.value, as: canAskAs.value ? askAs.value : null })
+  const asked: TreeAsked = { q, model: saved, columnType: columnTypeIn(saved, datasources.value), version: version.value, as: canAskAs.value ? askAs.value : null }
+  const body = buildAsk(q, saved, asked.columnType, { version: version.value, explain: wantChain.value && editable.value, as: asked.as })
   const key = JSON.stringify({ ...body, explain: undefined })
-  if (ifNew && controller && key === goingBody) return
+  if (ifNew && controller && key === goingBody) { goingFor = asked; return }
   controller?.abort()
   if (ifNew && key === askedBody && (!body.explain || answer.value?.chain)) {
     controller = null
     asking.value = false
     answeredFor.value = q
+    tree.reshaped(asked)
     return
   }
   const mine = (controller = new AbortController())
+  tree.wait()
   goingBody = key
+  goingFor = asked
   asking.value = true
   stopped.value = false
   askError.value = ''
   try {
-    const a = await api.query(id, body, mine.signal)
+    const a = await send(body, mine.signal)
     if (controller !== mine) return
+    const same = forChain && key === askedBody && JSON.stringify(a.rows) === JSON.stringify(answer.value?.rows)
+    // the question may be another by now that asks for the same (its hierarchy changed): the answer is of that one
+    const of = goingFor ?? asked
     answer.value = a
-    answeredFor.value = q
+    answeredFor.value = of.q
     askedBody = key
+    tree.answered(of, a, same)
   } catch (e: any) {
     const f = classifyFailure(e, errMessage)
     // an aborted question is one a newer one took the place of; a 409 of one nobody replaced is the model's
@@ -721,6 +798,7 @@ async function ask(ifNew = false) {
     if (what === 'ignore') return
     answer.value = null
     answeredFor.value = null
+    tree.lost()
     askedBody = ''
     askError.value = f.message
     if (what === 'show-and-refresh') await refreshMeta()
@@ -733,17 +811,22 @@ async function ask(ifNew = false) {
 }
 
 /** Stop: the question running is let go here and stopped on the engine. The answer that was being read stays,
- * and is said to be the one before; a question still in its pause has nothing to stop on the engine. */
+ * and is said to be the one before, also when the question was still in its pause (the rows being opened were what ran). */
 function stopAsk() {
   if (askTimer) { clearTimeout(askTimer); askTimer = null }
+  const paused = due.value
   due.value = false
-  if (!controller) return
-  controller.abort()
-  controller = null
-  asking.value = false
-  askedBody = ''
-  stopped.value = true
-  void api.cancelQuery(id, version.value === 'draft' ? 'draft' : 'published').catch(() => {})
+  if (!controller && !tree.waits.value) return
+  // the rows being opened stop too; the answer they are under is still the right one
+  tree.stop()
+  if (controller || paused) {
+    controller?.abort()
+    controller = null
+    asking.value = false
+    askedBody = ''
+    stopped.value = true
+  }
+  halt(version.value)
 }
 
 /** Ask now: with changes not saved yet, they are saved first (when the draft is what is asked). */
@@ -755,22 +838,26 @@ async function askNow() {
 // a question changed by the person is asked again after a pause (the engine is asked once for a few drags)
 // With the model changed and not saved, nothing is asked: the saved draft does not know the new names yet,
 // and saving asks again (the draft's hash changes).
-// A step down a hierarchy, or back up, is one whole question already: it does not wait for more.
-watch(question, (now, was) => {
+watch(question, () => {
   if (askTimer) clearTimeout(askTimer)
   due.value = false
   if (!isAskable(question.value)) { void ask(); return }
   if (version.value === 'draft' && modelDirty.value) return
-  if (drillStep(was, now).way) { void ask(); return }
   due.value = true
   askTimer = setTimeout(() => void ask(true), 450)
 }, { deep: true })
 watch(() => detail.value?.draft_hash, (h, was) => { if (was && h && h !== was) void ask() })
 function explain(on: boolean) {
   wantChain.value = on
-  // put away, it is only not shown any more; and an answer that came with it is not asked again
-  if (on && !answer.value?.chain) void ask()
+  askChain()
 }
+/** The chain shown is of the last question made. Put away, it is only not shown any more; and what came with it is not asked again. */
+function askChain() {
+  if (!wantChain.value) return
+  if (tree.lastOpening.value) tree.askChain()
+  else if (answer.value && !answer.value.chain) void ask(false, true)
+}
+watch(() => tree.lastOpening.value?.key, askChain)
 
 // ── the diagram: datasources, joins, tables ──────────────────────────────────
 const colNamesOf = (m: SmModel) => (alias: string) => columnsOfTable(m, datasources.value, alias).map((c) => c.name)
@@ -942,7 +1029,21 @@ let listTop = 0
 let entering: Animation | null = null
 // hidden, its rows are nowhere: coming back, they are where they are and do not slide there
 let listBack = false
-const rowsWay = () => (selection.value || listBack || !byHand() ? null : 0)
+const rowsWay = () => (selection.value || listBack || runsCame || !byHand() ? null : 0)
+// the end of a run may change the list of the aggregates, above its button: in sight, the button stays under the hand
+let runsCame = false
+watch(runs, async () => {
+  const panel = panelEl.value
+  const top = () => panel?.querySelector('[data-refresh]')?.getBoundingClientRect().top
+  const was = selection.value ? undefined : top()
+  if (!panel || was === undefined) return
+  const box = panel.getBoundingClientRect()
+  if (was < box.top || was > box.bottom) return
+  runsCame = true
+  await nextTick()
+  runsCame = false
+  panel.scrollTop += (top() ?? was) - was
+})
 watch([selection, model], async ([sel, now], [was, before]) => {
   const way = panelWay(was, sel, before, now)
   const panel = panelEl.value
@@ -1046,7 +1147,7 @@ const published = computed(() => detail.value?.published_version ?? null)
 
         <!-- what the model's state says, in a room that never depends on the words: no control beside it moves -->
         <div class="status">
-          <span class="tag" :class="['st', detail.state]" data-state :title="stateTitle">{{ $t(semanticStateKey(detail.state)) }}</span>
+          <span class="tag" :class="['st', detail.state]" data-state :title="stateTitle"><CopyMark v-if="justPublished && detail.state === 'published'" done :size="12" /> {{ $t(semanticStateKey(detail.state)) }}</span>
           <span class="tag unsaved" :class="{ off: !dirty }" aria-hidden="true">{{ $t('semanticDesigner.unsaved') }}</span>
           <span class="sr-only" role="status">{{ dirty ? $t('semanticDesigner.unsaved') : '' }}</span>
           <span class="loosewarn" role="status" :title="looseText || undefined"><template v-if="looseText"><TriangleAlert :size="13" aria-hidden="true" /> {{ looseText }}</template></span>
@@ -1110,7 +1211,7 @@ const published = computed(() => detail.value?.published_version ?? null)
           <SmCatalog :datasources="datasources" :folder-of="folderOf" :loading-ids="loadingIds" :uses="uses" @add="addDatasource($event)" @database="openDb" :refreshing="refreshing" @refresh="refreshDatasources" />
         </aside>
 
-        <section class="band centre" :aria-label="$t('semanticDesigner.canvasBand')">
+        <section ref="centreEl" class="band centre" :class="{ writing }" :aria-label="$t('semanticDesigner.canvasBand')" @pointerdown.capture="story.stop()">
           <SmCanvas :model="model" :datasources="datasources" :problems="problems" :key-warnings="keyWarnings" :editable="editable" :selection="selection"
                     :loading-ids="loadingIds" :narrow="narrow" :view="canvasView" @view="canvasView = $event"
                     @edit="onEdit" @layout="onLayout" @select="selection = $event" @drop-datasource="addDatasource" @remove-table="removeTableAsked"
@@ -1141,16 +1242,6 @@ const published = computed(() => detail.value?.published_version ?? null)
                   <NuxtLink :to="datasourceLink">{{ String(model.materialized?.name ?? '') }}</NuxtLink>
                 </p>
                 <p v-else class="muted small">{{ $t('semanticDesigner.tableNotYet') }}</p>
-                <div v-if="lastRun" class="lastrun small" :class="lastRun.status.toLowerCase()" role="status">
-                  <LoaderCircle v-if="running" :size="13" class="spin" />
-                  <CircleCheck v-else-if="lastRun.status === 'SUCCESS'" :size="13" />
-                  <CircleX v-else :size="13" />
-                  <span>{{ runLine(lastRun) }}</span>
-                </div>
-                <p v-if="lastRun?.status === 'FAILURE' && lastRun.error" class="err small">{{ lastRun.error }}</p>
-                <ul v-if="lastRun && repeatedKeys(lastRun).length" class="rwarn small" :aria-label="$t('semanticDesigner.runWarnings')">
-                  <li v-for="(x, i) in repeatedKeys(lastRun)" :key="i">{{ $t('semanticDesigner.runKeyRepeats', { table: x.table ?? '', n: fmtx.count(x.repeated_keys ?? 0) }) }}</li>
-                </ul>
                 <div v-if="detail.runnable" class="dest-actions">
                   <button type="button" :disabled="launching || running" :title="$t('semanticDesigner.refreshNowTitle')" data-refresh @click="refreshNow">
                     <LoaderCircle v-if="launching || running" :size="13" class="spin" /><RefreshCw v-else :size="13" />
@@ -1162,6 +1253,16 @@ const published = computed(() => detail.value?.published_version ?? null)
                     <template v-else>{{ $t('flowGroups.schedule') }}</template>
                   </button>
                 </div>
+                <div v-if="lastRun" class="lastrun small" :class="lastRun.status.toLowerCase()" role="status">
+                  <LoaderCircle v-if="running" :size="13" class="spin" />
+                  <CircleCheck v-else-if="lastRun.status === 'SUCCESS'" :size="13" />
+                  <CircleX v-else :size="13" />
+                  <span>{{ runLine(lastRun) }}</span>
+                </div>
+                <p v-if="lastRun?.status === 'FAILURE' && lastRun.error" class="err small">{{ lastRun.error }}</p>
+                <ul v-if="lastRun && repeatedKeys(lastRun).length" class="rwarn small" :aria-label="$t('semanticDesigner.runWarnings')">
+                  <li v-for="(x, i) in repeatedKeys(lastRun)" :key="i">{{ $t('semanticDesigner.runKeyRepeats', { table: x.table ?? '', n: fmtx.count(x.repeated_keys ?? 0) }) }}</li>
+                </ul>
                 <p v-if="detail.next_run_at && detail.run_schedule" class="muted small">{{ $t('flowGroups.nextRun', { when: fmtx.dateTime(detail.next_run_at) }) }}</p>
                 <ul v-if="runs.length > 1" class="runlist small" :aria-label="$t('semanticDesigner.runsTitle')">
                   <li v-for="w in runs.slice(1)" :key="w.run_id" :class="w.status.toLowerCase()">{{ runLine(w) }}</li>
@@ -1194,9 +1295,9 @@ const published = computed(() => detail.value?.published_version ?? null)
           <SmFields :model="askedModel" @place="place" @place-hierarchy="placeLevels" />
         </aside>
         <section class="band centre" :aria-label="$t('semanticDesigner.questionBand')">
-          <SmQuestion v-model:question="question" :model="askedModel" :answer="answer" :answered-for="answeredFor" :loading="asking" :due="due" :stopped="stopped" :error="askError" :unpublished="unpublished" :behind="behind"
+          <SmQuestion v-model:question="question" :model="askedModel" :answer="answer" :answered-for="answeredFor" :tree="tree" :blocked="treeBlocked" :loading="asking" :due="due" :stopped="stopped" :error="askError" :unpublished="unpublished" :behind="behind"
                       :can-explain="editable" :version="version" :can-ask-published="canAskPublished" @update:version="askPublished = $event === 'published'" :key-hint="askHint" :kind-of="kindOf"
-                      :can-ask-as="canAskAs" :ask-as="askAs" :find-ask-as="findAskAs" @update:ask-as="askAs = $event" @ask="askNow" @again="ask()" @stop="stopAsk" @explain="explain" />
+                      :can-ask-as="canAskAs" :ask-as="askAs" :find-ask-as="findAskAs" @update:ask-as="askAs = $event" @ask="askNow" @stop="stopAsk" @explain="explain" />
         </section>
       </div>
 
@@ -1292,7 +1393,9 @@ const published = computed(() => detail.value?.published_version ?? null)
 .small { font-size: 12px; margin: 0; line-height: 1.45; }
 .dest-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .dest-actions button { display: inline-flex; align-items: center; gap: 6px; }
-.lastrun { display: flex; align-items: center; gap: 6px; }
+/* under the button that starts it, with the room of its longest words: neither moves what is pressed */
+.lastrun { display: flex; align-items: flex-start; gap: 6px; min-height: 2.9em; }
+.lastrun svg { flex: none; margin-top: 2px; }
 .lastrun.success { color: var(--success, inherit); }
 .lastrun.failure { color: var(--danger); }
 .rwarn { margin: 0; padding-left: 18px; color: var(--warning); }

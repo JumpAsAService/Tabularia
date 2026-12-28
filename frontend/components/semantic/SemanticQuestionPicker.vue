@@ -1,21 +1,22 @@
 <script setup lang="ts">
 // The question of a semantic model as its wells make it: «Valori» (measures), «Righe» (attributes, a hierarchy at its first level,
-// to be drilled down) and «Colonne», each filled by dragging from the model's list (SmFields) or with its buttons, ordered with the
-// buttons on each chip; the path of a drilled hierarchy; the filters and the sort. Shared by the model's page (its Question tab
+// whose values open in the answer) and «Colonne», each filled by dragging from the model's list (SmFields) or with its buttons,
+// ordered by dragging the chips or with the buttons on each; the filters and the sort. Shared by the model's page (its Question tab
 // asks and shows the answer) and by the dataset dialog of the report and dashboard designers (the question becomes a dataset),
 // so that the same question is made the same way in both. The buttons that ask go in the `actions` slot.
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, toRaw, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronRight, Columns3, Filter, ListTree, Ruler, Hash, X } from 'lucide-vue-next'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Columns3, Filter, ListTree, Ruler, Hash, X } from 'lucide-vue-next'
 import Select from '~/components/ui/Select.vue'
 import {
-  FILTER_OPS, attributeBeyondMany, drillTo, drillTrail, dropField, levelChoices, measuresOf, moveField, opArity,
-  followsSort, placeField, placeHierarchy,
-  type DrillCrumb, type PanelArea, type PanelDrill, type PanelFilter, type PanelQuestion, type SmModel, type ValueKind,
+  FILTER_OPS, attributeBeyondMany, dropField, levelChoices, measuresOf, moveField, opArity,
+  followsSort, placeHierarchy,
+  type PanelArea, type PanelFilter, type PanelQuestion, type SmModel, type ValueKind,
 } from '~/composables/semanticDesign'
 import { byHand } from '~/composables/lastPress'
-import { drillStep } from '~/composables/semanticDrill'
-import { draggedSemantic, endSemanticDrag, semanticDragOf } from '~/composables/semanticDrag'
+import { draggedSemantic, endSemanticDrag, semanticDragOf, startSemanticDrag } from '~/composables/semanticDrag'
+import { chipSlot, filterKeys, sameSlot, wellDrop, type ChipSlot } from '~/composables/semanticWells'
+import { tint } from '~/composables/tint'
 
 const props = withDefaults(defineProps<{
   model: SmModel
@@ -49,52 +50,134 @@ const accepts = (area: PanelArea) => {
   if (!d) return false
   return area === 'values' ? d.kind === 'measure' : area === 'rows' ? d.kind !== 'measure' : d.kind === 'attribute'
 }
+// where the field in the air would land, among the chips of the well it is over
+const slot = ref<ChipSlot | null>(null)
+// a drag given up (Esc) leaves no well lit
+watch(draggedSemantic, (d) => { if (!d) over.value = slot.value = null })
+// the chip just let go is where the hand left it; the others make room (`v-rows`)
+const dropped = ref<string | null>(null)
+const chipsOf = (e: DragEvent) => [...(e.currentTarget as HTMLElement).querySelectorAll('.chip')]
+const slotAt = (e: DragEvent) => chipSlot(chipsOf(e).map((c) => c.getBoundingClientRect()), e.clientX, e.clientY)
 function onOver(e: DragEvent, area: PanelArea) {
-  if (!semanticDragOf(e) || !accepts(area)) return
+  const d = semanticDragOf(e)
+  if (!d || !accepts(area)) return
   e.preventDefault()
-  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+  if (e.dataTransfer) e.dataTransfer.dropEffect = d.from ? 'move' : 'copy'
   over.value = area
+  // a hierarchy goes last, or stays where it is; no mark where nothing would move
+  const n = props.question.rows.length
+  slot.value = d.kind !== 'hierarchy' ? slotAt(e) : props.question.drills.some((x) => x.hierarchy === d.name) ? null : { at: n, after: true }
+  if (slot.value && sameSlot(props.question, area, d.name, slot.value.at)) slot.value = null
+}
+// passing over a chip leaves nothing: the well is left when what is entered is outside it
+function onLeave(e: DragEvent) {
+  const to = e.relatedTarget as Node | null
+  if (!to || !(e.currentTarget as HTMLElement).contains(to)) { over.value = null; slot.value = null }
 }
 function onDrop(e: DragEvent, area: PanelArea) {
   const d = semanticDragOf(e)
-  over.value = null
+  over.value = slot.value = null
   if (!d || !accepts(area)) return
   e.preventDefault()
-  set(d.kind === 'hierarchy' ? placeHierarchy(props.question, props.model, d.name) : placeField(props.question, area, d.name))
+  const next = d.kind === 'hierarchy' ? placeHierarchy(props.question, props.model, d.name) : wellDrop(props.question, area, d.name, slotAt(e).at)
   endSemanticDrag()
+  if (next === props.question) return
+  dropped.value = d.name
+  set(next)
+  void nextTick(() => { dropped.value = null })
 }
+function onChipDrag(e: DragEvent, area: PanelArea, name: string) {
+  startSemanticDrag(e, { kind: area === 'values' ? 'measure' : 'attribute', name, from: area })
+}
+/** What a chip shows while a field is in the air: itself lifted, or the mark of the place beside it. */
+const chipState = (area: PanelArea, n: string, i: number) => ({
+  lost: !known(area, n),
+  lift: draggedSemantic.value?.from === area && draggedSemantic.value.name === n,
+  before: over.value === area && !!slot.value && !slot.value.after && slot.value.at === i,
+  after: over.value === area && !!slot.value?.after && slot.value.at === i + 1,
+})
+const chipRows = () => ({ items: '.chip', way: props.lively && byHand() ? 0 as const : null, held: dropped.value, first: true })
+
+// ── the arrows of a chip ──
+const buttonOf = (area: PanelArea, name: string, what: string) =>
+  root.value?.querySelector<HTMLElement>(`[data-well="${area}"] .chip[data-key="${CSS.escape(name)}"] [data-do="${what}"]`)
+const STILL_PX = 3
+const AGAIN_MS = 1200
+let lastMove: { area: PanelArea, name: string, by: -1 | 1, x: number, y: number, at: number } | null = null
+/** The move this press goes on with: a hand that has not moved presses for the same chip. Under the pointer there is now the one
+ *  it changed places with, and the press would undo the first, or take that one away. */
+function goesOn(e: MouseEvent, area: PanelArea) {
+  const was = lastMove
+  return was && e.detail > 0 && was.area === area && e.timeStamp - was.at < AGAIN_MS && Math.hypot(e.clientX - was.x, e.clientY - was.y) < STILL_PX
+    && props.question[area].includes(was.name) ? was : null
+}
+/** The chip goes one place and keeps the focus on the arrow pressed. */
+function shift(e: MouseEvent, area: PanelArea, name: string, by: -1 | 1) {
+  const was = goesOn(e, area)
+  if (was) ({ name, by } = was)
+  lastMove = e.detail > 0 ? { area, name, by, x: e.clientX, y: e.clientY, at: e.timeStamp } : null
+  const to = props.question[area].indexOf(name) + by
+  if (to >= 0 && to < props.question[area].length) set(moveField(props.question, area, name, by))
+  void nextTick(() => buttonOf(area, name, by < 0 ? 'earlier' : 'later')?.focus({ preventScroll: true }))
+}
+function remove(e: MouseEvent, area: PanelArea, name: string) {
+  const was = goesOn(e, area)
+  if (was) return shift(e, area, was.name, was.by)
+  const i = props.question[area].indexOf(name)
+  set(dropField(props.question, area, name))
+  // by key the focus goes to the chip that takes its place, or the one before
+  if (e.detail > 0) return
+  void nextTick(() => {
+    const left = props.question[area]
+    const next = left[i] ?? left[left.length - 1]
+    if (next) buttonOf(area, next, 'remove')?.focus({ preventScroll: true })
+  })
+}
+
+// ── a chip that was not there: it is tinted, for an eye that was on the list ──
+const GROW_MS = 150 // --dur-2
+const chipsNow = () => [...props.question.values.map((n) => `values ${n}`), ...props.question.rows.map((n) => `rows ${n}`), ...props.question.columns.map((n) => `columns ${n}`)]
+let chipsWere = new Set(chipsNow())
+watch(() => props.question, () => {
+  const names = chipsNow()
+  const fresh = names.filter((x) => !chipsWere.has(x))
+  chipsWere = new Set(names)
+  if (!props.lively) return
+  for (const x of fresh) {
+    const cut = x.indexOf(' ')
+    const name = x.slice(cut + 1)
+    const chip = root.value?.querySelector<HTMLElement>(`[data-well="${x.slice(0, cut)}"] .chip[data-key="${CSS.escape(name)}"]`)
+    if (!chip) continue
+    tint(chip)
+    if (byHand() && name !== dropped.value) chip.animate([{ transform: 'scale(0.96)' }, { transform: 'none' }], { duration: GROW_MS, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' })
+  }
+}, { flush: 'post' })
 const known = (area: PanelArea, n: string) => (area === 'values' ? measureNames.value : attrChoices.value).includes(n)
 const hierarchyOf = (row: string) => props.question.drills.find((d) => d.level === row)?.hierarchy
 
-// ── going down a hierarchy: the path above ──
-const trails = computed(() => props.question.drills.map((d) => ({ d, crumbs: drillTrail(d) })))
-function crumbText(c: DrillCrumb): string {
-  if (c.depth === 0) return t('semanticDesigner.drillAll')
-  if (c.value === null || c.value === undefined) return t('semanticDesigner.emptyValue')
-  // the value as the answer's table shows it
-  return String(c.value)
-}
 const root = ref<HTMLElement | null>(null)
-watch(() => props.question, (now, was) => {
-  const step = drillStep(was, now)
-  if (step.way !== 1 || !props.lively || !byHand()) return
-  root.value?.querySelector(`.trail[data-key="${CSS.escape(step.hierarchy)}"] li:last-child`)
-    ?.animate([{ opacity: 0, transform: 'translateX(-6px)' }, { opacity: 1, transform: 'none' }], { duration: 150, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' })
-}, { flush: 'post' })
-const goUp = (d: PanelDrill, depth: number) => set(drillTo(props.question, props.model, d.hierarchy, depth))
 
 // ── filters ──
 const OP_LABEL: Record<string, string> = { '=': '=', '!=': '≠', '<': '<', '<=': '≤', '>': '>', '>=': '≥' }
 const opOptions = computed(() => FILTER_OPS.map((o) => ({ value: o, label: OP_LABEL[o] ?? t(`semanticDesigner.op_${o}`) })))
+// which filter is which: the key is kept here and not in the question, which is saved elsewhere (a report's dataset)
+let lastKey = 0
+const freshKey = () => ++lastKey
+const keys = ref(props.question.filters.map(freshKey))
+watch(() => props.question.filters.map((f) => toRaw(f)), (now, was) => { keys.value = filterKeys(was, keys.value, now, freshKey) })
+const filterEls = () => [...(root.value?.querySelectorAll<HTMLElement>('.flt') ?? [])]
 function addFilter(attribute: string | null) {
   if (!attribute) return
   set({ ...props.question, filters: [...props.question.filters, { attribute, op: '=', text: '' }] })
+  // its value is what comes next
+  void nextTick(() => filterEls().pop()?.querySelector<HTMLElement>('.fv')?.focus({ preventScroll: true }))
 }
 function patchFilter(i: number, patch: Partial<PanelFilter>) {
   set({ ...props.question, filters: props.question.filters.map((f, j) => (j === i ? { ...f, ...patch } : f)) })
 }
 function dropFilter(i: number) {
   set({ ...props.question, filters: props.question.filters.filter((_, j) => j !== i) })
+  void nextTick(() => (filterEls()[i]?.querySelector<HTMLElement>('.cb') ?? root.value?.querySelector<HTMLElement>('.frow .fadd'))?.focus({ preventScroll: true }))
 }
 const hint = (f: PanelFilter) => t(`semanticDesigner.valueHint_${props.kindOf(f.attribute) === 'date' ? 'date' : opArity(f.op) === 'list' ? 'list' : 'one'}`)
 const sortBy = computed(() => props.question.sort?.by ?? null)
@@ -105,68 +188,56 @@ const sortBy = computed(() => props.question.sort?.by ?? null)
     <div class="areas">
       <section
         class="area" :class="{ over: over === 'values', can: draggedSemantic && accepts('values') }" :aria-label="$t('semanticDesigner.values')"
-        @dragover="onOver($event, 'values')" @dragleave="over = null" @drop="onDrop($event, 'values')"
+        data-well="values" @dragover="onOver($event, 'values')" @dragleave="onLeave" @drop="onDrop($event, 'values')"
       >
         <h3><Ruler :size="13" aria-hidden="true" /> {{ $t('semanticDesigner.values') }}</h3>
-        <ul class="chips">
-          <li v-for="(n, i) in question.values" :key="n" class="chip" :class="{ lost: !known('values', n) }">
-            <span class="cn">{{ n }}</span>
+        <ul v-rows="chipRows()" class="chips">
+          <li v-for="(n, i) in question.values" :key="n" :data-key="n" class="chip" :class="chipState('values', n, i)">
+            <span class="cn" draggable="true" @dragstart="onChipDrag($event, 'values', n)" @dragend="endSemanticDrag">{{ n }}</span>
             <span v-if="followsSort(model, n)" class="tag" data-follows-sort :title="$t('semanticDesigner.followsSortHelp')">{{ $t('semanticDesigner.followsSort') }}</span>
-            <button type="button" class="cb" :disabled="i === 0" :aria-label="$t('semanticDesigner.moveEarlier') + ': ' + n" @click="set(moveField(question, 'values', n, -1))"><ArrowLeft :size="12" /></button>
-            <button type="button" class="cb" :disabled="i === question.values.length - 1" :aria-label="$t('semanticDesigner.moveLater') + ': ' + n" @click="set(moveField(question, 'values', n, 1))"><ArrowRight :size="12" /></button>
-            <button type="button" class="cb" :aria-label="$t('semanticDesigner.removeFromQuestion') + ': ' + n" @click="set(dropField(question, 'values', n))"><X :size="12" /></button>
+            <button type="button" class="cb arrow" data-do="earlier" :aria-disabled="i === 0" :aria-label="$t('semanticDesigner.moveEarlier') + ': ' + n" @click="shift($event, 'values', n, -1)"><ArrowLeft :size="12" /></button>
+            <button type="button" class="cb arrow" data-do="later" :aria-disabled="i === question.values.length - 1" :aria-label="$t('semanticDesigner.moveLater') + ': ' + n" @click="shift($event, 'values', n, 1)"><ArrowRight :size="12" /></button>
+            <button type="button" class="cb" data-do="remove" :aria-label="$t('semanticDesigner.removeFromQuestion') + ': ' + n" @click="remove($event, 'values', n)"><X :size="12" /></button>
           </li>
         </ul>
         <p v-if="!question.values.length" class="drop muted">{{ $t('semanticDesigner.dropValues') }}</p>
       </section>
       <section
         class="area" :class="{ over: over === 'rows', can: draggedSemantic && accepts('rows') }" :aria-label="$t('semanticDesigner.rows')"
-        @dragover="onOver($event, 'rows')" @dragleave="over = null" @drop="onDrop($event, 'rows')"
+        data-well="rows" @dragover="onOver($event, 'rows')" @dragleave="onLeave" @drop="onDrop($event, 'rows')"
       >
         <h3><Hash :size="13" aria-hidden="true" /> {{ $t('semanticDesigner.rows') }}</h3>
-        <ul class="chips">
-          <li v-for="(n, i) in question.rows" :key="n" class="chip" :class="{ lost: !known('rows', n) }">
+        <ul v-rows="chipRows()" class="chips">
+          <li v-for="(n, i) in question.rows" :key="n" :data-key="n" class="chip" :class="chipState('rows', n, i)">
             <ListTree v-if="hierarchyOf(n)" :size="12" class="hic" :title="hierarchyOf(n)" aria-hidden="true" />
-            <span class="cn">{{ levelLabel(n) }}</span>
+            <span class="cn" draggable="true" @dragstart="onChipDrag($event, 'rows', n)" @dragend="endSemanticDrag">{{ levelLabel(n) }}</span>
             <span v-if="hierarchyOf(n)" class="sr">{{ $t('semanticDesigner.levelOf', { hierarchy: hierarchyOf(n) }) }}</span>
-            <button type="button" class="cb" :disabled="i === 0" :aria-label="$t('semanticDesigner.moveEarlier') + ': ' + n" @click="set(moveField(question, 'rows', n, -1))"><ArrowLeft :size="12" /></button>
-            <button type="button" class="cb" :disabled="i === question.rows.length - 1" :aria-label="$t('semanticDesigner.moveLater') + ': ' + n" @click="set(moveField(question, 'rows', n, 1))"><ArrowRight :size="12" /></button>
-            <button type="button" class="cb" :aria-label="$t('semanticDesigner.removeFromQuestion') + ': ' + n" @click="set(dropField(question, 'rows', n))"><X :size="12" /></button>
+            <button type="button" class="cb arrow" data-do="earlier" :aria-disabled="i === 0" :aria-label="$t('semanticDesigner.moveEarlier') + ': ' + n" @click="shift($event, 'rows', n, -1)"><ArrowLeft :size="12" /></button>
+            <button type="button" class="cb arrow" data-do="later" :aria-disabled="i === question.rows.length - 1" :aria-label="$t('semanticDesigner.moveLater') + ': ' + n" @click="shift($event, 'rows', n, 1)"><ArrowRight :size="12" /></button>
+            <button type="button" class="cb" data-do="remove" :aria-label="$t('semanticDesigner.removeFromQuestion') + ': ' + n" @click="remove($event, 'rows', n)"><X :size="12" /></button>
           </li>
         </ul>
         <p v-if="!question.rows.length" class="drop muted">{{ $t('semanticDesigner.dropRows') }}</p>
       </section>
       <section
         v-if="columns" class="area" :class="{ over: over === 'columns', can: draggedSemantic && accepts('columns') }" :aria-label="$t('semanticDesigner.columns')"
-        @dragover="onOver($event, 'columns')" @dragleave="over = null" @drop="onDrop($event, 'columns')"
+        data-well="columns" @dragover="onOver($event, 'columns')" @dragleave="onLeave" @drop="onDrop($event, 'columns')"
       >
         <h3><Columns3 :size="13" aria-hidden="true" /> {{ $t('semanticDesigner.columns') }}</h3>
-        <ul class="chips">
-          <li v-for="(n, i) in question.columns" :key="n" class="chip" :class="{ lost: !known('columns', n) }">
-            <span class="cn">{{ levelLabel(n) }}</span>
-            <button type="button" class="cb" :disabled="i === 0" :aria-label="$t('semanticDesigner.moveEarlier') + ': ' + n" @click="set(moveField(question, 'columns', n, -1))"><ArrowLeft :size="12" /></button>
-            <button type="button" class="cb" :disabled="i === question.columns.length - 1" :aria-label="$t('semanticDesigner.moveLater') + ': ' + n" @click="set(moveField(question, 'columns', n, 1))"><ArrowRight :size="12" /></button>
-            <button type="button" class="cb" :aria-label="$t('semanticDesigner.removeFromQuestion') + ': ' + n" @click="set(dropField(question, 'columns', n))"><X :size="12" /></button>
+        <ul v-rows="chipRows()" class="chips">
+          <li v-for="(n, i) in question.columns" :key="n" :data-key="n" class="chip" :class="chipState('columns', n, i)">
+            <span class="cn" draggable="true" @dragstart="onChipDrag($event, 'columns', n)" @dragend="endSemanticDrag">{{ levelLabel(n) }}</span>
+            <button type="button" class="cb arrow" data-do="earlier" :aria-disabled="i === 0" :aria-label="$t('semanticDesigner.moveEarlier') + ': ' + n" @click="shift($event, 'columns', n, -1)"><ArrowLeft :size="12" /></button>
+            <button type="button" class="cb arrow" data-do="later" :aria-disabled="i === question.columns.length - 1" :aria-label="$t('semanticDesigner.moveLater') + ': ' + n" @click="shift($event, 'columns', n, 1)"><ArrowRight :size="12" /></button>
+            <button type="button" class="cb" data-do="remove" :aria-label="$t('semanticDesigner.removeFromQuestion') + ': ' + n" @click="remove($event, 'columns', n)"><X :size="12" /></button>
           </li>
         </ul>
         <p v-if="!question.columns.length" class="drop muted">{{ $t('semanticDesigner.dropColumns') }}</p>
       </section>
     </div>
 
-    <nav v-for="tr in trails" :key="tr.d.hierarchy" :data-key="tr.d.hierarchy" class="trail small" :aria-label="$t('semanticDesigner.drillPath') + ': ' + tr.d.hierarchy">
-      <ListTree :size="13" class="muted" aria-hidden="true" />
-      <span class="hn">{{ tr.d.hierarchy }}</span>
-      <ol>
-        <li v-for="(c, i) in tr.crumbs" :key="c.depth">
-          <ChevronRight v-if="i > 0" :size="12" class="sep" aria-hidden="true" />
-          <button v-if="i < tr.crumbs.length - 1" type="button" class="up" @click="goUp(tr.d, c.depth)">{{ crumbText(c) }}</button>
-          <span v-else class="now" aria-current="location">{{ crumbText(c) }}</span>
-        </li>
-      </ol>
-    </nav>
-
     <section class="filters" :aria-label="$t('semanticDesigner.filters')">
-      <div v-for="(f, i) in question.filters" :key="i" class="flt">
+      <div v-for="(f, i) in question.filters" :key="keys[i]" :data-key="`filter ${keys[i]}`" class="flt">
         <span class="fa">{{ levelLabel(f.attribute) }}</span>
         <Select :model-value="f.op" :options="opOptions" class="fop" :aria-label="$t('semanticDesigner.filterOp')" @update:model-value="(v: PanelFilter['op']) => patchFilter(i, { op: v })" />
         <template v-if="opArity(f.op) !== 0">
@@ -200,32 +271,35 @@ const sortBy = computed(() => props.question.sort?.by ?? null)
 .qp { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .areas { display: grid; grid-template-columns: repeat(v-bind('columns ? 3 : 2'), minmax(0, 1fr)); gap: 10px; }
 .area {
-  border: 1px dashed var(--border); border-radius: var(--radius); padding: 8px 10px; min-height: 64px; display: flex; flex-direction: column; gap: 6px; min-width: 0;
+  /* as high as with a hint of two lines: the first chip does not change it */
+  border: 1px dashed var(--border); border-radius: var(--radius); padding: 8px 10px; min-height: 76px; display: flex; flex-direction: column; gap: 6px; min-width: 0;
   transition: border-color var(--dur-2), background var(--dur-2);
 }
 .area.can { border-color: var(--control-border); }
 .area.over { border-color: var(--accent); background: var(--tint-accent); }
 .area h3 { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); display: flex; gap: 6px; align-items: center; }
 .chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 5px; }
-.chip { display: inline-flex; align-items: center; gap: 1px; padding: 2px 3px 2px 9px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); font-size: 12.5px; max-width: 100%; }
+.chip { position: relative; display: inline-flex; align-items: center; gap: 1px; padding: 2px 3px 2px 9px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); font-size: 12.5px; max-width: 100%; }
+.chip.lift { opacity: 0.42; }
+/* where the field in the air would land: a line beside a chip, which takes no room, so nothing moves under the hand */
+.chip.before::before, .chip.after::after { content: ''; position: absolute; top: 0; bottom: 0; left: -4.5px; width: 2px; border-radius: 1px; background: var(--accent); }
+.chip.after::after { left: auto; right: -4.5px; }
 .chip.lost { border-color: var(--danger); color: var(--danger-text); }
-.cn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 3px; }
+.cn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 3px; cursor: grab; }
+.cn:active { cursor: grabbing; }
 .chip .tag { font-size: 10px; letter-spacing: 0.02em; padding: 0 6px; border-radius: var(--radius-control); background: var(--bg); border: 1px solid var(--border); color: var(--muted); white-space: nowrap; flex: none; margin-right: 3px; }
 .cb { border: 0; background: transparent; box-shadow: none; padding: 3px; color: var(--muted); display: inline-grid; place-items: center; border-radius: 50%; }
-.cb:hover:not(:disabled) { color: var(--text); background: var(--bg-soft); box-shadow: none; }
-.cb:disabled { opacity: 0.3; }
+.cb:hover:not([aria-disabled='true']) { color: var(--text); background: var(--bg-soft); box-shadow: none; }
+.arrow { transition: opacity var(--dur-1) ease-out; }
+.arrow > svg { display: block; }
+.arrow[aria-disabled='true'] > svg { opacity: 0.3; }
+.arrow[aria-disabled='true']:hover { background: transparent; box-shadow: none; }
+/* the arrows are for the chip in hand; where nothing hovers they are always there */
+@media (hover: hover) { .chip:not(:hover, :focus-within) .arrow { opacity: 0; } }
 .cb.wide { border-radius: var(--radius-small); }
 .drop { margin: 0; font-size: 12px; }
 .hic { color: var(--muted); flex: none; margin-right: 4px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.trail { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: -2px 0; }
-.trail ol { list-style: none; margin: 0; padding: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 2px; }
-.trail li { display: inline-flex; align-items: center; gap: 2px; }
-.hn { font-weight: 600; color: var(--muted); }
-.sep { color: var(--muted); }
-.up { border: 0; background: transparent; box-shadow: none; color: var(--accent-hi); font-size: 12px; padding: 1px 5px; border-radius: var(--radius-small); }
-.up:hover { background: var(--panel-2); box-shadow: none; text-decoration: underline; text-underline-offset: 2px; }
-.now { font-weight: 600; padding: 1px 5px; }
 .filters { display: flex; flex-direction: column; gap: 6px; }
 .flt { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .fa { font-size: 12.5px; font-weight: 600; }
