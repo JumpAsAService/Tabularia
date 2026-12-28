@@ -6,7 +6,7 @@ With the structure written in the call (`s3(url, …, 'Parquet', 'a Nullable(Int
 footer is read ONCE per process here: the keys of the sources are immutable (every refresh makes a new one).
 
 Only the types whose inferred form is certain are written; a file with any other (a list, a struct, a decimal,
-a time of day, a timestamp with a zone, …) gets no structure and the server infers it as it always did. The
+a time of day, …) gets no structure and the server infers it as it always did. The
 live test (tests/test_clickhouse_structure.py) compares every mapping here with what a server infers.
 """
 from __future__ import annotations
@@ -32,8 +32,11 @@ def _scalar(t) -> str | None:
             pa.string(): "String", pa.large_string(): "String", pa.date32(): "Date32"}
     if t in ints:
         return ints[t]
-    if pa.types.is_timestamp(t) and t.tz is None and t.unit in ("ms", "us", "ns"):
-        return f"DateTime64({ {'ms': 3, 'us': 6, 'ns': 9}[t.unit] })"
+    if pa.types.is_timestamp(t) and t.unit in ("ms", "us", "ns"):
+        # with a zone the file holds the UTC instant, and the server reads every zone as UTC: so are all the
+        # date-times it writes itself, that is, every output of a run
+        zone = ", 'UTC'" if t.tz else ""
+        return f"DateTime64({ {'ms': 3, 'us': 6, 'ns': 9}[t.unit] }{zone})"
     return None
 
 

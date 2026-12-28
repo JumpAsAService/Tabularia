@@ -66,7 +66,7 @@ def rewrite_parquet_naive_utc(path: str) -> bool:
     ]
     new = pa.schema(fields, metadata=old.metadata)
     tmp = f"{path}.naive.tmp"
-    with pq.ParquetWriter(tmp, new) as writer:
+    with pq.ParquetWriter(tmp, new, compression="zstd") as writer:  # as every engine's outputs (write_parquet)
         for i in range(pf.num_row_groups):
             rg = pf.read_row_group(i)
             cols = [

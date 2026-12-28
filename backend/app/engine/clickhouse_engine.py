@@ -672,6 +672,10 @@ class ClickHouseContext(DescribedChain):
             except FileNotFoundError as e:
                 raise parts.missing(source, keys, part=key) from e
             files.append(pq.ParquetFile(path))
+        if getattr(self, "first_rows_in_order", False):
+            # the table's pieces are read on parallel streams too (see read_fn): the first rows of five million
+            # were the ones from 2,002,944 on
+            self.settings["max_threads"] = 1
         table = f"_tabularia_{uuid.uuid4().hex[:16]}"
         qualified = f"{_qi(self.cfg.database)}.{_qi(table)}"
         self.command(
@@ -1171,20 +1175,43 @@ class ClickHouseEngine(DeferredStepCache, Engine):
         return path
 
     def _copy(self, ctx: ClickHouseContext, src: DataSource, dest: DataSource) -> None:
-        """A server-side copy between two objects (s3 only): reads the parquet just written
-        instead of running the chain again."""
+        """A copy of the parquet just written, instead of running the chain again (s3 only). The storage
+        makes it, byte by byte, within a bucket; where it cannot (another bucket, a storage without
+        CopyObject, credentials of ours that may not), the ClickHouse server reads it and writes it again,
+        with the credentials it has."""
+        copy = getattr(self.storage, "copy_object", None) if src.bucket == dest.bucket else None
+        if copy is not None:
+            try:
+                copy(src.bucket, src.key, dest.key)
+                return
+            except Exception as e:  # noqa: BLE001 — the server's way is always there
+                if _was_interrupted(e):
+                    raise
+                logger.info("the storage did not copy %s, the server does (%s)", src.key, str(e)[:200])
         ctx.command(
             f"INSERT INTO FUNCTION {ctx.s3_fn(dest)} SELECT * FROM {ctx.s3_fn(src)}",
             settings={**_PARQUET_OUT, "s3_truncate_on_insert": 1, "s3_create_new_file_on_insert": 0},
         )
 
     def _describe_object(self, ctx: ClickHouseContext, obj: DataSource, local_path: str | None) -> tuple[int, list]:
-        """(rows, columns) of a written parquet: from the local file when there is one,
-        otherwise from the server (count from the parquet's metadata + schema from LIMIT 1)."""
+        """(rows, columns) of a written parquet: from the local file when there is one, otherwise from the
+        footer of the object, and from the server where the footer cannot be read here. The server took whole
+        row groups, one a thread, to answer the `LIMIT 1` its schema was read from: on a wide table, as long
+        as the run itself."""
         if local_path is not None:
             lf = pl.scan_parquet(local_path)
             n = lf.select(pl.len()).collect(engine="streaming").item()
             return int(n), _columns_of(lf.collect_schema())
+        from app.engine.rowcount import parquet_metadata
+
+        meta = parquet_metadata(self.storage, obj.bucket, obj.key)
+        if meta is not None:
+            try:
+                return int(meta.num_rows), _columns_of(pl.from_arrow(meta.schema.to_arrow_schema().empty_table()).schema)
+            except Exception as e:  # noqa: BLE001 — a type only the server's own answer can say
+                if _was_interrupted(e):
+                    raise
+                logger.info("the columns of %s are asked to the server (%s)", obj.key, str(e)[:200])
         fn = ctx.s3_fn(obj)
         n = ctx.scalar(f"SELECT count() FROM {fn}")
         df = pl.read_parquet(io.BytesIO(ctx.parquet_bytes(f"SELECT * FROM {fn} LIMIT 1")))
