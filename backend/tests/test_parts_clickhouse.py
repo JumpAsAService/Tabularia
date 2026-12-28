@@ -279,7 +279,7 @@ def test_the_server_reads_the_parts_as_it_reads_the_file(ch):
 
 
 @server
-@pytest.mark.skipif(os.getenv("CLICKHOUSE_TEST_TRANSPORT") != "s3", reason="the parts are read in place on the s3 transport")
+@pytest.mark.skipif(os.getenv("CLICKHOUSE_TEST_TRANSPORT") != "s3", reason="needs a ClickHouse that reads the storage (CLICKHOUSE_TEST_TRANSPORT=s3, CLICKHOUSE_TEST_S3_ENDPOINT)")
 @pytest.mark.parametrize("limit", [100, 1000, 2500])
 def test_the_first_rows_are_the_first_parts_when_the_parts_are_smaller_than_the_page(ch, limit):
     """One thread reads the parts in their order, and on one thread the server's own Parquet writer put the blocks

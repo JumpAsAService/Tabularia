@@ -98,7 +98,7 @@ def test_the_rows_and_columns_come_from_the_footer_and_from_the_server_when_it_c
 
 
 live = pytest.mark.skipif(not os.getenv("CLICKHOUSE_TEST_HOST"), reason="needs a ClickHouse (CLICKHOUSE_TEST_HOST)")
-s3 = pytest.mark.skipif(os.getenv("CLICKHOUSE_TEST_TRANSPORT") != "s3", reason="the server writes the output on the s3 transport")
+s3 = pytest.mark.skipif(os.getenv("CLICKHOUSE_TEST_TRANSPORT") != "s3", reason="needs a ClickHouse that reads the storage (CLICKHOUSE_TEST_TRANSPORT=s3, CLICKHOUSE_TEST_S3_ENDPOINT)")
 
 
 @live

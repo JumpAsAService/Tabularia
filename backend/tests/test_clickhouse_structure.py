@@ -124,7 +124,7 @@ def _cut(structure: str) -> list[str]:
 
 
 @pytest.mark.skipif(not os.getenv("CLICKHOUSE_TEST_HOST") or os.getenv("CLICKHOUSE_TEST_TRANSPORT") != "s3",
-                    reason="needs a ClickHouse that reads the storage (CLICKHOUSE_TEST_HOST, CLICKHOUSE_TEST_TRANSPORT=s3)")
+                    reason="needs a ClickHouse that reads the storage (CLICKHOUSE_TEST_TRANSPORT=s3, CLICKHOUSE_TEST_S3_ENDPOINT)")
 def test_every_mapping_is_what_a_server_infers_and_gives_the_same_values(tmp_path):
     from tests.conftest import BUCKET
     from tests.test_clickhouse_engine import _cfg, _engine, _RealStorage
