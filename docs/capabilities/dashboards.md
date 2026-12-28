@@ -306,8 +306,9 @@ at:
 **A tile whose dataset you may not read says so inside the tile, and the others work**: «You
 do not have access to the data of this tile», with no number, no column and no name of the
 dataset, whether or not someone with the rights has just read it. A click on such a tile counts
-for nothing. Row-level security does not exist in Tabularia, here as in reports: rights are on
-the dataset.
+for nothing. Rights are on the dataset, here as in reports: whoever may read a datasource sees all its rows.
+Where people must see different rows, take the dataset from a semantic model with
+[row rules](semantic-models.md#row-rules): each person then sees their own.
 
 Whoever reads Sales overview needs VIEW on `Sample`, which reaches `Sample / Private tables` where
 its data is. The `Sample` folder is created with no permissions: the administrator shares it.
