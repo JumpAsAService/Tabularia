@@ -372,7 +372,7 @@ Overlays arrive and leave instead of popping, through shared CSS transitions in 
 | The assistant's steps | outlines on the canvas, a light round the one being tried; they land as nodes one after another (180ms each) | `useAssistantSketch.ts` |
 | A flow's tests | a mark at the foot of each node checked, 40ms apart, then one red light to those that failed; green leaves after 4s | `useTestMarks.ts` |
 | A text beside another | the common lines slide to make room (220ms); after a restore the changed lines stay lit 1.6s | `textDiffLight.ts` |
-| A choice that acts on rows | a small example plays once and rests on the result | `choiceFigure.ts` |
+| The kind of a join | the area clicked on the two circles fills or empties (160ms) | `joinCircles.ts` |
 | The tour's light | the dark stays still, the light travels to the next anchor (320ms); if the page changes it closes and opens again there | `tourLight.ts` |
 
 The files are in `composables/`.

@@ -15,7 +15,6 @@ import { useFolderPaths } from '~/composables/useFolderPaths'
 import { usePlaceholderPreview, type PreviewRequest, type TemplateTarget } from '~/composables/usePlaceholders'
 import ImportMissing from '~/components/nodes/ImportMissing.vue'
 import HelpMark from '~/components/ui/HelpMark.vue'
-import ChoiceFigure from '~/components/ui/ChoiceFigure.vue'
 import TemplatePreview from '~/components/ui/TemplatePreview.vue'
 import PlaceholderCheat from '~/components/ui/PlaceholderCheat.vue'
 
@@ -67,9 +66,6 @@ const emit = defineEmits<{
 }>()
 
 const isSource = () => props.node?.type === 'source'
-
-// a write mode the person has just chosen: the figure under it shows it at work (ChoiceFigure.vue)
-const writePicks = ref(0)
 
 // ── Output templates: placeholders in the names, in the node's time zone ─────
 // The fields of each destination that are templates, and what each one is (a file
@@ -464,9 +460,8 @@ watch(() => props.node?.id, (id) => {
             { value: 'append', label: $t('nodePanel.pubModeAppend') },
             { value: 'delete_insert', label: $t('nodePanel.pubModeDeleteInsert') },
           ]"
-          @update:model-value="(v: any) => { if (v !== (node!.data.publishMode ?? 'replace')) writePicks++; emit('update', { publishMode: v }) }"
+          @update:model-value="(v: any) => emit('update', { publishMode: v })"
         />
-        <ChoiceFigure kind="write" :choice="node.data.publishMode ?? 'replace'" :picks="writePicks" />
         <template v-if="node.data.publishMode === 'delete_insert'">
           <fieldset class="keysfs">
             <legend>{{ $t('nodePanel.keysLabel') }} <span class="muted">{{ $t('nodePanel.keysHint') }}</span></legend>
@@ -805,9 +800,8 @@ watch(() => props.node?.id, (id) => {
             { value: 'replace', label: $t('nodePanel.modeReplace') },
             { value: 'delete_insert', label: $t('nodePanel.modeDeleteInsert') },
           ]"
-          @update:model-value="(v: any) => { if (v !== (node!.data.mode ?? 'append')) writePicks++; emit('update', { mode: v }) }"
+          @update:model-value="(v: any) => emit('update', { mode: v })"
         />
-        <ChoiceFigure kind="write" :choice="node.data.mode ?? 'append'" :picks="writePicks" />
         <template v-if="node.data.mode === 'delete_insert'">
           <fieldset class="keysfs">
             <legend>{{ $t('nodePanel.keysLabel') }} <span class="muted">{{ $t('nodePanel.keysHint') }}</span></legend>
