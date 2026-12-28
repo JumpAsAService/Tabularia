@@ -278,6 +278,23 @@ def test_the_server_reads_the_parts_as_it_reads_the_file(ch):
     assert (broken.value.key, broken.value.part) == (several.key, pieces[1][0])
 
 
+@server
+@pytest.mark.skipif(os.getenv("CLICKHOUSE_TEST_TRANSPORT") != "s3", reason="the parts are read in place on the s3 transport")
+@pytest.mark.parametrize("limit", [100, 1000, 2500])
+def test_the_first_rows_are_the_first_parts_when_the_parts_are_smaller_than_the_page(ch, limit):
+    """One thread reads the parts in their order, and on one thread the server's own Parquet writer put the blocks
+    of the answer in another: with parts of 1,000 rows, a page of 1,000 began at the second part."""
+    engine, _, put = ch
+    folder = f"zz-{uuid.uuid4().hex[:8]}"
+    table = pl.DataFrame({"id": range(8000), "note": [f"n{i}" for i in range(8000)]})
+    pieces = [(f"datasets/{folder}/run-{i}/000000.parquet", table.slice(i * 1000, 1000)) for i in range(8)]
+    for key, df in pieces:
+        put(df, key)
+    several = put(manifest_of(pieces), f"datasets/{folder}/20261130T020000Z-0000000a.parts.json")
+    got = engine.preview(several, [], limit=limit, use_cache=False)
+    assert [r["id"] for r in got.rows] == list(range(limit)) and got.truncated
+
+
 # ── BigQuery: never run against a project, built on its client's own types ─────────────────────
 def test_bigquery_gives_the_parts_to_one_external_table_after_finding_each():
     pytest.importorskip("google.cloud.bigquery")

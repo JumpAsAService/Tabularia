@@ -382,6 +382,33 @@ def test_an_old_server_or_a_read_only_one_is_not_asked_for_it():
         assert "session_timezone" not in ctx.settings
 
 
+@pytest.mark.parametrize("asked, server, encoder", [
+    (1, "4", 0), (None, "1", 0), (None, "'auto(1)'", 0),  # one thread, asked for or the server's own
+    (None, "4", None), (None, "'auto(16)'", None), (8, "1", None),  # more than one: the server's fast writer stays
+])
+def test_on_one_thread_the_parquet_is_written_in_the_rows_order(asked, server, encoder):
+    from app.core.config import ClickHouseExternalSettings
+    from app.engine.clickhouse_engine import ClickHouseContext
+
+    client = _Client(["output_format_parquet_use_custom_encoder", "max_threads"])
+    client.server_settings["max_threads"].value = server
+    ctx = ClickHouseContext(client=client, storage=None, cfg=ClickHouseExternalSettings(host="clickhouse.example"), tmp=[])
+    if asked:
+        ctx.settings["max_threads"] = asked
+    assert ctx._sent().get("output_format_parquet_use_custom_encoder") == encoder
+
+
+def test_a_server_without_a_parquet_writer_of_its_own_is_not_asked_for_another():
+    from app.core.config import ClickHouseExternalSettings
+    from app.engine.clickhouse_engine import ClickHouseContext
+
+    name = "output_format_parquet_use_custom_encoder"
+    for client in (_Client(["max_threads"]), _Client([name], readonly=[name]), None, object()):
+        ctx = ClickHouseContext(client=client, storage=None, cfg=ClickHouseExternalSettings(host="clickhouse.example"), tmp=[])
+        ctx.settings["max_threads"] = 1
+        assert name not in ctx._sent()
+
+
 def test_a_chdb_session_computes_in_utc_whatever_the_zone_of_the_process():
     """In a process of its own with TZ=Europe/Rome: chDB reads the zone once, at its start, so it cannot be changed here."""
     pytest.importorskip("chdb")

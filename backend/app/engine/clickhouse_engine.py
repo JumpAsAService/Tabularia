@@ -71,6 +71,9 @@ _PARQUET_OUT = {"output_format_parquet_string_as_string": 1,
                 # most 1,000 parts, as Scaleway's does)
                 "s3_upload_part_size_multiply_parts_count_threshold": 100}
 
+# the server's own Parquet writer (0 = the Arrow library's)
+_PARQUET_ENCODER = "output_format_parquet_use_custom_encoder"
+
 # operations that force a full SCAN (ClickHouse reads many or all of the rows):
 # there oversubscribing the threads pays. The others (filter, projection with a
 # LIMIT) stop early and would slow down with too many threads: they keep the default.
@@ -249,6 +252,15 @@ def _server_has_setting(client, name: str) -> bool:
         return name in known and not getattr(known[name], "readonly", 0)
     except Exception:  # noqa: BLE001 - a double, or a client that did not read the server's settings
         return False
+
+
+def _default_threads(client) -> int:
+    """The `max_threads` a query of this user has when none is asked: the server's cores, or its profile's. 0 = unknown."""
+    try:
+        said = re.search(r"\d+", str(client.server_settings["max_threads"].value))  # «4», or «'auto(4)'»
+        return int(said.group()) if said else 0
+    except Exception:  # noqa: BLE001 - a double, or a client that did not read the server's settings
+        return 0
 
 
 def _server_has_query_cache(client) -> bool:
@@ -441,6 +453,12 @@ class ClickHouseContext(DescribedChain):
         # the server's own zone. `session_timezone` came with 23.6: an older server keeps its zone, as before
         if _server_has_setting(client, "session_timezone"):
             self.settings["session_timezone"] = "UTC"
+        # On ONE thread the server's own Parquet writer puts the blocks of a result in another order: `numbers(300000)`
+        # ORDER BY its number came back from 261,636 (seen on 24.8; two threads, or the Arrow writer, keep it). One
+        # thread is what the first rows of a datasource in parts are read on (read_fn): with parts smaller than the
+        # rows asked, a preview showed a later part's rows. See `_sent`
+        self._can_pick_encoder = _server_has_setting(client, _PARQUET_ENCODER)
+        self._default_threads = _default_threads(client)
         # a model's question may be a long text (row rules of thousands of values): a statement past the server's 256 KiB
         # raises that limit (`_sent`), where the server knows the setting and lets this user change it
         self._can_time = _server_has_setting(client, "max_execution_time")
@@ -470,6 +488,8 @@ class ClickHouseContext(DescribedChain):
         self.statement_id = (f"{self.tag}." if self.tag else "") + uuid.uuid4().hex
         raised = {"max_query_size": self.query_size} if self.query_size > _DEFAULT_QUERY_SIZE and len(sql.encode("utf-8")) > _DEFAULT_QUERY_SIZE else {}
         sent = {**self.settings, **raised, **(extra or {}), "query_id": self.statement_id}
+        if self._can_pick_encoder and (sent.get("max_threads") or self._default_threads) == 1:
+            sent[_PARQUET_ENCODER] = 0  # the rows in their order (see __init__)
         # work with a deadline (query_tag.query_time): this thread waits for the server's answer and cannot be interrupted
         # before it, so the server stops the query itself. The settings are part of the query cache's key: with the cache
         # on, the limit is one that does not change from a request to the next

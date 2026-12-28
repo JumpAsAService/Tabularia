@@ -8,6 +8,11 @@ exposes at `/system/info` and in the app's settings menu.
 Development on `main` for the next release. 1.5 is the current line; the long-term support
 line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 
+- **The first rows of a datasource in parts are the first parts' rows on an external ClickHouse.** With parts smaller
+  than the rows a preview asks for, the preview could show a later part's rows in their place; a server that computes on
+  one thread could write any result in another order, sorted ones included, without losing a row. Seen on ClickHouse
+  24.8.
+
 ## 1.5.7 «Augustus» — 2026-12-27
 
 How the installation is doing, on a page of its own, and corrections to 1.5.6. No migration; three new settings,
