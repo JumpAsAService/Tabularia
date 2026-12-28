@@ -373,11 +373,21 @@ Overlays arrive and leave instead of popping, through shared CSS transitions in 
 | A flow's tests | a mark at the foot of each node checked, 40ms apart, then one red light to those that failed; green leaves after 4s | `useTestMarks.ts` |
 | A text beside another | the common lines slide to make room (220ms); after a restore the changed lines stay lit 1.6s | `textDiffLight.ts` |
 | The kind of a join | the area clicked on the two circles fills or empties (160ms) | `joinCircles.ts` |
+| A semantic model's tables | they slide to their places (180ms), and with «Arrange», an Undo or a table added the view goes with them (300ms, one clock); what is taken off fades where it was (150ms); a table dropped lands where its shape was shown | `useCardsOnTheirWay.ts`, `semanticCanvasMotion.ts` |
+| A join pulled by hand | the tables that cannot take it step back (150ms) and say why; the row under the hand holds the thread, a dot of nine pixels does not have to be aimed at | `useJoinThread.ts`, `SmJoinThread.vue` |
+| What an element of the model reads | its columns light one after another (180ms, 40ms apart), then one light goes up to the facts; they stay lit while it is chosen | `useReadsLight.ts`, `semanticReads.ts` |
+| A hierarchy in an answer | its rows come out from under the value pressed as one sheet, joined to the rows it pushes down (200ms), and go back (150ms); the row pressed and the columns do not move by a pixel; only the rows in sight are animated | `semanticDrill.ts`, `SmAnswerTable.vue` |
+| The path of an answer | a light goes from the table that was read to the answer, and the bars of the rows grow beside each other | `SmAnswerPath.vue` |
+| The fields of a question | the chip in the hand moves between the wells, a line says where it lands and the others make room | `SemanticQuestionPicker.vue`, `semanticWells.ts` |
+| A part of the model | its page comes in from the right by 14px in the list's place (200ms), and going back the list has its row lit | `semanticPanel.ts` |
+| A check, a publication, a write | a light along the joins, in their order, then the ticks; a table with a problem keeps its mark | `useSemanticStory.ts`, `semanticStory.ts` |
 | The tour's light | the dark stays still, the light travels to the next anchor (320ms); if the page changes it closes and opens again there | `tourLight.ts` |
 
 The files are in `composables/`.
 
-`dialogSize.ts` animates the real height of the card (in «From database» the width too): the one exception, with a detail that opens under its row, to «`transform` and `opacity` only», because a translation would send the footer down and back. What the hand holds is written with `translate`, never through Vue, one write a frame. Nothing here runs at rest: a page nobody touches has no animation going.
+`dialogSize.ts` animates the real height of the card (in «From database» the width too): the one exception, with a detail that opens under its row, to «`transform` and `opacity` only», because a translation would send the footer down and back. What the hand holds is written with `translate`, never through Vue, one write a frame. Nothing here runs at rest: a page nobody touches has no animation going. On a diagram of many cards a gesture marks only the cards it is about: a colour, not an opacity, on what is there by the hundred (each opacity is a layer), an attribute no other page's rule ends on, and no `:not(… *)` in a style sheet of the whole app, which has everything inside worked out again at each class that changes.
+
+A hierarchy is always a **drill down**: the value pressed stays with its numbers and what it is made of opens under it. It is never swapped for its own values.
 
 ## Components
 
