@@ -15,7 +15,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch
 import { useI18n } from 'vue-i18n'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import {
-  CalendarClock, CircleAlert, CircleCheck, CircleX, Copy, Cuboid, FileJson, LoaderCircle, RefreshCw, RotateCcw, Save, Send, ShieldCheck, Trash2, TriangleAlert, X,
+  ArrowLeft, CalendarClock, CircleAlert, CircleCheck, CircleX, Copy, Cuboid, FileJson, LoaderCircle, RefreshCw, RotateCcw, Save, Send, ShieldCheck, Trash2, TriangleAlert, X,
 } from 'lucide-vue-next'
 import { errMessage } from '~/composables/useApi'
 import { keyNames, platformIsMac } from '~/composables/appKeys'
@@ -31,6 +31,10 @@ import SemanticPreviewOff from '~/components/semantic/SemanticPreviewOff.vue'
 import { useTrashDays } from '~/composables/useTrash'
 import { dropDatasource, freeSpot, nodeHeight, positionsFor, widthOf } from '~/composables/semanticCanvas'
 import { datasourceDragOf } from '~/composables/semanticDrag'
+import { enterPanel, panelWay, rowKeyOf } from '~/composables/semanticPanel'
+import { byHand, motionPress } from '~/composables/lastPress'
+import { tint } from '~/composables/tint'
+import { reducedMotion } from '~/composables/useNodeSlide'
 import {
   askFailureAction, hierarchyRenameOf, renameHierarchyInQuestion, attributeKind, attributesOf, askAsOffered, buildAsk, canonical, classifyFailure, lostEditing, isFinalFailure, columnTypeIn, columnsOfTable, emptyQuestion, isAskable, isLoose, looseOf, canvasTables, MAX_LOOSE,
   keyWarningsByTable, keyWarningsOf, modelForSave, placeField, placeHierarchy, positionsOf, pruneQuestion, removeTable, renameInQuestion, renameOf, selectionIn,
@@ -876,7 +880,41 @@ const drawer = ref<'catalog' | 'panel' | null>(null)
 let narrowQuery: MediaQueryList | null = null
 const onNarrow = () => { narrow.value = !!narrowQuery?.matches; if (!narrow.value) drawer.value = null }
 const inspectorEl = ref<HTMLElement | null>(null)
-watch(selection, (sel) => { if (sel) void nextTick(() => inspectorEl.value?.scrollIntoView?.({ block: 'nearest' })) })
+const backEl = ref<HTMLElement | null>(null)
+let listTop = 0
+let entering: Animation | null = null
+// hidden, its rows are nowhere: coming back, they are where they are and do not slide there
+let listBack = false
+const rowsWay = () => (selection.value || listBack || !byHand() ? null : 0)
+watch([selection, model], async ([sel, now], [was, before]) => {
+  const way = panelWay(was, sel, before, now)
+  const panel = panelEl.value
+  if (way === null || !panel) return
+  const focus = document.activeElement
+  // the focus on what goes away follows into what comes; on the canvas it stays, where the arrows move the card
+  const follow = !!focus && !!(way === 1 ? listEl.value : inspectorEl.value)?.contains(focus)
+  if (way === 1) listTop = panel.scrollTop
+  listBack = way === -1
+  await nextTick()
+  listBack = false
+  const shown = way === -1 ? listEl.value : inspectorEl.value
+  if (!shown || !panelEl.value) return
+  panelEl.value.scrollTop = way === -1 ? listTop : 0
+  entering?.cancel()
+  entering = motionPress() ? enterPanel(shown, way) : null
+  if (way !== -1) {
+    if (follow) backEl.value?.focus({ preventScroll: true })
+    return
+  }
+  const key = rowKeyOf(before, was)
+  const row = key ? shown.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`) : null
+  row?.scrollIntoView({ block: 'nearest' })
+  const item = row?.querySelector<HTMLElement>('.item') ?? null
+  // the eye finds the row again by its tint, or by the ring of its focus where nothing is to move
+  const still = reducedMotion()
+  if (follow) (item ?? shown).focus({ preventScroll: true, ...(still && item ? { focusVisible: true } : {}) } as FocusOptions)
+  if (item && !still) tint(item)
+})
 
 // ── keys and leaving ─────────────────────────────────────────────────────────
 function onKey(e: KeyboardEvent) {
@@ -904,6 +942,11 @@ onMounted(() => {
 })
 // a preview: nothing of the model is read while the installation has it switched off
 function loadIfOn() {
+
+// ── the panel: the list of the parts, or the one that is open in its place ──
+// The list stays on the page, hidden: it is found again where it was left, at the row one comes back from.
+const panelEl = ref<HTMLElement | null>(null)
+const listEl = ref<HTMLElement | null>(null)
   return preview.load().then((i) => { if (semanticPreviewOn(i)) { void loadCatalog(); void load() } })
 }
 onUnmounted(() => {
@@ -1023,71 +1066,73 @@ const published = computed(() => detail.value?.published_version ?? null)
                     @open-catalog="drawer = 'catalog'" @open-panel="drawer = 'panel'" />
         </section>
 
-        <aside v-show="!narrow || drawer === 'panel'" class="band right" :class="{ drawer: narrow, dright: narrow }" :aria-label="$t('semanticDesigner.itemBand')">
+        <aside v-show="!narrow || drawer === 'panel'" ref="panelEl" class="band right" :class="{ drawer: narrow, dright: narrow }" :aria-label="$t('semanticDesigner.itemBand')">
           <button v-if="narrow" type="button" class="dclose" :aria-label="$t('semanticDesigner.closePanel')" @click="drawer = null"><X :size="15" /></button>
-          <SmModelParts :model="model" :datasources="datasources" :problems="problems" :editable="editable" :selection="selection"
-                        :published-version="detail?.published_version ?? null" :published-aggregates="publishedAggregates" :published-auto="publishedAuto" :runs="runs" @edit="onEdit" @select="selection = $event" />
+          <div v-show="!selection" ref="listEl" v-rows="{ items: '[data-part], .mp', way: rowsWay() }" class="plist" tabindex="-1">
+            <SmModelParts :model="model" :datasources="datasources" :problems="problems" :editable="editable" :selection="selection"
+                          :published-version="detail?.published_version ?? null" :published-aggregates="publishedAggregates" :published-auto="publishedAuto" :runs="runs" @edit="onEdit" @select="selection = $event" />
+            <div class="mp">
+              <h2>{{ $t('semanticDesigner.modelTitle') }}</h2>
+              <label class="f"><span>{{ $t('semanticModels.descriptionLabel') }}</span>
+                <textarea v-model="description" rows="3" maxlength="2000" :readonly="!editable" />
+              </label>
+              <dl class="kv">
+                <div><dt>{{ $t('semanticModels.tables') }}</dt><dd>{{ (model.facts ? 1 : 0) + (model.tables?.length ?? 0) }}</dd></div>
+                <div><dt>{{ $t('semanticModels.attributes') }}</dt><dd>{{ model.attributes?.length ?? 0 }}</dd></div>
+                <div><dt>{{ $t('semanticModels.measures') }}</dt><dd>{{ model.measures?.length ?? 0 }}</dd></div>
+                <div v-if="detail.published_by" class="wide"><dt>{{ $t('semanticModels.publishedBy') }}</dt><dd>{{ detail.published_by }}</dd></div>
+              </dl>
+              <p v-if="materialized && model.row_rules?.length" class="muted small">{{ $t('semanticDesigner.rulesMaterialized') }}</p>
+              <template v-if="publishedMaterialized && published != null">
+                <h2>{{ $t('semanticDesigner.runTableTitle') }}</h2>
+                <p v-if="detail.state === 'modified' && !materialized" class="muted small">{{ $t('semanticDesigner.tableDraftLive') }}</p>
+                <p v-if="datasourceLink" class="small dsline">
+                  <NuxtLink :to="datasourceLink">{{ String(model.materialized?.name ?? '') }}</NuxtLink>
+                </p>
+                <p v-else class="muted small">{{ $t('semanticDesigner.tableNotYet') }}</p>
+                <div v-if="lastRun" class="lastrun small" :class="lastRun.status.toLowerCase()" role="status">
+                  <LoaderCircle v-if="running" :size="13" class="spin" />
+                  <CircleCheck v-else-if="lastRun.status === 'SUCCESS'" :size="13" />
+                  <CircleX v-else :size="13" />
+                  <span>{{ runLine(lastRun) }}</span>
+                </div>
+                <p v-if="lastRun?.status === 'FAILURE' && lastRun.error" class="err small">{{ lastRun.error }}</p>
+                <ul v-if="lastRun && repeatedKeys(lastRun).length" class="rwarn small" :aria-label="$t('semanticDesigner.runWarnings')">
+                  <li v-for="(x, i) in repeatedKeys(lastRun)" :key="i">{{ $t('semanticDesigner.runKeyRepeats', { table: x.table ?? '', n: fmtx.count(x.repeated_keys ?? 0) }) }}</li>
+                </ul>
+                <div v-if="detail.runnable" class="dest-actions">
+                  <button type="button" :disabled="launching || running" :title="$t('semanticDesigner.refreshNowTitle')" data-refresh @click="refreshNow">
+                    <LoaderCircle v-if="launching || running" :size="13" class="spin" /><RefreshCw v-else :size="13" />
+                    {{ $t('semanticDesigner.refreshNow') }}
+                  </button>
+                  <button type="button" :title="detail.run_schedule ? $t('flowGroups.scheduleTitle', { cron: detail.run_schedule }) : $t('flowGroups.schedule')" data-schedule @click="scheduleOpen = true">
+                    <CalendarClock :size="13" />
+                    <span v-if="detail.run_schedule" class="cron">{{ detail.run_schedule }}</span>
+                    <template v-else>{{ $t('flowGroups.schedule') }}</template>
+                  </button>
+                </div>
+                <p v-if="detail.next_run_at && detail.run_schedule" class="muted small">{{ $t('flowGroups.nextRun', { when: fmtx.dateTime(detail.next_run_at) }) }}</p>
+                <ul v-if="runs.length > 1" class="runlist small" :aria-label="$t('semanticDesigner.runsTitle')">
+                  <li v-for="w in runs.slice(1)" :key="w.run_id" :class="w.status.toLowerCase()">{{ runLine(w) }}</li>
+                </ul>
+              </template>
+              <h2>{{ $t('semanticModels.versionsTitle') }}</h2>
+              <p v-if="!versions.length" class="muted small">{{ $t('semanticModels.versionsNone') }}</p>
+              <ul v-else v-rows="{ fresh: true }" class="versions">
+                <li v-for="v in versions" :key="v.version" :data-key="v.version">
+                  <span class="vn">v{{ v.version }}</span>
+                  <span class="muted small">{{ fmtx.dateTime(v.created_at) }}<template v-if="v.created_by"> · {{ v.created_by }}</template></span>
+                  <span v-if="v.published" class="tag st published">{{ $t('semanticModels.current') }}</span>
+                  <button type="button" class="mini" :disabled="!!busy" :title="$t('semanticImport.exportVersionTitle', { version: v.version })" data-export-version @click="exportFile(v.version)"><FileJson :size="12" /> {{ $t('semanticImport.exportVersion') }}</button>
+                  <button v-if="editable" type="button" class="mini" :disabled="!!busy" @click="restore(v)"><RotateCcw :size="12" /> {{ $t('semanticModels.restore') }}</button>
+                </li>
+              </ul>
+            </div>
+          </div>
           <div v-if="selection" ref="inspectorEl" class="insp">
-            <div class="back"><button type="button" class="linkb" @click="selection = null">{{ $t('semanticDesigner.backToModel') }}</button></div>
+            <div class="back"><button ref="backEl" type="button" class="linkb" data-back-to-model @click="selection = null"><ArrowLeft :size="13" aria-hidden="true" /> {{ $t('semanticDesigner.backToModel') }}</button></div>
             <SmInspector :model="model" :model-id="id" :datasources="datasources" :folder-of="folderOf" :selection="selection" :problems="problems" :editable="editable"
                          :key-warnings="keyWarnings" @edit="onEdit" @select="selection = $event" @remove-table="removeTableAsked" />
-          </div>
-          <div v-else class="mp">
-            <h2>{{ $t('semanticDesigner.modelTitle') }}</h2>
-            <label class="f"><span>{{ $t('semanticModels.descriptionLabel') }}</span>
-              <textarea v-model="description" rows="3" maxlength="2000" :readonly="!editable" />
-            </label>
-            <dl class="kv">
-              <div><dt>{{ $t('semanticModels.tables') }}</dt><dd>{{ (model.facts ? 1 : 0) + (model.tables?.length ?? 0) }}</dd></div>
-              <div><dt>{{ $t('semanticModels.attributes') }}</dt><dd>{{ model.attributes?.length ?? 0 }}</dd></div>
-              <div><dt>{{ $t('semanticModels.measures') }}</dt><dd>{{ model.measures?.length ?? 0 }}</dd></div>
-              <div v-if="detail.published_by" class="wide"><dt>{{ $t('semanticModels.publishedBy') }}</dt><dd>{{ detail.published_by }}</dd></div>
-            </dl>
-            <p v-if="materialized && model.row_rules?.length" class="muted small">{{ $t('semanticDesigner.rulesMaterialized') }}</p>
-            <template v-if="publishedMaterialized && published != null">
-              <h2>{{ $t('semanticDesigner.runTableTitle') }}</h2>
-              <p v-if="detail.state === 'modified' && !materialized" class="muted small">{{ $t('semanticDesigner.tableDraftLive') }}</p>
-              <p v-if="datasourceLink" class="small dsline">
-                <NuxtLink :to="datasourceLink">{{ String(model.materialized?.name ?? '') }}</NuxtLink>
-              </p>
-              <p v-else class="muted small">{{ $t('semanticDesigner.tableNotYet') }}</p>
-              <div v-if="lastRun" class="lastrun small" :class="lastRun.status.toLowerCase()" role="status">
-                <LoaderCircle v-if="running" :size="13" class="spin" />
-                <CircleCheck v-else-if="lastRun.status === 'SUCCESS'" :size="13" />
-                <CircleX v-else :size="13" />
-                <span>{{ runLine(lastRun) }}</span>
-              </div>
-              <p v-if="lastRun?.status === 'FAILURE' && lastRun.error" class="err small">{{ lastRun.error }}</p>
-              <ul v-if="lastRun && repeatedKeys(lastRun).length" class="rwarn small" :aria-label="$t('semanticDesigner.runWarnings')">
-                <li v-for="(x, i) in repeatedKeys(lastRun)" :key="i">{{ $t('semanticDesigner.runKeyRepeats', { table: x.table ?? '', n: fmtx.count(x.repeated_keys ?? 0) }) }}</li>
-              </ul>
-              <div v-if="detail.runnable" class="dest-actions">
-                <button type="button" :disabled="launching || running" :title="$t('semanticDesigner.refreshNowTitle')" data-refresh @click="refreshNow">
-                  <LoaderCircle v-if="launching || running" :size="13" class="spin" /><RefreshCw v-else :size="13" />
-                  {{ $t('semanticDesigner.refreshNow') }}
-                </button>
-                <button type="button" :title="detail.run_schedule ? $t('flowGroups.scheduleTitle', { cron: detail.run_schedule }) : $t('flowGroups.schedule')" data-schedule @click="scheduleOpen = true">
-                  <CalendarClock :size="13" />
-                  <span v-if="detail.run_schedule" class="cron">{{ detail.run_schedule }}</span>
-                  <template v-else>{{ $t('flowGroups.schedule') }}</template>
-                </button>
-              </div>
-              <p v-if="detail.next_run_at && detail.run_schedule" class="muted small">{{ $t('flowGroups.nextRun', { when: fmtx.dateTime(detail.next_run_at) }) }}</p>
-              <ul v-if="runs.length > 1" class="runlist small" :aria-label="$t('semanticDesigner.runsTitle')">
-                <li v-for="w in runs.slice(1)" :key="w.run_id" :class="w.status.toLowerCase()">{{ runLine(w) }}</li>
-              </ul>
-            </template>
-            <h2>{{ $t('semanticModels.versionsTitle') }}</h2>
-            <p v-if="!versions.length" class="muted small">{{ $t('semanticModels.versionsNone') }}</p>
-            <ul v-else v-rows="{ fresh: true }" class="versions">
-              <li v-for="v in versions" :key="v.version" :data-key="v.version">
-                <span class="vn">v{{ v.version }}</span>
-                <span class="muted small">{{ fmtx.dateTime(v.created_at) }}<template v-if="v.created_by"> · {{ v.created_by }}</template></span>
-                <span v-if="v.published" class="tag st published">{{ $t('semanticModels.current') }}</span>
-                <button type="button" class="mini" :disabled="!!busy" :title="$t('semanticImport.exportVersionTitle', { version: v.version })" data-export-version @click="exportFile(v.version)"><FileJson :size="12" /> {{ $t('semanticImport.exportVersion') }}</button>
-                <button v-if="editable" type="button" class="mini" :disabled="!!busy" @click="restore(v)"><RotateCcw :size="12" /> {{ $t('semanticModels.restore') }}</button>
-              </li>
-            </ul>
           </div>
         </aside>
         <div v-if="narrow && drawer" class="veil" @click="drawer = null" />
@@ -1164,7 +1209,7 @@ const published = computed(() => detail.value?.published_version ?? null)
 .work.diagram { grid-template-columns: 260px minmax(0, 1fr) 320px; }
 .work.diagram.ro { grid-template-columns: minmax(0, 1fr) 320px; }
 .work.question { grid-template-columns: 288px minmax(0, 1fr); }
-.insp { border-top: 1px solid var(--border-soft); }
+.plist:focus { outline: none; }
 .drawer { position: absolute; top: 0; bottom: 0; z-index: 20; width: min(340px, 88%); box-shadow: var(--shadow-2); }
 .dleft { left: 0; }
 .dright { right: 0; }
@@ -1172,8 +1217,11 @@ const published = computed(() => detail.value?.published_version ?? null)
 .veil { position: absolute; inset: 0; z-index: 19; background: color-mix(in srgb, var(--bg) 55%, transparent); }
 .band { min-height: 0; min-width: 0; overflow: auto; background: var(--panel); }
 .centre { background: var(--bg); overflow: hidden; }
-.back { padding: 8px 14px 0; }
-.linkb { border: 0; background: transparent; box-shadow: none; padding: 0; color: var(--accent-hi); font-size: 12px; }
+/* a part comes in from the right: no scrollbar for the way it makes */
+.right { overflow-x: hidden; }
+/* always at hand, however long the part is */
+.back { position: sticky; top: 0; z-index: 1; padding: 9px 14px; background: var(--panel); border-bottom: 1px solid var(--border-soft); }
+.linkb { display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; box-shadow: none; padding: 0; color: var(--accent-hi); font-size: 12px; }
 .linkb:hover { box-shadow: none; text-decoration: underline; text-underline-offset: 2px; }
 .mp { display: flex; flex-direction: column; gap: 12px; padding: 14px; }
 .mp h2 { margin: 0; font-size: 13.5px; }

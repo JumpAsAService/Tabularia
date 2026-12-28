@@ -25,7 +25,7 @@ export const ROW_FADE_MS = 150
 const GROW_MS = 260
 /** --dur-arrive and --ease-out (assets/main.css) */
 export const PAGE_MS = 200
-const PAGE_PX = 14
+export const PAGE_PX = 14
 const EASE = 'cubic-bezier(0.16, 1, 0.3, 1)'
 
 /** Whether the rows are not the same ones in the same order. */
