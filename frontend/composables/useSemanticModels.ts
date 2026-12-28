@@ -248,6 +248,8 @@ export interface SemanticImportReference {
   role?: 'row_rule_permissions' | 'materialized'
   /** what holds it in the model, in words (a table in two roles has two) */
   where: string[]
+  /** the same, to be said in the page's language */
+  places?: { place: string, name?: string }[]
   /** the columns the model reads from it, and the ones the matched datasource lacks (when its columns are known) */
   uses: string[]
   missing: string[]

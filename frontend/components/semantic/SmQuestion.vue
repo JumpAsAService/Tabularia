@@ -90,14 +90,14 @@ const chainText = computed(() => (props.answer?.chain ? JSON.stringify(props.ans
 
     <SmAskAs v-if="canAskAs && findAskAs" :model-value="askAs ?? null" :find="findAskAs" @update:model-value="emit('update:askAs', $event)" />
 
-    <div class="ans" aria-live="polite">
+    <div class="ans" :class="{ explained: showChain }" aria-live="polite">
       <p v-if="answer?.as" class="asband small" role="status" data-as-band><UserRound v-if="answer.as.kind === 'user'" :size="13" aria-hidden="true" /><Users v-else :size="13" aria-hidden="true" /> {{ $t('semanticDesigner.askedAs', { who: answer.as.label }) }}</p>
       <p class="src small muted">
         <template v-if="version === 'draft'">{{ $t('semanticDesigner.askingDraft') }}</template>
         <template v-else>{{ $t('semanticDesigner.askingPublished') }}</template>
         <template v-if="behind"> · <span class="late"><CircleAlert :size="12" aria-hidden="true" /> {{ $t('semanticDesigner.behind') }}</span></template>
         <button v-if="canAskPublished" type="button" class="link" data-ask-version @click="emit('update:version', version === 'draft' ? 'published' : 'draft')">{{ version === 'draft' ? $t('semanticDesigner.askThePublished') : $t('semanticDesigner.askTheDraft') }}</button>
-        <button v-if="canExplain && answer" type="button" class="link" :aria-pressed="showChain" @click="toggleChain">{{ showChain ? $t('semanticDesigner.hideChain') : $t('semanticDesigner.showChain') }}</button>
+        <button v-if="canExplain && (answer || showChain)" type="button" class="link" :aria-pressed="showChain" @click="toggleChain">{{ showChain ? $t('semanticDesigner.hideChain') : $t('semanticDesigner.showChain') }}</button>
       </p>
 
       <div v-if="unpublished" class="state" role="status">
@@ -157,6 +157,9 @@ const chainText = computed(() => (props.answer?.chain ? JSON.stringify(props.ans
 .small { font-size: 12px; }
 .grid { min-height: 120px; }
 .grid :deep(.datagrid) { max-height: 100%; }
+/* the answer keeps its room beside the chain: what does not fit scrolls with the page of the question */
+.explained { min-height: auto; flex: none; }
+.explained .grid { min-height: 0; max-height: 320px; flex: none; }
 .path { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .path li { display: flex; flex-wrap: wrap; gap: 0 12px; padding: 4px 10px; border-radius: var(--radius-small); color: var(--muted); }
 .path li.on { background: var(--tint-accent); color: var(--text); }

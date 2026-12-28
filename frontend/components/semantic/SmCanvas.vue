@@ -119,7 +119,7 @@ const views = computed(() => {
 
 // what a card shows: for a reader, the columns the model names of a datasource it does not read
 const shownColumns = (alias: string) => (views.value.get(alias)?.columns ?? []).map((c) => c.name)
-const heightOf = (alias: string) => nodeHeight(shownColumns(alias).length)
+const heightOf = (alias: string) => nodeHeight(shownColumns(alias).length, isLoose(props.model, alias))
 
 const at = computed(() => positionsFor(props.model, heightOf))
 const tableCount = computed(() => drawn().length)

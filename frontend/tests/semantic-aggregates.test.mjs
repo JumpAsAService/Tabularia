@@ -137,7 +137,7 @@ test('the words of the automatic aggregates and of the path are in every languag
 test('who edits a published model can ask its published version, the one that has a path to show', () => {
   const page = readFileSync(new URL('../pages/semantic-models/[id].vue', import.meta.url), 'utf8')
   const panel = readFileSync(new URL('../components/semantic/SmQuestion.vue', import.meta.url), 'utf8')
-  assert.match(page, /canAskPublished = computed\(\(\) => editable\.value && detail\.value\?\.published_version != null\)/)
+  assert.match(page, /canAskPublished = computed\(\(\) => editable\.value && detail\.value\?\.published_version != null && publishedModel\.value != null\)/)
   assert.match(page, /version = computed<[^>]+>\(\(\) => \(editable\.value && !\(askPublished\.value && canAskPublished\.value\) \? 'draft' : 'published'\)\)/)
   assert.match(page, /:can-ask-published="canAskPublished" @update:version="askPublished = \$event === 'published'"/)
   assert.match(panel, /v-if="canAskPublished"[^>]*data-ask-version/)

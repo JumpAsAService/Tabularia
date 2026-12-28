@@ -19,6 +19,12 @@ import { useSemanticModels, type SemanticImportPlan } from '~/composables/useSem
 const props = defineProps<{ plan: SemanticImportPlan; file: unknown; fileName: string; projectId: number }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'imported', id: number): void }>()
 const { t } = useI18n()
+/** What holds a reference, in the page's language (a place this page does not know, in the words of the server). */
+const PLACES = ['facts', 'table', 'loose', 'row_rule', 'materialized']
+const placesOf = (r: SemanticImportReference) => r.where.map((words, i) => {
+  const p = r.places?.[i]
+  return p && PLACES.includes(p.place) ? t(`semanticImport.place_${p.place}`, { name: p.name ?? '' }) : words
+})
 const api = useSemanticModels()
 const toast = useToast()
 
@@ -122,7 +128,7 @@ async function doImport() {
               <td class="si-file">
                 <strong>{{ r.name ?? r.ref }}</strong>
                 <small v-if="importPathOf(r.folder)" class="muted">{{ importPathOf(r.folder) }}</small>
-                <small v-if="r.where.length" class="muted">{{ $t('semanticImport.usedIn', { where: r.where.join(', ') }) }}</small>
+                <small v-if="r.where.length" class="muted">{{ $t('semanticImport.usedIn', { where: placesOf(r).join(', ') }) }}</small>
                 <small v-if="isPermissions(r)" class="si-perm" data-permissions><ShieldAlert :size="11" /> {{ $t('semanticImport.permissionsNote') }}</small>
               </td>
               <td class="si-pick">

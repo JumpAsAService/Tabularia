@@ -98,7 +98,7 @@ const modelDirty = computed(() => editable.value && canonical(withoutDiagram(mod
 const layoutDirty = computed(() => editable.value && canonical(modelForSave(model.value)) !== savedModel.value)
 const textDirty = computed(() => {
   const d = detail.value
-  return !!d && editable.value && (name.value.trim() !== d.name || description.value !== d.description)
+  return !!d && editable.value && (name.value.trim() !== readText.name || description.value !== readText.description)
 })
 const dirty = computed(() => !!detail.value && editable.value && (layoutDirty.value || textDirty.value))
 const folderPath = computed(() => folderPaths.pathOf(detail.value?.project_id ?? null) ?? '')
@@ -107,12 +107,22 @@ const folderOf = (projectId: number) => folderPaths.pathOf(projectId) ?? ''
 // bumped whenever the page takes a detail as its own (a save, a restore, a reload): a read that began before
 // it is about a draft the page no longer holds, and is dropped
 let epoch = 0
+/** The name and the description as they were read. They are no part of the draft's hash, so a change made elsewhere is no
+ * conflict: it takes the place of what is on screen unless the person has typed over it, and only what they typed is sent. */
+const readText = reactive({ name: '', description: '' })
+function takeText(d: SemanticModelDetail) {
+  if (name.value.trim() === readText.name) name.value = d.name
+  if (description.value === readText.description) description.value = d.description
+  readText.name = d.name
+  readText.description = d.description
+}
 function apply(d: SemanticModelDetail, keepLocal = false) {
   epoch++
   detail.value = d
   lostEdit.value = false
   baseHash.value = d.draft_hash
   savedModel.value = canonical(modelForSave(d.model))
+  takeText(d)
   if (!keepLocal) {
     model.value = JSON.parse(JSON.stringify(d.model))
     name.value = d.name
@@ -152,7 +162,7 @@ async function load(): Promise<boolean> {
     checkedWarnings.value = null
     // what was selected, or asked, may not be in the draft read now
     selection.value = selectionIn(model.value, selection.value)
-    question.value = pruneQuestion(question.value, model.value)
+    question.value = pruneQuestion(question.value, askedModel.value)
     if (d.published_version != null || d.editable) void ask()
     return true
   } catch (e) {
@@ -192,12 +202,14 @@ function onEdit(next: SmModel, structural: boolean, sel?: SmSel) {
   const spot = spotOfSelection(model.value, selection.value)
   // a structural edit moves the places the problems were found at: they are no use any more
   problems.value = structural ? [] : spot ? withoutProblems(problems.value, spot.kind, spot.index) : problems.value
-  if (renamed && renamed.kind !== 'table') question.value = renameInQuestion(question.value, renamed.from, renamed.to)
+  // a question asked of the published version keeps that one's names, whatever happens to the draft
+  const mine = !askingPublished.value
+  if (mine && renamed && renamed.kind !== 'table') question.value = renameInQuestion(question.value, renamed.from, renamed.to)
   const hRenamed = hierarchyRenameOf(model.value, next)
-  if (hRenamed) question.value = renameHierarchyInQuestion(question.value, hRenamed.from, hRenamed.to)
+  if (mine && hRenamed) question.value = renameHierarchyInQuestion(question.value, hRenamed.from, hRenamed.to)
   model.value = next
   if (sel !== undefined) selection.value = sel
-  question.value = pruneQuestion(question.value, next)
+  if (mine) question.value = pruneQuestion(question.value, next)
 }
 /** A loose table come or gone: out of the model, so the problems keep their places and the question stands. */
 function onLooseEdit(next: SmModel, sel?: SmSel) {
@@ -212,7 +224,7 @@ function place(area: 'rows' | 'values' | 'columns', n: string) {
   question.value = placeField(question.value, area, n)
 }
 function placeLevels(name: string) {
-  question.value = placeHierarchy(question.value, model.value, name)
+  question.value = placeHierarchy(question.value, askedModel.value, name)
 }
 
 const keyWarnings = ref<Record<string, SemanticWarning[]>>({})
@@ -233,11 +245,11 @@ const stale = ref<{ hash: string } | null>(null)
  * second one (Ctrl/Cmd+S pressed again) waits for the first, else it would be sent with the hash
  * the first one has just made old, and be taken for someone else's save. */
 let saving: Promise<boolean> | null = null
-async function save(): Promise<boolean> {
+async function save(over = false): Promise<boolean> {
   while (saving) {
     if (!(await saving)) return false
   }
-  saving = saveNow()
+  saving = saveNow(over)
   try {
     return await saving
   } finally {
@@ -245,23 +257,25 @@ async function save(): Promise<boolean> {
   }
 }
 
-async function saveNow(): Promise<boolean> {
+async function saveNow(over: boolean): Promise<boolean> {
   const d = detail.value
   if (!d || !editable.value) return true
-  if (!dirty.value) return true
+  // over somebody else's draft what is on screen is sent even when nothing was changed here: theirs is not what it shows
+  if (!dirty.value && !over) return true
   if (!name.value.trim()) { toast.error(t('sqlScript.nameRequired')); return false }
   const sent = canonical(modelForSave(model.value))
   const was = busy.value
   busy.value = 'save'
   try {
     const kept = await api.update(id, {
-      name: name.value.trim(), description: description.value, model: modelForSave(model.value), base_hash: baseHash.value,
+      ...(name.value.trim() !== readText.name ? { name: name.value.trim() } : {}),
+      ...(description.value !== readText.description ? { description: description.value } : {}),
+      model: modelForSave(model.value), base_hash: baseHash.value,
     })
     // what was typed while it was going is not lost: the page keeps its model unless it is the one sent
     const same = canonical(modelForSave(model.value)) === sent
     apply(kept, !same)
     if (!same) savedModel.value = canonical(modelForSave(kept.model))
-    else { name.value = kept.name; description.value = kept.description }
     stale.value = null
     problems.value = []
     checkedWarnings.value = null
@@ -300,11 +314,15 @@ async function refreshMeta() {
       // a reader keeps the published version on screen, and has no draft to save over (no «stale» for them);
       // a version published since is read again
       if (d.published_version !== detail.value?.published_version) { void load(); return }
+      takeText(d)
       detail.value = { ...d, model: detail.value?.model ?? d.model }
       return
     }
-    // an editor's asks follow the draft saved now
+    // an editor's asks follow the draft saved now, or the version published now
+    const republished = d.published_version !== detail.value?.published_version
+    takeText(d)
     detail.value = d
+    if (republished) await loadPublishedMode(d)
     if (d.draft_hash !== baseHash.value) stale.value = { hash: d.draft_hash }
   } catch (e) {
     toast.error(errMessage(e))
@@ -324,7 +342,7 @@ async function overwrite() {
   if (!stale.value) return
   baseHash.value = stale.value.hash
   stale.value = null
-  await save()
+  await save(true)
 }
 
 // ── check and publish ────────────────────────────────────────────────────────
@@ -360,6 +378,7 @@ async function publish() {
   try {
     const d = await api.publish(id, baseHash.value)
     epoch++
+    takeText(d)
     detail.value = d
     savedModel.value = canonical(modelForSave(d.model))
     baseHash.value = d.draft_hash
@@ -392,7 +411,7 @@ async function restore(v: SemanticVersionListed) {
     problems.value = []
     stale.value = null
     selection.value = selectionIn(model.value, selection.value)
-    question.value = pruneQuestion(question.value, model.value)
+    question.value = pruneQuestion(question.value, askedModel.value)
     toast.success(t('semanticModels.restored', { version: v.version }))
   } catch (e) {
     const f = classifyFailure(e, errMessage)
@@ -458,11 +477,14 @@ async function remove() {
 const publishedMaterialized = ref(false)
 const publishedAggregates = ref<{ name: string, grain: string[] }[]>([])
 const publishedAuto = ref(false)
+// the whole of it, for a question asked of it: its names are not the draft's
+const publishedModel = ref<SmModel | null>(null)
 async function loadPublishedMode(d: SemanticModelDetail) {
   if (d.published_version == null) {
     publishedMaterialized.value = false
     publishedAggregates.value = []
     publishedAuto.value = false
+    publishedModel.value = null
     runs.value = []
     return
   }
@@ -471,7 +493,8 @@ async function loadPublishedMode(d: SemanticModelDetail) {
     publishedMaterialized.value = v.model?.mode === 'materialized'
     publishedAggregates.value = Array.isArray(v.model?.aggregates) ? v.model.aggregates : []
     publishedAuto.value = v.model?.auto_aggregates === true
-  } catch { publishedMaterialized.value = false; publishedAggregates.value = []; publishedAuto.value = false }
+    publishedModel.value = v.model ?? null
+  } catch { publishedMaterialized.value = false; publishedAggregates.value = []; publishedAuto.value = false; publishedModel.value = null }
   if (publishedMaterialized.value) await loadRuns()
 }
 const runs = ref<SemanticRun[]>([])
@@ -593,20 +616,28 @@ let controller: AbortController | null = null
 let askTimer: ReturnType<typeof setTimeout> | null = null
 // who edits may ask the published version too: it is the one that reads the model's table and its aggregates
 const askPublished = ref(false)
-const canAskPublished = computed(() => editable.value && detail.value?.published_version != null)
+const canAskPublished = computed(() => editable.value && detail.value?.published_version != null && publishedModel.value != null)
 const version = computed<'draft' | 'published'>(() => (editable.value && !(askPublished.value && canAskPublished.value) ? 'draft' : 'published'))
-watch(askPublished, () => void ask())
+const askingPublished = computed(() => editable.value && version.value === 'published')
+// what the question is made from (the names offered, their kinds, the row rules): the version asked, not always what is on screen
+const askedModel = computed<SmModel>(() => (askingPublished.value && publishedModel.value) || model.value)
+const askedSaved = computed<SmModel>(() => (askingPublished.value && publishedModel.value) || (detail.value?.model ?? {}) as SmModel)
+watch([askingPublished, publishedModel], ([now], [was]) => {
+  if (!now && !was) return
+  question.value = pruneQuestion(question.value, askedModel.value)
+  void ask()
+})
 const unpublished = computed(() => !editable.value && detail.value != null && detail.value.published_version == null)
 // the answer lacks what is not saved, except where the cards are
 const behind = computed(() => version.value === 'draft' && editable.value && dirty.value && (modelDirty.value || textDirty.value))
 // «ask as»: offered to whoever edits a model that has row rules (the saved one: that is what is asked)
 const askAs = ref<SmAskAs | null>(null)
-const canAskAs = computed(() => askAsOffered(detail.value?.model ?? {}, editable.value))
+const canAskAs = computed(() => askAsOffered(askedSaved.value, editable.value))
 const findAskAs = (q: string, signal: AbortSignal) => api.askAsCandidates(id, q, signal)
 watch(canAskAs, (on) => { if (!on && askAs.value) askAs.value = null })
 watch(askAs, () => void ask())
-const columnType = computed(() => columnTypeIn(model.value, datasources.value))
-const kindOf = (a: string) => attributeKind(model.value, a, columnType.value)
+const columnType = computed(() => columnTypeIn(askedModel.value, datasources.value))
+const kindOf = (a: string) => attributeKind(askedModel.value, a, columnType.value)
 
 async function ask() {
   if (askTimer) { clearTimeout(askTimer); askTimer = null }
@@ -630,7 +661,7 @@ async function ask() {
   askError.value = ''
   try {
     // the model the question is made over is the SAVED one: its attributes' kinds are read from it
-    const saved = detail.value.model ?? {}
+    const saved = askedSaved.value
     const body = buildAsk(q, saved, columnTypeIn(saved, datasources.value), { version: version.value, explain: wantChain.value && editable.value, as: canAskAs.value ? askAs.value : null })
     const a = await api.query(id, body, mine.signal)
     if (controller !== mine) return
@@ -676,7 +707,7 @@ async function askNow() {
 watch(question, () => {
   if (askTimer) clearTimeout(askTimer)
   if (!isAskable(question.value)) { void ask(); return }
-  if (modelDirty.value) return
+  if (version.value === 'draft' && modelDirty.value) return
   askTimer = setTimeout(() => void ask(), 450)
 }, { deep: true })
 watch(() => detail.value?.draft_hash, (h, was) => { if (was && h && h !== was) void ask() })
@@ -687,7 +718,7 @@ function explain(on: boolean) {
 
 // ── the diagram: datasources, joins, tables ──────────────────────────────────
 const colNamesOf = (m: SmModel) => (alias: string) => columnsOfTable(m, datasources.value, alias).map((c) => c.name)
-const heightsOf = (m: SmModel) => (alias: string) => nodeHeight(columnsOfTable(m, datasources.value, alias).length)
+const heightsOf = (m: SmModel) => (alias: string) => nodeHeight(columnsOfTable(m, datasources.value, alias).length, isLoose(m, alias))
 const uses = computed(() => {
   const out: Record<number, number> = {}
   for (const tb of canvasTables(model.value)) out[tb.datasource_id] = (out[tb.datasource_id] ?? 0) + 1
@@ -933,7 +964,7 @@ const published = computed(() => detail.value?.published_version ?? null)
             <FileJson :size="14" />
           </button>
           <template v-if="editable">
-            <button type="button" :disabled="!!busy || !dirty" :title="saveHint" data-save @click="save">
+            <button type="button" :disabled="!!busy || !dirty" :title="saveHint" data-save @click="save()">
               <LoaderCircle v-if="busy === 'save'" :size="14" class="spin" /><CopyMark v-else-if="saved" done :size="14" /><Save v-else :size="14" /> {{ $t('semanticModels.save') }}
             </button>
             <button type="button" :disabled="!!busy" data-check @click="verify">
@@ -1064,10 +1095,10 @@ const published = computed(() => detail.value?.published_version ?? null)
 
       <div v-else id="smpanel-question" class="work question" role="tabpanel" aria-labelledby="smtab-question">
         <aside class="band" :aria-label="$t('semanticDesigner.fieldsBand')">
-          <SmFields :model="model" @place="place" @place-hierarchy="placeLevels" />
+          <SmFields :model="askedModel" @place="place" @place-hierarchy="placeLevels" />
         </aside>
         <section class="band centre" :aria-label="$t('semanticDesigner.questionBand')">
-          <SmQuestion v-model:question="question" :model="model" :answer="answer" :loading="asking" :error="askError" :unpublished="unpublished" :behind="behind"
+          <SmQuestion v-model:question="question" :model="askedModel" :answer="answer" :loading="asking" :error="askError" :unpublished="unpublished" :behind="behind"
                       :can-explain="editable" :version="version" :can-ask-published="canAskPublished" @update:version="askPublished = $event === 'published'" :key-hint="askHint" :kind-of="kindOf"
                       :can-ask-as="canAskAs" :ask-as="askAs" :find-ask-as="findAskAs" @update:ask-as="askAs = $event" @ask="askNow" @stop="stopAsk" @explain="explain" />
         </section>

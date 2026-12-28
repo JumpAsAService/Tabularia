@@ -300,8 +300,9 @@ inspector of the attribute has **Add its hierarchy**.
 
 It asks **the draft as it was saved**, so an edit is tried before it is published, and it says
 when the page holds changes that the answer does not have. **Ask the published version** asks what the
-consumers ask instead: that is the one that reads a materialized model's table and its aggregates. A model you can only read shows the
-published version. An answer cut at 1,000 groups says that more exist. While a question runs,
+consumers ask instead: that is the one that reads a materialized model's table and its aggregates. The
+question is then made with the names of that version, whatever the draft on screen calls them. A model
+you can only read shows the published version. An answer cut at 1,000 groups says that more exist. While a question runs,
 **Ask** becomes **Stop**: it stops the question on the engine too, not only on the page (a newer
 question stops the one before by itself).
 
@@ -338,6 +339,8 @@ model never published is asked only in the designer.
 - If the model cannot be read at first, the page offers **Try again**.
 - **Delete** puts the model, with its versions, in the [trash](trash.md). The datasource a
   materialized model wrote stays, and so do the runs in the history.
+- **Duplicate** makes a live draft: the copy has no table of its own yet, and leaves the aggregates,
+  which are written with one.
 
 ## Who can do what
 
@@ -360,6 +363,9 @@ A model is **the governed way in**: one gives people the model, not its tables.
   published again by someone who does, and names no table that the asker cannot see.
 - A question on the **draft** (the designer, EDIT only) reads with **your own rights**: whoever
   builds a model sees only what they may read.
+- The **runs** of a materialized model are listed for whoever sees the model. How many rows they
+  wrote, where, and why one failed are told only to who also sees the folder of its table: those
+  counts are over every row.
 - The chain of operations of a published version is shown only to someone who reads every
   table of the model themselves, because it holds their sources.
 - **Row rules** then decide which rows each asker sees.
@@ -545,7 +551,8 @@ The files are written by the engine as the table is, never through the gateway a
 memory, and each one is worked out **from the wide table** the same run has just written: an aggregate
 and the table give the same figures, even when a key repeats. A measure that depends on the day
 (`TODAY()`) is not stored in an aggregate; a question that uses it reads the table. A run that fails
-leaves none of the files, and a run that succeeds replaces those of the one before. An aggregate is
+leaves none of the files, and a run that succeeds replaces those of the one before. Nobody opens the
+files by themselves, administrators included: only a question of the model reads them. An aggregate is
 only as fresh as the run that wrote it, as the table is. The group says what the **published**
 version has: an aggregate added or changed in the draft is «not in the published version» until
 published and run.

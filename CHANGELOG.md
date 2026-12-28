@@ -33,6 +33,13 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   chain» says what could answer and what did, once the designer asks the published version, a choice it now has. On every engine, each run may choose and write up to 8 aggregates by
   itself, from what the model was asked in the last 30 days: on by default when a model becomes materialized, a
   switch beside the aggregates, off for the models there are. Semantic models stay a work in progress, off by default.
+- **Semantic models: corrections.** «Keep mine and save over it» saves what is on screen even when nothing else was
+  changed, so that a publication never carries a draft nobody looked at; saving a model no longer writes back a name
+  or a description changed meanwhile by somebody else. A question asked of the published version is made with that
+  version's names, and an edit of the draft no longer changes it. The copy of a materialized model with aggregates,
+  and one imported without its table, can be asked and published. The runs tell the rows written and the reason of a
+  failure to whoever sees the folder of the table. The files of a model deleted while it was being written are deleted
+  with it. The import window speaks the language of the page.
 - **The kind of a join is chosen on two circles.** A click on the left, on the shared area or on the right keeps those
   rows or leaves them out, and the kind of join is written under them; semi and cross have a button each. The small
   example with rows that was under the kind of a join, and under the write mode of an output, is gone.

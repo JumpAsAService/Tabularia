@@ -910,3 +910,30 @@ test('an attribute beyond a many-to-many join is offered no sort_by, and one tha
   const set = D.patchAttribute(m, 'Etichetta', { sort_by: 'Posizione' })
   assert.deepEqual(D.sortByChoices(set, 'Etichetta'), ['Posizione'])
 })
+
+test('a loose table is as tall as its note makes it', () => {
+  assert.ok(C.nodeHeight(4, true) >= C.nodeHeight(4) + 40)
+  const canvas = read('../components/semantic/SmCanvas.vue')
+  assert.match(canvas, /nodeHeight\(shownColumns\(alias\)\.length, isLoose\(props\.model, alias\)\)/)
+})
+
+test('saving over somebody else\'s draft sends what is on screen even with nothing changed, and a name only when it was typed', () => {
+  const page = read('../pages/semantic-models/[id].vue')
+  assert.match(page, /if \(!dirty\.value && !over\) return true/)
+  // a click hands its event over: called with nothing, «over» stays off
+  assert.match(page, /data-save @click="save\(\)"/)
+  assert.match(page, /async function overwrite\(\)[\s\S]{0,160}await save\(true\)/)
+  assert.match(page, /\.\.\.\(name\.value\.trim\(\) !== readText\.name \? \{ name:/)
+  assert.match(page, /\.\.\.\(description\.value !== readText\.description \? \{ description:/)
+})
+
+test('a question asked of the published version is made from that version, not from the draft on screen', () => {
+  const page = read('../pages/semantic-models/[id].vue')
+  assert.match(page, /<SmFields :model="askedModel"/)
+  assert.match(page, /<SmQuestion [^>]*:model="askedModel"/)
+  assert.match(page, /askAsOffered\(askedSaved\.value, editable\.value\)/)
+  assert.match(page, /if \(version\.value === 'draft' && modelDirty\.value\) return/)
+  assert.match(page, /const saved = askedSaved\.value/)
+  // «Show chain» can always be taken back, also when it is what the question is refused for
+  assert.match(read('../components/semantic/SmQuestion.vue'), /canExplain && \(answer \|\| showChain\)/)
+})
