@@ -22,6 +22,7 @@ useReveal()
       <LandingStack />
       <LandingGovernance />
       <LandingConnect />
+      <LandingDownload />
       <LandingInstall />
     </main>
     <LandingFooter />

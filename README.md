@@ -40,6 +40,8 @@ chDB, ClickHouse or BigQuery.</em></p>
 
 Current release: **1.5.9 «Augustus»** — see [CHANGELOG.md](CHANGELOG.md). The long-term support line is 1.4.7 «Romulus» ([LTS](docs/lts.md), image tag `lts`).
 
+**Rather not type commands?** [Install it on your computer](docs/deploy/your-computer.md) with a program for Windows, Mac or Linux.
+
 **Try it in three commands** (Docker with Compose; the first start builds the images, a few minutes):
 
 ```bash

@@ -66,6 +66,7 @@ export default defineNuxtConfig({
       repo: site.repo,
       branch: site.branch,
       dockerHub: site.dockerHub,
+      installerRepo: site.installerRepo,
       analytics: Boolean(site.analyticsToken),
       privacyPolicy: site.privacyPolicy,
       cookiePolicy: site.cookiePolicy,

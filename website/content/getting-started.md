@@ -10,6 +10,11 @@ the web app, the gateway, the engine and its workers, PostgreSQL for the metadat
 Valkey for the queues and MinIO as object storage. The images are published on
 [Docker Hub](https://hub.docker.com/u/jumpasaservice) for amd64 and arm64.
 
+## Install it on your computer
+
+Without typing commands: [download the installer](deploy/your-computer.md) for Windows, Mac or
+Linux, open it, and a page in your browser does the rest with you.
+
 ## Try it on one machine
 
 Step by step, from an empty machine to a first scheduled flow, with every command and

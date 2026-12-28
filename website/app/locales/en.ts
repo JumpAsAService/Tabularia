@@ -28,6 +28,7 @@ export default {
     docs: 'Docs',
     github: 'GitHub',
     getStarted: 'Get started',
+    download: 'Download',
   },
 
   hero: {
@@ -209,6 +210,28 @@ export default {
     scheduleAlt: 'The schedule load of the Flows page: a week of time bands with the scheduled runs, and the note that no minute exceeds the worker capacity.',
   },
 
+  // facts from the installer's README; the files and their sizes are in app/utils/downloads.ts
+  download: {
+    titleA: 'Install it on',
+    titleB: 'your computer.',
+    lead: 'Download one program and open it: a page in your browser does the rest with you.',
+    needs: 'It needs 16 GB of memory and 20 GB of free disk. Tabularia works inside Docker: if it is missing, the installer helps you add it.',
+    phone: 'On a phone? Open this page on the computer you want it on.',
+    button: 'Download for',
+    systems: {
+      windows: { name: 'Windows', line: 'Windows 10 22H2, Windows 11 23H2 or later.', first: 'The first time, Windows stops it: press More info, then Run anyway.' },
+      macos: { name: 'Mac', line: 'Apple or Intel, with one of the last three versions of macOS.', first: 'The first time, the Mac stops it: Open Anyway is in Privacy & Security.' },
+      linux: { name: 'Linux', line: 'Debian, Ubuntu, Fedora, openSUSE or Arch, on Intel or AMD.', first: 'Unpack it, then start it from a terminal.', arm: 'The file for ARM' },
+    },
+    guide: 'Step by step',
+    linksLabel: 'More about the installer',
+    code: 'Its source code',
+    versions: 'Other versions',
+    checksums: 'SHA256 checksums',
+    cluster: 'For a team, on a cluster or a server of your own:',
+    clusterLink: 'Helm and Docker Compose',
+  },
+
   install: {
     titleA: 'Run it on',
     titleB: 'your servers.',
@@ -225,8 +248,8 @@ export default {
 
   footer: {
     groups: [
-      { title: 'Product', links: [['How it works', '/#how'], ['Engines', '/#engines'], ['Python, R, containers', '/#code'], ['Integrations', '/#stack'], ['Install', '/#install']] },
-      { title: 'Documentation', links: [['Getting started', '/docs/getting-started'], ['Install with an AI agent', '/docs/deploy/ai-agents'], ['Kubernetes and Helm', '/docs/deploy/kubernetes'], ['Python and R', '/docs/scripting'], ['Containers', '/docs/container-node'], ['Configuration reference', '/docs/configuration'], ['API and webhooks', '/docs/api'], ['Export to dbt', '/docs/dbt-export']] },
+      { title: 'Product', links: [['How it works', '/#how'], ['Engines', '/#engines'], ['Python, R, containers', '/#code'], ['Integrations', '/#stack'], ['Download', '/#download'], ['Install on servers', '/#install']] },
+      { title: 'Documentation', links: [['Getting started', '/docs/getting-started'], ['Install on your computer', '/docs/deploy/your-computer'], ['Install with an AI agent', '/docs/deploy/ai-agents'], ['Kubernetes and Helm', '/docs/deploy/kubernetes'], ['Python and R', '/docs/scripting'], ['Containers', '/docs/container-node'], ['Configuration reference', '/docs/configuration'], ['API and webhooks', '/docs/api'], ['Export to dbt', '/docs/dbt-export']] },
       { title: 'Project', links: [['Source on GitHub', 'repo'], ['Releases', 'releases'], ['Issues', 'issues'], ['Images on Docker Hub', 'dockerhub']] },
     ],
     contactTitle: 'Contact',

@@ -6,6 +6,8 @@
 // Under reduced motion there is no pin (nothing moves by itself), and on phones and short
 // windows neither: the hero is taller than the window there, and pinning it would hide its
 // lower part (the rows open by themselves and on a tap instead).
+import { Download } from 'lucide-vue-next'
+
 const t = useCopy()
 const config = useRuntimeConfig()
 const n = t.hero.cards.items.length
@@ -72,8 +74,9 @@ onBeforeUnmount(() => {
         </h1>
         <p class="hero__sentence">{{ t.hero.sentence }}</p>
         <p class="hero__actions">
-          <NuxtLink to="/docs/getting-started" class="btn btn--accent">{{ t.nav.getStarted }}</NuxtLink>
-          <NuxtLink to="/docs" class="btn">{{ t.hero.readDocs }}</NuxtLink>
+          <a href="#download" class="btn btn--accent"><Download :size="18" :stroke-width="2" aria-hidden="true" />{{ t.nav.download }}</a>
+          <NuxtLink to="/docs/getting-started" class="btn">{{ t.nav.getStarted }}</NuxtLink>
+          <NuxtLink to="/docs" class="btn hero__docs">{{ t.hero.readDocs }}</NuxtLink>
         </p>
       </div>
       <LandingHeroTable :scroll-index="scrollIndex" skip-to="#hero-end" />
@@ -138,6 +141,8 @@ onBeforeUnmount(() => {
 }
 @keyframes cue { 0%, 60%, 100% { transform: none; } 30% { transform: translateY(4px); } }
 
+/* where three buttons do not fit on one line, the bar's Docs link is enough */
+@media (max-width: 1240px) { .hero__docs { display: none; } }
 @media (max-width: 1000px) {
   .hero { min-height: 0; }
   .nav { padding-top: 14px; }

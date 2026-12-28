@@ -12,6 +12,8 @@ export const site = {
   baseURL: new URL(siteUrl).pathname,
   repo: 'https://github.com/JumpAsAService/Tabularia',
   branch: process.env.SITE_REPO_BRANCH || 'main',
+  // the installer for one computer, published on its own (app/utils/downloads.ts has its files)
+  installerRepo: 'https://github.com/JumpAsAService/Tabularia-easy-installer',
   dockerHub: 'https://hub.docker.com/u/jumpasaservice',
   // Cloudflare Web Analytics: the site's token (public, it is in every page), from the
   // workflow's SITE_ANALYTICS_TOKEN (a repository variable). Empty = no analytics at all.

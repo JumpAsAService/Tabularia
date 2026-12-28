@@ -15,6 +15,7 @@ export const DOCS_GROUPS: { title: string, icon: DocsIcon, intro: string, items:
     intro: 'Install it on one machine, learn the few ideas everything else is built on, and run a first flow.',
     items: [
       ['/docs/getting-started', 'Getting started'],
+      ['/docs/deploy/your-computer', 'Install on your computer'],
       ['/docs/getting-started-docker-compose', 'Walkthrough with Docker Compose'],
       ['/docs/deploy/ai-agents', 'Let an AI agent install it'],
       ['/docs/deploy/minikube', 'Try it on your computer (minikube)'],

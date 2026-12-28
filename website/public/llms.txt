@@ -5,6 +5,7 @@
 ## Install
 
 - [Install Tabularia with an AI agent](https://raw.githubusercontent.com/JumpAsAService/Tabularia/main/docs/deploy/ai-agents.md): written for the agent. What to ask the person, what to run, how to check each step, what never to touch.
+- [Install on your computer](https://tabularia.org/docs/deploy/your-computer): for a person, with a program to download for Windows, Mac or Linux.
 - [Kubernetes and Helm](https://tabularia.org/docs/deploy/kubernetes): an installation for a team.
 - [Docker Compose](https://tabularia.org/docs/getting-started-docker-compose): a trial built from the repository.
 
