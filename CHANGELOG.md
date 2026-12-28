@@ -26,6 +26,8 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   encryption, for every type. The form says it, the API answers 422. The name of a PostgreSQL database is only a name.
 - **Security: a SQL node on Polars reads its own tables only,** and writes none.
 - **Security: the tests of a flow read what whoever runs them may read,** as previews and runs do.
+- **Security: «Ask as» and «Show chain» on a materialized semantic model are for whoever reads every table of the model,**
+  as on a live one and as the guide says.
 - **The kind of a join is chosen on two circles.** A click on the left, on the shared area or on the right keeps those
   rows or leaves them out, and the kind of join is written under them; semi and cross have a button each. The small
   example with rows that was under the kind of a join, and under the write mode of an output, is gone.

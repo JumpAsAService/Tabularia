@@ -216,3 +216,64 @@ func TestTheTableOfAModelWithRowRulesIsReadDirectlyOnlyByWhoHasTheStar(t *testin
 		}
 	})
 }
+
+// Asking as someone else is for whoever reads every table of the MODEL, also when the question is asked over the wide table:
+// reading the folder that table is in is not enough, nor is reading the folder of a table another model protects.
+func TestAskingAsSomeoneOverTheWideTableIsForWhoReadsTheTablesItWasMadeFrom(t *testing.T) {
+	w := newSemanticWorld(t)
+	secret := w.folderOf("Secret", w.editor)
+	facts, _ := w.ds("payroll_secret", secret)
+	perms, _ := w.ds("who_sees_what", w.folder)
+	m := w.create(w.editor, w.folder, "Pay", w.materialized(w.folder, map[string]any{
+		"facts": map[string]any{"alias": "sales", "datasource_id": facts},
+		"row_rules": []any{map[string]any{"attribute": "Cliente",
+			"permissions": map[string]any{"datasource_id": perms, "who": "utente", "value": "cliente"}}}}))
+	w.publish(w.editor, m.ID)
+	run, code, body := w.run(w.editor, m.ID)
+	if code != http.StatusAccepted {
+		t.Fatalf("the run: %d %s", code, body)
+	}
+	w.finish(w.editor, run.RunID)
+	// may edit the model and reads the folder of its wide table, not the facts
+	editor2 := w.user("editor2", false)
+	w.mk("permissions", row{"project_id": w.folder, "user_id": editor2.ID, "capability": "edit"})
+	q := map[string]any{"measures": []string{"Ricavi"}, "version": "published"}
+	if rec, _ := w.ask(editor2, m.ID, q); rec.Code != http.StatusOK || w.eng.last(t, "/semantic/query").Body["flat"] == nil {
+		t.Fatalf("their own question, over the wide table: %d %s", rec.Code, rec.Body)
+	}
+	before := len(w.eng.calls("/semantic/query"))
+	as := map[string]any{"measures": []string{"Ricavi"}, "version": "published", "as": map[string]any{"user_id": w.editor.ID}}
+	if rec, a := w.ask(editor2, m.ID, as); rec.Code != http.StatusForbidden || a.Detail != smAsReads {
+		t.Errorf("asking as someone: %d %s", rec.Code, rec.Body)
+	}
+	if rec, _ := w.ask(editor2, m.ID, map[string]any{"measures": []string{"Ricavi"}, "version": "published", "explain": true}); rec.Code != http.StatusForbidden {
+		t.Errorf("the chain: %d %s", rec.Code, rec.Body)
+	}
+	if n := len(w.eng.calls("/semantic/query")); n != before {
+		t.Errorf("the engine was asked %d questions that were refused", n-before)
+	}
+	// whoever reads the tables may
+	if rec, _ := w.ask(w.editor, m.ID, as); rec.Code != http.StatusOK {
+		t.Errorf("who reads every table: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestAskingAsSomeoneOverATableAnotherModelProtectsNeedsItsStar(t *testing.T) {
+	w := newProtectedWorld(t)
+	perms, _ := w.ds("who_sees_what", w.folder)
+	m := w.create(w.editor, w.folder, "Over the wide table", w.semanticWorld.model(map[string]any{
+		"facts": map[string]any{"alias": "sales", "datasource_id": w.wide},
+		"row_rules": []any{map[string]any{"attribute": "Cliente",
+			"permissions": map[string]any{"datasource_id": perms, "who": "utente", "value": "cliente"}}}}))
+	w.publish(w.editor, m.ID)
+	editor2 := w.user("editor2", false)
+	w.mk("permissions", row{"project_id": w.folder, "user_id": editor2.ID, "capability": "edit"})
+	as := map[string]any{"measures": []string{"Ricavi"}, "version": "published", "as": map[string]any{"user_id": w.editor.ID}}
+	if rec, _ := w.ask(editor2, m.ID, as); rec.Code != http.StatusOK {
+		t.Fatalf("with the star: %d %s", rec.Code, rec.Body)
+	}
+	w.lacking[editor2.Email] = true
+	if rec, a := w.ask(editor2, m.ID, as); rec.Code != http.StatusForbidden || a.Detail != smAsReads {
+		t.Errorf("without the star: %d %s", rec.Code, rec.Body)
+	}
+}

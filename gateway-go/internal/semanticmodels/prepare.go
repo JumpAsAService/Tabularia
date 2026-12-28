@@ -10,8 +10,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/protected"
 )
 
 // What a person reads when the model cannot be asked with its publisher's authority. None of it
@@ -135,10 +137,26 @@ func raws(v []json.RawMessage) []json.RawMessage {
 	return v
 }
 
-// readsAll says whether the reader may read every one of the sources themselves.
-func readsAll(ctx context.Context, c *perm.Checker, sources []Source) (bool, error) {
+// readsAll says whether the reader may read, themselves, every table of the model and the wide table when the question is
+// asked over it. The model's tables count even then: the wide table holds their rows, and the row rules are what keeps some of
+// them from the reader. A table of the model that another model protects is read only with that model's star; the wide table's own
+// protection is not asked, as whoever reads the tables it was made from has its rows already.
+func readsAll(ctx context.Context, c *perm.Checker, q perm.Querier, tables, asked []Source) (bool, error) {
+	ids := make([]int64, 0, len(tables))
+	for _, src := range tables {
+		ids = append(ids, src.ID)
+	}
+	hidden, err := protected.Hidden(ctx, q, c.User(), ids)
+	if err != nil {
+		return false, err
+	}
+	for _, src := range tables {
+		if hidden[src.ID] {
+			return false, nil
+		}
+	}
 	may := map[int64]bool{}
-	for _, src := range sources {
+	for _, src := range slices.Concat(tables, asked) {
 		ok, known := may[src.ProjectID]
 		if !known {
 			var err error
@@ -204,6 +222,7 @@ func PrepareAsk(ctx context.Context, env Env, m *Model, ask Ask) (*Prepared, err
 		return out, &Refusal{http.StatusUnprocessableEntity, why}
 	}
 	q := ask.Question
+	modelTables := res.Sources
 	var flat *Flat
 	if !ask.Draft && !ask.Tables && def.Mode == ModeMaterialized && !def.NeedsTables(q.Attributes, q.Columns, q.Filters) {
 		if flat, err = FlatFor(ctx, authority, env.Q, m, *m.PublishedVersion); err != nil {
@@ -223,7 +242,7 @@ func PrepareAsk(ctx context.Context, env Env, m *Model, ask Ask) (*Prepared, err
 	}
 	out.Sources = res.Sources
 	if !ask.Draft {
-		all, err := readsAll(ctx, env.Reader, res.Sources)
+		all, err := readsAll(ctx, env.Reader, env.Q, modelTables, res.Sources)
 		if err != nil {
 			return out, err
 		}
