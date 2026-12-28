@@ -45,8 +45,15 @@ class Path:
                 "weight": int(self.weight) if self.weight not in (None, float("inf")) else None, "chosen": chosen}
 
 
-_ESTIMATES: dict[str, tuple[float, int]] = {}
+_ESTIMATES: dict[str, tuple[float, int | None]] = {}
 _ESTIMATES_SECONDS = 600.0
+_FAILED_SECONDS = 60.0  # a server too busy to say is not asked again at every question
+
+
+def _remember(key: str, rows: int | None, seconds: float) -> None:
+    if len(_ESTIMATES) >= 4096:
+        _ESTIMATES.clear()
+    _ESTIMATES[key] = (time.monotonic() + seconds, rows)
 
 
 def _estimate(engine_impl: Any, path: Path, chain: Callable[[Path], dict]) -> int | None:
@@ -54,26 +61,26 @@ def _estimate(engine_impl: Any, path: Path, chain: Callable[[Path], dict]) -> in
     minutes: a copy never changes once made. None when it cannot say."""
     from app.engine.query_tag import was_interrupted
 
+    key = ""
     try:
         plan = chain(path)
         text = json.dumps([getattr(engine_impl, "engine_name", ""), plan["bucket"], plan["input_key"], plan["operations"]],
                           sort_keys=True, default=str)
         key = hashlib.sha256(text.encode()).hexdigest()
-        now = time.monotonic()
         hit = _ESTIMATES.get(key)
-        if hit is not None and hit[0] > now:
+        if hit is not None and hit[0] > time.monotonic():
             return hit[1]
         rows = engine_impl.estimate_rows(path.source, plan["operations"], **path.hints)
         if rows is None:
             return None
-        if len(_ESTIMATES) >= 4096:
-            _ESTIMATES.clear()
-        _ESTIMATES[key] = (now + _ESTIMATES_SECONDS, rows)
+        _remember(key, rows, _ESTIMATES_SECONDS)
         return rows
     except Exception as e:  # noqa: BLE001 — only a choice between tables that give the same answer
         if was_interrupted(e):
             raise
         logger.info("semantic path: no estimate for %s: %s", path.source.key, e)
+        if key:
+            _remember(key, None, _FAILED_SECONDS)
         return None
 
 

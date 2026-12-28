@@ -614,6 +614,25 @@ class DuckDBEngine(DeferredStepCache, Engine):
             con.close()
             self._cleanup(tmp)
 
+    @parts.said_when_a_part_is_gone
+    def distinct_counts(self, source: DataSource, groups: list[list[str]], copy: dict[str, Any] | None = None) -> list[int]:
+        """As the base's, on the relation: a `sql` step would copy the whole table into its sandbox first."""
+        tmp: list[str] = []
+        con = self._connection(tmp)
+        try:
+            con.execute("SET preserve_insertion_order = false")
+            ctx = DuckContext(con, self.storage, tmp, direct=self.direct)
+            select = ", ".join(f"approx_count_distinct(hash({', '.join(map(_qi, g))}))" for g in groups)
+            try:
+                return [int(n) for n in _interruptible(con, ctx.scan(source).aggregate(select).fetchone)]
+            except EngineError:
+                raise
+            except Exception as e:
+                raise EngineError(f"Error while counting the values: {e}") from e
+        finally:
+            con.close()
+            self._cleanup(tmp)
+
     # ── The column profile (app/engine/profile.py): on the relation, natively ─────
     # A `sql` step would copy the whole input into its sandbox first (op_sql): the profile
     # reads the chain's first rows as the count does, and aggregates them in place.

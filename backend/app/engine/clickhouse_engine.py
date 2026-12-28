@@ -1507,6 +1507,17 @@ class ClickHouseEngine(DeferredStepCache, Engine):
         finally:
             ctx.cleanup()
 
+    def distinct_counts(self, source: DataSource, groups: list[list[str]], copy: dict | None = None) -> list[int]:
+        """As the base's, from the server's copy of the table when `copy` says how it is kept."""
+        order, indexes = _copy_layout(copy)
+        ctx = ClickHouseContext(self._client(), self.storage, self.cfg, [], cache=self._step_cache(), matviews=self.matviews,
+                                allow_matview=copy is not None, sort_keys=order, indexes=indexes)
+        select = ", ".join(f"uniqCombined(tuple({', '.join(map(_qi, g))}))" for g in groups)
+        try:
+            return [int(n) for n in ctx._rows(f"SELECT {select} FROM ({self._sql_from_cache(ctx, source, [], [], use_cache=False)})")[0]]
+        finally:
+            ctx.cleanup()
+
     def _with_copies(self, source: DataSource, work):
         try:
             if self.cfg.transport != "s3" or self._as_ai():

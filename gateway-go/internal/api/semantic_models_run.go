@@ -353,6 +353,16 @@ func (d *Deps) semanticLaunch(ctx context.Context, user *auth.User, model *seman
 	if err != nil {
 		return 0, err
 	}
+	// and those the run chooses by itself, when the model asks for them: only then, so that a worker not yet upgraded
+	// does not refuse the others' runs for an argument it does not know
+	var auto any
+	if def.AutoAggregates {
+		spec, places, err := d.semanticAutoAggregates(ctx, content, tables, m.ID)
+		if err != nil {
+			return 0, err
+		}
+		auto, written = spec, append(written, places...)
+	}
 	project, _ := sqlscripts.OutputProject(plan.output)
 	body := pyjson.Object{{Key: "bucket", Value: compiled.Plan.Bucket}, {Key: "input_key", Value: compiled.Plan.InputKey},
 		{Key: "operations", Value: operations}, {Key: "output_key", Value: outputKey},
@@ -362,6 +372,9 @@ func (d *Deps) semanticLaunch(ctx context.Context, user *auth.User, model *seman
 	}
 	if len(side) > 0 {
 		body = append(body, pyjson.KV{Key: "side_outputs", Value: side})
+	}
+	if auto != nil {
+		body = append(body, pyjson.KV{Key: "auto_aggregates", Value: auto})
 	}
 	// The layout the engine worked out for the table is kept in the run's record: a question over the table is given
 	// it back and uses it as it is, not worked out again from the columns it reads back (which may differ).
@@ -579,10 +592,12 @@ type semanticRunOut struct {
 	Aggregates []semanticRunAggregateOut `json:"aggregates"`
 }
 
-// semanticRunAggregateOut is one aggregate a run wrote: its name and its rows.
+// semanticRunAggregateOut is one aggregate a run wrote: its name and its rows, and whether the run chose it by itself (its
+// name is then its grain).
 type semanticRunAggregateOut struct {
 	Name string `json:"name"`
 	Rows *int64 `json:"rows"`
+	Auto bool   `json:"auto,omitempty"`
 }
 
 func semanticRunOf(run *runRow) semanticRunOut {
@@ -594,7 +609,7 @@ func semanticRunOf(run *runRow) semanticRunOut {
 		o.Version, o.Warnings = &v, rec.Warnings
 		if run.Status == "SUCCESS" {
 			for _, a := range rec.Aggregates {
-				o.Aggregates = append(o.Aggregates, semanticRunAggregateOut{Name: a.Name, Rows: a.Rows})
+				o.Aggregates = append(o.Aggregates, semanticRunAggregateOut{Name: a.Name, Rows: a.Rows, Auto: a.Auto})
 			}
 		}
 	}

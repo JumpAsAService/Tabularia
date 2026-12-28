@@ -48,6 +48,8 @@ class TransformDataRequest(BaseModel):
     # a semantic model's wide table: how its copy on the server is sorted and indexed, and which model's it is
     # (named apart because `copy` is a method of every model)
     table_copy: Optional["TableCopy"] = Field(default=None, alias="copy", description="The sort order and indexes of the server's copy of the output")
+    # a semantic model's wide table: the run chooses and writes more aggregates, by what the model is asked
+    auto_aggregates: Optional["AutoAggregates"] = Field(default=None, description="The aggregates the run may choose by itself")
     # a semantic model's run on DuckDB: the preview worker downloads its tables ahead of the first question
     warm: bool = Field(default=False, description="Warm the preview worker's parquet cache with the output and its side files")
 
@@ -58,6 +60,15 @@ class TableCopy(BaseModel):
     minmax: list[Annotated[str, Field(min_length=1, max_length=300)]] = Field(default_factory=list, max_length=64)
     bloom: list[Annotated[str, Field(min_length=1, max_length=300)]] = Field(default_factory=list, max_length=64)
     group: str = Field(min_length=1, max_length=100)
+
+
+class AutoAggregates(BaseModel):
+    """What the run chooses a model's automatic aggregates from (semantic/suggest.py)."""
+    model: dict[str, Any]
+    tables: dict[str, Any]  # alias → {source, columns}, as the compile's
+    # what the model was asked, by the names alone: [{measures, attributes, columns, filters, count}]
+    shapes: list[dict[str, Any]] = Field(default_factory=list, max_length=100)
+    slots: list[Annotated[str, Field(min_length=1, max_length=500)]] = Field(min_length=1, max_length=8)  # the keys it may write
 
 
 class SideOutput(BaseModel):

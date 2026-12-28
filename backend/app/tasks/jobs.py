@@ -352,6 +352,14 @@ def materialize_step_task(self, engine: str, bucket: str, key: str, operations: 
             pass
 
 
+def _soft_limit() -> float:
+    """The seconds this task may run before it is told to stop."""
+    from celery import current_task
+
+    limits = getattr(getattr(current_task, "request", None), "timelimit", None) or ()
+    return float((limits[1] if len(limits) > 1 else None) or get_settings().celery.task_soft_time_limit)
+
+
 def _write_side_outputs(engine_impl, bucket: str, specs: list[dict[str, Any]], main_key: str,
                         copy: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Each side output written by the engine, streamed to its file as the output is. All or none: when one fails,
@@ -372,14 +380,19 @@ def _write_side_outputs(engine_impl, bucket: str, specs: list[dict[str, Any]], m
             )
             written.append({"name": spec.get("name", ""), "key": current, "rows": result.rows_written})
     except BaseException:
-        storage = get_storage_service()
-        for key in dict.fromkeys([main_key, *(w["key"] for w in written), current]):
-            try:
-                storage.delete_object(bucket, key)
-            except Exception:  # noqa: BLE001 — a file that is not there, or a storage that is down: the original error matters
-                pass
+        _take_off(bucket, [main_key, *(w["key"] for w in written), current])
         raise
     return written
+
+
+def _take_off(bucket: str, keys: list[str]) -> None:
+    """The files of a run that is failing: nothing will ever point at them."""
+    storage = get_storage_service()
+    for key in dict.fromkeys(keys):
+        try:
+            storage.delete_object(bucket, key)
+        except Exception:  # noqa: BLE001 — a file that is not there, or a storage that is down: the original error matters
+            pass
 
 
 def _warm_preview_cache(bucket: str, output_key: str, side: list[dict[str, Any]]) -> None:
@@ -407,6 +420,7 @@ def transform_data_task(
     side_outputs: list[dict[str, Any]] | None = None,
     copy: dict[str, Any] | None = None,
     warm: bool = False,
+    auto_aggregates: dict[str, Any] | None = None,
 ) -> dict:
     """
     Runs a transformation flow (a whole run) on a parquet of the storage.
@@ -423,6 +437,10 @@ def transform_data_task(
     own chain over the same bucket (the aggregates of a semantic model). They are written after the output and
     answered as `side_outputs: [{name, key, rows}]`; one that fails fails the task, and none stays on the storage.
     With `copy` they are computed from the server's copy of the output and get a copy each, sorted by `order_by`.
+
+    `auto_aggregates` (`{model, tables, shapes, slots}`): the output is a semantic model's wide table, and the run works out by
+    itself which more aggregates would serve the questions it is asked (semantic/suggest.py), and writes them at the keys of
+    `slots`. Answered as `auto_aggregates: [{name, key, grain, rows, parts}]`. Best effort: it never fails the run.
 
     `publish_parts` (`{key, manifest_key, mode, keys, compact_to, sort_keys}`): the Output
     publishes into its datasource by `append` or `delete_insert` (docs/specs/delete-insert.md):
@@ -456,6 +474,7 @@ def transform_data_task(
     # the types and the count only: the values of the filters and the queries are the users'
     logger.info(f"📋 Operations: {len(operations)} ({[op.get('type') if isinstance(op, dict) else type(op).__name__ for op in operations]})")
 
+    started = time.monotonic()
     engine_impl = get_engine(engine)
     result = engine_impl.run(
         source=DataSource(bucket=bucket, key=input_key),
@@ -474,12 +493,27 @@ def transform_data_task(
         "processed_at": time.time(),
     }
 
-    if side_outputs:
+    ready = False
+    if side_outputs or auto_aggregates:
         # a server that keeps a copy of the wide table makes it now: the aggregates cost it a fraction of what they do
         # from the file. It is pinned at the end, when the output is delivered
         keep = getattr(engine_impl, "keep_copy", None)
         ready = bool(copy and keep is not None and keep(DataSource(bucket=bucket, key=output_key), copy))
+    if side_outputs:
         out["side_outputs"] = _write_side_outputs(engine_impl, bucket, side_outputs, output_key, copy if ready else None)
+    automatic: list[dict[str, Any]] = []
+    if auto_aggregates:
+        from app.semantic import suggest
+
+        side, allowed = out.get("side_outputs") or [], _soft_limit()
+        try:
+            automatic = suggest.write(engine_impl, engine, auto_aggregates, DataSource(bucket=bucket, key=output_key), result.rows_written,
+                                      side, copy if ready else None, until=started + allowed / 2,
+                                      limit=started + allowed - 5)  # the task's clock started a little before `started`
+        except BaseException:
+            _take_off(bucket, [output_key, *(s["key"] for s in side), *(auto_aggregates.get("slots") or [])])
+            raise
+        out["auto_aggregates"] = [{k: v for k, v in a.items() if k != "order_by"} for a in automatic]
 
     if publish_parts:
         from app.engine import parts_write
@@ -637,12 +671,13 @@ def transform_data_task(
     if copy and pin is not None:
         try:
             others = [(DataSource(bucket=bucket, key=s["output_key"]), s["order_by"]) for s in side_outputs or [] if s.get("order_by")]
+            others += [(DataSource(bucket=bucket, key=a["key"]), a["order_by"]) for a in automatic]
             pin(DataSource(bucket=bucket, key=output_key), copy, **({"others": others} if others else {}))
         except Exception as e:  # noqa: BLE001 - the table is written: the first question builds the copy instead
             logger.warning("the server's copy of %s was not made: %s", output_key, e)
 
     if warm:  # a semantic model's run on DuckDB: its tables are about to be asked about
-        _warm_preview_cache(bucket, output_key, out.get("side_outputs") or [])
+        _warm_preview_cache(bucket, output_key, [*(out.get("side_outputs") or []), *automatic])
 
     logger.info(
         f"✅ Completed transform_data_task: {output_key} "

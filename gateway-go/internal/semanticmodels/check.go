@@ -109,6 +109,8 @@ type Definition struct {
 	Materialized *Materialized
 	RowRules     []RowRule
 	Aggregates   []Aggregate
+	// AutoAggregates: the run chooses and writes more aggregates by itself, from what the model is asked
+	AutoAggregates bool
 }
 
 // Aggregate is the model summed at a grain: a table of the grain's attributes and the parts of the measures,
@@ -426,7 +428,7 @@ func Check(raw []byte, publish bool) (*Definition, []Problem) {
 
 func (c *checker) definition(top any, publish bool) *Definition {
 	o, _ := c.object(top, "", "The model", "format", "facts", "tables", "attributes", "hierarchies", "measures", "mode",
-		"engine", "materialized", "row_rules", "aggregates", "diagram")
+		"engine", "materialized", "row_rules", "aggregates", "auto_aggregates", "diagram")
 	if o == nil {
 		return nil
 	}
@@ -745,6 +747,10 @@ func (c *checker) aggregates(o map[string]any, def *Definition, attrs map[string
 	}
 	if publish && len(def.Aggregates) > 0 && def.Mode != ModeMaterialized {
 		c.add("aggregates", "The model", "Aggregates are written by the run that writes the materialized table: make the model materialized, or take them out")
+	}
+	def.AutoAggregates = c.boolean(o, "auto_aggregates", "", "The model")
+	if publish && def.AutoAggregates && def.Mode != ModeMaterialized {
+		c.add("auto_aggregates", "The model", "Automatic aggregates are written by the run that writes the materialized table: make the model materialized, or turn them off")
 	}
 	if def.Aggregates == nil {
 		def.Aggregates = []Aggregate{}

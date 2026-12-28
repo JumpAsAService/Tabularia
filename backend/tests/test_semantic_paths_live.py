@@ -110,7 +110,9 @@ def alike(a: dict, b: dict) -> None:
         assert all(same(x[k], y[k]) for k in x), (x, y)
 
 
-SHARE = {"name": "Quota", "expression": "[Ricavi] / TOTAL([Ricavi])"}
+CONTEXT = [{"name": "Quota", "expression": "[Ricavi] / TOTAL([Ricavi])"}, {"name": "Prima", "expression": "PREVIOUSYEAR([Ricavi])"},
+           {"name": "Finora", "expression": "YTD([Ricavi])"},
+           {"name": "Ultimo", "expression": "SUM([sales.qty])", "semi_additive": [{"attribute": "Data ordine", "take": "last"}]}]
 QUESTIONS = [
     {"measures": ["Ricavi", "Costi", "Margine %", "Righe", "Medio"], "attributes": ["Regione"]},
     {"measures": ["Ricavi"], "attributes": [Y, M], "sort": [{"by": Y, "direction": "desc"}]},
@@ -119,6 +121,10 @@ QUESTIONS = [
     {"measures": ["Ricavi"], "attributes": ["Regione"], "filters": [{"attribute": "Data ordine", "op": "between", "values": ["2024-02-01", "2024-02-20"]}]},
     {"measures": ["Clienti", "Ricavi"], "attributes": ["Regione", Y]},
     {"measures": ["Righe"], "attributes": ["Cliente"], "filters": [{"attribute": "Cliente", "op": "in", "values": ["Alice", "Bob"]}]},
+    {"measures": ["Prima", "Ricavi"], "attributes": ["Regione"], "filters": [{"attribute": Y, "op": "=", "value": 2024}]},
+    {"measures": ["Finora"], "attributes": [M], "filters": [{"attribute": Y, "op": "=", "value": 2024}]},
+    {"measures": ["Prima"], "attributes": ["Regione"], "columns": [Y]},
+    {"measures": ["Ultimo"], "attributes": ["Regione", Y]},
 ]
 
 
@@ -126,7 +132,7 @@ def test_every_path_gives_the_same_answer_and_none_reads_a_file(engine, monkeypa
     from app.utils import get_storage_service
 
     m = modelled(agg("fine", "Data ordine", "Regione", "Cliente"), agg("coarse", "Regione", Y))
-    m["measures"] = [*m["measures"], SHARE]
+    m["measures"] = [*m["measures"], *CONTEXT]
     w = Live(engine, get_storage_service(), monkeypatch, m)
     out = w.run()
     assert out["rows_written"] == ROWS and [s["rows"] for s in out["side_outputs"]][1] < 20
@@ -148,6 +154,55 @@ def test_every_path_gives_the_same_answer_and_none_reads_a_file(engine, monkeypa
         monkeypatch.undo()
         seen = statements(engine, monkeypatch)
     assert w.asked(QUESTIONS[0])["aggregate"] == "coarse"
+
+
+def test_the_automatic_aggregates_are_written_from_the_copy_and_kept_with_it(engine, monkeypatch):
+    from app.utils import get_storage_service
+
+    w = Live(engine, get_storage_service(), monkeypatch, modelled(agg("year", Y), measures=[*F.model()["measures"], *CONTEXT]))
+    slots = [f"semantic/live_paths_{w.stamp}-auto-{i}.parquet" for i in range(8)]
+    shapes = [{"measures": q["measures"], "attributes": q["attributes"], "columns": q.get("columns", []), "count": 10,
+               "filters": [f["attribute"] for f in q.get("filters", [])]} for q in QUESTIONS]
+    commands = []
+    from app.engine.clickhouse_engine import ClickHouseContext
+
+    real = ClickHouseContext.command
+    monkeypatch.setattr(ClickHouseContext, "command", lambda self, sql, *a, **k: commands.append(sql) or real(self, sql, *a, **k))
+    out = w.run(engine="clickhouse", auto_aggregates={"model": w.model, "tables": w.tables_sent(), "shapes": shapes, "slots": slots})
+    made = out["auto_aggregates"]
+    assert made and all(a["rows"] <= ROWS / 10 for a in made)
+    written = [c for c in commands if any(s in c for s in slots) and "INSERT INTO FUNCTION" in c]
+    assert len(written) == len(made) and all("_mv_" in c for c in written)
+    assert len(engine.matviews._pinned()) == 2 + len(made)
+    w.offered += [{**a, "bucket": w.flat["bucket"]} for a in made]
+    seen, used = statements(engine, monkeypatch), set()
+    for q in QUESTIONS:
+        seen.clear()
+        chosen = w.asked(q)
+        used.add(chosen.get("aggregate"))
+        assert seen and not [s for s in seen if "s3(" in s], q
+        alike(chosen, w.query(q, flat=w.flat))
+    assert used & {a["name"] for a in made}
+
+
+def test_a_row_rule_holds_on_every_path(engine, monkeypatch):
+    from app.utils import get_storage_service
+
+    storage = get_storage_service()
+    rule = [{"attribute": "Regione", "permissions": {"datasource_id": 9, "who": "utente", "value": "regione"}}]
+    w = Live(engine, storage, monkeypatch, modelled(agg("ruled", "Regione", Y), agg("open", Y), row_rules=rule))
+    w.run()
+    perms = F.upload_all(storage, permissions=F.PERMISSIONS)["permissions"]
+    seen = statements(engine, monkeypatch)
+    q = {"measures": ["Ricavi", "Righe"], "attributes": [Y]}
+    said = {}
+    for login, name in (("carol", "ruled"), ("boss", "open")):
+        who = {"asker": {"login": login, "email": "", "groups": []}, "permissions": [{"source": {"bucket": perms.bucket, "key": perms.key}}]}
+        seen.clear()
+        said[login] = w.asked(q, **who)
+        assert said[login]["aggregate"] == name and seen and not [s for s in seen if "s3(" in s]
+        alike(said[login], w.query(q, flat=w.flat, **who))
+    assert sum(r["Righe"] for r in said["carol"]["rows"]) < sum(r["Righe"] for r in said["boss"]["rows"]) == ROWS
 
 
 def test_a_selective_filter_leaves_a_large_aggregate_for_the_sorted_wide_table(engine, monkeypatch):

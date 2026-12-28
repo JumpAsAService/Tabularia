@@ -510,6 +510,16 @@ def test_the_models_copies_do_not_take_the_viewers_places():
     assert store.resolve(ctx, DataSource(bucket="b", key="datasets/1/v.parquet")) is not None
 
 
+def test_the_last_places_are_for_the_wide_tables():
+    from app.engine.matview import MAX_MODEL_AGGREGATES
+
+    store = _store()
+    ctx = FakeCtx(rows=5_000_000)
+    made = [store.keep(ctx, _src(f"a{i}"), ["Region"], NONE, min_rows=0) for i in range(MAX_MODEL_AGGREGATES + 1)]
+    assert made[-1] is None and None not in made[:-1]
+    assert store.pin(ctx, SRC, ["Region"], INDEXES, "g") is not None
+
+
 def test_a_wide_table_nobody_reads_stays_while_its_aggregates_are_read():
     from app.engine.matview import PINNED_MAX_IDLE_SECONDS
 

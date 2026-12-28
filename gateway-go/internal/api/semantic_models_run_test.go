@@ -1120,3 +1120,123 @@ func TestAClickHouseRunIsGivenTheCopyOfItsTableToKeep(t *testing.T) {
 		t.Errorf("a ClickHouse run asked to warm the preview cache: %v", write["warm"])
 	}
 }
+
+// ── the automatic aggregates (docs/specs/semantic-model-paths.md) ───────────────────────────────────────────
+
+// withAutomatic makes the engine answer a finished task as the worker does when it chose one automatic aggregate, at the
+// first of the places it was given.
+func (w *semanticWorld) withAutomatic() {
+	w.eng.on(func(a semanticAsked) (int, string) {
+		w.eng.mu.Lock()
+		status := w.eng.taskStatus
+		w.eng.mu.Unlock()
+		if !strings.HasPrefix(a.Path, "/tasks/task-") || status != "SUCCESS" {
+			return w.eng.defaults(a)
+		}
+		calls := w.eng.calls("/tasks/transform-data")
+		spec, _ := calls[len(calls)-1].Body["auto_aggregates"].(map[string]any)
+		slots, _ := spec["slots"].([]any)
+		if len(slots) == 0 {
+			return w.eng.defaults(a)
+		}
+		return 200, fmt.Sprintf(`{"status": "SUCCESS", "result": {"rows_written": 3, "columns": [{"name": "Cliente", "dtype": "String"}],
+			"auto_aggregates": [{"name": "Regione · Cliente", "key": %q, "grain": ["Regione", "Cliente"], "rows": 7, "parts": "sig-1"}]}}`, slots[0])
+	})
+}
+
+func TestARunIsToldWhatTheModelWasAskedAndKeepsTheAggregatesItChose(t *testing.T) {
+	w := newSemanticWorld(t)
+	live := w.create(w.editor, w.folder, "Live", w.model(map[string]any{"auto_aggregates": true}))
+	if rec := w.call(w.editor, http.MethodPost, w.path(live.ID, "/publish"), nil); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "auto_aggregates") {
+		t.Fatalf("publishing a live model with automatic aggregates: %d %s", rec.Code, rec.Body)
+	}
+	m := w.create(w.editor, w.folder, "Sales", w.materialized(w.folder, map[string]any{"auto_aggregates": true}))
+	other := w.create(w.editor, w.folder, "Other", w.materialized(w.folder, map[string]any{"materialized": map[string]any{"name": "Wide2", "project_id": w.folder}}))
+	w.publish(w.editor, m.ID)
+	w.publish(w.editor, other.ID)
+	question := map[string]any{"measures": []string{"Ricavi"}, "attributes": []string{"Cliente"},
+		"filters": []any{map[string]any{"attribute": "Cliente", "op": "=", "value": "a-secret-name"}}}
+	w.ask(w.viewer, m.ID, map[string]any{"measures": []string{"Ricavi"}})
+	w.ask(w.viewer, m.ID, question)
+	w.ask(w.editor, m.ID, question)
+	w.ask(w.editor, other.ID, map[string]any{"attributes": []string{"Cliente"}})
+	w.exec(`UPDATE audit_logs SET ts = ts - interval '31 days' WHERE action = 'semantic_model.query' AND detail LIKE '%"attributes": []%'`)
+	w.withAutomatic()
+	run, code, body := w.run(w.editor, m.ID)
+	if code != http.StatusAccepted {
+		t.Fatalf("%d %s", code, body)
+	}
+	spec, _ := w.eng.last(t, "/tasks/transform-data").Body["auto_aggregates"].(map[string]any)
+	shapes, _ := json.Marshal(spec["shapes"])
+	if string(shapes) != `[{"attributes":["Cliente"],"columns":[],"count":2,"filters":["Cliente"],"measures":["Ricavi"]}]` {
+		t.Errorf("what the model was asked: %s", shapes)
+	}
+	whole, _ := json.Marshal(spec)
+	if strings.Contains(string(whole), "a-secret-name") || strings.Contains(string(whole), w.viewer.Email) {
+		t.Errorf("a value or a person among what the run is told: %s", whole)
+	}
+	tables, _ := spec["tables"].(map[string]any)
+	if slots, _ := spec["slots"].([]any); len(slots) != 8 || tables["sales"] == nil || spec["model"] == nil {
+		t.Fatalf("what the run is told: %s", whole)
+	}
+	if got := aggregatesOf(w, run.RunID); len(got) != 8 || !got[0].Auto || got[0].Name != "" {
+		t.Errorf("the places of a run still going: %+v", got)
+	}
+	w.finish(w.editor, run.RunID)
+	kept := aggregatesOf(w, run.RunID)
+	if len(kept) != 1 || kept[0].Name != "Regione · Cliente" || *kept[0].Rows != 7 || !kept[0].Auto || strings.Join(kept[0].Grain, "|") != "Regione|Cliente" {
+		t.Fatalf("the record once closed: %+v", kept)
+	}
+	if rec := w.call(w.editor, http.MethodGet, w.path(m.ID, "/runs"), nil); !strings.Contains(rec.Body.String(), `"aggregates":[{"name":"Regione · Cliente","rows":7,"auto":true}]`) {
+		t.Errorf("the runs: %s", rec.Body)
+	}
+	w.ask(w.viewer, m.ID, map[string]any{"measures": []string{"Ricavi"}})
+	offered, _ := w.eng.last(t, "/semantic/query").Body["aggregates"].([]any)
+	if len(offered) != 1 || fmt.Sprint(offered[0].(map[string]any)["grain"]) != "[Regione Cliente]" || offered[0].(map[string]any)["parts"] != "sig-1" {
+		t.Fatalf("aggregates offered: %v", offered)
+	}
+	// the next run replaces it
+	again, _, _ := w.run(w.editor, m.ID)
+	w.finish(w.editor, again.RunID)
+	if n := w.count(`SELECT count(*) FROM pending_blob_deletions WHERE key LIKE 'semantic/%'`); n != 1 {
+		t.Errorf("%d files queued for deletion, want the replaced one", n)
+	}
+	// a version without them lets go of the files the last run wrote
+	w.withAutomatic()
+	last, _, _ := w.run(w.editor, m.ID)
+	w.finish(w.editor, last.RunID)
+	files := aggregatesOf(w, last.RunID)
+	off := w.materialized(w.folder, map[string]any{"auto_aggregates": false})
+	if rec := w.call(w.editor, http.MethodPatch, w.path(m.ID, ""), map[string]any{"model": off, "base_hash": w.read(w.call(w.editor, http.MethodGet, w.path(m.ID, ""), nil).Body).DraftHash}); rec.Code != http.StatusOK {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	w.publish(w.editor, m.ID)
+	bare, _, _ := w.run(w.editor, m.ID)
+	w.finish(w.editor, bare.RunID)
+	if len(files) != 1 || len(aggregatesOf(w, bare.RunID)) != 0 || w.count(`SELECT count(*) FROM pending_blob_deletions WHERE key = $1`, files[0].Key) != 1 {
+		t.Errorf("switched off, the last files are left on the storage: %+v", files)
+	}
+	// a model that does not ask for them sends the engine nothing new
+	if _, code, body := w.run(w.editor, other.ID); code != http.StatusAccepted {
+		t.Fatalf("%d %s", code, body)
+	}
+	if got, there := w.eng.last(t, "/tasks/transform-data").Body["auto_aggregates"]; there {
+		t.Errorf("a model without the switch was sent %v", got)
+	}
+}
+
+func TestTheShapeOfAQuestionIsItsNames(t *testing.T) {
+	for detail, want := range map[string]string{
+		`{"measures": ["B", "A", "A"], "attributes": ["Y"], "filters": [{"attribute": "R", "op": "in", "values": [1]}, {"attribute": "D"}]}`: `{"measures":["A","B"],"attributes":["Y"],"columns":[],"filters":["D","R"],"count":0}`,
+		`{"measures": ["A"], "attributes": [], "filters": ["[{\"attribute\": \"R\", …"]}`:                                                    "",
+		`{"measures": [], "attributes": [], "filters": []}`:                                                                                  "",
+		`{"measures": 3}`: "",
+		`not json`:        "",
+	} {
+		s, ok := semanticShapeOf(detail)
+		got, _ := json.Marshal(s)
+		if ok != (want != "") || (ok && string(got) != want) {
+			t.Errorf("%s: %v %s", detail, ok, got)
+		}
+	}
+}

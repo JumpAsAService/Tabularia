@@ -46,6 +46,9 @@ type RunAggregate struct {
 	// Parts is the engine's signature of the parts the file holds (which column is which): a question is offered it back,
 	// and the engine reads the file only if the model would write the same parts now.
 	Parts string `json:"parts,omitempty"`
+	// Auto is one the run chose by itself (docs/specs/semantic-model-paths.md): until the run closes it is a place it may
+	// write at, with no name and no grain; once closed, only those written are left.
+	Auto bool `json:"auto,omitempty"`
 }
 
 // ParseRunRecord reads a run's `script`; nil when it holds none that reads.

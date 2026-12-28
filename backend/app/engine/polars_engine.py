@@ -285,6 +285,12 @@ class PolarsEngine(DeferredStepCache, Engine):
                 polars_budget.refuse_full_disk(e)
                 raise EngineError(f"Error while running the flow: {e}") from e
 
+    def distinct_counts(self, source: DataSource, groups: list[list[str]], copy: dict[str, Any] | None = None) -> list[int]:
+        """As the base's, read by DuckDB: a sketch of several columns together does not stream here."""
+        from app.engine.duckdb_engine import DuckDBEngine
+
+        return DuckDBEngine(self.storage, self.cache).distinct_counts(source, groups)
+
     @staticmethod
     def _profile_expr(func: str, col: str | None) -> pl.Expr:
         if func == "rows":

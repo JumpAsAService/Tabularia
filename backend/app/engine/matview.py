@@ -68,6 +68,8 @@ MAX_TABLES = 32
 # The models' copies (a wide table and its aggregates each) are counted apart: twenty tiles' worth of a model must not
 # take the viewer's places, nor the other way round.
 MAX_MODEL_TABLES = 256
+# The last places are for the wide tables: without its own a model is read from the files, aggregates and all.
+MAX_MODEL_AGGREGATES = 200
 # A pinned copy that nobody has read for this long is let go: the model it belonged to may be deleted, be live again
 # or run on another engine, and nothing else would ever say so. It goes back to the normal cycle of the TTL.
 PINNED_MAX_IDLE_SECONDS = 7 * 24 * 3600
@@ -248,7 +250,7 @@ class MatViewStore:
     def keep(self, ctx, source, sort_keys, indexes, min_rows: int | None = None) -> str | None:
         """Builds and registers the copy of a model's table now, without pinning it: `pin` does that once the run is
         delivered, and one never pinned expires as any copy does. The answer is its source id, or None when there is
-        none: switched off, below `min_rows` (the setting's when not given; 0 = any size), over the models' cap, or
+        none: switched off, below `min_rows` (the setting's when not given; 0 = any size, a model's aggregate), over the models' cap, or
         failed. Best effort: nothing is raised, but an interruption."""
         cfg = self.cfg
         if not cfg.materialize_models_enabled:
@@ -270,8 +272,9 @@ class MatViewStore:
             if min_rows > 0 and ctx.matview_count(source) < min_rows:
                 self._mark_small(sid)
                 return None
-            if self._model_copies() >= MAX_MODEL_TABLES:
-                logger.warning("matview: %d copies of models there already, not making one of %s", MAX_MODEL_TABLES, sid)
+            places = MAX_MODEL_TABLES if min_rows > 0 else MAX_MODEL_AGGREGATES
+            if self._model_copies() >= places:
+                logger.warning("matview: %d copies of models there already, not making one of %s", places, sid)
                 return None
             ctx.matview_build(db, table, source, sort_keys, indexes)
             self._mark(sid, model=True)

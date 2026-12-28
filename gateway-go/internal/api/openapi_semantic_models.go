@@ -200,7 +200,7 @@ func init() {
 				"and EDIT on the output's folder; the tables are read, and the table written, with the rights of the caller. Only the published version is written " +
 				"(409 when there is none, 422 when it is not `materialized`). A model with row rules is written only in a folder whose readers all have «*» on every rule " +
 				"(422 naming who would see too much). The keys of the dimensions are checked first: a key that repeats is a warning on the run, which still writes. " +
-				"When the version has aggregates, the same run writes one file for each, beside the table, from the same engine (all or none), and records where they are; questions then read whichever costs least of those that cover them. " +
+				"When the version has aggregates, the same run writes one file for each, beside the table, from the same engine (all or none), and records where they are; questions then read whichever costs least of those that cover them. With `auto_aggregates` in the version the run also chooses and writes up to 8 more by itself, from what the model was asked in the last 30 days (`auto` in the runs' `aggregates`). " +
 				"One run at a time per model (409). Answers 202 with the run, which `GET /runs/{run_id}` and `.../runs` follow.",
 			Responses: []apidocs.Resp{{Code: 202, Description: "The run was started", Body: semanticRunOut{}},
 				apidocs.Err(403, "No RUN on the model's folder, or no EDIT on the output's folder"), notFound,

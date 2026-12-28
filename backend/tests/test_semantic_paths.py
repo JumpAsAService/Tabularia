@@ -79,6 +79,16 @@ def test_an_estimate_that_fails_counts_every_row():
     assert aggregate_answers(server, *two(), True, chain)
 
 
+def test_a_server_that_could_not_say_is_not_asked_again_at_once(monkeypatch):
+    server = Server({"a", "wide"}, {"a": 5, "wide": RuntimeError("busy")})
+    for _ in range(3):
+        assert aggregate_answers(server, *two(), True, chain)
+    assert server.asked == ["wide"]
+    late = paths.time.monotonic() + paths._FAILED_SECONDS + 1
+    monkeypatch.setattr(paths.time, "monotonic", lambda: late)
+    assert aggregate_answers(server, *two(), True, chain) and server.asked == ["wide", "wide"]
+
+
 def test_a_file_is_weighed_against_a_copy():
     # the aggregate lost its copy: a file against a wide table read in part
     server = Server({"wide"}, {"wide": 10_000})

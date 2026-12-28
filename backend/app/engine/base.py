@@ -229,6 +229,20 @@ class Engine(ABC):
         rows = self._through_sql(source, operations, sample, lambda t: f"SELECT {select} FROM {t}", 1, use_cache)
         return dict(rows[0]) if rows else {}
 
+    def distinct_counts(self, source: DataSource, groups: list[list[str]], copy: dict[str, Any] | None = None) -> list[int]:
+        """About how many combinations of values each group of columns has over the whole table (a NULL is a value), in
+        one read and a fixed memory: a sketch, whose error (DuckDB's is the largest, some 15%) is nothing to
+        a choice. `copy`: as the run's (an engine that keeps copies on its server)."""
+        q = self._profile_quote
+        # a `sql` step looks for forbidden words in its text, and a column may be called «Set price»: they get other names first
+        plain = {c: f"c{i}" for i, c in enumerate(dict.fromkeys(c for g in groups for c in g))}
+        one = ("uniqCombined(tuple({}))" if self.profile_dialect == "clickhouse" else "APPROX_COUNT_DISTINCT(TO_JSON_STRING(STRUCT({})))")
+        select = ", ".join(f"{one.format(', '.join(q(plain[c]) for c in g))} AS {q(f'n{i}')}" for i, g in enumerate(groups))
+        ops = [{"type": "select", "params": {"columns": list(plain)}}, {"type": "rename", "params": {"mapping": plain}},
+               {"type": "sql", "params": {"query": f"SELECT {select} FROM self"}}]
+        rows = self.preview(source, ops, limit=1, use_cache=False).rows
+        return [int(rows[0][f"n{i}"]) for i in range(len(groups))]
+
     def profile_top(
         self,
         source: DataSource,

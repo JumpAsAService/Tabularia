@@ -81,9 +81,11 @@ made materialized in the designer, and absent means off. Only a materialized ver
 aggregates.
 
 **The questions.** The gateway reads the model's own successful `semantic_model.query` events of the last 30 days, the
-latest 5,000: the designer's, the API's, the dashboards' and the reports'. Of each it takes the **names** only
+latest 5,000 (one whose lists were too long for the audit is not counted): the designer's, the API's, the dashboards' and the reports'. Of each it takes the **names** only
 (measures, attributes, columns, the attributes filtered), never a filter's value nor who asked, and sends the engine
-the 100 most frequent shapes with how many times each was asked.
+the 100 most frequent shapes with how many times each was asked. The engine takes each filter as one on a single value, which is
+what lets it plan for `YTD` and `PREVIOUSYEAR`; whether a table answers is decided again on the real question. The audit has no
+index on the model: when it is so large that this takes over 5 seconds, the run goes by the model, as with no history.
 
 **With no history** the shapes are the model's own: the year and month of its main date, alone and with each level of
 its hierarchies and each of its text attributes. They weigh little, so real questions soon decide.
@@ -97,16 +99,26 @@ read, over the wide table just written. Then, one at a time, the candidate that 
 questions, given those already chosen and the author's own, until:
 
 - there are 8;
+- half of the time a run may take has gone (nothing new is started);
 - the next one would save less than 1% of what the questions read;
 - a candidate has more than a tenth of the wide table's rows (it is never chosen), or the chosen ones together would
   pass half of them.
 
+A wide table of fewer than 100,000 rows gets none: it answers at once as it is.
+
 Every run chooses again, so the tables follow the questions. A failure here never fails the run: the model has the
-author's aggregates and the wide table, as today.
+author's aggregates and the wide table, as today. The same when the run's time is over while they are being written: those
+written are kept. A run that somebody stops fails, and leaves no file.
 
 **What is recorded.** The gateway sends the keys the automatic aggregates may use and records them at launch, so that a
 run that dies leaves nothing behind. When the run closes, the record keeps those written, with their grain, rows and
-parts. A question is offered them as the author's.
+parts. A question is offered them as the author's. The files of the run before are deleted, also when the new one wrote none.
+
+**Places.** The models' copies are at most 256 on a server, and the aggregates stop at 200: the last ones are for the wide
+tables, without which a model is read from its files.
+
+**Going back** to a gateway that does not know `auto_aggregates`: it refuses the version that has the key, and switches off its
+schedule. Publish the model without it first.
 
 ## Settings
 

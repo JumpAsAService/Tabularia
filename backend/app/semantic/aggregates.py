@@ -104,6 +104,8 @@ def stored_parts(model: Model) -> list[Part]:
     """The parts of every measure of the model, in a fixed order: what an aggregate holds. A measure that does
     not read is left out (the check says why), and COUNT() is always there, so that an aggregate of a model
     with no measure still has a column to write."""
+    if model.parts is not None:
+        return model.parts
     parts: dict[str, Part] = {}
 
     def add(func: str, arg: ex.Node | None) -> None:
@@ -122,7 +124,8 @@ def stored_parts(model: Model) -> list[Part]:
                 continue
             for func in (("sum", "count") if a.func == "mean" else (a.func,)):
                 add(func, a.arg)
-    return list(parts.values())
+    model.parts = list(parts.values())
+    return model.parts
 
 
 @dataclass

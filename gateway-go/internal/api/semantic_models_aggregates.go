@@ -21,8 +21,8 @@ import (
 // closeSemanticAggregates is what a run of a semantic model does with its aggregate files as it closes, in the
 // transaction that closes it. `kept` is a run that succeeded and was not refused by the table's data contract:
 //
-//   - kept: the rows of each file (the task answers them) go into the record, so that a question may prefer the smallest
-//     file, and the files of the previous successful run, which nothing reads any more, are queued for deletion;
+//   - kept: the rows of each file (the task answers them) and the automatic aggregates it chose go into the record, so
+//     that a question may prefer the smallest file, and the files of the previous successful run, which nothing reads any more, are queued for deletion;
 //   - not kept (it failed, was stopped, or its table was refused): the files it may have written are queued for deletion,
 //     since nothing will ever point at them. A file that was never written is not an error to delete.
 func (q *request) closeSemanticAggregates(tx pgx.Tx, run *runRow, kept bool, result pyjson.Object) error {
@@ -30,7 +30,7 @@ func (q *request) closeSemanticAggregates(tx pgx.Tx, run *runRow, kept bool, res
 		return nil
 	}
 	rec := semanticmodels.ParseRunRecord(run.Script)
-	if rec == nil || len(rec.Aggregates) == 0 {
+	if rec == nil {
 		return nil
 	}
 	if !kept {
@@ -41,32 +41,19 @@ func (q *request) closeSemanticAggregates(tx pgx.Tx, run *runRow, kept bool, res
 		}
 		return nil
 	}
-	rows := map[string]int64{}
-	if list, ok := result.Value("side_outputs").([]any); ok {
-		for _, item := range list {
-			if o, ok := item.(pyjson.Object); ok {
-				if key, isStr := o.Value("key").(string); isStr {
-					if n, isInt := o.Value("rows").(int64); isInt {
-						rows[key] = n
-					}
-				}
-			}
+	if len(rec.Aggregates) > 0 {
+		rec.Aggregates = semanticWritten(rec.Aggregates, result)
+		script, err := json.Marshal(rec)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(q.ctx, `UPDATE runs SET script = $2 WHERE id = $1`, run.ID, string(script)); err != nil {
+			return err
 		}
 	}
-	for i := range rec.Aggregates {
-		if n, ok := rows[rec.Aggregates[i].Key]; ok {
-			rec.Aggregates[i].Rows = &n
-		}
-	}
-	script, err := json.Marshal(rec)
-	if err != nil {
-		return err
-	}
-	if _, err := tx.Exec(q.ctx, `UPDATE runs SET script = $2 WHERE id = $1`, run.ID, string(script)); err != nil {
-		return err
-	}
+	// a run that wrote none replaces them too: the author took them out, or switched the automatic ones off
 	var previous *string
-	err = tx.QueryRow(q.ctx, `SELECT script FROM runs WHERE semantic_model_id = $1 AND kind = 'semantic' AND status = 'SUCCESS' AND id < $2
+	err := tx.QueryRow(q.ctx, `SELECT script FROM runs WHERE semantic_model_id = $1 AND kind = 'semantic' AND status = 'SUCCESS' AND id < $2
 		ORDER BY id DESC LIMIT 1`, *run.SemanticModelID, run.ID).Scan(&previous)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil

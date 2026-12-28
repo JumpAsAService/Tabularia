@@ -106,6 +106,9 @@ class Model:
     hierarchies: list[tuple[str, tuple[str, ...]]] = field(default_factory=list)
     row_rules: list[RowRule] = field(default_factory=list)
     aggregates: list[Aggregate] = field(default_factory=list)
+    auto_aggregates: bool = False  # the run chooses and writes more aggregates by itself (suggest.py)
+    # what aggregates.stored_parts found, kept with the model, which nothing changes once it is read
+    parts: list | None = field(default=None, init=False, repr=False, compare=False)
 
     def all_tables(self) -> list[Table]:
         return ([self.facts] if self.facts else []) + self.tables
@@ -289,10 +292,13 @@ def parse(raw: Any) -> Model:
         if len(grain) > MAX_GRAIN:
             raise ModelError(f"{what}: «grain» has more than {MAX_GRAIN} elements")
         aggregates.append(Aggregate(_str(go, "name", what), tuple(grain)))
+    auto = o.get("auto_aggregates")
+    if auto is not None and not isinstance(auto, bool):
+        raise ModelError("«auto_aggregates» is true or false")
     names = [a.name for a in attributes] + [m.name for m in measures]
     if len(set(names)) != len(names):
         raise ModelError("an attribute and a measure, or two of either, have the same name")
-    return Model(facts, tables, attributes, measures, hierarchies, rules, aggregates)
+    return Model(facts, tables, attributes, measures, hierarchies, rules, aggregates, auto is True)
 
 
 # ── the schemas ──────────────────────────────────────────────────────────────

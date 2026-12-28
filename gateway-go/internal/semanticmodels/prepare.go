@@ -285,6 +285,9 @@ func PrepareAsk(ctx context.Context, env Env, m *Model, ask Ask) (*Prepared, err
 				if a.Rows != nil {
 					o["rows"] = *a.Rows
 				}
+				if a.Auto {
+					o["grain"] = a.Grain // the version does not have it: the engine is told what it is
+				}
 				offered = append(offered, o)
 			}
 			req["aggregates"] = offered
