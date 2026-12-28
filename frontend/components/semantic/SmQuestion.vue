@@ -3,7 +3,7 @@
 // SemanticQuestionPicker (also the dataset dialog's): measures and attributes are dragged from the model to «Valori», «Righe» and
 // «Colonne» (a hierarchy to «Righe»), or added with their button or Enter; a hierarchy's level in the rows goes down when a value of
 // it is clicked; the answer is a table below, with «Show chain» (what the engine ran) for whoever may see it.
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { CircleAlert, LoaderCircle, Play, Square, UserRound, Users } from 'lucide-vue-next'
 import NodeSeconds from '~/components/nodes/NodeSeconds.vue'
@@ -12,9 +12,10 @@ import SemanticQuestionPicker from '~/components/semantic/SemanticQuestionPicker
 import SmAnswerTable from '~/components/semantic/SmAnswerTable.vue'
 import SmAskAs from '~/components/semantic/SmAskAs.vue'
 import {
-  answerWarnings, canDrillDown, drillDown, isAskable, noRowsVisible,
+  answerWarnings, canDrillDown, isAskable, noRowsVisible,
   type DrillValue, type PanelQuestion, type SmAskAs as SmAskAsValue, type SmModel, type ValueKind,
 } from '~/composables/semanticDesign'
+import { drillFrom, drillStep, type DrillMove } from '~/composables/semanticDrill'
 import { NODE_WORK_SLOW_MS } from '~/composables/nodeWork'
 import type { PreviewResult } from '~/composables/useApi'
 import type { SemanticAnswer, SemanticAskAsFound } from '~/composables/useSemanticModels'
@@ -23,6 +24,8 @@ const props = defineProps<{
   model: SmModel
   question: PanelQuestion
   answer: SemanticAnswer | null
+  /** the question that answer is of */
+  answeredFor: PanelQuestion | null
   loading: boolean
   /** the question has changed and is about to be asked */
   due: boolean
@@ -50,6 +53,8 @@ const emit = defineEmits<{
   (e: 'update:question', q: PanelQuestion): void
   (e: 'ask'): void
   (e: 'stop'): void
+  /** the same question once more, as it is */
+  (e: 'again'): void
   (e: 'explain', on: boolean): void
   (e: 'update:version', v: 'draft' | 'published'): void
   (e: 'update:askAs', v: SmAskAsValue | null): void
@@ -85,10 +90,28 @@ watch(canStop, async (on) => {
 })
 
 // ── the answer ──
-const drillable = computed(() => props.question.rows.filter((r) => canDrillDown(props.question, props.model, r)))
-const onDrill = (column: string, value: DrillValue) => set(drillDown(props.question, props.model, column, value))
-// the data grid answers, unless the answer needs clickable values or a header of two lines
-const needsTable = computed(() => drillable.value.length > 0 || !!props.answer?.columns.some((c) => c.pivot))
+// All of it is read from the question ANSWERED: the table changes when an answer comes, never under the old rows.
+const drillable = computed(() => props.answeredFor?.rows.filter((r) => canDrillDown(props.answeredFor!, props.model, r)) ?? [])
+function onDrill(column: string, value: DrillValue) {
+  if (!props.answeredFor) return
+  const next = drillFrom(props.question, props.model, props.answeredFor, column, value)
+  if (next !== props.question) set(next)
+  // the step is in the question already, and was stopped: pressed again, it is asked again
+  else if (props.stopped && !props.behind) emit('again')
+}
+// the data grid answers, unless the answer goes down a hierarchy (one table for all its levels) or has a header of two lines
+const needsTable = computed(() => !!props.answeredFor?.drills.length || !!props.answer?.columns.some((c) => c.pivot))
+// the step the answer on screen came with: its rows come out of the value pressed, or open around it on the way back
+const move = shallowRef<DrillMove>()
+let answeredBefore = props.answeredFor
+watch(() => props.answer, () => {
+  move.value = drillStep(answeredBefore, props.answeredFor)
+  // a step that failed has no answer, but one comes back from it all the same
+  answeredBefore = props.answeredFor ?? (props.error ? props.question : null)
+})
+// the value pressed goes with its table when the step fails: the focus goes to what says so, not to the page
+const failure = ref<HTMLElement | null>(null)
+watch(() => props.error, () => { if (document.activeElement === document.body) failure.value?.focus({ preventScroll: true }) }, { flush: 'post' })
 const grid = computed<PreviewResult | null>(() => {
   const a = props.answer
   if (!a) return null
@@ -108,7 +131,7 @@ const chainText = computed(() => (props.answer?.chain ? JSON.stringify(props.ans
 
 <template>
   <div class="q">
-    <SemanticQuestionPicker :model="model" :question="question" :kind-of="kindOf" @update:question="set">
+    <SemanticQuestionPicker lively :model="model" :question="question" :kind-of="kindOf" @update:question="set">
       <template #actions>
         <!-- a question that takes long is stopped here: on the engine too, not only left unread -->
         <span class="asking">
@@ -142,7 +165,7 @@ const chainText = computed(() => (props.answer?.chain ? JSON.stringify(props.ans
         <p class="big">{{ $t('semanticDesigner.unpublishedTitle') }}</p>
         <p class="muted small">{{ $t('semanticDesigner.unpublishedBody') }}</p>
       </div>
-      <div v-else-if="error" class="state bad" role="alert"><CircleAlert :size="15" aria-hidden="true" /> <span>{{ error }}</span></div>
+      <div v-else-if="error" ref="failure" class="state bad" role="alert" tabindex="-1"><CircleAlert :size="15" aria-hidden="true" /> <span>{{ error }}</span></div>
       <div v-else-if="needsMeasure" class="state" role="status">
         <p class="big">{{ $t('semanticDesigner.columnsNeedMeasure') }}</p>
         <p class="muted small">{{ $t('semanticDesigner.columnsNeedMeasureBody') }}</p>
@@ -164,7 +187,7 @@ const chainText = computed(() => (props.answer?.chain ? JSON.stringify(props.ans
         <p v-if="stopped" class="still small muted" role="status" data-still><Square :size="10" aria-hidden="true" /> {{ $t('semanticAsk.stillBefore') }}</p>
         <p v-for="(w, i) in warnings" :key="i" class="wn small"><CircleAlert :size="13" aria-hidden="true" /> {{ w.message ?? w.code }}</p>
         <p v-if="answer?.truncated" class="wn small" role="status"><CircleAlert :size="13" aria-hidden="true" /> {{ $t('semanticDesigner.truncated', { n: answer.rows.length }) }}</p>
-        <SmAnswerTable v-if="needsTable && answer" :columns="answer.columns" :rows="answer.rows" :drillable="drillable" :busy="loading" class="grid" :class="{ halted: stopped }" @drill="onDrill" />
+        <SmAnswerTable v-if="needsTable && answer" :columns="answer.columns" :rows="answer.rows" :drillable="drillable" :move="move" :busy="loading" class="grid" :class="{ halted: stopped }" @drill="onDrill" />
         <DataGrid v-else :result="grid" :loading="(loading || due) && !grid" :stale="loading && !!grid" soft :empty="$t('semanticDesigner.noGroups')" readable class="grid" :class="{ halted: stopped }" />
         <ul v-if="showChain && answer?.path?.length" class="path small" data-path :aria-label="$t('semanticDesigner.pathTitle')">
           <li v-for="p in answer.path" :key="p.aggregate ?? ''" :class="{ on: p.chosen }">
@@ -187,6 +210,7 @@ const chainText = computed(() => (props.answer?.chain ? JSON.stringify(props.ans
 .swap { display: inline-grid; }
 .ask { grid-area: 1 / 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .ask.away { visibility: hidden; }
+.ask.away .spin { animation: none; }
 .still { margin: 0; display: flex; align-items: center; gap: 6px; animation: still-in var(--dur-2) ease-out; }
 @keyframes still-in { from { opacity: 0; } }
 /* an answer that is not of this question: as while the next one is on its way, without saying that one is */

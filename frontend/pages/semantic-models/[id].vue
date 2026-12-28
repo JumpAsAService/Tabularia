@@ -31,6 +31,7 @@ import SemanticPreviewOff from '~/components/semantic/SemanticPreviewOff.vue'
 import { useTrashDays } from '~/composables/useTrash'
 import { dropDatasource, freeSpot, nodeHeight, positionsFor, widthOf } from '~/composables/semanticCanvas'
 import { datasourceDragOf } from '~/composables/semanticDrag'
+import { drillStep } from '~/composables/semanticDrill'
 import { enterPanel, panelWay, rowKeyOf } from '~/composables/semanticPanel'
 import { byHand, motionPress } from '~/composables/lastPress'
 import { tint } from '~/composables/tint'
@@ -613,6 +614,8 @@ const outName = computed({
 
 // ── the question ─────────────────────────────────────────────────────────────
 const answer = ref<SemanticAnswer | null>(null)
+// the question that answer is of: the one in the wells may have gone on already
+const answeredFor = ref<PanelQuestion | null>(null)
 const asking = ref(false)
 // a change of the question is asked after a pause: until then nothing has been answered, and nothing says it has
 const due = ref(false)
@@ -666,6 +669,7 @@ async function ask(ifNew = false) {
     asking.value = false
     stopped.value = false
     answer.value = null
+    answeredFor.value = null
     askedBody = ''
     askError.value = ''
     return
@@ -679,6 +683,7 @@ async function ask(ifNew = false) {
   if (ifNew && key === askedBody && (!body.explain || answer.value?.chain)) {
     controller = null
     asking.value = false
+    answeredFor.value = q
     return
   }
   const mine = (controller = new AbortController())
@@ -690,6 +695,7 @@ async function ask(ifNew = false) {
     const a = await api.query(id, body, mine.signal)
     if (controller !== mine) return
     answer.value = a
+    answeredFor.value = q
     askedBody = key
   } catch (e: any) {
     const f = classifyFailure(e, errMessage)
@@ -698,6 +704,7 @@ async function ask(ifNew = false) {
     const what = askFailureAction(f, e?.name === 'AbortError' || mine.signal.aborted)
     if (what === 'ignore') return
     answer.value = null
+    answeredFor.value = null
     askedBody = ''
     askError.value = f.message
     if (what === 'show-and-refresh') await refreshMeta()
@@ -732,11 +739,13 @@ async function askNow() {
 // a question changed by the person is asked again after a pause (the engine is asked once for a few drags)
 // With the model changed and not saved, nothing is asked: the saved draft does not know the new names yet,
 // and saving asks again (the draft's hash changes).
-watch(question, () => {
+// A step down a hierarchy, or back up, is one whole question already: it does not wait for more.
+watch(question, (now, was) => {
   if (askTimer) clearTimeout(askTimer)
   due.value = false
   if (!isAskable(question.value)) { void ask(); return }
   if (version.value === 'draft' && modelDirty.value) return
+  if (drillStep(was, now).way) { void ask(); return }
   due.value = true
   askTimer = setTimeout(() => void ask(true), 450)
 }, { deep: true })
@@ -1170,9 +1179,9 @@ const published = computed(() => detail.value?.published_version ?? null)
           <SmFields :model="askedModel" @place="place" @place-hierarchy="placeLevels" />
         </aside>
         <section class="band centre" :aria-label="$t('semanticDesigner.questionBand')">
-          <SmQuestion v-model:question="question" :model="askedModel" :answer="answer" :loading="asking" :due="due" :stopped="stopped" :error="askError" :unpublished="unpublished" :behind="behind"
+          <SmQuestion v-model:question="question" :model="askedModel" :answer="answer" :answered-for="answeredFor" :loading="asking" :due="due" :stopped="stopped" :error="askError" :unpublished="unpublished" :behind="behind"
                       :can-explain="editable" :version="version" :can-ask-published="canAskPublished" @update:version="askPublished = $event === 'published'" :key-hint="askHint" :kind-of="kindOf"
-                      :can-ask-as="canAskAs" :ask-as="askAs" :find-ask-as="findAskAs" @update:ask-as="askAs = $event" @ask="askNow" @stop="stopAsk" @explain="explain" />
+                      :can-ask-as="canAskAs" :ask-as="askAs" :find-ask-as="findAskAs" @update:ask-as="askAs = $event" @ask="askNow" @again="ask()" @stop="stopAsk" @explain="explain" />
         </section>
       </div>
 

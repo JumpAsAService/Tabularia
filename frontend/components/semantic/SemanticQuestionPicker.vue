@@ -4,7 +4,7 @@
 // buttons on each chip; the path of a drilled hierarchy; the filters and the sort. Shared by the model's page (its Question tab
 // asks and shows the answer) and by the dataset dialog of the report and dashboard designers (the question becomes a dataset),
 // so that the same question is made the same way in both. The buttons that ask go in the `actions` slot.
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronRight, Columns3, Filter, ListTree, Ruler, Hash, X } from 'lucide-vue-next'
 import Select from '~/components/ui/Select.vue'
@@ -13,6 +13,8 @@ import {
   followsSort, placeField, placeHierarchy,
   type DrillCrumb, type PanelArea, type PanelDrill, type PanelFilter, type PanelQuestion, type SmModel, type ValueKind,
 } from '~/composables/semanticDesign'
+import { byHand } from '~/composables/lastPress'
+import { drillStep } from '~/composables/semanticDrill'
 import { draggedSemantic, endSemanticDrag, semanticDragOf } from '~/composables/semanticDrag'
 
 const props = withDefaults(defineProps<{
@@ -21,7 +23,9 @@ const props = withDefaults(defineProps<{
   kindOf: (attribute: string) => ValueKind
   /** the «Colonne» well: a matrix is the element's when the question becomes a dataset, which has none */
   columns?: boolean
-}>(), { columns: true })
+  /** what changes is seen changing (the model's page; the designers' dialog keeps still) */
+  lively?: boolean
+}>(), { columns: true, lively: false })
 const emit = defineEmits<{ (e: 'update:question', q: PanelQuestion): void }>()
 const { t } = useI18n()
 
@@ -70,6 +74,13 @@ function crumbText(c: DrillCrumb): string {
   // the value as the answer's table shows it
   return String(c.value)
 }
+const root = ref<HTMLElement | null>(null)
+watch(() => props.question, (now, was) => {
+  const step = drillStep(was, now)
+  if (step.way !== 1 || !props.lively || !byHand()) return
+  root.value?.querySelector(`.trail[data-key="${CSS.escape(step.hierarchy)}"] li:last-child`)
+    ?.animate([{ opacity: 0, transform: 'translateX(-6px)' }, { opacity: 1, transform: 'none' }], { duration: 150, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' })
+}, { flush: 'post' })
 const goUp = (d: PanelDrill, depth: number) => set(drillTo(props.question, props.model, d.hierarchy, depth))
 
 // ── filters ──
@@ -90,7 +101,7 @@ const sortBy = computed(() => props.question.sort?.by ?? null)
 </script>
 
 <template>
-  <div class="qp">
+  <div ref="root" class="qp">
     <div class="areas">
       <section
         class="area" :class="{ over: over === 'values', can: draggedSemantic && accepts('values') }" :aria-label="$t('semanticDesigner.values')"
@@ -142,7 +153,7 @@ const sortBy = computed(() => props.question.sort?.by ?? null)
       </section>
     </div>
 
-    <nav v-for="tr in trails" :key="tr.d.hierarchy" class="trail small" :aria-label="$t('semanticDesigner.drillPath') + ': ' + tr.d.hierarchy">
+    <nav v-for="tr in trails" :key="tr.d.hierarchy" :data-key="tr.d.hierarchy" class="trail small" :aria-label="$t('semanticDesigner.drillPath') + ': ' + tr.d.hierarchy">
       <ListTree :size="13" class="muted" aria-hidden="true" />
       <span class="hn">{{ tr.d.hierarchy }}</span>
       <ol>

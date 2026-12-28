@@ -11,9 +11,9 @@ const panel = read('components/semantic/SmQuestion.vue')
 const between = (s, a, b) => s.slice(s.indexOf(a), s.indexOf(b, s.indexOf(a)))
 
 test('«no group answers» is said of an answer only: the pause before the first one is a wait, and no question is neither', () => {
-  const watcher = between(page, 'watch(question, (', '{ deep: true }')
+  const watcher = between(page, 'watch(question, ', '{ deep: true }')
   // the pause is on from the change to the asking, and only when something will be asked
-  assert.match(watcher, /due\.value = false[\s\S]*modelDirty\.value\) return\s+due\.value = true/)
+  assert.match(watcher, /due\.value = false[\s\S]*modelDirty\.value\) return[\s\S]*due\.value = true\s+askTimer = /)
   assert.match(between(page, 'async function ask(', '\n}\n'), /due\.value = false/)
   assert.match(panel, /<DataGrid v-else :result="grid" :loading="\(loading \|\| due\) && !grid"/)
   assert.ok(panel.indexOf('v-else-if="!answer && !loading && !due"') < panel.indexOf('<DataGrid v-else'), 'the empty words come after the case of no answer')
