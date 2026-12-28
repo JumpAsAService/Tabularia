@@ -25,6 +25,7 @@ duplicates rows, a column that becomes empty) is stopped before it reaches what 
 | A flow with no test | Publishes as before |
 | The unique rule | It **fails** when one of its columns is no longer in the result |
 | A failed creation | When creating or changing a test fails halfway, the test rows already written are removed from the storage |
+| What a test may read | What whoever runs it may: the operations asked of the engine pass the checks of a preview (the bucket, the managed areas, the right to every file they name). One that names a file of others fails, saying so |
 | Test rows | Written once as a Parquet file of the engine's storage (`out/flow-tests/…`), with the columns and types of the source; kept with the test |
 | Who | Whoever may edit the flow makes, changes and deletes its tests; whoever may open it runs them |
 

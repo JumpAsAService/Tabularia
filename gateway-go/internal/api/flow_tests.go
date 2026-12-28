@@ -24,6 +24,7 @@ import (
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/audit"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/auth"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/flowresolver"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/objects"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/perm"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/server"
@@ -580,9 +581,23 @@ func (q *request) runTest(t *flowTestRow, definition, engine string) TestOutcome
 	if err != nil || src == nil {
 		return fail("a source of the checked node has no test rows: make the test again with the flow's sources")
 	}
-	resp, raw, err := q.d.Engine.JSON(q.ctx, http.MethodPost, "/tasks/preview", pyjson.Object{{Key: "bucket", Value: src.Bucket},
-		{Key: "input_key", Value: src.Key}, {Key: "operations", Value: ops}, {Key: "limit", Value: testResultLimit},
-		{Key: "no_cache", Value: true}, {Key: "engine", Value: nilIfBlank(engine)}})
+	// the checks of every preview and run: the definition may hold a reference to a file written by
+	// hand (the right side of a join with nothing connected, a query's tables), and what a rule
+	// found is shown to whoever runs the test
+	read := pyjson.Object{{Key: "bucket", Value: src.Bucket}, {Key: "input_key", Value: src.Key}, {Key: "operations", Value: ops}}
+	ref, err := objects.EnsureReadsPinned(q.ctx, q.c, read, q.d.Config.EngineBucket)
+	if ref == nil && err == nil {
+		ref, err = objects.EnsureCanReadKeys(q.ctx, q.c, q.d.DB, &q.p.User, objects.CollectStorageKeys(read))
+	}
+	if err != nil {
+		q.d.Log.Error("flow test: the right to read its files", "test", t.ID, "err", err)
+		return fail("the right to read the files of the checked node could not be checked: run the test again")
+	}
+	if ref != nil {
+		return fail("the checked node reads a file you may not read: " + pyjson.Str(ref.Detail))
+	}
+	resp, raw, err := q.d.Engine.JSON(q.ctx, http.MethodPost, "/tasks/preview", append(read, pyjson.Object{{Key: "limit", Value: testResultLimit},
+		{Key: "no_cache", Value: true}, {Key: "engine", Value: nilIfBlank(engine)}}...))
 	if err != nil {
 		return fail("the engine is not answering: " + err.Error())
 	}

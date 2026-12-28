@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/auth"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/engine"
 )
 
@@ -210,5 +211,70 @@ func TestATestIsMadeFromRowsAndRunOnThemThroughTheEngine(t *testing.T) {
 	if rec := w.call(w.editor, http.MethodPost, fmt.Sprintf("/flows/%d/publish", id), map[string]any{}); rec.Code != http.StatusConflict ||
 		!strings.Contains(rec.Body.String(), `"found":"2 rows"`) {
 		t.Fatalf("publish: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// A test reads only what whoever runs it may read: a reference written by hand into the definition
+// (the right side of a join with nothing connected, a query's tables) meets the checks of a preview.
+func TestAFlowTestReadsNoFileOfOthers(t *testing.T) {
+	w := newTrashWorld(t)
+	previews := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		previews++
+		rw.Header().Set("Content-Type", "application/json")
+		_, _ = rw.Write([]byte(`{"columns": [{"name": "id", "dtype": "Int64"}], "rows": [{"id": 1}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	e, err := engine.New(srv.URL, "a test fernet key, not of anything")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.d.Engine = e
+	closed := w.mk("projects", row{"name": "Closed", "owner_id": w.admin.ID})
+	w.mk("datasources", row{"name": "Salaries", "project_id": closed, "bucket": "data-prep", "key": "datasets/7/salaries.parquet"})
+	w.mk("datasources", row{"name": "Orders", "project_id": w.folder, "bucket": "data-prep", "key": "datasets/8/orders.parquet"})
+	const rows = "out/flow-tests/f1-s-aa.parquet"
+	outcome := func(op, params string) map[string]any {
+		t.Helper()
+		// the row as it would be had it been written before the save's checks, or around them
+		def := fmt.Sprintf(`{"nodes": [{"id": "s", "type": "source", "data": {"datasourceId": 1}},
+			{"id": "n", "type": "operation", "data": {"opType": %q, "params": %s}}], "edges": [{"id": "e", "source": "s", "target": "n"}]}`, op, params)
+		id := w.mk("flows", row{"name": "F", "project_id": w.folder, "definition": "{}", "engine": "duckdb"})
+		w.mk("flow_tests", row{"flow_id": id, "name": "t", "node_id": "n", "expectations": `[{"kind": "row_count", "min": 1}]`,
+			"sources": fmt.Sprintf(`{"s": {"bucket": "data-prep", "key": %q, "rows": 1, "columns": []}}`, rows)})
+		q := w.d.req(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/", nil), &auth.Principal{User: *w.editor})
+		tests, err := q.flowTests(id)
+		if err != nil || len(tests) != 1 {
+			t.Fatal(tests, err)
+		}
+		raw, _ := json.Marshal(q.runTest(tests[0], def, "duckdb"))
+		var out map[string]any
+		_ = json.Unmarshal(raw, &out)
+		return out
+	}
+	side := func(bucket, key string) string {
+		return fmt.Sprintf(`{"source": {"bucket": %q, "key": %q}, "operations": []}`, bucket, key)
+	}
+	for name, c := range map[string][2]string{
+		"another folder's file":         {"union", `{"right": ` + side("data-prep", "datasets/7/salaries.parquet") + `}`},
+		"a folder hidden in the bucket": {"union", `{"right": ` + side("data-prep/datasets", "7/salaries.parquet") + `}`},
+		"another bucket":                {"join", `{"right": ` + side("other", "datasets/8/orders.parquet") + `}`},
+		"outside the managed areas":     {"union", `{"right": ` + side("data-prep", "secret/x.parquet") + `}`},
+		"a query's table":               {"sql", `{"query": "SELECT * FROM t", "tables": {"t": ` + side("data-prep", "datasets/7/salaries.parquet") + `}}`},
+		"inside the right side's own":   {"union", `{"right": {"source": {"bucket": "data-prep", "key": "datasets/8/orders.parquet"}, "operations": [{"type": "union", "params": {"right": ` + side("data-prep", "datasets/7/salaries.parquet") + `}}]}}`},
+	} {
+		out := outcome(c[0], c[1])
+		if out["passed"] != false || !strings.Contains(fmt.Sprint(out["error"]), "may not read") || previews != 0 {
+			t.Errorf("%s: %v, previews %d", name, out, previews)
+		}
+	}
+	// the test's own rows, and a file of a folder they read
+	for _, c := range [][2]string{{"filter", `{"column": "id", "operator": "gt", "value": 0}`}, {"union", `{"right": ` + side("data-prep", "datasets/8/orders.parquet") + `}`}} {
+		if out := outcome(c[0], c[1]); out["passed"] != true {
+			t.Errorf("%s: %v", c[0], out)
+		}
+	}
+	if previews != 2 {
+		t.Errorf("%d previews asked", previews)
 	}
 }
