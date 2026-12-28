@@ -278,17 +278,22 @@ export interface CanvasEdge {
 /** The alias a join's arc belongs to. */
 export const edgeTable = (id: string) => id.slice(0, Math.max(0, id.lastIndexOf(':')))
 
+/** Whether a table's card is on the right of the one it joins from (their centres are compared). */
+export function facesRight(m: SmModel, at: Record<string, SmPoint>, alias: string, from: string): boolean {
+  const centre = (a: string) => (at[a]?.x ?? 0) + widthOf(m, a) / 2
+  return centre(alias) >= centre(from)
+}
+
 /** One arc for each pair of keys of each join, from the table it joins from to the dimension (a join
  * with no pair yet is one arc between the cards), on the side of the cards that face each other. */
 export function joinEdges(
   m: SmModel, at: Record<string, SmPoint>, columnsOf: (alias: string) => string[],
 ): CanvasEdge[] {
-  const centre = (alias: string) => (at[alias]?.x ?? 0) + widthOf(m, alias) / 2
   const out: CanvasEdge[] = []
   for (const t of tablesOf(m)) {
     const j = t.join
     if (!j?.from || !allTables(m).some((x) => x.alias === j.from)) continue
-    const right = centre(t.alias) >= centre(j.from)
+    const right = facesRight(m, at, t.alias, j.from)
     const sideFrom = right ? 'r' : 'l'
     const sideTo = right ? 'l' : 'r'
     const fromCols = new Set(columnsOf(j.from))

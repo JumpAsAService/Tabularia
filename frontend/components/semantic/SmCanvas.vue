@@ -6,25 +6,27 @@
 // loose tables: on the canvas, out of the model, until a column is dragged between them and the model.
 // The model is the truth and this draws it: every gesture is told to the page, which changes the model.
 // Moving a card is a change of layout only (`layout`): it is no new question and clears no problem.
-import { computed, nextTick, provide, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, provide, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ConnectionMode, MarkerType, VueFlow, useVueFlow, type Connection } from '@vue-flow/core'
+import { ConnectionMode, MarkerType, VueFlow, useVueFlow, type Connection, type ViewportTransform } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { CircleHelp, Cuboid, Maximize, Minus, PanelLeft, PanelRight, Plus, Wand2, X } from 'lucide-vue-next'
 import SmCanvasNode from '~/components/semantic/SmCanvasNode.vue'
+import SmDropGhost from '~/components/semantic/SmDropGhost.vue'
 import RowMenu, { type RowMenuItem } from '~/components/ui/RowMenu.vue'
 import {
-  NODE_W, QUICK_AGGREGATES, addColumnMeasure, attributesOfColumn, autoLayout, connectColumns, connectRefusal, edgeTable, joinEdges, joinTargets,
+  NODE_W, QUICK_AGGREGATES, addColumnMeasure, attributesOfColumn, autoLayout, connectColumns, connectRefusal, edgeTable, freeSpot, joinEdges, joinTargets,
   nodeHeight, parseHandle, positionsFor, widthOf, type QuickAggregate,
 } from '~/composables/semanticCanvas'
+import { boxesInView, cardMoves, lastSight } from '~/composables/semanticCanvasMotion'
 import { SM_CANVAS_VIEW, type SmNodeView } from '~/composables/semanticCanvasView'
 import {
   addAttribute, attributesOf, canvasTables, columnsOfTable, fitWidth, MAX_TABLES, tablesOf, isDateType, isLoose, measuresOf, positionsOf, problemCounts, setPosition, setPositions, setWidth, tableDatasource,
   warningText, type SmDatasource, type SmModel, type SmPoint, type SmSel,
 } from '~/composables/semanticDesign'
-import { lightEdge } from '~/composables/flowWave'
-import { motionPress } from '~/composables/lastPress'
-import { useNodeSlide } from '~/composables/useNodeSlide'
+import { buildFlow, lightEdge, runWave } from '~/composables/flowWave'
+import { byHand, motionPress } from '~/composables/lastPress'
+import { FIT_PADDING, useCardsOnTheirWay } from '~/composables/useCardsOnTheirWay'
 import { datasourceDragOf, draggedDatasource, endDatasourceDrag } from '~/composables/semanticDrag'
 import type { SemanticProblem, SemanticWarning } from '~/composables/useSemanticModels'
 
@@ -40,6 +42,8 @@ const props = defineProps<{
   loadingIds: number[]
   /** a narrow screen: the catalog and the panel are drawers, opened from here */
   narrow?: boolean
+  /** the view the canvas was left with, when it is drawn again (the «Question» tab takes its place) */
+  view?: ViewportTransform | null
 }>()
 const emit = defineEmits<{
   (e: 'edit', model: SmModel, structural: boolean, sel?: SmSel): void
@@ -51,6 +55,8 @@ const emit = defineEmits<{
   (e: 'remove-table', alias: string, toLoose?: boolean): void
   (e: 'open-catalog'): void
   (e: 'open-panel'): void
+  /** the view, as the canvas goes */
+  (e: 'view', view: ViewportTransform): void
 }>()
 const { t } = useI18n()
 const { confirmAction } = useConfirm()
@@ -60,10 +66,8 @@ const FLOW_ID = 'sm-canvas'
 const root = ref<HTMLElement | null>(null)
 const {
   fitView, zoomIn, zoomOut, viewport, onNodeClick, onEdgeClick, onPaneClick, onNodeDragStop, onNodesChange, onConnect, getNodes, findNode, getSelectedNodes,
-  getSelectedEdges, addSelectedNodes, removeSelectedNodes, removeSelectedEdges, screenToFlowCoordinate, onNodesInitialized, onNodeDragStart, setViewport,
+  getSelectedEdges, addSelectedNodes, removeSelectedNodes, removeSelectedEdges, onNodesInitialized, onNodeDragStart, setViewport,
 } = useVueFlow(FLOW_ID)
-const { slideTo, slideNodes, finishSlide } = useNodeSlide(findNode)
-onNodeDragStart(finishSlide)
 
 // ── what each card says ──────────────────────────────────────────────────────
 
@@ -124,11 +128,14 @@ const heightOf = (alias: string) => nodeHeight(shownColumns(alias).length, isLoo
 const at = computed(() => positionsFor(props.model, heightOf))
 const tableCount = computed(() => drawn().length)
 const shape = computed(() => JSON.stringify([props.editable, drawn().map((x) => [x.alias, at.value[x.alias]?.x, at.value[x.alias]?.y, widthOf(props.model, x.alias), views.value.get(x.alias)?.datasourceName])]))
-const draw = () => drawn().map((x) => ({
+const { slideTo, slideNodes, finishSlide, facing, seen, viewTo, stopView, endView, glideView, along, leaving, placed, onceThere, handTakes } = useCardsOnTheirWay({ findNode, getNodes, viewport, setViewport }, root, () => props.model, at)
+onNodeDragStart(handTakes)
+/** `from`: where the cards that are about to slide are seen. */
+const draw = (from?: ReadonlyMap<string, SmPoint>) => drawn().map((x) => ({
   id: x.alias,
   type: 'sm',
   // a card on its way («Arrange») is drawn where it is: the slide takes it on
-  position: (slideTo.has(x.alias) && findNode(x.alias)?.position) || { x: at.value[x.alias]?.x ?? 0, y: at.value[x.alias]?.y ?? 0 },
+  position: from?.get(x.alias) ?? ((slideTo.has(x.alias) && findNode(x.alias)?.position) || undefined) ?? { x: at.value[x.alias]?.x ?? 0, y: at.value[x.alias]?.y ?? 0 },
   // the card's width: the one the person gave it (the height is its columns')
   style: { width: `${widthOf(props.model, x.alias)}px` },
   // the card is dragged by its head: its body holds buttons, a scroll and the handles
@@ -145,7 +152,56 @@ const draw = () => drawn().map((x) => ({
   selected: props.selection?.kind === 'table' && props.selection.key === x.alias,
 }))
 const nodes = ref(draw())
-watch(shape, () => { nodes.value = draw() })
+const boxOf = (alias: string) => ({ x: at.value[alias]?.x ?? 0, y: at.value[alias]?.y ?? 0, width: widthOf(props.model, alias), height: heightOf(alias) })
+const nodeEls = (ids: string[]) => ids.flatMap((id) => [...(root.value?.querySelectorAll(`.vue-flow__node[data-id="${CSS.escape(id)}"]`) ?? [])])
+
+// The tables or their places have changed: what a press of the pointer did is seen happening (the cards
+// slide from where they are, a new one grows, one taken off fades); after a key it is all there at once.
+// So is what comes of the page still opening: the columns are read after the model, and make the cards taller.
+let opened = props.datasources.length > 0
+watch(shape, () => {
+  const hand = opened && byHand()
+  opened = props.datasources.length > 0
+  const was = seen()
+  const aliases = drawn().map((x) => x.alias)
+  const fresh = aliases.filter((a) => !was.has(a))
+  // a first table stays under the hand that dropped it: it is not fitted once it is measured
+  if (!nodes.value.length) fitted = true
+  const gone = hand ? lastSight(nodeEls([...was.keys()].filter((a) => !aliases.includes(a))), true) : null
+  if (!hand) finishSlide()
+  const changed = cardMoves(was, at.value, aliases)
+  // cards already going there («Arrange») go on; if one is to go elsewhere, they all start again from here
+  const moves = hand && cardMoves(was, at.value, aliases, slideTo).length ? changed : []
+  const step = moves.length || !slideTo.size || fresh.length ? viewFor(fresh, changed.map((m) => m.id), was) : null
+  if (moves.length) leaving(moves.map((m) => m.id), was)
+  else placed()
+  nodes.value = draw(moves.length ? new Map(moves.map((m) => [m.id, was.get(m.id)!])) : undefined)
+  void nextTick(() => {
+    gone?.play()
+    if (moves.length) slideNodes(moves, along(step))
+    else if (step && hand && was.size) glideView(step)
+    else if (step) { stopView(); step(1) }
+    if (hand && fresh.length && (was.size || fresh.length === 1)) growing.value = [...growing.value.filter((a) => findNode(a)), ...fresh]
+  })
+})
+// New cards grow once Vue Flow has measured them, which is before they are first seen: read while they are
+// small, their handles are kept where they are not, and a thread ends beside its row.
+const growing = shallowRef<string[]>([])
+watch(() => growing.value.length > 0 && growing.value.every((a) => findNode(a)?.dimensions.width), (measured) => {
+  if (!measured) return
+  if (root.value) buildFlow(root.value, runWave([]), { nodes: growing.value, edges: [] })
+  growing.value = []
+}, { flush: 'post' })
+/** The way of the view to all the tables, when a new one, the one chosen or one that was in view would be
+ * out of it in its new place; null when the view is good as it is. What the person had left out stays out. */
+function viewFor(fresh: string[], moved: string[], was: ReadonlyMap<string, SmPoint>) {
+  const pane = root.value?.getBoundingClientRect()
+  if (!pane || (!fresh.length && !moved.length)) return null
+  const chosen = props.selection?.kind === 'table' || props.selection?.kind === 'join' ? props.selection.key : null
+  const matter = [...fresh, ...moved.filter((a) => a === chosen || boxesInView([{ ...boxOf(a), ...was.get(a)! }], viewport.value, pane))]
+  if (boxesInView(matter.map(boxOf), viewport.value, pane)) return null
+  return viewTo(drawn().map((x) => boxOf(x.alias)))
+}
 
 const MARK = 'color-mix(in srgb, var(--muted) 80%, var(--bg))'
 const badTables = computed(() => {
@@ -153,7 +209,7 @@ const badTables = computed(() => {
   ;(props.model.tables ?? []).forEach((x: { alias: string }, i: number) => { if (counts.value.get(`tables:${i}`)) s.add(x.alias) })
   return s
 })
-const edges = computed(() => joinEdges(props.model, at.value, shownColumns).map((e) => {
+const edges = computed(() => joinEdges(props.model, facing.value, shownColumns).map((e) => {
   const on = props.selection?.kind === 'join' && props.selection.key === e.table
   const classes = [on ? 'sel' : '', badTables.value.has(e.table) ? 'bad' : '', e.many ? 'many' : ''].filter(Boolean).join(' ')
   return {
@@ -175,40 +231,27 @@ const edges = computed(() => joinEdges(props.model, at.value, shownColumns).map(
   }
 }))
 
-// the model is fitted when it first has a table, and again when «Arrange» is pressed
-const PADDING = 0.15
-const fit = () => fitView({ padding: PADDING, maxZoom: 1 })
-/** From the view of now to what `fit` would show once the cards are in their new places, by `k` of the way. */
-function viewTo(boxes: { x: number; y: number; width: number; height: number }[]) {
-  const pane = root.value?.getBoundingClientRect()
-  if (!pane) return null
-  const x = Math.min(...boxes.map((b) => b.x))
-  const y = Math.min(...boxes.map((b) => b.y))
-  const width = Math.max(...boxes.map((b) => b.x + b.width)) - x
-  const height = Math.max(...boxes.map((b) => b.y + b.height)) - y
-  const zoom = Math.max(0.2, Math.min(1, pane.width / (width * (1 + PADDING)), pane.height / (height * (1 + PADDING))))
-  const from = { ...viewport.value }
-  const to = { x: pane.width / 2 - (x + width / 2) * zoom, y: pane.height / 2 - (y + height / 2) * zoom, zoom }
-  return (k: number) => void setViewport({ x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k, zoom: from.zoom + (to.zoom - from.zoom) * k })
-}
-let fitted = false
-onNodesInitialized(() => { if (!fitted && getNodes.value.length) { fitted = true; void fit() } })
-// a card added where it cannot be seen (with its button, or by the layout) brings the view to it
-function allInView(): boolean {
-  const box = root.value?.getBoundingClientRect()
-  if (!box) return true
-  const { x, y, zoom } = viewport.value
-  return getNodes.value.every((nd) => {
-    const left = nd.position.x * zoom + x
-    const top = nd.position.y * zoom + y
-    const w = (nd.dimensions?.width ?? NODE_W) * zoom
-    return left >= 0 && top >= 0 && left + w <= box.width && top + 40 * zoom <= box.height
-  })
-}
-watch(tableCount, (n, was) => {
-  if (n === 1 && was === 0) setTimeout(() => void fit(), 80)
-  else if (n > was) setTimeout(() => { if (!allInView()) void fit() }, 120)
+// a join taken off, or that now starts from another table, fades where it was
+watch(edges, (now, was) => {
+  if (!byHand()) return
+  const still = new Set(now.map((e) => `${e.id} ${e.source}`))
+  const off = was.filter((e) => !still.has(`${e.id} ${e.source}`))
+  if (!off.length) return
+  const gone = lastSight(off.flatMap((e) => [...(root.value?.querySelectorAll(`.vue-flow__edge[data-id="${CSS.escape(e.id)}"]`) ?? [])]), false)
+  void nextTick(gone.play)
 })
+
+// the model is fitted when it first has a table, and again when «Arrange» is pressed
+const fit = () => fitView({ padding: FIT_PADDING, maxZoom: 1 })
+function fitAsked() {
+  const step = byHand() ? viewTo(getNodes.value.map((n) => ({ ...boxOf(n.id), width: n.dimensions.width, height: n.dimensions.height }))) : null
+  if (step) glideView(step)
+  else void fit()
+}
+// drawn again with the view it was left with, it is not fitted
+let fitted = !!props.view
+onNodesInitialized(() => { if (!fitted && getNodes.value.length) { fitted = true; void fit() } })
+onBeforeUnmount(() => { endView(); if (fitted) emit('view', { ...viewport.value }) })
 
 // ── selection ────────────────────────────────────────────────────────────────
 
@@ -252,7 +295,7 @@ function moved(at: Record<string, SmPoint>) {
   let next = props.model
   const have = positionsOf(next)
   for (const n of getNodes.value) {
-    if (at[n.id] || !have[n.id]) next = setPosition(next, n.id, at[n.id] ?? n.position)
+    if (at[n.id] || !have[n.id]) next = setPosition(next, n.id, at[n.id] ?? slideTo.get(n.id) ?? n.position)
   }
   emit('layout', next)
 }
@@ -270,7 +313,7 @@ function resized(alias: string, width: number) {
   if (!props.editable) return
   let next = props.model
   const have = positionsOf(next)
-  for (const n of getNodes.value) if (!have[n.id]) next = setPosition(next, n.id, n.position)
+  for (const n of getNodes.value) if (!have[n.id]) next = setPosition(next, n.id, slideTo.get(n.id) ?? n.position)
   const n = findNode(alias)
   if (!n) return
   // a click on the edge that pulled nothing: no change, the draft stays as it was
@@ -287,7 +330,7 @@ function arrange() {
   const boxes = getNodes.value.filter((n) => to[n.id]).map((n) => ({ id: n.id, ...to[n.id]!, width: n.dimensions.width, height: n.dimensions.height }))
   const slides = !!motionPress() && boxes.length > 0
   // the view goes with the cards: `fitView` would frame the places they are leaving
-  if (slides) slideNodes(boxes, viewTo(boxes))
+  if (slides) slideNodes(boxes, along(viewTo(boxes)))
   emit('layout', setPositions(props.model, to))
   if (!slides) void nextTick(() => setTimeout(() => void fit(), 80))
 }
@@ -308,11 +351,13 @@ async function link(from: { table: string, column: string }, to: { table: string
     return
   }
   emit('edit', r.model, true, { kind: 'join', key: r.table })
-  void nextTick(() => {
-    const edge = edges.value.find((e) => edgeTable(e.id) === r.table)
+  const made = r.table
+  // the light goes along the join where it stays, not where it is on the way there
+  void nextTick(() => onceThere(() => {
+    const edge = edges.value.find((e) => edgeTable(e.id) === made)
     // the join is chosen, so already in the accent: a light of the same colour would not be seen on it
     if (edge) lightEdge(root.value, edge, 'color-mix(in srgb, var(--accent) 25%, var(--text))')
-  })
+  }))
 }
 
 onConnect((c: Connection) => {
@@ -326,20 +371,52 @@ onConnect((c: Connection) => {
 // ── a datasource dropped from the catalog ────────────────────────────────────
 
 const over = ref(false)
+const ghost = ref<InstanceType<typeof SmDropGhost> | null>(null)
+let pane: DOMRect | null = null // read as the drag comes in, not at every move
+let ghostFrame = 0
+/** Where a card dropped at that point of the screen goes: centred on the hand by its head, or in the free
+ * place under a card it would cover (the page looks for one again, and finds this one free). */
+function dropAt(e: { clientX: number, clientY: number }, id: number) {
+  pane ??= root.value!.getBoundingClientRect()
+  const { x, y, zoom } = viewport.value
+  const wanted = { x: (e.clientX - pane.left - x) / zoom - NODE_W / 2, y: (e.clientY - pane.top - y) / zoom - 20 }
+  const height = nodeHeight(props.datasources.find((d) => d.id === id)?.columns.length ?? 0, !!props.model.facts)
+  const taken = drawn().map((t) => { const b = boxOf(t.alias); return { x: b.x, y: b.y, w: b.width, h: b.height } })
+  return { wanted, spot: freeSpot(taken, wanted, NODE_W, height), size: { width: NODE_W, height } }
+}
+function noGhost() {
+  cancelAnimationFrame(ghostFrame)
+  ghostFrame = 0
+  pane = null
+  ghost.value?.hide()
+}
 function onDragOver(e: DragEvent) {
-  if (!props.editable || datasourceDragOf(e) == null) return
+  const id = datasourceDragOf(e)
+  if (!props.editable || id == null) return
   e.preventDefault()
   if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
   over.value = true
+  const hand = { clientX: e.clientX, clientY: e.clientY }
+  cancelAnimationFrame(ghostFrame)
+  ghostFrame = requestAnimationFrame(() => { const d = dropAt(hand, id); ghost.value?.show(d.spot, d.wanted, d.size) })
 }
+function onDragLeave(e: DragEvent) {
+  // out of the canvas, not from one thing of it onto another
+  if (root.value?.contains(e.relatedTarget as Node | null)) return
+  over.value = false
+  noGhost()
+}
+watch(draggedDatasource, (id) => { if (id == null) { over.value = false; noGhost() } })
+onBeforeUnmount(() => cancelAnimationFrame(ghostFrame))
 function onDrop(e: DragEvent) {
   const id = datasourceDragOf(e)
   over.value = false
   if (!props.editable || id == null) return
   e.preventDefault()
   const onto = (e.target as HTMLElement | null)?.closest<HTMLElement>('.vue-flow__node')?.dataset.id ?? null
-  const p = screenToFlowCoordinate({ x: e.clientX, y: e.clientY })
-  emit('drop-datasource', id, onto, { x: p.x - NODE_W / 2, y: p.y - 20 })
+  emit('drop-datasource', id, onto, dropAt(e, id).spot)
+  ghost.value?.land()
+  noGhost()
   endDatasourceDrag()
 }
 
@@ -411,8 +488,8 @@ defineExpose({ fit })
 
 <template>
   <div
-    ref="root" class="smc" :class="{ over: over || (!!draggedDatasource && editable) }" @dragover="onDragOver" @dragleave="over = false" @drop="onDrop"
-    @keydown="onKeyDown"
+    ref="root" class="smc" :class="{ over: over || (!!draggedDatasource && editable) }" @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop"
+    @keydown="onKeyDown" @wheel.capture.passive="stopView" @pointerdown.capture="stopView"
   >
     <VueFlow
       :id="FLOW_ID"
@@ -428,12 +505,16 @@ defineExpose({ fit })
       :multi-selection-key-code="null"
       :zoom-on-double-click="false"
       :connection-radius="28"
+      :default-viewport="view ?? undefined"
       :min-zoom="0.2"
       :max-zoom="1.6"
       :aria-label="t('semanticDesigner.canvasLabel')"
     >
       <template #node-sm="p">
         <SmCanvasNode :id="p.id" />
+      </template>
+      <template #zoom-pane>
+        <SmDropGhost ref="ghost" />
       </template>
       <Background :gap="17" :size="1.1" />
     </VueFlow>
@@ -442,7 +523,7 @@ defineExpose({ fit })
       <button v-if="narrow" type="button" class="tb" :title="t('semanticDesigner.openCatalog')" :aria-label="t('semanticDesigner.openCatalog')" @click="emit('open-catalog')"><PanelLeft :size="14" /></button>
       <button type="button" class="tb" :title="t('canvasKeys.zoomIn')" :aria-label="t('canvasKeys.zoomIn')" @click="zoomIn()"><Plus :size="14" /></button>
       <button type="button" class="tb" :title="t('canvasKeys.zoomOut')" :aria-label="t('canvasKeys.zoomOut')" @click="zoomOut()"><Minus :size="14" /></button>
-      <button type="button" class="tb" :title="t('canvasKeys.fitView')" :aria-label="t('canvasKeys.fitView')" @click="fit()"><Maximize :size="14" /></button>
+      <button type="button" class="tb" :title="t('canvasKeys.fitView')" :aria-label="t('canvasKeys.fitView')" @click="fitAsked"><Maximize :size="14" /></button>
       <button v-if="editable" type="button" class="tb txt" :disabled="tableCount < 2" :title="t('semanticDesigner.arrangeTitle')" @click="arrange"><Wand2 :size="14" /> {{ t('semanticDesigner.arrange') }}</button>
       <button type="button" class="tb" :class="{ on: helpOpen }" :aria-pressed="helpOpen" :title="t('semanticDesigner.help')" :aria-label="t('semanticDesigner.help')" @click="helpOpen = !helpOpen"><CircleHelp :size="14" /></button>
       <button v-if="narrow" type="button" class="tb" :title="t('semanticDesigner.openPanel')" :aria-label="t('semanticDesigner.openPanel')" @click="emit('open-panel')"><PanelRight :size="14" /></button>

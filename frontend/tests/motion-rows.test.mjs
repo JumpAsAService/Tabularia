@@ -109,8 +109,8 @@ test('the light leaves a step when all of it has gone well, once, and the last s
 test('«Arrange» slides the tables where they are saved, and a join or a link just made is lit', () => {
   const s = read('components/semantic/SmCanvas.vue')
   const arrange = s.slice(s.indexOf('function arrange()'), s.indexOf('// ── linking two columns'))
-  assert.match(arrange, /if \(slides\) slideNodes\(boxes, viewTo\(boxes\)\)\s+emit\('layout'/) // what is saved is where they go
-  assert.match(s, /onNodeDragStart\(finishSlide\)/)
+  assert.match(arrange, /if \(slides\) slideNodes\(boxes, along\(viewTo\(boxes\)\)\)\s+emit\('layout'/) // what is saved is where they go
+  assert.match(s, /onNodeDragStart\(handTakes\)/)
   assert.match(s, /lightEdge\(root\.value, edge, /)
   assert.match(read('components/bayes/BayesCanvas.vue'), /linking = null; lightEdge\(root\.value, edge\)/)
   assert.match(read('composables/flowWave.ts'), /if \(!root \|\| document\.hidden \|\| !byHand\(\)\) return/)

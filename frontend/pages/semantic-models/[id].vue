@@ -195,6 +195,8 @@ const problems = ref<SemanticProblem[]>([])
 const selection = ref<SmSel>(null)
 const question = ref<PanelQuestion>(emptyQuestion())
 
+// the view the diagram was left with: the other tab takes its place on the page
+const canvasView = ref<{ x: number, y: number, zoom: number } | null>(null)
 const tab = ref<'diagram' | 'question'>('diagram')
 // what a press on a tab brings fades in; the canvas is never moved to arrive
 watch(tab, (to) => { if (motionPress()) void nextTick(() => { const el = document.getElementById(`smpanel-${to}`); if (el) enterPanel(el, 0) }) })
@@ -1110,7 +1112,7 @@ const published = computed(() => detail.value?.published_version ?? null)
 
         <section class="band centre" :aria-label="$t('semanticDesigner.canvasBand')">
           <SmCanvas :model="model" :datasources="datasources" :problems="problems" :key-warnings="keyWarnings" :editable="editable" :selection="selection"
-                    :loading-ids="loadingIds" :narrow="narrow"
+                    :loading-ids="loadingIds" :narrow="narrow" :view="canvasView" @view="canvasView = $event"
                     @edit="onEdit" @layout="onLayout" @select="selection = $event" @drop-datasource="addDatasource" @remove-table="removeTableAsked"
                     @open-catalog="drawer = 'catalog'" @open-panel="drawer = 'panel'" />
         </section>
