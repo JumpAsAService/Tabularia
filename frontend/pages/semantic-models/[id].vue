@@ -47,6 +47,7 @@ import {
   type SemanticAnswer, type SemanticModelDetail, type SemanticProblem, type SemanticRun, type SemanticVersionListed, type SemanticWarning,
 } from '~/composables/useSemanticModels'
 import { FIRST_PAUSE_MS, nextPause } from '~/composables/waits'
+import ExpandBody from '~/components/ui/ExpandBody.vue'
 import DbDatasourceDialog from '~/components/ui/DbDatasourceDialog.vue'
 import ScheduleDialog from '~/components/ui/ScheduleDialog.vue'
 import Select from '~/components/ui/Select.vue'
@@ -81,6 +82,8 @@ const versions = ref<SemanticVersionListed[]>([])
 const datasources = ref<SmDatasource[]>([])
 const projects = ref<Project[]>([])
 const loading = ref(true)
+// once the model, its versions and the datasources are read: before, the cards would say that theirs is not there
+const ready = ref(false)
 const loadError = ref('')
 
 // what is on screen, and what was last saved (to tell what is not saved yet)
@@ -162,6 +165,7 @@ async function load(): Promise<boolean> {
     versions.value = v
     projects.value = ps
     datasources.value = ds.map(smDatasource)
+    ready.value = true
     loadError.value = ''
     lostEdit.value = false
     checkedWarnings.value = null
@@ -192,14 +196,17 @@ const selection = ref<SmSel>(null)
 const question = ref<PanelQuestion>(emptyQuestion())
 
 const tab = ref<'diagram' | 'question'>('diagram')
-// the arrow keys move the focus with the tab (roving tabindex: the one left would not be reached again)
-async function pickTab(to: 'diagram' | 'question') {
-  tab.value = to
-  await nextTick()
-  document.getElementById(`smtab-${to}`)?.focus()
-}
+// what a press on a tab brings fades in; the canvas is never moved to arrive
+watch(tab, (to) => { if (motionPress()) void nextTick(() => { const el = document.getElementById(`smpanel-${to}`); if (el) enterPanel(el, 0) }) })
 // the tables on the canvas that are not joined to the model: said next to Save, Verify and Publish
 const looseCount = computed(() => looseOf(model.value).length)
+const looseText = computed(() => (editable.value && looseCount.value ? t('semanticDesigner.looseWarning', { n: looseCount.value }, looseCount.value) : ''))
+// the state is cut when its room is short: whole in the tooltip, with the version it was changed after
+const stateTitle = computed(() => {
+  const d = detail.value
+  const since = d?.state === 'modified' && d.published_version != null ? t('semanticDesigner.modifiedSince', { version: d.published_version }) : ''
+  return [t(semanticStateKey(d?.state)), since].filter(Boolean).join(' · ')
+})
 
 function onEdit(next: SmModel, structural: boolean, sel?: SmSel) {
   // only a rename carries a name over (a new attribute selected while another was is no rename)
@@ -251,6 +258,8 @@ const stale = ref<{ hash: string } | null>(null)
  * the first one has just made old, and be taken for someone else's save. */
 let saving: Promise<boolean> | null = null
 async function save(over = false): Promise<boolean> {
+  // the draft is being read again: what is on screen is about to go
+  if (loading.value) return false
   while (saving) {
     if (!(await saving)) return false
   }
@@ -336,10 +345,15 @@ async function refreshMeta() {
 
 async function reloadDraft() {
   if (!(await confirmAction(t('semanticDesigner.reloadConfirm'), 'discard'))) return
-  // what is on screen is dropped only when the new draft is read
-  if (await load()) {
-    stale.value = null
-    problems.value = []
+  // what is on screen is dropped only when the new draft is read; until then nothing of it is saved or published
+  busy.value = 'other'
+  try {
+    if (await load()) {
+      stale.value = null
+      problems.value = []
+    }
+  } finally {
+    busy.value = ''
   }
 }
 
@@ -915,6 +929,11 @@ const narrow = ref(false)
 const drawer = ref<'catalog' | 'panel' | null>(null)
 let narrowQuery: MediaQueryList | null = null
 const onNarrow = () => { narrow.value = !!narrowQuery?.matches; if (!narrow.value) drawer.value = null }
+
+// ── the panel: the list of the parts, or the one that is open in its place ──
+// The list stays on the page, hidden: it is found again where it was left, at the row one comes back from.
+const panelEl = ref<HTMLElement | null>(null)
+const listEl = ref<HTMLElement | null>(null)
 const inspectorEl = ref<HTMLElement | null>(null)
 const backEl = ref<HTMLElement | null>(null)
 let listTop = 0
@@ -978,11 +997,6 @@ onMounted(() => {
 })
 // a preview: nothing of the model is read while the installation has it switched off
 function loadIfOn() {
-
-// ── the panel: the list of the parts, or the one that is open in its place ──
-// The list stays on the page, hidden: it is found again where it was left, at the row one comes back from.
-const panelEl = ref<HTMLElement | null>(null)
-const listEl = ref<HTMLElement | null>(null)
   return preview.load().then((i) => { if (semanticPreviewOn(i)) { void loadCatalog(); void load() } })
 }
 onUnmounted(() => {
@@ -1013,29 +1027,28 @@ const published = computed(() => detail.value?.published_version ?? null)
       <p class="err" role="alert">{{ loadError }}</p>
       <button type="button" data-retry @click="retry"><RotateCcw :size="14" /> {{ $t('semanticDesigner.retry') }}</button>
     </div>
-    <SkeletonRows v-else-if="loading" :rows="5" />
+    <SkeletonRows v-else-if="loading && !ready" :rows="5" />
 
     <template v-else-if="detail">
       <header class="bar">
         <Cuboid :size="18" class="kicon" aria-hidden="true" />
         <input v-model="name" class="qname" type="text" maxlength="120" :readonly="!editable" :aria-label="$t('semanticModels.nameLabel')" :placeholder="$t('semanticModels.nameLabel')">
-        <span v-if="folderPath" class="where muted">{{ $t('semanticModels.inFolder', { path: folderPath }) }}</span>
-        <!-- «changed after v3» is the state tag's tooltip: the bar holds the actions on one line -->
-        <span class="tag" :class="['st', detail.state]" data-state
-              :title="detail.state === 'modified' && published != null ? $t('semanticDesigner.modifiedSince', { version: published }) : undefined">{{ $t(semanticStateKey(detail.state)) }}</span>
-        <span v-if="dirty" class="tag unsaved" role="status">{{ $t('semanticDesigner.unsaved') }}</span>
-
-        <div class="seg" role="group" :aria-label="$t('semanticDesigner.mode')">
-          <button v-for="o in modeOptions" :key="o.value" type="button" :class="{ on: model.mode === o.value || (!model.mode && o.value === 'live') }"
-                  :aria-pressed="model.mode === o.value || (!model.mode && o.value === 'live')" :disabled="!editable" @click="chooseMode(o.value as 'live' | 'materialized')">{{ o.label }}</button>
+        <span v-if="folderPath" class="where muted" :title="$t('semanticModels.inFolder', { path: folderPath })">{{ $t('semanticModels.inFolder', { path: folderPath }) }}</span>
+        <div v-roving.slide.under class="seg" role="radiogroup" :aria-label="$t('semanticDesigner.mode')">
+          <button v-for="o in modeOptions" :key="o.value" type="button" role="radio" :class="{ on: model.mode === o.value || (!model.mode && o.value === 'live') }"
+                  :aria-checked="model.mode === o.value || (!model.mode && o.value === 'live')" :disabled="!editable" @click="chooseMode(o.value as 'live' | 'materialized')">{{ o.label }}</button>
         </div>
         <Select class="engine" :model-value="model.engine ?? null" :options="engineOptions" :disabled="!editable"
                 :aria-label="$t('semanticDesigner.engine')" :title="$t('semanticDesigner.engineHelp')" data-engine
                 @update:model-value="(v: string | null) => chooseEngine(v)" />
 
-        <span v-if="editable && looseCount" class="loosewarn" role="status" :title="$t('semanticDesigner.looseWarning', { n: looseCount }, looseCount)">
-          <TriangleAlert :size="13" aria-hidden="true" /> {{ $t('semanticDesigner.looseWarning', { n: looseCount }, looseCount) }}
-        </span>
+        <!-- what the model's state says, in a room that never depends on the words: no control beside it moves -->
+        <div class="status">
+          <span class="tag" :class="['st', detail.state]" data-state :title="stateTitle">{{ $t(semanticStateKey(detail.state)) }}</span>
+          <span class="tag unsaved" :class="{ off: !dirty }" aria-hidden="true">{{ $t('semanticDesigner.unsaved') }}</span>
+          <span class="sr-only" role="status">{{ dirty ? $t('semanticDesigner.unsaved') : '' }}</span>
+          <span class="loosewarn" role="status" :title="looseText || undefined"><template v-if="looseText"><TriangleAlert :size="13" aria-hidden="true" /> {{ looseText }}</template></span>
+        </div>
 
         <div class="acts">
           <button type="button" class="ib" :disabled="!!busy || (!editable && published == null)" data-export
@@ -1058,7 +1071,7 @@ const published = computed(() => detail.value?.published_version ?? null)
         </div>
       </header>
 
-      <div v-if="materialized" class="out">
+      <ExpandBody :instant="!byHand()"><div v-if="materialized" class="out">
         <label class="of"><span>{{ $t('semanticDesigner.outName') }}</span>
           <input v-model="outName" type="text" maxlength="120" :readonly="!editable" :placeholder="$t('semanticDesigner.outNamePlaceholder')">
         </label>
@@ -1067,29 +1080,29 @@ const published = computed(() => detail.value?.published_version ?? null)
                   @update:model-value="(v: number) => (model = setMaterialized(model, { project_id: v }))" />
         </label>
         <p class="muted small">{{ $t(model.row_rules?.length ? 'semanticDesigner.outHelpRules' : 'semanticDesigner.outHelp') }}</p>
-      </div>
+      </div></ExpandBody>
 
-      <div v-if="stale" class="banner warn" role="alert">
+      <ExpandBody><div v-if="stale" class="banner warn" role="alert">
         <CircleAlert :size="15" aria-hidden="true" />
         <span>{{ $t('semanticDesigner.stale') }}</span>
-        <button type="button" @click="reloadDraft">{{ $t('semanticDesigner.staleReload') }}</button>
-        <button type="button" @click="overwrite">{{ $t('semanticDesigner.staleOverwrite') }}</button>
-      </div>
-      <div v-if="modelProblems.length" class="banner bad" role="alert" data-problems>
+        <button type="button" :disabled="!!busy" @click="reloadDraft">{{ $t('semanticDesigner.staleReload') }}</button>
+        <button type="button" :disabled="!!busy" @click="overwrite">{{ $t('semanticDesigner.staleOverwrite') }}</button>
+      </div></ExpandBody>
+      <ExpandBody><div v-if="modelProblems.length" class="banner bad" role="alert" data-problems>
         <CircleAlert :size="15" aria-hidden="true" />
         <ul><li v-for="(p, i) in modelProblems" :key="i">{{ p.message }}</li></ul>
-      </div>
-      <p v-if="lostEdit" class="banner bad" role="alert" data-lost-edit>{{ $t('semanticDesigner.lostEdit') }}</p>
-      <p v-else-if="!editable" class="banner" role="note">{{ $t('semanticModels.readOnly') }}</p>
+      </div></ExpandBody>
+      <ExpandBody><p v-if="lostEdit" class="banner bad" role="alert" data-lost-edit>{{ $t('semanticDesigner.lostEdit') }}</p></ExpandBody>
+      <ExpandBody><p v-if="!editable && !lostEdit" class="banner" role="note">{{ $t('semanticModels.readOnly') }}</p></ExpandBody>
 
-      <div class="tabs" role="tablist" :aria-label="$t('semanticDesigner.tabs')">
+      <div v-roving.slide class="tabs" role="tablist" :aria-label="$t('semanticDesigner.tabs')">
         <button v-for="o in (['diagram', 'question'] as const)" :id="`smtab-${o}`" :key="o" type="button" role="tab" :aria-selected="tab === o" :aria-controls="`smpanel-${o}`"
-                :tabindex="tab === o ? 0 : -1" :class="{ on: tab === o }" @click="tab = o" @keydown.right.prevent="pickTab('question')" @keydown.left.prevent="pickTab('diagram')">
+                :class="{ on: tab === o }" @click="tab = o">
           {{ o === 'diagram' ? $t('semanticDesigner.tabDiagram') : $t('semanticDesigner.tabQuestion') }}
         </button>
       </div>
 
-      <div v-if="tab === 'diagram'" id="smpanel-diagram" class="work diagram" :class="{ ro: !editable }" role="tabpanel" aria-labelledby="smtab-diagram">
+      <div v-if="tab === 'diagram'" id="smpanel-diagram" class="work diagram" :class="{ ro: !editable }" role="tabpanel" aria-labelledby="smtab-diagram" :aria-busy="loading">
         <aside v-if="editable" v-show="!narrow || drawer === 'catalog'" class="band" :class="{ drawer: narrow, dleft: narrow }" :aria-label="$t('semanticDesigner.catalogBand')">
           <button v-if="narrow" type="button" class="dclose" :aria-label="$t('semanticDesigner.closePanel')" @click="drawer = null"><X :size="15" /></button>
           <SmCatalog :datasources="datasources" :folder-of="folderOf" :loading-ids="loadingIds" :uses="uses" @add="addDatasource($event)" @database="openDb" :refreshing="refreshing" @refresh="refreshDatasources" />
@@ -1174,7 +1187,7 @@ const published = computed(() => detail.value?.published_version ?? null)
         <div v-if="narrow && drawer" class="veil" @click="drawer = null" />
       </div>
 
-      <div v-else id="smpanel-question" class="work question" role="tabpanel" aria-labelledby="smtab-question">
+      <div v-else id="smpanel-question" class="work question" role="tabpanel" aria-labelledby="smtab-question" :aria-busy="loading">
         <aside class="band" :aria-label="$t('semanticDesigner.fieldsBand')">
           <SmFields :model="askedModel" @place="place" @place-hierarchy="placeLevels" />
         </aside>
@@ -1210,16 +1223,23 @@ const published = computed(() => detail.value?.published_version ?? null)
 .loaderr { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; flex: none; }
 .kicon { color: var(--violet); flex: none; }
-.qname { font-size: 16px; font-weight: 600; padding: 4px 9px; flex: 0 1 300px; min-width: 120px; }
+.qname { font-size: 16px; font-weight: 600; padding: 4px 9px; flex: 0 1 240px; min-width: 120px; }
 .qname[readonly] { border-color: transparent; background: transparent; padding-left: 0; }
-.where { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 220px; }
+.where { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; max-width: 160px; }
 .tag { font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; padding: 1px 7px; white-space: nowrap; border-radius: var(--radius-control); background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); }
 .tag.st.published { color: var(--accent-2); border-color: color-mix(in srgb, var(--accent-2) 45%, var(--border)); }
-/* a basis of nothing: the warning takes the room left on the line and is cut, it never pushes the buttons to another */
-.loosewarn { display: block; flex: 1 1 0; min-width: 20px; font-size: 12px; color: var(--warning); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* a basis of nothing and a floor: how the bar breaks depends on the width of the page, never on the state of the model */
+.status { position: relative; flex: 1 1 0; min-width: 170px; display: flex; align-items: center; gap: 8px; overflow: hidden; white-space: nowrap; }
+.status .st { flex: none; }
+.status .st:is(.published, .modified) { flex: 0 1 auto; min-width: 64px; overflow: hidden; text-overflow: ellipsis; }
+.unsaved { flex: none; transition: opacity 0.15s; }
+.unsaved.off { opacity: 0; visibility: hidden; transition: opacity 0.1s, visibility 0s 0.1s; }
+.loosewarn { flex: 1 1 0; min-width: 0; font-size: 12px; color: var(--warning); overflow: hidden; text-overflow: ellipsis; }
+/* said, it keeps its sign and a few words: the state gives way first */
+.loosewarn:not(:empty) { min-width: 60px; }
 .loosewarn svg { vertical-align: -2px; margin-right: 4px; }
 .tag.st.modified, .tag.unsaved { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 45%, var(--border)); }
-.seg { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-control); overflow: hidden; }
+.seg { position: relative; isolation: isolate; display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-control); overflow: hidden; }
 .seg button { border: 0; border-radius: 0; box-shadow: none; background: transparent; font-size: 12px; padding: 5px 11px; color: var(--muted); }
 .seg button.on { background: var(--tint-accent); color: var(--text); }
 /* as wide as its words, as low as the mode buttons: the bar keeps the actions on its line */
