@@ -302,14 +302,16 @@
   :root[data-finish="brutal"] .topbar button:not([role="switch"]):not(.menu *):hover {
     border-color: transparent; box-shadow: none; background: transparent; color: var(--fin-ink);
   }
-  /* a field inside a search box (a page's, the top bar's) has no border of its own: the box is the field */
+  /* a field inside a search box (a page's, the top bar's) has no border of its own: the box is the field.
+     Written `… input`, not `… *`: with a `*` there, whatever has a class put on or taken off, in any finish, has
+     the style of all that is inside it worked out again (the whole canvas, as a thread is pulled on it). */
   :root[data-finish="brutal"] :is(select, textarea),
-  :root[data-finish="brutal"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([role="switch"]):not([class*="search"] *):not(.topbar *) {
+  :root[data-finish="brutal"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([role="switch"]):not([class*="search"] input):not(.topbar *) {
     border-radius: 0;
     box-shadow: 2px 2px 0 var(--text);
   }
   :root[data-finish="brutal"] :is(select, textarea):focus,
-  :root[data-finish="brutal"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([role="switch"]):not([class*="search"] *):not(.topbar *):focus {
+  :root[data-finish="brutal"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([role="switch"]):not([class*="search"] input):not(.topbar *):focus {
     border-color: var(--text);
     box-shadow: 3px 3px 0 var(--accent);
   }
