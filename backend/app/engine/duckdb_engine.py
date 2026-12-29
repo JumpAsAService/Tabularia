@@ -113,7 +113,6 @@ class DuckContext:
         self._last_held: tuple[Any, str] | None = None
         # where `apply` is in its chain: whether the rows have an order, and whether the step is to hand it on
         self.in_order = self.keep_order = False
-        self._ended_in_order = self._body_in_order = False  # of the last chain, of the last loop's iteration
         # the cumulative budget of the foreach iterations (against nested explosions)
         self.foreach_iterations = 0
         self._direct_enabled = False
@@ -174,19 +173,12 @@ class DuckContext:
             rel = rel.project(proj)
         return rel
 
-    def apply_body(self, rel, ops):
-        """An iteration of a loop: it goes on from the rows the loop is given, in the order they have."""
-        out = self.apply(rel, ops, in_order=self.in_order)
-        self._body_in_order = self._ended_in_order
-        return out
-
     def apply(self, rel, ops, index_offset: int = 0, top: bool = False, in_order: bool = False):
         """`_apply`, with the order of the rows followed: `in_order`, whether those of `rel` have one already."""
         outer, self.in_order = (self.in_order, self.keep_order), in_order
         try:
             return self._apply(rel, ops, index_offset, top)
         finally:
-            self._ended_in_order = self.in_order
             self.in_order, self.keep_order = outer
 
     def _apply(self, rel, ops, index_offset: int, top: bool):
@@ -213,7 +205,7 @@ class DuckContext:
             self.keep_order = self.in_order and not self.counting and order_matters(steps[i + 1:])
             try:
                 rel = fn(rel, params, self.uid("q"), self)
-                self.in_order = self._body_in_order if op_type == "foreach" else order_after(op_type, params, self.in_order)
+                self.in_order = order_after(op_type, params, self.in_order)
             except EngineError:
                 raise
             except Exception as e:  # a SQL or binder error on this operation

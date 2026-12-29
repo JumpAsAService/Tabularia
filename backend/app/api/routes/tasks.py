@@ -27,7 +27,6 @@ import logging
 from app.core.config import get_settings
 from app.core.panel_settings import value_at_start
 from app.core.redaction import redact_secrets
-from app.engine.pieces import SAVE_MEMORY_HINT
 from app.reports.errors import worker_killed
 
 logger = logging.getLogger(__name__)
@@ -465,8 +464,8 @@ _STORAGE_DOWN = {"EndpointConnectionError", "ConnectTimeoutError", "ConnectionCl
 
 
 # a run's or an import's: the kernel stops a process that asks for more memory than its container has
-_RUN_KILLED = ("The worker ran out of memory and was stopped. For a flow: " + SAVE_MEMORY_HINT +
-               " Otherwise give the runs worker more memory, or start from fewer rows or columns.")
+_RUN_KILLED = ("The worker ran out of memory and was stopped. "
+               "Give the runs worker more memory, or start from fewer rows or columns.")
 
 
 def readable(info: object) -> str:

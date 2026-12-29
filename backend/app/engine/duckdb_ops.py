@@ -242,7 +242,8 @@ def op_unique(rel, params, a, ctx):
         part = ", ".join(_qi(c) for c in subset)
         if ctx.counting:  # as many rows as there are keys: no other column is read, no row is numbered
             return rel.query(a, f"SELECT DISTINCT {part} FROM {a}")
-        if ctx.saves_memory and (table := ctx.table_of(rel)):
+        # a column of the data called «rowid» would be taken for the place of the row
+        if ctx.saves_memory and (table := ctx.table_of(rel)) and "rowid" not in {c.lower() for c in rel.columns}:
             # a window numbers every row of every key in memory: 12 million keys failed in 1.3 GB. The groups and the
             # rows to look for go to the disk
             return ctx.con.sql(f"SELECT * FROM {table} WHERE rowid IN (SELECT min(rowid) FROM {table} GROUP BY {part})"
@@ -793,7 +794,7 @@ def op_foreach(rel, params, a, ctx):
     for idx, item in enumerate(items):
         try:
             with whole_steps(ctx):
-                sub = ctx.apply_body(rel, _substitute_checked(body, item))
+                sub = ctx.apply(rel, _substitute_checked(body, item), in_order=ctx.in_order)  # from the order of its rows
         except EngineError as e:
             raise EngineError(f"iteration {idx + 1}/{len(items)}: {e}") from e
         if add_keys:

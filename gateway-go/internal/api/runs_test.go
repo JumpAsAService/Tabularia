@@ -15,16 +15,26 @@ func TestRunHelpers(t *testing.T) {
 	if got := friendlyError(strp("PostgreSQL: out of memory"), nil); *got != "PostgreSQL: out of memory" {
 		t.Errorf("database message: %s", *got)
 	}
-	if got := runError("flow", strp("Out of Memory Error"), nil); *got != oomMessage+" "+saveMemoryHint {
+	if got := runError("flow", nil, strp("Out of Memory Error"), nil); *got != oomMessage+" "+saveMemoryIfOff {
 		t.Errorf("a flow out of memory: %s", *got)
 	}
-	if got := runError("flow", strp(engineTold[0]+": killed"), nil); *got != engineTold[0]+": killed "+saveMemoryHint {
+	if got := runError("flow", strp("polars"), strp(engineTold[0]+": killed"), nil); *got != engineTold[0]+": killed "+saveMemoryIfOff {
 		t.Errorf("a flow whose worker is gone: %s", *got)
 	}
-	if got := runError("ingest", strp("Out of Memory Error"), nil); *got != oomMessage {
+	if got := runError("flow", strp("chdb"), strp("Out of Memory Error"), nil); *got != oomMessage {
+		t.Errorf("an engine that does not follow the option: %s", *got)
+	}
+	told := "ClickHouse: limit exceeded (code 241) " + saveMemoryHint
+	if got := runError("flow", strp("clickhouse"), &told, nil); *got != told {
+		t.Errorf("what the worker says of a flow stays: %s", *got)
+	}
+	if got := runError("sql", strp("clickhouse"), &told, nil); *got != "ClickHouse: limit exceeded (code 241)" {
+		t.Errorf("a SQL script has no such option: %s", *got)
+	}
+	if got := runError("ingest", nil, strp("Out of Memory Error"), nil); *got != oomMessage {
 		t.Errorf("an import out of memory: %s", *got)
 	}
-	if got := runError("flow", strp("column not found"), nil); *got != "column not found" || runError("flow", nil, nil) != nil {
+	if got := runError("flow", nil, strp("column not found"), nil); *got != "column not found" || runError("flow", nil, nil, nil) != nil {
 		t.Error("another error is left as it is")
 	}
 	if got := emailNotSent(strp(`{"to": ["a@x.it"], "ok": null}`)); got == nil ||

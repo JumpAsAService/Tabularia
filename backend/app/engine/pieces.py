@@ -15,6 +15,9 @@ HEAVY = frozenset({"join", "unique", "group_by", "pivot", "sort", "sql", "foreac
 # the steps whose result has no order, whatever their input's
 _UNORDERED = frozenset({"join", "group_by", "pivot"})
 
+# the steps that hand each row on for what it is, wherever it comes. Not «compute»: a window looks at the others
+_ROW_BY_ROW = frozenset({"select", "reorder", "drop", "rename", "cast", "filter", "fill_null", "drop_nulls", "unpivot"})
+
 # past this the pieces only read the same files again
 MAX_PIECES = 64
 
@@ -61,6 +64,10 @@ def order_after(op_type: str, params: dict, before: bool) -> bool:
     """Whether the rows have an order after the step; `before`: whether they had one."""
     if op_type == "sort":
         return True
+    if op_type == "foreach":
+        for op in params.get("body") or []:  # an iteration goes on from the order the loop is given
+            before = order_after(op.get("type"), op.get("params") or {}, before)
+        return before
     if op_type == "sql" and re.search(r"\border\s+by\b", str(params.get("query") or ""), re.IGNORECASE):
         return True
     return before and op_type not in _UNORDERED
@@ -71,7 +78,8 @@ def order_matters(later: list[tuple[str, dict]]) -> bool:
     for op_type, params in later:
         if op_type == "sort" or forgets_order(op_type, params):
             return False
-        if op_type in _UNORDERED:
+        # past any other step the order has been looked at: which rows a limit takes, a window, a query
+        if op_type not in _ROW_BY_ROW and not (op_type == "unique" and not params.get("subset")):
             return True
     return True
 

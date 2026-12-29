@@ -210,6 +210,11 @@ def test_rows_put_in_order_stay_so_when_the_repeated_are_removed(storage, cache,
     rows = n // 2 if subset is None else 5000
     best = list(range(n // 2 - 1, n // 2 - 1 - rows, -1))
     loop = {"type": "foreach", "params": {"items": [{"x": 1}], "body": [*between, unique]}}
+    first = {"type": "limit", "params": {"n": 10}}
+    dest = DataSource(bucket=BUCKET, key="out/in-order.parquet")
+    # which rows are taken is seen under the step that puts them in another order, too
+    engine.run(source, [sort, *between, unique, first, {"type": "sort", "params": {"by": ["n"]}}], dest, use_cache=False)
+    assert pl.read_parquet(io.BytesIO(storage.blobs[(BUCKET, dest.key)]))["n"].to_list() == best[:10][::-1]
     for ops in ([sort, *between, unique], [sort, loop], [sort, unique, *between]):
         dest = DataSource(bucket=BUCKET, key="out/in-order.parquet")
         engine.run(source, ops, dest, use_cache=False)
@@ -223,4 +228,16 @@ def test_the_order_is_kept_only_for_a_step_that_wants_it():
     group = {"by": ["g"], "aggregations": [{"column": "n", "func": "sum"}]}
     first = {"by": ["g"], "aggregations": [{"column": "n", "func": "first"}]}
     assert order_matters([]) and order_matters([("filter", {}), ("limit", {})]) and order_matters([("group_by", first)])
+    # what looks at the order before a step that forgets it
+    for looks in (("limit", {}), ("sample", {}), ("unique", {"subset": ["g"]}), ("sql", {}), ("compute", {}), ("foreach", {})):
+        assert order_matters([looks, ("sort", {})]) and order_matters([("unique", {}), looks, ("group_by", group)])
+    assert not order_matters([("unique", {}), ("sort", {})])
     assert not order_matters([("filter", {}), ("group_by", group)]) and not order_matters([("sort", {})]) and not order_matters([("join", {})])
+
+
+def test_the_order_is_known_when_the_chain_starts_again_from_the_cache():
+    from app.engine.pieces import order_after
+
+    loop = {"items": [{"x": 1}], "body": [{"type": "sort", "params": {"by": ["n"]}}, {"type": "filter", "params": {}}]}
+    assert order_after("foreach", loop, False) and order_after("foreach", {"body": [{"type": "foreach", "params": loop}]}, False)
+    assert not order_after("foreach", {"body": [{"type": "group_by", "params": {}}]}, True)

@@ -689,7 +689,7 @@ text = "Seconds the gateway waits for the engine to build one dbt export; past i
 
 [var.ENGINE__OUTPUT_ROW_GROUP_ROWS]
 section = "engine-storage"
-text = "The most rows per row group of the parquet the DuckDB engine writes (a flow's output and the step cache); a wide table's groups are cut to about 10 M cells, because DuckDB holds a group in memory while writing it. They are also compressed with zstd, instead of snappy: files half the size and fewer, larger reads from the storage (the same question over 42 M rows went from 10.6 s to 6.4 s). Files written earlier are not rewritten: the next run replaces them. Separate from `INGEST__PARQUET_ROW_GROUP_ROWS`, which is tuned against the ingest's memory."
+text = "The most rows per row group of the parquet the DuckDB engine writes (a flow's output and the step cache); the groups are cut to about 10 M cells, and further where the memory is little for the threads, because each thread of DuckDB holds a group in memory while writing it: there a higher value changes nothing. They are also compressed with zstd, instead of snappy: files half the size and fewer, larger reads from the storage (the same question over 42 M rows went from 10.6 s to 6.4 s). Files written earlier are not rewritten: the next run replaces them. Separate from `INGEST__PARQUET_ROW_GROUP_ROWS`, which is tuned against the ingest's memory."
 
 [var.ENGINE__PARQUET_CACHE_DIR]
 section = "engine-storage"

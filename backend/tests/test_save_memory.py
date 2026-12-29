@@ -264,7 +264,7 @@ def test_a_run_whose_worker_was_killed_says_it_in_words(monkeypatch):
         status, info, traceback = "FAILURE", WorkerLostError("Worker exited prematurely: signal 9 (SIGKILL) Job: 1."), None
 
     monkeypatch.setattr(tasks, "AsyncResult", lambda *_a, **_k: Killed())
-    assert "ran out of memory" in tasks.get_task_status("x").error and "Save memory" in tasks.get_task_status("x").error
+    assert "ran out of memory" in tasks.get_task_status("x").error
 
 
 def _polars_or_duckdb(name, storage, cache):
@@ -463,3 +463,14 @@ def test_the_first_rows_of_the_right_side_are_chosen_once(saver, pieces, how):
     side = {"source": right.model_dump(), "operations": [op("sort", by=["score"], descending=True), op("limit", n=9_001)]}
     ops, expected = ([op("join", right=side, how="semi", on=["c"])], 9_001) if how == "join" else ([op("union", right=side), op("unique", subset=["c"])], n + 9_001)
     assert _run(saver, left, ops, save_memory=True).height == expected
+
+
+@pytest.mark.parametrize("name", ["rowid", "ROWID"])
+def test_a_column_called_rowid_is_not_taken_for_the_place_of_the_row(storage, cache, name):
+    """DuckDB has a pseudo-column of that name: with one in the data, repeated keys stayed and nothing said so."""
+    n = 20_000
+    src = upload_df(storage, pl.DataFrame({name: [i % 3 for i in range(n)], "k": [i * 7 % 5000 for i in range(n)],
+                                           "r": list(range(n))}), "datasets/rowid.parquet")
+    ops = [{"type": "sort", "params": {"by": ["r"], "descending": [True]}}, {"type": "unique", "params": {"subset": ["k"]}}]
+    out = _run(DuckDBEngine(storage=storage, cache=cache), src, ops, save_memory=True)
+    assert out["r"].to_list() == list(range(n - 1, n - 5001, -1))
