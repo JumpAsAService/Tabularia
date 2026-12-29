@@ -277,7 +277,10 @@ def _clickhouse(texts: list[str]) -> Optional[tuple[str, Optional[str]]]:
         first = rest.strip().splitlines()[0] if rest.strip() else ""
         body = _strip_trailers(first).rstrip(".").strip() or "server error"
         tag = f"{name}, code {code}" if name else f"code {code}"
-        return f"{body} ({tag}).", _CH_HINTS.get(code)
+        hint = _CH_HINTS.get(code)
+        if hint is None and "out of memory" in body.lower():
+            hint = _SERVER_MEMORY_HINT  # the Parquet reader says it under a code of its own (33, CANNOT_READ_ALL_DATA)
+        return f"{body} ({tag}).", hint
     return None
 
 

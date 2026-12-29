@@ -1334,7 +1334,7 @@ text = "Database of those copies. Empty = the working database."
 text = "A copy unused for this long is dropped."
 
 [var.CLICKHOUSE_EXTERNAL__PARQUET_SCAN_MAX_THREADS]
-text = "On scans (aggregations, pivots, sorts, joins) the engine asks for at least this many threads, to hide the latency of reading from S3; never on LIMIT queries, never below the server's cores. 0 = leave `max_threads` alone."
+text = "On scans (aggregations, pivots, sorts, joins) the engine asks for at least this many threads, to hide the latency of reading from S3; never on LIMIT queries, never below the server's cores, unless the memory limit of a query is too little for that many threads. 0 = leave `max_threads` alone."
 
 [var.BIGQUERY__PROJECT]
 text = "Google Cloud project the jobs run in. Empty = engine off."

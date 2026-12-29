@@ -4729,7 +4729,7 @@ export default {
       },
       "clickhouse_external_parquet_scan_max_threads": {
         "label": "Threads for scans",
-        "help": "The least threads for aggregations, pivots, sorts and joins on files in storage: reading from S3 waits on the network, and more threads hide the wait. It leaves the table view alone and never goes below the server's cores. 0 = ClickHouse decides.",
+        "help": "The least threads for aggregations, pivots, sorts and joins on files in storage: reading from S3 waits on the network, and more threads hide the wait. It leaves the table view alone and never goes below the server's cores, unless the memory of a query is too little for that many threads. 0 = ClickHouse decides.",
       },
       "clickhouse_external_max_memory_usage": {
         "label": "Memory of a query",

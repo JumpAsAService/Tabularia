@@ -4700,7 +4700,7 @@ export default {
       },
       "clickhouse_external_parquet_scan_max_threads": {
         "label": "Hilos para los recorridos",
-        "help": "Hilos mínimos para agregaciones, pivotes, ordenaciones y uniones sobre archivos del almacenamiento: leer de S3 espera a la red, y más hilos ocultan la espera. No toca la vista de tabla y nunca baja de los núcleos del servidor. 0 = decide ClickHouse.",
+        "help": "Hilos mínimos para agregaciones, pivotes, ordenaciones y uniones sobre archivos del almacenamiento: leer de S3 espera a la red, y más hilos ocultan la espera. No toca la vista de tabla y nunca baja de los núcleos del servidor, salvo que la memoria de una consulta no alcance para tantos hilos. 0 = decide ClickHouse.",
       },
       "clickhouse_external_max_memory_usage": {
         "label": "Memoria de una consulta",

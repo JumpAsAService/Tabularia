@@ -449,3 +449,91 @@ def test_live_the_session_is_in_utc_on_a_server_that_is_not():
     tz, year, ts = ctx.rows("SELECT timezone(), toYear(toDateTime64('2024-12-31 23:30:00', 3)), "
                             "toUnixTimestamp(toDateTime64('2024-12-31 23:30:00', 3))")[0]
     assert (tz, year, ts) == ("UTC", 2024, 1735687800)
+
+
+# ── the threads a query's memory has room for ──────────────────────────────────────────────
+class _Sized:
+    """A server of `cores` cores and of this version, that lets its settings be changed."""
+
+    def __init__(self, cores=24, version="24.8.14.39", names=("max_threads",)):
+        from types import SimpleNamespace
+
+        self.server_version = version
+        self.server_settings = {n: SimpleNamespace(value=f"auto({cores})", readonly=0) for n in names}
+
+
+def _limited(limit, client):
+    from app.core.config import ClickHouseExternalSettings
+    from app.engine.clickhouse_engine import ClickHouseContext
+
+    return ClickHouseContext(client, None, ClickHouseExternalSettings(host="h", max_memory_usage=limit), [])
+
+
+def test_the_threads_follow_the_memory_of_a_query():
+    from app.engine.clickhouse_engine import threads_within
+
+    # 1.43 GB: a join of 42 million rows failed with 24 threads and ran with 8; 768 MiB: failed with 4
+    assert threads_within(1_431_655_765) == 7 and threads_within(768 * 1024**2) == 1
+    assert threads_within(1) == 1 and threads_within(0) == 0  # never none; no limit = nothing of ours
+
+
+def test_a_limited_query_is_not_given_a_thread_a_core():
+    limit = 1_431_655_765
+    ctx = _limited(limit, _Sized())
+    assert ctx._sent()["max_threads"] == 7
+    ctx.scan_threads(8)  # the threads that hide the storage's latency fit in the memory too
+    assert ctx._sent()["max_threads"] == 7
+    ctx.own_threads()  # and going back to the server's own does not undo it
+    assert ctx._sent()["max_threads"] == 7
+
+
+def test_the_threads_are_left_alone_where_they_fit_or_nobody_set_a_limit():
+    assert "max_threads" not in _limited(0, _Sized())._sent()
+    assert "max_threads" not in _limited(1_431_655_765, _Sized(cores=4))._sent()
+    assert "max_threads" not in _limited(20_000_000_000, _Sized())._sent()
+    assert "max_threads" not in _limited(1_431_655_765, _Sized(names=()))._sent()  # a server that does not take it
+    ctx = _limited(0, _Sized(cores=2))
+    ctx.scan_threads(8)
+    assert ctx._sent()["max_threads"] == 8
+
+
+def test_before_25_1_the_threshold_of_a_sort_is_each_threads():
+    limit = 1_431_655_765
+    whole = limit * 9 // 20
+    assert _limited(limit, _Sized())._sent()["max_bytes_before_external_sort"] == whole // 7
+    assert _limited(limit, _Sized(cores=4))._sent()["max_bytes_before_external_sort"] == whole // 4
+    # from 25.1 it is compared with the whole query's memory: divided, a sort after a join would spill at every block
+    for version in ("25.1.1.1", "26.12.1", "?"):
+        assert _limited(limit, _Sized(version=version))._sent()["max_bytes_before_external_sort"] == whole
+
+
+def test_the_limit_of_all_the_queries_bounds_one_too():
+    from app.core.config import ClickHouseExternalSettings
+    from app.engine.clickhouse_engine import ClickHouseContext
+
+    def threads(**limits):
+        cfg = ClickHouseExternalSettings(host="h", **limits)
+        return ClickHouseContext(_Sized(), None, cfg, [])._sent().get("max_threads")
+
+    assert threads(max_memory_usage_for_user=1_431_655_765) == 7
+    assert threads(max_memory_usage=20_000_000_000, max_memory_usage_for_user=1_431_655_765) == 7
+
+
+def test_our_threads_are_not_taken_for_the_servers_cores():
+    """The engine lives as long as its process, the limit is changed from the panel: once it is gone, so are its threads."""
+    from app.core.config import ClickHouseExternalSettings
+    from app.engine.clickhouse_engine import ClickHouseEngine
+
+    class _Client(_Sized):
+        def query(self, sql, settings):  # as the server: the value in force for THIS query
+            from types import SimpleNamespace
+
+            return SimpleNamespace(result_rows=[[str(settings.get("max_threads", 24))]])
+
+    engine = ClickHouseEngine.__new__(ClickHouseEngine)
+    engine._server_threads = None
+    for limit, sent in ((1_431_655_765, 7), (0, None), (20_000_000_000, None)):
+        engine.cfg = ClickHouseExternalSettings(host="h", transport="s3", max_memory_usage=limit, parquet_scan_max_threads=8)
+        ctx = _limited(limit, _Client())
+        ctx.scan_threads(engine._scan_max_threads(ctx))
+        assert ctx._sent().get("max_threads") == sent

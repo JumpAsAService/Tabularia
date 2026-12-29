@@ -84,6 +84,16 @@ def test_clickhouse_broken_stream_without_a_message():
         "the limit if the server has room.",
     ),
     (
+        # the Parquet reader's own way to say the same: another code, and «out of memory» in its text
+        "Received ClickHouse exception, code: 33, server response: Code: 33. DB::Exception: Error while reading "
+        "Parquet data: Out of memory: reallocation of size 523328 failed: While executing ParquetBlockInputFormat. "
+        "(CANNOT_READ_ALL_DATA) (for url https://play.clickhouse.com:443)",
+        "ClickHouse: Error while reading Parquet data: Out of memory: reallocation of size 523328 failed: While "
+        "executing ParquetBlockInputFormat (CANNOT_READ_ALL_DATA, code 33). The database server reached the memory "
+        "it allows this query: reduce the data with a filter or an aggregation earlier in the chain, or raise "
+        "the limit if the server has room.",
+    ),
+    (
         # a DISTINCT over more different rows than fit: it cannot spill, and says so
         "Received ClickHouse exception, code: 191, server response: Code: 191. DB::Exception: Limit for "
         "DISTINCT exceeded, max bytes: 2.33 GiB, current bytes: 4.00 GiB. (SET_SIZE_LIMIT_EXCEEDED) "

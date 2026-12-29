@@ -225,6 +225,31 @@ def memory_guard(limit: int, user_limit: int = 0) -> dict[str, Any]:
     return out
 
 
+# what a query takes whatever its threads (a join's buckets, the upload of its output), and what each thread adds
+_MEMORY_OF_A_QUERY = 640 * 1024**2
+_MEMORY_OF_A_THREAD = 96 * 1024**2
+
+
+def threads_within(limit: int) -> int:
+    """The most threads a query limited to `limit` bytes is given. 0 = no limit, so none of ours.
+
+    Each thread holds its own row group while it reads, and its own while it writes: the server's default, one a
+    core, made a query fail for the number of cores of its machine. Measured on 24.8 with a limit of 1.43 GB: 42
+    million rows joined to 12 million and written to S3 peaked at 852 MB with 4 threads, 997 with 8, 1,326 with 16,
+    and failed with 24. Under a limit of 768 MiB four threads were too many."""
+    return max(1, (limit - _MEMORY_OF_A_QUERY) // _MEMORY_OF_A_THREAD) if limit > 0 else 0
+
+
+def _sorts_by_stream(client) -> bool:
+    """Whether the server compares `max_bytes_before_external_sort` with what EACH thread of a sort holds, as it did
+    before 25.1, and not with the memory of the whole query. Unknown = no."""
+    try:
+        major, minor = (int(n) for n in str(client.server_version).split(".")[:2])
+        return (major, minor) < (25, 1)
+    except Exception:  # noqa: BLE001 - a double, or a version that does not read as one
+        return False
+
+
 def _clean_error(e: Exception, host: str | None = None, port: int | None = None) -> str:
     """The ClickHouse server's message (see app.ingest.db_errors): the text of
     `DB::Exception` without the HTTP noise, even when the stream breaks half way.
@@ -234,10 +259,11 @@ def _clean_error(e: Exception, host: str | None = None, port: int | None = None)
     from app.ingest.db_errors import describe_db_error
 
     text = describe_db_error(e, "clickhouse", host, port)
-    return f"{text} {_MEMORY_WHERE}" if "code 241" in text else text
+    return f"{text} {_MEMORY_WHERE}" if "code 241" in text or "out of memory" in text.lower() else text
 
 
-_MEMORY_WHERE = "Tabularia's own limits for this engine are in Administration → Settings → ClickHouse."
+_MEMORY_WHERE = ("The steps of a flow run as one query: the one that took the memory may come before the one that fails. "
+                 "Tabularia's own limits for this engine are in Administration → Settings → ClickHouse.")
 
 
 _MAX_STRUCTURE_TEXT = 8000  # characters of an explicit s3() structure, past which the server infers it instead
@@ -468,6 +494,12 @@ class ClickHouseContext(DescribedChain):
         # rows asked, a preview showed a later part's rows. See `_sent`
         self._can_pick_encoder = _server_has_setting(client, _PARQUET_ENCODER)
         self._default_threads = _default_threads(client)
+        # a query with a limit is not given more threads than fit in it (threads_within)
+        self.most_threads = threads_within(min((n for n in (cfg.max_memory_usage, cfg.max_memory_usage_for_user) if n > 0),
+                                               default=0))
+        self._can_bound_threads = _server_has_setting(client, "max_threads")
+        self.own_threads()
+        self._sorts_by_stream = _sorts_by_stream(client)
         # a model's question may be a long text (row rules of thousands of values): a statement past the server's 256 KiB
         # raises that limit (`_sent`), where the server knows the setting and lets this user change it
         self._can_time = _server_has_setting(client, "max_execution_time")
@@ -489,6 +521,17 @@ class ClickHouseContext(DescribedChain):
         self.tmp.append(path)
         return path
 
+    def scan_threads(self, threads: int) -> None:
+        """Asks for `threads` in the statements that follow, within the query's memory; 0 = as they are."""
+        if threads:
+            self.settings["max_threads"] = min(threads, self.most_threads) if self.most_threads else threads
+
+    def own_threads(self) -> None:
+        """Back to the server's own threads, within the query's memory: what is read is not in the storage."""
+        self.settings.pop("max_threads", None)
+        if self._can_bound_threads and 0 < self.most_threads < self._default_threads:
+            self.settings["max_threads"] = self.most_threads
+
     # ── service queries ────────────────────────────────────────────────────
     def _sent(self, extra: dict[str, Any] | None = None, sql: str = "") -> dict[str, Any]:
         """The settings of the statement about to be sent, under an id of its own: with it the
@@ -497,8 +540,11 @@ class ClickHouseContext(DescribedChain):
         self.statement_id = (f"{self.tag}." if self.tag else "") + uuid.uuid4().hex
         raised = {"max_query_size": self.query_size} if self.query_size > _DEFAULT_QUERY_SIZE and len(sql.encode("utf-8")) > _DEFAULT_QUERY_SIZE else {}
         sent = {**self.settings, **raised, **(extra or {}), "query_id": self.statement_id}
-        if self._can_pick_encoder and (sent.get("max_threads") or self._default_threads) == 1:
+        threads = sent.get("max_threads") or self._default_threads
+        if self._can_pick_encoder and threads == 1:
             sent[_PARQUET_ENCODER] = 0  # the rows in their order (see __init__)
+        if self._sorts_by_stream and threads > 1 and "max_bytes_before_external_sort" in sent:
+            sent["max_bytes_before_external_sort"] //= threads  # the threshold is each thread's there
         # work with a deadline (query_tag.query_time): this thread waits for the server's answer and cannot be interrupted
         # before it, so the server stops the query itself. The settings are part of the query cache's key: with the cache
         # on, the limit is one that does not change from a request to the next
@@ -1109,6 +1155,10 @@ class ClickHouseEngine(DeferredStepCache, Engine):
         # storage, there is no network latency to hide, and oversubscribing hurts
         if self.cfg.transport != "s3" or self.cfg.parquet_scan_max_threads <= 0:
             return 0
+        # not the question below when the client says it: the question carries the context's own settings, and with a
+        # limit of memory it would be answered with OUR threads, remembered as the server's for the process's life
+        if self._server_threads is None:
+            self._server_threads = getattr(ctx, "_default_threads", 0) or None
         if self._server_threads is None:
             try:
                 # the value may be "8" or "auto(8)": int() alone would fail, voiding
@@ -1172,9 +1222,7 @@ class ClickHouseEngine(DeferredStepCache, Engine):
     def _materialize_session(self, source: DataSource):
         client = self._client()
         ctx = ClickHouseContext(client, self.storage, self.cfg, [], cache=self._step_cache())
-        threads = self._scan_max_threads(ctx)
-        if threads:
-            ctx.settings["max_threads"] = threads
+        ctx.scan_threads(self._scan_max_threads(ctx))
         try:
             yield ctx
         finally:
@@ -1303,9 +1351,7 @@ class ClickHouseEngine(DeferredStepCache, Engine):
         # are what is asked, never for a scan of everything, which wants its threads
         ctx.first_rows_in_order = not _needs_scan_tuning(ops)
         if _needs_scan_tuning(ops):
-            threads = self._scan_max_threads(ctx)
-            if threads:
-                ctx.settings["max_threads"] = threads
+            ctx.scan_threads(self._scan_max_threads(ctx))
         try:
             if use_cache:
                 self._defer_materialization(source, ops[:-1])  # AFTER the answer, in a task of its own
@@ -1329,7 +1375,7 @@ class ClickHouseEngine(DeferredStepCache, Engine):
                 nonlocal _t
                 chain = self._sql_from_cache(ctx, source, ops, hashes, record=True, use_cache=use_cache)
                 if ctx.root_source == "matview" and indexes is not None:
-                    ctx.settings.pop("max_threads", None)  # raised to hide the storage's latency: a model's copy has none
+                    ctx.own_threads()  # raised to hide the storage's latency: a model's copy has none
                 _t = _phase("sql", _t)
                 if with_total:
                     return ctx.parquet_bytes(rows_with_total_sql(chain, ctx.columns_of(chain), limit + 1))
@@ -1427,9 +1473,7 @@ class ClickHouseEngine(DeferredStepCache, Engine):
         order, indexes = _copy_layout(copy)
         ctx = ClickHouseContext(client, self.storage, self.cfg, [], cache=self._step_cache(), matviews=self.matviews,
                                 allow_matview=copy is not None, sort_keys=order, indexes=indexes)
-        threads = self._scan_max_threads(ctx)
-        if threads:
-            ctx.settings["max_threads"] = threads
+        ctx.scan_threads(self._scan_max_threads(ctx))
         try:
             hashes = plan_hashes(self._source_id(source), [op.model_dump() for op in ops])
             cache_dest = None
@@ -1442,7 +1486,7 @@ class ClickHouseEngine(DeferredStepCache, Engine):
             def _written() -> str | None:
                 sql = self._sql_from_cache(ctx, source, ops, hashes, record=True, use_cache=use_cache)
                 if ctx.root_source == "matview":
-                    ctx.settings.pop("max_threads", None)  # raised to hide the storage's latency: there is none
+                    ctx.own_threads()  # raised to hide the storage's latency: there is none
                 return self._write(ctx, sql, destination)
 
             try:

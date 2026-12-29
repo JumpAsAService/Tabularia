@@ -4700,7 +4700,7 @@ export default {
       },
       "clickhouse_external_parquet_scan_max_threads": {
         "label": "Threads pour les parcours",
-        "help": "Le minimum de threads pour les agrégations, pivots, tris et jointures sur des fichiers du stockage : lire depuis S3 attend le réseau, et davantage de threads masquent l'attente. Ne touche pas la vue tableau et ne descend jamais sous le nombre de cœurs du serveur. 0 = ClickHouse décide.",
+        "help": "Le minimum de threads pour les agrégations, pivots, tris et jointures sur des fichiers du stockage : lire depuis S3 attend le réseau, et davantage de threads masquent l'attente. Ne touche pas la vue tableau et ne descend jamais sous le nombre de cœurs du serveur, sauf si la mémoire d'une requête ne suffit pas pour autant de threads. 0 = ClickHouse décide.",
       },
       "clickhouse_external_max_memory_usage": {
         "label": "Mémoire d'une requête",

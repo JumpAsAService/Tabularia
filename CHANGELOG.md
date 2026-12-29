@@ -12,6 +12,14 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   memory of a query and of all queries together, from the next run and without a restart. They came from the environment
   alone, and the only memory in the panel was chDB's, which changes nothing on the server: a flow kept failing for memory
   whatever was typed there. The form of an additional ClickHouse server now names the two fields too.
+- **A query on an external ClickHouse no longer runs out of memory for the cores of its server.** ClickHouse uses a thread
+  a core, and each takes memory of its own: with 1.4 GB for a query, the flow that joins the 42 million order rows of the
+  sample data to their orders failed at its Output on 24 cores and ran on 8. A query with a limit is now given the threads
+  that fit in it, one below about 830 MiB; without a limit nothing changes. On servers before 25.1 a sort also spills to
+  disk earlier.
+- **ClickHouse's «Out of memory» while it reads a file says what to do.** It has a code of its own, so it came without the
+  advice the other memory error has. Both now say that the steps run as one query: the one that took the memory may come
+  before the Output that shows the error.
 - **chDB is called chDB.** Its box in the settings and its texts said «embedded engines» or «embedded ClickHouse».
 
 ## 1.5.9 «Augustus» — 2026-12-29

@@ -293,6 +293,8 @@ class ClickHouseExternalSettings(BaseModel):
     # engine also tells the server to spill to disk before reaching it (see
     # `memory_guard` in the engine): a query that cannot spill, such as a DISTINCT
     # over too many rows, fails with a clear message and the server stays up.
+    # Each thread takes memory of its own, so under a limit a query is given no more
+    # threads than fit in it: 7 with 1.4 GB, 14 with 2 GiB, whatever the server's cores.
     # A third of the server's memory is a starting point: 5 GB on a 16 GB server.
     max_memory_usage: int = 0
     # env: __MAX_MEMORY_USAGE_FOR_USER — the same for ALL the queries of Tabularia's
@@ -342,7 +344,8 @@ class ClickHouseExternalSettings(BaseModel):
     # cores, too low when reading from S3 is I/O-bound (the threads wait on the
     # network): oversubscription hides the latency. Does NOT touch the queries with
     # a LIMIT (the table view), which slow down with too many threads; never below
-    # the server's cores. 0 = leave max_threads alone.
+    # the server's cores, unless MAX_MEMORY_USAGE is too little for that many threads.
+    # 0 = leave max_threads alone.
     parquet_scan_max_threads: int = 8
 
     @field_validator("password", mode="before")

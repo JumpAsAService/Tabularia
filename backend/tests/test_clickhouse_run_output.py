@@ -162,3 +162,24 @@ def test_pushed_to_the_server_the_first_rows_are_the_first():
         assert [r["id"] for r in engine.preview(source, [], limit=2000, use_cache=False).rows] == list(range(2000))
     keep = [{"type": "filter", "params": {"column": "w", "operator": "eq", "value": 3}}]
     assert [r["id"] for r in engine.preview(source, keep, limit=500, use_cache=False).rows] == list(range(3, 2500, 5))
+
+
+@live
+@pytest.mark.parametrize("limit", [600_000_000, 1_431_655_765], ids=["one thread", "several"])
+def test_a_run_inside_a_limit_of_memory_writes_the_same_rows_in_order(limit):
+    """The threads and the threshold of a sort follow the limit (threads_within): the rows do not."""
+    from tests.fakes import FakeStorage
+    from tests.test_clickhouse_engine import TRANSPORT, _read_blob
+
+    storage = _RealStorage() if TRANSPORT == "s3" else FakeStorage()
+    if TRANSPORT == "s3":
+        storage.create_bucket(BUCKET)
+    n = 300_000
+    df = pl.DataFrame({"k": [(i * 7919) % n for i in range(n)], "t": [f"row {i}" for i in range(n)]})
+    source = upload_df(storage, df, f"datasets/{uuid.uuid4().hex}.parquet")
+    dest = DataSource(bucket=BUCKET, key=f"out/{uuid.uuid4().hex}.parquet")
+    engine = _engine(storage)
+    engine.cfg = engine.cfg.model_copy(update={"max_memory_usage": limit})
+    result = engine.run(source, [{"type": "sort", "params": {"by": "k", "descending": False}}], dest, use_cache=False)
+    assert result.rows_written == n
+    assert pl.read_parquet(io.BytesIO(_read_blob(storage, dest.bucket, dest.key))).equals(df.sort("k"))

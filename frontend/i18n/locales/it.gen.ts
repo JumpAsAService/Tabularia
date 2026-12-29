@@ -4729,7 +4729,7 @@ export default {
       },
       "clickhouse_external_parquet_scan_max_threads": {
         "label": "Thread per le scansioni",
-        "help": "Thread minimi per aggregazioni, pivot, ordinamenti e join sui file nello storage: leggere da S3 aspetta la rete, e più thread nascondono l'attesa. Non tocca la vista tabella e non scende mai sotto i core del server. 0 = decide ClickHouse.",
+        "help": "Thread minimi per aggregazioni, pivot, ordinamenti e join sui file nello storage: leggere da S3 aspetta la rete, e più thread nascondono l'attesa. Non tocca la vista tabella e non scende mai sotto i core del server, a meno che la memoria di una query sia troppo poca per tanti thread. 0 = decide ClickHouse.",
       },
       "clickhouse_external_max_memory_usage": {
         "label": "Memoria di una query",

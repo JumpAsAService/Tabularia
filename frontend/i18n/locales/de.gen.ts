@@ -4700,7 +4700,7 @@ export default {
       },
       "clickhouse_external_parquet_scan_max_threads": {
         "label": "Threads für Scans",
-        "help": "Mindestzahl an Threads für Aggregationen, Pivots, Sortierungen und Joins auf Dateien im Speicher: Lesen aus S3 wartet auf das Netzwerk, und mehr Threads verbergen das Warten. Lässt die Tabellenansicht unberührt und geht nie unter die Kerne des Servers. 0 = ClickHouse entscheidet.",
+        "help": "Mindestzahl an Threads für Aggregationen, Pivots, Sortierungen und Joins auf Dateien im Speicher: Lesen aus S3 wartet auf das Netzwerk, und mehr Threads verbergen das Warten. Lässt die Tabellenansicht unberührt und geht nie unter die Kerne des Servers, außer der Speicher einer Abfrage reicht nicht für so viele Threads. 0 = ClickHouse entscheidet.",
       },
       "clickhouse_external_max_memory_usage": {
         "label": "Speicher einer Abfrage",
