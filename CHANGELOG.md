@@ -20,6 +20,23 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 - **ClickHouse's «Out of memory» while it reads a file says what to do.** It has a code of its own, so it came without the
   advice the other memory error has. Both now say that the steps run as one query: the one that took the memory may come
   before the Output that shows the error.
+- **A run on DuckDB no longer gets its worker killed for memory.** What it holds while it writes (a block of rows a
+  thread) was counted outside its limit: in a worker process of 1 GB a join of 42 million rows with 12 million, a sort and
+  «Remove duplicates» on 42 million were killed, and the same join in 3 GB with 16 threads. The blocks now follow the
+  memory and the threads, some memory is left out of the limit, and a join has fewer threads where the memory is little:
+  all of them end, the join in about 40 seconds in 1 GB and in 16 in 3 GB. With plenty of memory nothing changes.
+- **The median of a «Group by» on DuckDB goes to the disk when it does not fit.** With 12 million groups it was killed even
+  in 4 GB; it ends in 17 seconds in 1 GB. When the values fit in memory nothing changes.
+- **Rows put in order stay in order after «Remove duplicates» on DuckDB.** A limit after the two steps took other rows than
+  the first, and an Output was written in no order. Without a sort before it nothing changes.
+- **«Remove duplicates» on every column goes to the disk in the runs of an external ClickHouse.** It stopped with an error at a
+  quarter of a query's memory.
+- **Save memory, an option of each flow.** In the editor's bar, beside the engine; off by default. The runs of that flow
+  do one heavy step at a time (joins, duplicates, group by, pivot), keeping its result in a temporary file, and divide in
+  pieces the ones the engine cannot write to disk: joins and duplicates on some columns on an external ClickHouse; joins,
+  duplicates and group by on Polars. They take longer and need less memory. A run that fails for memory says that the
+  option exists. Previews do not change, nor do chDB, BigQuery and an external ClickHouse that is sent the data. See
+  [Save memory](docs/capabilities/engines.md#save-memory).
 - **chDB is called chDB.** Its box in the settings and its texts said «embedded engines» or «embedded ClickHouse».
 
 ## 1.5.9 «Augustus» — 2026-12-29

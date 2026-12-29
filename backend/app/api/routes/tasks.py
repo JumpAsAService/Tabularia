@@ -27,6 +27,7 @@ import logging
 from app.core.config import get_settings
 from app.core.panel_settings import value_at_start
 from app.core.redaction import redact_secrets
+from app.engine.pieces import SAVE_MEMORY_HINT
 from app.reports.errors import worker_killed
 
 logger = logging.getLogger(__name__)
@@ -86,6 +87,8 @@ def submit_transform_data_task(request: TransformDataRequest):
             ("auto_aggregates", request.auto_aggregates.model_dump() if request.auto_aggregates else None),
             # the warm-up of the preview cache: sent only when asked, so an old worker is never given it otherwise
             ("warm", True if request.warm else None),
+            # likewise for a flow that saves memory
+            ("save_memory", True if request.save_memory else None),
         )
         if v is not None
     }
@@ -461,6 +464,11 @@ _NOT_REBUILT = re.compile(r"^<class '(?:[\w.]+\.)?(\w+)'>\((?:\[|\()?['\"]?(.*?)
 _STORAGE_DOWN = {"EndpointConnectionError", "ConnectTimeoutError", "ConnectionClosedError", "ReadTimeoutError"}
 
 
+# a run's or an import's: the kernel stops a process that asks for more memory than its container has
+_RUN_KILLED = ("The worker ran out of memory and was stopped. For a flow: " + SAVE_MEMORY_HINT +
+               " Otherwise give the runs worker more memory, or start from fewer rows or columns.")
+
+
 def readable(info: object) -> str:
     """The reason of a failed task, as people read it."""
     text = str(info)
@@ -622,7 +630,7 @@ def get_task_status(task_id: str):
     if result.status == "SUCCESS":
         response.result = result.result
     elif result.status == "FAILURE":
-        response.error = redact_secrets(readable(result.info))
+        response.error = redact_secrets(_RUN_KILLED if worker_killed(result.info) else readable(result.info))
         # the whole traceback: the true cause (Polars stack, SQL, batch) that `str(info)`
         # alone loses — stored by the gateway in Run.error_detail
         # the traceback holds the SQL the engine built, which without a named collection

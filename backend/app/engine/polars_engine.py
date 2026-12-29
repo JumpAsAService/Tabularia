@@ -41,7 +41,7 @@ from app.engine import parts, polars_budget
 from app.engine.context import OperationContext
 from app.engine.dtypes import without_128_bits
 from app.engine.exceptions import EngineError, OperationError
-from app.engine.operations import get_operation
+from app.engine.operations import run_step
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +83,7 @@ class PolarsEngine(DeferredStepCache, Engine):
     # produce slightly different parquet for the same chain → they must not share the
     # step cache's blobs (keyed on the plan's hash)
     engine_name = "polars"
+    saves_memory = True
     count_inside_sql = False  # Engine.count_rows: a step after the last `sql` one
 
     def __init__(self, storage=None, cache: StepCache | None = None):
@@ -170,9 +171,8 @@ class PolarsEngine(DeferredStepCache, Engine):
 
         for i in range(start, len(operations)):
             op = operations[i]
-            fn = get_operation(op.type)
             try:
-                lf = fn(lf, op.params, ctx)
+                lf = run_step(lf, op.type, op.params, ctx, last=i == len(operations) - 1)
             except EngineError:
                 raise
             except _POLARS_ERRORS as e:  # a Polars error on this operation
@@ -434,9 +434,11 @@ class PolarsEngine(DeferredStepCache, Engine):
         operations: list[Operation] | list[dict[str, Any]],
         destination: DataSource,
         use_cache: bool = True,
+        save_memory: bool = False,
     ) -> RunResult:
         ops = _coerce_ops(operations)
         with self._session() as ctx:
+            ctx.saves_memory, ctx.sink = save_memory, self._sink
             hashes = plan_hashes(self._source_id(source), [op.model_dump() for op in ops])
             lf = self._lazy_from_cache(ctx, source, ops, hashes, record=True, use_cache=use_cache)
 

@@ -154,3 +154,29 @@ def test_parts_left_by_a_worker_that_died_are_swept_by_age():
     # only under the loops' prefix, and only what no running chain can still be reading
     assert seen == {"Bucket": "data", "Prefix": LOOP_PREFIX + "/"}
     assert storage.deleted == [("data", [f"{LOOP_PREFIX}/a/000000.parquet"])]
+
+
+@pytest.mark.parametrize("limit, thresholds", [(0, True), (1_000_000_000, False)])
+def test_a_run_that_saves_memory_spills_even_where_a_query_has_no_limit(limit, thresholds):
+    ctx = _ctx()
+    ctx.cfg.max_memory_usage = limit
+    before = set(ctx.settings)
+    ctx.save_memory()
+    assert ctx.saves_memory and ctx.spills_distinct
+    added = set(ctx.settings) - before
+    assert ({"max_bytes_before_external_group_by", "max_bytes_before_external_sort", "join_algorithm"} <= added) is thresholds
+    assert "max_memory_usage" not in added
+    assert "max_bytes_in_distinct" not in added  # a cap is an error past it
+
+
+def test_a_run_longer_than_the_parts_age_keeps_its_parts(monkeypatch):
+    from app.engine import clickhouse_engine
+
+    now = 1_800_000_000
+    parts = [{"Key": f"{LOOP_PREFIX}/a/000000.parquet", "LastModified": dt.datetime.fromtimestamp(now - 7 * 3600, dt.timezone.utc)}]
+    storage = _Storage()
+    storage.client = SimpleNamespace(get_paginator=lambda _: SimpleNamespace(paginate=lambda **_: [{"Contents": parts}]))
+    monkeypatch.setattr(clickhouse_engine, "get_settings", lambda: SimpleNamespace(celery=SimpleNamespace(task_time_limit=12 * 3600)))
+    assert sweep_loop_parts(storage, "data", now=now) == 0
+    monkeypatch.setattr(clickhouse_engine, "get_settings", lambda: SimpleNamespace(celery=SimpleNamespace(task_time_limit=3600)))
+    assert sweep_loop_parts(storage, "data", now=now) == 1

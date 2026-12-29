@@ -397,6 +397,7 @@ class ChdbEngine(DeferredStepCache, Engine):
         operations: list[Operation] | list[dict[str, Any]],
         destination: DataSource,
         use_cache: bool = True,
+        save_memory: bool = False,
     ) -> RunResult:
         ops = _coerce_ops(operations)
         with self._session() as (sess, tmp):

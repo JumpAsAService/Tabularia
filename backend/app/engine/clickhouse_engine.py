@@ -48,7 +48,8 @@ from app.engine.base import DataSource, Engine, Operation, PreviewResult, RunRes
 from app.engine.cache import StepCache, plan_hashes, source_fingerprint
 from app.engine.ch_schema import DescribedChain
 from app.engine.matview import MatViewStore, clean_indexes, clean_keys
-from app.engine.chdb_ops import _lit, _qi, get_chdb_operation, temporal_safe_sql
+from app.engine.chdb_ops import _bare_type, _lit, _qi, _zero_signless, get_chdb_operation, op_sort, temporal_safe_sql
+from app.engine.pieces import HEAVY, forgets_order, order_after, pieces_for, stops_early
 from app.engine.principal import AI, current_principal
 from app.engine.exceptions import EngineError, OperationError, SourceNotFoundError
 from app.engine.polars_engine import _coerce_ops, _columns_of
@@ -148,14 +149,17 @@ def _effective_scan_threads(target: int, server_threads: int) -> int:
 
 # where a loop keeps its iterations' results while its chain runs (ClickHouseContext.loop_parts)
 LOOP_PREFIX = "cache/loop"
-# a part older than this belongs to a chain that is over, whatever became of its worker
+# a part older than this, and than the longest a run may last, belongs to a chain that is over, whatever became of
+# its worker
 LOOP_PARTS_MAX_AGE_SECONDS = 6 * 3600
 
 
 def sweep_loop_parts(storage, bucket: str, now: float | None = None) -> int:
     """Removes the loops' parts a chain did not remove itself (its worker died): those older than
-    LOOP_PARTS_MAX_AGE_SECONDS. Returns how many. Called by the cache's periodic sweep."""
-    cutoff = (now if now is not None else time.time()) - LOOP_PARTS_MAX_AGE_SECONDS
+    LOOP_PARTS_MAX_AGE_SECONDS, and than a run may last with an hour more. Returns how many. Called by the cache's
+    periodic sweep."""
+    age = max(LOOP_PARTS_MAX_AGE_SECONDS, get_settings().celery.task_time_limit + 3600)
+    cutoff = (now if now is not None else time.time()) - age
     old = []
     paginator = storage.client.get_paginator("list_objects_v2")
     for page in paginator.paginate(Bucket=bucket, Prefix=LOOP_PREFIX + "/"):
@@ -207,7 +211,8 @@ def memory_guard(limit: int, user_limit: int = 0) -> dict[str, Any]:
       by peaks at 1.35 times its threshold, a sort at its threshold), and the three together still
       fit the limit;
     - DISTINCT cannot spill: past its own cap it fails by name instead of taking the query to the
-      limit. It peaks at twice the cap, so a quarter.
+      limit. It peaks at twice the cap, so a quarter. A run does not use it to remove duplicate rows:
+      it groups them (`ClickHouseContext.spills_distinct`).
     """
     out: dict[str, Any] = {}
     if limit > 0:
@@ -238,6 +243,21 @@ def threads_within(limit: int) -> int:
     million rows joined to 12 million and written to S3 peaked at 852 MB with 4 threads, 997 with 8, 1,326 with 16,
     and failed with 24. Under a limit of 768 MiB four threads were too many."""
     return max(1, (limit - _MEMORY_OF_A_QUERY) // _MEMORY_OF_A_THREAD) if limit > 0 else 0
+
+
+# A run that saves memory (ClickHouseContext.divide): what a piece may weigh of a query's limit, and the limit assumed
+# where there is none. 42 million rows joined to 12 million ended under 768 MB in 4 pieces, whole they did not
+_PIECE_SHARE = 0.3
+_ASSUMED_LIMIT = 2 * 1024**3
+# the types a parquet file has no form for that this server reads back: kept as text
+_NOT_IN_A_FILE = ("Int128", "Int256", "UInt128", "UInt256", "IPv4", "IPv6", "UUID", "Enum")
+_NO_FILE = re.compile(r"\b(Variant|Dynamic|JSON|Object|Interval\w*|Time|Time64|Nothing|AggregateFunction)\b")
+
+
+def _in_no_file(schema: list[tuple[str, str]]) -> bool:
+    """Whether a column has a type that is not written to a parquet file at all (a union of a text and a number is a
+    Variant from 26.1)."""
+    return any(_NO_FILE.search(typ) for _, typ in schema)
 
 
 def _sorts_by_stream(client) -> bool:
@@ -463,6 +483,20 @@ class ClickHouseContext(DescribedChain):
         self.cache = cache
         # the loops of this chain: (bucket, prefix, how many parts), removed when the chain is done
         self.loops: list[tuple[str, str, int]] = []
+        # a run computes the whole result: «remove duplicates» may group, which spills where DISTINCT cannot. A
+        # preview keeps DISTINCT, which gives its first rows without reading the rest (see chdb_ops.op_unique)
+        self.spills_distinct = False
+        # a run of a flow that saves memory (`save_memory`): the statements that read a step computed already, and
+        # those that read a source
+        self.saves_memory = False
+        self._kept: set[str] = set()
+        self._scans: set[str] = set()
+        # where `apply` is in its chain: whether the rows have an order, the sort just added (its input, its params, the
+        # statement), and whether the steps that follow stop at the first rows
+        self._in_order = False
+        self._sorted: tuple[str, dict, str] | None = None
+        self._stops_early = False
+        self._ended_in_order = self._body_in_order = False  # of the last chain, of the last loop's iteration
         # the cumulative budget of a loop's iterations over the whole chain (see chdb_ops.op_foreach)
         self.foreach_iterations = 0
         # the server's memory is every user's: a limit per query, and spilling before it
@@ -649,7 +683,101 @@ class ClickHouseContext(DescribedChain):
         transport, with a storage to remove them from afterwards."""
         return self.cfg.transport == "s3" and self.cache is not None and self.storage is not None
 
-    def loop_parts(self, parts: list[str]) -> str:
+    def save_memory(self) -> None:
+        """The run saves memory (docs/specs/save-memory.md): one heavy step at a time, spilling even where the server's
+        administrator set no limit to a query."""
+        self.saves_memory = self.spills_distinct = True
+        if self.cfg.max_memory_usage <= 0:
+            guard = memory_guard(min(self.cfg.max_memory_usage_for_user or _ASSUMED_LIMIT, _ASSUMED_LIMIT))
+            # a cap to DISTINCT is an error past it, and not a threshold to spill at
+            self.settings.update({k: v for k, v in guard.items() if k != "max_memory_usage" and "distinct" not in k})
+
+    def keep(self, sql: str) -> str:
+        """Computes `sql` now, in a query of its own, and returns the statement that reads its result. `sql` itself when
+        it was computed already, or has a column no file can hold."""
+        return sql if sql in self._kept or _in_no_file(self.schema_of(sql)) else self._kept_in([sql])
+
+    def _kept_in(self, parts: list[str], what: str = "") -> str:
+        """`parts`, which have the same columns, computed one after the other; the statement that reads them together
+        with the types they had: a file has no 128-bit integer, no address, no zone but UTC."""
+        schema = self.schema_of(parts[0])
+        texts = [name for name, typ in schema if _bare_type(typ).startswith(_NOT_IN_A_FILE)]
+        if texts:
+            as_text = ", ".join(f"toString({_qi(c)}) AS {_qi(c)}" for c in texts)
+            parts = [f"SELECT * REPLACE ({as_text}) FROM ({part})" for part in parts]
+        read = self.loop_parts(parts, what)
+        # the whole type: what is missing from a column that takes no NULL is 0, and the server reads a file's columns
+        # as ones that do (lagInFrame, sumIf, the max of no rows)
+        now = dict(self.schema_of(read))
+        back = [f"CAST({_qi(name)} AS {typ}) AS {_qi(name)}" for name, typ in schema if now[name] != typ]
+        if back:
+            read = f"SELECT * REPLACE ({', '.join(back)}) FROM ({read})"
+        self._kept.add(read)
+        return read
+
+    def grouped_rows(self, sql: str) -> str | None:
+        """The rows of `sql` without repeats, by a group by: DISTINCT keeps every row it has seen in memory and stops at
+        its cap (memory_guard), the groups go to the disk past their threshold. None where DISTINCT is to stay: it
+        hands the rows on in their order, and as it finds them to a step that wants only the first."""
+        if not self.spills_distinct:
+            return None
+        rows, by, _ = self._sorted if self._sorted and self._sorted[2] == sql else (sql, None, sql)
+        if by is None and (self._in_order or self._stops_early and not self.saves_memory):
+            return None
+        schema = self.schema_of(rows)
+        if _in_no_file(schema):  # nor in the key of a group
+            return None
+        cols = ", ".join(_qi(c) for c, _ in schema)
+        grouped = f"SELECT {cols} FROM ({_zero_signless(rows, None, self)}) GROUP BY {cols}"
+        return op_sort(grouped, by, self) if by else grouped
+
+    def divide(self, sides: list[tuple[str, list[str]]], weighed: str, work, row_bytes: int = 0) -> str | None:
+        """`work` on each piece of `sides` (statements with their keys, in the same order), divided by the hash of the
+        keys and computed one after the other; the statement that reads them together. None when the step is to be
+        computed whole: it fits, or the keys of the two sides are of different types, whose hashes differ. `weighed`:
+        what the step holds in memory, `row_bytes` a row of it (0 = as large as it is)."""
+        if not self.saves_memory:
+            return None
+        by = None
+        if self._in_order:
+            # the pieces are read back in no order: a step right after a sort sorts each of its pieces, and the rows
+            # left again; anywhere else after one, it is computed whole
+            if not self._sorted or [s for s, _ in sides] != [self._sorted[2]]:
+                return None
+            rows, by, _ = self._sorted
+            sides, weighed = [(rows, sides[0][1])], rows
+        if any(_in_no_file(self.schema_of(sql)) for sql, _ in sides):
+            return None
+        kinds = []
+        for sql, keys in sides:
+            # a zone is how a moment is shown: the moments and their hashes are the same
+            types = {name: re.sub(r"^(DateTime(?:64)?)\((\d*)(?:, )?'.*'\)$", r"\1(\2)", _bare_type(typ)).replace("()", "")
+                     for name, typ in self.schema_of(sql)}
+            kinds.append([types.get(k) for k in keys])
+        if not kinds[0] or None in kinds[0] or any(k != kinds[0] for k in kinds):
+            return None
+        rows = self.scalar(f"SELECT count() FROM ({weighed})")
+        if rows and not row_bytes:
+            row_bytes = self.scalar(f"SELECT toUInt64(ceil(avg(byteSize(*)))) FROM (SELECT * FROM ({weighed}) LIMIT 65536)")
+        limits = [n for n in (self.cfg.max_memory_usage, self.cfg.max_memory_usage_for_user) if n > 0]
+        n = pieces_for(rows * row_bytes, min(limits, default=_ASSUMED_LIMIT), _PIECE_SHARE)
+        if n == 1:
+            return None
+
+        # what is upstream is computed once: every piece reads all of it, and the first rows of something that has no
+        # order are other rows at every reading
+        inputs = [(_zero_signless(sql if sql in self._scans else self.keep(sql), keys, self), keys) for sql, keys in sides]
+
+        def piece(sql: str, keys: list[str], i: int) -> str:
+            # the hash of a NULL is NULL, which is in no piece: those rows are in the first
+            key = ", ".join(_qi(k) for k in keys)
+            rows = f"SELECT * FROM ({sql}) WHERE ifNull(cityHash64({key}), 0) % {n} = {i}"
+            return op_sort(rows, by, self) if by else rows
+
+        out = self._kept_in([work(*(piece(sql, keys, i) for sql, keys in inputs)) for i in range(n)], what="piece")
+        return op_sort(out, by, self) if by else out
+
+    def loop_parts(self, parts: list[str], what: str = "iteration") -> str:
         """Runs each of `parts` as a statement of its own, into one parquet each under a prefix of
         this chain's, and returns the statement that reads them all together.
 
@@ -670,9 +798,11 @@ class ClickHouseContext(DescribedChain):
                     settings={**_PARQUET_OUT, "s3_truncate_on_insert": 1, "s3_create_new_file_on_insert": 0},
                 )
             except EngineError as e:
-                raise EngineError(f"iteration {i + 1}/{len(parts)}: {e}") from e
+                raise EngineError(f"{what} {i + 1}/{len(parts)}: {e}" if what else str(e)) from e
         self.settings["schema_inference_mode"] = "union"
-        return f"SELECT * FROM {self.s3_fn(DataSource(bucket=bucket, key=f'{prefix}/*.parquet'))}"
+        read = f"SELECT * FROM {self.s3_fn(DataSource(bucket=bucket, key=f'{prefix}/*.parquet'))}"
+        self._kept.add(read)
+        return read
 
     # ── transport s3: table function on the storage ──────────────────────
     def s3_fn(self, source: DataSource) -> str:
@@ -773,20 +903,47 @@ class ClickHouseContext(DescribedChain):
                 return f"SELECT * FROM {table}"
         if root:
             self.root_source = "s3" if self.cfg.transport != "push" else "push"
-        return f"SELECT * FROM {self.read_fn(source)}"
-
-    def apply(self, sql: str, ops, index_offset: int = 0) -> str:
-        for i, op in enumerate(ops):
-            op_type = op.type if isinstance(op, Operation) else op["type"]
-            params = op.params if isinstance(op, Operation) else (op.get("params") or {})
-            fn = get_chdb_operation(op_type)
-            try:
-                sql = fn(sql, params, self)
-            except EngineError:
-                raise
-            except Exception as e:
-                raise OperationError(op_type, i + index_offset, str(e)) from e
+        sql = f"SELECT * FROM {self.read_fn(source)}"
+        self._scans.add(sql)
         return sql
+
+    def apply(self, sql: str, ops, index_offset: int = 0, top: bool = False, in_order: bool = False) -> str:
+        """`top`: the run's own chain, whose last step is written to its destination and not kept apart. `in_order`:
+        the rows of `sql` have an order already."""
+        steps = [(op.type, op.params) if isinstance(op, Operation) else (op["type"], op.get("params") or {}) for op in ops]
+        outer = self._in_order, self._sorted, self._stops_early
+        self._in_order, self._sorted = in_order, None
+        try:
+            for i, (op_type, params) in enumerate(steps):
+                fn = get_chdb_operation(op_type)
+                heavy = self.saves_memory and op_type in HEAVY
+                self._stops_early = stops_early(steps[i + 1:])
+                try:
+                    if heavy and self._in_order and forgets_order(op_type, params):
+                        sql, self._in_order, self._sorted = self.keep(sql), False, None
+                    before, sql = sql, fn(sql, params, self)
+                    if sql == before:
+                        continue
+                    self._sorted = (before, params, sql) if op_type == "sort" else None
+                    # a file is read back on several threads, in no order: rows in order are computed with what follows
+                    ordered = self._body_in_order if op_type == "foreach" else order_after(op_type, params, self._in_order)
+                    self._in_order = ordered and sql not in self._kept
+                    if heavy and not self._in_order and not (top and i == len(steps) - 1):
+                        sql = self.keep(sql)
+                except EngineError:
+                    raise
+                except Exception as e:
+                    raise OperationError(op_type, i + index_offset, str(e)) from e
+        finally:
+            self._ended_in_order = self._in_order
+            self._in_order, self._sorted, self._stops_early = outer
+        return sql
+
+    def apply_body(self, sql: str, ops) -> str:
+        """An iteration of a loop: it goes on from the rows the loop is given, in the order they have."""
+        out = self.apply(sql, ops, in_order=self._in_order)
+        self._body_in_order = self._ended_in_order  # a loop of one iteration is that iteration
+        return out
 
     def build_right(self, ref: dict) -> str:
         if "source" in ref:
@@ -950,6 +1107,10 @@ from app.engine.stepcache_defer import DeferredStepCache
 class ClickHouseEngine(DeferredStepCache, Engine):
     engine_name = "clickhouse"  # an additional server's is «clickhouse:<name>», see __init__
     server: str | None = None  # an additional server's name
+
+    @property
+    def saves_memory(self) -> bool:
+        return self.cfg.transport == "s3"  # the pieces are files of the storage
 
     def __init__(self, storage=None, cache=None, cfg: ClickHouseExternalSettings | None = None,
                  server: str | None = None):
@@ -1184,7 +1345,10 @@ class ClickHouseEngine(DeferredStepCache, Engine):
             cached = DataSource(bucket=self.cache.bucket, key=self.cache.object_key(hashes[start - 1]))
             sql = ctx.scan(cached)
             logger.info("cache hit: starting again from step %d/%d", start, len(operations))
-        return ctx.apply(sql, operations[start:], index_offset=start)
+        in_order = False
+        for op in operations[:start]:
+            in_order = order_after(op.type, op.params, in_order)
+        return ctx.apply(sql, operations[start:], index_offset=start, top=True, in_order=in_order)
 
     def _materialize(self, ctx, source, operations) -> None:
         if not operations:
@@ -1465,6 +1629,7 @@ class ClickHouseEngine(DeferredStepCache, Engine):
         destination: DataSource,
         use_cache: bool = True,
         copy: dict | None = None,
+        save_memory: bool = False,
     ) -> RunResult:
         """`copy`: the source is a model's table with a copy on the server, kept as it says (see `keep_copy`): it is read
         in place of the file, and the file is when it is gone."""
@@ -1473,6 +1638,9 @@ class ClickHouseEngine(DeferredStepCache, Engine):
         order, indexes = _copy_layout(copy)
         ctx = ClickHouseContext(client, self.storage, self.cfg, [], cache=self._step_cache(), matviews=self.matviews,
                                 allow_matview=copy is not None, sort_keys=order, indexes=indexes)
+        ctx.spills_distinct = "max_bytes_in_distinct" in ctx.settings
+        if save_memory and ctx.can_loop:
+            ctx.save_memory()
         ctx.scan_threads(self._scan_max_threads(ctx))
         try:
             hashes = plan_hashes(self._source_id(source), [op.model_dump() for op in ops])

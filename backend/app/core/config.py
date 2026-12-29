@@ -587,9 +587,10 @@ class EngineSettings(BaseModel):
     """How the DuckDB engine writes its outputs and what it keeps on the pod's disk."""
 
     # env: ENGINE__OUTPUT_ROW_GROUP_ROWS — the most rows per row group of the parquet a DuckDB run (and the
-    # step cache) writes, which is also zstd-compressed. A CEILING: DuckDB holds a row group in memory
-    # while it writes it, outside its memory limit (~20 bytes a cell), so the engine cuts a wide table's
-    # groups to ~10M cells (app/engine/duckdb_engine.py: row_group_rows), never below DuckDB's own ~123k.
+    # step cache) writes, which is also zstd-compressed. A CEILING: every thread of DuckDB holds a
+    # row group in memory while it writes it (~20 bytes a cell), so the engine cuts the groups to ~10M cells
+    # and all the threads' together to a quarter of the connection's memory (app/engine/duckdb_engine.py:
+    # row_group_rows), never below DuckDB's own ~123k.
     # Not `ingest.parquet_row_group_rows`, which is tuned for the ingest. 1M rows against DuckDB's
     # default: the same question on a 42M rows table went from 10.6 s to 6.4 s read from the object
     # storage, with files half the size.

@@ -214,6 +214,11 @@ Scheduled runs and **Run in production** (the run button on the flow's card in t
 **Flows** tab, «Run now with the production engine») use the flow's production engine,
 never the development sample. See [Scheduling](scheduling.md).
 
+A flow whose runs need more memory than there is can be set to **Save memory**, in the
+flow's options in the editor. It is part of the flow's definition, so it follows its
+versions, exports and copies, and it changes runs only: see
+[Save memory](engines.md#save-memory).
+
 ### Draft and published version
 
 A flow has a **draft** and a **published version**. **Save** changes the draft; **Publish**, in

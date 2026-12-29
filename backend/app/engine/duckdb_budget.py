@@ -24,7 +24,8 @@ REMOTE_THREADS_PER_CPU, as far as the memory allows MIN_MEMORY_PER_THREAD_MB eac
 minimum DuckDB documents). The heavy shapes were run again inside the same memory with
 the larger number (a join of 42 million rows with 12 million, 12 million groups, a whole
 sort written out, the first row of each group): none gave up, all were as fast or
-faster, and the process's peak memory grew by a tenth at most. From DuckDB 2 the reads
+faster, and the process's peak memory grew by a tenth at most. A join written out in the
+large row groups that came later did give up: a chain with one has fewer (joining). From DuckDB 2 the reads
 are asynchronous and have a pool of their own: there the CPUs' share is left as it is.
 """
 from __future__ import annotations
@@ -38,8 +39,17 @@ from app.core.config import get_settings
 
 PROCESS_OVERHEAD_MB = 160  # the interpreter, Arrow buffers, Polars, the task itself
 MIN_MEMORY_MB = 256
+# What DuckDB takes beyond its own memory_limit: the buffers of the readers and of the Parquet writer, what
+# the allocator has not given back. Measured on joins, sorts and aggregations of 42 million rows written out:
+# with the limit at the process's whole share the kernel killed them in 1 GB, with this left out all ended.
+OUTSIDE_LIMIT_MB = 100
+OUTSIDE_LIMIT_PER_THREAD_MB = 20
 REMOTE_THREADS_PER_CPU = 4
 MIN_MEMORY_PER_THREAD_MB = 125
+# A join's threads each hold blocks of every partition of the right side. In a process of 3 GB one of 42 million rows
+# with 12 million, written out, gave up with 16 threads and with 12; it took 26 s with 8 and 19 s with 6 or 4, which
+# spill less. Sorts, aggregations and distinct rows ended with 16
+MEMORY_PER_JOINING_THREAD_MB = 350
 # the share of the pod's /tmp DuckDB may spill into: the sources a run downloads and the
 # files it writes are there too, and past the emptyDir's sizeLimit the kubelet evicts
 # the pod at once (every task of it lost)
@@ -138,13 +148,36 @@ def remote_threads(memory_mb: int, cpus: int) -> int:
     return max(cpus, min(cpus * REMOTE_THREADS_PER_CPU, by_memory))
 
 
+def within(memory_mb: int, threads: int) -> int:
+    """The memory_limit (MiB) that keeps a connection of `threads` inside `memory_mb`."""
+    return max(MIN_MEMORY_MB, memory_mb - OUTSIDE_LIMIT_MB - OUTSIDE_LIMIT_PER_THREAD_MB * threads)
+
+
+def limits(con) -> tuple[int, int]:
+    """(memory_limit in MiB, threads) as a connection has them now."""
+    memory, threads = con.execute("SELECT current_setting('memory_limit'), current_setting('threads')").fetchone()
+    number, unit = str(memory).split()  # `659.0 MiB`
+    return int(float(number) * _UNITS[unit.removesuffix("B").removesuffix("ytes")] / 2**20), int(threads)
+
+
+def joining(con) -> None:
+    """Called when a join is added to the connection's chain: no more threads than the memory allows a join,
+    never fewer than the CPUs' share."""
+    memory_mb, cpus = budget()
+    now = limits(con)[1]
+    threads = max(cpus, memory_mb // MEMORY_PER_JOINING_THREAD_MB)
+    if threads < now:
+        con.execute(f"SET threads = {threads}")
+        con.execute(f"SET memory_limit = '{within(memory_mb, threads)}MiB'")
+
+
 def apply(con, remote: bool = False) -> None:
     """Sets the budget on a connection; call it before any lock_configuration. `remote`:
     the connection reads its sources in place on the object storage."""
     memory_mb, threads = budget()
     if remote and synchronous_remote_reads():
         threads = remote_threads(memory_mb, threads)
-    con.execute(f"SET memory_limit = '{memory_mb}MiB'")
+    con.execute(f"SET memory_limit = '{within(memory_mb, threads)}MiB'")
     con.execute(f"SET threads = {threads}")
     spill = spill_mib()
     if spill:

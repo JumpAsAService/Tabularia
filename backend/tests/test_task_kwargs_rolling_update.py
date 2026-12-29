@@ -73,3 +73,26 @@ def test_a_valued_option_is_sent(monkeypatch, field, value):
     """Leaving out the empty ones must not mean losing those needed."""
     sent = _send(monkeypatch, **{field: value})
     assert sent[field] == value
+
+
+def test_save_memory_is_sent_only_when_on(monkeypatch):
+    assert "save_memory" not in _send(monkeypatch, save_memory=False)
+    assert _send(monkeypatch, save_memory=True)["save_memory"] is True
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_the_task_tells_the_engine_to_save_memory_only_when_on(monkeypatch, on):
+    """Of the output and of every side output; off, `run` is called as before."""
+    from app.tasks import jobs
+
+    calls: list[dict[str, Any]] = []
+
+    class _Engine:
+        def run(self, **kwargs):
+            calls.append(kwargs)
+            return type("R", (), {"rows_written": 1, "columns": []})()
+
+    monkeypatch.setattr(jobs, "get_engine", lambda name: _Engine())
+    side = [{"name": "a", "input_key": "out.parquet", "output_key": "side.parquet", "operations": []}]
+    jobs.transform_data_task("b", "in.parquet", [], "out.parquet", side_outputs=side, save_memory=on)
+    assert [c.get("save_memory") for c in calls] == ([True, True] if on else [None, None])

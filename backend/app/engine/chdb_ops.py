@@ -30,6 +30,7 @@ from app.engine.operations import (
     pivot_measure_label, pivot_params, check_strict_union, non_iso_values, pivot_label, sample_threshold, sort_keys,
     temporal_value_error, TEXT_TRUE, TEXT_FALSE, INT64_MAX, INT64_MIN, sum_overflow_message,
 )
+from app.engine.pieces import whole_steps
 from app.engine.sql_guard import ensure_reads_only_input, rename_tables, table_names
 from app.engine.stats.aggregates import SqlStatSource
 from app.engine.stats.catalog import stat_operations
@@ -321,13 +322,24 @@ def op_sample(sql, params, ctx):
     return f"SELECT * FROM {_sub(sql)} WHERE cityHash64({seed}, *) % {SAMPLE_BUCKETS} < {threshold}"
 
 
+# a row of the keys that LIMIT 1 BY has seen: their hash, in a set
+SEEN_KEY_BYTES = 48
+
+
 @_register("unique")
 def op_unique(sql, params, ctx):
     subset = params.get("subset")
     if subset:
         part = ", ".join(_qi(c) for c in subset)
-        return f"SELECT * FROM {_sub(_zero_signless(sql, subset, ctx))} LIMIT 1 BY {part}"
-    return f"SELECT DISTINCT * FROM {_sub(_zero_signless(sql, None, ctx))}"
+
+        def one_each(rows: str) -> str:
+            return f"SELECT * FROM {_sub(rows)} LIMIT 1 BY {part}"
+
+        divide = getattr(ctx, "divide", None)
+        return (divide and divide([(sql, _as_list(subset))], sql, one_each, row_bytes=SEEN_KEY_BYTES)) or one_each(
+            _zero_signless(sql, subset, ctx))
+    grouped = getattr(ctx, "grouped_rows", None)
+    return (grouped and grouped(sql)) or f"SELECT DISTINCT * FROM {_sub(_zero_signless(sql, None, ctx))}"
 
 
 @_register("fill_null")
@@ -626,15 +638,21 @@ def op_join(sql, params, ctx):
         keys_l = keys_r = _as_list(params["on"])
     else:
         keys_l, keys_r = _as_list(params["left_on"]), _as_list(params["right_on"])
-    L, R = _sub(_zero_signless(sql, keys_l, ctx)), _sub(_zero_signless(right, keys_r, ctx))
+    divide = getattr(ctx, "divide", None)
     if how in ("semi", "anti"):
-        kw = "LEFT SEMI JOIN" if how == "semi" else "LEFT ANTI JOIN"
-        return f"SELECT l.* FROM {L} AS l {kw} {R} AS r {clause}"
-    if how not in _JOIN_KW:
+        kw, sel = "LEFT SEMI JOIN" if how == "semi" else "LEFT ANTI JOIN", "l.*"
+    elif how in _JOIN_KW:
+        skip_right = set(_as_list(params["on"])) if kind == "using" else set()
+        kw, sel = _JOIN_KW[how], _join_select(lcols, rcols, skip_right, skip_right if how in ("full", "right") else set())
+    else:
         raise EngineError(f"join: unsupported join type '{how}'")
-    skip_right = set(_as_list(params["on"])) if kind == "using" else set()
-    sel = _join_select(lcols, rcols, skip_right, skip_right if how in ("full", "right") else set())
-    return f"SELECT {sel} FROM {L} AS l {_JOIN_KW[how]} {R} AS r {clause}"
+
+    def joined(le: str, ri: str) -> str:
+        return f"SELECT {sel} FROM {_sub(le)} AS l {kw} {_sub(ri)} AS r {clause}"
+
+    # the right side is the one held in memory
+    return (divide and divide([(sql, keys_l), (right, keys_r)], right, joined)) or joined(
+        _zero_signless(sql, keys_l, ctx), _zero_signless(right, keys_r, ctx))
 
 
 @_register("union")
@@ -773,10 +791,12 @@ def op_foreach(sql, params, ctx):
         )
 
     add_keys = params.get("add_keys_as_columns", False)
+    iteration = getattr(ctx, "apply_body", ctx.apply)
     parts = []
     for idx, item in enumerate(items):
         try:
-            part = ctx.apply(sql, _substitute_checked(body, item))
+            with whole_steps(ctx):
+                part = iteration(sql, _substitute_checked(body, item))
         except EngineError as e:
             raise EngineError(f"iteration {idx + 1}/{len(items)}: {e}") from e
         if add_keys:

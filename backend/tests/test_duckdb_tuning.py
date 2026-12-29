@@ -93,6 +93,28 @@ def test_only_a_connection_that_reads_remotely_gets_them_and_only_where_reads_ar
     assert threads(remote) == 4
 
 
+def test_what_duckdb_takes_beyond_its_limit_is_left_out_of_it(monkeypatch):
+    """With the limit at the process's whole share a join of 42 million rows was killed in 1 GB."""
+    import duckdb
+
+    monkeypatch.setattr(duckdb_budget, "budget", lambda: (864, 8))  # a run on a computer with 16 GB
+    con = duckdb.connect(":memory:")
+    duckdb_budget.apply(con)
+    assert duckdb_budget.limits(con) == (864 - 100 - 8 * 20, 8)
+    assert duckdb_budget.within(300, 4) == duckdb_budget.MIN_MEMORY_MB
+
+
+@pytest.mark.parametrize("said, mib", [("659MiB", 659), ("2GiB", 2048), ("100GB", 95334), ("1TiB", 2**20)])
+def test_the_limits_of_a_connection_are_read_in_every_unit(said, mib):
+    import duckdb
+
+    con = duckdb.connect(":memory:")
+    con.execute(f"SET memory_limit = '{said}'")
+    con.execute("SET threads = 3")
+    memory, threads = duckdb_budget.limits(con)
+    assert abs(memory - mib) <= mib * 0.01 and threads == 3
+
+
 def test_the_first_rows_of_a_chain_that_stops_early_keep_the_cpus_share(storage, sales, monkeypatch):
     from app.engine.duckdb_engine import stops_early
 

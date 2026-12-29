@@ -1,7 +1,10 @@
 """Optimisations of the DuckDB questions (docs/specs/semantic-models.md, "Performance"): none changes a result."""
 from __future__ import annotations
 
+import io
+
 import polars as pl
+import pytest
 
 from app.engine import expressions, parquet_cache, storage_direct
 from app.engine.base import DataSource
@@ -161,3 +164,63 @@ def test_the_first_rows_alone_are_read_without_the_late_materialization():
     engine = DuckDBEngine(storage=HeadStorage(), cache=StepCache(HeadStorage(), redis_client=FakeRedis()))
     off = [engine._connection([], whole_scan=w).execute("SELECT current_setting('disabled_optimizers')").fetchone()[0] for w in (False, True)]
     assert off == ["late_materialization", ""]
+
+
+_MEDIAN_VALUES = {
+    "TINYINT": "(i * 37 % 100)::TINYINT", "BIGINT": "(9223372036854775807 - (i * 7919 % 5))::BIGINT",
+    "FLOAT": "(i * 0.37)::FLOAT", "DECIMAL(9,2)": "(i * 1.37)::DECIMAL(9,2)", "DATE": "DATE '2020-01-01' + (i % 700)::INTEGER",
+    "DOUBLE": "CASE WHEN i % 11 = 0 THEN 'nan'::DOUBLE WHEN i % 13 = 0 THEN 'inf'::DOUBLE ELSE i * 0.1 END",
+    "TIMESTAMP": "TIMESTAMP '2020-01-01 00:00:00.123456' + INTERVAL (i * 7) SECOND", "VARCHAR": "'k' || (i * 7919 % 1000)",
+    "TIMESTAMPTZ": "TIMESTAMPTZ '2020-01-01 00:00:00+00' + INTERVAL (i * 7) SECOND", "BOOLEAN": "(i % 3 = 0)",
+}
+
+
+@pytest.mark.parametrize("kind", _MEDIAN_VALUES)
+def test_the_median_of_a_group_by_is_duckdbs_own_and_can_spill(kind):
+    """median() keeps the values of every group in memory and cannot write them to disk: many groups were
+    killed in 1 GB. The rewrite gives the same value and the same type, NULL keys, empty groups and all."""
+    import duckdb
+
+    from app.engine import duckdb_ops
+    from app.engine.duckdb_engine import DuckContext
+
+    con = duckdb.connect()
+    con.execute(f"CREATE TABLE t AS SELECT CASE WHEN i % 17 = 0 THEN NULL ELSE i // (1 + i % 6) END k, i % 2 AS k2, "
+                f"CASE WHEN i % 5 = 0 OR i % 97 < 3 THEN NULL ELSE {_MEDIAN_VALUES[kind]} END v, i AS w FROM range(3000) r(i)")
+    ctx = DuckContext(con, None, [])
+    aggs = [{"column": "v", "func": "median", "alias": "m"}, {"column": "w", "func": "median", "alias": "mw"},
+            {"column": "w", "func": "sum", "alias": "s"}, {"column": "v", "func": "count", "alias": "n"},
+            {"column": "w", "func": "first", "alias": "f"}]
+    got = ctx.apply(con.table("t"), [{"type": "group_by", "params": {"by": ["k", "k2"], "aggregations": aggs}}])
+    own = con.sql("SELECT k, k2, median(v) m, median(w) mw, sum(w)::BIGINT s, count(v) n, min(w) f FROM t GROUP BY k, k2")
+    assert got.columns == own.columns and got.types == own.types
+    assert sorted(map(repr, got.fetchall())) == sorted(map(repr, own.fetchall()))
+    assert "median(" not in duckdb_ops._median_expr(0, "v")
+
+
+@pytest.mark.parametrize("between", [[], [{"type": "filter", "params": {"column": "n", "operator": "ge", "value": 0}}]])
+@pytest.mark.parametrize("subset", [None, ["g"]])
+def test_rows_put_in_order_stay_so_when_the_repeated_are_removed(storage, cache, between, subset):
+    """DISTINCT and a window give their rows in no order: a limit after them took any row."""
+    n = 200_000
+    source = upload_df(storage, pl.DataFrame({"n": [i // 2 for i in range(n)], "g": [i // 2 % 5000 for i in range(n)]})
+                       .sample(fraction=1, shuffle=True, seed=1), "datasets/in-order.parquet")
+    engine = DuckDBEngine(storage=storage, cache=cache)
+    sort, unique = {"type": "sort", "params": {"by": ["n"], "descending": True}}, {"type": "unique", "params": {"subset": subset} if subset else {}}
+    rows = n // 2 if subset is None else 5000
+    best = list(range(n // 2 - 1, n // 2 - 1 - rows, -1))
+    loop = {"type": "foreach", "params": {"items": [{"x": 1}], "body": [*between, unique]}}
+    for ops in ([sort, *between, unique], [sort, loop], [sort, unique, *between]):
+        dest = DataSource(bucket=BUCKET, key="out/in-order.parquet")
+        engine.run(source, ops, dest, use_cache=False)
+        assert pl.read_parquet(io.BytesIO(storage.blobs[(BUCKET, dest.key)]))["n"].to_list() == best
+        assert engine.preview(source, [*ops, {"type": "limit", "params": {"n": 5}}], limit=100).rows[0]["n"] == best[0]
+
+
+def test_the_order_is_kept_only_for_a_step_that_wants_it():
+    from app.engine.pieces import order_matters
+
+    group = {"by": ["g"], "aggregations": [{"column": "n", "func": "sum"}]}
+    first = {"by": ["g"], "aggregations": [{"column": "n", "func": "first"}]}
+    assert order_matters([]) and order_matters([("filter", {}), ("limit", {})]) and order_matters([("group_by", first)])
+    assert not order_matters([("filter", {}), ("group_by", group)]) and not order_matters([("sort", {})]) and not order_matters([("join", {})])

@@ -312,6 +312,11 @@ def test_the_row_groups_of_a_wide_table_are_cut_by_cells(monkeypatch):
     assert duckdb_engine.row_group_rows(20) == 500_000
     assert duckdb_engine.row_group_rows(100) == 122_880  # DuckDB's own, as before
     assert duckdb_engine.row_group_rows(2000) == 122_880
+    # every thread holds a group: with little memory for each, the groups are smaller
+    assert duckdb_engine.row_group_rows(5, 8192, 4) == 1_000_000
+    assert duckdb_engine.row_group_rows(10, 1964, 4) == 643_563
+    assert duckdb_engine.row_group_rows(10, 1964, 16) == 160_890
+    assert duckdb_engine.row_group_rows(10, 604, 8) == 122_880
     monkeypatch.setattr(duckdb_engine, "get_settings", lambda: config.Settings(
         engine=config.EngineSettings(output_row_group_rows=50_000)))
     assert duckdb_engine.row_group_rows(100) == 50_000  # a ceiling below DuckDB's own is the ceiling

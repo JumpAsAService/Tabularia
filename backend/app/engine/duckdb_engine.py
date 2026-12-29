@@ -27,6 +27,7 @@ from botocore.exceptions import ClientError
 
 from app.core.config import get_settings
 from app.engine import duckdb_budget, parts, parquet_cache, storage_direct
+from app.engine.pieces import HEAVY, order_after, order_matters
 from app.engine.base import DataSource, Engine, Operation, PreviewResult, RunResult, preview_rows
 from app.engine.cache import StepCache, plan_hashes, source_fingerprint
 from app.engine.duckdb_ops import _qi, get_duck_operation
@@ -40,23 +41,30 @@ logger = logging.getLogger(__name__)
 _NOT_FOUND_CODES = {"404", "NoSuchKey", "NoSuchBucket"}
 
 
-# What DuckDB holds in memory, outside its memory_limit, while it writes a row group: about 20 bytes a
-# cell (measured: 50 columns x 1M rows peaked at 1.0 GB, 100 x 1M at 2.0 GB, 20 x 1M at 0.45 GB). A
-# row group is cut by cells too, so a wide table does not hold half a gigabyte for one group (see
-# parts_write.ROW_GROUP_ROWS). ~200 MB.
+# What DuckDB holds in memory while it writes a row group: about 20 bytes a cell (measured: 50 columns x 1M
+# rows peaked at 1.0 GB, 100 x 1M at 2.0 GB, 20 x 1M at 0.45 GB). A row group is cut by cells too, so a wide
+# table does not hold half a gigabyte for one group (see parts_write.ROW_GROUP_ROWS). ~200 MB.
+CELL_BYTES = 20
 ROW_GROUP_CELLS = 10_000_000
+# EVERY thread fills a row group of its own: all of them together stay within this share of the connection's
+# memory. With groups of 1M rows a join written by 4 threads wanted 800 MB for them alone, and was killed in 1 GB
+ROW_GROUPS_SHARE = 0.25
 # DuckDB's own row group: never smaller, a wide table is written as it was before
 MIN_ROW_GROUP_ROWS = 122_880
 
 
-def row_group_rows(columns: int) -> int:
-    """Rows per row group for a table of `columns`: the setting, as a ceiling, cut so that a group has
-    at most ROW_GROUP_CELLS cells (and at least DuckDB's own row group)."""
+def row_group_rows(columns: int, memory_mb: int | None = None, threads: int = 1) -> int:
+    """Rows per row group for a table of `columns` written by `threads` in `memory_mb`: the setting, as a
+    ceiling, cut so that a group has at most ROW_GROUP_CELLS cells and all the threads' groups fit in
+    ROW_GROUPS_SHARE of the memory (and at least DuckDB's own row group)."""
     ceiling = get_settings().engine.output_row_group_rows
-    return max(min(ceiling, ROW_GROUP_CELLS // max(1, columns)), min(ceiling, MIN_ROW_GROUP_ROWS))
+    cells = ROW_GROUP_CELLS
+    if memory_mb:
+        cells = min(cells, int(memory_mb * 2**20 * ROW_GROUPS_SHARE) // (CELL_BYTES * max(1, threads)))
+    return max(min(ceiling, cells // max(1, columns)), min(ceiling, MIN_ROW_GROUP_ROWS))
 
 
-def write_parquet(rel, path: str) -> None:
+def write_parquet(con, rel, path: str) -> None:
     """Writes `rel` as the engine's persistent parquet: zstd and big row groups.
 
     Read back from the object storage, a file is the slow part of a question (~40 MB/s): zstd
@@ -67,7 +75,8 @@ def write_parquet(rel, path: str) -> None:
 
     `row_group_size_bytes` would bound a group by its bytes, but DuckDB refuses it while it preserves
     the insertion order, and a sorted output must keep its order."""
-    rel.write_parquet(path, compression="zstd", row_group_size=row_group_rows(len(rel.columns)))
+    rel.write_parquet(path, compression="zstd",
+                      row_group_size=row_group_rows(len(rel.columns), *duckdb_budget.limits(con)))
 
 
 class DuckContext:
@@ -97,6 +106,14 @@ class DuckContext:
         # only when it is the chain's last operation: see `apply`
         self.preview_limit = preview_limit
         self.limit_output: int | None = None
+        # a run of a flow that saves memory (docs/specs/save-memory.md): each heavy step's result is a table of
+        # this connection, and these are the tables still to be read
+        self.saves_memory = False
+        self.held: list[str] = []
+        self._last_held: tuple[Any, str] | None = None
+        # where `apply` is in its chain: whether the rows have an order, and whether the step is to hand it on
+        self.in_order = self.keep_order = False
+        self._ended_in_order = self._body_in_order = False  # of the last chain, of the last loop's iteration
         # the cumulative budget of the foreach iterations (against nested explosions)
         self.foreach_iterations = 0
         self._direct_enabled = False
@@ -157,11 +174,29 @@ class DuckContext:
             rel = rel.project(proj)
         return rel
 
-    def apply(self, rel, ops, index_offset: int = 0, top: bool = False):
+    def apply_body(self, rel, ops):
+        """An iteration of a loop: it goes on from the rows the loop is given, in the order they have."""
+        out = self.apply(rel, ops, in_order=self.in_order)
+        self._body_in_order = self._ended_in_order
+        return out
+
+    def apply(self, rel, ops, index_offset: int = 0, top: bool = False, in_order: bool = False):
+        """`_apply`, with the order of the rows followed: `in_order`, whether those of `rel` have one already."""
+        outer, self.in_order = (self.in_order, self.keep_order), in_order
+        try:
+            return self._apply(rel, ops, index_offset, top)
+        finally:
+            self._ended_in_order = self.in_order
+            self.in_order, self.keep_order = outer
+
+    def _apply(self, rel, ops, index_offset: int, top: bool):
         """Applies a chain of operations (Operation or dict) to a relation. `index_offset`
         aligns the index reported in errors with the absolute one in the chain (the
         first ops may come from the cache). `top`: the
         preview's own chain, not the right side of a join or a foreach body."""
+        before = len(self.held)
+        steps = [(op.type, op.params) if isinstance(op, Operation) else (op["type"], op.get("params") or {}) for op in ops]
+        sorting = False  # a sort is computed with what follows it: with a limit it holds the first rows alone
         for i, op in enumerate(ops):
             op_type = op.type if isinstance(op, Operation) else op["type"]
             params = op.params if isinstance(op, Operation) else (op.get("params") or {})
@@ -171,13 +206,49 @@ class DuckContext:
             # sample to the group_by after it, and the preview showed wrong totals.
             self.limit_output = self.preview_limit if top and i == len(ops) - 1 else None
             self.counting = self.only_count and top and i == len(ops) - 1
+            heavy = self.saves_memory and op_type in HEAVY
+            # «the first row of each» finds it by the place of the rows in a table (duckdb_ops.op_unique)
+            if heavy and (sorting or op_type == "unique" and params.get("subset") and not self.table_of(rel)):
+                rel, sorting = self._hold_step(rel, before), False
+            self.keep_order = self.in_order and not self.counting and order_matters(steps[i + 1:])
             try:
                 rel = fn(rel, params, self.uid("q"), self)
+                self.in_order = self._body_in_order if op_type == "foreach" else order_after(op_type, params, self.in_order)
             except EngineError:
                 raise
             except Exception as e:  # a SQL or binder error on this operation
                 raise OperationError(op_type, i + index_offset, str(e)) from e
-        return rel
+            if heavy and op_type == "sort":
+                sorting = True
+            elif heavy and not (top and i == len(ops) - 1):
+                rel = self._hold_step(rel, before)
+        return self._hold_step(rel, before) if sorting and not top else rel
+
+    def table_of(self, rel) -> str | None:
+        """The table `rel` is, when it is the last step held."""
+        return self._last_held[1] if self._last_held and self._last_held[0] is rel else None
+
+    def _hold_step(self, rel, before: int):
+        """Computes a step now, into a table: its memory is given back before the next step asks for its own. A table
+        and not a file, for its types, and because DuckDB counts it in its limit and spills it. The tables it read,
+        those held since `before`, are dropped."""
+        table = self.uid("step")
+        # a column of NULLs alone has no type of its own, and a table gives it one
+        untyped = {c for c, t in zip(rel.columns, rel.types) if str(t) == '"NULL"'}
+        name = self.register(rel)
+        try:
+            _interruptible(self.con, lambda: self.con.execute(f"CREATE TEMP TABLE {table} AS SELECT * FROM {name}"))
+        except Exception as e:
+            if was_interrupted(e):
+                raise
+            raise EngineError(f"Error while running the flow: {e}") from e
+        self.con.unregister(name)
+        for read in self.held[before:]:
+            self.con.execute(f"DROP TABLE IF EXISTS {read}")
+        self.held[before:] = [table]
+        out = self.con.table(table)
+        self._last_held = (out, table)
+        return out.project(", ".join(f"NULL AS {_qi(c)}" if c in untyped else _qi(c) for c in out.columns)) if untyped else out
 
     def build_right(self, ref: dict):
         """The right side of a join or union: a sub-flow {source, operations} or a plain source
@@ -299,6 +370,7 @@ def _without_trailing_sorts(ops: list) -> list:
 class DuckDBEngine(DeferredStepCache, Engine):
     # the tag that namespaces the step cache: different engines do not share the blobs
     engine_name = "duckdb"
+    saves_memory = True
 
     def __init__(self, storage=None, cache=None):
         if storage is None:
@@ -312,9 +384,10 @@ class DuckDBEngine(DeferredStepCache, Engine):
         # only the real object storage can be read in place (tests use an in-memory one)
         self.direct = isinstance(storage, StorageService) and storage_direct.duckdb_available()
 
-    def _connection(self, tmp: list[str], whole_scan: bool = True) -> duckdb.DuckDBPyConnection:
+    def _connection(self, tmp: list[str], whole_scan: bool = True, more_threads: bool = True) -> duckdb.DuckDBPyConnection:
         """`whole_scan`: what the connection is for reads its input to the end (a run, a count, an
-        aggregation); False for the first rows of a chain that stops early (see _STREAMING)."""
+        aggregation); False for the first rows of a chain that stops early (see _STREAMING). `more_threads`: False
+        keeps the CPUs' share for a remote scan too, as each thread holds memory of its own."""
         con = duckdb.connect(":memory:")  # automatic spill to disk (out of core)
         # Spills to disk in the SYSTEM's temporary directory (TMPDIR, /tmp by default).
         # DuckDB's default for in-memory databases is `.tmp` in the working directory:
@@ -329,7 +402,7 @@ class DuckDBEngine(DeferredStepCache, Engine):
         con.execute(f"SET temp_directory = '{spill_dir}'")
         # this child's share of memory and CPUs, not the container's; more threads when the
         # sources are read over the network (duckdb_budget: a thread waits for its request)
-        duckdb_budget.apply(con, remote=self.direct and whole_scan)
+        duckdb_budget.apply(con, remote=self.direct and whole_scan and more_threads)
         if not whole_scan:
             # For a LIMIT of some hundreds of rows DuckDB first finds WHICH rows, then reads their columns:
             # to do so it opens every file of a list, and a datasource of 64 parts took 3 seconds to show
@@ -368,7 +441,10 @@ class DuckDBEngine(DeferredStepCache, Engine):
             cached = DataSource(bucket=self.cache.bucket, key=self.cache.object_key(hashes[start - 1]))
             rel = ctx.scan(cached)
             logger.info("cache hit: starting again from step %d/%d", start, len(operations))
-        return ctx.apply(rel, operations[start:], index_offset=start, top=True)
+        in_order = False
+        for op in operations[:start]:
+            in_order = order_after(op.type, op.params, in_order)
+        return ctx.apply(rel, operations[start:], index_offset=start, top=True, in_order=in_order)
 
     def _materialize(self, ctx: "DuckContext", source, operations) -> None:
         """Materializes the output of `operations` in the cache (unless there already), so the
@@ -387,7 +463,7 @@ class DuckDBEngine(DeferredStepCache, Engine):
                 if self._too_big(ctx, rel, final):
                     return
                 path = ctx.tempfile()
-                write_parquet(rel, path)
+                write_parquet(ctx.con, rel, path)
                 rows, over = -1, False
             else:
                 # a chain that must be computed whole to give its first row (an aggregation, a
@@ -407,7 +483,7 @@ class DuckDBEngine(DeferredStepCache, Engine):
 
         cap = max_step_rows()
         path = ctx.tempfile()
-        write_parquet(rel.limit(cap + 1) if cap > 0 else rel, path)
+        write_parquet(ctx.con, rel.limit(cap + 1) if cap > 0 else rel, path)
         rows = int(pq.read_metadata(path).num_rows)
         return path, rows, cap > 0 and rows > cap
 
@@ -461,7 +537,7 @@ class DuckDBEngine(DeferredStepCache, Engine):
             return  # being written elsewhere
         try:
             path = ctx.tempfile()
-            write_parquet(held, path)
+            write_parquet(ctx.con, held, path)
             self._keep_copy(final, path, -1, False)
         except Exception as e:  # noqa: BLE001
             if was_interrupted(e):
@@ -703,17 +779,19 @@ class DuckDBEngine(DeferredStepCache, Engine):
         operations: list[Operation] | list[dict[str, Any]],
         destination: DataSource,
         use_cache: bool = True,
+        save_memory: bool = False,
     ) -> RunResult:
         ops = _coerce_ops(operations)
         tmp: list[str] = []
-        con = self._connection(tmp)
+        con = self._connection(tmp, more_threads=not save_memory)
         try:
             ctx = DuckContext(con, self.storage, tmp, direct=self.direct)
+            ctx.saves_memory = save_memory
             hashes = plan_hashes(self._source_id(source), [op.model_dump() for op in ops])
             rel = self._rel_from_cache(ctx, source, ops, hashes, record=True, use_cache=use_cache)
             out_path = ctx.tempfile()
             try:
-                write_parquet(rel, out_path)  # streaming, spill su disco
+                write_parquet(con, rel, out_path)  # streaming, spill su disco
             except EngineError:
                 raise
             except Exception as e:

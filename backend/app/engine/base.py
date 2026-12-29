@@ -108,6 +108,9 @@ class Engine(ABC):
       file, for the editor's direct download.
     """
 
+    # whether a run looks at `save_memory` (docs/specs/save-memory.md)
+    saves_memory = False
+
     @abstractmethod
     def preview(
         self,
@@ -127,6 +130,7 @@ class Engine(ABC):
         operations: list[Operation] | list[dict[str, Any]],
         destination: DataSource,
         use_cache: bool = True,
+        save_memory: bool = False,
     ) -> RunResult: ...
 
     def export(

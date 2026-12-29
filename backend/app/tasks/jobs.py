@@ -5,6 +5,8 @@ from app.tasks.celery_app import celery_app
 from app.utils import get_storage_service
 from app.core.config import get_settings
 from app.engine import DataSource, get_engine
+from app.engine.exceptions import EngineError
+from app.engine.pieces import SAVE_MEMORY_HINT, is_memory_error
 from app.ingest import FileFormat, IngestOptions, get_ingest_service
 
 import time as _time_mod
@@ -361,12 +363,13 @@ def _soft_limit() -> float:
 
 
 def _write_side_outputs(engine_impl, bucket: str, specs: list[dict[str, Any]], main_key: str,
-                        copy: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+                        copy: dict[str, Any] | None = None, save_memory: bool = False) -> list[dict[str, Any]]:
     """Each side output written by the engine, streamed to its file as the output is. All or none: when one fails,
     the output and the side files already written are taken off the storage (nothing points at them), and the
     error goes on up. `copy`: the output has a copy on the engine's server, and those made from it read that."""
     # nothing is kept in the step cache then: no other chain ever starts from this run's own table
     from_copy: dict[str, Any] = {"copy": copy, "use_cache": False} if copy else {}
+    memory: dict[str, Any] = {"save_memory": True} if save_memory else {}
     written: list[dict[str, Any]] = []
     current = ""
     try:
@@ -377,6 +380,7 @@ def _write_side_outputs(engine_impl, bucket: str, specs: list[dict[str, Any]], m
                 operations=spec["operations"],
                 destination=DataSource(bucket=bucket, key=current),
                 **(from_copy if spec["input_key"] == main_key else {}),
+                **memory,
             )
             written.append({"name": spec.get("name", ""), "key": current, "rows": result.rows_written})
     except BaseException:
@@ -421,9 +425,12 @@ def transform_data_task(
     copy: dict[str, Any] | None = None,
     warm: bool = False,
     auto_aggregates: dict[str, Any] | None = None,
+    save_memory: bool = False,
 ) -> dict:
     """
     Runs a transformation flow (a whole run) on a parquet of the storage.
+
+    `save_memory`: the flow's «Save memory» option, for the engine (docs/specs/save-memory.md).
 
     `warm`: the run is a semantic model's on an engine that reads through the preview worker's parquet cache
     (DuckDB): once written, the preview worker is asked to download the table and its aggregates ahead of the first
@@ -476,11 +483,17 @@ def transform_data_task(
 
     started = time.monotonic()
     engine_impl = get_engine(engine)
-    result = engine_impl.run(
-        source=DataSource(bucket=bucket, key=input_key),
-        operations=operations,
-        destination=DataSource(bucket=bucket, key=output_key),
-    )
+    try:
+        result = engine_impl.run(
+            source=DataSource(bucket=bucket, key=input_key),
+            operations=operations,
+            destination=DataSource(bucket=bucket, key=output_key),
+            **({"save_memory": True} if save_memory else {}),
+        )
+    except EngineError as e:
+        if save_memory or not getattr(engine_impl, "saves_memory", False) or not is_memory_error(str(e)):
+            raise
+        raise EngineError(f"{e} {SAVE_MEMORY_HINT}") from e
 
     out: dict[str, Any] = {
         "status": "success",
@@ -500,7 +513,8 @@ def transform_data_task(
         keep = getattr(engine_impl, "keep_copy", None)
         ready = bool(copy and keep is not None and keep(DataSource(bucket=bucket, key=output_key), copy))
     if side_outputs:
-        out["side_outputs"] = _write_side_outputs(engine_impl, bucket, side_outputs, output_key, copy if ready else None)
+        out["side_outputs"] = _write_side_outputs(engine_impl, bucket, side_outputs, output_key, copy if ready else None,
+                                                  save_memory=save_memory)
     automatic: list[dict[str, Any]] = []
     if auto_aggregates:
         from app.semantic import suggest

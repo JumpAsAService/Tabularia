@@ -52,6 +52,8 @@ class TransformDataRequest(BaseModel):
     auto_aggregates: Optional["AutoAggregates"] = Field(default=None, description="The aggregates the run may choose by itself")
     # a semantic model's run on DuckDB: the preview worker downloads its tables ahead of the first question
     warm: bool = Field(default=False, description="Warm the preview worker's parquet cache with the output and its side files")
+    # the flow's «Save memory» option (docs/specs/save-memory.md)
+    save_memory: bool = Field(default=False, description="Prefer finishing with little memory to being fast")
 
 
 class TableCopy(BaseModel):

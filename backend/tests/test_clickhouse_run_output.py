@@ -183,3 +183,40 @@ def test_a_run_inside_a_limit_of_memory_writes_the_same_rows_in_order(limit):
     result = engine.run(source, [{"type": "sort", "params": {"by": "k", "descending": False}}], dest, use_cache=False)
     assert result.rows_written == n
     assert pl.read_parquet(io.BytesIO(_read_blob(storage, dest.bucket, dest.key))).equals(df.sort("k"))
+
+
+def test_a_run_groups_what_a_preview_reads_with_distinct(monkeypatch):
+    """DISTINCT stops at its cap and cannot spill; it hands on its rows in their order, and before it has read all."""
+    from app.engine.clickhouse_engine import ClickHouseContext
+    from tests.test_clickhouse_loop import _ctx
+
+    monkeypatch.setattr(ClickHouseContext, "schema_of", lambda self, sql: [("a", "Int64"), ("b", "Float64")])
+    ctx, unique, sort = _ctx(), {"type": "unique"}, {"type": "sort", "params": {"by": ["a"]}}
+    limit, some = {"type": "limit", "params": {"n": 5}}, {"type": "filter", "params": {"column": "a", "operator": "gt", "value": 1}}
+    assert ctx.apply("SELECT 1", [unique]).startswith("SELECT DISTINCT * FROM ")
+    ctx.spills_distinct = True
+    grouped = ctx.apply("SELECT 1", [unique])
+    assert "DISTINCT" not in grouped and grouped.endswith("GROUP BY `a`, `b`") and "(`b` + 0.) AS `b`" in grouped
+    # right after a sort the groups are sorted again; further on, or when the first rows are enough, DISTINCT stays
+    assert "GROUP BY" in (ordered := ctx.apply("SELECT 1", [sort, unique])) and ordered.endswith("ORDER BY `a` ASC NULLS LAST")
+    assert "DISTINCT" in ctx.apply("SELECT 1", [sort, some, unique]) and "DISTINCT" in ctx.apply("SELECT 1", [unique, some, limit])
+
+
+@live
+def test_a_run_removes_more_duplicates_than_its_memory_holds():
+    from tests.fakes import FakeStorage
+    from tests.test_clickhouse_engine import TRANSPORT, _read_blob
+
+    storage = _RealStorage() if TRANSPORT == "s3" else FakeStorage()
+    if TRANSPORT == "s3":
+        storage.create_bucket(BUCKET)
+    n = 2_000_000
+    ids = pl.select(pl.int_range(n).alias("i"))
+    df = ids.select(k="i", t=pl.format("row {} of a table of many", "i"), z=pl.when(pl.col("i") % 7 == 0).then(None).otherwise(pl.col("i") * -0.0))
+    source = upload_df(storage, pl.concat([df, df.head(1000)]), f"datasets/{uuid.uuid4().hex}.parquet")
+    dest = DataSource(bucket=BUCKET, key=f"out/{uuid.uuid4().hex}.parquet")
+    engine = _engine(storage)
+    engine.cfg = engine.cfg.model_copy(update={"max_memory_usage": 600_000_000})
+    assert engine.run(source, [{"type": "unique", "params": {}}], dest, use_cache=False).rows_written == n
+    got = pl.read_parquet(io.BytesIO(_read_blob(storage, dest.bucket, dest.key))).sort("k")
+    assert got["k"].to_list()[::50_000] == list(range(0, n, 50_000)) and got["z"].null_count() == df["z"].null_count()

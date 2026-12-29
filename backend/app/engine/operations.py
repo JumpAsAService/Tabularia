@@ -23,6 +23,7 @@ from app.engine.context import OperationContext
 from app.engine.dtypes import is_datetime, text_to_temporal
 from app.engine.dtypes import resolve_dtype as _dtype
 from app.engine.exceptions import EngineError, UnknownOperationError
+from app.engine.pieces import whole_steps
 from app.engine.sql_guard import table_names
 from app.engine.stats.catalog import stat_operations
 from app.engine.stats.compute import run_hypothesis_test
@@ -48,6 +49,25 @@ def get_operation(name: str) -> OperationFn:
         return _REGISTRY[name]
     except KeyError:
         raise UnknownOperationError(name) from None
+
+
+def run_step(lf: pl.LazyFrame, op_type: str, params: dict[str, Any], ctx: OperationContext, last: bool = False) -> pl.LazyFrame:
+    """One step of a chain. `last`: nothing reads its result but the writing of it."""
+    fn = get_operation(op_type)
+    if not getattr(ctx, "saves_memory", False):
+        return fn(lf, params, ctx)
+    from app.engine import polars_pieces
+
+    return polars_pieces.step(lf, op_type, params, ctx, fn, last)
+
+
+def _divided(ctx, frames, weighed, work) -> pl.LazyFrame | None:
+    """The step in pieces, when the flow saves memory and the step is large; None = whole."""
+    if not getattr(ctx, "saves_memory", False):
+        return None
+    from app.engine import polars_pieces
+
+    return polars_pieces.divided(ctx, frames, weighed, work)
 
 
 def available_operations() -> list[str]:
@@ -360,7 +380,14 @@ def op_sample(lf: pl.LazyFrame, params: dict[str, Any], ctx: OperationContext) -
 def op_unique(lf: pl.LazyFrame, params: dict[str, Any], ctx: OperationContext) -> pl.LazyFrame:
     # the first row of each group, in the data's order: «any» kept a different one from
     # run to run (and from DuckDB's)
-    return lf.unique(subset=params.get("subset"), keep=params.get("keep", "first"), maintain_order=True)
+    keep = params.get("keep", "first")
+    if getattr(ctx, "saves_memory", False):
+        from app.engine import polars_pieces
+
+        out = polars_pieces.one_of_each(ctx, lf, as_list(params.get("subset") or lf.collect_schema().names()), keep)
+        if out is not None:
+            return out
+    return lf.unique(subset=params.get("subset"), keep=keep, maintain_order=True)
 
 
 @register("fill_null")
@@ -477,8 +504,12 @@ def op_group_by(lf: pl.LazyFrame, params: dict[str, Any], ctx: OperationContext)
             wide.append(_back_to_int64(alias, col))
             continue
         exprs.append(_AGG[func](col).alias(alias))
-    out = lf.group_by(by).agg(exprs)
-    return out.with_columns(wide) if wide else out
+    def grouped(rows: pl.LazyFrame) -> pl.LazyFrame:
+        out = rows.group_by(by).agg(exprs)
+        return out.with_columns(wide) if wide else out
+
+    out = _divided(ctx, [(lf, as_list(by))], lf, grouped)
+    return grouped(lf) if out is None else out
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -649,9 +680,16 @@ def _build_right(right_ref: dict[str, Any], ctx: OperationContext) -> pl.LazyFra
     """
     if "source" in right_ref:
         rlf = ctx.scan(DataSource(**right_ref["source"]))
+        outer, ctx.sorting = getattr(ctx, "sorting", False), False
         for op in right_ref.get("operations", []):
-            fn = get_operation(op["type"])
-            rlf = fn(rlf, op.get("params", {}), ctx)
+            rlf = run_step(rlf, op["type"], op.get("params", {}), ctx)
+        if getattr(ctx, "sorting", False):
+            # computed once: the first rows of a sort with ties are others at every reading, and a step in pieces reads
+            # its sides once a piece
+            from app.engine import polars_pieces
+
+            rlf = polars_pieces.computed(rlf, ctx)
+        ctx.sorting = outer
         return rlf
     return ctx.scan(DataSource(**right_ref))
 
@@ -709,6 +747,13 @@ def op_join(lf: pl.LazyFrame, params: dict[str, Any], ctx: OperationContext) -> 
     if how == "cross":
         return _cross_join(lf, right_lf, ctx)
 
+    left_keys, right_keys = (as_list(params["on"]),) * 2 if "on" in params else (
+        as_list(_require(params, "left_on")), as_list(_require(params, "right_on")))
+    out = _divided(ctx, [(lf, left_keys), (right_lf, right_keys)], right_lf, lambda le, ri: _joined(le, ri, params, how))
+    return _joined(lf, right_lf, params, how) if out is None else out
+
+
+def _joined(lf: pl.LazyFrame, right_lf: pl.LazyFrame, params: dict[str, Any], how: str) -> pl.LazyFrame:
     # The CROSS-ENGINE STANDARD of the join's columns (as SQL USING / ON):
     # - `on` (same names): the key is ONE column, filled in the right-only rows of
     #   full/right joins too (coalesced);
@@ -1056,9 +1101,9 @@ def op_foreach(lf: pl.LazyFrame, params: dict[str, Any], ctx: OperationContext) 
     for idx, item in enumerate(items):
         sub = lf
         try:
-            for op in _substitute_checked(body, item):
-                fn = get_operation(op["type"])
-                sub = fn(sub, op.get("params", {}), ctx)
+            with whole_steps(ctx):
+                for op in _substitute_checked(body, item):
+                    sub = run_step(sub, op["type"], op.get("params", {}), ctx)
         except EngineError as e:
             raise EngineError(f"iteration {idx + 1}/{len(items)}: {e}") from e
         if add_keys:

@@ -98,6 +98,26 @@ Allowing and disallowing are in the audit log (`engine.allow`, `engine.disallow`
 
 ***Administration → Engines**: each engine, the flows still using it, and the switch that allows or stops it.*
 
+### Save memory
+
+A flow's steps run together, so two joins and an aggregation want their memory at the same
+time. **Save memory**, in the flow's options beside the engine in the editor, makes the runs
+of that flow prefer finishing to being fast: one heavy step at a time (join, «Remove
+duplicates», group by, pivot), its result kept in a temporary file that the next step reads
+and that is removed when the run ends. It is off by default, and previews, counts and
+profiles do not change. The result has the same rows and types; a sort keeps its order, and
+the steps of a loop are computed as without the option.
+
+| Engine | What the option does |
+|---|---|
+| **ClickHouse (external)**, reading from the storage (`s3`) | One heavy step at a time; joins, and «Remove duplicates» on some columns, in pieces |
+| **DuckDB** | One heavy step at a time, in temporary tables that spill to disk, with fewer threads |
+| **Polars** | One heavy step at a time; joins, «Remove duplicates» and group by in pieces |
+| **chDB**, **BigQuery**, **ClickHouse (external)** with `push` | No effect: the run is as without it |
+
+Pieces cost time, since each one reads the tables again. The option does not make every run
+fit: below a certain memory a query fails however small its pieces.
+
 ### One semantics, documented differences
 
 The engines follow one data standard, the semantics of SQL: comparisons with null are

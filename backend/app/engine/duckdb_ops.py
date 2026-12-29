@@ -54,6 +54,7 @@ from app.engine.operations import (
     sample_threshold,
     sort_keys,
 )
+from app.engine.pieces import whole_steps
 from app.engine.sql_guard import table_names
 from app.engine.stats.aggregates import SqlStatSource
 from app.engine.stats.catalog import stat_operations
@@ -241,9 +242,18 @@ def op_unique(rel, params, a, ctx):
         part = ", ".join(_qi(c) for c in subset)
         if ctx.counting:  # as many rows as there are keys: no other column is read, no row is numbered
             return rel.query(a, f"SELECT DISTINCT {part} FROM {a}")
+        if ctx.saves_memory and (table := ctx.table_of(rel)):
+            # a window numbers every row of every key in memory: 12 million keys failed in 1.3 GB. The groups and the
+            # rows to look for go to the disk
+            return ctx.con.sql(f"SELECT * FROM {table} WHERE rowid IN (SELECT min(rowid) FROM {table} GROUP BY {part})"
+                               + (" ORDER BY rowid" if ctx.keep_order else ""))
         # the first row of each group, in the data's order (as Polars keeps the first)
         return rel.query(a, f"SELECT * EXCLUDE ({_RN}) FROM {_numbered(a)} "
-                            f"QUALIFY row_number() OVER (PARTITION BY {part} ORDER BY {_RN}) = 1")
+                            f"QUALIFY row_number() OVER (PARTITION BY {part} ORDER BY {_RN}) = 1"
+                            + (f" ORDER BY {_RN}" if ctx.keep_order else ""))
+    if ctx.keep_order:  # DISTINCT gives its rows in no order: those of a sort before it are put back in theirs
+        cols = ", ".join(_qi(c) for c in rel.columns)
+        return rel.query(a, f"SELECT {cols} FROM (SELECT {cols}, min({_RN}) AS {_RN} FROM {_numbered(a)} GROUP BY {cols}) ORDER BY {_RN}")
     return rel.query(a, f"SELECT DISTINCT * FROM {a}")
 
 
@@ -331,6 +341,46 @@ def _source_for(a: str, funcs) -> str:
     return _numbered(a) if any(f in ("first", "last") for f in funcs) else a
 
 
+# the median of a group by: the row's place in its group by that column, and the group's values
+_PLACE, _VALUES = "__tabularia_place", "__tabularia_values"
+
+
+# what median() holds in memory: a value of a column, and a group (each row may be one)
+_MEDIAN_VALUE_BYTES, _MEDIAN_GROUP_BYTES = 16, 100
+_MEDIAN_SHARE = 0.25
+
+
+def _medians_fit(ctx, rel, medians: int) -> bool:
+    """Whether the values of `medians` columns fit in memory, by DuckDB's own estimate of the rows (the largest of the
+    plan: a filter's is a guess). median() is then up to four times faster than a sort."""
+    rows = [int(n.replace(",", "")) for n in re.findall(r"~\s*([\d,]+)\s+rows?", rel.explain())]
+    if not rows:
+        return False
+    memory = duckdb_budget.limits(ctx.con)[0] * 2**20
+    return max(rows) * (_MEDIAN_VALUE_BYTES * medians + _MEDIAN_GROUP_BYTES) <= memory * _MEDIAN_SHARE
+
+
+def _median_source(src: str, by_sql: str, columns: list[str]) -> str:
+    """The input of a group by with medians: each row knows its place in its group, in each column's order.
+
+    DuckDB's median() keeps every group's values in memory and cannot spill them: 12 million groups were
+    killed in 1 GB, and in 4. A window sorts, and a sort spills."""
+    placed = ", ".join(
+        f"row_number() OVER (PARTITION BY {by_sql} ORDER BY {_qi(c)} NULLS LAST) AS {_PLACE}{i}, "
+        f"count({_qi(c)}) OVER (PARTITION BY {by_sql}) AS {_VALUES}{i}" for i, c in enumerate(columns))
+    return f"(SELECT *, {placed} FROM {src})"
+
+
+def _median_expr(i: int, col: str) -> str:
+    """The median of the one or two values in the middle: median() itself, so that the type of the result
+    and the value between two are its own for every type."""
+    n, c = f"{_VALUES}{i}", _qi(col)
+    middle = f"FILTER (WHERE {_PLACE}{i} IN (({n} + 1) // 2, {n} // 2 + 1))"
+    # one value given twice is not itself when it is infinite: what is between the two is computed
+    return (f"list_aggregate(CASE WHEN max({n}) % 2 = 1 THEN [min({c}) {middle}] "
+            f"ELSE [min({c}) {middle}, max({c}) {middle}] END, 'median')")
+
+
 @_register("group_by")
 def op_group_by(rel, params, a, ctx):
     by = _as_list(_require(params, "by"))
@@ -338,6 +388,9 @@ def op_group_by(rel, params, a, ctx):
     by_sql = ", ".join(_qi(c) for c in by)
     parts = [by_sql]
     never_null = _never_null(ctx, rel, [g["column"] for g in aggs if g.get("func", "sum") == "count"])
+    medians = list(dict.fromkeys(g["column"] for g in aggs if g.get("func", "sum") == "median"))
+    if medians and _medians_fit(ctx, rel, len(medians)):
+        medians = []
     for agg in aggs:
         col, func = agg["column"], agg.get("func", "sum")
         alias = agg.get("alias") or f"{col}_{func}"
@@ -346,8 +399,11 @@ def op_group_by(rel, params, a, ctx):
             continue
         if func not in _AGG:
             raise EngineError(f"group_by: unsupported aggregation function '{func}'")
-        parts.append(f"{_agg_expr(func, col, never_null)} AS {_qi(alias)}")
+        expr = _median_expr(medians.index(col), col) if func == "median" and medians else _agg_expr(func, col, never_null)
+        parts.append(f"{expr} AS {_qi(alias)}")
     src = _source_for(a, [g.get("func", "sum") for g in aggs])
+    if medians:
+        src = _median_source(src, by_sql, medians)
     summed = {g.get("alias") or f"{g['column']}_sum": g["column"] for g in aggs if g.get("func", "sum") == "sum"}
     return _recast_hugeint(ctx, rel.query(a, f"SELECT {', '.join(parts)} FROM {src} GROUP BY {by_sql}"), summed)
 
@@ -435,6 +491,7 @@ _JOIN_KW = {"inner": "INNER JOIN", "left": "LEFT JOIN", "right": "RIGHT JOIN", "
 @_register("join")
 def op_join(rel, params, a, ctx):
     right = ctx.build_right(_require(params, "right"))
+    duckdb_budget.joining(ctx.con)
     how = params.get("how", "inner")
     ln, rn = ctx.register(rel), ctx.register(right)
     lcols, rcols = list(rel.columns), list(right.columns)
@@ -735,7 +792,8 @@ def op_foreach(rel, params, a, ctx):
     parts = []
     for idx, item in enumerate(items):
         try:
-            sub = ctx.apply(rel, _substitute_checked(body, item))
+            with whole_steps(ctx):
+                sub = ctx.apply_body(rel, _substitute_checked(body, item))
         except EngineError as e:
             raise EngineError(f"iteration {idx + 1}/{len(items)}: {e}") from e
         if add_keys:

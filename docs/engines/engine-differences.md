@@ -148,6 +148,7 @@ Legitimate dialect differences. Know them, choose accordingly.
 
 | Topic | Behaviour |
 |---|---|
+| `median` of a decimal column | Between two values DuckDB and the ClickHouse engines keep the column's decimals (`30.9614` and `30.9615` give `30.9614`); Polars gives a double (`30.96145`). |
 | Integer overflow in `sum` | A sum of integers is made in 128 bits on every engine, and one that does not fit an `Int64` is an error naming the column (in a group or a crosstab, the same message everywhere); change the column to a decimal number first. Before 1.5.4 Polars, chDB and ClickHouse wrapped around silently. |
 | Copy of a semantic model's table (external ClickHouse) | The ClickHouse user of the engine needs `CREATE` on its database to make the MergeTree copy of a materialized model's wide table (from `CLICKHOUSE_EXTERNAL__MATERIALIZE_MODEL_MIN_ROWS` rows, 200,000 by default). A server that refuses is skipped without an error and the questions read the parquet. The assistant's read-only user ([clickhouse-ai-user](clickhouse-ai-user.md)) never makes one. |
 | `first` / `last`, and which row `unique` keeps | After a `sort`, the first and last rows **in that order**, on Polars, DuckDB and the ClickHouse engines (checked on 400 000 rows, a ClickHouse server included). Without a sort, the first and last rows of the data as read on Polars and DuckDB; any row of the group on the ClickHouse engines and BigQuery. |

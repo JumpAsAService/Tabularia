@@ -106,13 +106,13 @@ def test_the_cpus_of_a_cgroup_v1_container(monkeypatch):
 
 
 def test_the_engine_connection_uses_it_and_its_own_spill_directory(storage, monkeypatch):
-    monkeypatch.setattr(duckdb_budget, "budget", lambda: (300, 1))
+    monkeypatch.setattr(duckdb_budget, "budget", lambda: (420, 1))
     engine = DuckDBEngine(storage=storage)
     tmp_a: list[str] = []
     tmp_b: list[str] = []
     a, b = engine._connection(tmp_a), engine._connection(tmp_b)
     try:
-        assert a.execute("SELECT current_setting('memory_limit')").fetchone()[0] == "300.0 MiB"
+        assert a.execute("SELECT current_setting('memory_limit')").fetchone()[0] == "300.0 MiB"  # less what is outside it
         assert a.execute("SELECT current_setting('threads')").fetchone()[0] == 1
         spill_a = a.execute("SELECT current_setting('temp_directory')").fetchone()[0]
         spill_b = b.execute("SELECT current_setting('temp_directory')").fetchone()[0]

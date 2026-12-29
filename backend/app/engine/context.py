@@ -43,12 +43,24 @@ class OperationContext:
         self.foreach_iterations = 0
         # the cross join's row cap (against OOM): beyond it the operation is refused
         self.max_cross_join_rows = MAX_CROSS_JOIN_ROWS
+        # a run of a flow that saves memory (app/engine/polars_pieces.py): `sink(lf, path)` writes a result
+        self.saves_memory = False
+        self.sink = lambda lf, path: lf.sink_parquet(path)
+        self._pieces: list[pl.LazyFrame] = []
+        self.sorting = False  # the chain's last heavy step is a sort, not computed yet
 
     def tempfile(self, suffix: str = ".parquet") -> str:
         fd, path = tempfile.mkstemp(suffix=suffix, prefix="dataprep_")
         os.close(fd)
         self._temp_paths.append(path)
         return path
+
+    def remember_pieces(self, lf: pl.LazyFrame) -> None:
+        """`lf` reads files of this run already: it need not be written again."""
+        self._pieces.append(lf)
+
+    def in_pieces(self, lf: pl.LazyFrame) -> bool:
+        return any(lf is known for known in self._pieces)
 
     def scan(self, source: DataSource) -> pl.LazyFrame:
         """
