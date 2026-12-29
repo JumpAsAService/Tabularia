@@ -24,14 +24,10 @@ _SECTION = "clickhouse_external."
 
 # read when the process starts
 CONNECTION = {i.field: i for i in panel_settings.CLICKHOUSE_CONNECTION}
-# read at every use. The last three have no entry of their own in the panel for the default server, whose
-# environment sets them; an additional server has no environment
+# read at every use. The query cache has no entry of its own in the panel for the default server, whose
+# environment sets it; an additional server has no environment
 LIMITS = {i.field: i for i in panel_settings.ITEMS if i.key.startswith(_SECTION) and not i.rollout}
-LIMITS.update({i.field: i for i in (
-    panel_settings.Item(_SECTION + "max_memory_usage", "clickhouse", "bytes", 0, 2 ** 44),
-    panel_settings.Item(_SECTION + "max_memory_usage_for_user", "clickhouse", "bytes", 0, 2 ** 44),
-    panel_settings.Item(_SECTION + "query_cache_seconds", "clickhouse", "seconds", 0, 86_400),
-)})
+LIMITS["query_cache_seconds"] = panel_settings.Item(_SECTION + "query_cache_seconds", "clickhouse", "seconds", 0, 86_400)
 FIELDS = {**CONNECTION, **LIMITS}
 
 

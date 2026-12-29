@@ -186,7 +186,7 @@ def test_the_time_limits_travel_in_the_tasks_message():
 
 
 def test_the_clickhouse_engine_made_once_follows_the_panel():
-    from app.engine.clickhouse_engine import ClickHouseEngine
+    from app.engine.clickhouse_engine import ClickHouseContext, ClickHouseEngine
     from app.engine.matview import MatViewStore
 
     eng = ClickHouseEngine.__new__(ClickHouseEngine)
@@ -195,8 +195,13 @@ def test_the_clickhouse_engine_made_once_follows_the_panel():
     assert eng.cfg.parquet_scan_max_threads == 8 and not store.cfg.materialize_enabled
     panel_settings.write({"clickhouse_external.parquet_scan_max_threads": 24,
                         "clickhouse_external.materialize_min_rows": 5_000_000,
+                        "clickhouse_external.max_memory_usage": 6_000_000_000,
+                        "clickhouse_external.max_memory_usage_for_user": 10_000_000_000,
                         "clickhouse_external.max_execution_time": 120})
     assert eng.cfg.parquet_scan_max_threads == 24 and eng.cfg.max_execution_time == 120
+    # what the queries of the next run carry
+    carried = ClickHouseContext(client=None, storage=None, cfg=eng.cfg, tmp=[]).settings
+    assert (carried["max_memory_usage"], carried["max_memory_usage_for_user"]) == (6_000_000_000, 10_000_000_000)
     assert store.cfg.materialize_enabled and store.cfg.materialize_min_rows == 5_000_000
     # the rest is what it was made with, credentials included
     assert eng.cfg.host == "ch.inner" and eng.cfg.password.get_secret_value() == "segreta"
@@ -241,6 +246,10 @@ def test_the_catalog_says_environment_value_and_range():
     assert items["api.min_interval_seconds"]["kind"] == "float" and items["export.max_rows"]["kind"] == "int"
     assert items["celery.max_tasks_per_child"]["rollout"] == ["worker", "documents-worker", "preview-worker", "maintenance-worker"]
     assert items["chdb.max_memory_usage"]["env_var"] == "CHDB_MAX_MEMORY_USAGE"
+    # the memory of the ClickHouse server is a setting of its own, not chDB's
+    memory = items["clickhouse_external.max_memory_usage"]
+    assert (memory["category"], memory["env_var"]) == ("clickhouse", "CLICKHOUSE_EXTERNAL__MAX_MEMORY_USAGE")
+    assert not memory["rollout"]
 
 
 def test_the_writing_is_all_or_nothing():

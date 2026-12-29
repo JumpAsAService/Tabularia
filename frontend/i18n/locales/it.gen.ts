@@ -4650,8 +4650,8 @@ export default {
         "lead": "Il motore BigQuery.",
       },
       "embedded": {
-        "title": "Motori incorporati",
-        "lead": "La memoria di chDB e il tetto dei cross join, nei worker."
+        "title": "chDB",
+        "lead": "La memoria di chDB, il motore che gira dentro i worker. Non riguarda il server ClickHouse."
       },
       "engine_api": {
         "title": "API del motore",
@@ -4730,6 +4730,14 @@ export default {
       "clickhouse_external_parquet_scan_max_threads": {
         "label": "Thread per le scansioni",
         "help": "Thread minimi per aggregazioni, pivot, ordinamenti e join sui file nello storage: leggere da S3 aspetta la rete, e più thread nascondono l'attesa. Non tocca la vista tabella e non scende mai sotto i core del server. 0 = decide ClickHouse.",
+      },
+      "clickhouse_external_max_memory_usage": {
+        "label": "Memoria di una query",
+        "help": "La memoria che una sola query di Tabularia può prendere su ClickHouse. Oltre metà del limite continua su disco quando può; se non basta si ferma dicendo perché. Il server deve averla davvero, e il tetto di tutte le query insieme vale comunque. Dalla prossima esecuzione. 0 = nessun tetto di Tabularia.",
+      },
+      "clickhouse_external_max_memory_usage_for_user": {
+        "label": "Memoria di tutte le query insieme",
+        "help": "Lo stesso per tutte le query di Tabularia in corso nello stesso momento: esecuzioni, anteprime, dashboard. Tienila sopra la memoria di una query e sotto quella del server. Dalla prossima esecuzione. 0 = nessun tetto.",
       },
       "clickhouse_external_max_execution_time": {
         "label": "Tempo massimo di una query",
@@ -4932,11 +4940,11 @@ export default {
         "help": "Oltre, la query fallisce invece di prendersi la memoria del worker. Letto all'avvio dei worker."
       },
       "chdb_max_bytes_before_external_group_by": {
-        "label": "Aggregazioni su disco oltre",
+        "label": "Aggregazioni di chDB su disco oltre",
         "help": "Oltre questa memoria un'aggregazione di chDB continua su disco. 0 = mai. Letto all'avvio dei worker."
       },
       "chdb_max_bytes_before_external_sort": {
-        "label": "Ordinamenti su disco oltre",
+        "label": "Ordinamenti di chDB su disco oltre",
         "help": "Oltre questa memoria un ordinamento di chDB continua su disco. 0 = mai. Letto all'avvio dei worker."
       },
       "chdb_max_bytes_in_join": {

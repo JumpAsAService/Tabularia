@@ -4621,8 +4621,8 @@ export default {
         "lead": "Le moteur BigQuery.",
       },
       "embedded": {
-        "title": "Moteurs embarqués",
-        "lead": "La mémoire de chDB et la limite des jointures croisées, dans les workers."
+        "title": "chDB",
+        "lead": "La mémoire de chDB, le moteur qui tourne dans les workers. Elle ne concerne pas le serveur ClickHouse."
       },
       "engine_api": {
         "title": "API du moteur",
@@ -4701,6 +4701,14 @@ export default {
       "clickhouse_external_parquet_scan_max_threads": {
         "label": "Threads pour les parcours",
         "help": "Le minimum de threads pour les agrégations, pivots, tris et jointures sur des fichiers du stockage : lire depuis S3 attend le réseau, et davantage de threads masquent l'attente. Ne touche pas la vue tableau et ne descend jamais sous le nombre de cœurs du serveur. 0 = ClickHouse décide.",
+      },
+      "clickhouse_external_max_memory_usage": {
+        "label": "Mémoire d'une requête",
+        "help": "La mémoire qu'une seule requête de Tabularia peut prendre sur ClickHouse. Au-delà de la moitié environ, elle se poursuit sur disque quand c'est possible ; si cela ne suffit pas, elle s'arrête en disant pourquoi. Le serveur doit vraiment l'avoir, et la limite de toutes les requêtes ensemble s'applique de toute façon. Dès la prochaine exécution. 0 = aucune limite de Tabularia.",
+      },
+      "clickhouse_external_max_memory_usage_for_user": {
+        "label": "Mémoire de toutes les requêtes ensemble",
+        "help": "La même chose pour toutes les requêtes de Tabularia en cours au même moment : exécutions, aperçus, tableaux de bord. Gardez-la au-dessus de la mémoire d'une requête et au-dessous de celle du serveur. Dès la prochaine exécution. 0 = aucune limite.",
       },
       "clickhouse_external_max_execution_time": {
         "label": "Durée maximale d'une requête",
@@ -4903,11 +4911,11 @@ export default {
         "help": "Au-delà, la requête échoue au lieu d'accaparer la mémoire du worker. Lu au démarrage des workers."
       },
       "chdb_max_bytes_before_external_group_by": {
-        "label": "Agrégations sur disque au-delà de",
+        "label": "Agrégations de chDB sur disque au-delà de",
         "help": "Au-delà de cette mémoire, une agrégation de chDB se poursuit sur disque. 0 = jamais. Lu au démarrage des workers."
       },
       "chdb_max_bytes_before_external_sort": {
-        "label": "Tris sur disque au-delà de",
+        "label": "Tris de chDB sur disque au-delà de",
         "help": "Au-delà de cette mémoire, un tri de chDB se poursuit sur disque. 0 = jamais. Lu au démarrage des workers."
       },
       "chdb_max_bytes_in_join": {

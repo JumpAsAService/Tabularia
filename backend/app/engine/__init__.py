@@ -153,7 +153,7 @@ ENGINE_CATALOG = [
             "Out-of-core SQL engine with ClickHouse dialect (spills to disk). "
             "v1: structural operations (sql/foreach use Polars or DuckDB)."
             if _CHDB_AVAILABLE
-            else "Embedded ClickHouse engine, not included in this image: "
+            else "chDB is not included in this image: "
             "rebuild the backend with WITH_CHDB=true to enable it."
         ),
     },

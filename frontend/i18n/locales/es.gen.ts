@@ -4621,8 +4621,8 @@ export default {
         "lead": "El motor BigQuery.",
       },
       "embedded": {
-        "title": "Motores integrados",
-        "lead": "La memoria de chDB y el límite de los productos cruzados, en los workers."
+        "title": "chDB",
+        "lead": "La memoria de chDB, el motor que se ejecuta dentro de los workers. No afecta al servidor ClickHouse."
       },
       "engine_api": {
         "title": "API del motor",
@@ -4701,6 +4701,14 @@ export default {
       "clickhouse_external_parquet_scan_max_threads": {
         "label": "Hilos para los recorridos",
         "help": "Hilos mínimos para agregaciones, pivotes, ordenaciones y uniones sobre archivos del almacenamiento: leer de S3 espera a la red, y más hilos ocultan la espera. No toca la vista de tabla y nunca baja de los núcleos del servidor. 0 = decide ClickHouse.",
+      },
+      "clickhouse_external_max_memory_usage": {
+        "label": "Memoria de una consulta",
+        "help": "La memoria que una sola consulta de Tabularia puede usar en ClickHouse. A partir de la mitad, más o menos, continúa en disco cuando puede; si no basta, se detiene indicando el motivo. El servidor debe tenerla de verdad, y el límite de todas las consultas juntas se aplica igualmente. Desde la próxima ejecución. 0 = sin límite de Tabularia.",
+      },
+      "clickhouse_external_max_memory_usage_for_user": {
+        "label": "Memoria de todas las consultas juntas",
+        "help": "Lo mismo para todas las consultas de Tabularia en curso a la vez: ejecuciones, vistas previas, paneles. Mantenla por encima de la memoria de una consulta y por debajo de la del servidor. Desde la próxima ejecución. 0 = sin límite.",
       },
       "clickhouse_external_max_execution_time": {
         "label": "Duración máxima de una consulta",
@@ -4903,11 +4911,11 @@ export default {
         "help": "Superada, la consulta falla en lugar de quedarse con la memoria del worker. Se lee al arrancar los workers."
       },
       "chdb_max_bytes_before_external_group_by": {
-        "label": "Agregaciones a disco a partir de",
+        "label": "Agregaciones de chDB a disco a partir de",
         "help": "Superada esta memoria, una agregación de chDB continúa en disco. 0 = nunca. Se lee al arrancar los workers."
       },
       "chdb_max_bytes_before_external_sort": {
-        "label": "Ordenaciones a disco a partir de",
+        "label": "Ordenaciones de chDB a disco a partir de",
         "help": "Superada esta memoria, una ordenación de chDB continúa en disco. 0 = nunca. Se lee al arrancar los workers."
       },
       "chdb_max_bytes_in_join": {

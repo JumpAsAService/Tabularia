@@ -8,6 +8,12 @@ exposes at `/system/info` and in the app's settings menu.
 Development on `main` for the next release. 1.5 is the current line; the long-term support
 line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 
+- **The memory of the external ClickHouse is set from the panel.** **Administration → Settings → ClickHouse** has the
+  memory of a query and of all queries together, from the next run and without a restart. They came from the environment
+  alone, and the only memory in the panel was chDB's, which changes nothing on the server: a flow kept failing for memory
+  whatever was typed there. The form of an additional ClickHouse server now names the two fields too.
+- **chDB is called chDB.** Its box in the settings and its texts said «embedded engines» or «embedded ClickHouse».
+
 ## 1.5.9 «Augustus» — 2026-12-29
 
 Security corrections, a faster and more talkative semantic model, and less waiting on the engines. No migration and no

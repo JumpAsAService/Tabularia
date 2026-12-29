@@ -224,6 +224,7 @@ Container node) or greyed out (an engine that is not configured).
 | Share of the container's memory | `CELERY__MAX_MEMORY_HEADROOM_FRAC` | 0.1 – 0.95 | ↻ worker, documents-worker, preview-worker, maintenance-worker |
 | Memory per process without a limit | `CELERY__MAX_MEMORY_PER_CHILD_FALLBACK_KB` | 100 MiB – 256 GiB | ↻ worker, documents-worker, preview-worker, maintenance-worker |
 | Least memory per process | `CELERY__MAX_MEMORY_PER_CHILD_FLOOR_KB` | 50 MiB – 256 GiB | ↻ worker, documents-worker, preview-worker, maintenance-worker |
+| Most rows of a cross join | `ENGINE_MAX_CROSS_JOIN_ROWS` | 1,000 – 1e+10 | ↻ worker, documents-worker, preview-worker |
 
 **Step cache**
 
@@ -243,15 +244,16 @@ Container node) or greyed out (an engine that is not configured).
 | Valkey memory the cache stops at | `DASHBOARDS__CACHE_VALKEY_BYTES` | 1 MiB – 1 TiB | live |
 | Room of the rows on the bucket | `DASHBOARDS__CACHE_BUCKET_BYTES` | 0 – 100 TiB | live |
 
-**Embedded engines**
+**chDB**
+
+The engine inside the workers. The memory of a ClickHouse server is under **ClickHouse**.
 
 | Setting | Variable | Panel range | Applies |
 |---|---|---|---|
 | Memory of a chDB query | `CHDB_MAX_MEMORY_USAGE` | 128 MiB – 1 TiB | ↻ worker, documents-worker, preview-worker |
-| Aggregations to disk above | `CHDB_MAX_BYTES_BEFORE_EXTERNAL_GROUP_BY` | 0 – 1 TiB | ↻ worker, documents-worker, preview-worker |
-| Sorts to disk above | `CHDB_MAX_BYTES_BEFORE_EXTERNAL_SORT` | 0 – 1 TiB | ↻ worker, documents-worker, preview-worker |
+| Aggregations of chDB to disk above | `CHDB_MAX_BYTES_BEFORE_EXTERNAL_GROUP_BY` | 0 – 1 TiB | ↻ worker, documents-worker, preview-worker |
+| Sorts of chDB to disk above | `CHDB_MAX_BYTES_BEFORE_EXTERNAL_SORT` | 0 – 1 TiB | ↻ worker, documents-worker, preview-worker |
 | Memory of a chDB join | `CHDB_MAX_BYTES_IN_JOIN` | 0 – 1 TiB | ↻ worker, documents-worker, preview-worker |
-| Most rows of a cross join | `ENGINE_MAX_CROSS_JOIN_ROWS` | 1,000 – 1e+10 | ↻ worker, documents-worker, preview-worker |
 
 **Engine API**
 
@@ -338,6 +340,8 @@ Container node) or greyed out (an engine that is not configured).
 | Setting | Variable | Panel range | Applies |
 |---|---|---|---|
 | Threads for scans | `CLICKHOUSE_EXTERNAL__PARQUET_SCAN_MAX_THREADS` | 0 – 64 | live |
+| Memory of a query | `CLICKHOUSE_EXTERNAL__MAX_MEMORY_USAGE` | 0 – 16 TiB | live |
+| Memory of all queries together | `CLICKHOUSE_EXTERNAL__MAX_MEMORY_USAGE_FOR_USER` | 0 – 16 TiB | live |
 | Longest a query can run | `CLICKHOUSE_EXTERNAL__MAX_EXECUTION_TIME` | 0 s – 1 d | live |
 | Copy for the viewer above (rows) | `CLICKHOUSE_EXTERNAL__MATERIALIZE_MIN_ROWS` | 0 – 1,000,000,000 | live |
 | Copy for semantic models above (rows) | `CLICKHOUSE_EXTERNAL__MATERIALIZE_MODEL_MIN_ROWS` | 0 – 1,000,000,000 | live |
@@ -374,6 +378,12 @@ and **Back to the environment** returns to them.
   encrypted in the gateway's database and in Valkey; only the engine's processes decrypt
   it, when they apply it. The panel shows only whether one is set, the audit only that
   it changed. An empty field keeps the current password.
+- **The memory of a query.** «Memory limit exceeded» is a limit, not always the server's: **Memory of a query** and
+  **Memory of all queries together**, in the box **ClickHouse**, apply from the next run. Raise them within what the
+  server has: they do not give it memory. A ClickHouse made by the installer gets its memory from there:
+  **Add a component**, under **For your IT**, or `tabularia-installer add`. A value saved in the panel wins over the
+  installer's: **Back to the environment** returns to it. The boxes **ClickHouse** and **chDB** are two different
+  engines: chDB runs inside the workers, and its memory changes nothing on the server.
 - **Limits and hand-written SQL.** The time and spill limits Tabularia sends with its queries
   can be overridden by a `SETTINGS` clause in hand-written SQL (a dataset or a SQL node; the
   settings that name a file of the server are refused). The only barrier that holds is a set of
@@ -501,7 +511,7 @@ The Viewer's and the editor's CSV downloads stop at 5,000,000 rows by default
 ## Restarts
 
 A setting marked ↻ is read only when a process starts: the gateway's threads and database
-pool, the workers' recycling and memory, the embedded engines' memory, the engine API's
+pool, the workers' recycling and memory, chDB's memory, the engine API's
 threads and preview wait, the scheduler's intervals. Saving it records, for each component
 that reads it, when it changed; the pods of that component started before then still run
 the previous value, and a banner on top of the page lists those components.

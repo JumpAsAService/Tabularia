@@ -229,10 +229,15 @@ def _clean_error(e: Exception, host: str | None = None, port: int | None = None)
     """The ClickHouse server's message (see app.ingest.db_errors): the text of
     `DB::Exception` without the HTTP noise, even when the stream breaks half way.
     Labelled «ClickHouse: …» already: not to be set into another sentence that
-    repeats the database's name."""
+    repeats the database's name. For the memory it says where the limit is changed: it is often Tabularia's
+    own (`memory_guard`), not the server's."""
     from app.ingest.db_errors import describe_db_error
 
-    return describe_db_error(e, "clickhouse", host, port)
+    text = describe_db_error(e, "clickhouse", host, port)
+    return f"{text} {_MEMORY_WHERE}" if "code 241" in text else text
+
+
+_MEMORY_WHERE = "Tabularia's own limits for this engine are in Administration → Settings → ClickHouse."
 
 
 _MAX_STRUCTURE_TEXT = 8000  # characters of an explicit s3() structure, past which the server infers it instead

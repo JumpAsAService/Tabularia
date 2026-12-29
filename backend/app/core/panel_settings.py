@@ -148,6 +148,8 @@ ITEMS: tuple[Item, ...] = (
     Item("dashboards.cache_valkey_bytes", "dashboards", "bytes", 1024**2, 1024**4),
     Item("dashboards.cache_bucket_bytes", "dashboards", "bytes", 0, 100 * 1024**4),
     Item("clickhouse_external.parquet_scan_max_threads", "clickhouse", "threads", 0, 64),
+    Item("clickhouse_external.max_memory_usage", "clickhouse", "bytes", 0, 2**44),
+    Item("clickhouse_external.max_memory_usage_for_user", "clickhouse", "bytes", 0, 2**44),
     Item("clickhouse_external.max_execution_time", "clickhouse", "seconds", 0, 86_400),
     Item("clickhouse_external.materialize_min_rows", "clickhouse", "rows", 0, 1_000_000_000),
     Item("clickhouse_external.materialize_model_min_rows", "clickhouse", "rows", 0, 1_000_000_000),

@@ -4650,8 +4650,8 @@ export default {
         "lead": "The BigQuery engine.",
       },
       "embedded": {
-        "title": "Embedded engines",
-        "lead": "The memory of chDB and the limit of the cross joins, in the workers."
+        "title": "chDB",
+        "lead": "The memory of chDB, the engine that runs inside the workers. It does not concern the ClickHouse server."
       },
       "engine_api": {
         "title": "Engine API",
@@ -4730,6 +4730,14 @@ export default {
       "clickhouse_external_parquet_scan_max_threads": {
         "label": "Threads for scans",
         "help": "The least threads for aggregations, pivots, sorts and joins on files in storage: reading from S3 waits on the network, and more threads hide the wait. It leaves the table view alone and never goes below the server's cores. 0 = ClickHouse decides.",
+      },
+      "clickhouse_external_max_memory_usage": {
+        "label": "Memory of a query",
+        "help": "The memory a single query of Tabularia may take on ClickHouse. Past about half of it the query goes on disk where it can; if that is not enough it stops with the reason. The server must really have it, and the limit of all queries together holds anyway. Applies from the next run. 0 = no limit from Tabularia.",
+      },
+      "clickhouse_external_max_memory_usage_for_user": {
+        "label": "Memory of all queries together",
+        "help": "The same for all of Tabularia's queries running at one time: runs, previews, dashboards. Keep it above the memory of a query and below the server's. Applies from the next run. 0 = no limit.",
       },
       "clickhouse_external_max_execution_time": {
         "label": "Longest a query can run",
@@ -4932,11 +4940,11 @@ export default {
         "help": "Past it the query fails instead of taking the worker's memory. Read when the workers start."
       },
       "chdb_max_bytes_before_external_group_by": {
-        "label": "Aggregations to disk above",
+        "label": "Aggregations of chDB to disk above",
         "help": "Past this memory an aggregation of chDB continues on disk. 0 = never. Read when the workers start."
       },
       "chdb_max_bytes_before_external_sort": {
-        "label": "Sorts to disk above",
+        "label": "Sorts of chDB to disk above",
         "help": "Past this memory a sort of chDB continues on disk. 0 = never. Read when the workers start."
       },
       "chdb_max_bytes_in_join": {

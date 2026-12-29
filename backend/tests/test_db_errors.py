@@ -257,6 +257,19 @@ def test_clickhouse_engine_names_the_server_once():
     assert msg.count("ClickHouse") == 1
 
 
+def test_the_clickhouse_engine_says_where_its_memory_is_changed():
+    from clickhouse_connect.driver.exceptions import DatabaseError
+
+    from app.engine.clickhouse_engine import _clean_error
+
+    e = DatabaseError("Received ClickHouse exception, code: 241, server response: Code: 241. DB::Exception: Query memory "
+                      "limit exceeded: would use 1.29 GiB, maximum: 1.28 GiB. (MEMORY_LIMIT_EXCEEDED)")
+    where = "Administration → Settings → ClickHouse."
+    assert _clean_error(e).endswith(where)
+    # a connection of the user's own is a server Tabularia sets no limit on
+    assert where not in describe_db_error(e, "clickhouse")
+
+
 # guard: the texts WE WRITE for the user are in English (the server's messages stay as
 # the database sends them)
 _ITALIAN = re.compile(

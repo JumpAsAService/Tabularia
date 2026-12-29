@@ -4621,8 +4621,8 @@ export default {
         "lead": "Die BigQuery-Engine.",
       },
       "embedded": {
-        "title": "Eingebettete Engines",
-        "lead": "Der Speicher von chDB und die Grenze der Cross Joins, in den Workern."
+        "title": "chDB",
+        "lead": "Der Speicher von chDB, der Engine, die in den Workern läuft. Den ClickHouse-Server betrifft er nicht."
       },
       "engine_api": {
         "title": "Engine-API",
@@ -4701,6 +4701,14 @@ export default {
       "clickhouse_external_parquet_scan_max_threads": {
         "label": "Threads für Scans",
         "help": "Mindestzahl an Threads für Aggregationen, Pivots, Sortierungen und Joins auf Dateien im Speicher: Lesen aus S3 wartet auf das Netzwerk, und mehr Threads verbergen das Warten. Lässt die Tabellenansicht unberührt und geht nie unter die Kerne des Servers. 0 = ClickHouse entscheidet.",
+      },
+      "clickhouse_external_max_memory_usage": {
+        "label": "Speicher einer Abfrage",
+        "help": "Der Speicher, den eine einzelne Abfrage von Tabularia auf ClickHouse belegen darf. Ab etwa der Hälfte läuft sie auf der Festplatte weiter, wo das geht; reicht das nicht, bricht sie mit Angabe des Grundes ab. Der Server muss ihn wirklich haben, und die Grenze aller Abfragen zusammen gilt trotzdem. Gilt ab dem nächsten Lauf. 0 = keine Grenze von Tabularia.",
+      },
+      "clickhouse_external_max_memory_usage_for_user": {
+        "label": "Speicher aller Abfragen zusammen",
+        "help": "Dasselbe für alle gleichzeitig laufenden Abfragen von Tabularia: Läufe, Vorschauen, Dashboards. Über dem Speicher einer Abfrage und unter dem des Servers halten. Gilt ab dem nächsten Lauf. 0 = keine Grenze.",
       },
       "clickhouse_external_max_execution_time": {
         "label": "Höchstdauer einer Abfrage",
@@ -4903,11 +4911,11 @@ export default {
         "help": "Darüber scheitert die Abfrage, statt den Speicher des Workers zu belegen. Beim Start der Worker gelesen."
       },
       "chdb_max_bytes_before_external_group_by": {
-        "label": "Aggregationen auf Festplatte ab",
+        "label": "chDB-Aggregationen auf Festplatte ab",
         "help": "Ab diesem Speicherverbrauch setzt chDB eine Aggregation auf der Festplatte fort. 0 = nie. Beim Start der Worker gelesen."
       },
       "chdb_max_bytes_before_external_sort": {
-        "label": "Sortierungen auf Festplatte ab",
+        "label": "chDB-Sortierungen auf Festplatte ab",
         "help": "Ab diesem Speicherverbrauch setzt chDB eine Sortierung auf der Festplatte fort. 0 = nie. Beim Start der Worker gelesen."
       },
       "chdb_max_bytes_in_join": {

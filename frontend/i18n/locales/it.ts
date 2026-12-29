@@ -451,7 +451,7 @@ export default {
     "polars": "Motore in-process, lazy e in streaming. Predefinito.",
     "duckdb": "Motore SQL out-of-core (spill su disco): adatto ad aggregazioni e join molto grandi. v1: operazioni di base (le trasformazioni avanzate usano Polars).",
     "chdb": "Motore SQL out-of-core con dialetto ClickHouse (spill su disco). v1: operazioni strutturali (sql/foreach usano Polars o DuckDB).",
-    "chdbOff": "Motore ClickHouse incorporato, non incluso in questa immagine: ricostruisci il backend con WITH_CHDB=true per attivarlo.",
+    "chdbOff": "chDB non è incluso in questa immagine: ricostruisci il backend con WITH_CHDB=true per attivarlo.",
     "clickhouse": "Server ClickHouse esterno (cloud o self-hosted): le trasformazioni girano sul server, non nel worker. Stesse operazioni di chDB.",
     "clickhouseOff": "Server ClickHouse esterno (cloud o self-hosted). Non configurato: imposta CLICKHOUSE_EXTERNAL__HOST.",
     "bigquery": "Google BigQuery (serverless): legge i parquet del bucket GCS come tabelle esterne e calcola sul servizio, a consumo.",

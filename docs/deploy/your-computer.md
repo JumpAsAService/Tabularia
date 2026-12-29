@@ -66,7 +66,8 @@ To be sure that a file is ours, compare it with
    On Windows you may have to restart the computer: then open the installer again, and it goes on from
    where it was.
 3. Give your e-mail, a password, and say whether you want the sample data. Say yes: it comes with a
-   guided tour.
+   guided tour. The small and medium sizes are the ones for a personal computer. For the `massive` one, a
+   billion rows, use a ClickHouse in the cloud or on a server: here the flows on it may stop for memory.
 4. Press **Install**.
 
 **Check:** the page shows the address of Tabularia and the button **Open Tabularia**. Save the address
@@ -74,6 +75,10 @@ among your favourites: on this computer it does not change.
 
 After a restart of the computer, on Windows and on a Mac open Docker Desktop and give it a couple of
 minutes. On Linux Tabularia comes back by itself.
+
+If you added ClickHouse and a flow stops with «memory limit exceeded», give it more memory: open the
+installer, **For your IT**, **Add a component**. Docker must have that memory: on Windows and on a Mac its
+own limit comes first.
 
 ## 3. Share it with your colleagues
 
@@ -101,7 +106,7 @@ keep it private: it has your data and the passwords in it.
 
 1. If you may need your work again, save a copy first.
 2. Open the installer and press **Uninstall**, at the bottom of the page. It asks for the name of the
-   installation, because it deletes all that you and your colleagues have done.
+   installation, because it deletes all that you and your colleagues have done, the sample data too.
 3. Throw away the installer.
 
 Docker stays, with whatever else you keep in it. If you do not need it, remove it as any other program.
