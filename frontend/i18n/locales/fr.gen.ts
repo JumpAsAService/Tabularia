@@ -3171,6 +3171,14 @@ export default {
   "toastHost": {
     "dismiss": "Fermer"
   },
+  "flowOptions": {
+    "title": "Options du flux",
+    "titleOn": "Économiser la mémoire : activé. Options du flux",
+    "saveMemory": "Économiser la mémoire",
+    "saveMemoryHelp": "Les exécutions font une étape lourde à la fois et, si nécessaire, par morceaux. Elles durent plus longtemps, mais se terminent avec moins de mémoire. Les aperçus ne changent pas.",
+    "noEffect": "Sans effet sur {engine}.",
+    "pushNoEffect": "Sans effet si le serveur ClickHouse reçoit les données au lieu de les lire dans le stockage."
+  },
   "toolbar": {
     "unsaved": "Non enregistré",
     "unsavedTitle": "Des modifications ne sont pas encore enregistrées (Ctrl+S enregistre)",

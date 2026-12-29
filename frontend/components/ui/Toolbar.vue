@@ -3,6 +3,7 @@ import BrandMark from '~/components/ui/BrandMark.vue'
 import CopyMark from '~/components/ui/CopyMark.vue'
 import HelpMark from '~/components/ui/HelpMark.vue'
 import FlowCheck from '~/components/ui/FlowCheck.vue'
+import FlowOptions from '~/components/ui/FlowOptions.vue'
 import RunBeacon from '~/components/ui/RunBeacon.vue'
 import type { FlowCheck as Check } from '~/composables/flowOpening'
 import { computed, ref } from 'vue'
@@ -38,6 +39,9 @@ const props = defineProps<{
   engine?: string
   // PRODUCTION engine (scheduled runs); null/equal = no difference to show
   productionEngine?: string | null
+  // the flow's «save memory» option, and whether it may be switched now
+  saveMemory?: boolean
+  optionsLocked?: boolean
   // observer: tries the transformations, does not save, run or upload. The server enforces
   // the same things anyway; here the buttons that would lead to a 403 are removed
   readOnly?: boolean
@@ -83,6 +87,8 @@ const badgeClass = computed(() => {
   return family in ENGINE_LABELS ? family : 'polars'
 })
 const hasProdDiff = computed(() => !!props.productionEngine && props.productionEngine !== (props.engine || 'polars'))
+const flowEngines = computed(() => [props.engine || 'polars', ...(hasProdDiff.value ? [props.productionEngine!] : [])]
+  .map((id) => ({ id, label: labelOf(id) })))
 const engineTitle = computed(() =>
   hasProdDiff.value
     ? t('toolbar.engineTitleProd', { engine: engineLabel.value, prod: labelOf(props.productionEngine) })
@@ -101,6 +107,7 @@ const emit = defineEmits<{
   (e: 'run'): void
   (e: 'save'): void
   (e: 'publish'): void
+  (e: 'update:saveMemory', on: boolean): void
   (e: 'update:flowName', name: string): void
   (e: 'logout'): void
   (e: 'check-again'): void
@@ -142,6 +149,13 @@ const statusIcon = computed(() => {
     >
       <Cpu :size="12" /> {{ engineLabel }}<span v-if="hasProdDiff" class="prod">→ {{ labelOf(productionEngine) }}</span>
     </span>
+    <FlowOptions
+      v-if="!unknown"
+      :save-memory="!!saveMemory"
+      :engines="flowEngines"
+      :read-only="optionsLocked"
+      @update:save-memory="emit('update:saveMemory', $event)"
+    />
 
     <!-- flow name + destination + save -->
     <span v-if="unknown" class="sk flowname-sk" aria-hidden="true" />

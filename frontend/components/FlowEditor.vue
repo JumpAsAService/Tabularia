@@ -8,6 +8,7 @@ import { MiniMap } from '@vue-flow/minimap'
 import { opMeta } from '~/composables/useOpIcons'
 
 import { Table2, BarChart3, FileChartColumn, ClipboardCheck, XCircle, Wand2, Users, Undo2, Redo2, Sparkles, SlidersHorizontal, ShieldAlert, FlaskConical, X, RotateCw, RefreshCw, MoreHorizontal, Plus, Minus, Maximize, Lock, LockOpen, GitBranch, LoaderCircle } from 'lucide-vue-next'
+import { readFlowOptions, writeFlowOptions } from '~/composables/flowOptions'
 import { importMissingResolved, runsDraft } from '~/composables/flowEditorRules'
 import { publishRefusal, rowsAsArrays, ruleSummary, swapSources, MAX_TEST_ROWS } from '~/composables/flowTests'
 import { useAi, type AiStatus } from '~/composables/useAi'
@@ -692,6 +693,9 @@ const flowEngine = ref<string>(route.query.engine ? String(route.query.engine) :
 // PRODUCTION engine (scheduled runs): informative only in the editor (badge); set from
 // the Flows page or from the schedule dialog
 const flowProductionEngine = ref<string | null>(null)
+// the flow's options («save memory»): part of its definition, so of saves and of the history
+const saveMemory = ref(false)
+let otherOptions: Record<string, unknown> = {}
 
 // preview/transform ALWAYS inject the current flow's engine. (`dataApi` alias: avoids the
 // wrappers referencing themselves in the calls' replacements.)
@@ -744,6 +748,7 @@ function serializeCanvas(): string {
       sourceHandle: e.sourceHandle ?? null,
       targetHandle: e.targetHandle ?? null,
     })),
+    options: writeFlowOptions({ saveMemory: saveMemory.value, others: otherOptions }),
   })
 }
 
@@ -920,6 +925,9 @@ function applyDefinition(def: any, keepCounters = false) {
   // Vue Flow wants the parents BEFORE the children in the array
   nodes = [...nodes.filter((n: any) => !n.parentNode), ...nodes.filter((n: any) => n.parentNode)]
   setNodes(nodes)
+  const options = readFlowOptions(def) // none means off: nothing stays of the flow before
+  saveMemory.value = options.saveMemory
+  otherOptions = options.others
   // the SEQUENCE edges (targetHandle seq-in) get a class of their own to tell them apart
   // visually from the DATA flow (now they are all horizontal)
   setEdges((def.edges ?? []).map((e: any) => ({
@@ -1376,6 +1384,8 @@ function applyAssistant(change: { definition: string; touched: string[] }) {
   history.flush() // what the user was doing stays a step of its own
   const existing = new Set(getNodes.value.map((n) => n.id))
   const linked = new Set(getEdges.value.map((e) => e.id))
+  // the assistant does not change the options: they are the canvas's, switched meanwhile or not
+  def.options = writeFlowOptions({ saveMemory: saveMemory.value, others: otherOptions })
   applyDefinition(def, true)
   invalidateColumns()
   invalidateStats()
@@ -4361,6 +4371,7 @@ async function executeRun(publish: PublishSpec | null) {
         input_key: sourceNode.data.parquetKey,
         operations: ops,
         publish,
+        save_memory: saveMemory.value,
       })
       runDialogOpen.value = false // closed ONLY at a successful launch
       setStatus(t('flowEditor.runStarted', { id: launched.id }), 'busy')
@@ -4373,6 +4384,7 @@ async function executeRun(publish: PublishSpec | null) {
         input_key: sourceNode.data.parquetKey,
         output_key: '',
         operations: ops,
+        ...(saveMemory.value ? { save_memory: true } : {}),
       })
       runDialogOpen.value = false
       setStatus(t('flowEditor.taskStarted', { id: res.task_id }), 'busy')
@@ -4501,6 +4513,7 @@ async function emailTestSelected() {
       input_key: sourceNode.data.parquetKey,
       operations: ops,
       email: emailSpecOf(node.data),
+      save_memory: saveMemory.value,
     })
     setStatus(t('flowEditor.emailTestStarted'), 'busy')
     pollRun(launched.id, t('flowEditor.emailTestLabel'))
@@ -4597,6 +4610,7 @@ async function executeOutputRuns() {
           destination,
           email,
           mirror,
+          save_memory: saveMemory.value,
         })
         setStatus(`${label}: ${t('flowEditor.outputRunStarted', { id: launched.id })}`, 'busy')
         void following(() => pollRun(launched.id, label, node.id))
@@ -4698,6 +4712,9 @@ async function pollTask(id: string) {
       :project-id="projectId"
       :engine="flowEngine"
       :production-engine="flowProductionEngine"
+      :save-memory="saveMemory"
+      :options-locked="observerOnly || gitManaged || opening !== 'ready'"
+      @update:save-memory="saveMemory = $event"
       :read-only="observerOnly"
       @upload="onUpload"
       @add-op="addOperation"

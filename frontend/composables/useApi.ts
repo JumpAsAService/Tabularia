@@ -291,6 +291,7 @@ export function useApi() {
       output_key: string
       operations: Operation[]
       engine?: string
+      save_memory?: boolean // sent only when true
     }): Promise<TaskResponse> {
       return await apiFetch<TaskResponse>('/tasks/transform-data', { method: 'POST', body })
     },

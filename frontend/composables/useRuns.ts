@@ -135,6 +135,8 @@ interface RunBody {
   email?: EmailSpec | null
   // the S3 copy of a published datasource (the Output node's «copy» option)
   mirror?: MirrorSpec | null
+  // the canvas's «save memory», sent with false too: it wins over the saved flow's
+  save_memory?: boolean
 }
 
 export function useRuns() {

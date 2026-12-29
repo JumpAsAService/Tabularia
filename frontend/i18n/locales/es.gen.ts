@@ -3171,6 +3171,14 @@ export default {
   "toastHost": {
     "dismiss": "Cerrar"
   },
+  "flowOptions": {
+    "title": "Opciones del flujo",
+    "titleOn": "Ahorrar memoria: activado. Opciones del flujo",
+    "saveMemory": "Ahorrar memoria",
+    "saveMemoryHelp": "Las ejecuciones hacen un paso pesado a la vez y, donde hace falta, por partes. Tardan más, pero terminan con menos memoria. Las vistas previas no cambian.",
+    "noEffect": "No tiene efecto en {engine}.",
+    "pushNoEffect": "No tiene efecto si el servidor ClickHouse recibe los datos en lugar de leerlos del almacenamiento."
+  },
   "toolbar": {
     "unsaved": "Sin guardar",
     "unsavedTitle": "Hay cambios aún sin guardar (Ctrl+S guarda)",

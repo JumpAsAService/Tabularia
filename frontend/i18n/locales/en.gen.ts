@@ -3200,6 +3200,14 @@ export default {
   "toastHost": {
     "dismiss": "Dismiss"
   },
+  "flowOptions": {
+    "title": "Flow options",
+    "titleOn": "Flow options: save memory is on",
+    "saveMemory": "Save memory",
+    "saveMemoryHelp": "Runs do one heavy step at a time and, where needed, in pieces. They take longer, but finish with less memory. Previews do not change.",
+    "noEffect": "It has no effect on {engine}.",
+    "pushNoEffect": "It has no effect when the ClickHouse server is sent the data instead of reading it from the storage."
+  },
   "toolbar": {
     "unsaved": "Unsaved",
     "unsavedTitle": "There are changes not saved yet (Ctrl+S saves)",

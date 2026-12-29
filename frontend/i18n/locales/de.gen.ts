@@ -3171,6 +3171,14 @@ export default {
   "toastHost": {
     "dismiss": "Schließen"
   },
+  "flowOptions": {
+    "title": "Flow-Optionen",
+    "titleOn": "Flow-Optionen: Speicher sparen ist aktiv",
+    "saveMemory": "Speicher sparen",
+    "saveMemoryHelp": "Ausführungen erledigen einen schweren Schritt nach dem anderen und, wo nötig, in Teilen. Sie dauern länger, werden aber mit weniger Speicher fertig. Die Vorschau ändert sich nicht.",
+    "noEffect": "Bei {engine} ohne Wirkung.",
+    "pushNoEffect": "Ohne Wirkung, wenn der ClickHouse-Server die Daten zugeschickt bekommt, statt sie aus dem Speicher zu lesen."
+  },
   "toolbar": {
     "unsaved": "Nicht gespeichert",
     "unsavedTitle": "Es gibt noch nicht gespeicherte Änderungen (Strg+S speichert)",
