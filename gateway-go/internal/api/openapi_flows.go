@@ -123,6 +123,10 @@ func init() {
 			apidocs.Err(409, "The flow was never published, or it is already queued or running"),
 		},
 	})
+	for _, path := range []string{"/flows/{flow_id}/runs", "/flows/{flow_id}/email-test"} {
+		docPatch(apidocs.Patch{Method: "POST", Path: path,
+			Description: "`save_memory` (boolean, optional) in the body wins over the flow's «Save memory» option; left out, the saved draft's is used."})
+	}
 	docRoutes(
 		apidocs.Op{
 			Method: "GET", Path: "/flows/{flow_id}/export", Tag: "flows", Summary: "Export Flow",

@@ -116,7 +116,8 @@ func (d *Deps) launchFlowRunTo(ctx context.Context, user *auth.User, flow *jobFl
 	if scriptDest != nil {
 		o.ScriptDestination = &runlaunch.ScriptDestination{Payload: scriptDest, Summary: deref(scriptSummary)}
 	}
-	f := &runlaunch.Flow{ID: flow.ID, ProjectID: flow.ProjectID, Name: flow.Name, Engine: flow.Engine, ProductionEngine: flow.ProductionEngine}
+	f := &runlaunch.Flow{ID: flow.ID, ProjectID: flow.ProjectID, Name: flow.Name, Engine: flow.Engine, ProductionEngine: flow.ProductionEngine,
+		SaveMemory: runlaunch.SaveMemoryOf(flow.Definition)}
 	id, ref, err := runlaunch.LaunchFlowRun(ctx, d.flowEnv(), user, f, v.(*pyd.ModelValue), o)
 	if ref != nil {
 		return 0, refusalOf(ref)

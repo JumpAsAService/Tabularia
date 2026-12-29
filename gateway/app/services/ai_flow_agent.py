@@ -111,6 +111,7 @@ class FlowDraft:
                 raise ValueError("every node needs a text id")
         self.nodes: list[dict] = [dict(n) for n in nodes]
         self.edges: list[dict] = [dict(e) for e in edges if isinstance(e, dict)]
+        self.options = definition.get("options")  # the flow's own settings: kept as they are
         self.touched: list[str] = []  # nodes added or changed in this turn, in order
         # the editor's counters: an id it has handed out (and maybe taken back with
         # Undo or a delete) is never handed out again
@@ -126,7 +127,8 @@ class FlowDraft:
         return self._text() != self._original
 
     def definition(self) -> dict:
-        return {"nodes": self.nodes, "edges": self.edges}
+        kept = {"options": self.options} if self.options else {}
+        return {"nodes": self.nodes, "edges": self.edges, **kept}
 
     def settings_changed(self) -> list[dict]:
         """Every setting of a hypothesis test, a model or a Predict step that was on the canvas when the turn began and

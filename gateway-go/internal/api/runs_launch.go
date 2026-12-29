@@ -23,6 +23,11 @@ func init() {
 	})
 }
 
+// runMemory is RunCreate's optional `save_memory`, declared here because the generated
+// models are the Python gateway's: given, it wins over the flow's saved option (the editor
+// runs its canvas, saved or not).
+var runMemory = pyd.NewModel("RunCreate", pyd.F("save_memory", pyd.Optional(pyd.Bool())).Default(nil))
+
 // flowEnv is what a flow's run is launched with.
 func (d *Deps) flowEnv() runlaunch.FlowEnv {
 	return runlaunch.FlowEnv{DB: d.DB, Engine: d.Engine, Bucket: d.Config.EngineBucket, Log: d.Log}
@@ -37,6 +42,11 @@ func launchRun(d *Deps, emailTest bool) authedFunc {
 		fv := ps.Path("flow_id", r.PathValue("flow_id"), pyd.Int())
 		body := ps.Body(bodyOf(r), gatewaymodels.RunCreate)
 		if !validated(w, &ps) {
+			return
+		}
+		var mps pyd.Params
+		memory := mps.Body(bodyOf(r), runMemory)
+		if !validated(w, &mps) {
 			return
 		}
 		q := d.req(w, r, p)
@@ -61,7 +71,11 @@ func launchRun(d *Deps, emailTest bool) authedFunc {
 			}
 			opts.DryRunTo = to
 		}
-		flow := &runlaunch.Flow{ID: f.ID, ProjectID: f.ProjectID, Name: f.Name, Engine: f.Engine, ProductionEngine: f.ProductionEngine}
+		flow := &runlaunch.Flow{ID: f.ID, ProjectID: f.ProjectID, Name: f.Name, Engine: f.Engine, ProductionEngine: f.ProductionEngine,
+			SaveMemory: runlaunch.SaveMemoryOf(f.Definition)}
+		if on, given := memory.Get("save_memory").(bool); given {
+			flow.SaveMemory = on
+		}
 		runID, ref, err := runlaunch.LaunchFlowRun(q.ctx, d.flowEnv(), &p.User, flow, body, opts)
 		if err != nil {
 			launchErr(d, w, err)

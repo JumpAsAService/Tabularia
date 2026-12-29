@@ -1624,3 +1624,10 @@ def test_only_a_tool_s_exhausted_retries_are_told_as_such():
     assert ai_routes._refused_too_often(UnexpectedModelBehavior("Received empty model response"), "flow") is None
     told = ai_routes._refused_too_often(UnexpectedModelBehavior("Tool 'query_datasource' exceeded max retries count of 3. Consider…"), "assistant")
     assert "«Query a datasource»" in told  # the chat's tools have a title: the name the steps show
+
+
+def test_the_draft_keeps_the_flows_options():
+    definition = {"nodes": [{"id": "op-1", "type": "operation"}], "edges": [], "options": {"save_memory": True}}
+    draft = FlowDraft(definition)
+    assert draft.definition() == definition and not draft.changed()
+    assert FlowDraft({"nodes": [], "edges": []}).definition() == {"nodes": [], "edges": []}

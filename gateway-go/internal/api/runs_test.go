@@ -15,6 +15,18 @@ func TestRunHelpers(t *testing.T) {
 	if got := friendlyError(strp("PostgreSQL: out of memory"), nil); *got != "PostgreSQL: out of memory" {
 		t.Errorf("database message: %s", *got)
 	}
+	if got := runError("flow", strp("Out of Memory Error"), nil); *got != oomMessage+" "+saveMemoryHint {
+		t.Errorf("a flow out of memory: %s", *got)
+	}
+	if got := runError("flow", strp(engineTold[0]+": killed"), nil); *got != engineTold[0]+": killed "+saveMemoryHint {
+		t.Errorf("a flow whose worker is gone: %s", *got)
+	}
+	if got := runError("ingest", strp("Out of Memory Error"), nil); *got != oomMessage {
+		t.Errorf("an import out of memory: %s", *got)
+	}
+	if got := runError("flow", strp("column not found"), nil); *got != "column not found" || runError("flow", nil, nil) != nil {
+		t.Error("another error is left as it is")
+	}
 	if got := emailNotSent(strp(`{"to": ["a@x.it"], "ok": null}`)); got == nil ||
 		*got != `{"to": ["a@x.it"], "ok": false, "error": "not sent: the run did not succeed"}` {
 		t.Errorf("email not sent: %v", got)

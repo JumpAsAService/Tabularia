@@ -51,6 +51,7 @@ const (
 	neverQueued              = "The run was never queued on the engine: the gateway stopped while launching it. Launch it again."
 	revokedByAdministrator   = "Job stopped (revoked by an administrator)"
 	oomMessage               = "The run was stopped: its worker process was killed, most often because it ran out of available memory. Reduce the data (filter/limit) or simplify the flow; if it needs more memory, raise the workers' limit (worker.resources.limits.memory in the Helm chart, WORKER_MEM_LIMIT with Compose). A worker stopped meanwhile (an upgrade, a drained node) ends a run the same way: run it again."
+	saveMemoryHint           = "«Save memory», in the flow's options, makes a run finish with less memory, in more time."
 	webhookPayloadMaxErrorLn = 1000
 )
 
@@ -96,6 +97,16 @@ func friendlyError(e, detail *string) *string {
 		}
 	}
 	return e
+}
+
+// runError is what a failed run says of itself: friendlyError, and for a flow's run stopped by its memory the option
+// that helps. The worker says it itself in the errors that come from its engine (engine/pieces.py).
+func runError(kind string, e, detail *string) *string {
+	f := friendlyError(e, detail)
+	if f == nil || kind != "flow" || *f != oomMessage && !strings.HasPrefix(*f, engineTold[0]) {
+		return f
+	}
+	return strp(*f + " " + saveMemoryHint)
 }
 
 func deref(s *string) string {
@@ -432,7 +443,7 @@ func (q *request) reconcile(run *runRow, progress progressOf) (*runRow, error) {
 			values = append(values, col{"notes", *n})
 		}
 	} else {
-		f := friendlyError(errText, errDetail)
+		f := runError(run.Kind, errText, errDetail)
 		values = append(values, col{"error", runes(deref(f), 2000)})
 		var detail any
 		if errDetail != nil && *errDetail != "" {

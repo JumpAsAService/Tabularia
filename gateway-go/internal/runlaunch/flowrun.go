@@ -33,6 +33,20 @@ type Flow struct {
 	ID, ProjectID    int64
 	Name, Engine     string
 	ProductionEngine *string
+	// SaveMemory: its runs prefer finishing to being fast (docs/specs/save-memory.md)
+	SaveMemory bool
+}
+
+// SaveMemoryOf is `options.save_memory` of a flow's definition; false for anything else.
+func SaveMemoryOf(definition string) bool {
+	v, err := pyjson.Loads(definition)
+	if err != nil {
+		return false
+	}
+	d, _ := v.(pyjson.Object)
+	options, _ := d.Value("options").(pyjson.Object)
+	on, _ := options.Value("save_memory").(bool)
+	return on
 }
 
 // FlowEnv is what a flow's run is launched with.
@@ -740,6 +754,10 @@ func LaunchFlowRun(ctx context.Context, env FlowEnv, user *auth.User, f *Flow, b
 		}
 		if publishParts != nil {
 			task = append(task, pyjson.KV{Key: "publish_parts", Value: publishParts})
+		}
+		// only when on: a worker of the previous version would refuse the argument
+		if f.SaveMemory {
+			task = append(task, pyjson.KV{Key: "save_memory", Value: true})
 		}
 		return SubmitTask(ctx, env.Engine, "/tasks/transform-data", task)
 	}
