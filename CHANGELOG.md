@@ -8,6 +8,11 @@ exposes at `/system/info` and in the app's settings menu.
 Development on `main` for the next release. 1.5 is the current line; the long-term support
 line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 
+## 1.5.10 «Augustus» — 2026-12-29
+
+Runs that end with little memory on DuckDB and on an external ClickHouse, and an option for the flows that need even
+less. No migration and no new setting; the chart is 2.13.3.
+
 - **The memory of the external ClickHouse is set from the panel.** **Administration → Settings → ClickHouse** has the
   memory of a query and of all queries together, from the next run and without a restart. They came from the environment
   alone, and the only memory in the panel was chDB's, which changes nothing on the server: a flow kept failing for memory
