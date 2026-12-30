@@ -8,6 +8,11 @@ exposes at `/system/info` and in the app's settings menu.
 Development on `main` for the next release. 1.5 is the current line; the long-term support
 line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 
+## 1.5.11 «Augustus» — 2026-12-30
+
+The number of workers and the memory of each set from the panel, and runs with several joins that no longer run out of
+memory on a machine with many cores. No migration; the chart is 2.14.0.
+
 - **A run on DuckDB with more than one join no longer fails for the cores of its machine.** The threads of a join followed
   the cores, and its memory does not grow with them: «Cost to Serve by Channel», in the sample data at the size «robust»,
   ended with «Out of Memory» on 16 threads in a worker of 7.8 GB with two processes, every time. A run now has the

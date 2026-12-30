@@ -279,6 +279,15 @@ runs the deploy; the product changes are in `CHANGELOG.md`.
      writer holds a row group in memory outside DuckDB's limit, some 20 bytes a cell, so up to about
      200 MB.
    - **Images:** the usual five change; `tabularia-stream` is still not published.
+   **New in 1.5.11:** no migration (chart 2.14.0). The new variables are set by the chart. Going back to
+   1.5.10 needs nothing, unless Administration → Workers has set numbers: give them back to the chart there
+   first. Only with `adminScaling.enabled`:
+   - **Rights:** the orchestrator gets a Role in the release's namespace to list the pods and change their
+     resources. Whoever runs the upgrade must be allowed to create it.
+   - **Number of workers:** the chart no longer writes `replicas` in the worker Deployments without an
+     autoscaler. A number given with `kubectl scale` goes back to the panel's, or to `replicaCount`.
+   - **Memory of a worker from the panel:** it needs Kubernetes 1.34 or later. The most it may give is
+     `panelMaxMemory` of each worker: set it to what your nodes can hold.
    **New in 1.5.10:** no migration and no new variable (chart 2.13.3, where only the images change). The
    memory of the external ClickHouse typed in the panel (Administration → Settings → ClickHouse) now wins
    over the environment's. Turn on «Save memory» in a flow once every worker runs the new image: an older
