@@ -50,6 +50,14 @@ MIN_MEMORY_PER_THREAD_MB = 125
 # with 12 million, written out, gave up with 16 threads and with 12; it took 26 s with 8 and 19 s with 6 or 4, which
 # spill less. Sorts, aggregations and distinct rows ended with 16
 MEMORY_PER_JOINING_THREAD_MB = 350
+# The same for a run, which computes the whole join and writes it. Two joins in a row, of 42 million rows with 42 and
+# with 12 million, then a count of distinct orders («Cost to Serve by Channel» of the sample data) ended with 5 threads
+# in 2,615 MB, 4 in 2,144, 2 in 1,865 and 1 in 1,376; they gave up with 8 in 2,832, 6 in 2,144, 3 in 1,865, 2 in 1,376.
+# So much for the joins whatever the threads, and so much for each. With 4 or 8 threads they took the same 13 s
+MEMORY_OF_A_RUNS_JOINS_MB = 1100
+MEMORY_PER_THREAD_OF_A_RUNS_JOINS_MB = 300
+# a small join in a small process is not made to wait for one thread; a large one there is for «Save memory»
+MIN_THREADS_OF_A_RUNS_JOINS = 2
 # the share of the pod's /tmp DuckDB may spill into: the sources a run downloads and the
 # files it writes are there too, and past the emptyDir's sizeLimit the kubelet evicts
 # the pod at once (every task of it lost)
@@ -160,13 +168,23 @@ def limits(con) -> tuple[int, int]:
     return int(float(number) * _UNITS[unit.removesuffix("B").removesuffix("ytes")] / 2**20), int(threads)
 
 
-def joining(con) -> None:
-    """Called when a join is added to the connection's chain: no more threads than the memory allows a join,
-    never fewer than the CPUs' share."""
+def joining_threads(memory_mb: int, cpus: int, run: bool, joins: int = 1) -> int:
+    """The most threads a chain with `joins` joins is given. A preview keeps the CPUs' share at least; a run does not:
+    the share grows with the machine's cores and its memory does not (12 threads in 3 GB, on 24 cores)."""
+    by_memory = memory_mb // MEMORY_PER_JOINING_THREAD_MB
+    if not run:
+        return max(cpus, by_memory)
+    if joins > 1:
+        by_memory = min(by_memory, (memory_mb - MEMORY_OF_A_RUNS_JOINS_MB) // MEMORY_PER_THREAD_OF_A_RUNS_JOINS_MB)
+    return max(MIN_THREADS_OF_A_RUNS_JOINS, by_memory)
+
+
+def joining(con, run: bool = False, joins: int = 1) -> None:
+    """Called when a join is added to the connection's chain: no more threads than the memory allows. `joins`: how
+    many the chain computes together, with this one."""
     memory_mb, cpus = budget()
-    now = limits(con)[1]
-    threads = max(cpus, memory_mb // MEMORY_PER_JOINING_THREAD_MB)
-    if threads < now:
+    threads = joining_threads(memory_mb, cpus, run, joins)
+    if threads < limits(con)[1]:
         con.execute(f"SET threads = {threads}")
         con.execute(f"SET memory_limit = '{within(memory_mb, threads)}MiB'")
 

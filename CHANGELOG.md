@@ -8,6 +8,13 @@ exposes at `/system/info` and in the app's settings menu.
 Development on `main` for the next release. 1.5 is the current line; the long-term support
 line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
 
+- **A run on DuckDB with more than one join no longer fails for the cores of its machine.** The threads of a join followed
+  the cores, and its memory does not grow with them: «Cost to Serve by Channel», in the sample data at the size «robust»,
+  ended with «Out of Memory» on 16 threads in a worker of 7.8 GB with two processes, every time. A run now has the
+  threads that fit in its memory, whatever the cores: the same flow ends in 13 seconds, on 16, 24 and 32 threads, and
+  down to a worker of 5.4 GB. A single large join in a worker of 4 GB takes longer (30 seconds, from 23). Previews are
+  as they were.
+
 ## 1.5.10 «Augustus» — 2026-12-29
 
 Runs that end with little memory on DuckDB and on an external ClickHouse, and an option for the flows that need even

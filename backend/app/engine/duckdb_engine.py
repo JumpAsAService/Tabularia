@@ -110,6 +110,7 @@ class DuckContext:
         # this connection, and these are the tables still to be read
         self.saves_memory = False
         self.held: list[str] = []
+        self.joins = 0  # of this chain so far, its right sides' included
         self._last_held: tuple[Any, str] | None = None
         # where `apply` is in its chain: whether the rows have an order, and whether the step is to hand it on
         self.in_order = self.keep_order = False

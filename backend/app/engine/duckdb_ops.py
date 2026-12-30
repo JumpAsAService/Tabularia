@@ -492,7 +492,9 @@ _JOIN_KW = {"inner": "INNER JOIN", "left": "LEFT JOIN", "right": "RIGHT JOIN", "
 @_register("join")
 def op_join(rel, params, a, ctx):
     right = ctx.build_right(_require(params, "right"))
-    duckdb_budget.joining(ctx.con)
+    ctx.joins += 1
+    # one that saves memory computes a join at a time
+    duckdb_budget.joining(ctx.con, run=ctx.preview_limit is None, joins=1 if ctx.saves_memory else ctx.joins)
     how = params.get("how", "inner")
     ln, rn = ctx.register(rel), ctx.register(right)
     lcols, rcols = list(rel.columns), list(right.columns)

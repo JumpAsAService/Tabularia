@@ -93,6 +93,36 @@ def test_only_a_connection_that_reads_remotely_gets_them_and_only_where_reads_ar
     assert threads(remote) == 4
 
 
+# the measures of «Cost to Serve by Channel» at robust's size: (memory of the process, threads it ended with, gave up with)
+@pytest.mark.parametrize("memory, ended, gave_up", [(2912, 8, 10), (2832, 5, 8), (2615, 5, 8), (2144, 4, 6), (1865, 2, 3)])
+def test_a_run_with_a_join_has_the_threads_that_fit_whatever_the_cores(memory, ended, gave_up):
+    for cpus in (1, 4, 8, 12, 64):
+        assert duckdb_budget.joining_threads(memory, cpus, run=True, joins=2) <= ended < gave_up
+    assert duckdb_budget.joining_threads(256, 8, run=True) == duckdb_budget.MIN_THREADS_OF_A_RUNS_JOINS
+    assert duckdb_budget.joining_threads(memory, 64, run=True) <= 8  # one of 42 million rows with 12 gave up with 12
+    # a preview keeps the CPUs' share
+    assert duckdb_budget.joining_threads(1376, 8, run=False) == 8
+
+
+@pytest.mark.parametrize("joins, saves, threads", [(1, False, 8), (2, False, 5), (2, True, 8)])
+def test_a_run_and_a_preview_with_joins_ask_for_their_own_threads(storage, sales, monkeypatch, joins, saves, threads):
+    """On 24 cores a worker of 8 GB with two processes gave each 12 threads in 3 GB, and two joins gave up."""
+    monkeypatch.setattr(duckdb_budget, "budget", lambda: (2832, 12))
+    seen, real = [], duckdb_budget.joining
+
+    def joining(con, **how):
+        real(con, **how)
+        seen.append((how["run"], duckdb_budget.limits(con)[1]))
+
+    monkeypatch.setattr(duckdb_budget, "joining", joining)
+    right = {"source": sales.model_dump(), "operations": [{"type": "select", "params": {"columns": ["id"]}}]}
+    chain = [{"type": "join", "params": {"how": "inner", "on": ["id"], "right": right}}] * joins
+    _engine(storage).run(sales, chain, DataSource(bucket=sales.bucket, key="out/joined.parquet"), use_cache=False, save_memory=saves)
+    assert seen[-1] == (True, threads)
+    _engine(storage).preview(sales, chain, limit=5, use_cache=False)
+    assert seen[-1] == (False, 12)
+
+
 def test_what_duckdb_takes_beyond_its_limit_is_left_out_of_it(monkeypatch):
     """With the limit at the process's whole share a join of 42 million rows was killed in 1 GB."""
     import duckdb
