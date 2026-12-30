@@ -20,6 +20,10 @@ const NoScalingToken = "The gateway has no service account token: is adminScalin
 // (application/merge-patch+json), the answer is always JSON, and a missing token says so
 // in kube_scaling's words.
 func ScalingCall(ctx context.Context, k scriptcfg.Kubernetes, method, path string, body any) (any, error) {
+	return scalingCall(ctx, k, method, path, "application/merge-patch+json", body)
+}
+
+func scalingCall(ctx context.Context, k scriptcfg.Kubernetes, method, path, patch string, body any) (any, error) {
 	raw, err := os.ReadFile(k.TokenFile) // read at every call: the kubelet rotates it
 	token := ""
 	if err == nil {
@@ -43,7 +47,7 @@ func ScalingCall(ctx context.Context, k scriptcfg.Kubernetes, method, path strin
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
-		req.Header.Set("Content-Type", "application/merge-patch+json")
+		req.Header.Set("Content-Type", patch)
 	}
 	client := &http.Client{Timeout: time.Duration(k.TimeoutSeconds * float64(time.Second)), Transport: transport(k.CAFile)}
 	res, err := client.Do(req)

@@ -239,26 +239,47 @@ grace period. Prefer letting the queue drain over aggressive scale-in.
 ### Scaling from the admin panel
 
 Admin → Workers shows every worker, its busy processes, its memory and the tasks
-waiting, and lets an administrator change two things:
+waiting, and lets an administrator change three things:
 
 - **Processes per worker**, for every kind of worker. Each worker
   resizes its own pool within seconds, on any installation: it grows at once and
-  shrinks only by idle processes, so no task is interrupted. The pod's memory
-  limit stays the chart's: give the pods room for the most processes you allow.
-- **Minimum and maximum pods**, on Kubernetes only, with `adminScaling.enabled`
-  and an autoscaler on the workers (`autoscaling.enabled`, CPU HPA or KEDA).
+  shrinks only by idle processes, so no task is interrupted.
+- **How many pods**, on Kubernetes only, with `adminScaling.enabled`: their number, or
+  the minimum and the maximum where the workers have an autoscaler
+  (`autoscaling.enabled`, CPU HPA or KEDA).
+- **The memory of each pod**, on Kubernetes 1.34 or later, with `adminScaling.enabled`.
+  The running pods take it within seconds and without a restart, and share it among
+  their processes. The kubelet refuses a limit below what a pod is using: the pod keeps
+  the memory it has, and the panel says it is still adjusting, until it uses less.
+
+The panel cannot go above `autoscaling.panelMaxReplicas` pods nor `panelMaxMemory` each:
+that is your budget per Deployment. An HPA, like a plain number, keeps at least one pod;
+KEDA may go to zero. The memory never goes below 1 GiB, nor below what the pods request:
+**the requests stay the chart's**, so the scheduler does not know of a limit raised from the
+panel, and it is up to you that the nodes can hold it. On a cluster of one node,
+`adminScaling.machineMemory` lets the panel compare the sum of the workers with it.
 
 With `adminScaling.enabled`, the gateway's and the orchestrator's service accounts
-(`<release>-tabularia-scaler`, `<release>-tabularia-orchestrator`) may `get` the worker Deployments
-and `get`/`patch` the autoscalers of the run, documents and preview workers, named one by one — nothing else, in this
-namespace only. The panel cannot set a maximum above `autoscaling.panelMaxReplicas`:
-that is your budget per Deployment. An HPA keeps at least one pod; KEDA may go to
-zero.
+(`<release>-tabularia-scaler`, `<release>-tabularia-orchestrator`) may, in this namespace only:
 
-The bounds set from the panel are kept: the orchestrator puts them back within a
-minute when the cluster has others, so a `helm upgrade` does not silently undo an
-administrator's choice. Removing them from the panel hands them back to the chart
-at the next upgrade. With GitOps, tell the controller to ignore those two fields,
+- `get` the worker Deployments, and `get`/`patch` the autoscalers and the `scale` of the run,
+  documents and preview workers, named one by one. `scale` holds the number of pods and
+  nothing else;
+- the orchestrator's alone, which answers nobody from outside: `list` the pods and
+  `patch` their `resize`, which takes the resources of a pod and ignores everything else.
+
+Neither may change a Deployment or a pod: that would mean running any image.
+
+What is set from the panel is kept: the orchestrator puts it back within
+20 seconds when the cluster has something else, so a `helm upgrade` does not silently undo an
+administrator's choice, and gives new pods their memory (they are born with the chart's).
+Removing the bounds of an autoscaler from the panel hands them back to the chart
+at the next upgrade; the number of pods and the memory go back to the chart's at once.
+Without an autoscaler the chart does not write `replicas` in those Deployments: the orchestrator
+gives them `replicaCount`, or the panel's number, so a `kubectl scale` by hand does not last. Before turning `adminScaling` off again, give the
+numbers back to the chart from the panel: Helm stops on a number that another manager holds.
+
+With GitOps, tell the controller to ignore the two bounds of the autoscalers,
 or it and the gateway will keep undoing each other. For Argo CD:
 
 ```yaml

@@ -249,8 +249,8 @@ with documents), `preview` (the previews of the editor and the Viewer) and `main
   arguments. **«Stop»** interrupts a job and is written to the audit log.
 - **Workers** (a section of **Administration**) shows the processes of each worker and
   changes how many there are, within seconds and without restarts; on Kubernetes, with
-  `adminScaling.enabled` and the workers' autoscaling on, also the minimum and maximum
-  pods of the run, documents and preview workers.
+  `adminScaling.enabled`, also the number of pods of the run, documents and preview workers
+  (the minimum and maximum, with autoscaling on) and the memory of each.
 - **Cluster** shows, on Kubernetes, the pods of Tabularia and of its users' code, their
   state and restarts, CPU and memory against their limits (with metrics-server in the
   cluster) and the warning events. On Docker Compose the page says it has nothing to show.

@@ -644,9 +644,10 @@ Then: [Quickstart](#quickstart) · [How it works](#how-it-works) · [Sample data
 - **Settings from the panel.** About a hundred settings of the gateway, the engine and the
   Kubernetes features changed in **Administration → Settings**, most live, the others
   rolled out pod by pod; every change audited. [Settings from the panel](docs/engine-settings.md)
-- **Worker autoscaling bounds from the panel** (Kubernetes). **Administration → Workers**
-  changes the minimum and maximum of the workers' autoscalers: Helm `adminScaling.enabled: true`.
-  [Configuration](docs/configuration.md#worker-autoscaling-from-the-panel-kubernetes)
+- **Workers from the panel** (Kubernetes). **Administration → Workers** changes how many
+  worker pods there are, or the bounds of their autoscaler, and the memory of each, without
+  restarting them: Helm `adminScaling.enabled: true`.
+  [Configuration](docs/configuration.md#worker-pods-from-the-panel-kubernetes)
 - **Monitoring.** Prometheus metrics, health checks, a Grafana dashboard, and the
   Performance, Queue and Cluster pages in the interface. [Monitoring](docs/integrations/monitoring.md)
   ```promql

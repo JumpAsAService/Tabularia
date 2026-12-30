@@ -242,9 +242,9 @@ prefixes = ["MONITORING"]
 [[section]]
 id = "gateway-kubernetes"
 component = "gateway"
-title = "Worker autoscaling from the panel (Kubernetes)"
+title = "Worker pods from the panel (Kubernetes)"
 prefixes = ["KUBERNETES"]
-intro = "Lets an administrator change the minimum and maximum number of worker pods from Administration → Workers. Off unless `KUBERNETES__SCALING` is true; the chart sets the whole block, and a service account allowed to read the two worker Deployments and change their autoscalers, with `adminScaling.enabled` ([Deploying on Kubernetes](deploy/kubernetes.md))."
+intro = "Lets an administrator change the number of worker pods (the minimum and the maximum, where they have an autoscaler) and the memory of each from Administration → Workers. Off unless `KUBERNETES__SCALING` is true; the chart sets the whole block, and the service accounts it takes, with `adminScaling.enabled` ([Deploying on Kubernetes](deploy/kubernetes.md))."
 
 [[section]]
 id = "gateway-scripts"
@@ -854,7 +854,7 @@ text = "Turns Administration → Cluster on: the pods of Tabularia and of its us
 helm = "`clusterView.enabled` (on by default)"
 
 [var.KUBERNETES__SCALING]
-text = "Turns the panel's autoscaling bounds on."
+text = "Lets the panel change the number of the workers' pods and their memory."
 helm = "`adminScaling.enabled`"
 
 [var.KUBERNETES__API_URL]
@@ -944,6 +944,62 @@ helm = "set by the chart with `adminScaling.enabled`"
 [var.KUBERNETES__PREVIEW_WORKER_MAX_REPLICAS]
 text = "The highest maximum of preview-worker pods the panel may set."
 helm = "`previewWorker.autoscaling.panelMaxReplicas` (or `maxReplicas`)"
+
+[var.KUBERNETES__RUN_WORKER_REPLICAS]
+text = "How many run-worker pods there are when they have no autoscaler and the panel sets no number. 0 = not said: they are left as they are."
+helm = "`worker.replicaCount`"
+go = "gateway-go/internal/config/config_jobs.go"
+section = "gateway-kubernetes"
+type = "integer, ≥ 0"
+default = "`0`"
+
+[var.KUBERNETES__RUN_WORKER_MAX_MEMORY]
+text = "The most memory the panel may give a run-worker pod, as a Kubernetes quantity."
+helm = "`worker.panelMaxMemory`"
+go = "gateway-go/internal/config/config_jobs.go"
+section = "gateway-kubernetes"
+type = "string"
+default = "`32Gi`"
+
+[var.KUBERNETES__DOCUMENTS_WORKER_REPLICAS]
+text = "How many documents-worker pods there are when they have no autoscaler and the panel sets no number. 0 = not said: they are left as they are."
+helm = "`documentsWorker.replicaCount`"
+go = "gateway-go/internal/config/config_jobs.go"
+section = "gateway-kubernetes"
+type = "integer, ≥ 0"
+default = "`0`"
+
+[var.KUBERNETES__DOCUMENTS_WORKER_MAX_MEMORY]
+text = "The most memory the panel may give a documents-worker pod, as a Kubernetes quantity."
+helm = "`documentsWorker.panelMaxMemory`"
+go = "gateway-go/internal/config/config_jobs.go"
+section = "gateway-kubernetes"
+type = "string"
+default = "`16Gi`"
+
+[var.KUBERNETES__PREVIEW_WORKER_REPLICAS]
+text = "How many preview-worker pods there are when they have no autoscaler and the panel sets no number. 0 = not said: they are left as they are."
+helm = "`previewWorker.replicaCount`"
+go = "gateway-go/internal/config/config_jobs.go"
+section = "gateway-kubernetes"
+type = "integer, ≥ 0"
+default = "`0`"
+
+[var.KUBERNETES__PREVIEW_WORKER_MAX_MEMORY]
+text = "The most memory the panel may give a preview-worker pod, as a Kubernetes quantity."
+helm = "`previewWorker.panelMaxMemory`"
+go = "gateway-go/internal/config/config_jobs.go"
+section = "gateway-kubernetes"
+type = "string"
+default = "`16Gi`"
+
+[var.KUBERNETES__MACHINE_MEMORY]
+text = "The memory of the machine all the workers share, as a Kubernetes quantity, on a cluster of one node: the panel says when the workers together may ask for more. Empty = not said."
+helm = "`adminScaling.machineMemory`"
+go = "gateway-go/internal/config/config_jobs.go"
+section = "gateway-kubernetes"
+type = "string"
+default = "empty"
 
 [var.KUBERNETES__TIMEOUT_SECONDS]
 text = "Timeout of the calls to the Kubernetes API."

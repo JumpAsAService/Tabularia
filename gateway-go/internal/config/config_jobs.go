@@ -71,7 +71,14 @@ type KubeJobsConfig struct {
 	DocumentsWorkerDeployment   string
 	DocumentsWorkerAutoscaler   string
 	DocumentsWorkerMaxReplicas  int64
-	MaintenanceWorkerDeployment string  // no autoscaler: one pod
+	MaintenanceWorkerDeployment string // no autoscaler: one pod
+	RunWorkerReplicas           int64  // the chart's own, without an autoscaler; 0 = not said
+	PreviewWorkerReplicas       int64
+	DocumentsWorkerReplicas     int64
+	RunWorkerMaxMemory          string // the most the panel may give a pod, a Kubernetes quantity
+	PreviewWorkerMaxMemory      string
+	DocumentsWorkerMaxMemory    string
+	MachineMemory               string  // what the workers share, where they are on one machine; empty = not said
 	Timeout                     float64 // kubernetes.timeout_seconds
 	Rollout                     bool
 	Release                     string
@@ -147,6 +154,13 @@ func loadKubeJobs(r *reader) KubeJobsConfig {
 		DocumentsWorkerAutoscaler:   r.str("KUBERNETES__DOCUMENTS_WORKER_AUTOSCALER", ""),
 		DocumentsWorkerMaxReplicas:  int64(r.integer("KUBERNETES__DOCUMENTS_WORKER_MAX_REPLICAS", 6, 1, 0)),
 		MaintenanceWorkerDeployment: r.str("KUBERNETES__MAINTENANCE_WORKER_DEPLOYMENT", ""),
+		RunWorkerReplicas:           int64(r.integer("KUBERNETES__RUN_WORKER_REPLICAS", 0, 0, -1)),
+		PreviewWorkerReplicas:       int64(r.integer("KUBERNETES__PREVIEW_WORKER_REPLICAS", 0, 0, -1)),
+		DocumentsWorkerReplicas:     int64(r.integer("KUBERNETES__DOCUMENTS_WORKER_REPLICAS", 0, 0, -1)),
+		RunWorkerMaxMemory:          r.str("KUBERNETES__RUN_WORKER_MAX_MEMORY", "32Gi"),
+		PreviewWorkerMaxMemory:      r.str("KUBERNETES__PREVIEW_WORKER_MAX_MEMORY", "16Gi"),
+		DocumentsWorkerMaxMemory:    r.str("KUBERNETES__DOCUMENTS_WORKER_MAX_MEMORY", "16Gi"),
+		MachineMemory:               r.str("KUBERNETES__MACHINE_MEMORY", ""),
 		Timeout:                     r.float("KUBERNETES__TIMEOUT_SECONDS", 10),
 		Rollout:                     r.boolean("KUBERNETES__ROLLOUT", false),
 		Release:                     r.str("KUBERNETES__RELEASE", ""),

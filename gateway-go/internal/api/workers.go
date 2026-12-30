@@ -203,7 +203,7 @@ func workersState(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.Princ
 				list = append(list, out)
 			}
 		}
-		scaling, err := workerScaling(ctx, d, kind, full)
+		scaling, memory, err := workerScaling(ctx, d, kind, full)
 		if err != nil {
 			fail500(d, w, "workers: the cluster", err)
 			return
@@ -218,7 +218,7 @@ func workersState(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.Princ
 			{Key: "concurrency", Value: pyjson.Object{{Key: "key", Value: key}, {Key: "min", Value: min}, {Key: "max", Value: max},
 				{Key: "value", Value: value}, {Key: "applied", Value: applied}, {Key: "updated_at", Value: at}, {Key: "updated_by", Value: by}}},
 			{Key: "workers", Value: list},
-			{Key: "scaling", Value: scaling},
+			{Key: "scaling", Value: scaling}, {Key: "memory", Value: memory.py()},
 		})
 	}
 	tick, _ := live.Get("tick_seconds")
@@ -235,6 +235,7 @@ func workersState(d *Deps, w http.ResponseWriter, r *http.Request, p *auth.Princ
 		{Key: "concurrency_editable", Value: full && d.Panel.FromPanel() && !fromToken},
 		{Key: "scaling_editable", Value: full && kube.FromEnv().Scaling && !fromToken},
 		{Key: "panel_enabled", Value: d.Panel.FromPanel()}, {Key: "tick_seconds", Value: tickOut},
+		{Key: "machine_memory", Value: machineMemory(d)},
 	})
 }
 

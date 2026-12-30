@@ -110,6 +110,23 @@ def test_more_processes_get_a_smaller_memory_share_each(monkeypatch):
     assert worker_pool.per_process_kb(2) == 2 * worker_pool.per_process_kb(4)
 
 
+def test_a_worker_given_more_memory_while_it_runs_shares_it_out(monkeypatch):
+    # Administration → Workers resizes the pod in place: same processes, another limit
+    from app.core import config
+    from app.engine import duckdb_budget
+
+    limit = [4 * 1024**3]
+    monkeypatch.setattr(config, "cgroup_mem_limit_bytes", lambda: limit[0])
+    monkeypatch.setattr(duckdb_budget, "processes", lambda: 2)
+    c = Consumer(processes=2)
+    resize(c, 2)
+    before, (memory, _) = c.pool._pool._max_memory_per_child, duckdb_budget.budget()
+    limit[0] *= 2
+    assert resize(c, 2) == 2 and c.prefetch == []  # no process comes or goes
+    assert c.pool._pool._max_memory_per_child == 2 * before
+    assert duckdb_budget.budget()[0] == 2 * memory + duckdb_budget.PROCESS_OVERHEAD_MB
+
+
 def test_the_state_says_what_the_panel_shows():
     c = Consumer(processes=2, busy=0, queues=("preview",), name="celery@p1")
     s = state(c, "preview", 2, 100.0)

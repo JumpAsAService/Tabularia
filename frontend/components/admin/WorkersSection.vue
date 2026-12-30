@@ -2,18 +2,20 @@
 // Workers (Admin panel): who runs flows, documents, previews and the upkeep, how busy they are,
 // and how big. The processes per worker are engine settings: every worker resizes
 // its pool within seconds, growing at once and shrinking only by idle processes.
-// On Kubernetes the minimum and maximum pods of each kind go to their autoscaler
-// (only with adminScaling in the chart); on compose the panel says how to scale.
+// On Kubernetes (only with adminScaling in the chart) how many pods of each kind, or the
+// minimum and maximum of their autoscaler, and the memory of each; on compose the panel
+// says how to scale.
 // The observer sees everything and changes nothing.
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Cpu, Eye, FileText, LoaderCircle, Play, RotateCcw, Server, Wrench } from 'lucide-vue-next'
+import { Cpu, Eye, FileText, LoaderCircle, MemoryStick, Play, RotateCcw, Server, Wrench } from 'lucide-vue-next'
 import { errMessage } from '~/composables/useApi'
 import { useFormat } from '~/composables/useFormat'
-import { useEngineSettings } from '~/composables/useEngineSettings'
+import { GIB, useEngineSettings } from '~/composables/useEngineSettings'
 import {
   useWorkers, type ScalingError, type WorkerGroup, type WorkerKind, type WorkersState, type WorkerState,
 } from '~/composables/useWorkers'
+import { boundsInGib, gibToBytes, memoryAdjusting, memoryTarget, memoryTogether } from '~/composables/workerMemory'
 
 const emit = defineEmits<{ (e: 'count', n: number): void }>()
 
@@ -33,12 +35,13 @@ const state = ref<WorkersState | null>(null)
 const error = ref('')
 const loading = ref(true)
 const stale = ref(false) // the last refresh failed: what is shown is older
-const saving = ref('') // "<kind>-processes" | "<kind>-pods" while it saves
+const saving = ref('') // "<kind>-processes" | "<kind>-pods" | "<kind>-memory" while it saves
 // what is typed in the fields, per kind: a string, a half-typed field is not a number
 const processes = ref<Record<string, string>>({})
 const podsMin = ref<Record<string, string>>({})
 const podsMax = ref<Record<string, string>>({})
 const refusals = ref<Record<string, ScalingError>>({})
+const memory = ref<Record<string, string>>({}) // GiB
 let timer: ReturnType<typeof setInterval> | null = null
 
 async function load(quiet = false) {
@@ -141,6 +144,13 @@ async function saveProcesses(g: WorkerGroup, value: number | null) {
 
 // ── pods (Kubernetes) ───────────────────────────────────────────────────────
 
+// without an autoscaler there is one number: the two bounds are the same
+const fixedPods = (g: WorkerGroup) => g.scaling.mode === 'kubernetes' && !g.scaling.autoscaler && g.kind !== 'maintenance'
+const podsDraft = (g: WorkerGroup) => podsMin.value[g.kind] ?? String(g.scaling.replicas ?? '')
+function typePods(g: WorkerGroup, n: string) {
+  podsMin.value = { ...podsMin.value, [g.kind]: n }
+  podsMax.value = { ...podsMax.value, [g.kind]: n }
+}
 const minDraft = (g: WorkerGroup) => podsMin.value[g.kind] ?? String(g.scaling.min ?? '')
 const maxDraft = (g: WorkerGroup) => podsMax.value[g.kind] ?? String(g.scaling.max ?? '')
 const asInt = (s: string) => (/^\d+$/.test(s.trim()) ? Number(s.trim()) : null)
@@ -163,7 +173,8 @@ const scalingError = (e: ScalingError) => t(`workers.pods.errors.${e.code}`, { l
 const podsChanged = (g: WorkerGroup) => {
   const low = asInt(minDraft(g))
   const hi = asInt(maxDraft(g))
-  return low !== null && hi !== null && (low !== g.scaling.min || hi !== g.scaling.max)
+  if (low === null || hi === null) return false
+  return fixedPods(g) ? hi !== g.scaling.replicas : low !== g.scaling.min || hi !== g.scaling.max
 }
 
 function forgetPods(kind: WorkerKind) {
@@ -183,7 +194,7 @@ async function savePods(g: WorkerGroup) {
   try {
     state.value = await api.scale(g.kind, low, hi)
     forgetPods(g.kind)
-    toast.success(t('workers.pods.saved'))
+    toast.success(t(fixedPods(g) ? 'workers.pods.savedNumber' : 'workers.pods.saved'))
   } catch (e: any) {
     const errors: ScalingError[] | undefined = e?.data?.detail?.errors
     if (errors?.length) refusals.value = { ...refusals.value, [g.kind]: errors[0] }
@@ -198,13 +209,59 @@ async function releasePods(g: WorkerGroup) {
   try {
     state.value = await api.release(g.kind)
     forgetPods(g.kind)
-    toast.success(t('workers.pods.released'))
+    toast.success(t(fixedPods(g) ? 'workers.pods.releasedNumber' : 'workers.pods.released'))
   } catch (e) {
     toast.error(errMessage(e))
   } finally {
     saving.value = ''
   }
 }
+
+// ── memory of each pod (Kubernetes) ─────────────────────────────────────────
+
+const gib = (n: number | null) => (n == null ? '' : fmt.number(n / GIB, 2))
+const memoryDraft = (g: WorkerGroup) => memory.value[g.kind] ?? gib(memoryTarget(g))
+const memoryRange = (g: WorkerGroup) => {
+  const { floor, ceiling } = boundsInGib(g.memory!.floor, g.memory!.ceiling)
+  return { floor: fmt.number(floor, 2), ceiling: fmt.number(ceiling, 2) }
+}
+const typedMemory = (g: WorkerGroup) => (g.kind in memory.value ? gibToBytes(memory.value[g.kind]) : null)
+function memoryProblem(g: WorkerGroup): string {
+  if (!(g.kind in memory.value)) return ''
+  const n = typedMemory(g)
+  return n === null || n < g.memory!.floor || n > g.memory!.ceiling ? t('workers.memory.invalid', memoryRange(g)) : ''
+}
+const memoryChanged = (g: WorkerGroup) =>
+  !memoryProblem(g) && typedMemory(g) !== null && typedMemory(g) !== gibToBytes(gib(memoryTarget(g)))
+
+async function saveMemory(g: WorkerGroup, bytes: number | null) {
+  saving.value = `${g.kind}-memory`
+  try {
+    state.value = bytes === null ? await api.resetMemory(g.kind) : await api.setMemory(g.kind, bytes)
+    const { [g.kind]: _gone, ...rest } = memory.value
+    memory.value = rest
+    toast.success(t(bytes === null ? 'workers.memory.resetDone' : 'workers.memory.saved'))
+  } catch (e: any) {
+    toast.error(e?.data?.detail?.errors?.length ? t('workers.memory.invalid', memoryRange(g)) : errMessage(e))
+  } finally {
+    saving.value = ''
+  }
+}
+
+// what all the workers may take together, with what is typed: a machine is easily promised twice
+const together = computed((): { text: string, low: boolean } | null => {
+  const s = state.value
+  if (!s?.groups.some((g) => g.memory)) return null
+  const typed = Object.fromEntries(s.groups.map((g) => [g.kind, {
+    pods: podsProblem(g) || !podsChanged(g) ? null : asInt(fixedPods(g) ? podsDraft(g) : maxDraft(g)),
+    bytes: g.memory && memoryChanged(g) ? typedMemory(g) : null,
+  }]))
+  const sum = memoryTogether(s.groups, typed)
+  if (!sum) return null
+  const low = s.machine_memory != null && sum.total > s.machine_memory && sum.ours
+  const key = low ? 'tooMuch' : s.machine_memory != null ? 'togetherOf' : 'together'
+  return { text: t(`workers.memory.${key}`, { total: bytes(sum.total), machine: bytes(s.machine_memory) }), low }
+})
 
 const autoscalerLabel = (g: WorkerGroup) =>
   t(g.scaling.autoscaler === 'scaledobject' ? 'workers.pods.keda' : 'workers.pods.hpa', { queue: g.queue })
@@ -219,6 +276,7 @@ const groups = computed(() => state.value?.groups ?? [])
     <p v-else-if="state && !state.concurrency_editable" class="note">{{ $t('workers.readOnly') }}</p>
     <p v-if="state && !state.workers_known" class="note" role="status">{{ $t('workers.unknown') }}</p>
     <p v-if="stale" class="note" role="status">{{ $t('workers.stale') }}</p>
+    <p v-if="together" class="note" :class="{ warning: together.low }" role="status">{{ together.text }}</p>
   </div>
 
   <p v-if="loading" class="muted small"><LoaderCircle :size="13" class="spin" /> {{ $t('workers.loading') }}</p>
@@ -303,7 +361,8 @@ const groups = computed(() => state.value?.groups ?? [])
       <!-- pods -->
       <div class="item">
         <div class="description">
-          <span class="name"><Server :size="13" class="icon" /> {{ $t('workers.pods.title') }}</span>
+          <label v-if="fixedPods(g) && !g.scaling.error" :for="`pods-${g.kind}`" class="name"><Server :size="13" class="icon" /> {{ $t('workers.pods.number') }}</label>
+          <span v-else class="name"><Server :size="13" class="icon" /> {{ $t('workers.pods.title') }}</span>
           <p v-if="g.kind === 'maintenance'" class="help">{{ $t('workers.pods.one') }}</p>
           <p v-else-if="g.scaling.mode === 'none' && g.scaling.on_kubernetes" class="help">{{ $t('workers.pods.chart') }}</p>
           <template v-else-if="g.scaling.mode === 'none'">
@@ -312,9 +371,9 @@ const groups = computed(() => state.value?.groups ?? [])
           </template>
           <template v-else>
             <p v-if="g.scaling.error" class="help warning" role="alert">{{ g.scaling.error }}</p>
-            <p v-else-if="!g.scaling.autoscaler" class="help">{{ $t('workers.pods.noAutoscaler', { replicas: g.scaling.replicas ?? '—' }) }}</p>
             <template v-else>
-              <p class="help">{{ autoscalerLabel(g) }} · {{ $t('workers.pods.help') }}</p>
+              <p v-if="fixedPods(g)" class="help">{{ $t('workers.pods.numberHelp') }}</p>
+              <p v-else class="help">{{ autoscalerLabel(g) }} · {{ $t('workers.pods.help') }}</p>
               <p class="meta">
                 {{ $t('workers.pods.status', { ready: g.scaling.ready ?? 0, current: g.scaling.current ?? 0 }) }}
                 <template v-if="g.scaling.desired != null"> · {{ $t('workers.pods.desired', { n: g.scaling.desired }) }}</template>
@@ -325,37 +384,54 @@ const groups = computed(() => state.value?.groups ?? [])
             </template>
           </template>
         </div>
-        <div v-if="g.scaling.mode === 'kubernetes' && g.scaling.autoscaler && !g.scaling.error" class="value">
+        <div v-if="g.scaling.mode === 'kubernetes' && g.kind !== 'maintenance' && !g.scaling.error" class="value">
           <div class="controls">
-            <div class="field narrow" :class="{ invalid: !!podsProblem(g) }">
+            <div v-if="fixedPods(g)" class="field" :class="{ changed: podsChanged(g) && !podsProblem(g), invalid: !!podsProblem(g) }">
               <input
-                :id="`pod-min-${g.kind}`"
+                :id="`pods-${g.kind}`"
                 type="text"
                 inputmode="numeric"
                 autocomplete="off"
-                :value="minDraft(g)"
+                :value="podsDraft(g)"
                 :disabled="!state.scaling_editable || !!saving"
-                :aria-label="$t('workers.pods.min')"
                 :aria-invalid="!!podsProblem(g)"
-                @input="podsMin = { ...podsMin, [g.kind]: ($event.target as HTMLInputElement).value }"
-              />
-              <span class="unit">{{ $t('workers.pods.minShort') }}</span>
-            </div>
-            <div class="field narrow" :class="{ invalid: !!podsProblem(g) }">
-              <input
-                :id="`pod-max-${g.kind}`"
-                type="text"
-                inputmode="numeric"
-                autocomplete="off"
-                :value="maxDraft(g)"
-                :disabled="!state.scaling_editable || !!saving"
-                :aria-label="$t('workers.pods.max')"
-                :aria-invalid="!!podsProblem(g)"
-                @input="podsMax = { ...podsMax, [g.kind]: ($event.target as HTMLInputElement).value }"
+                :aria-describedby="`pods-${g.kind}-range`"
+                @input="typePods(g, ($event.target as HTMLInputElement).value)"
                 @keydown.enter="podsChanged(g) && savePods(g)"
               />
-              <span class="unit">{{ $t('workers.pods.maxShort') }}</span>
+              <span class="unit">{{ $t('workers.pods.unit') }}</span>
             </div>
+            <template v-else>
+              <div class="field narrow" :class="{ invalid: !!podsProblem(g) }">
+                <input
+                  :id="`pod-min-${g.kind}`"
+                  type="text"
+                  inputmode="numeric"
+                  autocomplete="off"
+                  :value="minDraft(g)"
+                  :disabled="!state.scaling_editable || !!saving"
+                  :aria-label="$t('workers.pods.min')"
+                  :aria-invalid="!!podsProblem(g)"
+                  @input="podsMin = { ...podsMin, [g.kind]: ($event.target as HTMLInputElement).value }"
+                />
+                <span class="unit">{{ $t('workers.pods.minShort') }}</span>
+              </div>
+              <div class="field narrow" :class="{ invalid: !!podsProblem(g) }">
+                <input
+                  :id="`pod-max-${g.kind}`"
+                  type="text"
+                  inputmode="numeric"
+                  autocomplete="off"
+                  :value="maxDraft(g)"
+                  :disabled="!state.scaling_editable || !!saving"
+                  :aria-label="$t('workers.pods.max')"
+                  :aria-invalid="!!podsProblem(g)"
+                  @input="podsMax = { ...podsMax, [g.kind]: ($event.target as HTMLInputElement).value }"
+                  @keydown.enter="podsChanged(g) && savePods(g)"
+                />
+                <span class="unit">{{ $t('workers.pods.maxShort') }}</span>
+              </div>
+            </template>
             <button
               v-if="state.scaling_editable"
               type="button"
@@ -366,7 +442,7 @@ const groups = computed(() => state.value?.groups ?? [])
               <LoaderCircle v-if="saving === `${g.kind}-pods`" :size="13" class="spin" /> {{ $t('workers.apply') }}
             </button>
           </div>
-          <p class="range">{{ $t('workers.pods.range', { floor: g.scaling.floor ?? 1, ceiling: g.scaling.ceiling ?? '—' }) }}</p>
+          <p :id="`pods-${g.kind}-range`" class="range">{{ $t('workers.pods.range', { floor: g.scaling.floor ?? 1, ceiling: g.scaling.ceiling ?? '—' }) }}</p>
           <p v-if="podsProblem(g)" class="error" role="alert">{{ podsProblem(g) }}</p>
           <div class="status">
             <span v-if="g.scaling.saved" class="chip from-panel" :title="$t('workers.pods.keptHint')">{{ $t('workers.fromPanel') }}</span>
@@ -375,10 +451,67 @@ const groups = computed(() => state.value?.groups ?? [])
               type="button"
               class="back"
               :disabled="!!saving"
-              :title="$t('workers.pods.releaseHint')"
+              :title="$t(fixedPods(g) ? 'workers.pods.releaseNumberHint' : 'workers.pods.releaseHint')"
               @click="releasePods(g)"
             >
               <RotateCcw :size="12" /> {{ $t('workers.pods.release') }}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- memory of each pod -->
+      <div v-if="g.memory" class="item">
+        <div class="description">
+          <label :for="`memory-${g.kind}`" class="name"><MemoryStick :size="13" class="icon" /> {{ $t('workers.memory.label') }}</label>
+          <p class="help">{{ $t(g.memory.resizable ? 'workers.memory.help' : 'workers.memory.notResizable') }}</p>
+          <p class="meta">
+            {{ g.memory.chart != null ? $t('workers.memory.chart', { value: `${gib(g.memory.chart)} GiB` }) : $t('workers.memory.noChart') }}
+            <template v-if="g.memory.value != null && g.memory.updated_by">
+              · {{ $t('workers.setBy', { who: g.memory.updated_by, when: fmt.ago(g.memory.updated_at) }) }}
+            </template>
+          </p>
+        </div>
+        <div class="value">
+          <div class="controls">
+            <div class="field" :class="{ changed: memoryChanged(g), invalid: !!memoryProblem(g) }">
+              <input
+                :id="`memory-${g.kind}`"
+                type="text"
+                inputmode="decimal"
+                autocomplete="off"
+                :value="memoryDraft(g)"
+                :disabled="!state.scaling_editable || !g.memory.resizable || !!saving"
+                :aria-invalid="!!memoryProblem(g)"
+                :aria-describedby="`memory-${g.kind}-range`"
+                @input="memory = { ...memory, [g.kind]: ($event.target as HTMLInputElement).value }"
+                @keydown.enter="memoryChanged(g) && saveMemory(g, typedMemory(g))"
+              />
+              <span class="unit">GiB</span>
+            </div>
+            <button
+              v-if="state.scaling_editable && g.memory.resizable"
+              type="button"
+              class="primary"
+              :disabled="!memoryChanged(g) || !!saving"
+              @click="saveMemory(g, typedMemory(g))"
+            >
+              <LoaderCircle v-if="saving === `${g.kind}-memory`" :size="13" class="spin" /> {{ $t('workers.apply') }}
+            </button>
+          </div>
+          <p :id="`memory-${g.kind}-range`" class="range">{{ $t('workers.memory.range', memoryRange(g)) }}</p>
+          <p v-if="memoryProblem(g)" class="error" role="alert">{{ memoryProblem(g) }}</p>
+          <div class="status">
+            <span v-if="g.memory.value != null" class="chip from-panel">{{ $t('workers.fromPanel') }}</span>
+            <span v-if="memoryAdjusting(g)" class="chip adjusting" :title="$t('workers.memory.adjustingHint')">{{ $t('workers.memory.adjusting') }}</span>
+            <button
+              v-if="state.scaling_editable && g.memory.value != null"
+              type="button"
+              class="back"
+              :disabled="!!saving"
+              @click="saveMemory(g, null)"
+            >
+              <RotateCcw :size="12" /> {{ $t('workers.memory.reset') }}
             </button>
           </div>
         </div>

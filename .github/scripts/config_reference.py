@@ -357,15 +357,15 @@ def go_variables(root: Path, texts: dict, variables: dict[str, Variable], errors
             errors.append(f"[var.{name}] says the Go file {path_} reads it, and there is no such file")
         elif f'"{name}"' not in source.read_text(encoding="utf-8"):
             errors.append(f"[var.{name}] says {path_} reads it, and the file no longer names it")
-        elif name in variables:
+        elif name in variables and variables[name].readers != {"helm"}:
             errors.append(f"[var.{name}] has go = \"{path_}\" but the Python code has the variable too: drop `go`")
         elif not note.get("type") or not note.get("section"):
             errors.append(f"[var.{name}] is read by Go only: it needs `type` and `section`")
         else:
-            var = Variable(name, order=len(variables))
+            # the chart may name it already
+            var = variables.setdefault(name, Variable(name, order=len(variables)))
             var.readers.add("gateway")
             var.type = note["type"]
-            variables[name] = var
 
 
 def collect(root: Path, texts: dict | None = None) -> Found:

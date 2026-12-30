@@ -79,3 +79,30 @@ func TestTheLimitOfConcurrentModelBuilds(t *testing.T) {
 		}
 	}
 }
+
+// What the chart writes for the workers' pods when the panel may change them.
+func TestTheWorkersPodsAsTheChartWritesThem(t *testing.T) {
+	vars := map[string]string{"APP__ROLE": "orchestrator", "SECURITY__FERNET_KEY": "k"}
+	c, err := Load(env(vars))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k := c.Jobs.Kube; k.RunWorkerReplicas != 0 || k.RunWorkerMaxMemory != "32Gi" || k.PreviewWorkerMaxMemory != "16Gi" || k.MachineMemory != "" {
+		t.Errorf("defaults %+v", k)
+	}
+	vars["KUBERNETES__MACHINE_MEMORY"] = "24576Mi"
+	for kind, n := range map[string]string{"RUN": "2", "DOCUMENTS": "3", "PREVIEW": "0"} {
+		vars["KUBERNETES__"+kind+"_WORKER_REPLICAS"], vars["KUBERNETES__"+kind+"_WORKER_MAX_MEMORY"] = n, n+"Gi"
+	}
+	if c, err = Load(env(vars)); err != nil {
+		t.Fatal(err)
+	}
+	if k := c.Jobs.Kube; k.RunWorkerReplicas != 2 || k.DocumentsWorkerReplicas != 3 || k.PreviewWorkerReplicas != 0 ||
+		k.RunWorkerMaxMemory != "2Gi" || k.DocumentsWorkerMaxMemory != "3Gi" || k.MachineMemory != "24576Mi" {
+		t.Errorf("%+v", k)
+	}
+	vars["KUBERNETES__RUN_WORKER_REPLICAS"] = "-1"
+	if _, err := Load(env(vars)); err == nil || !strings.Contains(err.Error(), "KUBERNETES__RUN_WORKER_REPLICAS") {
+		t.Errorf("-1 accepted: %v", err)
+	}
+}

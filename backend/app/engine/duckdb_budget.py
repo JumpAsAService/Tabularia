@@ -109,7 +109,7 @@ def processes() -> int:
 
 
 @lru_cache(maxsize=8)
-def _budget_for(processes: int) -> tuple[int, int]:
+def _budget_for(processes: int, container: int | None) -> tuple[int, int]:
     from app.tasks.worker_pool import per_process_kb
 
     memory_mb = max(MIN_MEMORY_MB, per_process_kb(processes) // 1024 - PROCESS_OVERHEAD_MB)
@@ -117,8 +117,11 @@ def _budget_for(processes: int) -> tuple[int, int]:
 
 
 def budget() -> tuple[int, int]:
-    """(memory in MiB, threads) for one connection of this process."""
-    return _budget_for(processes())
+    """(memory in MiB, threads) for one connection of this process. Worked out again when the
+    container's limit changes: Administration → Workers changes it under a running worker."""
+    from app.core.config import cgroup_mem_limit_bytes
+
+    return _budget_for(processes(), cgroup_mem_limit_bytes())
 
 
 def quantity_bytes(text: str) -> int | None:

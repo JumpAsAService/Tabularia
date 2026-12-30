@@ -57,14 +57,17 @@ def per_process_kb(processes: int) -> int:
 def resize(consumer: Any, target: int) -> int:
     """Brings the consumer's pool toward `target` processes and returns the size it
     reached. The processes started from now on recycle at the memory share of the
-    new size; those already running keep theirs until they recycle."""
+    new size, and of the container's limit as it is now (the panel changes that too, under
+    a running worker); those already running keep theirs until they recycle."""
     pool = consumer.pool
     current = pool.num_processes
-    if target == current or not (hasattr(pool, "grow") and hasattr(pool, "shrink")):
-        return current  # at its size, or a pool that cannot resize (--pool=solo, threads)
+    if not (hasattr(pool, "grow") and hasattr(pool, "shrink")):
+        return current  # a pool that cannot resize (--pool=solo, threads)
     inner = getattr(pool, "_pool", None)
     if inner is not None and hasattr(inner, "_max_memory_per_child"):
         inner._max_memory_per_child = per_process_kb(target)
+    if target == current:
+        return current
     if target > current:
         pool.grow(target - current)
     else:

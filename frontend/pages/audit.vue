@@ -240,6 +240,8 @@ const ACTION_META = computed<Record<string, { icon: any; color: string; label: s
     'backup.download': { icon: Download, color: u.danger, label: t('audit.backupDownloadAction') },
     'workers.scaling_update': { icon: Server, color: u.accent, label: t('audit.workersScalingUpdateAction') },
     'workers.scaling_reset': { icon: Server, color: u.muted, label: t('audit.workersScalingResetAction') },
+    'workers.memory_update': { icon: Server, color: u.accent, label: t('audit.workersMemoryUpdateAction') },
+    'workers.memory_reset': { icon: Server, color: u.muted, label: t('audit.workersMemoryResetAction') },
     'scripting.storage_update': { icon: Code2, color: u.accent, label: t('audit.scriptingStorageUpdateAction') },
     'scripting.storage_test': { icon: Code2, color: u.muted, label: t('audit.scriptingStorageTestAction') },
     'scripting.environment_create': { icon: Code2, color: u.accent, label: t('audit.scriptingEnvCreateAction') },

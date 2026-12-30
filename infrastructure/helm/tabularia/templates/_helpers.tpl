@@ -162,9 +162,11 @@ spec:
   strategy:
     type: Recreate
   {{- else }}
-  {{- if not $cfg.autoscaling.enabled }}
+  {{- if and (not $cfg.autoscaling.enabled) (not (and $root.Values.adminScaling.enabled $cfg.replicaCount)) }}
   replicas: {{ $cfg.replicaCount }}
   {{- end }}
+  {{- /* with adminScaling the orchestrator gives the number, replicaCount or the panel's
+  (tabularia.scalingEnv): written here too, an upgrade would put the chart's back, or stop on it */}}
   {{- end }}
   selector:
     matchLabels:
@@ -286,8 +288,8 @@ spec:
 {{/*
 Admin → Workers on Kubernetes (adminScaling.enabled): where the gateway finds the
 worker Deployments, their autoscalers (none, a CPU HPA or a KEDA ScaledObject, by
-the same name) and the highest maxReplicas the panel may set for each. The maintenance
-worker is one pod: the panel only shows it.
+the same name), the number of pods without one, and the most pods and memory the panel may
+set for each. The maintenance worker is one pod: the panel only shows it.
 */}}
 {{- define "tabularia.scalingEnv" -}}
 {{- $full := include "tabularia.fullname" . -}}
@@ -302,6 +304,16 @@ worker is one pod: the panel only shows it.
   value: {{ ternary (printf "%s/%s" (ternary "scaledobject" "hpa" (dig "keda" "enabled" false $a)) $name) "" (and $a.enabled true) | quote }}
 - name: KUBERNETES__{{ upper $kind }}_WORKER_MAX_REPLICAS
   value: {{ $a.panelMaxReplicas | default $a.maxReplicas | quote }}
+- name: KUBERNETES__{{ upper $kind }}_WORKER_REPLICAS
+  value: {{ $v.cfg.replicaCount | quote }}
+{{- with $v.cfg.panelMaxMemory }}
+- name: KUBERNETES__{{ upper $kind }}_WORKER_MAX_MEMORY
+  value: {{ . | quote }}
+{{- end }}
+{{- end }}
+{{- with .Values.adminScaling.machineMemory }}
+- name: KUBERNETES__MACHINE_MEMORY
+  value: {{ . | quote }}
 {{- end }}
 - name: KUBERNETES__MAINTENANCE_WORKER_DEPLOYMENT
   value: {{ printf "%s-maintenance-worker" $full | quote }}

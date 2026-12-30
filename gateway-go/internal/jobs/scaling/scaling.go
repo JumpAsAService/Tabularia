@@ -1,7 +1,9 @@
 // Package scaling is services/kube_scaling.py reapply_loop: on Kubernetes, the workers'
-// autoscaling bounds set from Admin → Workers (the table worker_scaling) put back every
-// minute where the cluster has others (a helm upgrade, a hand edit). It returns at once
-// where KUBERNETES__SCALING is off.
+// autoscaling bounds set from Admin → Workers (the table worker_scaling) put back where the
+// cluster has others (a helm upgrade, a hand edit); without an autoscaler the number of pods,
+// the panel's or the chart's; and the memory of each pod (gateway_settings, the keys of
+// api.WorkerMemoryKey), as new pods are born with the chart's. It returns at once where
+// KUBERNETES__SCALING is off.
 //
 // One process at a time: the transaction's advisory lock 7402119, asked once (whoever is
 // saving the bounds holds it and applies them), as the Python loop asks it.
@@ -26,7 +28,7 @@ import (
 )
 
 const (
-	reapplyEvery = 60 * time.Second // REAPPLY_EVERY
+	reapplyEvery = 20 * time.Second // a new pod has the chart's memory until then
 	lockKey      = 7_402_119        // LOCK
 )
 
@@ -97,40 +99,78 @@ func (s *scaling) oneRound(ctx context.Context) (int64, error) {
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
+	memory, err := api.SavedWorkerMemory(ctx, tx)
+	if err != nil {
+		return 0, err
+	}
 	var fixed int64
+	var failed []error // a kind that cannot be put back does not keep the others waiting
 	k := s.kubeAPI()
-	for _, r := range list {
-		t, err := kube.TargetOf(s.cfg, r.kind)
+	for _, kind := range []string{"run", "documents", "preview"} {
+		t, err := kube.TargetOf(s.cfg, kind)
 		if err != nil {
 			return 0, err
 		}
-		if t.Autoscaler == "" {
+		if t.Deployment == "" {
 			continue
 		}
-		// a ceiling lowered in the environment since: it wins
-		hi := min(r.hi, t.Ceiling)
-		lo := min(r.lo, hi)
-		_, path, err := kube.ScalingPaths(s.cfg, t)
-		if err != nil {
-			return 0, err
-		}
-		obj, err := kube.ScalingCall(ctx, k, http.MethodGet, path, nil)
-		if err != nil {
-			return 0, err
-		}
-		curLo, curHi, err := kube.Bounds(t, obj)
-		if err != nil {
-			return 0, err
-		}
-		if curLo != lo || curHi != hi {
-			if _, err := kube.ScalingCall(ctx, k, http.MethodPatch, path, kube.Patch(t, lo, hi)); err != nil {
-				return 0, err
+		lo, hi, saved := int64(0), int64(0), false
+		for _, r := range list {
+			if r.kind == kind {
+				// a ceiling lowered in the environment since: it wins
+				hi, saved = min(r.hi, t.Ceiling), true
+				lo = min(r.lo, hi)
 			}
+		}
+		var did bool
+		switch {
+		case t.Fixed():
+			if !saved {
+				hi = t.Replicas
+			}
+			if hi > 0 {
+				did, err = kube.SetReplicas(ctx, k, s.cfg, t, hi)
+			}
+		case saved:
+			did, err = s.bounds(ctx, k, t, lo, hi)
+		}
+		if err != nil {
+			failed = append(failed, err)
+		} else if did {
 			fixed++
-			s.log.Info(fmt.Sprintf("workers: the %s workers' autoscaler had other bounds, put back to %d–%d", r.kind, lo, hi))
+			s.log.Info(fmt.Sprintf("workers: the %s workers had another number of pods, put back to %d–%d", kind, lo, hi))
+		}
+		n, err := kube.SetMemory(ctx, k, s.cfg, t, memory[kind].Bytes)
+		if err != nil {
+			failed = append(failed, err)
+		}
+		if n > 0 {
+			fixed += int64(n)
+			s.log.Info("workers: memory given to the running pods", "kind", kind, "pods", n)
 		}
 	}
+	if err := errors.Join(failed...); err != nil {
+		return fixed, err
+	}
 	return fixed, tx.Commit(ctx) // releases the lock
+}
+
+// bounds puts an autoscaler's bounds back where it has others; whether it did.
+func (s *scaling) bounds(ctx context.Context, k scriptcfg.Kubernetes, t kube.ScalingTarget, lo, hi int64) (bool, error) {
+	_, path, err := kube.ScalingPaths(s.cfg, t)
+	if err != nil {
+		return false, err
+	}
+	obj, err := kube.ScalingCall(ctx, k, http.MethodGet, path, nil)
+	if err != nil {
+		return false, err
+	}
+	curLo, curHi, err := kube.Bounds(t, obj)
+	if err != nil || curLo == lo && curHi == hi {
+		return false, err
+	}
+	_, err = kube.ScalingCall(ctx, k, http.MethodPatch, path, kube.Patch(t, lo, hi))
+	return err == nil, err
 }
 
 // loop is reapply_loop.
@@ -141,7 +181,7 @@ func (s *scaling) loop(ctx context.Context) {
 	for ctx.Err() == nil {
 		if _, err := s.oneRound(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			// API server down or restarting: at the next round
-			s.log.Warn(fmt.Sprintf("workers: autoscaling bounds not checked (%v), again in %ss", err, "60.0"))
+			s.log.Warn(fmt.Sprintf("workers: pods and memory not all checked (%v), again in %s", err, reapplyEvery))
 		}
 		if !jobs.Sleep(ctx, reapplyEvery) {
 			break

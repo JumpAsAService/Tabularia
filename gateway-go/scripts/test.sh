@@ -34,6 +34,9 @@ docker run --rm --network host -e DB__URL="$dsn" -v "$repo/gateway/app:/app/app:
 # while the other packages write the shared one.
 docker exec "$name" psql -q -U test -d postgres -c 'CREATE DATABASE test_template TEMPLATE test'
 
+# a volume just made is root's
+docker run --rm -v tabularia-gomod:/go/pkg/mod "$go_image" chown "$(id -u):$(id -g)" /go/pkg/mod
+
 # The engine's report fixtures sit beside the module, where the tests that check the gateway reads the
 # engine's rows (the models' MLflow logging, the shared parameter cases) look for them: ../../../backend.
 # So does the Python gateway's source, for the tests that hold the Go code to it (the last migration's

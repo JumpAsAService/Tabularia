@@ -9,6 +9,7 @@ import (
 
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/config"
 	"github.com/JumpAsAService/Tabularia/gateway-go/internal/pyjson"
+	"github.com/JumpAsAService/Tabularia/gateway-go/internal/settings"
 )
 
 // What services/kube_scaling.py knows of a kind of worker, shared by the panel's routes
@@ -18,7 +19,13 @@ import (
 type ScalingTarget struct {
 	Kind, Deployment, Autoscaler, AutoscalerName string // Autoscaler: "hpa", "scaledobject" or "" (none)
 	Ceiling                                      int64  // the highest maxReplicas the panel may set
+	Replicas                                     int64  // the chart's own number of pods, without an autoscaler; 0: not said
+	MaxMemory                                    int64  // the most memory the panel may give a pod, in bytes
 }
+
+// Fixed says that nobody chooses the number of pods but the chart and the panel: the kind can
+// have more than one, and has no autoscaler.
+func (t ScalingTarget) Fixed() bool { return t.Autoscaler == "" && t.Kind != "maintenance" }
 
 // Floor is Target.floor: KEDA can scale to zero pods, an HPA keeps one.
 func (t ScalingTarget) Floor() int64 {
@@ -30,17 +37,20 @@ func (t ScalingTarget) Floor() int64 {
 
 // TargetOf is kube_scaling.target(kind); an error (Python's AttributeError) for another kind.
 func TargetOf(cfg config.KubeJobsConfig, kind string) (ScalingTarget, error) {
-	var auto, deployment string
-	var ceiling int64
+	var auto, deployment, memory string
+	var ceiling, replicas int64
 	switch kind {
 	case "run":
 		auto, deployment, ceiling = cfg.RunWorkerAutoscaler, cfg.RunWorkerDeployment, cfg.RunWorkerMaxReplicas
+		replicas, memory = cfg.RunWorkerReplicas, cfg.RunWorkerMaxMemory
 	case "documents":
 		auto, deployment, ceiling = cfg.DocumentsWorkerAutoscaler, cfg.DocumentsWorkerDeployment, cfg.DocumentsWorkerMaxReplicas
+		replicas, memory = cfg.DocumentsWorkerReplicas, cfg.DocumentsWorkerMaxMemory
 	case "maintenance": // one pod is all it needs: no autoscaler, the panel only shows it
 		deployment, ceiling = cfg.MaintenanceWorkerDeployment, 1
 	case "preview":
 		auto, deployment, ceiling = cfg.PreviewWorkerAutoscaler, cfg.PreviewWorkerDeployment, cfg.PreviewWorkerMaxReplicas
+		replicas, memory = cfg.PreviewWorkerReplicas, cfg.PreviewWorkerMaxMemory
 	default: // getattr(k, f"{kind}_worker_autoscaler"): an AttributeError
 		return ScalingTarget{}, fmt.Errorf("'KubernetesSettings' object has no attribute '%s_worker_autoscaler'", kind)
 	}
@@ -49,14 +59,14 @@ func TargetOf(cfg config.KubeJobsConfig, kind string) (ScalingTarget, error) {
 	if (aKind != "hpa" && aKind != "scaledobject") || aName == "" {
 		aKind, aName = "", ""
 	}
-	return ScalingTarget{kind, strings.TrimSpace(deployment), aKind, aName, ceiling}, nil
+	return ScalingTarget{kind, strings.TrimSpace(deployment), aKind, aName, ceiling, replicas, settings.MemoryBytes(memory)}, nil
 }
 
 // Check is kube_scaling.check: why these bounds cannot be set, as the code the panel
-// translates; nil when they can.
+// translates; nil when they can. Without an autoscaler the two are the one number of pods.
 func Check(t ScalingTarget, lo, hi int64) pyjson.Object {
 	switch {
-	case t.Autoscaler == "":
+	case t.Autoscaler == "" && (!t.Fixed() || lo != hi):
 		return pyjson.Object{{Key: "code", Value: "no_autoscaler"}}
 	case lo < t.Floor():
 		return pyjson.Object{{Key: "code", Value: "min"}, {Key: "limit", Value: t.Floor()}}

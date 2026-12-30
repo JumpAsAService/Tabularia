@@ -58,11 +58,11 @@ SFTP, S3, APIs, SharePoint) belong to each connection, encrypted with
 | Read by | Variables |
 |---|---|
 | [Shared by the gateway and the engine](#shared-by-the-gateway-and-the-engine) | 7 |
-| [Gateway](#gateway) | 182 |
+| [Gateway](#gateway) | 189 |
 | [Engine and workers](#engine-and-workers) | 116 |
 | [Frontend](#frontend) | 7 |
 | [Compose and Helm only](#compose-and-helm-only) | 71 |
-| **Total** | **383** |
+| **Total** | **390** |
 
 ## Before production
 
@@ -328,13 +328,13 @@ A deleted object of a folder (a flow, a datasource, a report, a folder itself, �
 | `MONITORING__TIMEOUT_SECONDS` | number | `3` | `extraEnv` | Timeout of that read. Also adjustable in Administration → Settings. |
 | `MONITORING__CACHE_SECONDS` | number | `3` | `extraEnv` | Seconds one read is shared by every open page. Also adjustable in Administration → Settings. |
 
-### Worker autoscaling from the panel (Kubernetes)
+### Worker pods from the panel (Kubernetes)
 
-Lets an administrator change the minimum and maximum number of worker pods from Administration → Workers. Off unless `KUBERNETES__SCALING` is true; the chart sets the whole block, and a service account allowed to read the two worker Deployments and change their autoscalers, with `adminScaling.enabled` ([Deploying on Kubernetes](deploy/kubernetes.md)).
+Lets an administrator change the number of worker pods (the minimum and the maximum, where they have an autoscaler) and the memory of each from Administration → Workers. Off unless `KUBERNETES__SCALING` is true; the chart sets the whole block, and the service accounts it takes, with `adminScaling.enabled` ([Deploying on Kubernetes](deploy/kubernetes.md)).
 
 | Variable | Type | Default | Helm value | Description |
 |---|---|---|---|---|
-| `KUBERNETES__SCALING` | boolean | `false` | `adminScaling.enabled` | Turns the panel's autoscaling bounds on. |
+| `KUBERNETES__SCALING` | boolean | `false` | `adminScaling.enabled` | Lets the panel change the number of the workers' pods and their memory. |
 | `KUBERNETES__CLUSTER_VIEW` | boolean | `false` | `clusterView.enabled` (on by default) | Turns Administration → Cluster on: the pods of Tabularia and of its users' code, their state, CPU and memory (with metrics-server) and the warning events, read-only, for administrators and observers. |
 | `KUBERNETES__API_URL` | string | `https://kubernetes.default.svc` | `extraEnv` | Kubernetes API server, from inside the cluster. |
 | `KUBERNETES__NAMESPACE` | string | empty | set by the chart (the pod's namespace) | Namespace of the release's pods and Deployments. Empty = the pod's own, read from its service account. |
@@ -351,9 +351,16 @@ Lets an administrator change the minimum and maximum number of worker pods from 
 | `KUBERNETES__ROLLOUT` | boolean | `false` | `settingsRollout.enabled` (on by default) | Administration → Settings restarts the pods that read a changed setting only when they start, one at a time, by eviction (docs/engine-settings.md). Off, it names the components to restart by hand. |
 | `KUBERNETES__RELEASE` | string | empty | set by the chart | The Helm release: Administration → Settings selects its pods by `app.kubernetes.io/instance` to restart them, and names it in the command it shows when it cannot. |
 | `KUBERNETES__APP_NAME` | string | empty | set by the chart | The `app.kubernetes.io/name` of the release's pods, so that the rollout of Administration → Settings leaves alone the other charts of an umbrella release with components of the same names. |
+| `KUBERNETES__MACHINE_MEMORY` | string | empty | `adminScaling.machineMemory` | The memory of the machine all the workers share, as a Kubernetes quantity, on a cluster of one node: the panel says when the workers together may ask for more. Empty = not said. |
 | `KUBERNETES__DOCUMENTS_WORKER_AUTOSCALER` | string | empty | set by the chart with `adminScaling.enabled` | Their autoscaler, as for the run workers. |
 | `KUBERNETES__DOCUMENTS_WORKER_DEPLOYMENT` | string | empty | set by the chart with `adminScaling.enabled` | Deployment of the documents workers (reports, PDFs, exports). |
+| `KUBERNETES__DOCUMENTS_WORKER_MAX_MEMORY` | string | `16Gi` | `documentsWorker.panelMaxMemory` | The most memory the panel may give a documents-worker pod, as a Kubernetes quantity. |
 | `KUBERNETES__DOCUMENTS_WORKER_MAX_REPLICAS` | integer, ≥ 1 | `6` | `documentsWorker.autoscaling.panelMaxReplicas` (or `maxReplicas`) | The highest maximum of documents-worker pods the panel may set. |
+| `KUBERNETES__DOCUMENTS_WORKER_REPLICAS` | integer, ≥ 0 | `0` | `documentsWorker.replicaCount` | How many documents-worker pods there are when they have no autoscaler and the panel sets no number. 0 = not said: they are left as they are. |
+| `KUBERNETES__PREVIEW_WORKER_MAX_MEMORY` | string | `16Gi` | `previewWorker.panelMaxMemory` | The most memory the panel may give a preview-worker pod, as a Kubernetes quantity. |
+| `KUBERNETES__PREVIEW_WORKER_REPLICAS` | integer, ≥ 0 | `0` | `previewWorker.replicaCount` | How many preview-worker pods there are when they have no autoscaler and the panel sets no number. 0 = not said: they are left as they are. |
+| `KUBERNETES__RUN_WORKER_MAX_MEMORY` | string | `32Gi` | `worker.panelMaxMemory` | The most memory the panel may give a run-worker pod, as a Kubernetes quantity. |
+| `KUBERNETES__RUN_WORKER_REPLICAS` | integer, ≥ 0 | `0` | `worker.replicaCount` | How many run-worker pods there are when they have no autoscaler and the panel sets no number. 0 = not said: they are left as they are. |
 | `KUBERNETES_SERVICE_HOST` | string | empty | `extraEnv` | Set by Kubernetes in every container, never by hand: the gateway knows from it that it runs in a cluster, also when no service account token is mounted. |
 | `HOSTNAME` | string | empty | `extraEnv` | Set by the container runtime, never by hand: the pod's name, so that the orchestrator running a rollout of Administration → Settings evicts itself last. |
 

@@ -2,10 +2,13 @@
 {{/*
 The service account of the gateway and the orchestrator when they talk to the
 Kubernetes API. Every other pod keeps the chart's account, without a token.
-- Admin → Workers (adminScaling.enabled): the Role below, to read the worker
-  Deployments and change the bounds of their autoscalers (HPA or KEDA
-  ScaledObject), named one by one, and nothing else. The panel sets the bounds, the
-  orchestrator keeps them applied (gateway services/kube_scaling.py).
+- Admin → Workers (adminScaling.enabled): the Roles below. Both accounts read the worker
+  Deployments and change the bounds of their autoscalers (HPA or KEDA ScaledObject) or,
+  without one, their number of pods (`scale`, which holds nothing else), named one by one.
+  The panel sets them, the orchestrator keeps them applied (gateway-go internal/jobs/scaling).
+  The orchestrator's only also gives the running pods their memory: `resize` takes the
+  resources of a pod and ignores the rest, so it cannot change an image, a command or an
+  account. The names of the pods are not known beforehand: it holds for this namespace.
 - Admin → Scripting environments (scripts.enabled): the Roles of scripts.yaml, in
   the two scripts namespaces only.
 - Container nodes (containers.enabled): the Roles of containers.yaml, in the two
@@ -49,6 +52,10 @@ rules:
     resources: ["deployments"]
     resourceNames: {{ toJson (append $names (printf "%s-maintenance-worker" $full)) }}
     verbs: ["get"]
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    resourceNames: {{ toJson $names }}
+    verbs: ["get", "patch"]
   - apiGroups: ["autoscaling"]
     resources: ["horizontalpodautoscalers"]
     resourceNames: {{ toJson $names }}
@@ -70,6 +77,35 @@ roleRef:
   name: {{ $full }}-scaler
 subjects:
   {{- include "tabularia.kubeApiSubjects" . | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $full }}-worker-memory
+  labels:
+    {{- include "tabularia.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/resize"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $full }}-worker-memory
+  labels:
+    {{- include "tabularia.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $full }}-worker-memory
+subjects:
+  - kind: ServiceAccount
+    name: {{ $full }}-orchestrator
+    namespace: {{ .Release.Namespace }}
 {{- end }}
 {{- if .Values.clusterView.enabled }}
 {{- $full := include "tabularia.fullname" . }}

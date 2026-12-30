@@ -243,6 +243,15 @@ func memoryBytes(q string) (float64, bool) {
 	return math.Trunc(v), true
 }
 
+// MemoryBytes is a Kubernetes memory quantity in bytes: 0 when it is none.
+func MemoryBytes(q string) int64 {
+	v, ok := memoryBytes(q)
+	if !ok || v < 0 || v > math.MaxInt64/2 {
+		return 0
+	}
+	return int64(v)
+}
+
 // sectionCheck is the setting's own validation (`type(section).model_validate`) where it says
 // more than the panel's range: the validators of core/config.py. ("", true) passes.
 func sectionCheck(key, value string) (string, bool) {

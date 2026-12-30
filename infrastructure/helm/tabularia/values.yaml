@@ -699,6 +699,8 @@ worker:
   resources:
     requests: { cpu: 500m, memory: 1Gi }
     limits: { memory: 8Gi }
+  # The most memory Admin → Workers may give a pod (adminScaling): what your nodes can hold.
+  panelMaxMemory: 32Gi
   # In-process engines spill here and every source parquet is downloaded here.
   # Size it for the largest dataset a single run touches.
   tmpSizeLimit: 50Gi
@@ -742,6 +744,7 @@ documentsWorker:
   resources:
     requests: { cpu: 250m, memory: 512Mi }
     limits: { memory: 6Gi }
+  panelMaxMemory: 16Gi  # as worker.panelMaxMemory
   # The parquet an export or a report reads, and the file it writes.
   tmpSizeLimit: 20Gi
   # An export of a large table takes as long as a run: as worker.terminationGracePeriodSeconds.
@@ -787,6 +790,7 @@ previewWorker:
   resources:
     requests: { cpu: 250m, memory: 512Mi }
     limits: { memory: 4Gi }
+  panelMaxMemory: 16Gi  # as worker.panelMaxMemory
   tmpSizeLimit: 20Gi
   # The parquet files the previews, counts and profiles read (a question to a semantic model
   # included), kept on the pod's local disk: each pod reads a file from the object storage once
@@ -1049,16 +1053,22 @@ networkPolicy:
   # allowed from it. Setting this alone also turns the egress policy on.
   egressNamespaces: []
 
-# Admin → Workers may change the minimum and maximum pods of the run, documents
-# and preview workers on this cluster. Off by default: it gives the gateway and the
-# orchestrator a service account of their own, allowed to read the worker
-# Deployments and patch their autoscalers — those objects, by name, and nothing
-# else. The bounds only exist with worker/documentsWorker/previewWorker.autoscaling enabled (CPU
-# HPA or KEDA); without, the panel shows the pods read-only. What the panel sets is
-# kept applied: with GitOps, ignore those fields there (README → Scaling from the
-# admin panel).
+# Admin → Workers may change, for the run, documents and preview workers of this cluster:
+# - how many pods: their number, or the minimum and maximum where worker/documentsWorker/
+#   previewWorker.autoscaling is enabled (CPU HPA or KEDA). The most is
+#   autoscaling.panelMaxReplicas;
+# - the memory of each pod, up to panelMaxMemory. The running pods take it within seconds,
+#   without a restart: it needs Kubernetes 1.34 or later.
+# Off by default: it gives the gateway and the orchestrator a service account of their own.
+# Both may read the worker Deployments and patch their autoscalers and their number of pods,
+# those objects, by name; the orchestrator may also list the pods of the release's namespace
+# and patch their resources (README → Scaling from the admin panel). What the panel sets is
+# kept applied: with GitOps, ignore those fields there.
 adminScaling:
   enabled: false
+  # The memory of the machine all the workers share, e.g. "16Gi", for a cluster of one node:
+  # the panel then says when the workers together may ask for more. Empty: it only shows the sum.
+  machineMemory: ""
 
 # Administration → Cluster: the pods of Tabularia and of its users' code, their state,
 # CPU and memory (with metrics-server), the warning events — read-only, for

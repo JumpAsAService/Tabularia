@@ -14,6 +14,14 @@ line stays 1.4.x ([long-term support](docs/lts.md)), which takes fixes only.
   threads that fit in its memory, whatever the cores: the same flow ends in 13 seconds, on 16, 24 and 32 threads, and
   down to a worker of 5.4 GB. A single large join in a worker of 4 GB takes longer (30 seconds, from 23). Previews are
   as they were.
+- **How many workers there are, and the memory of each, are set from the panel.** On Kubernetes, **Administration →
+  Workers** changes the number of the run, documents and preview workers, which took an autoscaler before, and the memory
+  of each: the workers that run take it within seconds, without a restart (Kubernetes 1.34 or later), and share it among
+  their processes. The page adds up what all of them may ask for. Both are kept through a `helm upgrade`, and one click
+  gives them back to the chart. In the chart they come with `adminScaling.enabled`, still off by default, which now lets
+  the orchestrator list the pods of its namespace and change their resources, and nothing else of them; the ceilings are
+  `panelMaxMemory` and `autoscaling.panelMaxReplicas`. With it on, the chart no longer writes `replicas` in those
+  Deployments: a number given by hand with `kubectl scale` goes back to the panel's or to `replicaCount`.
 
 ## 1.5.10 «Augustus» — 2026-12-29
 
